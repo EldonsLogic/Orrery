@@ -1231,8 +1231,18 @@ class ChangeEngineAdapter:
             unrollable = found if found is not None else {""}
         unrollable_marked = False
         trial: SiteRecord | None = copy.deepcopy(site)  # the site as each reorder finds it (9.4 item 6)
-        for step in artifact["steps"]:
+        # BPL-033 fix round 2 (Eldon 18, 25 on #938): a default the engine would refuse, judged on each field as the
+        # earlier steps leave it, and through the stored inverse (its rollback), read on the engine before any write.
+        refusals = getattr(self.frappe_backend, "default_refusals", None) if self.frappe_backend is not None else None
+        inverse_steps = inverse.get("steps") if isinstance(inverse, dict) else None
+        bad_defaults: set[int] = (
+            refusals(site.tenant_id, artifact["steps"], inverse_steps if isinstance(inverse_steps, list) else None)
+            if callable(refusals) else set()
+        )
+        for index, step in enumerate(artifact["steps"]):
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
+            if index in bad_defaults and disp in ("ok", "gated"):
+                disp, reason = "blocked", "unsupported_value_type"
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs

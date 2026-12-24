@@ -258,8 +258,8 @@ class SimulatedSiteDB:
 
     def site_now(self) -> datetime:
         """The engine's own clock for `creation`: the same reading shown in the site's time zone (System Settings), as
-        the engine stamps it."""
-        utc = self.now() - timedelta(seconds=int(self.db_utc_offset_seconds or 0))
+        the engine stamps it, with microseconds (DATETIME(6), fix round 2)."""
+        utc = self.now() - timedelta(seconds=int(self.db_utc_offset_seconds or 0)) + timedelta(microseconds=self._ticks)
         zone = ZoneInfo(self.singles["System Settings"].get("time_zone") or "UTC")
         return utc.replace(tzinfo=timezone.utc).astimezone(zone).replace(tzinfo=None)
 
@@ -378,8 +378,46 @@ class SimulatedSiteDB:
             doc.setdefault("enabled", 1)
             doc.setdefault("roles", [])
 
+        if dt in ("Custom Field", "Property Setter"):
+            self._check_illegal_default(tbl, name, doc)
         self.rows[tbl][name] = doc
         return doc
+
+    def _check_illegal_default(self, tbl: str, name: str, doc: dict[str, Any]) -> None:
+        """BPL-033 fix round 2: the engine's own default check (`check_illegal_default`, frappe v15.131.0
+        core/doctype/doctype/doctype.py:1370-1391), run as the engine runs it when a Custom Field is inserted or a Property
+        Setter is saved (`validate_fields_for_doctype`): the field as it would read afterwards. A refused save raises and
+        stores nothing; a Check default the engine cannot read (`"True"`) passes and reads as 0, as `cint` reads it."""
+        if tbl == "tabCustom Field":
+            field: Any = SimpleNamespace(**doc)
+        else:
+            prev = self.rows[tbl].get(name)
+            self.rows[tbl][name] = doc
+            try:
+                field = SimulatedMeta(self, doc["doc_type"]).get_field(doc.get("field_name") or "")
+            finally:
+                if prev is None:
+                    del self.rows[tbl][name]
+                else:
+                    self.rows[tbl][name] = prev
+        if field is None:
+            return
+        fieldtype, default, options = (getattr(field, k, None) for k in ("fieldtype", "default", "options"))
+        if fieldtype == "Check" and engine_cint(default or "0") not in (0, 1):
+            raise ValueError("Default for 'Check' type of field must be either '0' or '1'")
+        if fieldtype == "Select" and default:
+            if not options:
+                raise ValueError("Options must be set before setting the default value.")
+            if default not in str(options).split("\n"):
+                raise ValueError("Default value must be in the list of options.")
+
+
+def engine_cint(value: Any) -> int:
+    """The engine's `cint`: an integer, or 0 for anything it cannot read as one (`"True"` reads as 0)."""
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 class SimulatedFrappeDB:
@@ -535,9 +573,6 @@ class SimulatedFrappeDB:
                 return [copy.deepcopy(row)]
             return [(row["name"], row.get("fieldtype"))]
 
-        if q_upper.startswith("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())"):
-            return [(site.db_utc_offset_seconds,)]  # BPL-033 fix round 1: the database session's offset from UTC
-
         if "FROM `TABDOCFIELD`" in q_upper:  # BPL-048: one row per field a type's own definition declares
             parent, fn = p[0], p[1]
             fields = site.doctype_meta.get(parent, {}).get("fields", [])
@@ -598,10 +633,10 @@ class SimulatedFrappeDB:
                     if "UPDATED_AT = NOW(6)" in q_upper:
                         tbl[dep_id]["updated_at"] = site.now()
                 return ()
-            if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, UPDATED_AT"):
-                # BPL-033 fix round 1: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON"):
+                # BPL-033 fix round 2: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
                 *site_ids, dt, fn = p
-                cols = ("deployment_id", "status", "updated_at", "site_id", "doctype", "fieldname")
+                cols = ("deployment_id", "status", "outcome_json", "site_id", "doctype", "fieldname")
                 return [tuple(r.get(c) for c in cols) for r in tbl.values()
                         if r.get("site_id") in site_ids and r.get("doctype") == dt and r.get("fieldname") == fn]
             if "SELECT COUNT(*)" in q_upper:

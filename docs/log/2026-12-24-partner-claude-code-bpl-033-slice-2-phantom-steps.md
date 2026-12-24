@@ -71,3 +71,29 @@ Unknown.
   a recorded `/type` string to text whole; the attachment site's rollback now also applies (the engine holds Data).
 - Lows: an unset is one write or one delete, never both; a test for the `entity.quarantine` line in `execute_step`;
   README and this log corrected (see Decisions).
+
+## Fix round 2 of #938 (coordinator 236; fix-check by Claude Sonnet 5.5, line-by-line read by Eldon; builder Claude Opus 5.5)
+- Placed proof (the check's new Medium, Eldon D9 and D10): the guarded field writer now reads back the Custom Field's
+  exact `creation` (DATETIME(6), microseconds) and stores it in the outcome of the `APPLIED` `dep_cf_` row, in the same
+  statement and commit that marks it `APPLIED`, under the deployment's locks (`_FieldDeploymentAdapter`); the Custom
+  Field itself is committed earlier by the engine's own DDL, so "same transaction" means the finalize. "Ours" is now
+  exact equality; no clock, time zone or change of country is read. An older row with no stored value proves nothing
+  (fails closed; nothing is live). Pinned engine source read: `now()` keeps microseconds (frappe/utils/data.py:313-363,
+  `TIME_FORMAT` :42), `creation` is set only for a new document (model/document.py:721-726), Customize Form saves a
+  Custom Field in place (custom/doctype/customize_form/customize_form.py:500-521), a customization sync copies
+  `creation` from its file (modules/utils.py:144-157: fails closed). No BPL-033 or ERP-026 real-bench test places a field
+  through this backend, so no bench assert was added; the BPL-027 live class of the real-bench job does, so that job is
+  the first MariaDB run of the store path (UNVERIFIED until it runs). The High's path on the engine:
+  frappe/__init__.py:1823-1876 sets `validate_fields_for_doctype` before `insert`, then property_setter.py:54-60, then
+  doctype.py:1370-1391.
+- Test gap (D6): a written `/labels` and `/required` step is undone on the engine; a held `/unique` on the record alone.
+- Eldon 18, 25 (High): a default the engine would refuse (`check_illegal_default`, core/doctype/doctype/doctype.py:
+  1370-1391, run by every Property Setter save, custom/doctype/property_setter/property_setter.py:54-60) is refused at
+  plan, readiness and before the write, on the field as the earlier steps leave it, the step's `before` and the stored
+  inverse included. The simulated engine now runs the same check.
+- Eldon 21, 30, 32: a yes/no default "on" is written as 1 (and a new yes/no field on by default holds "1"); the walk
+  runs on a choice field and a yes/no field too.
+- Eldon 2, 45, D3, D19: README, PR text and the sqlite test description corrected (what is still answered "applied"
+  and not written; the time-zone sentence is gone with the time compare).
+- Tests: 5 BPL-033 files, SEC-022 follow-ups 4, 5, 7 and BPL-031: 281 passed, 1398 subtests. 18 deliberate breaks in
+  one scratch copy, all caught (two survived at first, two tests added); copy deleted.

@@ -16,11 +16,10 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from change_engine.adapter.mapping import (
     ADAPTER_DOCTYPE_MODULE,
@@ -174,6 +173,76 @@ def _as_datetime(value: Any) -> datetime | None:
         except ValueError:
             return None
     return None
+
+
+# BPL-033 fix round 2: the guarded field writer's deployment ids, and the outcome key that stores the exact `creation`
+# of the Custom Field it created (`_FieldDeploymentAdapter`), in one fixed text form (microseconds always shown).
+FIELD_DEPLOYMENT_PREFIX = "dep_cf_"
+FIELD_CREATION_KEY = "fieldCreation"
+_CREATION_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+_CREATION_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}")
+
+
+def field_creation(f: Any, doctype: Any, fieldname: Any) -> str | None:
+    """The Custom Field's `creation` as the engine stores it (DATETIME(6)), in `_CREATION_FORMAT`, or None when it cannot
+    be read. The same read when the field is made and when it is judged later, so equal means the same record."""
+    if not isinstance(doctype, str) or not isinstance(fieldname, str):
+        return None
+    created = _as_datetime(f.db.get_value("Custom Field", {"dt": doctype, "fieldname": fieldname}, "creation"))
+    return created.strftime(_CREATION_FORMAT) if created is not None else None
+
+
+def stored_creation(outcome_json: Any) -> str | None:
+    """The `creation` an audit row's outcome stores (`FIELD_CREATION_KEY`), or None: no outcome, not JSON, no key, or a
+    value not in the fixed form (a row written before fix round 2 stores none, and proves nothing)."""
+    try:
+        outcome = json.loads(outcome_json) if isinstance(outcome_json, str) else None
+    except ValueError:
+        return None
+    value = outcome.get(FIELD_CREATION_KEY) if isinstance(outcome, dict) else None
+    return value if isinstance(value, str) and _CREATION_RE.fullmatch(value) else None
+
+
+def illegal_default(fieldtype: Any, options: Any, default: Any) -> bool:
+    """BPL-033 fix round 2 (Eldon 18, 25 on #938): a default the engine refuses when it saves the field (its
+    `check_illegal_default`, frappe v15.131.0 core/doctype/doctype/doctype.py:1370-1391, run by every Custom Field insert
+    and Property Setter save), so a step that leaves one is refused before any write instead of failing at the write.
+    A choice field (Select): a default that is not empty and not among its choices (newline-separated). A yes/no field
+    (Check): anything but unset, true, false, 0, 1, '0' or '1' (stricter than the engine, which reads any other text as 0
+    and lets it pass). Other types: False."""
+    if fieldtype == "Check":
+        return not (default is None or default in ("", "0", "1")
+                    or (isinstance(default, (bool, int)) and default in (0, 1)))
+    if fieldtype == "Select" and default not in (None, ""):
+        return not isinstance(default, str) or default not in (str(options).split("\n") if options else [])
+    return False
+
+
+def options_text(value: Any) -> str:
+    """A select field's options as the engine holds them: the values joined by newlines (`/options` writes this)."""
+    if not isinstance(value, list):
+        return "" if value is None else str(value)
+    return "\n".join(str(o.get("value") or o.get("id") or "") if isinstance(o, dict) else str(o) for o in value)
+
+
+class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
+    """BPL-033 fix round 2: the deployment adapter this backend writes through. The final outcome of a field deployment
+    (`dep_cf_`) that created its Custom Field (`APPLIED`) also stores that field's exact `creation`, read back on the same
+    connection while the deployment's locks are held, so it lands in the same UPDATE and commit as `APPLIED`
+    (`_adapter_placed` then asks for equality). A creation that cannot be read fails the finalization: the deployment is
+    held for recovery, never `APPLIED` without its proof. The Custom Field itself is committed earlier by the engine's
+    own DDL, so this is the closest point to it the adapter has; every other outcome is unchanged."""
+
+    def persist_final_outcome_and_audit(self, deployment_id: str, outcome_record: dict[str, Any]) -> None:
+        outcome = outcome_record.get("outcome") if isinstance(outcome_record, dict) else None
+        if (not self.in_memory and isinstance(outcome, dict) and outcome.get("status") == "APPLIED"
+                and str(deployment_id).startswith(FIELD_DEPLOYMENT_PREFIX)):
+            target = self._intent_context.get(deployment_id) or {}
+            created = field_creation(self._frappe, target.get("doctype"), target.get("fieldname"))
+            if created is None:
+                raise DurableEvidenceError("the created field's creation time could not be read back")
+            outcome_record = {**outcome_record, "outcome": {**outcome, FIELD_CREATION_KEY: created}}
+        super().persist_final_outcome_and_audit(deployment_id, outcome_record)
 
 
 def _engine_field_type_known(fld: Any) -> bool:
@@ -602,7 +671,7 @@ class FrappeRuntimeBackend:
     def _deployment_adapter(self, f: Any) -> FrappeDeploymentAdapter:
         # Offline mode is the explicit constructor flag only (simulated runtime, no real DDL);
         # an injected factory alone still gets Frappe's own inspection and fails closed.
-        return FrappeDeploymentAdapter(
+        return _FieldDeploymentAdapter(
             frappe_module=f, in_memory=False, offline_ddl_simulator=self._offline_ddl_simulator,
             site_resolver=self.site_resolver,
         )
@@ -916,7 +985,8 @@ class FrappeRuntimeBackend:
             "precision": defn.get("precision"),
             "length": defn.get("maxLength"),
             "options": options,
-            "default": defn.get("default"),
+            # fix round 2 (Eldon 21): a yes/no default as the engine stores it ("1" or "0"), never the word "True"
+            "default": str(int(defn["default"])) if isinstance(defn.get("default"), bool) else defn.get("default"),
         }
 
     # ------------------------------------------------------------------ step execution
@@ -1039,22 +1109,23 @@ class FrappeRuntimeBackend:
 
     _AUDIT_TABLE = "Change Engine Audit"
     # The guarded field writer's deployment ids (`_apply_or_restore_custom_field`).
-    _FIELD_DEPLOYMENT_PREFIX = "dep_cf_"
+    _FIELD_DEPLOYMENT_PREFIX = FIELD_DEPLOYMENT_PREFIX
     # Read by `_adapter_placed`. The SQL only narrows; every condition is checked again in Python with exact case (the
     # prefix, the status, the site, the type and the field), so neither a `LIKE` escape nor a column collation that
     # ignores case decides whether a row counts.
-    _PLACED_AUDIT_SQL = ("SELECT deployment_id, status, updated_at, site_id, doctype, fieldname FROM `tab{table}` "
+    _PLACED_AUDIT_SQL = ("SELECT deployment_id, status, outcome_json, site_id, doctype, fieldname FROM `tab{table}` "
                          "WHERE site_id IN ({ids}) AND doctype = %s AND fieldname = %s")
 
     def _adapter_placed(self, f: Any, tenant_id: str, doctype: str, fieldname: str) -> bool:
         """BPL-033 slice 2 (D2 of #916): did this adapter place the field the engine holds NOW? Read on the engine, never
         from the step: a field of a type the adapter made (its own definition), or a custom field the guarded field
         writer created for this site: an `APPLIED` audit row of a `dep_cf_` deployment, read under the site's identity
-        and the older host-name alias, finalized no earlier than the creation of the Custom Field record on the engine
-        now (both taken to UTC, `_utc_clocks`). A field deleted and made again by hand is created after every such row, so
-        it is not ours (fix round 1, M1); a Custom Field with no readable creation time is not either. An `entity.add` on an existing type creates its
-        fields through the same writer (its entity-field journal rows follow an `APPLIED` row), so the journal is no
-        proof of its own: it holds no time. A field placed by hand or shipped with the engine is none of these.
+        and the older host-name alias, whose outcome stores exactly the `creation` the Custom Field on the engine holds
+        now (fix round 2: written with `APPLIED` in one statement, `_FieldDeploymentAdapter`). No clock, time zone or
+        country change moves either value, so a field we made stays ours and one deleted and made again by hand (a new
+        `creation`, down to the microsecond) is not. An older row with no stored value proves nothing (fails closed), and
+        neither does a Custom Field with no readable creation. The entity-field journal holds no creation, so it is no
+        proof of its own. A field placed by hand or shipped with the engine is none of these.
         Read-only (no table is created here); a failed read raises."""
         if self._adapter_owns_doctype(f, doctype) and f.db.sql(
             "SELECT name FROM `tabDocField` WHERE parent = %s AND fieldname = %s", (doctype, fieldname)
@@ -1062,42 +1133,20 @@ class FrappeRuntimeBackend:
             return True
         if not f.db.table_exists(self._AUDIT_TABLE):
             return False
-        created = _as_datetime(f.db.get_value("Custom Field", {"dt": doctype, "fieldname": fieldname}, "creation"))
-        clocks = self._utc_clocks(f)
-        if created is None or clocks is None:
+        created = field_creation(f, doctype, fieldname)
+        if created is None:
             return False
-        site_zone, db_offset = clocks
-        created = created.replace(tzinfo=site_zone).astimezone(timezone.utc).replace(tzinfo=None)
         read_ids = _read_site_ids(tenant_id, f, self.site_resolver)  # and the host name rows written before CE-SEC-008 use
         rows = f.db.sql(
             self._PLACED_AUDIT_SQL.format(table=self._AUDIT_TABLE, ids=", ".join(["%s"] * len(read_ids))),
             (*read_ids, doctype, fieldname),
         )
-        for deployment_id, status, updated_at, site_id, row_doctype, row_fieldname in rows or []:
-            finalized = _as_datetime(updated_at)
-            finalized = finalized - db_offset if finalized is not None else None
+        for deployment_id, status, outcome_json, site_id, row_doctype, row_fieldname in rows or []:
             if (isinstance(deployment_id, str) and deployment_id.startswith(self._FIELD_DEPLOYMENT_PREFIX)
                     and status == "APPLIED" and site_id in read_ids and (row_doctype, row_fieldname) == (doctype, fieldname)
-                    and finalized is not None and created <= finalized):
+                    and stored_creation(outcome_json) == created):
                 return True
         return False
-
-    @staticmethod
-    def _utc_clocks(f: Any) -> tuple[ZoneInfo, timedelta] | None:
-        """The two clocks `_adapter_placed` compares, both read on the engine, so each time can be taken to UTC: the
-        engine stamps a Custom Field's `creation` in the site's time zone (System Settings), the audit table's `NOW(6)`
-        is in the database session's zone (its offset from UTC now). An unknown zone or an unreadable offset: None (not
-        placed). Limit: the offset is read now, so a row finalized under another daylight-saving offset is off by it."""
-        zone_name = f.db.get_value("System Settings", None, "time_zone")
-        try:
-            zone = ZoneInfo(zone_name) if isinstance(zone_name, str) and zone_name else None
-        except (ZoneInfoNotFoundError, ValueError):
-            zone = None
-        rows = f.db.sql("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())")
-        offset = rows[0][0] if rows and rows[0] else None
-        if zone is None or isinstance(offset, bool) or not isinstance(offset, int):
-            return None
-        return zone, timedelta(seconds=offset)
 
     _FIELD_WRITE_KINDS = frozenset({*WRITTEN_PROPERTIES, "field.quarantine", "relation.quarantine"})
 
@@ -1191,6 +1240,8 @@ class FrappeRuntimeBackend:
                     fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or "field"))
                     if (defn.get("unique") or defn.get("indexed")) and not self._held_fields(f, doctype, [fieldname], set(), {}):
                         raise self._refuse("unique_or_index")  # before `_ensure_doctype_exists` writes; Q-603
+                    if self._definition_default_illegal(doctype, fieldname, defn):
+                        raise self._refuse("unsupported_value_type")  # fix round 2 (Eldon 18): the engine would refuse it
                     self._refuse_missing_link_targets(f, doctype, [defn], set())
                     made_type = not (getattr(f.db, "table_exists", None) and f.db.table_exists(doctype))
                     self._ensure_doctype_exists(f, doctype, {})
@@ -1225,18 +1276,17 @@ class FrappeRuntimeBackend:
                     else:
                         frappe_prop, frappe_ptype = mapped
                         if params.get("after") is None:
+                            self._refuse_illegal_default(f, doctype, fieldname, frappe_prop, UNSET_VALUES.get(frappe_prop))
                             self._unset_property(f, dep, tenant_id, doctype, fieldname, frappe_prop, frappe_ptype)
                         else:
                             val = params["after"]
                             if prop_ptr == "/labels":
                                 val = val["en"]  # the English label, the one the engine holds (`unwritten_property`)
                             if frappe_prop == "options" and isinstance(val, list):
-                                val = "\n".join(
-                                    str(o.get("value") or o.get("id") or "")
-                                    if isinstance(o, dict)
-                                    else str(o)
-                                    for o in val
-                                )
+                                val = options_text(val)
+                            if isinstance(val, bool):
+                                val = int(val)  # fix round 2 (Eldon 21): the engine reads the word "True" as 0
+                            self._refuse_illegal_default(f, doctype, fieldname, frappe_prop, val)
                             self._apply_property_setter(dep, tenant_id, doctype, fieldname, frappe_prop, val, frappe_ptype)
 
                 elif kind == "workflow.upsert":
@@ -1405,6 +1455,7 @@ class FrappeRuntimeBackend:
             else:
                 new = [v for v in current if v != value]
         if new != current:
+            self._refuse_illegal_default(f, doctype, fieldname, "options", "\n".join(new))  # fix round 2 (Eldon 18)
             self._apply_property_setter(dep, tenant_id, doctype, fieldname, "options", "\n".join(new), "Text")
             dep.clear_doctype_cache(doctype)
 
@@ -1428,6 +1479,111 @@ class FrappeRuntimeBackend:
             )
         return str(kind)
 
+    def _definition_default_illegal(self, doctype: str, fieldname: str, defn: dict[str, Any]) -> bool:
+        """A field definition whose default the engine would refuse; a type this backend has no engine type for is left
+        to its own refusal (`unbuilt_definition_reason`)."""
+        if not _engine_field_type_known(defn):
+            return False
+        fdef = self._to_frappe_field_def(doctype, fieldname, defn)
+        return illegal_default(fdef.get("fieldtype"), fdef.get("options"), fdef.get("default"))
+
+    def _refuse_illegal_default(self, f: Any, doctype: str, fieldname: str, prop: str, value: Any) -> None:
+        """Fix round 2 (Eldon 18, 25): before a `default` or `options` write, the field as the engine holds it now with
+        that one value changed; refused before any write when the engine would refuse it (`illegal_default`)."""
+        if prop not in ("default", "options") or not self._doctype_exists(f, doctype):
+            return
+        held = f.get_meta(doctype).get_field(fieldname)
+        if held is None:
+            return
+        state = {k: getattr(held, k, None) for k in ("fieldtype", "options", "default")}
+        state[prop] = value
+        if illegal_default(state["fieldtype"], state["options"], state["default"]):
+            raise self._refuse("unsupported_value_type")
+
+    def _default_refusals(self, f: Any, steps: list[Any], inverse: list[Any] | None = None) -> set[int]:
+        """Fix round 2 (Eldon 18, 25 on #938): the steps (by index) that would leave a field with a default the engine
+        refuses (`illegal_default`), judged on the field as the earlier steps of the same list leave it: it starts as the
+        engine holds it now (or as a `field.add` or `entity.add` of the list defines it), and every `/default` and
+        `/options` set or unset (an unset leaves "") and every `option.add`, `option.quarantine` and `option.reorder`
+        changes it in order. A `set_property` is also judged on its `before` (where its undo puts the field back), so
+        compensation never meets a default that is no longer a choice. With `inverse`, its steps continue from where the
+        list leaves the fields; a refusal there marks every step of the list that changes a default or choices (the
+        rollback would lock). Read-only."""
+        states: dict[tuple[str, str], dict[str, Any] | None] = {}
+
+        def state_of(key: tuple[str, str]) -> dict[str, Any] | None:
+            if key not in states:
+                held = f.get_meta(key[0]).get_field(key[1]) if self._doctype_exists(f, key[0]) else None
+                states[key] = None if held is None else {k: getattr(held, k, None) for k in ("fieldtype", "options", "default")}
+            return states[key]
+
+        def bad(st: dict[str, Any] | None) -> bool:
+            return st is not None and illegal_default(st["fieldtype"], st["options"], st["default"])
+
+        refused: set[int] = set()
+        touching: set[int] = set()
+        forward = list(steps)
+        for i, step in enumerate([*forward, *(inverse or [])]):
+            if not isinstance(step, dict):
+                continue
+            kind = step.get("kind")
+            params = step.get("params") if isinstance(step.get("params"), dict) else {}
+            defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+            judged: list[dict[str, Any] | None] = []
+            if kind == "field.add":
+                key = self._step_field(step)
+                if state_of(key) is None and _engine_field_type_known(defn or {"type": "string"}):
+                    fdef = self._to_frappe_field_def(key[0], key[1], defn or {"type": "string"})
+                    states[key] = {k: fdef.get(k) for k in ("fieldtype", "options", "default")}
+                judged.append(states[key])
+            elif kind == "entity.add":
+                doctype = entity_to_doctype(_step_entity_id(step))
+                for fld in [x for x in defn.get("fields") or [] if isinstance(x, dict)]:
+                    key = (doctype, _sanitize_custom_fieldname(str(fld.get("id") or "field")))
+                    if state_of(key) is None and _engine_field_type_known(fld):
+                        fdef = self._to_frappe_field_def(doctype, key[1], fld)
+                        states[key] = {k: fdef.get(k) for k in ("fieldtype", "options", "default")}
+                    judged.append(states[key])
+            elif kind == "field.set_property" and params.get("property") in ("/default", "/options"):
+                key = self._step_field(step)
+                st = state_of(key)
+                if st is not None:
+                    prop = "default" if params["property"] == "/default" else "options"
+                    convert = options_text if prop == "options" else (lambda v: "" if v is None else v)
+                    judged.append({**st, prop: convert(params.get("before"))})
+                    states[key] = {**st, prop: convert(params.get("after"))}
+                    judged.append(states[key])
+            elif kind in ENGINE_OPTION_KINDS:
+                segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+                if len(segs) >= 4:
+                    key = (entity_to_doctype(segs[1]), _sanitize_custom_fieldname(segs[3]))
+                    st = state_of(key)
+                    if st is not None:
+                        current = str(st["options"]).split("\n") if st["options"] else []
+                        if kind == "option.reorder":
+                            order = params.get("order")
+                            new = [str(v) for v in order] if isinstance(order, list) else current
+                        elif kind == "option.add":
+                            new = current if segs[-1] in current else [*current, segs[-1]]
+                        else:
+                            new = [v for v in current if v != segs[-1]]
+                        states[key] = {**st, "options": "\n".join(new)}
+                        judged.append(states[key])
+            if not judged:
+                continue
+            if i < len(forward):
+                touching.add(i)
+            if any(bad(st) for st in judged):
+                refused.add(i if i < len(forward) else -1)
+        if -1 in refused:
+            refused = (refused - {-1}) | touching
+        return refused
+
+    def default_refusals(self, tenant_id: str, steps: list[Any], inverse: list[Any] | None = None) -> set[int]:
+        """The plan's read of `_default_refusals`, on the engine. Read-only."""
+        with self._site_session(tenant_id) as (f, _):
+            return self._default_refusals(f, steps, inverse)
+
     def check_ready(self, tenant_id: str, steps: list[dict[str, Any]]) -> None:
         """Read-only readiness check before the first step of an apply or rollback (BPL-033, contract 5.6.1).
 
@@ -1441,6 +1597,8 @@ class FrappeRuntimeBackend:
                 f.db.sql("SELECT 1")
             except Exception as exc:
                 raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
+            if self._default_refusals(f, steps):  # fix round 2 (Eldon 18, 25): a default the engine would refuse
+                raise self._refuse("unsupported_value_type")
             made: set[tuple[str, str]] = set()  # fields an earlier step of this run adds (BPL-033 slice 2)
             for step in steps:
                 if step.get("kind") in ("field.add", "relation.add"):
@@ -1650,6 +1808,12 @@ class FrappeRuntimeBackend:
           derived name is already an engine type the adapter did not make, it is refused instead of applying nothing.
         Every refusal is raised before any write."""
         exists = self._doctype_exists(f, doctype)
+        meta_now = f.get_meta(doctype) if exists else None
+        for fld in [x for x in defn.get("fields") or [] if isinstance(x, dict)]:  # fix round 2 (Eldon 18), before any write
+            fieldname = _sanitize_custom_fieldname(str(fld.get("id") or "field"))
+            if (meta_now is None or meta_now.get_field(fieldname) is None) and self._definition_default_illegal(
+                    doctype, fieldname, fld):
+                raise self._refuse("unsupported_value_type")
         if not is_contract_mapped_entity(entity_id):
             if exists and not self._adapter_owns_doctype(f, doctype):
                 raise self._refuse("protected_subject")

@@ -11,7 +11,13 @@
    never a lock after a later failing step (Eldon's F2 and F5 on #917).
 4. Compensation: a removal whose stored inverse adds another definition puts back the retained one (the substitution
    also covers `.add`), and an undo that leaves the record changed ends `recovery_required` (the export-hash compare).
-Offline, on the simulated engine. Synthetic data only.
+5. Fix round 2 of #938: "placed by the adapter" is the exact `creation` the `APPLIED` row stores (a change of country,
+   a moved database clock or a hand remake in the same second cannot move it); a written `/labels` or `/required` step is
+   undone on the engine, a held `/unique` on the record alone; a default the engine would refuse (a choice outside the
+   choices, a yes/no default other than on or off) is refused at plan, at readiness and before the write, on the field
+   as the earlier steps leave it, and a yes/no default "on" is written as 1. The walk also runs on a choice field and a
+   yes/no field.
+Offline, on the simulated engine (which runs the engine's own default check). Synthetic data only.
 """
 from __future__ import annotations
 
@@ -24,7 +30,7 @@ from pathlib import Path
 from unittest import mock
 
 from change_engine.adapter import FrappeBackendError
-from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
+from change_engine.adapter.frappe_backend import FrappeRuntimeBackend, stored_creation
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # noqa: F401  (module patch)
     entity,
@@ -33,6 +39,7 @@ from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # no
 )
 from change_engine.tests.test_bpl_033_nothing_ignored import (
     OLD_CODE,
+    WAREHOUSE,
     UndoSite,
     artifact,
     engine_view,
@@ -47,17 +54,29 @@ DEFS = SCHEMA["$defs"]
 LABELS = {"en": "x", "ar": "x"}
 # The seeded field carries every optional property the engine holds, so unsetting each one is a real change.
 SEEDED_FIELD = {"id": "vat_number", "type": "string", "labels": LABELS, "required": True, "readOnly": True, "default": "d"}
-CUSTOMER = {**entity("customer"), "fields": [SEEDED_FIELD], "relations": []}
+# Fix round 2 (Eldon 32): the walk also runs on a choice field and a yes/no field.
+SEEDED_CHOICE = {"id": "tier", "type": "select", "labels": LABELS, "required": True, "readOnly": True, "default": "gold",
+                 "options": [{"value": v, "labels": {"en": v, "ar": v}} for v in ("gold", "silver")]}
+SEEDED_YESNO = {"id": "active", "type": "boolean", "labels": LABELS, "required": True, "readOnly": True, "default": True}
+CUSTOMER = {**entity("customer"), "fields": [SEEDED_FIELD, SEEDED_CHOICE, SEEDED_YESNO], "relations": []}
 OWNER = {"id": "owner", "target": "item", "cardinality": "one", "kind": "reference", "required": True, "labels": LABELS}
 ELEMENTS = {"entity": ("entity.set_property", "/entities/customer", None),
             "field": ("field.set_property", "/entities/customer/fields/vat_number", ("Customer", "custom_vat_number")),
-            "relation": ("relation.set_property", "/entities/customer/relations/owner", ("Customer", "custom_owner"))}
+            "relation": ("relation.set_property", "/entities/customer/relations/owner", ("Customer", "custom_owner")),
+            "choice": ("field.set_property", "/entities/customer/fields/tier", ("Customer", "custom_tier")),
+            "yesno": ("field.set_property", "/entities/customer/fields/active", ("Customer", "custom_active"))}
+SCHEMA_ELEMENT = {"choice": "field", "yesno": "field"}
+# A real other value for `/default` (another choice, the other yes/no answer), so the walk proves a write there too.
+OTHER_DEFAULT = {"choice": "silver", "yesno": False}
 # What the real adapter writes (BPL-033 slice 2, `WRITTEN_PROPERTIES`); every other case of the walk is refused at plan.
 WRITTEN = {("field", "/labels", "set"), ("field", "/labels/en", "set"), ("field", "/required", "set"),
            ("field", "/required", "unset"), ("field", "/readOnly", "set"), ("field", "/readOnly", "unset"),
            ("field", "/default", "set"), ("field", "/default", "unset"), ("field", "/options", "set"),
            ("relation", "/labels", "set"), ("relation", "/labels/en", "set"), ("relation", "/required", "set"),
            ("relation", "/required", "unset")}
+# The choice field's walked `/options` leave out its default, so the engine would refuse it (Eldon 18): refused at plan.
+WRITTEN |= {(element, path, mode) for element in ("choice", "yesno") for (kind, path, mode) in WRITTEN
+            if kind == "field" and (element, path, mode) != ("choice", "/options", "set")}
 
 
 def resolve(spec: dict) -> dict:
@@ -134,7 +153,8 @@ class TestEverySchemaPathIsWrittenOrRefused(UndoSite):
         self.legacy_site([[entity_add(CUSTOMER)], [relation("relation.add", "customer", OWNER)]], old_code=False)
 
     def held(self) -> dict:
-        return {"entity": CUSTOMER, "field": SEEDED_FIELD, "relation": OWNER}
+        return {"entity": CUSTOMER, "field": SEEDED_FIELD, "relation": OWNER, "choice": SEEDED_CHOICE,
+                "yesno": SEEDED_YESNO}
 
     def snapshot(self, element: str):
         target = ELEMENTS[element][2]
@@ -155,9 +175,11 @@ class TestEverySchemaPathIsWrittenOrRefused(UndoSite):
     def cases(self) -> list[tuple[str, str, str, object, object]]:
         out = []
         for element in ELEMENTS:
-            for path, spec, optional in schema_paths(element):
+            for path, spec, optional in schema_paths(SCHEMA_ELEMENT.get(element, element)):
                 current = walk(self.held()[element], path)
-                out.append((element, path, "set", current, other_value(spec, current, path)))
+                other = OTHER_DEFAULT[element] if path == "/default" and element in OTHER_DEFAULT else other_value(
+                    spec, current, path)
+                out.append((element, path, "set", current, other))
                 if optional and current is not None:
                     out.append((element, path, "unset", current, None))
         return out
@@ -549,6 +571,13 @@ class _PlacedSite(UndoSite):
         with self.backend._site_session(bpl027.TENANT) as (f, _):
             return f.current_site_db().rows[table]
 
+    def site_db(self):
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            return f.current_site_db()
+
+    def field_row(self) -> dict:
+        return next(r for r in self.site_rows("tabCustom Field").values() if (r["dt"], r["fieldname"]) == FIELD)
+
     def audit_rows(self) -> list[dict]:
         return [r for r in self.site_rows(AUDIT).values() if (r.get("doctype"), r.get("fieldname")) == FIELD]
 
@@ -574,8 +603,8 @@ class _PlacedSite(UndoSite):
 
 
 class TestPlacedMeansTheFieldOnTheEngineNow(_PlacedSite):
-    """M1 and M3: "placed by the adapter" counts only for the Custom Field the engine holds now, created no later than an
-    `APPLIED` `dep_cf_` audit row of this site was finalized."""
+    """M1 and M3, fix round 2: "placed by the adapter" counts only for the Custom Field the engine holds now whose exact
+    `creation` an `APPLIED` `dep_cf_` audit row of this site stores (no clock, time zone or country is read)."""
 
     def test_a_field_the_adapter_placed_through_the_journal_passes(self) -> None:
         journal = self.site_rows("tabChange Engine Entity Field")
@@ -617,45 +646,96 @@ class TestPlacedMeansTheFieldOnTheEngineNow(_PlacedSite):
                 row[key] = saved
         self.assertTrue(self.placed())
 
-    def site_db(self):
-        with self.backend._site_session(bpl027.TENANT) as (f, _):
-            return f.current_site_db()
+    def country(self, code: str) -> None:
+        """The real `settings.set` of `/compliance/country` (it writes the site's time zone)."""
+        step = full_step(1, "settings.set", "/compliance", {}, 1)
+        step["params"] = {"property": "/country", "after": code}
+        self.backend.execute_step(bpl027.TENANT, step)
 
-    def field_row(self) -> dict:
-        return next(r for r in self.site_rows("tabCustom Field").values() if (r["dt"], r["fieldname"]) == FIELD)
+    def stored(self) -> str | None:
+        return stored_creation(self.applied_row().get("outcome_json"))
 
-    def test_a_site_ahead_of_the_database_still_places_its_own_field(self) -> None:
-        """The engine stamps `creation` in the site's time zone (Asia/Riyadh, UTC+3), the audit row's `NOW(6)` is in the
-        database's (UTC): both are taken to UTC, so the field is still ours, and one made again by hand is not."""
-        self.assertEqual(self.site_db().singles["System Settings"]["time_zone"], "Asia/Riyadh")  # the `sa` country pack
-        self.assertGreater(self.field_row()["creation"], self.applied_row()["updated_at"], "as written, not in UTC")
-        self.assertTrue(self.placed())
-        self.make_again_by_hand()
-        self.assertFalse(self.placed())
+    def test_the_applied_row_stores_the_exact_creation(self) -> None:
+        """Fix round 2: the `APPLIED` outcome stores the Custom Field's `creation` as the engine holds it, microseconds
+        included, in the fixed form."""
+        created = self.field_row()["creation"]
+        self.assertNotEqual(created.microsecond, 0, "the simulated engine stamps microseconds, as DATETIME(6) holds them")
+        self.assertEqual(self.stored(), created.strftime("%Y-%m-%d %H:%M:%S.%f"))
+        self.assertEqual(json.loads(self.applied_row()["outcome_json"])["status"], "APPLIED")
 
-    def test_a_database_session_ahead_of_utc_still_places_the_field(self) -> None:
-        site = self.site_db()
-        site.db_utc_offset_seconds = 3 * 3600
-        for row in self.audit_rows():
-            row["updated_at"] += timedelta(hours=3)
-        self.assertTrue(self.placed())
-        self.make_again_by_hand()
-        self.assertFalse(self.placed())
-
-    def test_an_unknown_time_zone_or_offset_is_refused(self) -> None:
-        site = self.site_db()
-        zone_now = site.singles["System Settings"]["time_zone"]
-        for zone in ("", None, "Mars/Base"):
-            with self.subTest(zone=zone):
-                site.singles["System Settings"]["time_zone"] = zone
+    def test_a_country_change_keeps_the_field_ours_and_a_hand_remake_is_refused(self) -> None:
+        for code, zone in (("eg", "Africa/Cairo"), ("ae", "Asia/Dubai")):
+            with self.subTest(country=code):
+                self.setUp()
+                self.country(code)
+                self.assertEqual(self.site_db().singles["System Settings"]["time_zone"], zone)
+                self.assertTrue(self.placed(), "a field we placed stays ours after the country changes")
+                self.assert_takes_a_step()
+                self.make_again_by_hand()  # in the same hour, under the new zone
                 self.assertFalse(self.placed())
-        site.singles["System Settings"]["time_zone"] = zone_now
-        for offset in (None, "0", True):
-            with self.subTest(offset=offset):
-                site.db_utc_offset_seconds = offset
+                self.assert_refused_everywhere()
+
+    def test_a_database_clock_moved_an_hour_either_way_changes_nothing(self) -> None:
+        for hours in (1, -1):
+            with self.subTest(hours=hours):
+                self.setUp()
+                self.site_db().db_utc_offset_seconds = hours * 3600
+                self.assertTrue(self.placed())
+                self.make_again_by_hand()
                 self.assertFalse(self.placed())
-        site.db_utc_offset_seconds = 0
+
+    def test_a_field_remade_by_hand_in_the_same_second_is_refused(self) -> None:
+        stamp = self.field_row()["creation"]
+        self.make_again_by_hand()
+        self.field_row()["creation"] = stamp.replace(microsecond=(stamp.microsecond + 1) % 1_000_000)
+        self.assertFalse(self.placed())
+        self.field_row()["creation"] = stamp  # only the very same creation counts
         self.assertTrue(self.placed())
+
+    def test_a_creation_on_a_whole_second_is_compared_in_the_fixed_form(self) -> None:
+        """A `creation` with zero microseconds keeps its `.000000` on both sides (a plain text form would drop it)."""
+        whole = self.field_row()["creation"].replace(microsecond=0)
+        self.field_row()["creation"] = whole
+        row = self.applied_row()
+        row["outcome_json"] = json.dumps({**json.loads(row["outcome_json"]),
+                                          "fieldCreation": whole.strftime("%Y-%m-%d %H:%M:%S") + ".000000"})
+        self.assertTrue(self.placed())
+
+    def test_an_older_row_with_no_stored_creation_proves_nothing(self) -> None:
+        """A `dep_cf_` row written before fix round 2 stores no creation: it fails closed, whatever the clocks say, so a
+        change of country changes nothing for it (the owner sees `protected_subject`)."""
+        row = self.applied_row()
+        for outcome in (None, "", "not json", json.dumps({"status": "APPLIED"}), json.dumps(["x"])):
+            with self.subTest(outcome=outcome):
+                row["outcome_json"] = outcome
+                self.assertFalse(self.placed())
+        self.assert_refused_everywhere()
+
+    def test_a_stored_value_in_another_form_proves_nothing(self) -> None:
+        created = self.field_row()["creation"]
+        row = self.applied_row()
+        outcome = json.loads(row["outcome_json"])
+        for value in (created.strftime("%Y-%m-%d %H:%M:%S"), created.isoformat(), str(created.timestamp()), 1, None,
+                      (created + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S.%f")):
+            with self.subTest(value=value):
+                row["outcome_json"] = json.dumps({**outcome, "fieldCreation": value})
+                self.assertFalse(self.placed())
+
+    def test_a_creation_that_cannot_be_read_back_is_never_applied(self) -> None:
+        """No `APPLIED` row without its proof: the deployment is held for recovery, and the step is refused."""
+        step = full_step(1, "field.add", "/entities/customer/fields/memo", {"id": "memo", "type": "string",
+                                                                           "labels": LABELS}, 5, parent="customer")
+        with mock.patch("change_engine.adapter.frappe_backend.field_creation", return_value=None):
+            with self.assertRaises(FrappeBackendError) as err:
+                self.backend.execute_step(bpl027.TENANT, step)
+        self.assertNotIn("APPLIED", [r["status"] for r in self.site_rows(AUDIT).values() if r.get("fieldname") == "custom_memo"])
+        self.assertFalse(err.exception.side_effect_free)
+
+    def assert_takes_a_step(self) -> None:
+        step = default_step("vat_number", "today", before="d0")
+        self.backend.check_ready(bpl027.TENANT, [step])
+        self.backend.execute_step(bpl027.TENANT, step)
+        self.assertEqual(getattr(self.eng.get_meta(FIELD[0]).get_field(FIELD[1]), "default", None), "today")
 
     def test_a_journal_row_alone_is_no_proof(self) -> None:
         """The journal holds no time, so a field journaled `created` whose audit row is gone is not shown to be ours."""
@@ -679,13 +759,13 @@ class TestPlacedMeansTheFieldOnTheEngineNow(_PlacedSite):
 
 class TestPlacedSqlRunsOnSqlite(_PlacedSite):
     """M3: the audit statement `_adapter_placed` sends, run as written on sqlite3 (`%s` as `?`), on a table with the
-    audit table's columns whose text columns ignore case (`COLLATE NOCASE`, as a MariaDB `_ci` collation would). What only
-    MariaDB can prove: its real collation and DATETIME(6) comparison, and that the Custom Field `creation` (the engine's
-    Python clock, in the site's time zone) and the audit row's `NOW(6)` (the database session's time zone) are on one
-    clock (UNVERIFIED; a site ahead of the database refuses its own fields, one behind lets a field made again by hand
-    within the offset pass)."""
+    audit table's columns whose text columns ignore case (`COLLATE NOCASE`, as a MariaDB `_ci` collation would). Fix
+    round 2: a row counts only when its outcome stores exactly the `creation` the Custom Field holds now; no clock or time
+    zone is compared, so the time-zone limit of fix round 1 is gone. What only MariaDB can prove: its real collation, and
+    that `creation` reads back from DATETIME(6) with its microseconds (no BPL-033 or ERP-026 real-bench test places a
+    field through this backend; the BPL-027 live class of the real-bench job does, UNVERIFIED until it runs)."""
 
-    COLUMNS = ("name", "deployment_id", "site_id", "doctype", "fieldname", "status", "created_at", "updated_at")
+    COLUMNS = ("name", "deployment_id", "site_id", "doctype", "fieldname", "status", "outcome_json")
 
     def run_on_sqlite(self, rows: list[tuple], read_ids: tuple) -> tuple[bool, list]:
         con = sqlite3.connect(":memory:")
@@ -708,30 +788,28 @@ class TestPlacedSqlRunsOnSqlite(_PlacedSite):
         return placed, seen
 
     def test_each_part_of_the_statement(self) -> None:
-        late, early = "2030-01-01 00:00:00", "2020-01-01 00:00:00"
-        good = ("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "APPLIED", early, late)
+        created = self.field_row()["creation"]
+        ours = json.dumps({"status": "APPLIED", "fieldCreation": created.strftime("%Y-%m-%d %H:%M:%S.%f")})
+        other = json.dumps({"status": "APPLIED", "fieldCreation": (created + timedelta(microseconds=1)).strftime(
+            "%Y-%m-%d %H:%M:%S.%f")})
+        site = bpl027.TENANT
         cases = {
-            "this site": (good, (bpl027.TENANT,), True),
-            "the alias": (("r1", "dep_cf_1", self.alias, *FIELD, "APPLIED", early, late), (bpl027.TENANT, self.alias), True),
-            "the alias not read": (("r1", "dep_cf_1", self.alias, *FIELD, "APPLIED", early, late), (bpl027.TENANT,), False),
-            "another site": (("r1", "dep_cf_1", "t_b", *FIELD, "APPLIED", early, late), (bpl027.TENANT,), False),
-            "the site in other case": (("r1", "dep_cf_1", bpl027.TENANT.upper(), *FIELD, "APPLIED", early, late),
-                                       (bpl027.TENANT,), False),
-            "the type in other case": (("r1", "dep_cf_1", bpl027.TENANT, "CUSTOMER", FIELD[1], "APPLIED", early, late),
-                                       (bpl027.TENANT,), False),
-            "another field": (("r1", "dep_cf_1", bpl027.TENANT, FIELD[0], "custom_x", "APPLIED", early, late),
-                              (bpl027.TENANT,), False),
-            "prepared": (("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "PREPARED", early, late), (bpl027.TENANT,), False),
-            "evidence": (("r1#b", "dep_cf_1#baseline", bpl027.TENANT, *FIELD, "EVIDENCE_BASELINE", early, late),
-                         (bpl027.TENANT,), False),
-            "a property setter": (("r1", "dep_ps_1", bpl027.TENANT, *FIELD, "APPLIED", early, late), (bpl027.TENANT,), False),
-            "the prefix in other case": (("r1", "DEP_CF_1", bpl027.TENANT, *FIELD, "APPLIED", early, late),
-                                         (bpl027.TENANT,), False),
-            "an underscore wildcard": (("r1", "depxcfx1", bpl027.TENANT, *FIELD, "APPLIED", early, late),
-                                       (bpl027.TENANT,), False),
-            "finalized before the field": (("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "APPLIED", early, early),
-                                           (bpl027.TENANT,), False),
-            "never finalized": (("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "APPLIED", early, None), (bpl027.TENANT,), False),
+            "this site": (("r1", "dep_cf_1", site, *FIELD, "APPLIED", ours), (site,), True),
+            "the alias": (("r1", "dep_cf_1", self.alias, *FIELD, "APPLIED", ours), (site, self.alias), True),
+            "the alias not read": (("r1", "dep_cf_1", self.alias, *FIELD, "APPLIED", ours), (site,), False),
+            "another site": (("r1", "dep_cf_1", "t_b", *FIELD, "APPLIED", ours), (site,), False),
+            "the site in other case": (("r1", "dep_cf_1", site.upper(), *FIELD, "APPLIED", ours), (site,), False),
+            "the type in other case": (("r1", "dep_cf_1", site, "CUSTOMER", FIELD[1], "APPLIED", ours), (site,), False),
+            "another field": (("r1", "dep_cf_1", site, FIELD[0], "custom_x", "APPLIED", ours), (site,), False),
+            "prepared": (("r1", "dep_cf_1", site, *FIELD, "PREPARED", ours), (site,), False),
+            "evidence": (("r1#b", "dep_cf_1#baseline", site, *FIELD, "EVIDENCE_BASELINE", ours), (site,), False),
+            "a property setter": (("r1", "dep_ps_1", site, *FIELD, "APPLIED", ours), (site,), False),
+            "the prefix in other case": (("r1", "DEP_CF_1", site, *FIELD, "APPLIED", ours), (site,), False),
+            "an underscore wildcard": (("r1", "depxcfx1", site, *FIELD, "APPLIED", ours), (site,), False),
+            "another creation": (("r1", "dep_cf_1", site, *FIELD, "APPLIED", other), (site,), False),
+            "an older row with none stored": (("r1", "dep_cf_1", site, *FIELD, "APPLIED", '{"status": "APPLIED"}'),
+                                              (site,), False),
+            "never finalized": (("r1", "dep_cf_1", site, *FIELD, "APPLIED", None), (site,), False),
         }
         for name, (row, read_ids, expected) in cases.items():
             with self.subTest(case=name):
@@ -874,3 +952,262 @@ class TestAnUnsetIsOneWriteOrOneDelete(UndoSite):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- Fix round 2 of #938 -------------------------------------------------------------------------------------------
+
+def prop_step(seq: int, prop: str, before, after, field_id: str = "vat_number") -> dict:
+    step = full_step(seq, "field.set_property", f"/entities/customer/fields/{field_id}", {}, 6, parent="customer")
+    step["params"] = {"property": prop, "before": before, "after": after}
+    return step
+
+
+class TestAWrittenStepIsUndoneOnTheEngine(_PlacedSite):
+    """D6 (Eldon) and the check's test gap: compensation undoes a written step on the engine, never on the record alone
+    (`writes_nothing` is True only for what this backend never writes); a held `/unique` is undone on the record alone."""
+
+    def setUp(self) -> None:
+        UndoSite.setUp(self)
+        vat = {"id": "vat_number", "type": "string", "labels": {"en": "vat_number", "ar": "vat_number"},
+               "required": False, "unique": False}
+        self.legacy_site([[entity_add({**entity("customer"), "fields": [vat]})]], old_code=False)
+        self.alias = self.backend.site_resolver.resolve(bpl027.TENANT)
+
+    def compensate(self, steps: list, key: str) -> dict:
+        undo = [prop_step(i, s["params"]["property"], s["params"]["after"], s["params"]["before"])
+                for i, s in enumerate(reversed(steps), 1)]
+        fail = full_step(len(steps) + 1, "location.disable", "/locations/wh_a", WAREHOUSE, 17)
+        inverse = artifact([full_step(1, "location.upsert", "/locations/wh_a", WAREHOUSE, 3),
+                            *[{**u, "seq": i} for i, u in enumerate(undo, 2)]],
+                           kind="inverse", base=revision(self.revision + 1), target=self.revision)
+        fwd = artifact([*steps, fail], base=revision(self.revision), target=self.revision + 1, inverse=inverse)
+        self.adapter.fault("execute", step_seq=len(steps) + 1)
+        return self.run_artifact(fwd, key)
+
+    def test_a_written_label_and_required_step_are_undone_on_the_engine(self) -> None:
+        """The engine reads as before: the field shows its old label and is not mandatory (the undo writes the old values
+        as property setters, so the setter list itself is not compared)."""
+        before, record = field_meta(self.eng, *FIELD), copy.deepcopy(self.adapter.store.get_site(bpl027.TENANT).config)
+        out = self.compensate([prop_step(1, "/labels/en", "vat_number", "y"), prop_step(2, "/required", False, True)],
+                              "idemp_bpl033_s2_fix2_written")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "compensated", "failed"], out)
+        self.assertEqual(field_meta(self.eng, *FIELD), before, "a written step was undone on the record alone")
+        self.assertEqual(self.adapter.store.get_site(bpl027.TENANT).config, record)
+
+    def test_a_held_unique_is_undone_on_the_record_alone(self) -> None:
+        self.field_row()["unique"] = 1  # the engine field already holds unique; the record says not
+        before, record = engine_view(self.eng), copy.deepcopy(self.adapter.store.get_site(bpl027.TENANT).config)
+        out = self.compensate([prop_step(1, "/unique", False, True)], "idemp_bpl033_s2_fix2_unique")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(engine_view(self.eng), before)
+        self.assertEqual(self.field_row()["unique"], 1)
+        self.assertEqual(self.adapter.store.get_site(bpl027.TENANT).config, record)
+
+
+TIER = {"id": "tier", "type": "select", "labels": {"en": "tier", "ar": "tier"}, "default": "gold",
+        "options": [{"value": "gold", "labels": {"en": "gold", "ar": "gold"}}, {"value": "silver", "labels": {"en": "silver", "ar": "silver"}}]}
+ACTIVE = {"id": "active", "type": "boolean", "labels": {"en": "active", "ar": "active"}, "default": False}
+TIER_FIELD = ("Customer", "custom_tier")
+ACTIVE_FIELD = ("Customer", "custom_active")
+
+
+def choices(*values: str) -> list:
+    return [{"value": v, "labels": {"en": v, "ar": v}} for v in values]
+
+
+def option_step(seq: int, kind: str, value: str | None = None, order: list | None = None, previous: list | None = None
+                ) -> dict:
+    """An option step as the compiler emits it (phases of artifact schema 0.1.0 to 0.3.0)."""
+    pointer = "/entities/customer/fields/tier/options" + (f"/{value}" if value else "")
+    phase = {"option.add": 5, "option.reorder": 6, "option.quarantine": 15}[kind]
+    step = full_step(seq, kind, pointer, {"value": value, "labels": {"en": value, "ar": value}} if value else {}, phase,
+                     parent="customer", impact="destructive" if kind == "option.quarantine" else "config")
+    if value:
+        step["subject"] = {"kind": "option", "id": value, "parents": [{"kind": "entity", "id": "customer"},
+                                                                      {"kind": "field", "id": "tier"}]}
+    else:
+        step["subject"] = {"kind": "field", "id": "tier", "parents": [{"kind": "entity", "id": "customer"}]}
+        step["params"] = {"order": order, "previousOrder": previous if previous is not None else order}
+    return step
+
+
+class TestADefaultTheEngineWouldRefuse(UndoSite):
+    """Eldon 18, 25 (High) and 21, 30, 32 on #938: a choice default outside the choices, or a yes/no default other than
+    unset, true, false, 0, 1, '0' or '1', is refused at plan, at readiness and on execute, before any write, on the field
+    as the earlier steps of the same plan leave it; a yes/no default "on" is written as 1. The simulated engine runs the
+    engine's own default check (`check_illegal_default`), so a step that slips through fails at the write."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add({**entity("customer"), "fields": [TIER, ACTIVE]})]], old_code=False)
+
+    def fwd(self, steps: list, undo: list) -> dict:
+        inverse = artifact([{**u, "seq": i} for i, u in enumerate(undo, 1)], kind="inverse",
+                           base=revision(self.revision + 1), target=self.revision)
+        return artifact([{**s, "seq": i} for i, s in enumerate(steps, 1)], base=revision(self.revision),
+                        target=self.revision + 1, inverse=inverse)
+
+    def tier(self) -> tuple:
+        held = self.eng.get_meta(TIER_FIELD[0]).get_field(TIER_FIELD[1])
+        return getattr(held, "options", None), getattr(held, "default", None)
+
+    def active_default(self):
+        return getattr(self.eng.get_meta(ACTIVE_FIELD[0]).get_field(ACTIVE_FIELD[1]), "default", None)
+
+    def assert_refused_everywhere(self, steps: list, undo: list) -> None:
+        before = engine_view(self.eng), self.tier()
+        plan = self.call("plan", {"artifact": self.fwd(steps, undo)})
+        self.assertEqual(plan["verdict"], "rejected", plan)
+        self.assertIn(("blocked", "unsupported_value_type"), [(s["disposition"], s.get("reasonCode")) for s in plan["steps"]])
+        with self.assertRaises(FrappeBackendError) as ready:
+            self.backend.check_ready(bpl027.TENANT, steps)
+        self.assertEqual(ready.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertTrue(ready.exception.side_effect_free)
+        self.assertEqual((engine_view(self.eng), self.tier()), before)
+
+    def assert_execute_refuses(self, step: dict) -> None:
+        before = engine_view(self.eng), self.tier()
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, step)
+        self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertEqual((engine_view(self.eng), self.tier()), before)
+
+    def test_a_default_outside_the_choices_is_refused_everywhere(self) -> None:
+        step = prop_step(1, "/default", "gold", "lead", "tier")
+        self.assert_refused_everywhere([step], [prop_step(1, "/default", "lead", "gold", "tier")])
+        self.assert_execute_refuses(step)
+
+    def test_new_choices_without_the_current_default_are_refused_everywhere(self) -> None:
+        step = prop_step(1, "/options", choices("gold", "silver"), choices("silver", "bronze"), "tier")
+        self.assert_refused_everywhere([step], [prop_step(1, "/options", choices("silver", "bronze"), choices("gold", "silver"), "tier")])
+        self.assert_execute_refuses(step)
+
+    def test_choices_taken_away_while_the_default_stands_are_refused_everywhere(self) -> None:
+        step = option_step(1, "option.quarantine", "gold")
+        self.assert_refused_everywhere([step], [option_step(1, "option.add", "gold"),
+                                                option_step(2, "option.reorder", order=["gold", "silver"])])
+        self.assert_execute_refuses(step)
+        self.assert_execute_refuses(prop_step(1, "/options", None, None, "tier"))  # an unset leaves no choices
+
+    def test_a_yes_no_default_other_than_on_or_off_is_refused_everywhere(self) -> None:
+        for value in ("yes", "True", "2", 2, -1, 0.5):
+            with self.subTest(default=value):
+                step = prop_step(1, "/default", False, value, "active")
+                self.assert_refused_everywhere([step], [prop_step(1, "/default", value, False, "active")])
+                self.assert_execute_refuses(step)
+
+    def test_the_predicate_follows_the_engine_rule(self) -> None:
+        from change_engine.adapter.frappe_backend import illegal_default
+        for value in (None, "", True, False, 0, 1, "0", "1"):
+            self.assertFalse(illegal_default("Check", None, value), value)
+        for value in ("yes", "True", "2", 2, 0.5, [1]):
+            self.assertTrue(illegal_default("Check", None, value), value)
+        self.assertFalse(illegal_default("Select", "a\nb", "b"))
+        self.assertFalse(illegal_default("Select", "gold\nsilver", ""))
+        self.assertTrue(illegal_default("Select", "gold\nsilver", "bronze"))
+        self.assertTrue(illegal_default("Select", "", "gold"))
+        self.assertTrue(illegal_default("Select", "1\n2", 1))
+        self.assertFalse(illegal_default("Data", None, "anything"))
+
+    def test_an_added_choice_then_that_default_passes_and_rolls_back(self) -> None:
+        steps = [option_step(1, "option.add", "bronze"), option_step(2, "option.reorder", order=["gold", "silver", "bronze"], previous=["gold", "silver", "bronze"]),
+                 prop_step(3, "/default", "gold", "bronze", "tier")]
+        undo = [prop_step(1, "/default", "bronze", "gold", "tier"), option_step(2, "option.quarantine", "bronze")]
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [steps[0], steps[2]]), set(), "the add alone counts")
+        self.backend.check_ready(bpl027.TENANT, steps)
+        fwd = self.fwd(steps, undo)
+        out = self.run_artifact(fwd, "idemp_bpl033_s2_fix2_addc")
+        self.assertEqual(out["status"], "applied", out)
+        self.assertEqual(self.tier(), ("gold\nsilver\nbronze", "bronze"))
+        back = self.run_artifact(fwd, "idemp_bpl033_s2_fix2_addc_back", operation="rollback")
+        self.assertEqual((back["status"], back["site"]["state"]), ("applied", "ready"), back)
+        self.assertEqual(self.tier(), ("gold\nsilver", "gold"))
+
+    def test_the_default_moved_first_lets_the_old_choice_go(self) -> None:
+        steps = [prop_step(1, "/default", "gold", "silver", "tier"), option_step(2, "option.quarantine", "gold")]
+        undo = [option_step(1, "option.add", "gold"), option_step(2, "option.reorder", order=["gold", "silver"]),
+                prop_step(3, "/default", "silver", "gold", "tier")]
+        self.backend.check_ready(bpl027.TENANT, steps)
+        out = self.run_artifact(self.fwd(steps, undo), "idemp_bpl033_s2_fix2_moved")
+        self.assertEqual(out["status"], "applied", out)
+        self.assertEqual(self.tier(), ("silver", "silver"))
+
+    def test_a_field_added_then_its_default_set_in_one_list(self) -> None:
+        """`field.add` then `/default` of that field in one list: readiness and the plan's read judge the default on the
+        field as the add defines it. (The plan itself answers `subject_missing` for a `set_property` of a field the same
+        artifact adds, as before this round: the compiler folds such a default into the definition.)"""
+        level = {"id": "level", "type": "select", "labels": {"en": "level", "ar": "level"}, "options": choices("low", "high")}
+        add = full_step(1, "field.add", "/entities/customer/fields/level", level, 5, parent="customer",
+                        impact="data_shape", ddl="additive")
+        for value, ok in (("high", True), ("lead", False)):
+            with self.subTest(default=value):
+                steps = [add, prop_step(2, "/default", None, value, "level")]
+                self.assertEqual(self.backend.default_refusals(bpl027.TENANT, steps), set() if ok else {1})
+                if ok:
+                    self.backend.check_ready(bpl027.TENANT, steps)
+                else:
+                    with self.assertRaises(FrappeBackendError) as err:
+                        self.backend.check_ready(bpl027.TENANT, steps)
+                    self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        bad = full_step(1, "field.add", "/entities/customer/fields/level", {**level, "default": "lead"}, 5,
+                        parent="customer", impact="data_shape", ddl="additive")
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [bad]), {0})
+        self.assert_execute_refuses(bad)
+
+    def test_compensation_goes_back_to_the_old_default_without_a_lock(self) -> None:
+        """The default moves to b and the choices become b, c; a later step fails: the choices come back first, then the
+        old default a, so no write meets a default that is not a choice."""
+        steps = [prop_step(1, "/default", "gold", "silver", "tier"),
+                 prop_step(2, "/options", choices("gold", "silver"), choices("silver", "bronze"), "tier"),
+                 full_step(3, "location.disable", "/locations/wh_a", WAREHOUSE, 17)]
+        undo = [full_step(1, "location.upsert", "/locations/wh_a", WAREHOUSE, 3),
+                prop_step(2, "/options", choices("silver", "bronze"), choices("gold", "silver"), "tier"),
+                prop_step(3, "/default", "silver", "gold", "tier")]
+        before = self.tier()
+        self.adapter.fault("execute", step_seq=3)
+        out = self.run_artifact(self.fwd(steps, undo), "idemp_bpl033_s2_fix2_comp")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(self.tier(), before)
+
+    def test_a_rollback_that_would_meet_an_old_default_is_refused_at_plan(self) -> None:
+        """The same forward, but its stored inverse puts the default back before the choices: the rollback would write a
+        default that is not a choice, so the forward is refused at plan (and the inverse alone at readiness)."""
+        steps = [prop_step(1, "/default", "gold", "silver", "tier"),
+                 prop_step(2, "/options", choices("gold", "silver"), choices("silver", "bronze"), "tier")]
+        undo = [prop_step(1, "/default", "silver", "gold", "tier"),
+                prop_step(2, "/options", choices("silver", "bronze"), choices("gold", "silver"), "tier")]
+        plan = self.call("plan", {"artifact": self.fwd(steps, undo)})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                         [("blocked", "unsupported_value_type")] * 2)
+        self.backend.check_ready(bpl027.TENANT, steps)  # the forward alone is fine
+        for step in steps:
+            self.backend.execute_step(bpl027.TENANT, step)
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.check_ready(bpl027.TENANT, undo)
+        self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+
+    def test_a_step_whose_undo_writes_a_default_that_is_no_choice_is_refused(self) -> None:
+        """Its `before` is where its undo puts the field back: a `before` outside the choices would lock compensation."""
+        step = prop_step(1, "/default", "zz", "silver", "tier")
+        self.assert_refused_everywhere([step], [prop_step(1, "/default", "silver", "zz", "tier")])
+
+    def test_a_yes_no_default_on_is_written_as_1_and_rolled_back_to_0(self) -> None:
+        from change_engine.adapter.simulated_frappe import engine_cint
+        self.assertEqual(engine_cint(self.active_default()), 0)
+        steps, undo = [prop_step(1, "/default", False, True, "active")], [prop_step(1, "/default", True, False, "active")]
+        fwd = self.fwd(steps, undo)
+        out = self.run_artifact(fwd, "idemp_bpl033_s2_fix2_on")
+        self.assertEqual(out["status"], "applied", out)
+        self.assertEqual((engine_cint(self.active_default()), str(self.active_default())), (1, "1"))
+        back = self.run_artifact(fwd, "idemp_bpl033_s2_fix2_on_back", operation="rollback")
+        self.assertEqual(back["status"], "applied", back)
+        self.assertEqual((engine_cint(self.active_default()), str(self.active_default())), (0, "0"))
+
+    def test_a_new_yes_no_field_on_by_default_holds_1(self) -> None:
+        from change_engine.adapter.simulated_frappe import engine_cint
+        flag = {"id": "flag", "type": "boolean", "labels": {"en": "flag", "ar": "flag"}, "default": True}
+        self.backend.execute_step(bpl027.TENANT, full_step(1, "field.add", "/entities/customer/fields/flag", flag, 5,
+                                                           parent="customer", impact="data_shape", ddl="additive"))
+        held = getattr(self.eng.get_meta("Customer").get_field("custom_flag"), "default", None)
+        self.assertEqual((engine_cint(held), str(held)), (1, "1"))

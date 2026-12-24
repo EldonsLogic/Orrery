@@ -36,8 +36,9 @@ _NAME = (r"(?<![A-Za-z0-9])[A-Za-z0-9_.-]{0,64}?"
          r"(?:password|passwd|passphrase|(?<![A-Za-z])pass|pwd|credentials?|secret|api[_-]?key|access[_-]?key|private[_-]?key|token)(?:[_-]?(?:key|value))?")
 QUOTED = re.compile(rf"""(?i){_NAME}["']?\]?\s*(?::=|=>|[:=])\s*[bru]{{0,2}}(["'])(?P<value>[^"'\s$<{{][^"'\s]{{7,}})\1""")
 BARE = re.compile(rf"""(?i)^\s*(?:-\s+)?(?://[^\s=]{{1,200}}:)?(?:(?:export|env|arg|set)\s+)?{_NAME}\s*[:=]\s*(?P<value>[^\s"'$<{{(\[*&#][^\s"'#]{{7,}})\s*(?:#.*)?$""")
-_END = r"<>(){}\[\]`,\\"
-INNER = re.compile(rf"""(?i)["'?&;]\s?{_NAME}=(?P<value>[^\s"'?&;$*%{_END}][^\s"'?&;{_END}]{{7,}})(?=["'?&;)>,}}`\]\\\s]|$)""")
+# The value may hold a bracket or a comma, so these may follow it but do not cut it. "?" must stay among them: it also starts a
+# match, and without it a line of repeated "?token=" takes minutes.
+INNER = re.compile(rf"""(?i)["'?&;]\s?{_NAME}=(?P<value>[^\s"'&;$<{{(\[*%\\][^\s"'&;<{{(\\]{{7,}})(?=["'?&;)>,}}`\]\\\s]|$)""")
 URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]{0,20}://[^\s/:@"'<>{}$]{0,64}:(?P<value>[^\s/@"'<>{}$]{6,})@""")
 CONFIG = re.compile(r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.(?:ya?ml|ini|cfg|conf|cnf|toml|properties|env|sh|bash|md)|Dockerfile[^/]*|\.npmrc|\.pypirc)$")
 LOOKS_REAL = re.compile(r"[0-9].*[A-Za-z]|[A-Za-z].*[0-9]|[a-z][A-Z]|[!@#%^&*+=]")

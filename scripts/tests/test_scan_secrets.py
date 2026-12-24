@@ -57,10 +57,18 @@ class Names(unittest.TestCase):
             with self.subTest(line=line.replace(V, "...")):
                 self.assertTrue(labels(line))
 
+    def test_a_sign_inside_the_value_does_not_cut_it(self):
+        for sign in "),>]}`?:/@#!":
+            for at in (1, 4, 7, 14):
+                value = V[:at] + sign + V[at:]
+                for line in (f'dsn = "Server=x;Password={value};Port=1"', f"see https://h/x?token={value} there"):
+                    with self.subTest(sign=sign, at=at):
+                        self.assertIn(value, [v for _, v in SCAN.findings("a.py", line)])
+
     def test_a_long_line_is_read_to_its_end_and_in_time(self):
         self.assertTrue(labels(" " * 25_000 + f'password = "{V}"'))
         self.assertTrue(labels("x" * 25_000 + f' DB_PASSWORD = "{V}"'))
-        for line in ("password=" + "a" * 100_000, f"?token={V}" * 10_000, "-eyJaaaaaaaaaaaa" * 20_000):
+        for line in ("password=" + "a" * 100_000, f"?token={V}" * 10_000 + "(", "-eyJaaaaaaaaaaaa" * 20_000):
             with self.subTest(line=line[:16]):  # each took from 14 seconds to minutes before its pattern was bounded
                 start = time.monotonic()
                 labels(line, "a.yml")

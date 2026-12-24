@@ -472,8 +472,8 @@ def test_payment_error_codes_are_tied_to_their_event_type(key, field, bad):
     assert not validate_event(stamp(ev, 1)).ok
 
 
-MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "consent.recorded",
-                   "consent.revoked"}
+MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "message.withdrawn",
+                   "consent.recorded", "consent.revoked"}
 
 
 def test_messaging_types_registered_and_domains_reserved():

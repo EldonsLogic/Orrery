@@ -349,7 +349,7 @@ def derived_rate(qty, amount, rate_precision, *, currency_precision):
     """Q-551: unit rate derived from the stated line value at the engine's rate precision.
 
     Rounds half up (ADR-0033); the engine's rate precision and rounding are UNVERIFIED
-    until the bench run, so callers pass the precision in. No code calls this yet.
+    until the bench run, so callers pass the precision in. Preview calls it for every Stock row.
     qty and amount must be finite Decimals (qty above zero, amount not negative).
     The engine books qty x rate, so a rate whose booked value at currency precision
     does not give the stated value back is refused (IMP-PRECISION): totals reconcile exactly.
@@ -368,7 +368,12 @@ def derived_rate(qty, amount, rate_precision, *, currency_precision):
     return rate
 
 
-def _reconcile_controls(rows, tb_account_keys, detail_accounts):
+# Eldon D20: decimals the engine keeps for a unit price. UNVERIFIED: the bench proof of the
+# engine's price decimals belongs to the posting slice; about 9 are needed (2 refused 89 percent).
+RATE_PRECISION = 9
+
+
+def _reconcile_controls(rows, tb_account_keys, detail_accounts, currency_precision):
     """Verify exact TB balance and per-account control reconciliation."""
     with localcontext(Context(prec=128)):
         totals = {k: Decimal(0) for k in ("debit", "credit", "ar", "ap", "stock")}
@@ -388,9 +393,14 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts):
         for control, entity in (("ar", "AR"), ("ap", "AP"), ("stock", "Stock")):
             controls_for_type = tb_controls[control]
             detail_totals, detail_counts = {}, {}
-            for row, acct_key in zip(rows.get(entity, []), detail_accounts[entity]):
+            for idx, (row, acct_key) in enumerate(zip(rows.get(entity, []), detail_accounts[entity]), 1):
                 if acct_key is None or acct_key not in controls_for_type:
                     fail("IMP-RECONCILE")
+                if entity == "Stock":
+                    try:  # a check only: the price is never stored or hashed here
+                        derived_rate(row["qty"], row["amount"], RATE_PRECISION, currency_precision=currency_precision)
+                    except ImportFailure as exc:
+                        raise ImportFailure(exc.code, where={"list": "Stock", "rows": [idx]}) from None
                 val = row["amount"]  # Q-551: the stated line value is authoritative, never qty * rate
                 totals[control] += val
                 detail_totals[acct_key] = detail_totals.get(acct_key, Decimal(0)) + val
@@ -505,7 +515,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
     """Validate a complete batch and return canonical plan material plus totals."""
     meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(source, max_rows, currency_lookup)
     changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
-    totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts)
+    totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts, meta["currency_precision"])
     report, detected_groups = _upstream(source, datasets, raw_rows, meta)
     source_material = {**meta, "datasets": submitted_rows, "prevalidation": report, "version": 2}
     source_digest = hashlib.sha256(canonical(source_material).encode("utf-8")).hexdigest()
@@ -586,14 +596,16 @@ def stage_part(source, max_rows, currency_lookup):
 
 
 def _part_pointer(exc, offsets):
-    """Turn claim-wide row numbers of a twin into part numbers and rows within that part."""
-    where = dict(exc.duplicate)
+    """Turn claim-wide row numbers of a twin or a refused row into part numbers and rows within that part."""
+    where = dict(exc.duplicate if exc.duplicate is not None else exc.where)
     pointers = []
     for row in where["rows"]:
         part, start = max((p, s) for p, s in offsets[where["list"]] if s < row)
         pointers.append((part, row - start))
     where["rows"], where["parts"] = [r for _, r in pointers], [p for p, _ in pointers]
-    return ImportFailure("IMP-DUPLICATE", duplicate=where)
+    if exc.duplicate is not None:
+        return ImportFailure("IMP-DUPLICATE", duplicate=where)
+    return ImportFailure(exc.code, where=where)
 
 
 def prepare_parts(parts, max_rows, lookup, currency_lookup):
@@ -622,11 +634,11 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup):
         fail()  # a claim in parts is an opening: masters alone go in one batch
     try:
         changes, references, master_update_fields, tb_keys, detail_accounts = master_context(merged, clears, lookup)
+        totals, reconciliations = _reconcile_controls(merged, tb_keys, detail_accounts, meta0["currency_precision"])
     except ImportFailure as exc:
-        if exc.duplicate is None:
+        if exc.duplicate is None and exc.where is None:
             raise
         raise _part_pointer(exc, offsets) from None
-    totals, reconciliations = _reconcile_controls(merged, tb_keys, detail_accounts)
     source_digest = hashlib.sha256(canonical({**meta0, "parts": digests, "version": 3}).encode("utf-8")).hexdigest()
     plan = {**meta0, "datasets": merged, "parts": digests, "version": 3,
             "master_changes": changes, "references": references, "source_digest": source_digest}
@@ -634,7 +646,7 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup):
     plan["pending_plan_hash"] = digest
     return plan, {"ok": True, "errors": [], "company": meta0["company"],
                   "posting_date": meta0["posting_date"], "currency": meta0["currency"],
-                  "parts": len(digests), "counts": counts,
+                  "parts": len(digests), "name_check": "per_part", "counts": counts,
                   "totals": {k: format(v, "f") for k, v in totals.items()},
                   "reconciliations": reconciliations, "plan_hash": digest, "owner_confirmed_distinct": [],
                   "master_updates": len(master_update_fields), "master_update_fields": master_update_fields}

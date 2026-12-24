@@ -73,3 +73,36 @@ Unknown.
 ## Next step
 - ERP-013 slice 2b: owner confirmation of near-duplicate names within a part.
 - Then slice B, the live adapter, and slice C, the bench evidence. See the result file in coordinator state.
+
+## Fix round 1 (coordinator 232)
+Builder: Claude Opus 5.5; advisor consulted twice. Points from the round 1 review (Claude Sonnet 5.5) and Eldon's #922 notes.
+- H1 closed: one-part `apply` refuses `IMP-CONFLICT` when a staged claim of the tenant holds its batch id
+  (`batch_id_staged`, placed after the opening block and before the plan-hash compare, so masters-only
+  batches are covered); `withdraw_parts` is refused only when this claim posted (`opening_posted`: tenant,
+  company, batch id). The cross-company refusal equals an ordinary reuse in code and text (whole `to_dict`).
+  Staging already had the mirror check (one batch id per tenant); now tested the same way.
+- L1: `"name_check": "per_part"` in the parts preview only (not in the plan, hashes unchanged); README and ADR text.
+- L2: ADR-0046 names withdraw as an addition. L3: named in the README, no code.
+- D20: `derived_rate` runs for each stock row at 9 price decimals (UNVERIFIED, bench proof in the posting
+  slice); a refusal names the row (`where`, with `parts` in a claim). D19: line-twin text for TrialBalance,
+  AR, AP and Stock (Arabic unreviewed). D8: a store that cannot be written gives `IMP-RECOVERY` and closes.
+- D4 and D13 left whole for the next slice. Q-946: the three left-out items added, no answer.
+- New tests sit in the files CI already runs (`test_erp_013_opening_parts.py`, `test_erp_013_review_fix1.py`).
+- One-part digests and plan hashes: unchanged (pinned test passes).
+- Breaks, one at a time in one scratch copy (deleted after):
+  - H1a apply batch-id check removed -> CAUGHT by test_batch_id_of_a_staged_claim_is_refused_for_another_company_without_saying_why, test_masters_only_batch_under_a_staged_claims_id_is_refused_and_withdraw_still_works[2,3]
+  - H1b check moved inside the opening block -> CAUGHT by test_masters_only_batch_under_a_staged_claims_id_is_refused_and_withdraw_still_works[2,3]
+  - H1c withdraw back on any journal -> CAUGHT by test_withdraw_is_refused_only_when_this_claim_posted
+  - H1d withdraw lookup without company -> CAUGHT by test_withdraw_is_refused_only_when_this_claim_posted
+  - H1e withdraw posted check removed -> CAUGHT by test_staging_and_withdraw_after_posting_are_refused
+  - H1f staged lookup on the wrong batch id -> CAUGHT by the three H1a tests
+  - L1 name_check removed -> CAUGHT by test_preview_of_parts_says_names_are_compared_per_part
+  - D20 call removed -> CAUGHT by test_stock_row_whose_price_does_not_give_the_value_back_is_named, test_stock_price_refusal_in_parts_names_the_part_and_row
+  - D20 row number fixed at 1 -> CAUGHT by test_stock_price_refusal_in_parts_names_the_part_and_row
+  - D20 parts pointer skipped -> CAUGHT by test_stock_price_refusal_in_parts_names_the_part_and_row
+  - D20 where dropped in apply recheck -> CAUGHT by test_confirm_and_the_recheck_in_apply_keep_the_named_row (missed at first; test added)
+  - D20 where dropped in confirm -> CAUGHT by test_confirm_and_the_recheck_in_apply_keep_the_named_row
+  - D20 where dropped in the parts paths -> CAUGHT by test_stock_price_refusal_in_parts_names_the_part_and_row
+  - D19 text choice -> CAUGHT by test_twin_lines_of_an_opening_list_get_their_own_text, test_twin_lines_across_parts_get_the_line_text, test_balance_rows_twice_for_one_account_or_party_name_both_rows
+  - D8 IMP-RECOVERY removed -> CAUGHT by test_write_protected_store_without_meta_fails_closed
+  - D8 close removed -> CAUGHT by test_write_protected_store_without_meta_fails_closed

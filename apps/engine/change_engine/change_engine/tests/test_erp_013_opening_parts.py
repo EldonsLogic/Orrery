@@ -425,3 +425,111 @@ def test_raw_body_entry_runs_the_part_stages(store):
     assert importer.preview_parts(dict(CLAIM, part=1))["errors"][0]["code"] == "IMP-SCHEMA"
     assert call(importer, "apply_parts", json.dumps(CLAIM), confirmed_by="reviewer",
                 plan_hash=preview["plan_hash"])["status"] == "applied"
+
+
+# PR #932 review round 1 (H1, L1) and Eldon D19, D20 in parts.
+
+MASTERS_ONLY = {"Customer": [{"customer_code": "M1", "customer_name": "Masters only"}]}
+
+
+def other_co_user(tmp_path):
+    """A second user of the same tenant who may only act for Other Co."""
+    return SQLiteImportBackend(str(tmp_path / "claim.db"), company_currencies=COMPANIES, session=lambda: {
+        "user_id": "other-user", "human": True, "tenant_id": "tenant-a",
+        "companies": ["Other Co"], "roles": ["Accounts Manager"]})
+
+
+def apply_as(importer, source):
+    """Preview, then apply as the store's own user."""
+    return importer.apply(source, confirmed_by=importer.backend.identity()["user_id"],
+                          plan_hash=importer.preview(source)["plan_hash"])
+
+
+def ordinary_reuse(importer):
+    """The refusal for a batch id already posted with another plan."""
+    apply_as(importer, batch(MASTERS_ONLY, company="Other Co", batch_id="used"))
+    return code_of(apply_as, importer, batch({"Customer": [{"customer_code": "M2"}]}, company="Other Co", batch_id="used"))
+
+
+# H1: a reused batch id must not lock a company's opening.
+
+def test_batch_id_of_a_staged_claim_is_refused_for_another_company_without_saying_why(store, tmp_path):
+    OpeningImporter(store).stage(small()[0])  # Synthetic Trading, part 1 of 3, opening-1
+    with other_co_user(tmp_path) as other_store:
+        other = OpeningImporter(other_store)
+        refused = code_of(apply_as, other, batch(company="Other Co"))  # an opening under opening-1
+        reuse = ordinary_reuse(other)
+        assert refused.to_dict() == reuse.to_dict() and refused.code == "IMP-CONFLICT"
+        assert {r["entity"] for r in posted(store, "Other Co")} == {"Customer"}  # only the "used" masters
+        assert apply_as(other, batch(company="Other Co", batch_id="other-1"))["status"] == "applied"  # claim rolled back
+    importer = OpeningImporter(store)
+    stage_all(importer, small()[1:])
+    assert post(importer)["status"] == "applied"
+
+
+@pytest.mark.parametrize("staged", [2, 3])
+def test_masters_only_batch_under_a_staged_claims_id_is_refused_and_withdraw_still_works(store, staged):
+    importer = OpeningImporter(store)
+    stage_all(importer, small()[:staged])
+    assert code_of(apply, importer, batch(MASTERS_ONLY)).code == "IMP-CONFLICT"  # same company, opening-1
+    assert posted(store) == [] and store.journal("tenant-a", "opening-1") is None
+    assert importer.withdraw_parts(dict(CLAIM))["status"] == "withdrawn"
+    stage_all(importer, small())
+    assert post(importer)["status"] == "applied"
+
+
+def test_withdraw_is_refused_only_when_this_claim_posted(store):
+    importer = OpeningImporter(store)
+    stage_all(importer, small())
+    with store.transaction():  # a store written before the fix: another company posted under opening-1
+        store.conn.execute("INSERT INTO import_batches (tenant_id, batch_id, company, plan_hash, confirmed_by, status)"
+                           " VALUES ('tenant-a', 'opening-1', 'Other Co', ?, 'x', 'applied')", ("0" * 64,))
+        store.conn.execute("INSERT INTO import_openings VALUES ('tenant-a', 'Other Co', 'opening-1')")
+    assert importer.withdraw_parts(dict(CLAIM))["status"] == "withdrawn"
+    assert importer.stage(dict(small()[0], batch_id="opening-2"))["status"] == "staged"
+
+
+def test_staging_under_a_batch_id_in_use_says_nothing_about_its_holder(store, tmp_path):
+    OpeningImporter(store).stage(small()[0])
+    with other_co_user(tmp_path) as other_store:
+        other = OpeningImporter(other_store)
+        held = code_of(other.stage, dict(small()[0], company="Other Co"))  # opening-1, held by Synthetic's claim
+        apply_as(other, batch(MASTERS_ONLY, company="Other Co", batch_id="used"))
+        journal = code_of(other.stage, dict(small()[0], company="Other Co", batch_id="used"))
+        assert held.to_dict() == journal.to_dict() and held.code == "IMP-CONFLICT"
+
+
+# L1: the preview says names are compared inside each part only.
+
+def test_preview_of_parts_says_names_are_compared_per_part(store):
+    importer = OpeningImporter(store)
+    stage_all(importer, small())
+    assert importer.preview_parts(dict(CLAIM))["name_check"] == "per_part"
+    assert "name_check" not in importer.preview(batch(batch_id="single", company="Other Co"))
+
+
+# Eldon D20 in parts: the refused price row names its part.
+
+def test_stock_price_refusal_in_parts_names_the_part_and_row(store):
+    importer = OpeningImporter(store)
+    whole = stock_batch()["datasets"]
+    stock = [{"item_code": "I1", "warehouse": "W1", "qty": "3", "amount": "60.00"},
+             {"item_code": "I2", "warehouse": "W1", "qty": "3000000000", "amount": "40.00"}]
+    stage_all(importer, [
+        part({"Account": whole["Account"], "TrialBalance": whole["TrialBalance"]}, 1, 2),
+        part({"Item": [{"item_code": "I1"}, {"item_code": "I2"}], "Warehouse": whole["Warehouse"], "Stock": stock}, 2, 2),
+    ])
+    error = importer.preview_parts(dict(CLAIM))["errors"][0]
+    assert (error["code"], error["where"]) == ("IMP-PRECISION", {"list": "Stock", "rows": [2], "parts": [2]})
+    failure = code_of(importer.apply_parts, dict(CLAIM), confirmed_by="reviewer", plan_hash="0" * 64)
+    assert failure.where == {"list": "Stock", "rows": [2], "parts": [2]} and posted(store) == []
+
+
+# Eldon D19 in parts.
+
+def test_twin_lines_across_parts_get_the_line_text(store):
+    importer = OpeningImporter(store)
+    stage_all(importer, small(ar2_to="C1"))
+    error = importer.preview_parts(dict(CLAIM))["errors"][0]
+    assert error["duplicate"]["list"] == "AR" and error["messages"]["en"].startswith("Two lines are")
+    assert error["ar_review"] == "unreviewed_arabic"

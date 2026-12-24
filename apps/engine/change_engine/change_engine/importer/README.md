@@ -140,9 +140,13 @@ books quantity times rate, so a rate whose booked value, rounded half up at
 currency precision, does not give the stated value back is refused
 (`IMP-PRECISION`; for example 200.00 for 3 pieces gives 66.67, which books 200.01),
 so totals reconcile exactly. It also refuses a quantity of zero or below, a negative
-value and any input that is not a finite `Decimal` (`IMP-NUMBER`). No code calls
-it yet; slice B uses it when posting is built. The engine's rate precision and its own
-stock rounding stay UNVERIFIED until the bench run. The market accountant has
+value and any input that is not a finite `Decimal` (`IMP-NUMBER`). Preview and
+apply call it for every stock row at 9 price decimals (Eldon D20), as a check only:
+the price is neither stored nor hashed, so plan hashes do not change. A row whose
+price does not give its value back is refused and named
+(`IMP-PRECISION` with `"where": {"list": "Stock", "rows": [n]}`, plus `"parts"` for
+a claim in parts). The bench proof of how many price decimals the engine keeps, and
+its own stock rounding, stay UNVERIFIED and belong to the posting slice. The market accountant has
 not yet confirmed this rule (Q-551), so live use stays refused. Arithmetic
 uses up to 38 significant input digits and an independent 128-digit Decimal
 context. Q-478 tracks how to import negative opening balances. No tax,
@@ -292,7 +296,10 @@ claim holds at most `max_rows`, 10,000 rows).
    is refused (`IMP-CONFLICT`), and a part of another claim for a company that
    already has one is refused (`IMP-OPENING-CONFLICT`). A part whose rerun finds
    near-duplicate names is refused (`IMP-REPORT`): owner confirmation of a part
-   is not built yet.
+   is not built yet. A batch id that is already in use, by a posted batch or by a
+   claim of any company of the tenant, is refused with the same `IMP-CONFLICT`,
+   which says nothing about who holds it. Staging after the claim posted is refused
+   (`IMP-CONFLICT`) even for an identical part, not `already_staged`; harmless.
 2. `preview_parts(claim)` and `apply_parts(claim, confirmed_by=..., plan_hash=...)`
    take `{"tenant_id", "company", "batch_id"}`. With a part missing they refuse
    (`IMP-PARTS`) and nothing posts. Otherwise every stored part is checked again
@@ -301,6 +308,10 @@ claim holds at most `max_rows`, 10,000 rows).
    exact balance, each control account against its details, stock against its
    account, twins and references across parts (Q-556 rules). A twin names the
    list, the rows and the parts (`{"list": "Customer", "rows": [2, 2], "parts": [1, 2]}`).
+   The preview says `"name_check": "per_part"`: near-duplicate names were compared
+   inside each part only. Two lines of an opening list (TrialBalance, AR, AP, Stock)
+   for one account, customer, supplier or item are refused with their own text: add
+   them together into one line (Eldon D19).
 3. `apply_parts` posts everything in one transaction with the opening claim and
    the journal, or nothing. A repeat returns `already_applied`; two callers at
    once, one posts. The approval hash covers every row and every part
@@ -308,19 +319,28 @@ claim holds at most `max_rows`, 10,000 rows).
    A claim with no opening rows is refused (`IMP-SCHEMA`); masters alone go in one batch.
 4. `withdraw_parts(claim)` drops an unposted claim and its parts, so a corrected set
    can be sent (a part cannot be changed in place). It records who withdrew which
-   part fingerprints. A posted claim cannot be withdrawn (`IMP-CONFLICT`).
+   part fingerprints. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
+   one-part batch under the claim's id, of any company, is refused instead (see 1),
+   so it can no longer lock the company's opening. A repeat `apply_parts` that returns
+   `already_applied` compares the plan hash only, which covers every part; harmless.
 
 Near-duplicate names are only compared within a part, never across parts
-(the budget forbids it). A claim in parts and a one-part opening hold the
-company in turn. The one-part path, its fingerprints and its stored records are
-unchanged; the store gains three tables (`import_claims`, `import_claim_parts`,
+(the budget forbids it). Per-customer balances can then be split over two spellings
+of one customer in two parts; the total stays right. Exact twins (Q-556 rules) are
+still refused across parts. A claim in parts and a one-part opening hold the
+company in turn. One-part fingerprints, plan hashes and stored records are
+unchanged; the one-part path now refuses more (a batch id held by a claim, a stock
+price that does not give its value back) and may name a row (`where`). The store gains three tables (`import_claims`, `import_claim_parts`,
 `import_claim_withdrawals`).
 
 ## Still open
 
 The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
 rule of Q-551, so live use stays refused. Production wiring waits for the live
-adapter, the bench evidence and ADR-0039.
+adapter, the bench evidence and ADR-0039. Before a screen uses the importer, every
+refusal must give the list, the row and the field, and name an invisible sign in a
+name as such (Eldon D4, D13); today only twins and stock prices name a row. That
+work is left whole for the next slice.
 
 Run from the repository root:
 

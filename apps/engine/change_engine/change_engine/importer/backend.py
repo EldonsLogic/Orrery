@@ -52,6 +52,8 @@ class ImportBackend(Protocol):
     def stage_part(self, tenant_id: str, company: str, batch_id: str, context: dict,
                    number: int, of: int, digest: str, source: dict) -> None: ...
     def withdraw_parts(self, tenant_id: str, company: str, batch_id: str, user_id: str) -> None: ...
+    def batch_id_staged(self, tenant_id: str, batch_id: str) -> bool: ...
+    def opening_posted(self, tenant_id: str, company: str, batch_id: str) -> bool: ...
 
 
 class SQLiteImportBackend:
@@ -75,6 +77,23 @@ class SQLiteImportBackend:
         except BaseException:
             self.conn.close()
             raise
+        try:
+            self._create_tables()
+        except BaseException as exc:
+            self.conn.close()  # Eldon D8: a store that cannot be written (read-only, full) fails closed
+            if isinstance(exc, sqlite3.Error):
+                raise ImportFailure("IMP-RECOVERY") from None
+            raise
+        # Older offline databases keep their journal; missing source evidence fails
+        # closed on retries. Existing opening records are checked by claim_opening.
+        try:
+            self._stamp_key_rules()
+        except BaseException:
+            self.conn.close()
+            raise
+        self._migrate(company_currencies)
+
+    def _create_tables(self):
         self.conn.executescript("""
             CREATE TABLE IF NOT EXISTS import_companies (
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, currency TEXT NOT NULL,
@@ -116,13 +135,8 @@ class SQLiteImportBackend:
                 seq INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, batch_id TEXT NOT NULL,
                 plan_hash TEXT NOT NULL, code TEXT NOT NULL, user_id TEXT NOT NULL);
         """)
-        # Older offline databases keep their journal; missing source evidence fails
-        # closed on retries. Existing opening records are checked by claim_opening.
-        try:
-            self._stamp_key_rules()
-        except BaseException:
-            self.conn.close()
-            raise
+
+    def _migrate(self, company_currencies):
         with self.transaction():
             batch_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(import_batches)")}
             if "source_digest" not in batch_cols:
@@ -382,6 +396,16 @@ class SQLiteImportBackend:
         self.conn.execute("DELETE FROM import_claim_parts WHERE tenant_id=? AND company=?", (tenant_id, company))
         self.conn.execute("DELETE FROM import_claims WHERE tenant_id=? AND company=? AND batch_id=?",
                           (tenant_id, company, batch_id))
+
+    def batch_id_staged(self, tenant_id: str, batch_id: str) -> bool:
+        """Whether any claim in parts of the tenant holds this batch id (caller holds the transaction)."""
+        return self.conn.execute("SELECT 1 FROM import_claims WHERE tenant_id=? AND batch_id=?",
+                                 (tenant_id, batch_id)).fetchone() is not None
+
+    def opening_posted(self, tenant_id: str, company: str, batch_id: str) -> bool:
+        """Whether this company's opening was posted under this batch id (caller holds the transaction)."""
+        return self.conn.execute("SELECT 1 FROM import_openings WHERE tenant_id=? AND company=? AND batch_id=?",
+                                 (tenant_id, company, batch_id)).fetchone() is not None
 
     def record_failure(self, tenant_id: str, batch_id: str, plan_hash: str, code: str, *, user_id: str) -> None:
         """Append a sanitized failed-attempt record with the authenticated actor."""

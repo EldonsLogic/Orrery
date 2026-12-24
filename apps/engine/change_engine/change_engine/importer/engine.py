@@ -160,7 +160,8 @@ class OpeningImporter:
         except Exception as exc:
             code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-            raise ImportFailure(code, duplicate=exc.duplicate if isinstance(exc, ImportFailure) else None) from None
+            raise ImportFailure(code, duplicate=exc.duplicate if isinstance(exc, ImportFailure) else None,
+                                where=exc.where if isinstance(exc, ImportFailure) else None) from None
 
     def apply(self, source: dict, *, confirmed_by: str | None = None, plan_hash: str | None = None) -> dict:
         """Confirm and atomically apply an exact plan, including prior master state.
@@ -221,6 +222,10 @@ class OpeningImporter:
                     if self.backend.claim_parts(tenant, plan["company"]) is not None:
                         raise ImportFailure("IMP-OPENING-CONFLICT")  # an opening in parts holds the company
                     self.backend.claim_opening(tenant, plan["company"], batch_id)
+                if self.backend.batch_id_staged(tenant, batch_id):
+                    # A claim in parts holds this batch id (any company, masters-only batches too):
+                    # the same refusal as any reused batch id, so nothing is said about that claim.
+                    raise ImportFailure("IMP-CONFLICT")
                 if not hmac.compare_digest(plan_hash, preview["plan_hash"]):
                     raise ImportFailure("IMP-CONFIRM")
                 self._write(tenant, plan, plan_hash, user_id)
@@ -228,7 +233,8 @@ class OpeningImporter:
         except Exception as exc:
             code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-            raise ImportFailure(code, duplicate=exc.duplicate if isinstance(exc, ImportFailure) else None) from None
+            fields = {"duplicate": exc.duplicate, "where": exc.where} if isinstance(exc, ImportFailure) else {}
+            raise ImportFailure(code, **fields) from None
 
     def _write(self, tenant, plan, plan_hash, user_id):
         """Write masters, then details, then the journal, inside the caller's transaction."""
@@ -292,7 +298,8 @@ class OpeningImporter:
         """Log the refusal like confirm and apply do, then raise only its safe code and pointers."""
         code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
         self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-        fields = {"duplicate": exc.duplicate, "report_counts": exc.report_counts} if isinstance(exc, ImportFailure) else {}
+        fields = ({"duplicate": exc.duplicate, "where": exc.where, "report_counts": exc.report_counts}
+                  if isinstance(exc, ImportFailure) else {})
         return ImportFailure(code, **fields)
 
     def stage(self, source: dict) -> dict:
@@ -376,8 +383,8 @@ class OpeningImporter:
         try:
             detached = self._bind(claim, tenant, user_id, batch_id, claim_only=True)
             with self.backend.transaction():
-                if self.backend.journal(tenant, batch_id):
-                    raise ImportFailure("IMP-CONFLICT")  # a posted claim stays
+                if self.backend.opening_posted(tenant, detached["company"], batch_id):
+                    raise ImportFailure("IMP-CONFLICT")  # this claim posted: it stays
                 held = self.backend.claim_parts(tenant, detached["company"])
                 if held is None or held["batch_id"] != batch_id:
                     raise ImportFailure("IMP-PARTS")

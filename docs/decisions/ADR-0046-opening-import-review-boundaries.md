@@ -40,8 +40,15 @@ part is missing. When every part is staged, one overall check runs over all
 parts together (exact balance, control and stock reconciliation, twins and
 references across parts), then one transaction posts everything or nothing. The
 approval hash covers every part, so a changed part voids it; an unposted claim
-can be withdrawn, with a record of who withdrew it, and sent again. A claim in
-parts and a one-part opening hold the company in turn. No reversal/supersede path is
+can be withdrawn, with a record of who withdrew it, and sent again. Withdraw is
+an addition to the words of Q-550 (a), which the founders accept with this
+record: without it a refused claim would lock the company's opening for good.
+Only the claim's own posting refuses withdraw; a one-part batch under a staged
+claim's batch id, for any company of the tenant, is refused with the same code
+as any reused batch id, which tells nothing about the claim. Near-duplicate
+names are compared inside each part only, and the preview says so: per-customer
+balances can be split over two spellings in two parts; the total stays right.
+A claim in parts and a one-part opening hold the company in turn. No reversal/supersede path is
 implied. Exact committed retries retain their original confirmation hash and
 source digest. Roll back claims, master updates, detail rows and audit together.
 Keep only the latest 256 sanitized failure attempts per tenant.

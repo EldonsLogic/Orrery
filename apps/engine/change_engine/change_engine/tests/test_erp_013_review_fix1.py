@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 
 from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportBackend
+from change_engine.importer import backend as backend_module
 from change_engine.importer.backend import KEY_RULES_VERSION
 from change_engine.importer import entry
 from change_engine.importer.entry import MAX_BODY_BYTES, call, load_batch
@@ -281,8 +282,12 @@ def _refusal(backend, source):
     assert not result["ok"]
     error, = result["errors"]
     assert error["code"] == "IMP-DUPLICATE"
-    assert error["messages"]["en"] == ("Two records use the same code or name, or differ only in capitals, "
-                                       "spaces or digits. Change one of them.")
+    if error["duplicate"]["list"] in {"TrialBalance", "AR", "AP", "Stock"}:  # Eldon D19: two lines, add them up
+        assert error["messages"]["en"] == ("Two lines are for the same account, customer, supplier or item. "
+                                           "Add them together into one line.")
+    else:
+        assert error["messages"]["en"] == ("Two records use the same code or name, or differ only in capitals, "
+                                           "spaces or digits. Change one of them.")
     return error
 
 
@@ -435,3 +440,73 @@ def test_a_backend_error_with_a_duplicate_attribute_never_reaches_the_client(bac
     assert _code(exc) == "IMP-WRITE" and exc.value.duplicate is None
     assert "secret-value" not in json.dumps(exc.value.to_dict()) and "secret-value" not in str(exc.value)
     assert backend.transaction == original and backend.records(*COMPANY) == []
+
+
+# PR #932 fix round 1: Eldon notes D20, D19, D8 from the #922 line-by-line.
+
+# Eldon D20: a price that does not give the stated stock value back is refused at preview, naming the row.
+
+def test_stock_row_whose_price_does_not_give_the_value_back_is_named(backend):
+    source = stock_batch(qty="3000000000", amount="100.00")  # 0.000000033 x 3e9 books 99.00
+    error = OpeningImporter(backend).preview(source)["errors"][0]
+    assert (error["code"], error["where"]) == ("IMP-PRECISION", {"list": "Stock", "rows": [1]})
+    with pytest.raises(ImportFailure) as exc:
+        apply_unchecked(backend, source)
+    assert exc.value.where == {"list": "Stock", "rows": [1]}
+    assert OpeningImporter(backend).preview(stock_batch(qty="3000000", amount="100.00"))["ok"]
+
+
+def apply_unchecked(backend, source):
+    return OpeningImporter(backend).apply(source, confirmed_by="reviewer", plan_hash="0" * 64)
+
+
+def test_confirm_and_the_recheck_in_apply_keep_the_named_row(backend, monkeypatch):
+    where = {"list": "Stock", "rows": [1]}
+    with pytest.raises(ImportFailure) as exc:
+        OpeningImporter(backend).confirm(stock_batch(qty="3000000000"), confirmed_by="reviewer",
+                                         owner_confirmed_distinct=[], plan_hash="0" * 64)
+    assert (exc.value.code, exc.value.where) == ("IMP-PRECISION", where)
+    importer, real, calls = OpeningImporter(backend), OpeningImporter._prepare, []
+
+    def second_check_refuses(self, *args, **kwargs):  # the recheck inside the transaction refuses a row
+        calls.append(1)
+        if len(calls) == 3:  # preview, the first check of apply, then the recheck
+            raise ImportFailure("IMP-PRECISION", where=where)
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(OpeningImporter, "_prepare", second_check_refuses)
+    with pytest.raises(ImportFailure) as exc:
+        apply(importer, stock_batch())
+    assert (exc.value.code, exc.value.where) == ("IMP-PRECISION", where)
+
+
+# Eldon D19: two lines of an opening list are added together, not changed.
+
+@pytest.mark.parametrize("listed,line", [("TrialBalance", True), ("AR", True), ("AP", True), ("Stock", True),
+                                         ("Customer", False), ("Account", False)])
+def test_twin_lines_of_an_opening_list_get_their_own_text(listed, line):
+    messages = ImportFailure("IMP-DUPLICATE", duplicate={"list": listed, "rows": [1, 2]}).to_dict()["messages"]
+    assert (messages["en"] == "Two lines are for the same account, customer, supplier or item. "
+            "Add them together into one line.") is line
+    assert (messages["ar"] == "سطران للحساب أو العميل أو المورد أو الصنف نفسه. اجمعهما في سطر واحد.") is line
+
+
+# Eldon D8: a store that cannot be written fails closed with IMP-RECOVERY and its connection closed.
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores file modes")
+def test_write_protected_store_without_meta_fails_closed(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE import_records (tenant_id TEXT, company TEXT, entity TEXT, business_key TEXT,"
+                " row_json TEXT)")
+    old.commit()
+    old.close()
+    path.chmod(0o444)
+    opened = []
+    real_connect = sqlite3.connect
+    monkeypatch.setattr(backend_module.sqlite3, "connect",
+                        lambda *a, **k: opened.append(real_connect(*a, **k)) or opened[-1])
+    with pytest.raises(ImportFailure) as exc:
+        SQLiteImportBackend(str(path))
+    assert exc.value.code == "IMP-RECOVERY"
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")  # closed

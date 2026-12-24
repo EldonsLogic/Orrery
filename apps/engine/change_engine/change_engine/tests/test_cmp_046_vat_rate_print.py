@@ -18,10 +18,13 @@ from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
 from change_engine.tests.test_cmp_046_uae_tax_invoice import (
     _ENV_PATCH,
+    VAT_ACCOUNT,
     _Site,
+    _item,
     _pack,
     _posted,
     _record,
+    _vat_row,
 )
 from change_engine.tests.test_cmp_046_vat_rate_file import period, use_signed_vat_copy
 
@@ -40,7 +43,9 @@ class TestTheShippedFilesPrintNothingNew(unittest.TestCase):
         self.addCleanup(routing._load_ae_pack.cache_clear)
         with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
             render_frappe_sales_invoice_html(_posted(), frappe_module=_Site())
-        self.assertEqual(caught.exception.codes, ("uae_standard_rate_unavailable",))
+        # Changed in the VAT-account slice: the VAT is read from the named account, and its file is
+        # unsigned, so no rate is read or compared.
+        self.assertEqual(caught.exception.codes, ("uae_vat_account_not_named",))
 
 
 class TestThePrintComparesThePostedRate(unittest.TestCase):
@@ -80,7 +85,7 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
 
     def test_a_wrong_rate_or_a_pack_naming_another_file_is_refused(self):
         use_signed_vat_copy(self)
-        doc = _posted(taxes=[_record(rate=15.0)], total_taxes_and_charges=30.0, grand_total=230.0)
+        doc = _posted(taxes=[_vat_row(15.0, 30.0)], total_taxes_and_charges=30.0, grand_total=230.0)
         self.assertEqual(self._codes(doc), ("uae_vat_rate_not_standard",))
         for ref in ("apps/engine/compliance/ksa/vat_treatments.json", "pending:ae_vat_treatments", None):
             self.load.return_value = _pack(taxCodesRef=ref)
@@ -103,20 +108,89 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
             return _posted(taxes=[], total_taxes_and_charges=0.0, grand_total=200.0,
                            items=[_record(**{**vars(_posted().items[0]), "custom_vat_category": "Z",
                                              "item_tax_rate": item_tax_rate})])
-        for raw in ('{"VAT": five}', "[5]", '"5"', '{"VAT": "five"}', '{"A": 5, "B": 15}',
-                    '{"A": 0, "B": 5}', '{"VAT": NaN}'):
-            with self.subTest(raw=raw):  # a first value of 5 also disagrees with the Z mark
-                self.assertIn("uae_vat_rate_not_standard", self._codes(zero_line(raw)))
+        for raw in ('{"VAT": five}', "[5]", '"5"', '{"VAT": "five"}', '{"VAT": NaN}',
+                    '{"A": "1e999999999"}', '{"A": 15, "A": 5}', '{"A": 5, "A": 0}', '{"A": "N/A"}'):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._codes(zero_line(raw)), ("uae_vat_rate_not_standard",))
+        for raw in ('{"A": 5, "B": 15}', '{"A": 0, "B": 5}'):
+            with self.subTest(raw=raw):  # changed: readable, so the account decides, and it is unsigned
+                self.assertEqual(self._codes(zero_line(raw)), ("uae_vat_account_not_named",))
         for raw in ("", "  ", "{}", '{"A": 0, "B": 0.0}', None):
             with self.subTest(raw=raw):
                 self.assertEqual(self._codes(zero_line(raw)), "printed")
         use_signed_vat_copy(self)
         mixed = _posted(items=[_record(**{**vars(_posted().items[0]),
                                           "item_tax_rate": '{"A": 5, "B": 15}'})])
-        self.assertEqual(self._codes(mixed), ("uae_vat_rate_not_standard",))
+        self.assertEqual(self._codes(mixed), "printed")  # changed: only the VAT account's key is read
         own_rate = _posted(items=[_record(**{**vars(_posted().items[0]), "vat_rate": 5.0,
                                              "item_tax_rate": "not read"})])
         self.assertEqual(self._codes(own_rate), "printed")  # the line's own rate is read first
+
+    def test_the_vat_row_is_the_row_on_the_named_account(self):
+        use_signed_vat_copy(self)
+        freight = _record(rate=0.0, account_head="Freight - SC", tax_amount_after_discount_amount=0.0)
+        self.assertEqual(self._codes(_posted(taxes=[freight, _vat_row()])), "printed")
+        self.assertEqual(self._codes(_posted(taxes=[freight, _vat_row(15.0, 30.0)],
+                                             total_taxes_and_charges=30.0, grand_total=230.0)),
+                         ("uae_vat_rate_not_standard",))
+        fee = _record(rate=2.0, account_head="Fees - SC", tax_amount_after_discount_amount=2.0)
+        self.assertEqual(self._codes(_posted(taxes=[fee, _vat_row(amount=8.0)])),
+                         ("uae_invoice_details_disagree",))  # the VAT row is not the whole tax
+        other = _record(rate=5.0, account_head="2210 - Output VAT - OC", tax_amount_after_discount_amount=10.0)
+        self.assertEqual(self._codes(_posted(taxes=[other])), ("uae_vat_row_missing",))
+        self.assertEqual(self._codes(_posted(taxes=[_vat_row(amount=5.0), _vat_row(amount=5.0)])),
+                         ("uae_vat_rows_several",))
+
+    def test_no_named_signed_account_of_this_company_is_refused(self):
+        use_signed_vat_copy(self, account=False)
+        self.assertEqual(self._codes(), ("uae_vat_account_not_named",))
+        use_signed_vat_copy(self)
+        good = _Site().db.get_all("Account", {"company": "Synthetic Co", "account_number": "2210"}, [])[0]
+        for change in ({"company": "Other Co"}, {"account_type": "Chargeable"}, {"root_type": "Asset"},
+                       {"is_group": 1}, {"account_number": "2210 "}, None, "twice"):
+            site = _Site()
+            rows = ([] if change is None else [good, {**good, "name": "2210 - VAT 2 - SC"}]
+                    if change == "twice" else [{**good, **change}])
+            site.db = _record(get_single_value=site.db.get_single_value,
+                              get_all=lambda *args, rows=rows, **kwargs: rows)
+            with self.subTest(change=change):
+                try:
+                    render_frappe_sales_invoice_html(_posted(), frappe_module=site)
+                except routing.UaeInvoiceNotPrintable as exc:
+                    self.assertEqual(exc.codes, ("uae_vat_account_not_in_books",))
+                else:
+                    self.fail("printed")
+
+    def test_an_invoice_without_any_rate_needs_no_account(self):
+        # A freight row with an amount and no rate is not VAT: no account is needed, and the layout's
+        # totals check refuses the page; zero-rated lines with a VAT row at 0% print.
+        use_signed_vat_copy(self)
+        zero = [_item(custom_vat_category="Z")]
+        freight = _record(rate=0.0, account_head="Freight - SC", tax_amount_after_discount_amount=50.0)
+        self.assertEqual(self._codes(_posted(items=zero, taxes=[freight], total_taxes_and_charges=50.0,
+                                             grand_total=250.0)), ("uae_invoice_details_disagree",))
+        self.assertEqual(self._codes(_posted(items=zero, taxes=[_vat_row(0.0, 0.0)],
+                                             total_taxes_and_charges=0.0, grand_total=200.0)), "printed")
+
+    def test_two_lines_at_their_own_rates_are_judged_per_line(self):
+        use_signed_vat_copy(self)
+        zero = _item(item_code="ITEM-2", net_amount=100.0, rate=50.0, price_list_rate=50.0,
+                     custom_vat_category="Z", item_tax_rate=f'{{"{VAT_ACCOUNT}": 0, "Freight - SC": 7}}')
+        two = dict(items=[_item(), zero], net_total=300.0, grand_total=310.0)
+        self.assertEqual(self._codes(_posted(**two)), "printed")
+        # A key the account no longer has (renamed after posting) is not read: the row's rate is,
+        # and the totals check refuses the page.
+        stale = _item(item_code="ITEM-2", net_amount=100.0, rate=50.0, price_list_rate=50.0,
+                      item_tax_rate='{"2210 - VAT old - SC": 0}')
+        self.assertEqual(self._codes(_posted(**{**two, "items": [_item(), stale]})),
+                         ("uae_invoice_details_disagree",))
+
+    def test_an_unreadable_mapping_is_refused_before_the_adapter_for_a_uae_company(self):
+        doc = _posted(items=[_item(item_tax_rate={"A": "five"})])
+        self.assertEqual(self._codes(doc), ("uae_vat_rate_not_standard",))
+        with self.assertRaises(ValueError) as caught:  # the Saudi print: unchanged
+            render_frappe_sales_invoice_html(doc, frappe_module=_Site(country="Saudi Arabia"))
+        self.assertNotIsInstance(caught.exception, routing.UaeInvoiceNotPrintable)
 
     def test_the_shared_adapter_is_unchanged_for_other_countries(self):
         # Only the UAE path refuses; the Saudi and neutral prints read item_tax_rate as before.
@@ -143,7 +217,7 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
 class _Engine:
     def __init__(self):
         self.db = mock.Mock(get_value=lambda doctype, name, field: "United Arab Emirates",
-                            exists=lambda doctype, name: True)
+                            exists=lambda doctype, name: True, get_all=_Site().db.get_all)
         self.messages = []
 
     @staticmethod
@@ -169,71 +243,102 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
     def _post(self, doc):
         facts.check_before_posting(doc, frappe_module=_Engine())
 
+    @staticmethod
+    def _refusals(doc, engine=None):
+        return facts.rate_refusals(doc, engine or _Engine())
+
     def test_a_wrong_rate_is_refused_at_posting(self):
         use_signed_vat_copy(self)
-        doc = self._invoice(taxes=[_record(rate=15.0)])
-        self.assertEqual(facts.rate_refusals(doc), ["uae_vat_rate_not_standard"])
+        doc = self._invoice(taxes=[_vat_row(15.0)])
+        self.assertEqual(self._refusals(doc), ["uae_vat_rate_not_standard"])
         with self.assertRaises(ValueError) as caught:
             self._post(doc)
         self.assertIn(DOCUMENT_LABELS["uae_vat_rate_not_standard"][1], str(caught.exception))
-        self.assertEqual(facts.rate_refusals(self._invoice()), [])
+        self.assertEqual(self._refusals(self._invoice()), [])
         self._post(self._invoice())
         use_signed_vat_copy(self, [period(end="2026-12-31"), period(rate="0.1", start="2027-01-01")])
         across = self._invoice(custom_uae_supply_date="2026-12-31", posting_date="2027-01-02")
-        self.assertEqual(facts.rate_refusals(across), [])
+        self.assertEqual(self._refusals(across), [])
         later = self._invoice(custom_uae_supply_date="2027-01-01", posting_date="2027-01-02")
-        self.assertEqual(facts.rate_refusals(later), ["uae_vat_rate_not_standard"])
+        self.assertEqual(self._refusals(later), ["uae_vat_rate_not_standard"])
 
     def test_the_draft_file_does_not_stop_posting(self):
         # Today's behaviour, decided by the partner on 2026-12-24 (option A): a UAE invoice may be
         # entered while the file is unsigned; only the print refuses. Release condition in
         # docs/compliance/uae-tax-invoice.md: the file is on the engine and reviewed before any UAE
         # invoice is released.
-        doc = self._invoice(taxes=[_record(rate=15.0)])
-        self.assertEqual(facts.rate_refusals(doc), [])
+        doc = self._invoice(taxes=[_vat_row(15.0)])
+        self.assertEqual(self._refusals(doc), [])
+        self._post(doc)
+        use_signed_vat_copy(self, account=False)  # Q = A: an unsigned account file does not stop it
+        self.assertEqual(self._refusals(doc), [])
         self._post(doc)
 
     def test_no_rate_on_the_date_or_no_date_does_not_refuse_here(self):
         use_signed_vat_copy(self, [period(start="2027-01-01")])
-        self.assertEqual(facts.rate_refusals(self._invoice(taxes=[_record(rate=15.0)])), [])
-        self.assertEqual(facts.rate_refusals(self._invoice(custom_uae_supply_date="")), [])
+        self.assertEqual(self._refusals(self._invoice(taxes=[_vat_row(15.0)])), [])
+        self.assertEqual(self._refusals(self._invoice(custom_uae_supply_date="")), [])
 
     def test_a_line_rate_that_cannot_be_read_is_refused_once_the_file_is_signed(self):
         doc = self._invoice(items=[_record(**{**vars(_posted().items[0]), "vat_rate": "five"})])
-        self.assertEqual(facts.rate_refusals(doc), [])  # the draft file: posting goes on
+        self.assertEqual(self._refusals(doc), [])  # the draft file: posting goes on
         use_signed_vat_copy(self)
-        self.assertEqual(facts.rate_refusals(doc), ["uae_vat_rate_not_standard"])
+        self.assertEqual(self._refusals(doc), ["uae_vat_rate_not_standard"])
 
-    def test_the_first_tax_row_with_a_rate_is_read_as_the_lines_rate(self):
-        # Pinned, not chosen: the line's rate is read as the print reads it, from the first tax row
-        # with a rate. Another charge before the VAT row therefore misleads both ways. The partner
-        # decided on 2026-12-24 (option A) that the VAT is read from the account the accountant
-        # names; that is built before the file may be marked reviewed, and this test changes then.
+    def test_the_vat_row_on_the_named_account_is_read_not_the_first_row(self):
+        # Was test_the_first_tax_row_with_a_rate_is_read_as_the_lines_rate. The partner decided on
+        # 2026-12-24 (R = A) that the VAT is read from the account the accountant names, so both
+        # pinned answers turn: [0, 15] is now refused, [7, 5] now posts.
         use_signed_vat_copy(self)
-        freight_first = self._invoice(taxes=[_record(rate=0.0), _record(rate=15.0)])
-        self.assertEqual(facts.rate_refusals(freight_first), [])
-        fee_first = self._invoice(taxes=[_record(rate=7.0), _record(rate=5.0)])
-        self.assertEqual(facts.rate_refusals(fee_first), ["uae_vat_rate_not_standard"])
+        freight_first = self._invoice(taxes=[_record(rate=0.0, account_head="Freight - SC"), _vat_row(15.0)])
+        self.assertEqual(self._refusals(freight_first), ["uae_vat_rate_not_standard"])
+        fee_first = self._invoice(taxes=[_record(rate=7.0, account_head="Fees - SC"), _vat_row(5.0)])
+        self.assertEqual(self._refusals(fee_first), [])
+
+    def test_once_both_files_are_signed_the_account_is_checked_as_at_print(self):
+        use_signed_vat_copy(self)
+        lacking = _Engine()
+        lacking.db.get_all = lambda *args, **kwargs: []
+        self.assertEqual(self._refusals(self._invoice(), lacking), ["uae_vat_account_not_in_books"])
+        other = _record(rate=5.0, account_head="Output VAT - OC")
+        self.assertEqual(self._refusals(self._invoice(taxes=[other])), ["uae_vat_row_missing"])
+        self.assertEqual(self._refusals(self._invoice(taxes=[_vat_row(), _vat_row()])),
+                         ["uae_vat_rows_several"])
+        self.assertEqual(self._refusals(self._invoice(taxes=[]), lacking), [])  # nothing taxed
+        freight = _record(rate=0.0, account_head="Freight - SC", tax_amount_after_discount_amount=50.0)
+        zero = [_item(custom_vat_category="Z")]
+        for engine in (_Engine(), lacking):  # posts today: never refused for the account
+            self.assertEqual(self._refusals(self._invoice(items=zero, taxes=[freight]), engine), [])
 
     def test_an_item_tax_rate_that_cannot_be_read_is_refused_once_the_file_is_signed(self):
-        for raw in ('{"VAT": five}', '{"A": 5, "B": 15}', {"VAT": "five"}, {"A": 5, "B": 15}):
-            doc = self._invoice(items=[_record(**{**vars(_posted().items[0]),
-                                                  "item_tax_rate": raw})])
+        cases = (('{"VAT": five}', ["uae_vat_rate_not_standard"]), ({"VAT": "five"}, ["uae_vat_rate_not_standard"]),
+                 ('{"A": "1e999999999"}', ["uae_vat_rate_not_standard"]),  # #976 fix-check, Low
+                 ('{"A": 15, "A": 5}', ["uae_vat_rate_not_standard"]),  # #976 fix-check, Low
+                 # changed: readable, and only the VAT account's key counts
+                 ('{"A": 5, "B": 15}', []), ({"A": 5, "B": 15}, []),
+                 (f'{{"{VAT_ACCOUNT}": 15, "B": 5}}', ["uae_vat_rate_not_standard"]))
+        docs = [(self._invoice(items=[_record(**{**vars(_posted().items[0]), "item_tax_rate": raw})]),
+                 raw, signed) for raw, signed in cases]
+        for doc, raw, _ in docs:
             with self.subTest(raw=raw):
-                self.assertEqual(facts.rate_refusals(doc), [])  # the draft file: posting goes on
+                self.assertEqual(self._refusals(doc), [])  # the draft file: posting goes on
                 with mock.patch.object(facts, "standard_rate", return_value=(Decimal("0.05"), None)):
-                    self.assertEqual(facts.rate_refusals(doc), ["uae_vat_rate_not_standard"])
+                    self.assertEqual(self._refusals(doc), [])  # the account file is a draft too
+        use_signed_vat_copy(self)
+        for doc, raw, signed in docs:
+            with self.subTest(raw=raw, signed=True):
+                self.assertEqual(self._refusals(doc), signed)
 
     def test_notes_skip_the_rate_check_at_posting(self):
         # Pinned, to close before Art. 60 notes are built: a note at 15% posts with a signed file.
         use_signed_vat_copy(self)
         for field in ("is_return", "is_debit_note"):
             with self.subTest(field=field):
-                self._post(self._invoice(taxes=[_record(rate=15.0)], **{field: 1}))
+                self._post(self._invoice(taxes=[_vat_row(15.0)], **{field: 1}))
 
     def test_lines_without_vat_are_left_alone(self):
         use_signed_vat_copy(self)
-        self.assertEqual(facts.rate_refusals(self._invoice(taxes=[])), [])
+        self.assertEqual(self._refusals(self._invoice(taxes=[])), [])
 
 
 if __name__ == "__main__":

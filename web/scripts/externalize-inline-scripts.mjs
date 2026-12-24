@@ -7,10 +7,12 @@
 // Semantics kept: a parser-inserted external script with no async/defer runs synchronously in document order, as the
 // inline one did; its other attributes (id) stay. A joined run is one script to the browser, unlike the originals: it
 // is parsed once, so a syntax error or a repeated top-level `let`/`const` stops all of it; an error thrown by one part
-// stops the parts after it; a "use strict" at the start of the first part applies to all; and `function` and `var`
-// declarations are hoisted over the whole run. This suits the framework's page-data pushes; a hand-written inline
-// script that relies on being separate needs an attribute or other content between it and its neighbours. Scripts whose hash the enforced CSP already lists (the theme boot
-// script in <head>) stay inline, so first paint needs no extra request. Data blocks (application/ld+json), modules,
+// stops the parts after it; a "use strict" at the start of the first part applies to all, and one at the start of a
+// later part no longer applies; and `function` and `var` declarations are hoisted over the whole run. This suits the
+// framework's page-data pushes; a hand-written inline script that relies on being separate needs other content between
+// it and its neighbours, or an attribute that survives this step (`async`, `defer` and `integrity` are dropped, so
+// they do not keep it apart). Scripts whose hash the enforced CSP already lists (the theme boot script in <head>) stay
+// inline, so first paint needs no extra request. Data blocks (application/ld+json), modules,
 // import maps and speculation rules are left alone; check-export-csp.mjs fails the build if any of them needs a hash.
 // Idempotent. Usage: node externalize-inline-scripts.mjs <outDir> <vercel.json>
 import { createHash } from 'node:crypto';

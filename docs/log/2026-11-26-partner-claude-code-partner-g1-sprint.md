@@ -1813,3 +1813,12 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 15:12Z: #982 (the accountant names the UAE VAT account): round 1 and RULES 42 by Sonnet 5.5 PASS, posted 15:12Z: one Medium (the doc must say which cases post and never print), six Low. Fix round 1 started (Opus 5.5, tax).
 - 15:13Z: #958 (Eldon's demo pages for stock, bank and cash, and all reports) APPROVED at 6912d6f6: Sonnet 5.5, two Medium (six breakages no test catches; an empty amount draws a blank cell), six Low; merges after #959.
 - 15:27Z: #982 fix round 1 pushed (2c94de09): all seven findings; new rule: with the VAT rate file signed and the account file not, a UAE invoice with VAT is refused on entry. Fix-check started (Sonnet 5.5, tax).
+- 15:34Z: #982 fix-check and RULES 42 by Sonnet 5.5 PASS at 2c94de09, posted; one Low (a sentence about who reads the Saudi files). #979 fix round 1: eight findings done, 19 of 19 on the real engine; one more case (a deleted letter head) goes in before the push.
+- 15:40Z: #982 all green; Eldon asked for the line-by-line.
+- 15:55Z: #979 fix round 1 pushed (all eight findings and the check of every link of the old report version; 19 of 19 on the real engine). Fix-check started (Sonnet 5.5, security).
+- 15:57Z: Eldon marked #978 (approving a plan on a phone, Tier 3) and #980 (plan page folds, long chat replies) ready; round 1 of both started (Sonnet 5.5, one reviewer, two results).
+- 16:03Z: #979 fix-check and RULES 42 by Sonnet 5.5 PASS at a36fcb02, posted; one older Medium (our report path could overwrite a person's query or script report): a small slice of its own. BPL-033 slice 5b (the owner adds a field) is built: 25 of 25 on the real engine; its PR is opening.
+- 16:04Z: BPL-033 slice 5b = #985 (the owner adds a field; base #979): round 1 and RULES 42 started (Sonnet 5.5, security).
+- 16:11Z: #959 (Eldon, the online demo's figures, server part, Tier 3) APPROVED at 9afc09bc: Sonnet 5.5, RULES 42 PASS, about 6,900 own sums in 11 companies, 0 differ; one Medium (four single figures without the made-up mark), four Low.
+- 16:15Z: #979 all green; Eldon asked for the line-by-line, with one question (after a revert through the endpoint the adapter's own record still says applied).
+- Coordinator 254 retires at its context limit about 16:15Z; 255 carries on in this log. Running: round 1 of #978 and #980 (Eldon's) and of #985 (ours).

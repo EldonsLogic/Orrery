@@ -73,6 +73,11 @@ _ON_NET_TOTAL = "On Net Total"
 _RATE_KINDS = frozenset({_ON_NET_TOTAL, "On Previous Row Amount", "On Previous Row Total", "On Item Quantity"})
 _TAX_TYPE = "Tax"
 _TAG_RE = re.compile(r"<[^>]*>")
+_OPEN_TAG_RE = re.compile(r"<[^>]*$")  # a tag the cut left open
+# Controls (C0 and C1 other than white space), the zero-width space, and direction overrides and
+# isolates; Arabic letters and marks, and the joiners, stay.
+_HIDDEN_RE = re.compile("[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\u200b\u202a-\u202e\u2066-\u2069]")
+_RAW_CHARS = 300  # the raw text is cut first, so the tag search stays short
 _NAME_CHARS = 60
 _MAX_BYTES = 16 * 1024
 _NUMBER_RE = re.compile(r"[0-9][0-9.\-]{0,19}")
@@ -264,10 +269,14 @@ def typed_row_names(doc: Any, fm: Any) -> list[str]:
     it, as plain text, quoted and HTML-escaped (the engine shows a refusal as HTML); a blank one by
     its position ("#2"). The engine may fill the description from the account head with its number
     in front ("2300 - City Fee", ``accounts.js`` line 84 and ``accounts_controller.py`` line 1514,
-    15.129.2): that leading number of the row's own account is dropped, no other text."""
+    15.129.2): that leading number of the row's own account is dropped, no other text. The raw text
+    is cut to 300 characters before the tags are read, and controls and direction marks are dropped
+    (review L2, L3 on #1049)."""
     names = []
     for index, row in _typed_rows(doc, fm):
-        text = " ".join(_TAG_RE.sub(" ", str(_get_attr_or_key(row, "description") or "")).split())
+        raw = str(_get_attr_or_key(row, "description") or "")
+        raw = raw if len(raw) <= _RAW_CHARS else _OPEN_TAG_RE.sub("", raw[:_RAW_CHARS])
+        text = " ".join(_HIDDEN_RE.sub("", _TAG_RE.sub(" ", raw)).split())
         number = str(_get_attr_or_key(row, "account_head") or "").split(" - ")[0].strip()
         if _NUMBER_RE.fullmatch(number) and (text + " ").startswith(number + " - "):
             text = text[len(number) + 3:].strip()

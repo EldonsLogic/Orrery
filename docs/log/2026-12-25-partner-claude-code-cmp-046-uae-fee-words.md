@@ -33,3 +33,12 @@ Unknown.
 ## Next step
 - Bench: a real signed-files UAE invoice with a fee typed on a tax account beside 5 %, to see the message in the engine's dialog. CMP-046.
 - Waits for the partner: a blank account type (card OO), the delivery sentence, "Q", "R", debit notes, excise.
+
+## Fix round 1 (review of #1049 at 0975de1e: M1, L1 to L4)
+- M1: the "enter it as an invoice line" sentences in `uae_vat_account_not_in_books`, `uae_vat_row_missing` and `uae_tax_row_typed_beside_vat` add, in both languages, "That line then has its own VAT treatment: ask the company's accountant about it." Listed as open for the accountant in a new "Open for the accountant" part of `uae-tax-invoice.md`, in ADR-0148's open list and in the ae `evidence.json` signing condition. ADR-0148 says at the delivery point (two places) that freight is a fee, so the same words touch it. No tax treatment decided.
+- L1: `uae-tax-invoice.md` names the two codes, drops the "fee as a percentage" condition, and names the four codes that carry the account number.
+- L2: `typed_row_names` drops C0/C1 controls (white space kept as a space), U+200B, U+202A to U+202E and U+2066 to U+2069 before the account number is matched; Arabic letters, marks and the joiners stay.
+- L3: the raw description is cut to 300 characters before the tag search; a tag the cut leaves open is dropped.
+- L4: `uae_tax_row_typed_beside_vat` adds "If it is neither, ask whoever keeps the chart of accounts to check the row." (both languages).
+- Label pins in `test_erp_030_label_catalogue.py` recomputed. New Arabic is unreviewed (ADR-0033).
+- Evidence: the 3 new tests and the changed one ran red before the fix (15 failures), green after. 0975de1e against here, 57 invoices (odd descriptions included: None, a number, controls only, 40,000 "<", a long open tag) in 4 file states: 228 cells, codes and posting outcome identical, no exception. CMP-046 four files 189 OK; label catalogue, facts, reserved fields 62 OK; country pack sa/ae, certification evidence, country packs 58 OK. check_docs, secrets, hygiene, engine imports exit 0. Advisor calls: 2.

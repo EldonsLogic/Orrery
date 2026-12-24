@@ -21,6 +21,8 @@ from change_engine.tests import test_cmp_046_vat_rate_print as print_tests  # a 
 TYPED = account.TYPED_BESIDE_VAT
 OLD = account.NOT_PERCENTAGE
 CITY_FEE = "2300 - City Fee - SC"  # a tax account whose name starts with its number
+ACCOUNTANT = ("عندئذ تكون لهذا البند معاملته الضريبية الخاصة، فاسأل محاسب الشركة عنها.",
+              "That line then has its own VAT treatment: ask the company's accountant about it.")  # review M1
 
 
 def setUpModule():
@@ -108,6 +110,26 @@ class TestATypedRowBesideARightVatRowIsNamed(unittest.TestCase):
         long = _invoice(taxes=[_vat_row(), _typed(description="x" * 200)])
         self.assertIn('"' + "x" * 59 + "\u2026" + '"', _posting_words(long))
 
+    def _names(self, description):
+        doc = _invoice(taxes=[_vat_row(), _typed(CITY_FEE, description=description)])
+        return account.typed_row_names(doc, _engine())
+
+    def test_controls_and_direction_marks_are_dropped_arabic_marks_stay(self):  # review L2
+        for mark in ("\u202a", "\u202e", "\u2066", "\u2069", "\u200b", "\x00", "\x07", "\x1b", "\x7f", "\x9b"):
+            with self.subTest(mark=repr(mark)):
+                self.assertEqual(self._names(f"City{mark} fee{mark}"), ['"City fee"'])
+        self.assertEqual(self._names("City\nFee\tdue"), ['"City Fee due"'])  # a line break is a space
+        self.assertEqual(self._names("\u202e2300 - City Fee"), ['"City Fee"'])  # no number leaks past a mark
+        self.assertEqual(self._names("\u202e\u200b\x00"), ["#2"])
+        arabic = "رسم البلديّة \u0631\u064b"  # shadda and tanwin, and the zero-width non-joiner below
+        self.assertEqual(self._names(arabic + "\u200c"), [f'"{arabic}\u200c"'])
+
+    def test_a_long_description_is_cut_before_the_tags_are_read(self):  # review L3
+        self.assertEqual(self._names("<" * 40000), ["#2"])  # an open tag to the cut is dropped
+        self.assertEqual(self._names("<" * 40000 + ">City fee"), ["#2"])  # the tag is never closed in reach
+        self.assertEqual(self._names("x" * 290 + "<div style='" + "y" * 50), ['"' + "x" * 59 + "\u2026" + '"'])
+        self.assertEqual(self._names("Fee < 5"), ['"Fee &lt; 5"'])  # a short text keeps its "<"
+
     def test_the_old_words_stay_for_vat_typed_on_its_own_account(self):
         words = _posting_words(_invoice(taxes=[_typed(VAT_ACCOUNT, description="VAT")]))
         self.assertIn(DOCUMENT_LABELS[OLD][1], words)
@@ -129,8 +151,15 @@ class TestAFeeWithoutVatSaysWhatToDo(unittest.TestCase):
         for code in ("uae_vat_row_missing", "uae_vat_account_not_in_books"):
             with self.subTest(code=code):
                 arabic, english = DOCUMENT_LABELS[code]
-                self.assertTrue(english.endswith("If no VAT is due, enter the fee as an invoice line."))
-                self.assertTrue(arabic.endswith("فأدخل الرسم بنداً في الفاتورة."))
+                self.assertTrue(english.endswith("If no VAT is due, enter the fee as an invoice line. " + ACCOUNTANT[1]))
+                self.assertTrue(arabic.endswith("فأدخل الرسم بنداً في الفاتورة. " + ACCOUNTANT[0]))
+
+    def test_the_typed_row_words_send_to_the_accountant_or_the_chart_keeper(self):  # review M1, L4
+        arabic, english = DOCUMENT_LABELS[TYPED]
+        self.assertIn("instead of a tax row. " + ACCOUNTANT[1], english)
+        self.assertIn("بدلاً من سطر ضريبة. " + ACCOUNTANT[0], arabic)
+        self.assertTrue(english.endswith("If it is neither, ask whoever keeps the chart of accounts to check the row."))
+        self.assertTrue(arabic.endswith("وإن لم يكن أياً منهما، فاطلب ممن يدير دليل الحسابات مراجعة السطر."))
 
     def test_the_rule_is_unchanged(self):
         use_signed_vat_copy(self)

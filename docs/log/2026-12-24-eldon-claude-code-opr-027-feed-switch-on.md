@@ -32,6 +32,12 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 - main merged.
 - Checked locally: the agui tests (323 passed), and each of the 10 new guards taken out once: every one turns a test red.
 
+## After the re-check (Claude Sonnet 5.6)
+- Medium, calls.py: with four places for ten streams, an identity service that needed 0.7 s made 4 of 10 streams fail. Each tenant and kind now has a place for every step thread, and the limits are on stuck calls only: 4 per tenant and kind, 16 per tenant, 32 and 256 in the process. One tenant can hold at most 31 stuck calls (24 before); with 16 places and no limit per tenant it would be 96.
+- Medium, updates.py: every spelling of a host was a key of its own. Only `<company>.<product_domain>` is looked up, in one spelling; another host is refused without a lookup; lookups have their own limits. `product_domain` is a new required setting; without it the route is off. A refused lookup is logged and alerted.
+- Not taken: waiting longer for one of four places. It keeps 24, but a waiting stream holds a step thread the whole time, up to several seconds per call, which slows the other tenants.
+- main merged.
+
 ## Tokens or cost
 Unknown.
 

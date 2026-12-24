@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -41,6 +42,8 @@ class UpdatesConfig:
     cursor_key: bytes  # server secret (at least 32 bytes) binding cursors to tenant, subject, surfaces and roles
     authorize: object = None  # REQUIRED record and field gate: (principal, notification) -> frozenset of param names the
     # principal may see, or None to deny. Called per item with the roles in force now. Without it the endpoint is off.
+    product_domain: str = ""  # REQUIRED: a company's address is <company>.<product_domain>, and no other host is looked
+    # up. Lower case, no dot before or after it, no port. Without it the endpoint is off.
     cursor_ttl_seconds: int = 86400  # a cursor older than this is refused; the client retries with no cursor
     now: object = time.time  # wall clock for cursor issue times (injectable for tests)
     max_streams_per_subject: int = 3
@@ -70,10 +73,11 @@ class UpdatesConfig:
     _pool: object = None
     _open: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
-    _calls: BoundedCalls = field(default_factory=BoundedCalls)
 
     def __post_init__(self):
         self._alerts = Alerts(self.on_alert)
+        # lookups come before any sign-in: whatever hangs there takes no place of a stream
+        self._calls, self._lookups = BoundedCalls(self.step_workers), BoundedCalls(self.step_workers)
 
     def acquire(self, key) -> bool:
         """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
@@ -128,6 +132,18 @@ class UpdatesConfig:
                 self.call_refused_count += 1
             log.error("agui alert name=call_refused tenant=%s kind=%s", tenant_id, kind)
             self._alerts.send("call_refused", tenant_id)
+            raise
+
+    def look_up(self, resolve_tenant, host: str):
+        """The tenant of a host. The hook is given no name: the host is whatever a stranger typed, and one alert per
+        invented name would use up the alerts of everybody."""
+        try:
+            return self._lookups.run((host, "tenant"), self.call_seconds, resolve_tenant, host)
+        except CallRefused:
+            with self._lock:
+                self.call_refused_count += 1
+            log.error("agui alert name=lookup_refused host=%s", host)
+            self._alerts.send("lookup_refused", "")
             raise
 
     def release(self, key) -> None:
@@ -208,11 +224,26 @@ class _TimedAuditor:
         return self._write(p.tenant_id, self._auditor.run_event, p, *args)
 
 
+LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+
+
+def _domain_ok(domain) -> bool:
+    return isinstance(domain, str) and bool(re.fullmatch(rf"{LABEL}(?:\.{LABEL})*", domain))
+
+
+def _served(domain: str, host) -> str | None:
+    """The one spelling of a company's address, or None for a host we do not serve. Case, one dot at the end and a port
+    make no difference. Other than ASCII is refused first: some of those letters turn into ASCII in lower case."""
+    text = host.lower() if isinstance(host, str) and host.isascii() else ""
+    found = re.fullmatch(rf"({LABEL}\.{re.escape(domain)})\.?(?::[0-9]{{1,5}})?", text)
+    return found[1] if found else None
+
+
 def _timed(cfg, deps: Dependencies) -> Dependencies:
     """The same dependencies with a time limit on every call the stream makes to them."""
-    # the tenant is not known yet, so this one is keyed by host and has no tenant to alert for
     def tenant_of(host):
-        return cfg._calls.run((host, "tenant"), cfg.call_seconds, deps.resolve_tenant, host)
+        name = _served(cfg.product_domain, host)
+        return cfg.look_up(deps.resolve_tenant, name) if name else None
     return replace(deps, verifier=_TimedVerifier(cfg, deps.verifier), auditor=_TimedAuditor(cfg, deps.auditor),
                    resolve_tenant=tenant_of)
 
@@ -304,7 +335,8 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
         return Response(405, (("allow", "POST"),), iter([b""]))
     cfg = getattr(deps, "updates", None)
     if (cfg is None or not cfg.cursor_key or len(cfg.cursor_key) < MIN_KEY_BYTES
-            or not callable(getattr(cfg, "authorize", None)) or not callable(cfg.surface_roles)):
+            or not callable(getattr(cfg, "authorize", None)) or not callable(cfg.surface_roles)
+            or not _domain_ok(cfg.product_domain)):
         return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
     deps = _timed(cfg, deps)
     try:

@@ -1,12 +1,14 @@
 """OPR-027, ADR-0097 item 9: every call to another service has a time limit. One that hangs shows nothing, gives the
 stream's slot back and does not stop other tenants."""
+import asyncio
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agui import handle_updates_request
+from agui import UpdatesConfig, handle_updates_request
 from agui.calls import BoundedCalls, CallRefused, NotAsked
 from agui.outbox import OutboxNotificationFeed
 from evstream import MemoryStore
@@ -47,7 +49,7 @@ def test_a_hanging_authorizer_shows_nothing_and_the_stream_goes_on(make, hang):
     evs, raw = within(5, lambda: collect(updates(deps, cfg=cfg, polls=6)))
     assert notes(evs) == [] and "thr_1" not in raw and evs[-1]["type"] == "RUN_FINISHED"
     assert cfg._open == {} and cfg.call_refused_count == cfg.authorize_failed_count == 6
-    assert cfg._calls.stuck() == 4  # the fifth and sixth question were refused: every place was stuck
+    assert cfg._calls.stuck() == 4  # the fifth and sixth question were refused at once
 
 
 def test_a_hanging_identity_service_at_connect_is_a_fault_not_a_sign_out(make, hang):
@@ -165,22 +167,38 @@ def until(condition, seconds=5):
 
 def test_calls_at_the_same_moment_hold_no_more_threads_than_the_places_of_their_key(hang):
     calls, ran = BoundedCalls(), []
-    out = within(5, lambda: together(calls, "a", 16, lambda: ran.append(1) or hang(), 0.2))
-    assert out == [CallRefused] * 16 and len(ran) == calls.stuck() == 4
-    assert within(2, lambda: together(calls, "a", 1, hang, 5)) == [CallRefused]  # no waiting: every place is stuck
+    out = within(5, lambda: together(calls, ("t", "a"), 20, lambda: ran.append(1) or hang(), 0.2))
+    assert out == [CallRefused] * 20 and len(ran) == calls.stuck() == 16
+    assert within(2, lambda: together(calls, ("t", "a"), 1, hang, 5)) == [CallRefused]  # no waiting: too many are stuck
 
 
-def test_other_tenants_are_served_however_many_calls_of_one_tenant_hang(hang):
+def test_four_stuck_calls_of_a_key_are_enough_to_refuse_the_next(hang):
     calls = BoundedCalls()
-    for kind in range(8):  # more kinds than there are: 32 stuck calls, the limit of the process
-        together(calls, ("t_sick", kind), 16, hang, 0.02)
-    assert calls.stuck() == 32
+    together(calls, ("t", "a"), 3, hang, 0.02)
+    assert calls.run(("t", "a"), 5, lambda: "ok") == "ok"
+    together(calls, ("t", "a"), 1, hang, 0.02)
+    assert within(2, lambda: together(calls, ("t", "a"), 1, hang, 5)) == [CallRefused] and calls.stuck() == 4
+
+
+def test_a_company_whose_services_all_hang_stays_below_the_limit_of_the_process(hang):
+    calls = BoundedCalls()
+    together(calls, ("t_sick", "first"), 15, hang, 0.05)
+    for kind in range(6):  # as many as there are, each asked by every step thread at the same moment
+        together(calls, ("t_sick", kind), 16, hang, 0.05)
+    assert calls.stuck() == 31
+
+
+def test_other_tenants_are_served_however_many_calls_of_some_tenants_hang(hang):
+    calls = BoundedCalls()
+    for tenant in range(3):
+        together(calls, (f"t_sick{tenant}", "verify"), 16, hang, 0.05)
+    assert calls.stuck() == 48  # more than the limit of the process
     for tenant in range(20):
         assert together(calls, (f"t_{tenant}", "verify"), 16, lambda: "ok", 5) == ["ok"] * 16
 
 
-def test_a_slow_service_makes_calls_wait_for_a_place_and_answers_all():
-    calls, now, most, lock = BoundedCalls(), [0], [0], threading.Lock()
+def test_with_fewer_places_than_callers_calls_wait_for_a_place_and_all_are_answered():
+    calls, now, most, lock = BoundedCalls(places=4), [0], [0], threading.Lock()
 
     def slow():
         with lock:
@@ -192,6 +210,48 @@ def test_a_slow_service_makes_calls_wait_for_a_place_and_answers_all():
         return "ok"
 
     assert together(calls, "a", 16, slow, 5) == ["ok"] * 16 and most[0] <= 4
+
+
+@pytest.mark.parametrize("where,threads", [("stream", UpdatesConfig.step_workers), ("stream", 20),
+                                           ("resolver", UpdatesConfig.step_workers)])
+def test_every_step_thread_finds_a_place_at_once(where, threads):
+    """A service that is slow but well must not make one stream wait for the answer of another one."""
+    met = threading.Barrier(threads)  # opens only when all of them are being answered at the same moment
+    if where == "stream":
+        cfg = cfg_for(FakeFeed(), step_workers=threads)
+
+        def ask():
+            cfg.ask("verify", "t_acme", 2, met.wait)
+    else:
+        store = MemoryStore()
+        emit(store, "thread")
+        feed = OutboxNotificationFeed(store, lambda t, e: met.wait() and None, resolve_seconds=2)
+
+        def ask():
+            feed.read_page(SALES, ALL, "0", 10)
+    try:
+        with ThreadPoolExecutor(threads) as pool:
+            for f in [pool.submit(ask) for _ in range(threads)]:
+                f.result()
+        assert not met.broken and met.n_waiting == 0
+    finally:
+        met.abort()
+
+
+def test_ten_streams_of_one_company_all_finish_when_its_identity_service_is_slow(make):
+    deps, _ = make()
+    cfg = cfg_for(FakeFeed(), call_seconds=1.5, poll_seconds=0, max_streams_per_subject=10)
+    streams, verify = [updates(deps, cfg=cfg, polls=1) for _ in range(10)], deps.verifier.verify
+    deps.verifier.verify = lambda *a: time.sleep(0.9) or verify(*a)
+
+    async def last_frame(res):
+        return [f async for f in res.body.aiter()][-1]
+
+    async def run():
+        return await asyncio.gather(*map(last_frame, streams))
+
+    assert [b"RUN_FINISHED" in f for f in asyncio.run(run())] == [True] * 10
+    assert cfg.call_refused_count == cfg._calls.stuck() == 0
 
 
 def test_at_the_limit_of_the_process_only_keys_with_a_stuck_call_are_refused_and_places_come_back():

@@ -48,6 +48,7 @@ def allow_all(principal, n):
 
 def cfg_for(feed, **kw):
     kw.setdefault("authorize", allow_all)
+    kw.setdefault("product_domain", "example.test")
     return UpdatesConfig(feed=feed, surface_roles=roles_of, cursor_key=KEY, **kw)
 
 
@@ -229,7 +230,7 @@ def test_not_configured_fails_closed(make):
     args = dict(method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
                 body=json.dumps({"surfaces": ["inbox"]}).encode())
     assert handle_updates_request(deps, **args).status == 404  # no config at all
-    deps.updates = UpdatesConfig(feed=FakeFeed(), surface_roles=roles_of, cursor_key=b"")
+    deps.updates = UpdatesConfig(feed=FakeFeed(), surface_roles=roles_of, cursor_key=b"", product_domain="example.test")
     assert handle_updates_request(deps, **args).status == 404  # no cursor key
 
 
@@ -550,7 +551,7 @@ def test_cursor_expires_and_future_cursor_is_refused(make):
 
 def test_short_cursor_key_is_off(make):
     deps, _ = make()
-    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=roles_of, cursor_key=b"short")
+    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=roles_of, cursor_key=b"short", product_domain="example.test")
     assert updates(deps, cfg=cfg).status == 404
 
 
@@ -631,7 +632,7 @@ def test_authorizer_failure_or_bad_answer_shows_nothing(make):
 
 def test_stream_is_off_without_an_authorizer(make):
     deps, _ = make()
-    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=roles_of, cursor_key=KEY)
+    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=roles_of, cursor_key=KEY, product_domain="example.test")
     res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
                                  body=b'{"surfaces":["inbox"]}')
     assert res.status == 404

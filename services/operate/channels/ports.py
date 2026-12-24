@@ -4,9 +4,9 @@ Every port call must return or raise within a bounded wall time (placeholder 2 s
 below). The service does not enforce it: a store that hangs blocks `notify`, before the claim with nothing sent, and from
 the claim on it also holds a place in flight (`service.MAX_SENDS_IN_FLIGHT`).
 
-A late answer is recorded from the send thread: `BudgetStore.charge`, the clock, `AuditSink` and `AuditAlert` must be
-safe to call from several threads. That thread does not carry the caller's `ContextVar`s, so none of them may read one
-(owed by the real stores)."""
+A late answer is recorded from the send thread: `BudgetStore.charge`, the clock, `AuditSink`, `AuditAlert` and
+`ChannelAdapter.send` must be safe to call from several threads. That thread does not carry the caller's `ContextVar`s,
+so none of them may read one (owed by the real stores)."""
 from __future__ import annotations
 
 from collections.abc import Collection

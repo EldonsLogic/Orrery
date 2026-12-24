@@ -325,7 +325,8 @@ class ChannelService:
             try:
                 self._claims.release(n.tenant_id, n.event_id, n.user_id, channel)
             except Exception:  # a claim that cannot be released keeps the event refused: errs towards no double send
-                pass
+                _LOG.critical("channel claim not given back, the message will not be sent: tenant=%s event=%s channel=%s",
+                              n.tenant_id, n.event_id, channel)
             except BaseException as e:
                 interrupt = interrupt or e
         return units, interrupt

@@ -1,5 +1,6 @@
 """OPR-015 send guards: when it is certain that the adapter was never called, the claim and the reserved unit are given
 back, so the redelivery sends the message; in every other case both are kept."""
+import logging
 import threading
 
 import pytest
@@ -183,3 +184,32 @@ def test_an_exit_in_the_claim_leaves_the_claim_of_another_caller():
     with pytest.raises(SystemExit):
         send(r)
     assert claimed(r) and used(r) == 0
+
+
+def test_an_exit_from_a_give_back_after_an_ordinary_refusal_is_let_through():
+    r = only("whatsapp")
+    exit_at_the_attempt_row(r, OSError)
+    r.budget.release = raiser(KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):
+        send(r)
+    assert r.calls == [] and not claimed(r) and used(r) == 1 and not r.svc._in_flight
+
+
+def test_a_claim_that_cannot_be_given_back_is_logged_with_ids_only(caplog):
+    secret = "https://push.example.test/abc +971500000000 message text"
+
+    def broken(*a):
+        raise OSError(secret)
+
+    r = only("whatsapp")
+    audit = exit_at_the_attempt_row(r, OSError)
+    release, r.claims.release = r.claims.release, broken
+    with caplog.at_level(logging.DEBUG, logger="seshna.channels"):
+        assert send(r).reason == "audit_unavailable"
+    (rec,) = [x for x in caplog.records if x.name == "seshna.channels"]
+    assert rec.levelno == logging.CRITICAL and rec.exc_info is None and rec.stack_info is None
+    assert rec.getMessage() == ("channel claim not given back, the message will not be sent: "
+                                "tenant=t1 event=evt-1 channel=whatsapp")
+    assert secret not in caplog.text
+    r.svc._audit, r.claims.release = audit, release
+    assert send(r).reason == "duplicate" and r.calls == []

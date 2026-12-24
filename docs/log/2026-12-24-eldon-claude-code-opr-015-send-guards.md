@@ -52,3 +52,9 @@ claude-sonnet-5-6, from Eldon's line-by-line draft (items 34, 29, 49, 75) and th
 - Never called means given back: a send thread that did not start, an exit before it began, or an exit during the attempt audit now returns the claim and the reserved unit. A started thread that has not begun when the time limit ends stays `unknown`.
 - A host over 253 characters refuses. ADR-0143 (Proposed) adopts design section 13 and lists what is owed; it takes the place of item 11's sentence. Design and port texts name DNS resolution, thread safety, `ContextVar` and where the plain number is opened.
 - 2,000 parallel calls with random faults, three seeds: nothing sent twice, nothing lost, every place back once. The same script on 3bda75dd: 259 channel sends lost as `duplicate`.
+
+## Second read, six Low points (fifth push)
+claude-sonnet-5-6, from the second read at 3deb994b (claude-opus-5-6): S1 to S6 and the ADR half of line-by-line item 5. Tests first: the S3 test failed before the log line; the S6 test fails with the two lines that raise the second exit removed.
+- A claim that cannot be given back now writes one CRITICAL line with the company, event and channel (S3).
+- New test: a stop that arrives only during the give-back of an ordinary refusal goes up (S6).
+- Texts: whose claim `release` removes (S1), one caller at a time on redelivery (S2), when a claim stays (S4), the clock and the adapter on the send thread (S5). ADR-0143 no longer lists the vendor suffixes as owed.

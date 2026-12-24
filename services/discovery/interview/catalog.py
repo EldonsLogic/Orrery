@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from connectors.sanitise import strip_controls
+
 DISCOVERY = Path(__file__).resolve().parents[1]
 DEFAULT_QUESTIONS = DISCOVERY / "templates" / "trading-distribution" / "questions.json"
 INSTANTIATE = DISCOVERY / "templates" / "instantiate.py"
@@ -83,6 +85,9 @@ def _clean_text(v: Any, key: str) -> str:
     v = v.strip()
     if not v or len(v) > MAX_TEXT or re.search(r"[{}]|[\x00-\x08\x0b-\x1f\x7f]", v):
         raise ValueRejected(f"{key}: empty, too long, or contains braces or control characters")
+    v = " ".join(strip_controls(v)[0].split())  # whoever sent it, no invisible mark is stored
+    if not v:
+        raise ValueRejected(f"{key}: empty")
     return v
 
 

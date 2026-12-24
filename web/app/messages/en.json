@@ -2125,7 +2125,7 @@
   },
   "planOrigins": {
     "title": "Where each line came from",
-    "intro": "Beside each line of the plan are your own words from the chat. A line you did not talk about is marked as assumed.",
+    "intro": "Beside each answer from our interview are your own words from the chat. What you did not talk about is marked as assumed. The rest of the plan is our usual setup for a trading company.",
     "correct": "To change or confirm a line, say it in the chat.",
     "approving": "Check the assumed lines before you approve the plan.",
     "unavailable": "The list of where each line came from could not be loaded. Reload this page before you decide.",
@@ -2133,6 +2133,7 @@
     "noWords": "You told us this in the chat.",
     "assumed": "Assumed, please confirm",
     "held": "A person needs to add this. The plan does not show it yet.",
+    "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
     "missing": "Not given yet",
     "inPlan": "In the plan now: <v>{value}</v>",
     "countryUsual": "The usual setting for your country",

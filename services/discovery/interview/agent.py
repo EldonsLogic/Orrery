@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
 from .catalog import Catalog, Question, ValueRejected, instantiate_module, validate_values
-from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, clean_untrusted, detect_language, grounded, is_unknown,
-                      parse_deterministic)
+from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted, detect_language, grounded,
+                      is_unknown, parse_deterministic)
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
@@ -19,8 +19,14 @@ class InterviewError(ValueError):
 
 
 def _cut(words: str) -> str:
-    """The owner's words kept beside an answer; an ellipsis shows where a long message was cut."""
+    """The owner's words kept beside an answer, on one line; an ellipsis shows where a long message was cut."""
+    words = " ".join(words.split())
     return words if len(words) <= MAX_QUOTE else words[:MAX_QUOTE - 1] + "…"
+
+
+def _said(quote: str, around: tuple) -> dict:
+    """What is kept of the owner's words: the quote, and what stands before and after it in their sentence."""
+    return {**({"quote": _cut(quote)} if quote else {}), **({"around": list(around)} if around else {})}
 
 
 class ExtractionPort(Protocol):
@@ -95,8 +101,9 @@ class Interviewer:
         s.current, s.state = None, "complete"
 
     # ------------------------------------------------------------------ owner turn
-    def answer(self, s: Session, owner_text: str, qid: Optional[str] = None) -> TurnResult:
-        """Process one owner message for the current question, or for `qid` (a correction)."""
+    def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
+        """Process one owner message for the current question, or for `qid` (a correction). With `sure=False` what was
+        read is kept with the owner's words and waits for a yes."""
         qid = qid or s.current
         q = self.catalog.get(qid) if qid else None
         if q is None:
@@ -111,6 +118,8 @@ class Interviewer:
         accepted: list = []
         if not text.strip():
             self._fail(s, q, "empty answer")
+        elif is_unknown(text) and answers_too(text):
+            self._fail(s, q, "an answer beside \"I don't know\"")
         elif is_unknown(text):
             self._use_default(s, q, accepted)
         else:
@@ -134,7 +143,7 @@ class Interviewer:
             else:
                 if not confident:
                     s.flag("uncertain", q.id, "low confidence; the owner must confirm")
-                if self._store(s, q, values, "owner", "confirmed" if confident else "proposed", None, text.strip()):
+                if self._store(s, q, values, "owner", "confirmed" if confident and sure else "proposed", None, text.strip()):
                     accepted.append(q.id)
         self._cross_checks(s)
         self._advance(s)
@@ -149,9 +158,11 @@ class Interviewer:
         if q.default is None:
             s.retries[q.id] = s.retries.get(q.id, 0) + 1   # required with no default: ask again, then defer
             return
-        key = q.keys[0]
+        key, usual = q.keys[0], q.default
+        if q.id == "q_vat_registered" and self._val(s, "q_vat_number", "vat_number") is not None:
+            usual = True  # a company that has a VAT number is registered
         if len(q.keys) == 1 and q.id not in s.answers:
-            s.answers[q.id] = {"values": {key: q.default}, "source": "template", "status": "default"}
+            s.answers[q.id] = {"values": {key: usual}, "source": "template", "status": "default"}
             accepted.append(q.id)
 
     def use_defaults(self, s: Session) -> None:
@@ -242,25 +253,30 @@ class Interviewer:
 
     # ------------------------------------------------------------------ storing and review
     def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str],
-               quote: str = "") -> bool:
+               quote: str = "", around: tuple = ()) -> bool:
         old = s.answers.get(q.id)
         if old and old["status"] == "confirmed" and old["values"] != values:
             s.pending[q.id] = values
             s.said.pop(q.id, None)
             if quote:
-                s.said[q.id] = _cut(quote)
+                s.said[q.id] = _said(quote, around)
             s.flag("contradiction", q.id, f"new {source} value differs from the confirmed one; kept the old")
             return False
         if old and old["status"] == "confirmed" and old["values"] == values:
+            if source == "owner" and s.pending.pop(q.id, None) is not None:  # the owner went back to the confirmed value
+                s.said.pop(q.id, None)
+                if quote:
+                    old.pop("around", None)
+                    old.update(_said(quote, around))
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
-                           **({"quote": _cut(quote)} if quote else {})}
+                           **_said(quote, around)}
         s.retries.pop(q.id, None)
         return True
 
-    def propose(self, s: Session, q: Question, values: dict, quote: str) -> bool:
+    def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
-        return self._store(s, q, values, "owner", "proposed", None, quote)
+        return self._store(s, q, values, "owner", "proposed", None, quote, around)
 
     def confirm(self, s: Session, qid: str) -> None:
         a = s.answers.get(qid)
@@ -282,7 +298,7 @@ class Interviewer:
             raise InterviewError("no open contradiction for that question")
         new, words = s.pending.pop(qid), s.said.pop(qid, None)
         if keep_new:
-            s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **({"quote": words} if words else {})}
+            s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
             self._cross_checks(s)
 
     def _val(self, s: Session, qid: str, key: Optional[str] = None) -> Any:

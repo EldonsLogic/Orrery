@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import select
 import socket
 import threading
 
@@ -97,6 +98,25 @@ def test_a_bad_content_length_gets_413_not_a_dead_thread(host, length):
     with socket.create_connection(("127.0.0.1", host.server_address[1]), timeout=10) as s:
         s.sendall(head.encode("latin-1"))
         assert s.recv(64).split(b" ")[1] == b"413"
+
+
+@pytest.mark.parametrize("path,origin,name,size,status", [
+    ("/v1/discovery/decision", "http://evil.example", "127.0.0.1", 400, b"403"),
+    ("/v1/reports/run", "http://evil.example", "127.0.0.1", 400, b"403"),
+    ("/v1/agent/stream", "http://evil.example", "127.0.0.1", 400, b"403"),
+    ("/v1/agent/stream", ORIGIN, "evil.example", 400, b"421"),
+    ("/v1/nothing", ORIGIN, "127.0.0.1", 400, b"404"),
+    ("/v1/agent/stream", ORIGIN, "127.0.0.1", apphost.MAX_BODY_BYTES + 1, b"413")])
+def test_a_refusal_is_sent_after_the_body_is_read(host, path, origin, name, size, status):
+    """A server that answers and closes on an unread body resets the connection, and the client can lose the answer."""
+    head = (f"POST {path} HTTP/1.1\r\nHost: {name}\r\nOrigin: {origin}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\nContent-Length: {size}\r\n\r\n")
+    with socket.create_connection(("127.0.0.1", host.server_address[1]), timeout=10) as s:
+        s.sendall(head.encode())
+        assert select.select([s], [], [], 0.3)[0] == []  # no answer yet: the body is still to come
+        s.sendall(b"a" * size)
+        assert s.recv(64).split(b" ")[1] == status
+
 
 @pytest.mark.parametrize("locale", ["en", "ar"])
 def test_interview_to_blueprint_draft(host, locale):

@@ -1000,3 +1000,32 @@ def test_the_screen_says_how_many_messages_come_back(lang):
     """The words and the setting cannot drift."""
     chat = json.loads((online.P.REPO / "web/app/messages" / f"{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]
     assert str(online.MAX_TURNS) in chat["older"]
+
+
+def test_the_ai_connection_of_a_space_serves_this_hosts_made_up_companies_and_no_other(make):
+    b = Browser(app := make(Provider()))
+    b.sign_in()
+    sid = app.store.space_of(b.cookie.partition("=")[2])
+    online.SpaceAI(None, f"tnt_demo_{sid}", "usr", 1)
+    for other in ("tnt_real", "tnt_demo_synthetic", f"tnt_demo_{sid}x", f"xtnt_demo_{sid}", f"tnt_demo_{sid}\n", "tnt_demo_"):
+        with pytest.raises(ValueError):
+            online.SpaceAI(None, other, "usr", 1)
+
+
+@pytest.mark.parametrize("around,kept", [
+    (["We are Al Noor, call 0501234567, ", " with 2 branches"], ["We are Al Noor, call [pd:phone], ", " with 2 branches"]),
+    (["We are Al Noor, mail a", "@example.com please"], None)])
+def test_the_rest_of_the_owners_sentence_is_stored_with_phones_and_mails_hidden(around, kept):
+    words = {"quote": "b" if kept is None else "in Dubai", "around": list(around)}
+    online._mask_words(words)
+    assert words.get("around") == kept and "0501234567" not in json.dumps(words)
+
+
+def test_the_marks_of_the_owners_own_words_stay_out_of_the_conversation(make):
+    """`talk.py` marks the owner's words for the stream check; the stored conversation is the text the judge saw."""
+    b = Browser(make(Provider()))
+    b.sign_in()
+    b.say("hello")
+    reply = b.say(STORY)
+    turns = b.conversation()["turns"]
+    assert "Al Noor Trading" in reply and turns[-1]["text"] == reply and "\ufdd0" not in json.dumps(turns, ensure_ascii=False)

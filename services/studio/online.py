@@ -38,6 +38,7 @@ from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
+from .talk import split_own
 
 from build_state.canon import content_digest  # noqa: E402  (apphost put the packages on the path)
 from agui.audit import Auditor  # noqa: E402  (apphost put services/operate on the path)
@@ -104,11 +105,29 @@ def ledger(store: Store, sid: str, send, notify):
     return call
 
 
+class SpaceAI(DemoAI):
+    """The AI connection of one space. It serves the made-up companies of this host and no other (ADR-0141 item 5)."""
+    companies = re.compile(r"tnt_demo_[0-9a-f]{24}")
+
+
 class _NoAI:
     model_id, prompt_version = "none", "none"
 
     def extract(self, request):
         raise RuntimeError("no AI connection")
+
+
+def _mask_words(kept: dict) -> None:
+    """Hides phones and the like in the owner's words beside an answer: the quote and the rest of the sentence around it. When
+    one runs from the quote into the rest, the rest is not kept."""
+    quote, (before, after) = kept.get("quote", ""), kept.get("around", ("", ""))
+    hidden = [mask(x) for x in (before, quote, after)]
+    if quote:
+        kept["quote"] = hidden[1]
+    if "around" in kept:
+        kept["around"] = [hidden[0], hidden[2]]
+        if mask(before + quote + after) != "".join(hidden):
+            del kept["around"]
 
 
 class _Answers:
@@ -147,7 +166,7 @@ class Space(DiscoveryRuntime):
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
         lock = _Answers()
-        ai = DemoAI(ledger(store, sid, lock.during(send), notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        ai = SpaceAI(ledger(store, sid, lock.during(send), notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self._lock = lock
         self.busy = threading.Lock()  # one message, decision or restart at a time
@@ -190,7 +209,7 @@ class Space(DiscoveryRuntime):
         words = self.labels["ar" if ctx.locale == "ar" else "en"]
         if words["done"] in parts and (state := self.decided(self.draft(ctx.principal)["blueprint"])):
             parts[parts.index(words["done"])] = words[f"done_{state}"]  # never "approve it" about a plan that was decided on
-        self._keep(("owner", ctx.user_text), ("seshna", "\n\n".join(parts)))
+        self._keep(("owner", ctx.user_text), ("seshna", split_own("\n\n".join(parts))[0]))
         return parts
 
     def _build(self, session) -> tuple:
@@ -265,12 +284,10 @@ class Space(DiscoveryRuntime):
         if session is not None and not self.closed:
             self._hide(session)
             data = json.loads(json.dumps(session.to_dict()))  # a copy; the owner's words are stored with phones and the like masked
-            for a in data["answers"].values():
-                if a.get("quote"):
-                    a["quote"] = mask(a["quote"])
+            for words in (*data["answers"].values(), *data["said"].values()):
+                _mask_words(words)
             for f in data["flags"]:
                 f["detail"] = mask(f["detail"])
-            data["said"] = {k: mask(v) for k, v in data["said"].items()}
             self.store.save(self.sid, {"session": data, "thread": thread, **self.talked,
                                        "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None,
                                        **self.sent_back}, self._stamps.get(session.id))

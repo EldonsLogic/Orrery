@@ -16,7 +16,7 @@ export function PlanOrigins({ origins, deciding = false, headingId = 'origins-h'
   const value = (r: OriginRow) => (r.value ? <bdi>{pick(r.value, locale, '')}</bdi> : r.status === 'assumed' ? t('countryUsual') : null);
   const words = (r: OriginRow) =>
     r.quote
-      ? t.rich('quote', { words: r.quote, q: (c) => <bdi className={styles.words}>{c}</bdi> })
+      ? t.rich('quote', { words: r.quote, q: (c) => <bdi>{r.around?.[0]}<b className={styles.words}>{c}</b>{r.around?.[1]}</bdi> })
       : t('noWords');
 
   return (
@@ -45,7 +45,7 @@ export function PlanOrigins({ origins, deciding = false, headingId = 'origins-h'
                     {status === 'missing' ? <p className={styles.muted}>{t('missing')}</p> : null}
                     {status === 'held' ? (
                       <p className={styles.muted}>
-                        {t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
+                        {r.needs === 'vat' ? t('needsVat') : t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
                       </p>
                     ) : null}
                   </div>

@@ -4,7 +4,7 @@ import pytest
 from conftest import HOST, body, collect
 
 from agui import handle_request
-from agui.events import sanitize
+from agui.events import ENGINE_MARKERS, sanitize
 
 
 def call(deps, token="tok-a", host=HOST, data=None, headers=None, method="POST"):
@@ -74,6 +74,23 @@ def test_unknown_and_forbidden_events_dropped(make):
     for bad in ("RAW", "REASONING", "MYSTERY", "ui.render_html", "frappe", "ERPNext"):
         assert bad not in raw
     assert sanitize({"type": "CUSTOM", "name": "approval.pending", "value": "str"}) is None
+
+
+@pytest.mark.parametrize("word", ["Tables", "Tabuk", "SQL", "main.py", "Doctype", "Traceback", "site_config", "/apps/"])
+def test_a_word_of_the_user_is_not_ours_and_every_other_word_is_checked_as_before(word):
+    def content(text, **own):
+        return {"type": "TEXT_MESSAGE_CONTENT", "messageId": "m1", "delta": text, **own}
+    text = f"Your name: Cairo {word}."
+    start, end, bad = text.index("Cairo"), len(text) - 1, ENGINE_MARKERS.search(text)
+    assert sanitize(content(text)) is None
+    assert sanitize(content(text, own=[(start, end)])) == content(text)  # the places are for this check, never on the wire
+    for own in ([], [(0, start)], [(start, bad.end() - 1)], [(bad.start() + 1, end)], [(start,)], [("0", "99")], [None], "ab", 7, None):
+        assert sanitize(content(text, own=own)) is None, own
+    for ours in ("`tabSales Order`", "tables", "SELECT in SQL", "/apps/x", word):  # the same kind of word, written by us or by a model
+        assert sanitize(content(f"{text} {ours}", own=[(start, end)])) is None, ours
+    for name in ("Frap" "pe House", "ERP" "Next"):  # the engine's name is refused in the user's words too (ADR-0016)
+        assert sanitize(content(name, own=[(0, len(name))])) is None
+    assert sanitize({"type": "TEXT_MESSAGE_END", "messageId": word, "own": [(0, 99)]}) is None
 
 
 def test_interrupt_resume_cannot_approve(make):

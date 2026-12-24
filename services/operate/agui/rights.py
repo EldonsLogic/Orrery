@@ -10,6 +10,10 @@ Nothing here is a list of roles of our own. Three sources decide, and the callin
 - whose record it is: `record(tenant_id, entity, record_id)`, read again for every item, so a record that has just
   moved to another person or branch is judged as it is now.
 
+A removal is told to exactly those who could see the record as it last was, without its name. For that the record
+reader keeps the owner and the places of a deleted record; without them nobody is told, and nobody can tell from the
+silence that there was a record.
+
 Any doubt denies. An error is not a no: it is passed on, and the stream asks again (ADR-0097 item 4)."""
 from __future__ import annotations
 
@@ -34,6 +38,7 @@ class Record:
     places: dict = field(default_factory=dict)  # "branch", "warehouse", "department" -> location id
     title_field: str = ""  # the Blueprint field the title comes from
     title: str = ""
+    deleted: bool = False  # owner and places are the last ones it had; the title is not used
 
 
 class FeedRights:
@@ -55,11 +60,12 @@ class FeedRights:
         roles = _audience(_reading(tools, entity))
         if event["type"] == APPROVAL_REQUESTED:
             roles = roles & _approvers(tools, entity)
-        record = self._read(tenant_id, entity, event["subject"]["id"]) if roles else None
+        removal = event["type"] == f"{entity}.deleted"
+        record = self._read(tenant_id, entity, event["subject"]["id"], removal) if roles else None
         if record is None:
             return None
         return Target(ref_id=record.id, audience_roles=tuple(sorted(roles)),
-                      params={"name": record.title[:MAX_PARAM_CHARS]} if record.title else {})
+                      params={"name": record.title[:MAX_PARAM_CHARS]} if record.title and not removal else {})
 
     def authorize(self, principal: Principal, n: Notification) -> frozenset | None:
         """The parts of the text this person may see of this record now, or None: not this record."""
@@ -70,17 +76,21 @@ class FeedRights:
             return None  # differ: their union would open too much (RM-015)
         if n.kind == "approval_needed" and not held & _approvers(tools, n.entity):
             return None
-        record = self._read(principal.tenant_id, n.entity, n.ref_id)
+        removal = n.kind == "item_removed"
+        record = self._read(principal.tenant_id, n.entity, n.ref_id, removal)
         if record is None or not _inside(scopes.pop(), record, principal.subject):
             return None
+        if removal:
+            return frozenset()
         shown = filter_result(tool, tuple(principal.role_ids), {record.title_field: record.title})
         return frozenset({"name"} if record.title and shown.get(record.title_field) == record.title else ())
 
-    def _read(self, tenant_id: str, entity: str, record_id: str) -> Record | None:
+    def _read(self, tenant_id: str, entity: str, record_id: str, removal: bool) -> Record | None:
+        """The record; None if it is gone, or for a removal, if it is there (restored since) or nothing is known of it."""
         record = self._record(tenant_id, entity, record_id)
         if record is not None and (record.tenant_id, record.entity, record.id) != (tenant_id, entity, record_id):
             raise ValueError("the record reader answered with another record")  # a fault that must be seen, not a no
-        return record
+        return record if record is not None and record.deleted is removal else None
 
 
 def _reading(tools: list, entity: str) -> dict | None:

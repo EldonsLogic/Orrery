@@ -83,7 +83,8 @@ class IdentityAdapter:
     def _principal(self, claims, tenant_id: str) -> Principal:
         if claims.tenant != tenant_id:
             raise PermissionError("tenant mismatch")
-        # a role's `name` is the Blueprint role id: the role store checks it against the applied revision (ADR-0087)
+        # a role's `name` is the Blueprint role id. The role store of ADR-0087 (SEC-024, not built yet) will check it
+        # against the applied revision; until then an unknown name matches no role and opens nothing
         roles = tuple(getattr(r, "name", None) for r in self._identity.caller_roles(claims, tenant_id))
         if not all(isinstance(r, str) and r for r in roles):
             raise PermissionError("role without a name")

@@ -4,10 +4,12 @@ import copy
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from agui import Principal
+from agui.notifications import message_for
 from agui.outbox import OutboxNotificationFeed
 from agui.ports import IdentityAdapter
 from agui.rights import FeedRights, Record
@@ -140,6 +142,45 @@ def test_an_approval_notice_is_for_the_roles_that_approve_only(tools):
     assert rights.authorize(person("hr"), replace(n, audience_roles=("hr",))) is None
 
 
+def removal(rights, rid="rec_1"):
+    store = MemoryStore()
+    emit(store, "leave_request", "deleted", rid=rid)
+    items, _ = OutboxNotificationFeed(store, rights.resolve).read_page(person("hr"), ("hr",), "0", 5)
+    return items[0] if items else None
+
+
+@pytest.mark.parametrize("who,told", [
+    (person("hr", subject="u_5"), True), (person("staff"), True), (person("branch_lead", subject="u_5"), True),
+    (person("staff", subject="u_2"), False), (person("sales"), False), (person(), False),
+    (person("staff", "branch_lead"), False)])
+def test_a_removal_is_told_without_the_name_to_those_who_could_see_the_record(tools, who, told):
+    rights = rights_for(tools, replace(LEAVE, deleted=True))
+    n = removal(rights)
+    assert (n.kind, n.change, n.ref_id, n.params) == ("item_removed", "removed", "rec_1", {})
+    assert rights.authorize(who, n) == (frozenset() if told else None)
+
+
+@pytest.mark.parametrize("record", [LEAVE, replace(LEAVE, id="rec_2", deleted=True)])
+def test_a_removal_of_a_record_that_is_back_or_unknown_is_told_to_nobody(tools, record):
+    rights = rights_for(tools, record)
+    assert removal(rights) is None
+    n = removal(rights_for(tools, replace(LEAVE, deleted=True)))
+    assert rights.authorize(person("hr"), n) is None
+
+
+def test_an_older_event_of_a_deleted_record_says_nothing_any_more(tools):
+    rights = rights_for(tools)
+    n = notice(rights)
+    rights._record.by_id["rec_1"] = replace(LEAVE, deleted=True)
+    assert rights.authorize(person("hr"), n) is None and notice(rights) is None
+
+
+@pytest.mark.parametrize("locale,text_", [("en", "HR record removed"), ("ar", "إزالة: سجل في الموارد البشرية")])
+def test_a_message_without_a_name_reads_as_a_sentence(locale, text_):
+    assert message_for("notifications.hr.item_removed", locale, {}) == text_
+    assert "Layla" in message_for("notifications.hr.item_removed", locale, {"name": "Layla"})
+
+
 def test_nobody_is_told_about_a_record_that_is_gone_or_of_a_kind_nobody_reads(tools):
     assert notice(rights_for(tools), rid="rec_9") is None
     rights = rights_for(tools, Record("t_acme", "thread", "rec_1", title="x"))
@@ -243,7 +284,7 @@ def world(make, tools):
             return updates(deps, cfg=cfg, token=token, data={"surfaces": ["hr", "board"]}, polls=polls)
 
     w = World()
-    w.identity, w.roles, w.records, w.deps = identity, roles, rights._record, deps
+    w.identity, w.roles, w.records, w.deps, w.store = identity, roles, rights._record, deps, store
     return w
 
 
@@ -265,6 +306,36 @@ def test_a_person_whose_roles_read_nothing_there_gets_no_stream(world):
 
 def test_a_session_of_another_company_opens_nothing_here(world):
     assert world.stream(world.sign_in("u_8", "hr", tenant="t_other")).status == 401
+
+
+def test_a_removal_reaches_the_screen_of_those_who_could_see_it_and_of_nobody_else(world):
+    world.records.by_id["rec_1"] = replace(LEAVE, title="Layla", deleted=True)
+    emit(world.store, "leave_request", "deleted", rid="rec_1")
+    got = {}
+    for who, held in {"u_1": "staff", "u_2": "staff", "u_3": "hr"}.items():
+        evs, raw = collect(world.stream(world.sign_in(who, held)))
+        assert "Layla" not in raw
+        got[who] = [(n["refId"], n["change"], n["params"]) for n in notes(evs) if n["change"] == "removed"]
+        assert ("rec_1" in raw) is bool(got[who])
+    assert got == {"u_1": [("rec_1", "removed", {})], "u_2": [], "u_3": [("rec_1", "removed", {})]}
+
+
+@pytest.mark.parametrize("read", [1, 2, 3, 4])
+def test_a_role_taken_away_during_any_read_of_the_record_stops_what_follows(world, read):
+    """Resolving reads the record once, the decision about the item once, and each of its two frames once more."""
+    world.records.by_id.pop("rec_2")
+    token, look, reads = world.sign_in("u_3", "hr"), world.records.__call__, []
+
+    def taken_away(*a):
+        reads.append(a)
+        if len([r for r in reads if r[2] == "rec_1"]) == read and a[2] == "rec_1":
+            world.roles.held["t_acme", "u_3"] = ()
+        return look(*a)
+
+    res = world.stream(token)
+    world.deps.updates.authorize.__self__._record = taken_away
+    evs, raw = collect(res)
+    assert ("Layla" in raw) is (read == 4) and "live.update" not in raw and evs[-1]["code"] == "permission_denied"
 
 
 def test_a_role_taken_away_while_an_item_is_decided_shows_nothing_of_it(world):
@@ -303,7 +374,8 @@ def test_the_adapter_hands_on_role_ids_and_refuses_a_role_without_one():
         roles = (RoleInfo("hr"),)
 
         def verify_customer_token(self, token, tenant_id):
-            return type("Claims", (), {"tenant": tenant_id, "subject": "u", "token_id": "t", "session_id": "s"})()
+            return type("Claims", (), {"tenant": tenant_id, "subject": "u", "token_id": "t", "session_id": "s",
+                                      "kind": SimpleNamespace(value="human")})()
 
         def caller_roles(self, claims, tenant_id):
             return self.roles

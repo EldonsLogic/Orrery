@@ -24,7 +24,7 @@ The server-sent stream that tells the web client about new items on the board, i
 | `live.ping` | `cursor` |
 
 - `surface`: `board`, `inbox`, `hr`. `kind`: `item_created`, `item_updated`, `item_removed`, `mention`, `approval_needed`. `change`: `created`, `updated`, `removed`. `severity`: `info`, `attention`, `urgent` (token names; the client maps them to theme tokens). `refType`: `card`, `thread`, `task`, `leave_request`, `employee`, `expense`.
-- `titleKey` is `notifications.<surface>.<kind>`; `message` is that text in the request language. `params` keys are `name`, `count`, `label`: plain text of at most 200 characters, shown as text and never as HTML. The grant in force now decides which keys appear.
+- `titleKey` is `notifications.<surface>.<kind>`; `message` is that text in the request language. `params` keys are `name`, `count`, `label`: plain text of at most 200 characters, shown as text and never as HTML. The grant in force now decides which keys appear; an `item_removed` notice has none.
 - `refId` is `<prefix>_<id>` (prefix 1 to 8 lowercase letters). A `notification.new` and its `live.update` carry the same `cursor`.
 - `cursor` is opaque, sealed to tenant, user, surfaces and roles; the client stores and returns it unread. `live.ping` keeps the position moving when nothing new arrives. While the service cannot decide yet whether the next item may be shown, it sends nothing newer and `live.ping` stays at the position before that item (ADR-0097 item 4).
 - No frame carries an engine name or another tenant's id.

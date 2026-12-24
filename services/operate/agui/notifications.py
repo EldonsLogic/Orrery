@@ -94,6 +94,8 @@ def clean_text(v: str) -> str:
 
 def message_for(key: str, locale: str, params: dict) -> str:
     text = _catalog().get("ar" if locale == "ar" else "en", {}).get(key, "")
+    if not params.get("name"):  # hidden from this person, or a removal: no empty brackets, no colon with nothing after
+        text = text.replace(": {name}", "").replace(" ({name})", "")
     # one pass over the template, so a param value that looks like "{count}" is never substituted again
     text = re.sub(r"\{(\w+)\}", lambda m: str(params.get(m.group(1), "")) if m.group(1) in ALLOWED_PARAMS else "", text)
     return text.replace("{", "").replace("}", "")

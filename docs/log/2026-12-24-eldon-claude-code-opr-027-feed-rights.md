@@ -29,6 +29,14 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 - The question what the audit log keeps of the repeated identity checks is answered from Eldon's side on Eldon's general word; the partner's yes is pending (ADR-0097 item 11, with the exact words). Built here: a stream counts the checks that say yes again and records one number per person, screen and minute; openings and refusals stay single records.
 - services/control-plane/identity/service.py, audit.py: `verify_customer_token(repeated=...)` and `record_repeated`. services/operate/agui/ports.py, updates.py, streaming.py: the count, and a stream that is left writes its last number off the event loop. Tests: test_updates_checks.py and two in the identity suite.
 
+## After the first review (Claude Sonnet 5.6)
+- High, merge with #1004: the stand-in claims in the tests carry `kind` now. #1004's own test hands the adapter the role as a bare string, which the identity service never does; whichever of the two PRs merges second changes that one line (see the PR text).
+- Medium, removals: a deleted record gave no item, so a removal never reached a screen. The record reader now has to know the last owner and places of a deleted record; exactly those who could see it get the removal, without the name. Texts without a name read as a sentence, also for people from whom the name is hidden.
+- Medium, what is left: the plan row OPR-027 carries the full list and what is built; ADR-0097 item 8 points to it.
+- Low, ports.py: the comment no longer names a check that does not exist yet.
+- The role taken away during any of the four reads of a record is a test with the real identity service.
+- main came in through the first branch.
+
 ## Tokens or cost
 Unknown.
 

@@ -10,11 +10,13 @@ import { buildBlueprintView } from '../../blueprint/summary';
 import type { Blueprint } from '../../blueprint/types';
 import { access, type LiveServices } from '../../lib/live';
 import { parseOrigins, type Origins } from '../../blueprint/origins';
+import { parseNotCovered } from '../../blueprint/notCovered';
+import { NotCovered } from '../origins/NotCovered';
 import { PlanOrigins } from '../origins/PlanOrigins';
 import { BlueprintDocument } from './BlueprintView';
 import styles from './Blueprint.module.css';
 
-type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint; origins: Origins | null };
+type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint; origins: Origins | null; notCovered: ReturnType<typeof parseNotCovered> };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** A minimal check of the top-level parts the viewer reads; a draft without them is shown as an error, never drawn. */
@@ -34,7 +36,7 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
     if (body?.status === 'draft' && draftShape(body.blueprint)) {
       // The host says when the owner approved this very plan; the plan it sends stays the one that was read.
       const blueprint = body.buildState === 'owner_approved' ? { ...body.blueprint, meta: { ...body.blueprint.meta, buildState: body.buildState } } : body.blueprint;
-      return { status: 'draft', blueprint, origins: parseOrigins(body) };
+      return { status: 'draft', blueprint, origins: parseOrigins(body), notCovered: parseNotCovered(body) };
     }
     return { status: 'error' };
   } catch {
@@ -75,7 +77,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
       return (
         <BlueprintDocument
           view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)}
-          origins={<PlanOrigins origins={state.origins} />}
+          origins={<><NotCovered data={state.notCovered} /><PlanOrigins origins={state.origins} /></>}
           locale={locale}
           fromAnswers
           after={online ? <WayOn /> : null}

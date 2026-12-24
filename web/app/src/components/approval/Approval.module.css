@@ -1,6 +1,7 @@
 /* Owner approval (design WEB-029, WEB-062). Foundation roles only (styles/foundation.css). One order at every width: what is
    being approved, the decision, then the whole plan as one document. From 72rem the choice sits beside the summary (at
-   64rem the side navigation leaves too little room) and its form opens across both, in the page, so Send is never cut off. */
+   64rem the side navigation leaves too little room) and its form opens across both, in the page, so Send is never cut off.
+   When there is something to read between the two (.stacked), the choice stays below it at every width. */
 .route {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -414,17 +415,22 @@
 }
 
 @media (min-width: 72rem) {
-  .top {
+  .page:not(.stacked) .top {
     grid-template-columns: minmax(0, 1fr) 22rem;
   }
 
-  .decide {
+  .page:not(.stacked) .decide {
     display: contents;
   }
 
   /* The decision is on the first screen here. */
-  .toDecision {
+  .page:not(.stacked) .toDecision {
     display: none;
+  }
+
+  /* Below that list the buttons keep the width they have beside the summary. */
+  .stacked .actions {
+    max-inline-size: 22rem;
   }
 
   .form {

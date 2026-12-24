@@ -317,9 +317,10 @@ def backup(project, timeout):
     was = [name for name in ("worker", "scheduler") if rows.get(name, {}).get("State") == "running"]
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     base = private_dir(backups_dir(project))
-    for left in sorted(base.glob(".*.part")):  # from a hard kill; this command holds the project's lock
-        shutil.rmtree(left)
-        f.say(f"Removed the unfinished folder {left.name} of an earlier backup.")
+    for left in sorted(base.iterdir()):  # from a hard kill; this command holds the project's lock
+        if re.fullmatch(r"\.\d{8}T\d{6}Z\.part", left.name) and left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left)
+            f.say(f"Removed the unfinished folder {left.name} of an earlier backup.")
     final, part = base / stamp, base / f".{stamp}.part"
     if final.exists():
         raise f.Failure(f"{final} exists already; wait a second and try again.")

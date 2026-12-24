@@ -22,6 +22,9 @@ Fix round 1 for PR #993 (INF-019 slice 2, merged as approved): the review findin
 - Found when the PR was prepared (Claude Opus 5.6): the handlers for SIGTERM and SIGHUP were not put back after a backup, and the test for it passed only because an earlier test had left them changed. Both corrected.
 - Found live: the engine's image id from `compose ps` can be gone after a rebuild; the hashing uses the container's image tag.
 
+## Review round 2 (Claude Sonnet 5.5, own drill, at a13468429)
+No Blocker, High or Medium; every earlier finding closed. Backup 16.8 s, restore 166.6 s, 868 tables and 10 files match; a closed terminal (SIGHUP) during the dump, and SIGTERM and Ctrl-C during the restart, left all six services running. Its Low on the clean-up of leftover folders is fixed: only a folder named like an unfinished backup is removed, never a file, a link or another folder. Two Lows need no change: a cut dump that keeps its last lines passes the footer check but not the dump's exit code, and file names that are not UTF-8 are stored escaped in the manifest (backup and restore matched).
+
 ## Corrections to the earlier log (2026-12-24-partner-claude-code-inf-019-restore-drill.md)
 - Its first version said "21 offline tests"; there were 24 at the end.
 - The Ctrl-C claim ("leaves no finished folder and has started again what it stopped") was not true for a Ctrl-C during the restart or for SIGTERM. Both are handled now.
@@ -39,4 +42,4 @@ Fix round 1 for PR #993 (INF-019 slice 2, merged as approved): the review findin
 - A row over 512 MiB of binary; a cold image build; a second SIGTERM during the restart from another shell.
 
 ## Next step
-Review of this PR by a different model.
+Eldon's review.

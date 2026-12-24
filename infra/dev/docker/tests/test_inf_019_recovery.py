@@ -234,6 +234,17 @@ class BackupTests(Base):
         self.assertFalse(old.exists())
         self.assertIn(".20200101T000000Z.part", " ".join(str(c.args[0]) for c in say.call_args_list))
 
+    def test_only_an_unfinished_backup_folder_is_ever_removed(self):
+        base = fb.private_dir(self.tmp / "backups" / "proj")
+        (base / ".notes.part").mkdir()
+        (base / ".20200101T000000Z.part").write_text("a file")
+        (self.tmp / "elsewhere").mkdir()
+        (base / ".20200102T000000Z.part").symlink_to(self.tmp / "elsewhere")
+        self.run_backup()
+        self.assertEqual({p.name for p in self.finished() if p.name.startswith(".")},
+                         {".notes.part", ".20200101T000000Z.part", ".20200102T000000Z.part"})
+        self.assertTrue((self.tmp / "elsewhere").is_dir())
+
     def test_a_dump_without_its_last_line_is_not_a_backup(self):
         with self.assertRaisesRegex(f.Failure, "did not finish"):
             self.run_backup(dump_end=b"INSERT INTO x VALUES (1")

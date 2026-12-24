@@ -223,14 +223,17 @@ def read_site_config(engine_id, env):
 def tar_files(path, prefix):
     """{site path: hash and size} of a files archive; only folders and regular files under files/ pass."""
     found = {}
-    with tarfile.open(path, "r:") as archive:
-        for member in archive:
-            parts = member.name.split("/")
-            if parts[0] != "files" or ".." in parts or "" in parts[1:] or not (member.isdir() or member.isfile()):
-                raise f.Failure(f"{path.name} holds an entry that is not allowed: {member.name!r}")
-            if member.isfile():
-                digest = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
-                found[f"{prefix}/{member.name}"] = {"sha256": digest, "size": member.size}
+    try:
+        with tarfile.open(path, "r:") as archive:
+            for member in archive:
+                parts = member.name.split("/")
+                if parts[0] != "files" or ".." in parts or "" in parts[1:] or not (member.isdir() or member.isfile()):
+                    raise f.Failure(f"{path.name} holds an entry that is not allowed: {member.name!r}")
+                if member.isfile():
+                    digest = hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+                    found[f"{prefix}/{member.name}"] = {"sha256": digest, "size": member.size}
+    except tarfile.TarError as exc:
+        raise f.Failure(f"{path.name} is not a complete tar archive ({exc}).") from None
     return found
 
 
@@ -440,8 +443,9 @@ def verify_backup(folder):
     except ValueError:
         raise f.Failure("site.json cannot be read.") from None
     if not isinstance(settings, dict) or set(settings) - set(KEEP):
+        found = sorted(set(settings) - set(KEEP)) if isinstance(settings, dict) else type(settings).__name__
         raise f.Failure(f"site.json may hold only {', '.join(KEEP)} (no database name, password or other "
-                        f"settings): {sorted(set(settings) - set(KEEP)) if isinstance(settings, dict) else settings}")
+                        f"settings): {found}")  # names or a type, never a value
     if {**tar_files(folder / "public-files.tar", "public"), **tar_files(folder / "private-files.tar",
                                                                         "private")} != site_files:
         raise f.Failure("The files archives differ from manifest.json: this backup must not be used.")

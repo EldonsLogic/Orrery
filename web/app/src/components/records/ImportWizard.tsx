@@ -8,7 +8,7 @@ import button from '../../ui/Button.module.css';
 import { parseCsv } from '../../records/csv';
 import {
   MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, autoMap, buildImportPlan, canRunImport, checkMapping, errorReportCsv, validValues, validateRows,
-  type ErrorCode, type PreviewRow,
+  type ErrorCode, type ImportPreview, type PreviewRow, type StoreRules,
 } from '../../records/importModel';
 import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
@@ -26,13 +26,13 @@ import styles from './Records.module.css';
 /** Only CSV files are read; the picker's accept filter does not apply to a dropped file. */
 export const isCsvFile = (f: { name: string; type: string }): boolean => /\.csv$/i.test(f.name) || f.type === 'text/csv';
 
-export type ImportWizardProps = { data: RecordsData; entityId: string; caller: Caller; save?: Save; /** Said under the title. */ note?: ReactNode };
+export type ImportWizardProps = { data: RecordsData; entityId: string; caller: Caller; save?: Save; /** What `save` refuses beyond the cells' own rules, so that the check says it first. */ rules?: () => StoreRules; /** Said under the title. */ note?: ReactNode };
 type Step = 'upload' | 'map' | 'preview' | 'confirm';
 const STEPS: Step[] = ['upload', 'map', 'preview', 'confirm'];
 type FileError = 'tooBig' | 'excel' | 'unterminatedQuote' | 'empty' | 'tooManyRows' | 'unreadable';
 
 /** Import: upload, map, preview, confirm. Nothing is written until the last step is confirmed, and even then it goes through submitAction. */
-export function ImportWizard({ data, entityId, caller, save = submitAction, note }: ImportWizardProps) {
+export function ImportWizard({ data, entityId, caller, save = submitAction, rules, note }: ImportWizardProps) {
   const t = useTranslations('records.import');
   const te = useTranslations('records.import.errors');
   const tf = useTranslations('records.form');
@@ -43,6 +43,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, note
   const [headers, setHeaders] = useState<string[]>([]);
   const [body, setBody] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Array<string | null>>([]);
+  const [preview, setPreview] = useState<ImportPreview | null>(null); // made once: after the save its codes are taken
   const [fileError, setFileError] = useState<FileError | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -69,7 +70,6 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, note
 
   const labelOf = (id: string) => plan.fields.find((f) => f.id === id)?.label ?? id;
   const issues = checkMapping(mapping, plan);
-  const preview = step === 'preview' || step === 'confirm' ? validateRows(body, mapping, plan, data) : null;
   /** The file's line of the record that could not be saved. */
   const badLine = result?.status === 'invalid' && result.row !== undefined ? preview?.rows.filter((r) => !r.errors.length)[result.row]?.line : undefined;
   const n = (v: number) => formatNumber(locale as Locale, v, 'latn');
@@ -204,7 +204,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, note
           ) : null}
           <div className={styles.stepActions}>
             <Button variant="secondary" onClick={reset}>{t('back')}</Button>
-            <Button disabled={issues.length > 0} onClick={() => setStep('preview')}>{t('next')}</Button>
+            <Button disabled={issues.length > 0} onClick={() => { setPreview(validateRows(body, mapping, plan, data, rules?.())); setStep('preview'); }}>{t('next')}</Button>
           </div>
         </Card>
       ) : null}
@@ -232,7 +232,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, note
       {step === 'confirm' && result ? (
         <Card className={styles.stepCard}>
           <Alert ref={answer} tabIndex={-1} tone={result.status === 'saved_demo' ? 'success' : result.status === 'waiting_for_gateway' ? 'info' : 'warning'}
-            title={result.status === 'saved_demo' ? tp('imported', { count: preview?.validCount ?? 0 }) : undefined}>
+            title={result.status === 'saved_demo' ? tp('imported', { count: preview?.validCount ?? 0 }) : result.status === 'waiting_for_gateway' ? undefined : t('notImported')}>
             {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{badLine ? `${t('preview.line')} ${badLine}. ` : null}{labelOf(e.fieldId)}: {te(e.code)}</p>) : tf(`result.${result.status}`)}
           </Alert>
           <div className={styles.stepActions}>

@@ -573,6 +573,7 @@
         "taken": "Another record already has this code"
       },
       "stepOf": "Step {n} of {total}",
+      "notImported": "Nothing was imported",
       "fileErrorTitle": "This file cannot be used"
     },
     "export": {

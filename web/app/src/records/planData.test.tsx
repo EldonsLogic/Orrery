@@ -5,8 +5,12 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
+import RecordsPage from '../app/(app)/records/page';
+import { Providers } from '../components/Providers';
 import { PlanRecordsPage, RecordListScreen, RecordPageScreen } from '../components/records/DemoScreens';
+import { ImportWizard } from '../components/records/ImportWizard';
 import { SessionProvider } from '../components/shell/SessionProvider';
+import { DemoArea } from '../demo/DemoArea';
 import { messages, type Locale } from '../i18n';
 import { buildExportModel } from './exportModel';
 import { fixtureData } from './fixture/rows';
@@ -14,10 +18,14 @@ import { recordHref } from './href';
 import { buildListModel, stateTone } from './listModel';
 import { autoMap, buildImportPlan, validateRows } from './importModel';
 import { parseCsv } from './csv';
-import { listColumns, planView, readPlanRecords, readVisit, type PlanRecords, type Visit } from './planData';
+import { forgetVisit, listColumns, planView, readPlanRecords, readVisit, saveVisit, type PlanRecords, type Visit } from './planData';
+import type { SubmitRequest } from './submitAction';
 
+vi.mock('../components/shell/BrandLockup', () => ({ BrandLockup: () => null })); // the build reads the logo file from its own folder
 const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }) }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }), notFound: () => { throw new Error('not found'); },
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const both = (en: string, ar: string) => ({ en, ar });
@@ -83,6 +91,13 @@ const choose = async (csv: string) => {
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 20)); });
 };
 
+const press = async (...names: string[]) => {
+  for (const words of names) {
+    await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
+    await settle();
+  }
+};
+
 beforeEach(() => {
   sessionStorage.clear();
   nav.push.mockReset();
@@ -132,6 +147,11 @@ describe('the answer of the service', () => {
 });
 
 describe('the pages', () => {
+  it('is not found without the switch: the product has no such page', () => {
+    expect(() => RecordsPage()).not.toThrow();
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => RecordsPage()).toThrow('not found');
+  });
   it.each(['en', 'ar'] as const)('lists every record type of the plan, with what waits (%s)', async (l) => {
     await show('', l);
     const cards = [...host.querySelectorAll('ul a')].map((a) => [a.getAttribute('href'), a.textContent]);
@@ -150,7 +170,7 @@ describe('the pages', () => {
     expect(host.textContent).toContain('Large sales order approval. Who approves: General manager, then Owner.');
     expect(host.textContent).toContain('75,001.12');
     expect([...host.querySelectorAll('ol li')].map((x) => x.textContent)).toEqual(['The sample month moved it to Pending approvalOct 26, 2026', 'The sample month created this recordOct 26, 2026']);
-    expect(host.querySelector('a[href="/records/?type=customer&id=CUST-002"]')!.textContent).toContain('Dar Al Wafa');
+    expect(host.querySelector('a[href="/records/?type=customer&id=CUST-002"] bdi')!.textContent).toBe('Dar Al Wafa Distribution');
   });
   it('heads a record by the name the plan gives it, with its code beside it, and a document by its number', async () => {
     for (const [l, name] of [['en', 'Dar Al Wafa Distribution'], ['ar', 'دار الوفاء للتوزيع']] as const) {
@@ -199,6 +219,21 @@ describe('the pages', () => {
     expect(host.querySelector('tbody a')!.getAttribute('href')).toBe('/records/item/ITM-001/');
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  it.each(['en', 'ar'] as const)('says once on every list and record that the data is made up, in the frame, and not without the switch (%s)', async (l) => {
+    const says = messages[l].demo.short;
+    localStorage.setItem('platform.locale.v1', l);
+    answer = json(200, { ...plan, signedIn: true }); // the same fake answers the frame's question about the session
+    for (const q of ['type=customer', 'type=customer&id=CUST-001', 'type=customer&id=new', 'type=customer&id=import', 'type=customer&id=export']) {
+      const text = (await show(q, l, <Providers initialLocale={l}><DemoArea brand={null}><PlanRecordsPage /></DemoArea></Providers>)).textContent!;
+      expect(text, q).toContain(messages[l].shell.group.notice.practice);
+      expect(text.split(says), q).toHaveLength(2);
+    }
+    localStorage.clear();
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    for (const page of [undefined, 'CUST-001', 'new', 'import', 'export']) {
+      expect((await show('', l, <RecordPageScreen entityId="customer" page={page} />)).textContent, page).not.toContain(says);
+    }
+  });
   it('has no accessibility findings', async () => {
     for (const q of ['', 'type=sales_order', 'type=sales_order&id=SO-0012', 'type=customer&id=new', 'type=customer&id=import', 'type=customer&id=export', 'type=sales_quote']) {
       await show(q, 'ar');
@@ -221,6 +256,50 @@ describe('what the visitor adds stays in this tab', () => {
     expect(readVisit('d1').sales_order![0]!.total_amount).toBeUndefined();
     expect(readVisit('d2')).toEqual({}); // another plan
     expect(fetch).toHaveBeenCalledTimes(2); // the two pages; nothing was sent
+  });
+  it('a new record never takes the number of another one, typed or imported, whatever was edited before', () => {
+    let visit: Visit = {};
+    const write = (entityId: string, request: Partial<SubmitRequest>, of = plan) => {
+      const done = saveVisit(of, visit, { entityId, action: { kind: request.recordId ? 'edit' : 'create', mode: 'direct' } as SubmitRequest['action'], values: {}, ...request }, 'en', {}, '2026-12-24T09:00:00.000Z');
+      visit = done.visit;
+      return done.result.status === 'saved_demo' ? done.result.recordId : done.result.status;
+    };
+    const named = (customer_name: string) => ({ values: { customer_name } });
+    expect([write('customer', named('A')), write('customer', named('B')), write('customer', { recordId: 'CUST-003', ...named('A2') }), write('customer', named('C'))]).toEqual(['CUST-003', 'CUST-004', 'CUST-003', 'CUST-005']);
+    write('customer', { recordId: 'CUST-003', ...named('A3') });
+    write('customer', { rows: ['D', 'E', 'F'].map((customer_name) => ({ customer_name })) });
+    const item = (item_code: string) => ({ values: { item_code, item_name: item_code, unit: 'piece' } });
+    expect([write('item', item('P-1')), write('item', item('P-2')), write('item', { recordId: 'ITEM-002', ...item('P-3') }), write('item', item('P-4'))]).toEqual(['ITEM-002', 'ITEM-003', 'ITEM-002', 'ITEM-004']);
+    expect(visit.customer!.map((r) => [r.id, r.customer_name]).sort()).toEqual([['CUST-003', 'A3'], ['CUST-004', 'B'], ['CUST-005', 'C'], ['CUST-006', 'D'], ['CUST-007', 'E'], ['CUST-008', 'F']]);
+  });
+  it('numbers of the plan that are out of order, very long or without digits at the end lose no record either', () => {
+    const next = (ids: string[]) => {
+      const of = { ...plan, rows: { customer: ids.map((id) => ({ id })) } } as unknown as PlanRecords;
+      const rows = ['A', 'B'].map((customer_name) => ({ customer_name }));
+      return saveVisit(of, {}, { entityId: 'customer', action: { kind: 'create', mode: 'direct' } as SubmitRequest['action'], values: {}, rows }, 'en', {}, '2026-12-24T09:00:00.000Z').visit.customer!.map((r) => r.id);
+    };
+    expect(next(['CUST-004', 'CUST-003'])).toEqual(['CUST-005', 'CUST-006']);
+    expect(next(['C-0001', 'HQ'])).toEqual(['C-0002', 'C-0003']);
+    expect(next(['CUST-99999999999999999999'])).toEqual(['CUST-100000000000000000000', 'CUST-100000000000000000001']);
+  });
+  it('what one visitor typed is gone for the next one in the same tab, also with the same plan', async () => {
+    await show('type=customer&id=new');
+    type('customer_name', 'Typed by the first');
+    await submit();
+    expect((await show('type=customer')).textContent).toContain('Typed by the first');
+    forgetVisit(); // Sign out and Start again
+    expect((await show('type=customer')).textContent).not.toContain('Typed by the first');
+    expect(sessionStorage.length).toBe(0);
+  });
+  it('moves focus to the answer after each save', async () => {
+    await show('type=customer&id=CUST-002');
+    type('phone', 'abc');
+    await submit();
+    expect(document.activeElement!.textContent).toBe(`Mobile: ${messages.en.records.import.errors.notPhone}`);
+    type('phone', '+971 000 000 0099');
+    host.querySelector<HTMLElement>('[name="phone"]')!.focus();
+    await submit();
+    expect(document.activeElement!.textContent).toBe(messages.en.records.form.result.saved_demo);
   });
   it('an order for an item without a price is kept without amounts', async () => {
     await show('type=item&id=new');
@@ -257,19 +336,42 @@ describe('what the visitor adds stays in this tab', () => {
     expect(host.textContent).toContain(messages.en.records.form.result.not_kept);
     full.mockRestore();
   });
-  it('an import that cannot be saved names the line, the field and the problem, and leads back to the check', async () => {
-    const press = async (words: string) => {
-      await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
-      await settle();
-    };
+  it('the check before an import finds what the save refuses, and a failed import says that nothing was imported', async () => {
+    const m = messages.en.records.import;
     await show('type=item&id=import');
-    await choose('Item code,Item name,Unit,Selling price\nA-1,Pen,piece,1\nA-2,Pad,,x\nITEM-001,Ink,piece,2');
-    for (const words of ['Next', 'Next', 'Confirm']) await press(words);
-    expect(host.querySelector('[role="alert"], [role="status"]')).not.toBeUndefined();
-    expect(host.textContent).toContain(`${messages.en.records.import.preview.line} 4. Item code: ${messages.en.records.import.errors.taken}`);
-    expect(sessionStorage.length).toBe(0);
-    await press(messages.en.records.import.back);
-    expect(host.textContent).toContain(messages.en.records.import.preview.note);
+    await choose('Item code,Item name,Unit,Selling price\nA-1,Pen,piece,1\nA-2,Pad,,x\nITEM-001,Ink,piece,2\na-1,Pen,piece,3\nA-3,Cap,piece,-1\nA-3,Cap,piece,4');
+    await press('Next');
+    const lines = [...host.querySelectorAll('tbody tr')].map((r) => [...r.children].slice(0, 2).map((c) => c.textContent));
+    expect(lines.slice(1)).toEqual([['4', `Item code: ${m.errors.taken}`], ['5', `Item code: ${m.errors.taken}`], ['6', `Selling price: ${m.errors.belowZero}`], ['2', m.preview.valid], ['7', m.preview.valid]]); // a skipped line keeps no code
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    await press('Next', 'Confirm');
+    expect(document.activeElement!.textContent).toBe(m.notImported + messages.en.records.form.result.not_kept);
+    full.mockRestore();
+    await press(m.back, 'Next', 'Confirm');
+    expect(host.textContent).toContain('2 records added');
+    expect(readVisit('d1').item!.map((r) => r.item_code)).toEqual(['A-1', 'A-3']);
+  });
+  it('an import that the save refuses names the line, the field and the problem', async () => {
+    const save = async () => ({ status: 'invalid' as const, errors: [{ fieldId: 'item_code', code: 'taken' as const }], row: 1 });
+    await show('', 'en', <ImportWizard data={planView(plan, {}, 'en')} entityId="item" caller={{ roleIds: ['owner'] }} save={save} />);
+    await choose('Item code,Item name,Unit\nA-1,Pen,piece\nA-2,Pad,\nA-3,Ink,piece');
+    await press('Next', 'Next', 'Confirm');
+    expect(document.activeElement!.textContent).toBe(`${messages.en.records.import.notImported}Line 4. Item code: ${messages.en.records.import.errors.taken}`);
+  });
+  it('invisible signs do not stay in a record that is typed or imported', async () => {
+    await show('type=customer&id=CUST-002');
+    type('phone', '+971 000\u200b 000 0099');
+    type('customer_name', 'Dar\u202e Al\u2066 Wafa\u200b Trading\ufeff');
+    await submit();
+    expect(readVisit('d1').customer![0]).toMatchObject({ customer_name: 'Dar Al Wafa Trading', phone: '+971 000 000 0099' });
+    await show('type=customer&id=import');
+    await choose('Customer name,Mobile\nBlue\u202e Door\u200b,+971 000 000 0013\n\u200b\u2066,+971 000 000 0014');
+    await press('Next', 'Next', 'Confirm');
+    expect(readVisit('d1').customer!.map((r) => r.customer_name)).toEqual(['Dar Al Wafa Trading', 'Blue Door']);
+    const view = planView(plan, {}, 'en');
+    const importPlan = buildImportPlan(view, 'customer', { roleIds: ['owner'] }, 'en')!;
+    const { rows } = validateRows([['\u200b\u2066']], ['customer_name'], importPlan, view);
+    expect(rows[0]!.errors.map((e) => e.code)).toContain('required'); // only signs that nobody sees is nothing typed
   });
   it('an edit keeps both languages of a name that did not change, and names the field that is wrong', async () => {
     await show('type=customer&id=CUST-002');
@@ -302,10 +404,7 @@ describe('what the visitor adds stays in this tab', () => {
     await show('type=customer&id=import');
     const csv = `Customer name,Mobile\n${Array.from({ length: 200 }, (_, i) => `${'Very long shop name '.repeat(6)}${i},+971 000 000 0000`).join('\n')}`;
     await choose(csv);
-    for (const words of ['Next', 'Next', 'Confirm']) {
-      await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
-      await settle();
-    }
+    await press('Next', 'Next', 'Confirm');
     expect(host.textContent).toContain('200 records added');
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     await show('type=customer');

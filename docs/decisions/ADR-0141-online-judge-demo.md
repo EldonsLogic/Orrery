@@ -20,7 +20,7 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
 2. **Spaces.** Each browser that signs in gets its own space with its own tenant id, interview, plan, approval and AI limit.
    A space is one runtime object; nothing is looked up across spaces.
 3. **Sign-in (exception to Q-896).** A long shared passcode opens a space. The browser holds a random `__Host-` cookie:
-   HttpOnly, Secure, SameSite=Strict. The database holds only its digest, tied to the passcode: a new passcode ends every session. The page never holds a token. Every POST needs our own
+   HttpOnly, Secure, SameSite=Strict, set again at each visit so that it lasts as long as the stored words. The database holds only its digest, tied to the passcode: a new passcode ends every session. The page never holds a token. Every POST needs our own
    Origin. The screens and the service share one origin, so there is no cross-origin access.
 4. **Approval (extends ADR-0133 beyond loopback, for this host only).** The real identity and MFA services still demand a
    fresh code for each decision, accept each code once and lock after repeated wrong codes. The code is shown to the signed-in

@@ -39,6 +39,9 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Merges: `main` with the accessibility checks (PR 929), the storage branch (PR 943) and the sign-in and chat branch (PR 946), whose words win in the two message files. ADR-0141 item 8 now gives the pace of the questions and says that Sign out and Start again work at once.
 - One draft pull request runs the checks for the whole demo on GitHub. It is never merged.
 - `scripts/check_licences.py`: reads an exact pin with the sha256 hashes of its files (`requirements-online.txt` has them), and knows a Python package under each spelling of its name when it looks for the exception. Name, version and licence are checked as before.
+- Merge: the record screens branch (PR 948). Its line about made-up data stays in the frame alone, where every page has it (`DemoScreens.tsx`).
+- `DemoSignIn.tsx`: a new sign-in in the same tab starts without the records that somebody typed before.
+- `online.py`: the session cookie is set again at each visit, so it lasts as long as the stored words.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

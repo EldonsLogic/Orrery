@@ -121,10 +121,16 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     vi.stubGlobal('location', { ...window.location, assign, replace });
     vi.stubGlobal('fetch', reply(200, { signedIn: false }));
     await mount(<DemoSignIn brand={null} />, locale);
+    sessionStorage.setItem('seshna.demo.records.v1', '{}'); // typed in this tab by whoever was signed in before and whose session ran out
+    vi.stubGlobal('fetch', reply(401, {}));
+    host.querySelector('input')!.value = 'wrong';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(sessionStorage.length).toBe(1);
     vi.stubGlobal('fetch', reply(200, { signedIn: true }));
     host.querySelector('input')!.value = 'right';
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(replace.mock.calls).toEqual([['/chat/']]);
+    expect(sessionStorage.length).toBe(0); // the next person starts without them
     expect(assign).not.toHaveBeenCalled();
   });
 

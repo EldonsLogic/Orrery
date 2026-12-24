@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, Table, TextField, type TableColumn } from '../../ui';
 import { toolFor, usable } from '../../records/access';
@@ -116,6 +116,10 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
   const [pending, setPending] = useState<ActionModel | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
+  const answer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (result) answer.current?.focus();
+  }, [result]);
   if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default
 
   const entity = data.entities.find((e) => e.id === entityId)!;
@@ -175,7 +179,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
     const def = entity.fields.find((x) => x.id === f.id);
     if (def?.type === 'link' && def.target) {
       const may = usable(toolFor(data.tools, def.target, 'get'), caller);
-      const text = linkedName(data, def.target, v, caller) ?? v;
+      const text = <LangText text={linkedName(data, def.target, v, caller) ?? v} />;
       return may ? <a className={styles.cellLink} href={recordHref(def.target, v)}>{text}</a> : text;
     }
     if (f.control === 'select') return f.options?.find((o) => o.value === v)?.label ?? v;
@@ -209,7 +213,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
       {note ?? null}
       {!note && model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
       {result ? (
-        <Alert tone={['refused', 'invalid', 'not_kept'].includes(result.status) ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
+        <Alert ref={answer} tabIndex={-1} tone={['refused', 'invalid', 'not_kept'].includes(result.status) ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
           {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? e.fieldId}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}
           {created && result.status === 'saved_demo' ? (
             <> <a className={styles.cellLink} href={recordHref(entityId, result.recordId)}>{td('open', { id: result.recordId })}</a></>

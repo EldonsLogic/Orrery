@@ -154,7 +154,7 @@ def test_the_cookie_is_locked_down_and_a_second_sign_in_keeps_the_space(make):
     r = b.call("POST", "/v1/demo/sign-in", {"passcode": f" {PASS} "})
     cookie = r.headers["Set-Cookie"]
     assert cookie.startswith("__Host-") and all(x in cookie for x in ("; Secure", "; HttpOnly", "; SameSite=Strict", "; Path=/;"))
-    assert "Set-Cookie" not in b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}).headers
+    assert b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}).headers["Set-Cookie"] == cookie
 
 
 def test_wrong_passcodes_are_limited_per_address(make):
@@ -253,6 +253,32 @@ def test_a_long_conversation_keeps_its_latest_messages(make):
     space._save()
     a.app = make(Provider())
     assert a.conversation()["older"] is True and len(a.conversation()["turns"]) == 1
+
+
+def test_the_cookie_lasts_as_long_as_the_words_so_signing_out_always_deletes_them(make):
+    app = make(Provider())
+    now = [app.store._now()]
+    app.store._clock = lambda: now[0]
+    b = Browser(app)
+    first = b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}).headers["Set-Cookie"]
+    b.say(STORY)
+    now[0] += 20 * 86400
+    again = b.call("GET", "/v1/demo/session")  # every page asks this when it opens
+    assert again.json == {"signedIn": True} and again.headers["Set-Cookie"] == first  # the same cookie, 30 days from now
+    now[0] += 20 * 86400  # day 40: the browser still has it
+    assert b.conversation()["turns"]
+    assert b.call("POST", "/v1/demo/sign-out", {}).status == 200
+    assert app.store._db.execute("SELECT count(*) FROM spaces WHERE answers IS NOT NULL").fetchone()[0] == 0
+
+
+def test_the_question_about_the_session_gives_a_cookie_only_to_who_is_signed_in(make):
+    app = make(Provider())
+    gone = Browser(app).sign_in()
+    dead = gone.cookie
+    gone.call("POST", "/v1/demo/sign-out", {})
+    for cookie in ("", dead, f"{online.COOKIE}=made-up", f"{dead}; {dead}"):
+        r = Browser(app).call("GET", "/v1/demo/session", HTTP_COOKIE=cookie)
+        assert r.json == {"signedIn": False} and "Set-Cookie" not in r.headers
 
 
 def test_the_conversation_is_deleted_with_the_space_after_30_days(make):

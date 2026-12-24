@@ -646,9 +646,13 @@ class App(Answers):
             raise Refused(400, "invalid_request")
         return body
 
-    def _sid(self, env):
+    def _token(self, env) -> str | None:
         found = [v for k, _, v in (c.strip().partition("=") for c in env.get("HTTP_COOKIE", "").split(";")) if k == COOKIE]
-        return self.store.space_of(found[0]) if len(found) == 1 else None
+        return found[0] if len(found) == 1 else None
+
+    def _sid(self, env):
+        token = self._token(env)
+        return None if token is None else self.store.space_of(token)
 
     def _space(self, env) -> Space:
         sid = self._sid(env)
@@ -692,7 +696,7 @@ class App(Answers):
             log("sign_in_refused")
             raise Refused(403, "wrong_passcode")
         if self._sid(env):
-            return self._json(200, {"signedIn": True})
+            return self._signed_in(self._token(env))
         try:
             sid, token = self.store.open_space(self._keyed("source", str(int(self._clock()) // DAY), source))
         except SourceLimitReached:
@@ -704,11 +708,17 @@ class App(Answers):
             self.notify.limit("spaces")
             raise Refused(503, "full_today") from None
         log("space_opened", space=sid[:8])
+        return self._signed_in(token)
+
+    def _signed_in(self, token: str) -> tuple:
+        """The cookie lasts as long as the stored words: `keep_days` from now, set again at every visit. If it ended before
+        them, Sign out would say that it is done while the words were still there."""
         cookie = f"{COOKIE}={token}; Path=/; Max-Age={self.store.limits.keep_days * DAY}; Secure; HttpOnly; SameSite=Strict"
         return self._json(200, {"signedIn": True}, [("Set-Cookie", cookie)])
 
     def _session(self, env) -> tuple:
-        return self._json(200, {"signedIn": self._sid(env) is not None})
+        """Every page asks this when it opens."""
+        return self._signed_in(self._token(env)) if self._sid(env) else self._json(200, {"signedIn": False})
 
     def _conversation(self, env) -> tuple:
         talked = self._space(env).talked

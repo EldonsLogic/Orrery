@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { AuthShell } from '../components/auth/AuthShell';
 import auth from '../components/auth/Auth.module.css';
 import { onlineDemo } from '../lib/live';
+import { forgetVisit } from '../records/planData';
 import { Alert, Button, Stack, TextField } from '../ui';
 import { demoSession, demoSignIn, type SignInError } from './api';
 
@@ -32,7 +33,10 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     const passcode = String(new FormData(e.currentTarget).get('passcode') ?? '');
     setBusy(true);
     const failed = await demoSignIn(passcode);
-    if (!failed) return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
+    if (!failed) {
+      forgetVisit(); // what somebody typed in this tab before a session that ran out is not for the next person
+      return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
+    }
     setError(failed);
     setBusy(false);
   }

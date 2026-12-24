@@ -332,6 +332,6 @@ def test_masking_keeps_the_name_and_the_password_note_is_in_no_file():
 
 
 def test_the_imports_of_an_example_are_taken_out_again():
-    path = list(sys.path)
+    path, before = list(sys.path), set(sys.modules)  # another test of the same run may have imported them already
     memory()
-    assert sys.path == path and "memory" not in sys.modules and "privacy" not in sys.modules
+    assert sys.path == path and not {"memory", "privacy"} & (set(sys.modules) - before)

@@ -218,17 +218,17 @@ def test_records_of_another_plan_are_refused():
 def test_the_words_are_never_logged_stored_or_sent_back(text, caplog, capsys):
     caplog.set_level(logging.DEBUG)
     records = company_records(UAE, sample_month(UAE))
-    before, inside = copy.deepcopy(records), dict(find.__globals__)
+    before, inside = copy.deepcopy(records), {k: repr(v) for k, v in find.__globals__.items()}
     try:
         said = json.dumps(search(text, records=records), ensure_ascii=False)
     except PracticeError as exc:
         said = "".join(traceback.format_exception(exc)) + json.dumps(exc.body(), ensure_ascii=False) + repr(exc.args)
     kept = "".join(r.getMessage() + repr(r.args) for r in caplog.records) + "".join(capsys.readouterr())
     assert text.strip("!\u202e ") not in said + kept or text == "z"
-    assert records == before and {k: repr(v) for k, v in inside.items()} == {k: repr(v) for k, v in find.__globals__.items()}
+    assert records == before and inside == {k: repr(v) for k, v in find.__globals__.items()}
 
 
-def test_an_odd_text_is_a_plain_refusal_or_an_answer():
+def test_an_odd_text_is_a_plain_refusal_or_an_answer(monkeypatch):
     records, dice = company_records(UAE, sample_month(UAE)), random.Random(62)
     signs = "aبشة٣7 \t\n\0'\"<>{}%_*.-ـًَ\u200f\u202e\u2066\ufeff\U0001f600\ud800İßال"
     for text in (None, 7, ["sugar"], {"a": 1}, "", " ", "a", " a ", "ال", "!!", "x" * 61, " " * 60):
@@ -236,19 +236,17 @@ def test_an_odd_text_is_a_plain_refusal_or_an_answer():
             search(text, records=records)
         assert (e.value.code, e.value.where) == ("PRACTICE-SEARCH", "text")
     assert len(search("sugar" + " " * 90, records=records)["hits"]) == 1   # spaces around it do not count
-    refused = 0
-    tools_made = make_tools(UAE)
-    find.__globals__["make_tools"], real = lambda _: tools_made, find.__globals__["make_tools"]   # the plan stays the same, so make its tools once
-    try:
-        for _ in range(1000):
-            try:
-                out = search("".join(dice.choice(signs) for _ in range(dice.randint(1, 64))), dice.choice(["owner", "purchasing"]), records=records)
-                assert len(out["hits"]) <= 20
-            except PracticeError as exc:
-                assert exc.where == "text"
-                refused += 1
-    finally:
-        find.__globals__["make_tools"] = real
+    # the plan stays the same: it is checked and its tools are made once
+    monkeypatch.setitem(find.__globals__, "make_tools", lambda _, made=make_tools(UAE): made)
+    monkeypatch.setitem(find.__globals__, "approved_plan", lambda *_: UAE)
+    refused, digest = 0, digest_of(UAE)
+    for _ in range(1000):
+        try:
+            text, role = "".join(dice.choice(signs) for _ in range(dice.randint(1, 64))), dice.choice(["owner", "purchasing"])
+            assert len(find(UAE, records, role=role, text=text, approved_digest=digest)["hits"]) <= 20
+        except PracticeError as exc:
+            assert exc.where == "text"
+            refused += 1
     assert 0 < refused < 1000
 
 

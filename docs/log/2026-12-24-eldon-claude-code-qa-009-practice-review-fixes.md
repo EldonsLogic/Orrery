@@ -27,6 +27,9 @@ Closes the review of the practice company (package C, reviewer claude-sonnet-5-6
 ## Tokens or cost
 Unknown.
 
+## Re-check (reviewer claude-sonnet-5-6 at 4a4bc8d10: passed)
+QA-009, small points closed by claude-sonnet-5-6: the trace of a fault in a practice run is logged on the server, the refusal is unchanged; VAT inside a price rounds a half away from zero on a negative total too (no month can reach one). Tests first, both failed on the old code.
+
 ## Open
 - Two answers are refused by the template before there is a plan, and the chat asks again: languages without Arabic, and "registered for VAT" in Qatar.
 - `apphost.py` on main also puts `services/operate` on the import path, so its tests and the rehearsal cannot share one process in that order. CI runs them apart.

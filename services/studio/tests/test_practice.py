@@ -291,6 +291,13 @@ def test_vat_half_way_rounds_up():
     assert [month_mod._vat(n, Decimal("0.05"), True) for n in (0, 10, 11, 105, 210)] == [0, 0, 1, 5, 10]
 
 
+def test_vat_half_way_on_a_negative_total_rounds_away_from_zero():
+    assert [month_mod._vat(n, Decimal("0.05"), False) for n in (-9, -10, -30, -29)] == [0, -1, -2, -1]
+    assert [month_mod._vat(n, Decimal("0.6"), True) for n in (4, -4, 12, -12)] == [2, -2, 5, -5]   # 1.5 and 4.5
+    for total in (-4, -12, -10 ** 15):
+        assert month_mod.StandIn._inside(total, Decimal("0.6")) == month_mod._vat(total, Decimal("0.6"), True), total
+
+
 @pytest.mark.parametrize("vat", ["not registered", "registered", "prices include VAT"])
 @pytest.mark.parametrize("country,currency", [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")])
 @pytest.mark.parametrize("limit", ["75000", "50000"])
@@ -559,6 +566,20 @@ def test_a_fault_on_the_way_is_a_plain_error_that_names_its_kind(fault, monkeypa
     with pytest.raises(PracticeError) as e:
         practise(plan(), small_month())
     assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-PLAN", f"run: {type(fault).__name__}", fault)
+
+
+def test_the_log_keeps_the_trace_of_a_fault_and_the_refusal_does_not(monkeypatch, caplog):
+    def fails(*a):
+        raise KeyError("inside-detail")
+    monkeypatch.setattr(practice, "run_month", fails)
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), small_month())
+    assert e.value.body() == {"ok": False, "error": {"code": "PRACTICE-PLAN", "message": build.ERRORS["PRACTICE-PLAN"]}}
+    said = json.dumps(e.value.body()) + str(e.value)
+    assert not any(word in said for word in ("inside-detail", "Traceback", "fails", ".py"))
+    logged = [r for r in caplog.records if r.name == "services.studio.practice"]
+    assert [r.levelname for r in logged] == ["ERROR"]
+    assert "Traceback" in caplog.text and "in fails" in caplog.text and "inside-detail" in caplog.text
 
 
 def test_the_practice_run_leaves_the_import_path_of_other_suites_alone():

@@ -8,10 +8,13 @@ Code only: no AI, network, clock, file write or environment switch, and no team 
 makes its own objects and keeps nothing, so calls may run side by side; the same input gives the same output."""
 from __future__ import annotations
 
+import logging
+
 from .build import NOTICES, STAND_IN, PracticeError, build_plan, check_plan, checked_output, make_tools
 from .month import check_month, run_month
 
 __all__ = ["PracticeError", "practise", "release"]
+_LOG = logging.getLogger(__name__)
 
 
 def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
@@ -29,6 +32,7 @@ def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
     except PracticeError:
         raise
     except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:   # a plan the validator lets through and this code can't use
+        _LOG.error("practice run failed", exc_info=exc)   # the trace stays on the server: the refusal carries none of it
         raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from exc
 
 

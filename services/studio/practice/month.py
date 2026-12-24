@@ -89,7 +89,8 @@ def _vat(total: int, rate: Decimal, included: bool) -> int:
         if not included:
             return round_half_up(Decimal(total) * rate)
     share = Fraction(total) * Fraction(rate) / (1 + Fraction(rate))
-    return (2 * share.numerator + share.denominator) // (2 * share.denominator)
+    halved = (2 * abs(share.numerator) + share.denominator) // (2 * share.denominator)
+    return halved if share >= 0 else -halved
 
 
 def _limit(condition: dict, currency: str):

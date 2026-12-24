@@ -2114,6 +2114,7 @@
     "quote": "You said: <q>“{words}”</q>",
     "noWords": "You told us this in the chat.",
     "assumed": "Assumed, please confirm",
+    "toConfirm": "{count, plural, one {# assumed line to confirm} other {# assumed lines to confirm}}",
     "held": "A person needs to add this. The plan does not show it yet.",
     "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
     "needsVatCheck": "We do not know whether you are registered for VAT. The plan keeps the tax invoice and the VAT report, but it has no VAT registration and no e-invoicing. Check this with your accountant.",

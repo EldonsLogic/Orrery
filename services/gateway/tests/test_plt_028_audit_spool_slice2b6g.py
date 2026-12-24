@@ -5,6 +5,8 @@ the compare after the open, not by the check of every write, not by a read.
 Item 7: the lock file is taken inside the guarded part of the start: another writer stays `SpoolLocked`, with no page;
 any other error is one `main_file_unseen` page, no marker, nothing served, and the next start serves.
 Item 15: pages name an error by its short name, never by a path, and print only known marker reasons.
+Round 1 of the review of #1044: L1 (a read looks again after its `connect`), L3 and L4 (one look after the open's
+compare, which returns a fenced spool), L5 (short error names in the other pages), L6 (two writers at once).
 
 Real files on disk; errors a test cannot make without root are a patched `os.open` or `fcntl.flock`.
 """
@@ -14,7 +16,9 @@ import errno
 import fcntl
 import os
 from pathlib import Path
+import sqlite3
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -24,6 +28,7 @@ import test_plt_028_audit_spool_slice2b6d as d  # noqa: E402
 import test_plt_028_audit_spool_slice2b6e as e  # noqa: E402
 
 from gateway.spool import EpochFenced, MainFileUnseen, SpoolFile, SpoolLocked  # noqa: E402
+from gateway.spool.errors import SpoolFull  # noqa: E402
 
 FIELDS = d.FIELDS
 
@@ -91,7 +96,8 @@ class LinkTests(Case):
 
 
     def test_a_link_put_in_place_after_the_compare_of_the_open(self) -> None:
-        """The size look of `_open` (`_find_main_file`) meets it: fenced at once, one page, no marker, no hang."""
+        """The size look of `_open` meets it (#1034 L4): a fenced spool is returned, as from the compare, one page,
+        no marker, no hang; never a raise out of `start`."""
         self.start().close()
         real = SpoolFile._set_pragmas
 
@@ -99,12 +105,81 @@ class LinkTests(Case):
             real(conn)
             self.linked_away()
 
-        pages, s, raised = None, None, None
         with mock.patch.object(SpoolFile, "_set_pragmas", staticmethod(swapped)):
             pages, s, raised = self.start_with_pager()
-        self.assertIsInstance(raised, EpochFenced)
+        self.assertIsNone(raised)
+        self.assertEqual((s.state, s.reason, s.ready), ("fenced", "main_file_replaced", False))
         self.assertEqual([event for event, _ in pages], ["fenced"])
         self.no_marker()
+
+    def test_a_link_to_a_short_file_after_the_compare_is_replaced_not_cut(self) -> None:
+        """#1034 L3: the size look never follows the link, so a short target is not `file_under_one_page`."""
+        self.start().close()
+        real = SpoolFile._set_pragmas
+        short = os.path.join(self.dir, "short")
+
+        def swapped(conn):
+            real(conn)
+            Path(short).write_bytes(b"x" * 100)
+            os.rename(self.db, self.db + ".away")
+            os.symlink(short, self.db)
+
+        with mock.patch.object(SpoolFile, "_set_pragmas", staticmethod(swapped)):
+            pages, s, raised = self.start_with_pager()
+        self.assertIsNone(raised)
+        self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+        self.assertEqual([event for event, _ in pages], ["fenced"])
+        self.no_marker()
+
+    def test_a_link_put_in_place_just_before_a_read_connects(self) -> None:
+        """#1034 L1: a second look after the read's `connect`, before its first statement, so SQLite never makes a
+        `-wal` beside the target."""
+        s = self.start()
+        s.write_intent("a1", "t1", FIELDS)
+        real, seen = sqlite3.connect, {}
+
+        def connect(*a, **kw):
+            if "mode=ro" in str(a[0]) and not seen:
+                seen["other"] = self.linked_away()
+            return real(*a, **kw)
+
+        with mock.patch.object(sqlite3, "connect", connect):
+            with self.assertRaises(EpochFenced):
+                s.local_snapshot()
+        self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+        self.assertEqual([event for event, _ in s.pages].count("fenced"), 1)
+        self.assertEqual(sorted(os.listdir(seen["other"])), ["spool-tenant.db"])  # no -wal or -shm made there
+        self.no_marker()
+
+
+class TwoWritersTests(Case):
+    """#1034 L6: two writers start at the same moment on one folder."""
+
+    def test_exactly_one_serves(self) -> None:
+        self.start().close()
+        gate = threading.Barrier(2)
+        out: list = [None, None]
+
+        def run(i: int) -> None:
+            gate.wait(5)
+            out[i] = self.start_with_pager()
+
+        threads = [threading.Thread(target=run, args=(i,)) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+            self.assertFalse(t.is_alive())
+        served = [o for o in out if o[1] is not None]
+        locked = [o for o in out if o[1] is None]
+        self.assertEqual(len(served), 1)
+        self.assertEqual(served[0][1].state, "serving")
+        self.assertEqual(len(locked), 1)
+        self.assertIsInstance(locked[0][2], SpoolLocked)
+        self.assertEqual((served[0][0], locked[0][0]), ([], []))  # no page on either side
+        self.no_marker()
+        served[0][1].close()
+        self.assertEqual(self.start().state, "serving")  # the next start serves
 
 
 class LockTests(Case):
@@ -214,6 +289,51 @@ class PageTextTests(Case):
         self.assertNotIn("call me", str(s.pages))
         self.assertIn("call me at once", s.stop_reasons())  # the unknown reason still stops write-through
         self.assertFalse(s.writes_ready)
+
+    def test_a_failing_flush_pages_a_short_name(self) -> None:
+        """#1034 L5: `buffer_flush_failing` and `aggregates_failing` print the error's short name, never its text."""
+        s = self.start()
+        secret = OSError(errno.EIO, "injected", self.db)
+        waits = []
+        s._flusher_wait = lambda delay, failing: (waits.append(delay), len(waits) < 2)[1]
+        with mock.patch.object(s, "flush_batch", side_effect=secret), \
+                mock.patch.object(s, "_write_due_aggregates", side_effect=sqlite3.OperationalError(self.db)):
+            s._run_flusher()
+        texts = [detail for event, detail in s.pages if event in ("buffer_flush_failing", "aggregates_failing")]
+        self.assertEqual(texts[:2], ["tenant: OSError: EIO", "tenant: OperationalError"])
+        self.assertNotIn(self.dir, str(s.pages))
+
+    def test_a_wrapped_error_pages_the_code_of_its_cause(self) -> None:
+        """A full disk is `SpoolFull` raised from the error under it: the page keeps that code, not its text."""
+        s = self.start()
+
+        def full():
+            raise SpoolFull("tx9: SQLITE_FULL") from OSError(errno.ENOSPC, "full", self.db)
+
+        waits = []
+        s._flusher_wait = lambda delay, failing: (waits.append(delay), len(waits) < 2)[1]
+        with mock.patch.object(s, "flush_batch", side_effect=full):
+            s._run_flusher()
+        self.assertIn(("buffer_flush_failing", "tenant: SpoolFull: ENOSPC"), s.pages)
+        self.assertNotIn(self.dir, str(s.pages))
+
+    def test_a_failing_key_rotation_pages_a_short_name(self) -> None:
+        from gateway.spool.writes import rotate_keys
+        secret = RuntimeError(f"provider said {self.dir}")
+
+        def hook(point: str) -> None:
+            if point == "tx7.before_commit":
+                raise secret
+
+        t = self.start(environment="test", test_hook=hook)
+        p = SpoolFile.start(self.dir, stream="preauth", instance_id=base.INSTANCE, keys=base.FakeKeys(),
+                            clock=lambda: d.TS, pager=lambda *_: None)
+        self.spools.append(p)
+        with self.assertRaises(RuntimeError):
+            rotate_keys(t, p, "k2")
+        (detail,) = [detail for event, detail in t.pages if event == "key_rotation_failed"]
+        self.assertTrue(detail.endswith(": RuntimeError"), detail)
+        self.assertNotIn(self.dir, detail)
 
 
 if __name__ == "__main__":

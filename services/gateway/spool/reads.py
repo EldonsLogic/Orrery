@@ -58,6 +58,9 @@ class ReadCalls:
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
+                again = self._find_main_file()  # #1034 L1: `connect` follows a link put in after the look above;
+                if (again.st_dev, again.st_ino) != self._main_file_id:  # looked at again before SQLite reads
+                    self._main_file_replaced()
                 conn.text_factory = strict_text
                 self._set_pragmas(conn)
                 conn.execute("BEGIN")

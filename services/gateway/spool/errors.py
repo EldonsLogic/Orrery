@@ -46,6 +46,17 @@ def error_name(exc: OSError) -> str:
     return errno.errorcode.get(exc.errno or 0, type(exc).__name__)
 
 
+def short_error(exc: BaseException) -> str:
+    """For a page: the type and, for an OS or SQLite error, its short code; never `str(exc)`, which may hold a path
+    or another program's text (#1034 L5)."""
+    code = _code(exc) or (_code(exc.__cause__) if exc.__cause__ is not None else None)  # `SpoolFull` from SQLITE_FULL
+    return f"{type(exc).__name__}: {code}" if code else type(exc).__name__
+
+
+def _code(exc: BaseException) -> str | None:
+    return error_name(exc) if isinstance(exc, OSError) else getattr(exc, "sqlite_errorname", None)
+
+
 class SpoolFailedClosed(SpoolNotServing):
     pass
 

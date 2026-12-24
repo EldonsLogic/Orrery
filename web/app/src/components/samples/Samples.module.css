@@ -67,7 +67,3 @@
   font-weight: var(--text-strong-weight);
   white-space: nowrap;
 }
-
-.page .lines {
-  padding-inline-start: var(--space-2);
-}

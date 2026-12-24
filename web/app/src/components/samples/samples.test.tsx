@@ -12,10 +12,9 @@ import DocumentsPage from '../../app/(app)/documents/page';
 import FilesPage from '../../app/(app)/files/page';
 import MemoryPage from '../../app/(app)/memory/page';
 import NotificationsPage from '../../app/(app)/notifications/page';
-import ControlsPage from '../../app/(staff)/console/controls/page';
-import { connections, controls, documents, files, memory, readConnections, readControls, readDocuments, readFiles, readMemory } from '../../samples/samples';
+import { connections, documents, files, memory, readConnections, readDocuments, readFiles, readMemory } from '../../samples/samples';
 import built from '../practice/fixture.json';
-import { Connections, Controls, Memory } from './Cases';
+import { Connections, Memory } from './Cases';
 import { DocumentSamples } from './DocumentSamples';
 import { FileCheck } from './FileCheck';
 
@@ -34,7 +33,6 @@ const PAGES = {
   notifications: ['demoNotifications', NotificationsPage],
   connections: ['demoConnections', ConnectionsPage],
   memory: ['demoMemory', MemoryPage],
-  controls: ['demoControls', ControlsPage],
 } as const;
 
 let root: Root | null = null;
@@ -123,13 +121,12 @@ describe('the example files', () => {
     [readFiles, files],
     [readConnections, connections],
     [readMemory, memory],
-    [readControls, controls],
   ] as const)('are drawn only with their whole shape (%#)', (read, data) => {
     expect(data).not.toBeNull();
     expect(read({})).toBeNull();
     expect(read(Object.fromEntries(Object.keys(data!).map((k) => [k, null])))).toBeNull();
   });
-  it.each([DocumentSamples, FileCheck, Connections, Memory, Controls])('that do not have it give a plain sentence (%#)', async (Page) => {
+  it.each([DocumentSamples, FileCheck, Connections, Memory])('that do not have it give a plain sentence (%#)', async (Page) => {
     await mount(<Page data={null} />);
     expect(text()).toContain('This example could not be shown.');
     expect(host.querySelectorAll('select, iframe, table')).toHaveLength(0);
@@ -256,16 +253,5 @@ describe('the cases', () => {
       ),
     );
     expect(select().value).toBe('en');
-  });
-  it('show each control stopping something', async () => {
-    await mount(<Controls />);
-    expect(text()).toContain('100,000');
-    expect(did()).toContain('refused before it ran');
-    choose('audit');
-    expect(text()).toContain('An invoice was approved, changed to: An invoice was deleted');
-    choose('switch');
-    expect(did()).toContain('Company 2: on, then off');
-    choose('usage');
-    expect(did()).toContain('none of them was counted');
   });
 });

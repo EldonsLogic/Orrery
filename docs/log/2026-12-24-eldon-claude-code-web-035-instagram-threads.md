@@ -25,7 +25,11 @@ The inbox shows an Instagram thread in the same pattern as Messenger, and WEB-03
 Reply from the screen, unread marks and search over message text (noted in the log of 2026-12-17).
 
 ## Checks
-- See the PR: test suites ran on GitHub; the screens were looked at in a browser at 375 and 1280.
+- The test suites, lint, typecheck and build ran on GitHub (PR #1017).
+- Screens looked at in a local browser at 375 and 1280: English and Arabic, light and dark, list, Instagram filter and thread. No sideways scrolling, the page direction follows the language, no console errors with the real clock.
+- Keyboard only, English and Arabic: pick Instagram in the filter, reach the row with a visible focus ring, open it, go back.
+- The hint "replies are allowed until" was seen with a browser clock set to 2026-01-01, because the example window is long over. With that clock server and browser disagree on the time, and the dev build reports it; with the real clock it does not.
+- A first browser run was thrown away: the dev server gives its scripts to `localhost` only, so at `127.0.0.1` the page was shown but did not react.
 
 ## Tokens or cost
 Unknown.

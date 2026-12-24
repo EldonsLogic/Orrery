@@ -30,6 +30,7 @@ export function Notifications() {
         <h1 className={practice.title}>{t('title')}</h1>
         <p className={practice.intro}>{t('intro')}</p>
       </header>
+      {data ? <p className={practice.note}>{inLocale(data.notices.company, locale)}</p> : null}
       <div role="status">
         {data ? (
           <>

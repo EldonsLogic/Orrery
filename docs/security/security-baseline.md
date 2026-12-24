@@ -34,8 +34,8 @@ Source of the v1 list: [../strategy/05-hosting-and-data.md](../strategy/05-hosti
 Tracked as SEC items in [../PLAN.md](../PLAN.md). Gate G0 requires 1-4 fixed.
 
 ## Dependency and SBOM scanning (SEC-007)
-- Dependabot watches the GitHub Actions, every folder with a Python requirements file, `apps/engine/change_engine` and the `web/` workspace, weekly. `scripts/tests/test_dependency_updates.py` fails when a folder with a dependency file has no entry.
-- CI job `dependency-audit` runs `pip-audit` (pinned version) on every tracked Python requirements file and fails on a known vulnerability, and publishes a CycloneDX software bill of materials as the `sbom-python` build artifact.
+- Dependabot watches the GitHub Actions, every folder with a Python requirements file, `apps/engine/change_engine` and the `web/` workspace, weekly. `scripts/tests/test_dependency_updates.py` fails when a folder with a requirements file, a `pyproject.toml` or a `pnpm-lock.yaml` has no entry, and when a dependency file of a kind that the audit does not read appears.
+- CI job `dependency-audit` runs `pip-audit` (pinned version) on every tracked Python requirements file and fails on a known vulnerability. It publishes a CycloneDX software bill of materials of `services/blueprint` only, as the `sbom-python` build artifact.
 - CI job `web-dependency-audit` runs `pnpm audit` on the `web/` lockfile. It fails on a known vulnerability in a library that reaches users, and only reports those in build and test tools until the five known ones are gone (INF-006).
 - Not covered yet: container image scanning and the engine's own pinned dependencies (partner lane, INF rows), licence scanning (see the licence register), and hash-pinned installs (threat T6 asks for them; recorded as an open point below).
 - Open point: requirement files use ranges in `evals/requirements.txt`; moving to exact pins with hashes is a separate row.

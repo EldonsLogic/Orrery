@@ -6,7 +6,7 @@ on:
     - cron: "17 5 * * 1"
   pull_request:
     paths:
-      - "**/requirements*.txt"
+      - "**requirements**.txt" # the same files as the pathspec below
       - "web/pnpm-lock.yaml"
       - ".github/workflows/audit.yml"
 
@@ -29,10 +29,10 @@ jobs:
       - name: Audit Python requirements for known vulnerabilities
         run: |
           # Every tracked file, so a new one cannot be forgotten; all are read before the job fails.
-          git ls-files '*requirements*.txt' > "$RUNNER_TEMP/files"
+          git ls-files -z '*requirements*.txt' > "$RUNNER_TEMP/files"
           test -s "$RUNNER_TEMP/files"
           failed=0
-          while IFS= read -r file; do
+          while IFS= read -r -d '' file; do
             echo "== $file"
             pip-audit -r "$file" < /dev/null || failed=1
           done < "$RUNNER_TEMP/files"

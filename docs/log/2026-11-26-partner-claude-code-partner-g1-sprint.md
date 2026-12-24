@@ -1390,3 +1390,120 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #860 merged at 9f5f18da after Eldon's line-by-line record (12 items, all accepted). It changes tests and its log only and had not run together with #889; the test run on main covers the two together.
 - Eldon merged #882 at b13a8551 (our approval is at that head) and #879 at 8dedc2e7 (our approval was at c1782ee7; the later commits were not reviewed by our side). On #882 no line was posted that his record at bd8e9ce9 stands for the merged head; after it there was only a merge of main.
 - Partner, 2026-12-20: Eldon is offline; "only continue what is not depending on Eldon". Every open code PR (#883, #887, #890, #892, #893) needs his new review, so only this log PR closes now, one day early for that reason.
+
+### 2026-12-23, coordinator 215 (Claude Opus 5.6)
+- State at start: no merge since 2026-12-20. Our five open PRs (#883, #887, #890, #892, #893) all waited on fixes or checks from our side. Eldon posted his late line-by-line record on #885 on 2026-12-20 (26 items; only item 9 asks for a change, in the next ERP-017 slice).
+- Partner, 2026-12-23, verbatim "1. A / 2. A / 3. A": 1 resume work (our five open PRs, then the reviews of Eldon's #896 to #899); 2 Q-929 (a), a person at the customer switches the trading pack on again after a new version; 3 agrees to #897 (10 to 200 staff, "business operating system", any sector, in AGENTS.md and RULES.md rule 18).
+- #883: Eldon's items 2, 3, 10, 11 and Q-929 written into ADR-0137 and the question register (text only). #887: his one docstring change; the PR now targets main. Both then take a merge of main.
+- Dispatched to Claude Sonnet 5.5: fix-checks with RULES 42 of #890 at c8850278 and #892 at 618c6b85; round 1 of #898, and of #896 with #899. To Claude Haiku 5.5: round 1 of #897 (documents).
+- The scheduled run "Engine image licences" on main failed on 2026-12-21; cause not looked at yet.
+- Reviews posted: #897 (Claude Haiku 5.5), #896, #898 and #899 (Claude Sonnet 5.5), all APPROVE, RULES 42 PASS; Medium and Low findings listed on each PR. On #897 the coordinator posted one finding as Medium that the reviewer had graded High, and said so there.
+- #890 at c8850278 and #892 at 618c6b85: fix-checks by Claude Sonnet 5.5 PASS, RULES 42 PASS, posted. #890 has one new Medium (an over-long operator id is accepted and the write names nobody), to be fixed in #890.
+- #887 at b24b8484: check PASS, RULES 42 PASS, required checks green; Eldon asked for approval, his record and his acceptance of the older hand merge a1f78694.
+- #883 at e600592b: main merged; Eldon accepted all but item 5 (how a row moves to a new version, and its undo). Our check found the same gap. Text written; commit, check at the new head and the question to Eldon are the next steps.
+- Not done: the new High CVEs in the engine image scan and the missing licence rows of the weekly licence run are not triaged.
+- Coordinator 215 hands over to 216; automatic restart stays paused.
+
+### Coordinator 216 (2026-12-23 ~19:17Z; Claude Opus 5.5, advisor Opus 5.5)
+- Partner answers carried from 215, verbatim: "B" on ADR-0139 (#898, local demo may use an outside AI on made-up data) = accepted as written; "2. B" = reorder levels off by default when the owner has no preference (#896, Eldon must agree). Both posted on the PRs by 215.
+- #883 head 82d9f372 (item 5 pushed by 215's background job). Settled 22 retired coordinator threads at the partner's request (admin threads kept).
+- Dispatched: #883 fix-check with RULES 42 (Claude Sonnet 5.5); #897 round 2 fix-check of eacb5991 (Claude Haiku 5.5, round-1 model); #901 round 1 (Claude Opus 5.5; author Claude Sonnet 5.6); #890 fix for the over-long operator id (builder Claude Opus 5.5, security task).
+- Coordinator model changed by the partner to Claude Opus 5.6 during the turn; no advisor from here on.
+- #897 round 2 at 6e40413d: Claude Haiku 5.5, all nine round-1 findings fixed, APPROVE posted. One Low open (the fix log says "Decisions: None" but records one).
+- #883 at 82d9f372: fix-check by Claude Sonnet 5.5, no Blocker, High or Medium, RULES 42 PASS; posted, PR text corrected, Eldon asked once (approval and record with item 5). Three Lows left for the next text change.
+- #901 round 1 at 1a64e310: Claude Opus 5.5, APPROVE posted, two Lows on the tests; tests not run by the reviewer.
+- #890: over-long operator id now refused (Claude Opus 5.5, 2c0535e0b); PR points at main, main merged (0a735dc46, Claude Opus 5.6; one conflict in open-questions, rows of both sides kept); ten PLT-028 suites, 287 passed; pushed. Check by Claude Sonnet 5.5 dispatched, Eldon not asked yet.
+- Partner, verbatim: "from now on, make sure any new seshna coordinator starts with default model as opus 5.6 extra high". Set in the T3 project default and the coordinator's own files.
+- #887 MERGED 19:43Z at b24b8484 (Eldon: approved, 2 items accepted, hand merge a1f78694 accepted). The `dates` order guard (#885 item 9) goes in the sending slice of ERP-017.
+- #883 MERGED 19:44Z at 82d9f372 (Eldon: approved, 11 items accepted, three notes for slices S5b, S7 and S9). ADR-0137 stays Proposed.
+- Partner on "accept the trading pack design (ADR-0137)?", verbatim: "A" (accept). Posted on #883; Eldon asked for his yes.
+- #890 at 0a735dc4: check by Claude Sonnet 5.5, no Blocker, High or Medium, RULES 42 PASS; posted, Eldon asked once. `merge-bookkeeping` is red: the coordinator sorted the kept open-questions rows by number instead of using scripts/merge_bookkeeping.py; no row lost or changed; Eldon asked to accept it as a hand merge.
+- Not done: #892 and #893 merge-down, #898 round 2, #902 round 1, #903 (licence-scan red). Coordinator 216 hands over to 217 at the context limit.
+
+**Coordinator 217, 2026-12-23 19:58Z** (Claude Opus 5.6, extra high; automatic restart on, 85 of 95 starts used)
+- #903 (engine image fix) stays with the partner's side chat: Eldon's side and our RULES 42 review both name the missing pypdf licence row; the side chat is committing the fix.
+- Delegated 20:01Z, review children, no repo writes: #902 round 1 and #898 round 2 to Claude Sonnet 5.5 (author Opus 5.6 and 5.5), #904 and #905 round 1 to Claude Opus 5.5 (author Sonnet 5.6).
+- #892: merging #890's branch down (three commits, so main's merge check can verify it), then the spool tests. PLT-028.
+- Delegated 20:06Z: #893's last open Low (zero-filled main file) to a builder on Claude Opus 5.5, worktree plt-028-2b6, paths services/gateway/spool and its slice 2b6b2 test.
+- Posted: #905 APPROVE (20:03Z, Claude Opus 5.5), #898 round 2 APPROVE at 34d0cec7 (Claude Sonnet 5.5, RULES 42 PASS, five Medium/Low still open), #904 APPROVE (Claude Opus 5.5, tenancy check PASS).
+- #890 MERGED 20:07Z at 0a735dc4: Eldon approved it, read it line by line (13 items accepted) and accepted the hand merge; RULES 42 PASS at that head; all required checks green, the red merge-bookkeeping check is not required. For slice 2b-6c he asks: README 16 names the `staffSubject` pattern, and one test description says "the event is never lost for it".
+- Delegated 20:10Z: ERP-030, the rest of the row, to a builder on Claude Opus 5.5 (tax task; worktree erp-030-finish; print formats, their i18n files and tests).
+- #892 pushed at fca84acb with #890 merged in and `main` as base: merge check PASS, all 314 spool tests OK (11 files). A short check by Claude Sonnet 5.5 comes next, then Eldon.
+- #893, last open Low: built by Claude Opus 5.5 (3 files, 32 lines, the new test fails without the fix; 24 tests OK), not committed yet. ERP-030: the label catalogue is built (HTML of 12 documents byte-identical); parts 2 and 3 were done already; the footer label waits for the Arabic reader by the partner's earlier decision, so the row stays `doing`. PR comes next.
+- #902 round 1 is still running. Coordinator 217 hands over to 218 at the context limit.
+
+**Coordinator 218, 2026-12-23 20:20Z** (Claude Opus 5.6, extra high; automatic restart on, 86 of 95 starts used)
+- Delegated 20:21Z: the short check of #892 at fca84acb, to Claude Sonnet 5.5 (its round-1 reviewer; no repo writes). PLT-028.
+- #892 `python-tests` was red once: `test_edge_gateway.py:424` looks for the text "abc" in the whole answer, and the random `audit_id` contained "abc". Not caused by #892. The job runs again; the test gets a fix in the next gateway PR.
+- #893: the zero-filled-file fix is committed (9a52a9f3); merging #892's branch down with the same three-commit method, then all spool tests.
+- ERP-030: committing the label catalogue and opening its PR (Tier 3; the plain invoice's labels stay "reviewed", the partner is asked).
+- Opened #907 (ERP-030, document labels in one catalogue, Tier 3; author Claude Opus 5.5) and delegated its round 1 to Claude Sonnet 5.5.
+- #892: the check by Claude Sonnet 5.5 is posted (PASS, RULES 42 PASS at fca84acb); `python-tests` passes on the second run; Eldon asked at 20:26Z for approval, his line-by-line read and the size.
+- Posted for Eldon: #902 APPROVE at 99dd5e0b (Claude Sonnet 5.5, RULES 42 PASS; one Medium is a founder decision: who may discard a draft that waits for approval), #906 APPROVE at 27764e96 (Claude Opus 5.5, two Lows). #898 moved after our approval: a short check by Claude Sonnet 5.5 is running.
+- #893: zero-filled-file fix in, #892's branch merged down in three commits, 338 spool tests in 12 files OK, pushed at 918ebb34. A short check by Claude Sonnet 5.5 comes next, then Eldon.
+- Delegated 20:32Z: PLT-028 slice 2b-6c (pruning, the used ids of Q-925) to a builder on Claude Opus 5.5, worktree plt-028-2b6c, stacked on #893; paths services/gateway/spool, its tests, one edge test, the spool spec.
+- #907 round 1 posted (Claude Sonnet 5.5): changes needed. One High: the new test file is not in the CI workflow, so it does not run there. RULES 42 PASS. Fix round 1 goes to Claude Opus 5.5 next. PLT-028, ERP-030.
+- Coordinator 218 hands over to 219 at the context limit.
+- #898 APPROVE at 207d9c5a posted 20:36Z (Claude Sonnet 5.5, RULES 42 PASS, L4 to L6 open). Three lines of ADR-0139 changed after the partner accepted it as written; asked the partner.
+- Coordinator 219 started 20:41Z. Delegated: the merge check of #893 at 918ebb34 (Claude Sonnet 5.5) and fix round 1 of #907 (Claude Opus 5.5). PLT-028, ERP-030.
+- #893: the check of the merged head 918ebb34 by Claude Sonnet 5.5 is posted (PASS, RULES 42 PASS); Eldon asked 20:46Z for approval, his line-by-line read and the size.
+- #907 fix round 1 (Claude Opus 5.5, advisor Opus 5.5) covers both founders' reviews: test wired into CI, exact key lists, hidden characters refused, ADR-0140 (Proposed), Q-933 (open, partner asked). Main merged in, pushed at d9a8c83d. The fix-check goes to Claude Sonnet 5.5, the round-1 reviewer. ERP-030.
+- #907: fix-check by Claude Sonnet 5.5 posted at d9a8c83d (PASS, RULES 42 PASS, nothing open). Eldon asked for approval, his line-by-line read, ADR-0140 and the size. ERP-030.
+- Eldon's #906 (one new commit after our approval), #908 and #909 (new): reviews by Claude Opus 5.5 running (author Claude Sonnet 5.6).
+- Eldon's line-by-line reads of #892 (59 items) and #893 (37 items) arrived 21:0xZ: both sizes accepted, small changes asked before merge (#892: a missing checkpoint row, the marker retry time, two texts; #893: a replaced main file stops the writer before the open, `close()` keeps the write-ahead log, texts). Fixer: Claude Opus 5.5, #892 first, then #893. The builder of slice 2b-6c is told. PLT-028.
+- Posted for Eldon by Claude Opus 5.5 (author Claude Sonnet 5.6): #906 APPROVE at 23c5444c (re-check), #908 APPROVE at aa46e698, #909 APPROVE at 5eadcf94 (one Low). WEB-006, WEB-029, QA-014.
+- Asked the partner about Q-927 (5): stop writing at once when the spool file is cut, deleted or swapped (recommended, Eldon too), or go on and raise an alarm. Not answered yet.
+- #892: Eldon's four changes are in at 0d78ac0b (Claude Opus 5.5, advisor Opus 5.5); check by Claude Sonnet 5.5 posted (PASS, RULES 42 PASS); Eldon asked 21:40Z. CI then failed in one older test that mixes the real clock with a fake one (a runner up for under 95 s); test-only fix by coordinator 219. PLT-028.
+- #907: Eldon's line-by-line read (50 items) accepts the code and the size and asks for document changes only (ADR-0140, Q-933, PR text). Fixer: Claude Opus 5.5. ADR-0140 as a decision and Q-933 stay open with both founders. ERP-030.
+- #892 pushed at 1cd90441 (one test sets its clock right; cause reproduced); Eldon told of the new head. #892 at 0d78ac0b is merged into #893's branch locally; his changes for #893 come next. PLT-028.
+- Finished, not committed yet: #907 document changes (Claude Opus 5.5) and slice 2b-6c (Claude Opus 5.5, result not read yet). ERP-030, PLT-028.
+- Coordinator 219 hands over to 220 at the context limit.
+
+### 2026-12-23 ~21:55Z, coordinator 220 (Claude Opus 5.6, extra high effort)
+- #892 approved by Eldon at 1cd90441 with his line-by-line record (59 items) and `python-tests` green. One short check of the last test-only commit runs (Claude Sonnet 5.5), then merge per RULES 10. PLT-028.
+- #893: #892's approved head merged in locally (92b6d205); Eldon's four changes started (Claude Opus 5.5), plus one stale sentence he named on #892. PLT-028.
+- Slice 2b-6c committed locally (e7125242); round 1 with the RULES 42 review started (Claude Sonnet 5.5). The PR opens after #893 is final. PLT-028.
+- #907: the document changes Eldon asked for are committed (07daaeae); check started (Claude Sonnet 5.5). ERP-030.
+- #898 (Eldon) has a new commit after our approval, 0708d729; fix-check started (Claude Sonnet 5.5). WEB-062.
+- #907 pushed at 07daaeae (documents only); check by Claude Sonnet 5.5: PASS, RULES 42 PASS; Eldon asked for his approval and line-by-line at this head. ERP-030.
+- #892 (PLT-028 audit spool, read calls) MERGED at 1cd90441 ~22:05Z: Eldon's approval and line-by-line at that head, RULES 42 PASS at that head (Claude Sonnet 5.5), all required checks and `python-tests` green. The one red check is the engine image scan that #903 fixes; it does not block. PLT-028.
+- #898 (Eldon, free-form interview answers) fix-check at 0708d729 by Claude Sonnet 5.5: APPROVE, RULES 42 PASS, one Medium that does not hold the merge (after a confirmed VAT number, "I don't know" on VAT registration is stored as Yes and the chat does not say so). ADR-0139's wording changed again; the partner is asked. WEB-062.
+- #907: Eldon approved at 07daaeae and his line-by-line covers it; it merges when `python-tests` is green. ADR-0140 stays Proposed and Q-933 open. ERP-030.
+- Slice 2b-6c round 1 (Claude Sonnet 5.5, at e7125242, not pushed): CHANGES, RULES 42 FAIL, two High (a security refusal after a started read is not written; a pruned id can be used again in the same run), three Medium, five Low. Fix round 1 started (Claude Opus 5.5). PLT-028.
+- Partner, 2026-12-23 ~22:20Z, card answers in the watchdog thread before sleeping (verbatim; read there by coordinator 220): "Raise by 15, until 08:30 UTC (Recommended)" (automatic restarts), "Only money and deletions wait" (the coordinator takes the recommended option on questions that stall work, labelled as the coordinator's choice; the partner confirms in the morning), "Carry on, splits allowed (Recommended)" (the finish list, at most 8 rows, UAE tax invoice first, then AI spending limits), "Invoice Arabic labels: A, Security log file: A, Demo AI rules: A". Merge conditions, line-by-line reads, security reviews and lanes do not change.
+- The three last answers are posted for Eldon: Q-933 option (a) on #907, Q-927 (5) check before every write and stop on #893, ADR-0139 new wording with the "I took Yes" line on #898. ERP-030, PLT-028, WEB-062.
+- #907 (ERP-030, document labels in one reviewed file) MERGED at 07daaeae 22:22Z: Eldon's approval and line-by-line at that head, RULES 42 PASS at that head (Claude Sonnet 5.5), all required checks, `python-tests` and `real-bench-tests` green; the image scan (#903) does not block. The row stays doing (footer label).
+- #893: Eldon's changes 1 to 4 are made (Claude Opus 5.5, 344 spool tests OK) and committed locally; the check comes next. PLT-028.
+- Coordinator 220 hands over to 221 at the context limit.
+- Coordinator 221 (Claude Opus 5.6) started 22:28Z. Overnight delegation by the partner until 2026-12-24 08:30Z: the coordinator takes the recommended option on stalling questions (not money, not deletions), always labelled as the coordinator's choice for the partner to confirm; merges and reviews keep every standing rule.
+- 22:29Z to 22:31Z delegated: #893 check at dbc5c9c8 (Claude Sonnet 5.5), #910 round 1 (Claude Opus 5.5, author Claude Sonnet 5.6), and four builders (Claude Opus 5.5): CMP-046 slice 2 (ADR-0142 and the UAE invoice facts), PLT-011 slice A (a sent AI call is always counted, Q-923), BPL-033 slice 1 (adapter hardening), ERP-025 slice 1 (next printed document). PLT-028 slice 2b-6c fix round 1 (Claude Opus 5.5) still running. 7 of 8 places in use.
+- #910 (WEB-062, Eldon): round 1 by Claude Opus 5.5, APPROVE posted at d8771232 (two Lows).
+- #893 (PLT-028 2b-6b part 2): Eldon's changes 1 to 4 checked by Claude Sonnet 5.5 (PASS, RULES 42 PASS at dbc5c9c8), main merged in, 344 spool tests OK, pushed at bda8d9b3 with base main; Eldon asked for approval and line-by-line.
+- #912 (ERP-025 slice 4, payment receipt, Claude Opus 5.5) opened at 161a5d2e; round 1 and RULES 42 review by Claude Sonnet 5.5 running. Slice 5 (customer statement) delegated to the same builder with the coordinator's overnight choice: only the ledger's own figures, no running balance; the partner confirms or changes it.
+- CMP-046 slice 2 (ADR-0142 Proposed and the UAE invoice facts, Claude Opus 5.5) built, not committed; its two PRs come next. PLT-011 slice A, BPL-033 slice 1 and the PLT-028 2b-6c fix round still running. Coordinator 221 hands over to 222 at the context limit.
+- 22:56Z #893: the 22:55Z check was posted before the reviewer had finished it; corrected on the PR (one new Low, the PASS covers dbc5c9c8 only); a check of the merged head bda8d9b3 comes next. #912 round 1 (Claude Sonnet 5.5) posted: CHANGES, RULES 42 PASS; fix round 1 next.
+- 22:59Z coordinator 222 (Claude Opus 5.6) started. Delegated: check of #893 at bda8d9b3 and fix-check of #898 at 36fd7b95 (Claude Sonnet 5.5); round 1 and RULES 42 review of Eldon's #911 (DSC-026, Claude Opus 5.5); fix round 1 of #912 (Claude Opus 5.5).
+- 23:01Z #902 (Eldon, OPR-021): approval carried to b0c00e1a, the merge of main checked with git.
+- 23:10Z builders finished: CMP-046 slice 2 (two stacked PRs), PLT-011 slice A (a sent AI call is always counted), ERP-025 slice 5 (customer statement, waits for the #912 fix it builds on). PRs being opened.
+- 23:07Z #893: the merged head bda8d9b3 checked by Claude Sonnet 5.5, PASS, RULES 42 PASS; Eldon asked for approval and line-by-line.
+- 23:10Z Eldon's #911 approved at accf515f (Claude Opus 5.5, RULES 42 PASS, 2 Medium, 4 Low) and #898 at 36fd7b95 (Claude Sonnet 5.5, fix-check, RULES 42 PASS).
+- 23:12Z #914 (CMP-046, ADR-0142 Proposed) and #915 (PLT-011 slice A) opened; the CMP-046 code PR follows on #914's branch. Reviews of #915 (Claude Sonnet 5.5) and Eldon's #913 (PLT-034, Claude Opus 5.5) running, both with RULES 42.
+- 23:15Z coordinator 222 hands over to 223 at the context limit.
+- 23:12Z #916 (CMP-046 code, stacked on #914) opened at d74db10a; round 1 and RULES 42 review of #914 and #916 by Claude Sonnet 5.5 running.
+- 23:14Z coordinator 223 (Claude Opus 5.6) took over from 222 (soft limit).
+- 23:17Z #913 (Eldon, PLT-034 agent run tokens) APPROVED at 96648a56: round 1 and RULES 42 by Claude Opus 5.5 at bcaac145, the three text lines after it read as a delta. Three Low findings.
+- 23:20Z #912 (ERP-025 receipt) fix round 1 (Claude Opus 5.5) pushed at 1a935cdd; 23:25Z round 2 fix-check by Claude Sonnet 5.5: PASS, RULES 42 PASS, one Low test gap (goes into the statement PR).
+- 23:21Z #917 (BPL-033 slice 1, the real adapter refuses what it would only half build) opened at 1fa7505c; builder Claude Opus 5.5; round 1 and RULES 42 by Claude Sonnet 5.5 running. Kept refusing line lists on new record types: coordinator's choice under the partner's overnight delegation, to confirm.
+- 23:28Z ERP-025 statement committed locally with #912 merged in (f15db77b); Claude Opus 5.5 adds the shared text rule before its PR opens. ERP-013 slice 1 (importer: the founders' answers Q-550, Q-551, Q-556) started, builder Claude Opus 5.5.
+- 23:29Z #893 (PLT-028, reading and closing the audit spool safely) MERGED at bda8d9b3: Eldon APPROVED at that head with his 17-item line-by-line, RULES 42 PASS from both sides, required checks green (engine-image-vulnerabilities red, not required). His items D2, D3, D5, D10, D16, D17 go into the slice of Q-927 (5).
+- 23:29Z round 1 of #914 and #916 (CMP-046) by Claude Sonnet 5.5 posted: CHANGES; RULES 42 PASS on #914, FAIL on #916 (B-H1). Fix round 1 by Claude Opus 5.5 running, with Eldon's 7 changes. Coordinator's choice under the partner's overnight delegation: defaults on the draft only, a blank refused at posting; to confirm.
+- 23:30Z round 1 of #915 (PLT-011 slice A) by Claude Sonnet 5.5 posted: PASS, 2 Medium, 4 Low, RULES 42 PASS. Eldon asked for 5 changes and holds the merge until his yes on the contract wording. Fix round 1 by Claude Opus 5.5 running.
+- 23:36Z coordinator 223 hands over to 224 (soft limit).
+- 23:36Z coordinator 224 (Claude Opus 5.6) starts, handoff of 223 read.
+- 23:37Z #913 approved at efc35063 (fix-check, Claude Opus 5.5) and 23:41Z #898 approved at d76d3e7e (fix-check, Claude Sonnet 5.5); RULES 42 PASS on both. The #898 review text was replaced at 23:45Z by the reviewer's final version (same verdict).
+- 23:40Z #919 opened (ERP-025 slice 5, customer statement, stacked on #912); round 1 and RULES 42 by Claude Sonnet 5.5 running.
+- 23:41Z #917 (BPL-033 slice 1) round 1 by Claude Sonnet 5.5 posted: CHANGES (1 High, 2 Medium, 5 Low), RULES 42 PASS. Fix round 1 by Claude Opus 5.5 running.
+- 23:45Z #920 opened (PLT-028 slice 2b-6c, main merged in, question renumbered to Q-938); round 1 (CHANGES, at e7125242) posted; fix-check by Claude Sonnet 5.5 running.
+- 23:46Z #912: all test runs green; Eldon asked for approval and line-by-line at 1a935cdd.
+- 23:46Z running: round 1 of #918 (OPR-015) by Claude Opus 5.5; read-only audit of rows that can close at their original scope by Claude Sonnet 5.5 (partner's "Carry on, splits allowed").
+- 23:46Z coordinator 224 hands over to 225 (soft limit).

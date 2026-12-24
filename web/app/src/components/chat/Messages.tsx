@@ -110,7 +110,7 @@ function Sources({ sources }: { sources: ReadonlyArray<SourceRef> }) {
           const entity = fixtureData.entities.find((e) => e.id === s.entity);
           return (
             <li key={`${s.entity}/${s.id}`}>
-              <Link href={sourceHref(s)} className={styles.sourceChip} aria-label={t('open', { record: s.id })}>
+              <Link href={sourceHref(s)} className={styles.sourceChip}>
                 <Icon name="file" />
                 {entity ? <span className={styles.sourceKind}>{pick(entity.labels, locale, entity.id)}</span> : null}
                 <bdi dir="ltr" className={styles.sourceId}>

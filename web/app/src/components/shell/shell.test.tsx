@@ -38,6 +38,9 @@ describe('app shell (Arabic, rtl)', () => {
     expect(out.startsWith('<div dir="rtl"')).toBe(true);
     for (const m of out.matchAll(/style="([^"]*)"/g)) expect(m[1]).not.toMatch(/(?:^|[;\s-])(?:left|right)\s*:|text-align|float/i);
   });
+  it('names the user button with the initials it shows (WCAG 2.5.3)', () => {
+    expect(render(<HomeView />)).toMatch(/<button[^>]*aria-label="[^"]*(\S{1,2}) \u2068[^"]*"[^>]*><span aria-hidden="true">\1<\/span>/);
+  });
   it('shows only what the active roles allow', () => {
     expect(render(<HomeView />)).toContain('أوامر البيع');
     const none: SessionState =

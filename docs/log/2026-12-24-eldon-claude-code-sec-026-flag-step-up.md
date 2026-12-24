@@ -36,6 +36,16 @@ Restricted feature-flag acts (`propose`, `approve`, one-person `release_kill`) s
 - Review round: control-plane suite 1822 passed. Tests first: 45 new cases against the old code gave 44 failed, 1 passed (`propose` never asked identity under the lock); 3 cases for a clock that breaks after the payment came later. Each rule removed once on a copy: 34 of 34 turned a test red.
 - Three cases of `test_approve_ticket_is_bound_to_what_the_approver_was_shown` changed a row into a shape that is now refused before the ticket; they start from other proposals now, so that only the ticket can refuse them.
 
+## Second review round (re-check of 46872934b by Claude Sonnet 5.6: PASS, 2 new Low)
+- R1, closed: once identity has answered the payment, and before anything is written, `approve`, `propose` and `release_kill` ask for the caller's session, token and role again; `approve` also asks whether the proposer is still active. A change in between applies nothing, is noted once with `step_up_paid`, and the ticket stays spent. The proposal's expiry is checked after these questions, because they may take time too.
+- `propose` had the same gap (a proposal by someone who had just lost the role or the session, and for a release a sealed record of it) and is closed with the same call.
+- `engage_kill` has no such gap: it asks for no ticket, and the check of its own caller is the last question before the write. Unchanged.
+- A proposal whose flag rules or kill epoch moved while identity answered is now refused (`FLG-040`) instead of returned dead: a returned one costs the second person a code for something that can never apply, and holds a slot. A kill that lands later voids it at approval, as before.
+- R2, closed: ADR-0047 (still Proposed on main), the README and money-kill-release.md rules 3 and 5.
+- Time limit: a feature-flag test that waits 20 s fails by name and ends the run there (`conftest.py`, SIGALRM, Linux and macOS); before, a lock never given back held CI until the job limit of 60 minutes.
+- README, before any route: a lost code is explained in plain words, an approver can read an open proposal, and whether `approve` asks for the proposer's role again is settled.
+- Tests first: 20 failed, 142 passed against the old code. Now 421 feature-flag tests and the control-plane suite, 1841, pass. Each new rule broken once on a copy: 24 of 24 red. With a lock put back (5 ways) the run ends red after 8 to 28 s; with the time limit taken out it was still hanging after 75 s.
+
 ## Tokens or cost
 Unknown.
 

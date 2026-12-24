@@ -82,7 +82,7 @@ class FlagAdmin:
         return now
 
     # --- caller checks -------------------------------------------------
-    def _staff(self, claims, action) -> AccessClaims:
+    def _staff(self, claims, action, note=True) -> AccessClaims:
         try:
             if not isinstance(claims, AccessClaims):
                 raise FlagError("FLG-010")  # agents, services and raw ids are not claims
@@ -98,9 +98,10 @@ class FlagAdmin:
                 raise FlagError("FLG-010")
             return claims
         except (IdentityError, FlagError) as e:
-            code = e.code if isinstance(e, FlagError) else "FLG-010"
-            self._deny(claims, action, code)
-            raise FlagError("FLG-010" if code.startswith("IDN") else code) from None
+            err = e if isinstance(e, FlagError) else FlagError("FLG-010", e.code)
+            if note:
+                self._deny(claims, action, err.code)
+            raise err from None
 
     def _redeem(self, claims, ticket, binding, *args, **kw) -> str:
         """Spend a single-use ticket bound to exactly `binding(*args, **kw)` and return its
@@ -131,15 +132,28 @@ class FlagAdmin:
             self._deny(claims, action, code, reason=why, step_up=ticket_ref(ticket), step_up_paid=bool(paid))
             raise
 
-    def _require_role(self, claims, action) -> None:
+    def _require_role(self, claims, action, note=True) -> None:
         try:
             ok = (self.restricted_role is not None and self.staff_roles is not None
                   and self.staff_roles.has_role(claims.subject, self.restricted_role) is True)
         except Exception:
             ok = False
         if not ok:
-            self._deny(claims, action, "FLG-013")
+            if note:
+                self._deny(claims, action, "FLG-013")
             raise FlagError("FLG-013")
+
+    def _ask_again(self, claims, action, role=True, proposer=None) -> None:
+        """Identity may answer a payment late, so before anything is written the people are asked
+        for again: the caller's session, token and (`role`) staff role, and whether the `proposer`
+        is still active. Runs inside `_noted`, which notes the refusal."""
+        self._staff(claims, action, note=False)
+        if role:
+            self._require_role(claims, action, note=False)
+        if proposer is not None:
+            row = self.idn.repo.get_staff(proposer)
+            if row is None or row.active is not True:
+                raise FlagError("FLG-015", "proposer_inactive")
 
     def _same_human(self, claims, proposal) -> bool:
         """PLT-047: asked at approval time. False only when identity says the approver
@@ -313,6 +327,9 @@ class FlagAdmin:
         with self._noted(staff, action, step_up_ticket, paid):
             paid.append(self._redeem(staff, step_up_ticket, propose_binding, kind, reason, bound[1],
                                      key=key, tenant_id=tenant_id, user_id=user_id, value=value))
+            self._ask_again(staff, action)
+            if bound != self._state_of(kind, key):
+                raise FlagError("FLG-040")  # it could never be approved, yet would cost the approver a code
             now = self._now()
             p = Proposal(secrets.token_urlsafe(16), kind, key, tenant_id, user_id, value, reason,
                          staff.subject, now + PROPOSAL_TTL, bound, paid[0])
@@ -352,8 +369,8 @@ class FlagAdmin:
         """Step 2 (a different staff human, role, own step-up ticket minted for
         `approve_binding` of the proposal shown). Applies exactly the proposed change if
         it is still valid and unchanged in kind. A refused ticket leaves the proposal live. No
-        lock is held while identity answers, so expiry and state are checked after the payment:
-        what changed in between applies nothing, and the ticket stays spent."""
+        lock is held while identity answers, so people, expiry and state are checked after the
+        payment: what changed in between applies nothing, and the ticket stays spent."""
         action = "approve"
         staff = self._staff(claims, action)
         self._require_role(staff, action)
@@ -385,6 +402,7 @@ class FlagAdmin:
             if not refs:  # same rule for the ticket: spent for exactly this proposal, or nothing applies
                 raise FlagError("FLG-011", "not_paid")
             self._validate(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
+            self._ask_again(staff, action, proposer=p.proposer)  # before the clock: this may take time too
             version = self.store.version()  # before the bound check: a change in between fails the commit
             if p.expires_at <= self._now() or p.bound != self._state_of(p.kind, p.flag_key):
                 raise FlagError("FLG-015")  # it expired or the world changed since it was proposed
@@ -442,6 +460,7 @@ class FlagAdmin:
         plan, paid = (f"kill.release.{level}", True, False, None, new, True), []
         with self._noted(staff, "kill.release", step_up_ticket, paid):
             paid.append(self._redeem(staff, step_up_ticket, release_binding, key, reason, k.epoch))
+            self._ask_again(staff, "kill.release", role=self._restricted(self.registry.get(key)))
             return self._commit(version, plan, staff.subject, reason, key, tenant_id, None, step_ups=tuple(paid))
 
     def _kill_args(self, level, key, tenant_id):

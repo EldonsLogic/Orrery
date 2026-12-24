@@ -99,25 +99,24 @@ def test_a_kill_lands_while_identity_has_not_answered(w, name, slow):
     acting.join(LONG)
     killing.join(LONG)
     assert in_time and killed["got"].action == "kill.engage.platform"
-    # the act was agreed to before the kill: it applies nothing, and its ticket is gone
-    assert w.store.get_flag(R).percent_bp == 0 and w.store.kill_state().platform
-    if name == "propose":
-        assert refusal(lambda: w.admin.approve(w.fresh("s-2"), out["got"].proposal_id)) == "FLG-015"
-    else:
-        want = {"release": "FLG-040", "approve": "FLG-015"}[name]
-        assert out["err"].code == want
-        trace(w, want, t)
-        assert spent(w, c, t, b) and (name != "release" or R in w.store.kill_state().flags)
+    # the act was agreed to before the kill: it changes nothing, and its ticket is gone
+    assert w.store.get_flag(R).percent_bp == 0 and w.store.kill_state().platform and not w.store._proposals
+    want = "FLG-015" if name == "approve" else "FLG-040"
+    assert out["err"].code == want
+    trace(w, want, t)
+    assert spent(w, c, t, b) and (name != "release" or R in w.store.kill_state().flags)
 
 
 # --- what changed while identity answered ------------------------------------------------------
 @pytest.mark.parametrize("change", ["withdrawn", "rewritten", "expired"])
 def test_a_proposal_that_changed_while_identity_answered_applies_nothing(w, change):
-    c, b, call = act(w, "approve")
+    _, b, call = act(w, "approve")
+    w.clock.advance(400)
+    c = w.fresh("s-2")  # a sign-in that outlives the proposal
     t, redeem, pid = w.ticket(c, b), w.admin._step_up, b[1]
     alter = {"withdrawn": lambda: w.store.discard_proposal(pid),
              "rewritten": lambda: w.store._proposals.update({pid: dataclasses.replace(w.store._proposals[pid], value=9999)}),
-             "expired": lambda: w.clock.advance(901)}[change]
+             "expired": lambda: w.clock.advance(501)}[change]
 
     def meanwhile(*a):
         redeem(*a)
@@ -128,6 +127,80 @@ def test_a_proposal_that_changed_while_identity_answered_applies_nothing(w, chan
     trace(w, "FLG-015", t)
     w.clock.t = now  # back to where the ticket itself would still be good
     assert snap(w)[:4] == before[:4] and spent(w, c, t, b)
+
+
+def meanwhile(w, change):
+    """Identity takes the payment, then `change` happens, then its answer arrives."""
+    redeem = w.admin._step_up
+
+    def slow(*a):
+        redeem(*a)
+        change()
+    w.admin._step_up = slow
+
+
+def staff_row(w, sid, **kw):
+    w.repo._store_staff(dataclasses.replace(w.repo.get_staff(sid), **kw))
+
+
+LOST = {"role": (lambda w, sid: w.roles.held.discard((sid, "platform_admin")), "FLG-013", None),
+        "account": (lambda w, sid: staff_row(w, sid, active=False), "FLG-010", None),
+        "sessions": (lambda w, sid: w.idn.revoke_staff_sessions(sid), "FLG-010", None),
+        "token": (lambda w, sid: w.clock.advance(600), "FLG-010", "IDN-004")}
+
+
+@pytest.mark.parametrize("name", ACTS)
+@pytest.mark.parametrize("lost", LOST)
+def test_a_person_who_lost_the_right_while_identity_answered_changes_nothing(w, name, lost):
+    c, b, call = act(w, name)
+    t, (change, code, reason) = w.ticket(c, b), LOST[lost]
+    before, n, now, row = snap(w), len(w.store.denials()), w.clock(), w.repo.get_staff(c.subject)
+    meanwhile(w, lambda: change(w, c.subject))
+    assert refusal(lambda: call(c, t)) == code
+    trace(w, code, t, reason)
+    assert len(w.store.denials()) == n + 1 and snap(w)[:4] == before[:4]
+    assert name == "approve" or snap(w)[4] == before[4]
+    w.clock.t = now
+    w.repo._store_staff(row)
+    assert spent(w, c, t, b)  # also with the right given back
+
+
+@pytest.mark.parametrize("change", [lambda w: staff_row(w, "s-1", active=False), lambda w: staff_row(w, "s-1", active="yes"),
+                                    lambda w: w.repo._staff.pop("s-1")])
+def test_a_proposer_disabled_while_identity_answered_applies_nothing(w, change):
+    c, b, call = act(w, "approve")
+    t, before, n = w.ticket(c, b), snap(w), len(w.store.denials())
+    meanwhile(w, lambda: change(w))
+    assert refusal(lambda: call(c, t)) == "FLG-015"
+    trace(w, "FLG-015", t, "proposer_inactive")
+    assert len(w.store.denials()) == n + 1 and snap(w)[:4] == before[:4] and spent(w, c, t, b)
+
+
+def test_a_proposal_that_expires_while_the_people_are_asked_again_applies_nothing(w):
+    c, b, call = act(w, "approve")
+    t, before, has_role = w.ticket(c, b), snap(w), w.roles.has_role
+
+    def late(*a):
+        w.clock.advance(901)
+        return has_role(*a)
+    meanwhile(w, lambda: setattr(w.roles, "has_role", late))
+    assert refusal(lambda: call(c, t)) == "FLG-015"
+    trace(w, "FLG-015", t)
+    assert snap(w)[:4] == before[:4]
+
+
+@pytest.mark.parametrize("kind, kw, move", [
+    ("percent", dict(key=R, value=500), lambda w: w.admin.set_tenant(w.staff("s-3"), R, "t-a", False, "roll back")),
+    ("release_kill_tenant", dict(tenant_id="t-a"), lambda w: w.admin.engage_kill(w.staff("s-3"), "flag", "incident", key=R))])
+def test_a_proposal_whose_state_moved_while_identity_answered_is_refused(w, kind, kw, move):
+    w.enable(R, tenant_id="t-a")
+    w.admin.engage_kill(w.staff("s-3"), "tenant", "incident", tenant_id="t-a")
+    c, b = w.fresh("s-1"), propose_binding(kind, "go ahead", w.store.kill_state().epoch, **kw)
+    t, records = w.ticket(c, b), len(w.store.audit())
+    meanwhile(w, lambda: move(w))
+    assert refusal(lambda: w.admin.propose(c, kind, "go ahead", step_up_ticket=t, **kw)) == "FLG-040"
+    trace(w, "FLG-040", t)
+    assert not w.store._proposals and len(w.store.audit()) == records + 1 and spent(w, c, t, b)  # only the move itself
 
 
 def test_two_approvers_paying_at_once_apply_it_once(w):

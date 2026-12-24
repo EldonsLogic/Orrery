@@ -1,3 +1,4 @@
+import signal
 import sys
 from pathlib import Path
 
@@ -152,6 +153,23 @@ class World:
 
     def ctx(self, pid="u-1", tenant="t-a"):
         return EvalContext.from_claims(self.customer(pid, tenant), self.clock())
+
+
+LIMIT = 20  # seconds for one test; a healthy one takes well under one
+
+
+@pytest.fixture(autouse=True)
+def _no_hang(request):
+    """A lock that is never given back fails its test by name, with the line it waits at, and ends the run there
+    instead of holding it until the job limit. `pytest.fail` is no `Exception`: the module cannot catch it."""
+    def stop(*_):
+        request.session.shouldfail = "stopped: a test hung"
+        pytest.fail(f"still waiting after {LIMIT} s")
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(LIMIT)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
 
 
 @pytest.fixture

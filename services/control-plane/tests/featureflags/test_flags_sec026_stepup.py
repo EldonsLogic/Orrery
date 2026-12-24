@@ -89,6 +89,11 @@ def test_used_ticket_is_refused(w, name):
     refused(w, lambda: call(c, t))
 
 
+def test_a_kill_on_an_ordinary_flag_is_released_without_the_role(w):
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    assert w.admin.release_kill(w.fresh("s-3"), "flag", "all clear", key=K).new is False
+
+
 def test_one_ticket_makes_one_proposal(w):
     c, b, call = act(w, "propose")
     t = w.ticket(c, b)
@@ -134,7 +139,7 @@ def test_two_calls_at_once_with_one_ticket_one_wins(w, name):
         except FlagError as e:
             lost.append(e.code)
     before = snap(w)
-    threads = [threading.Thread(target=run) for _ in range(n)]
+    threads = [threading.Thread(target=run, daemon=True) for _ in range(n)]
     [x.start() for x in threads]
     [x.join() for x in threads]
     applied = [r for r in won if r is not None]  # a late release finds nothing engaged: None, nothing written
@@ -295,7 +300,7 @@ def test_a_swapped_proposal_that_was_asked_about_but_not_paid_for_is_refused(w):
     assert (e.value.code, e.value.reason) == ("FLG-011", "not_paid") and snap(w)[:4] == before[:4]
 
 
-def test_kill_engaged_while_the_ticket_is_spent_voids_the_proposal(w):
+def test_kill_engaged_while_the_ticket_is_spent_refuses_the_proposal(w):
     c, b, call = act(w, "propose")
     t, redeem = w.ticket(c, b), w.admin._step_up
 
@@ -303,11 +308,9 @@ def test_kill_engaged_while_the_ticket_is_spent_voids_the_proposal(w):
         redeem(*a)
         w.admin.engage_kill(w.staff("s-3"), "flag", "incident", key=R)
     w.admin._step_up = racing
-    p = call(c, t)
-    w.admin._step_up = redeem
     with pytest.raises(FlagError) as e:
-        w.admin.approve(w.fresh("s-2"), p.proposal_id)
-    assert e.value.code == "FLG-015" and w.store.get_flag(R).percent_bp == 0
+        call(c, t)
+    assert e.value.code == "FLG-040" and not w.store._proposals
 
 
 # --- order: the ticket is the last thing asked for --------------------------------------------
@@ -317,7 +320,7 @@ def test_other_refusals_leave_the_ticket_unspent(w):
     t = w.ticket(c, b)
     with pytest.raises(FlagError) as e:
         w.admin.propose(c, "global", "go ahead", key=R, step_up_ticket=t)
-    assert e.value.code == "FLG-013" and not spent(w, c, t, b)
+    assert e.value.code == w.store.denials()[-1]["code"] == "FLG-013" and not spent(w, c, t, b)
     p = w.admin.propose(w.fresh("s-1"), "global", "go ahead", key=R)
     own = w.fresh("s-1")
     t = w.ticket(own, approve_binding(p))

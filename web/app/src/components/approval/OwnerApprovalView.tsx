@@ -39,6 +39,7 @@ const LEGAL_KINDS: ReadonlySet<string> = new Set(['compliance', 'vat', 'payroll'
 const ORDER = ['cost', 'gaps', 'simulation', 'summary'];
 /** Two decisions close this version of the plan: only another version can be approved after them. */
 const CLOSES = { reject: 'rejected', request_changes: 'changes_requested' } as const;
+const ABOUT_CODE = ['code_missing', 'step_up_failed', 'step_up_locked'];
 /** How many missing parts the summary names; the rest is counted there and listed below. */
 const NAMED = 4;
 
@@ -100,6 +101,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
   const mayDecide = status.kind !== 'done' && view.decisions.some((d) => d.allowed);
   const closed = settled !== null && !mayDecide;
   const next = isApproved && !mayDecide ? approved : null; // a second owner may still decide on an approved plan
+  const [sent, setSent] = useState<DecisionKey | null>(null); // the choice on the form may move on after a refusal
   // The send button goes away with the form, so focus moves to the heading above what happened. Only after a decision made
   // here; and the host's own "approved" takes it from there unless the owner has already moved on.
   const result = useRef<HTMLHeadingElement>(null);
@@ -136,6 +138,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
   const send = async () => {
     if (!form || !ready) return;
     setStatus({ kind: 'sending' });
+    setSent(form.decision);
     setStatus(nextStatus(await submitDecision(port, view, form)));
   };
 
@@ -301,15 +304,33 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       {s.unpriced.length > 0 ? (
         <ul className={styles.rows}>
           {s.unpriced.map((u, i) => (
-            <li key={i}>{t('ui.unpricedItem', { ref: isolate(u.requirement) })}</li>
+            <li key={i}>{t('ui.unpricedItem', { ref: unpricedName(u.requirement) })}</li>
           ))}
         </ul>
       ) : null}
       {validUntil(s)}
     </>
   );
-  // Our own open parts have a sentence of their own; anything else shows its kind and reference, so no gap is hidden.
+  // A gap's reference is an internal key and is never shown. A part is called by our words for it, else by its kind with
+  // the plan's own name where it has one, so no gap is hidden.
   const gapWords = (path: string, ref: string) => (/^[a-z_]+\.[a-z0-9_]+$/.test(ref) && t.has(`${path}.${ref}`) ? t(`${path}.${ref}`) : null);
+  const inWords = (kind: string, ref: string) => {
+    const it = planItems.find((x) => x.kind === kind && x.id === ref);
+    const own = it ? itemName(it) : kind === 'component' ? ours('module', ref) : '';
+    return own ? `${say(`oa.gap.kind.${kind}`)}: ${isolate(own)}` : say(`oa.gap.kind.${kind}`);
+  };
+  const gapKind = (g: GapsSection['items'][number]) => g.kindKey.slice('oa.gap.kind.'.length);
+  const gapRow = (g: GapsSection['items'][number]) => {
+    const short = gapWords('gap.short', g.ref);
+    const sentence = g.status === 'uncovered' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
+    return sentence ?? inWords(gapKind(g), g.ref);
+  };
+  /** A requirement id is `kind:ref`, both internal. */
+  const unpricedName = (id: string) => {
+    const at = id.indexOf(':');
+    const ref = id.slice(at + 1);
+    return gapWords('gap.short', ref) ?? inWords(at > 0 ? id.slice(0, at) : 'other', ref);
+  };
   // The view's own sentence invites a decision on the draft, so an approved plan gets it without that part.
   const notLive = (s: GapsSection, short: boolean) =>
     !s.blocksProductionKey ? null : short && s.blocksProductionKey === 'oa.gaps.blocks_production' ? t('gaps.blocks_production_short') : say(s.blocksProductionKey);
@@ -319,7 +340,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
     const open = s.items.filter((g) => g.status !== 'partial' || LEGAL_KINDS.has(g.kindKey));
     const rows = open.length > 0 ? open : s.items;
     if (!s.blocksProductionKey || rows.length === 0) return null;
-    const names = rows.slice(0, NAMED).map((g) => gapWords('gap.short', g.ref) ?? `${say(g.kindKey)}: ${isolate(g.ref)}${g.cut ? ` ${t('ui.cut')}` : ''}`);
+    const names = rows.slice(0, NAMED).map((g) => gapWords('gap.short', g.ref) ?? inWords(gapKind(g), g.ref));
     const more = rows.length - names.length + s.moreItems;
     return t('glance.needs', { items: more > 0 ? tally([...names, t('glance.others', { count: more })]) : list(names) });
   };
@@ -332,7 +353,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       <ul className={styles.rows}>
         {s.items.map((g, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {(g.status === 'uncovered' ? gapWords('gap.item', g.ref) : null) ?? <>{say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}</>}
+            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {gapRow(g)}
           </li>
         ))}
       </ul>
@@ -356,7 +377,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       {(['recurring', 'one_off'] as const).filter((k) => s.lines[k].length > 0).map((k) => (
         <p key={k} className={styles.line}><span>{t(k === 'recurring' ? 'ui.recurring' : 'ui.oneOff')}</span>{money(s.totals[k].total)}</p>
       ))}
-      {s.unpriced.map((u, i) => <p key={i}>{t('ui.unpricedItem', { ref: isolate(u.requirement) })}</p>)}
+      {s.unpriced.map((u, i) => <p key={i}>{t('ui.unpricedItem', { ref: unpricedName(u.requirement) })}</p>)}
       <p className={styles.muted}>{[s.noticeKey, ...s.notes].map((k) => say(k)).join(' ')}</p>
       {validUntil(s)}
     </>
@@ -418,6 +439,10 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
       ) : null}
     </Alert>
   ) : null;
+  // A refusal stays when the page, read again, has nothing left to decide and shows another outcome than the one sent.
+  // A word about the code does not: there is nothing left to send one for.
+  const overtaken =
+    status.kind === 'error' && sent && view.state.value !== (sent === 'approve' ? 'approved' : CLOSES[sent]) && !ABOUT_CODE.includes(status.code) ? refused : null;
   const inChat = origins?.canCorrect ?? false;
   /** What to do next, in place of the decision, as on an approved plan. The title above says what was decided. */
   const afterwards = settled && closed ? (
@@ -442,6 +467,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
         )}
         {back ? <div className={styles.toDecision}>{back}</div> : null}
       </header>
+      {next || closed ? overtaken : null}
       {next ? <>{blocked}{next}</> : afterwards}
       {next || closed ? glance : (
       <div className={styles.top}>

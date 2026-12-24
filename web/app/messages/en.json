@@ -2193,7 +2193,7 @@
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
-      "code_missing": "Type the 6-digit code first. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
@@ -2255,7 +2255,7 @@
       "assumed": "{count} assumed",
       "missing": "{count} not given yet",
       "assumedMeans": "“Assumed” means you did not talk about it, so the plan uses a usual setting.",
-      "needs": "To go live, our library still needs the parts for {items}.",
+      "needs": "To go live, these still have to be covered or checked: {items}.",
       "others": "{count} more"
     },
     "after": {
@@ -2300,6 +2300,7 @@
           "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
         }
       },
+      "partly": "Our library has only a part of this yet: {name}.",
       "short": {
         "platform": {
           "approvals": "approval rules",

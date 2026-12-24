@@ -550,13 +550,14 @@ def test_more_questions_than_places_wait_for_one_while_none_is_overdue(monkeypat
     assert max(most) == 2 and not people._open
 
 
-def test_a_place_is_free_again_when_no_thread_can_start(monkeypatch):
+def test_a_place_is_free_again_after_an_answer_and_when_no_thread_can_start(monkeypatch):
     people = BoundedPeople(Rig().people)
     with monkeypatch.context() as m:
         m.setattr("channels.people.Thread", lambda **kw: 1 / 0)
         with pytest.raises(ZeroDivisionError):
             people.member("t1", "u1")
     assert not people._open and people.member("t1", "u1").user_id == "u1"
+    assert not people._open
 
 
 # --- a role that is gone ----------------------------------------------------------------------------------------------

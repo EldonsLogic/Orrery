@@ -1205,7 +1205,9 @@ class TestInvoiceRecordsReadWithTheUsersRights(unittest.TestCase):
                 self.assertEqual(self._sha_of_print(invoice, engine), self._PINS[kind])
                 self.assertIn(("Sales Invoice", "read"), engine.asked)
         from change_engine.tests import test_cmp_046_uae_tax_invoice as uae
+        from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
+        use_signed_vat_copy(self)  # the shipped UAE VAT file is a draft (CMP-046 slice 3)
         with patch.object(uae.routing, "_load_ae_pack", return_value=uae._pack()):
             self.assertEqual(self._sha_of_print(uae._posted(), uae._Site()), self._PINS["uae"])
 

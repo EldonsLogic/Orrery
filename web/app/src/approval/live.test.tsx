@@ -167,7 +167,7 @@ describe('approval page in live mode', () => {
   });
 
   it.each(['en', 'ar'] as const)('asks for a missing code in words that fit any phone (%s)', async (locale) => {
-    vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview }));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: fixtureReview, notCovered: null }));
     await mount(locale);
     const m = messages[locale].ownerApproval;
     const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());

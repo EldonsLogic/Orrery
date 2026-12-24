@@ -1964,3 +1964,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #1004 (Eldon's caller on every model call): approved again at 48101365 (22:20Z, Claude Sonnet 5.5, RULES 42 PASS); python-tests was still running there; one new Low (a blank character beside the @ of an email address).
 - ERP-022 leftovers done (Claude Opus 5.5, 2 advisor calls): a site state that cannot be read is refused instead of taken for a new site, the run sheet has the regional step, a failure without a credentials file names the site. PR being opened on top of #1029; round 1 follows.
 - Coordinator 267 retires at its context limit; 268 follows (automatic start 135 of 175).
+- #1047 opened at 4b343873 (ERP-022 leftovers, on top of #1029); round 1 with RULES 42 started (Claude Sonnet 5.5).
+- #1045 fix round 1 (five Lows, Claude Opus 5.5) pushed at 9e1a33fd; fix-check started (Claude Sonnet 5.5).
+- #1042 fix-check posted at 27a1228a (22:24Z, Claude Sonnet 5.5): nothing holds it, two Lows go into the running slice.
+- Coordinator 268 started 22:28Z (automatic start 135 of 175). #1044 round 1 posted at e3a046db (22:29Z, Claude Sonnet 5.5, RULES 42 PASS: no Blocker, no High, one Medium in the runbook, six Lows); fix round 1 started (Claude Opus 5.5).
+- #1041 fix-check posted at 1599fd25 (22:29Z, Claude Sonnet 5.5, RULES 42 PASS; one Low: the patch also moves a file a colleague attached under the engine's name); one small fix started (Claude Opus 5.5) before Eldon is asked.
+- #1042: Eldon's side posted six points at 22:09Z while our fix round 1 ran (2 Medium, 4 Low, no High). Fix round 2, the last one, started for them (Claude Opus 5.5) before he is asked.
+- CMP-046 fee words done (Claude Opus 5.5, 2 advisor calls): a fee typed beside a right UAE VAT row gets its own words; which invoices post is unchanged. PR being opened on top of #1027.

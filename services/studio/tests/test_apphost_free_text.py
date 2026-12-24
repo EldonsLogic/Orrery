@@ -477,7 +477,10 @@ def test_a_company_name_with_skip_or_later_inside_a_word_is_taken(host, ai, name
 
 @pytest.mark.parametrize("mode", ["ai", "ai down", "no ai"])
 @pytest.mark.parametrize("qid,text", [
-    *(("q_vat_registered", x) for x in ("yes, not sure when", "yes, will send later", "not sure, yes", "نعم، لست متأكد", "نعم لاحقا")),
+    *(("q_vat_registered", x) for x in ("yes, not sure when", "yes, will send later", "not sure, yes", "نعم، لست متأكد", "نعم لاحقا",
+                                         "registered, not sure when", "we are registered, number later", "of course, later",
+                                         "مسجلين، لا أعرف الرقم", "أجل، لا أعرف متى")),
+    ("q_finance_department", "ما عندنا، تخطي"), ("q_branches", "three, not sure"), ("q_einvoice_environment", "live, not sure"),
     ("q_einvoice_environment", "production, not sure"), ("q_vat_filing", "monthly, not sure")])
 def test_an_answer_beside_i_dont_know_never_takes_the_usual_setting(host, ai, qid, text, mode):
     s = at(host, qid)

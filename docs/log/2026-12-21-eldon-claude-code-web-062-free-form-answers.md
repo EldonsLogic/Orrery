@@ -101,6 +101,17 @@ In the local demo an owner can describe the business in their own words. An AI p
 - Checks: 140 of the new cases failed on d76d3e7e first (85 in discovery, 55 in studio), the rest guard behaviour that must stay. services/discovery/tests 1,455 passed (5 expected failures). services/studio/tests 411 of 412: one origin test in test_apphost_decide.py lost its connection at random, as before (#899 fixes the cause); that file alone passed 3 of 4 runs, and one test failed in the fourth, whose name was not recorded. Docs, hygiene, plan, secret, lane and engine-import checks OK.
 - NOT checked: a real AI call; web tests and a browser (no web file changed).
 
+## Review fixes, seventh round, 2026-12-24 (re-check of 997e0e4a: RULES 42 PASS, F1 and F2 closed, F3 half open; Opus 5.6)
+- The sixth round looked for known yes and no words beside "I don't know", and that list was too short: "registered, not sure when", "of course, later" and "مسجلين، لا أعرف الرقم" still stored No on VAT registration, and "ما عندنا، تخطي" stored Yes for a finance department. The rule is turned round: every word that is not a mere filler ("sorry", "yet", "please", "الآن", "والله") counts, so the message is read by the AI or asked again. A filler that the list misses only means one more question.
+- The re-check's filler list, with two changes: more everyday fillers ("inshallah", "at the moment", "الحين", "دلوقتي", "آسف", "بصراحة"), and "one" only after "this" or "that", because "one, not sure" is a number.
+- `_direct` no longer looks for numbers itself: a number is no filler.
+- ADR-0139 P5 follows, and line 5 names the two P1 changes of the sixth round.
+- Seen, not changed (Low of the re-check, accepted there): numbers glued to Arabic words with five digits or more in all ("10فروع 200موظف") are held back when sent alone, as "10branches 200staff" was before; with spaces they are sent.
+- RULES 42 self-review of the diff: the filter is not touched; more messages reach it, because fewer count as "I don't know". It does not replace the review by a different model or founder.
+- What leaves for the provider, against d76d3e7e: the 60,000 messages through `tell` as in the sixth round; 6,000 through the chat (more kinds of words than before): none sends more digits, 574 now go to the AI, all words that code used to take as "I don't know".
+- Checks: 38 of the new cases failed on 997e0e4a first (16 in discovery, 22 in studio), the rest guard behaviour that must stay. services/discovery/tests 1,494 passed (5 expected failures), services/studio/tests 436 passed; docs, hygiene, plan, secret, lane and engine-import checks OK.
+- NOT checked: a real AI call; web tests and a browser (no web file changed).
+
 ## Tokens or cost
 Unknown. No provider spend.
 

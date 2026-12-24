@@ -158,15 +158,20 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     return None
 
 
-def answers_too(q: Question, text: str) -> bool:
-    """Beside "I don't know" the text holds a yes or a no, a number or the name of an option, as `q` asks for: "yes, not
-    sure when". The usual setting could then be the opposite of what the owner said."""
-    rest = _UNKNOWN.sub(" ", _norm(text))
-    if q.type == "boolean":
-        return bool(set(rest.split()) & (YES | NO) - {"ok", "okay", "sure", "تمام"})
-    if q.type in ("integer", "number"):
-        return bool(numbers(text))
-    return any(_name_in(x).search(rest) for v, _ in q.options for x in _option_names(q, v))
+# Words that add nothing beside "I don't know": "sorry, I really don't know yet". One that is missing here only means that
+# the question is asked again.
+_FILLERS = set("i we really just honestly sorry please this that it question for now yet today maybe me ask well ill will tell"
+               " ok okay sure thanks thank you and or then the to at moment next answer about inshallah"
+               " هذا هذه السؤال الان الحين دلوقتي حاليا اليوم والله ان شاء الله بس انا نحن او يمكن ربما شكرا من فضلك لو سمحت اسف عفوا"
+               " معلش تمام صراحه صراحة بصراحه بصراحة شيء شي عن".split())
+
+
+def answers_too(text: str) -> bool:
+    """Beside "I don't know" the text says something more: "yes, not sure when", "registered, number later". The usual
+    setting could then be the opposite of what the owner said, so every word that is not a mere filler counts."""
+    rest = _UNKNOWN.sub(" ", _norm(text)).split()
+    # "this one" and "that one" name the question; "one" by itself is a number
+    return any(t not in _FILLERS and not (t == "one" and before in ("this", "that")) for before, t in zip(["", *rest], rest))
 
 
 _LEAD = {"in", "the", "we", "are", "it", "is", "its", "our", "a", "by", "في", "نحن", "هي", "هو"}

@@ -212,6 +212,18 @@ class TestDeclarativeOnly(unittest.TestCase):
         for copied in ("VATEX", "account_number", "root_type", "posting_accounts", "1110"):
             self.assertNotIn(copied, text)
 
+    def test_uae_names_its_vat_file_without_copying(self) -> None:
+        # CMP-046, Q-945 option C: the pack names the one UAE VAT file and holds no rate (Q-657).
+        pack = load_country_pack("AE", PACKS_DIR, environment="test")
+        ref = pack["tax"]["taxCodesRef"]
+        self.assertEqual(ref, "apps/engine/compliance/uae/vat_treatments.json")
+        target = read_json(REPO_ROOT / ref)
+        self.assertEqual((target["version"], target["status"], target["country"]), ("0.1.0", "draft", "AE"))
+        self.assertNotIn("standardVatRate", pack["tax"])
+        text = (_version_dir("AE") / "pack.json").read_text(encoding="utf-8")
+        for copied in ("0.05", "valid_from", "domestic_sale_standard"):
+            self.assertNotIn(copied, text)
+
     def test_ksa_print_templates_exist(self) -> None:
         evidence = read_json(_version_dir("SA") / "evidence.json")
         pending = {(p["path"], p["value"]) for p in evidence["pendingRefs"]}

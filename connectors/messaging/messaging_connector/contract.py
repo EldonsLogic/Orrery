@@ -1,4 +1,4 @@
-"""connector-messaging 0.2.0 (contracts/connector-messaging.md): schema, hashes and time handling.
+"""connector-messaging 0.3.0 (contracts/connector-messaging.md): schema, hashes and time handling.
 
 Everything here is deterministic platform code. Times are parsed as UTC instants and compared as instants, never as
 text (validator rule 32). Regexes use [0-9] and re.fullmatch, so Arabic-Indic digits and a trailing newline never pass.
@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = json.loads((ROOT / "contracts" / "connector-messaging.schema.json").read_text(encoding="utf-8"))
-CONTRACT_VERSION = "0.2.0"
+CONTRACT_VERSION = "0.3.0"
 _V = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER)
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy", "batch")
 COUNTRIES = tuple(SCHEMA["$defs"]["country"]["enum"])

@@ -489,6 +489,7 @@ def test_messaging_types_registered_and_domains_reserved():
 
 
 @pytest.mark.parametrize("key,field", [("message.received", "text"), ("message.send_requested", "text"),
+                                       ("message.withdrawn", "text"), ("message.withdrawn", "content_hash"),
                                        ("message.send_requested", "params"), ("consent.recorded", "phone")])
 def test_message_events_carry_no_body_or_number(key, field):
     ev = make(key)
@@ -519,14 +520,15 @@ def test_payment_expired_needs_no_gateway_ref():
 
 @pytest.mark.parametrize("key", ["consent.recorded", "consent.revoked"])
 def test_consent_events_accept_instagram(key):
-    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke."""
+    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke. Since
+    messaging contract 0.3.0 (ADR-0149) Instagram carries messages too."""
     ev = make(key)
     ev["data"] = {**ev["data"], "channel": "instagram", "purpose": "marketing"}
     assert validate_event(stamp(ev, 1)).ok
-    for other in ("message.received", "message.send_requested", "message.status_changed"):
+    for other in ("message.received", "message.send_requested", "message.status_changed", "meter.message_sent"):
         ev = make(other)
         ev["data"] = {**ev["data"], "channel": "instagram"}
-        assert not validate_event(stamp(ev, 1)).ok  # Instagram carries no traffic in 0.1.0 (Q-724)
+        assert validate_event(stamp(ev, 1)).ok
 
 
 def test_payment_data_shared_fields_do_not_drift():

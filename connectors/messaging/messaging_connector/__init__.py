@@ -1,4 +1,5 @@
-"""Messaging and SMS connector (DSC-024), built from contracts/connector-messaging.md 0.2.0 (DSC-022, ADR-0078, ADR-0123).
+"""Messaging and SMS connector (DSC-024), built from contracts/connector-messaging.md 0.3.0 (DSC-022, ADR-0078,
+ADR-0123, ADR-0149).
 
 Sandbox only: test accounts, synthetic contacts, no network, no engine writes. ``Connector`` ties the parts together.
 """

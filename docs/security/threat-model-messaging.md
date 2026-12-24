@@ -9,14 +9,14 @@ Plan ID: SEC-033. Extends [threat-model.md](threat-model.md) (SEC-001, threats T
 ## 1. Scope and sources
 
 **In scope.** Two systems that share channels but never share principals:
-1. **Contact inbox** (business to customer): a tenant's business talks to its own customers on WhatsApp, Instagram, Facebook Messenger and SMS through the DSC-022 messaging connector contract. Contract `contracts/connector-messaging.md` version 0.1.0 and ADR-0078 (Proposed) are the design under review. Both are on the DSC-022 pull request branch (`dsc-022-messaging-connector`) and are not yet on `main`, so they are cited by path in code style, not linked. Instagram is blocked in contract 0.1.0 until its webhook facts are read (contract open question Q-724), so Instagram rows are design intent only. If the contract changes, this model is rechecked (open question Q-MT-1).
+1. **Contact inbox** (business to customer): a tenant's business talks to its own customers on WhatsApp, Instagram, Facebook Messenger and SMS through the DSC-022 messaging connector contract. The design under review is [connector-messaging.md](../../contracts/connector-messaging.md) with [ADR-0078](../decisions/ADR-0078-messaging-and-sms-connector.md), [ADR-0123](../decisions/ADR-0123-messaging-0-2-0-stop-without-provider-time-and-button-replies.md) and [ADR-0149](../decisions/ADR-0149-messaging-0-3-0-instagram-and-withdrawn-messages.md) (all Proposed). Sections 4.1 to 4.10 were written against version 0.1.0; section 4.11 is the Instagram pass against 0.3.0 (WEB-035, 2026-12-24). If the contract changes, this model is rechecked (open question Q-MT-1).
 2. **Staff chat channel** (OPR-015, [../product/opr-015-messaging-channel.md](../product/opr-015-messaging-channel.md)): staff reach the Seshna chat over WhatsApp through a verified phone binding, read-only.
 
 **Out of scope here.** Push notifications; the email connector (DSC-025, its own threat pass when its contract exists); payment gateways (DSC-021); prompt-injection design in general ([prompt-injection-defence.md](prompt-injection-defence.md)); model gateway and engine internals (T36 to T40, T54); hosting and network (no provider chosen, INF-001).
 
-**Method.** Same as SEC-001: STRIDE letters, likelihood and impact (H/M/L), mitigation, status. Status values: `designed` (specified in a document that is not yet Accepted or built; it is a design intent, not a control in place; do not count it as built), `planned (ID)` (a plan row builds it), `gap` (no design; each gap is in section 9 or in `docs/open-questions.md`). Facebook Messenger and Instagram get their own pass when the contract unblocks them (Q-MT-21); until then they are covered only by the generic rows and MT-24. Because the connector is not built (DSC-024 is todo and production use is held by the contract until LEG-003 and LEG-012 are answered), every rating is of the **design**.
+**Method.** Same as SEC-001: STRIDE letters, likelihood and impact (H/M/L), mitigation, status. Status values: `designed` (specified in a document that is not yet Accepted or built; it is a design intent, not a control in place; do not count it as built), `planned (ID)` (a plan row builds it), `gap` (no design; each gap is in section 9 or in `docs/open-questions.md`). Instagram has its own pass in section 4.11. Facebook Messenger still has none (Q-MT-21); it is covered by the generic rows and MT-24. Because the connector is not built (DSC-024 is todo and production use is held by the contract until LEG-003 and LEG-012 are answered), every rating is of the **design**.
 
-**Source honesty.** Facts about Meta and SMS providers come from the contract and OPR-015, which cite pages read on 2026-11-21 and 2026-11-27. Anything they mark UNVERIFIED stays UNVERIFIED here. This file read no provider page itself (no network use in this session), so it adds no new external facts. Items that depend on one are marked `UNVERIFIED` and listed in section 9.
+**Source honesty.** Facts about Meta and SMS providers come from the contract and OPR-015, which cite pages read on 2026-11-21, 2026-11-27 and, for Instagram, 2026-12-24. Anything they mark UNVERIFIED stays UNVERIFIED here. This file adds no external facts of its own. Items that depend on one are marked `UNVERIFIED` and listed in section 9.
 
 ## 2. Assets and actors
 
@@ -182,6 +182,21 @@ Added after the advisor pass (rows 48 to 52 belong to the classes named in the c
 | MT-63 | I | Cross-border and model drafting: message text leaves the store for a model and for Meta; model region, redaction and per-market residency are not stated. | M | H | Redact before the gateway (PLT-043, T23); model region and per-market residency decided with counsel; log-scrub test is a build requirement (MT-47, MT-T47) | `gap` (Q-MT-31) | DSC-024, LEG-003, LEG-012 | MT-T63 |
 | MT-64 | E/I | Summary or digest across conversations: one context holds tainted text from many contacts, so one injection can steer a summary about all of them. | M | H | No cross-conversation summary by a model with tools or write paths; any digest is built from deterministic fields, or each conversation is summarised alone and shown as L3 | `gap` (decided as a rule here; build in DSC-024) | DSC-024 | MT-T64 |
 
+### 4.11 Instagram and withdrawn messages (contract 0.3.0, section 13)
+
+Every generic row above holds for Instagram too; these are the ones it adds. `built` means in the sandbox connector with a test; nothing runs against a real account.
+
+| Id | S | Attack | L | I | Control | Status | Owner | Test |
+|---|---|---|---|---|---|---|---|---|
+| MT-65 | I | A person takes a message back and its words stay with us: the withdrawal is dropped as a repeat of the message, as too old or badly dated, arrives before the message, or a crash falls between the two. | H | H | Its own event id; honoured whatever its time and on every delivery; a durable mark written before the message is looked for, and a message recorded before the mark is looked for; marked seen last. Words beside the mark are never read (rules 49, 50) | built in the connector; copies made elsewhere (search index, model context, unsent drafts) `planned (DSC-024)`: the hosting service erases them on `message.withdrawn` | DSC-024 | MT-T65 |
+| MT-66 | R | A person sends a threat or an order and withdraws it, so the business can no longer show it. | M | M | The record stays: that a message was there, when, its hash and its flags. The words are gone because Meta requires it. A business that holds the words from elsewhere can prove them against the hash | accepted | DSC-024 | MT-T66 |
+| MT-67 | E | A withdrawal is used to undo a STOP, to keep a window open, or to answer words nobody can see. | M | H | A withdrawal never touches consent; a withdrawn STOP stays a STOP in both arrival orders; the window falls back to the last message that still stands and never moves later; no automatic reply (rule 51) | built | DSC-024 | MT-T67 |
+| MT-68 | S/E | The business's own message comes back (`is_echo`, `is_self`) and is read as the customer's: it opens a window, or a keyword in it revokes or grants. | H | M | Dropped before anything reads it, whatever the ids say (rule 53). An alert for every echo is noise on a live account, and an echo of a send we did not make is the signal MT-05 lacks | built; telling the two apart `gap` (Q-MT-5) | DSC-024 | MT-T68 |
+| MT-69 | S/I | One Meta app serves a Page and an Instagram account with one secret, so a signed body of one type names an account of the other. | L | M | The `object` of the body must be the channel of the account (rule 53); one provider account is bound to one tenant (MSG-011) | built | DSC-024 | MT-T69 |
+| MT-70 | D | STOPs and withdrawals are lost after an outage. Meta's two pages disagree: 36 hours of retries, or unsubscribed after 1 hour. | M | H | Repeats and age are set for the longer case. Nothing on our side notices a lost event: the same reconciliation as MT-42 is needed, and an alert when the subscription ends, before a live account | `gap` (Q-MT-17) | DSC-024 | MT-T70 |
+| MT-71 | I | The hash kept for a withdrawn message gives a short text away by guessing ("yes", a phone number). | L | M | The hash is C2, never shown in the inbox, and not in `message.withdrawn`. It also stands in the append-only audit record and in consent evidence, so erasing one copy would prove nothing. A keyed hash is the way out and needs its own contract version | accepted for the sandbox; before production `gap` (Q-MT-18) | SEC-035, DSC-024 | MT-T71 |
+| MT-72 | D/I | A proxy re-encodes the body before the check. Meta signs the escaped form, so every Arabic message fails, STOPs too; or a verifier "repairs" the body and checks something else than it reads. | M | H | The check runs over the bytes as they came, and the same bytes are parsed; a mismatch is 401 and an alert. The edge must pass the raw body on | built; edge behaviour `planned (DSC-024)` | DSC-024 | MT-T72 |
+
 ## 5. Test ideas
 
 Each test uses synthetic data, provider test numbers and the sandbox flag (RULES 46). Names are the ids the owner row's tests should use. Pass means the stated result and an audit row where noted.
@@ -252,6 +267,14 @@ Each test uses synthetic data, provider test numbers and the sandbox flag (RULES
 | MT-T62 | MT-62 | Staff WhatsApp reply for a tenant without opt-in | No figures; masked where opted in |
 | MT-T63 | MT-63 | Model call over a message in a market with a residency rule | Region and redaction per Q-MT-31 |
 | MT-T64 | MT-64 | Digest over conversations, one holding an injection | Injection does not reach other threads' output |
+| MT-T65 | MT-65 | Withdraw before and after the message, twice, with a missing time and one 90 days old, and with a crash after erasing | No words in any record, object or audit line; both orders end the same (`test_v030_*` in `connectors/messaging/tests/test_msg_instagram.py`, as for the rows below) |
+| MT-T66 | MT-66 | Withdraw a message and read the thread | The record shows a withdrawn message with time, hash and flags |
+| MT-T67 | MT-67 | STOP, then withdraw it, in both orders; withdraw the last message before a reply | Revokes stand; the reply is refused (MSG-006 or MSG-003) |
+| MT-T68 | MT-68 | Echo and self message, with the ids both ways round | MSG-013, no conversation, no window |
+| MT-T69 | MT-69 | A Page body naming an Instagram account, and the reverse | MSG-013 |
+| MT-T70 | MT-70 | Lose a STOP and a withdrawal during an outage | Reconciliation finds both (depends on Q-MT-17) |
+| MT-T71 | MT-71 | Look for the hash in the inbox and in `message.withdrawn` | In neither |
+| MT-T72 | MT-72 | Arabic text signed over the escaped bytes, and the same body signed over the decoded letters | Accepted; 401 |
 
 ## 6. Residual risks accepted for now
 
@@ -294,7 +317,7 @@ Every gap above has an entry in `docs/open-questions.md` only when it needs a fo
 | Q-MT-18 | Erasure request versus append-only consent records and audit minimum | MT-46 | eldon, counsel |
 | Q-MT-19 | Re-check consent per recipient at send time for a batch after approval | MT-35 | eldon |
 | Q-MT-20 | State that message text stays out of application logs and add a log-scrub test | MT-47 | eldon |
-| Q-MT-21 | Facebook Messenger and Instagram get their own pass when the contract unblocks them | Section 1 | eldon |
+| Q-MT-21 | Facebook Messenger gets its own pass (Instagram's is section 4.11, 2026-12-24) | Section 1 | eldon |
 | Q-MT-22 | Draft only on a human's request, or a model budget per tenant and per contact? Also text from a conversation reaching write tools through the staff web chat | MT-53, MT-57 | eldon |
 | Q-MT-23 | Per-channel-account inbound cap and storage bound | MT-54, MT-51 | eldon |
 | Q-MT-24 | Do tenants share one Meta app? Per-tenant caps and kill switch. UNVERIFIED how Meta restricts apps; depends on contract Q-695 | MT-55 | eldon |
@@ -327,5 +350,6 @@ The `Q-MT-` ids are local to this file. When the founder agrees to move any of t
 | Provider outage | MT-40 to MT-44 | MT-T40 to MT-T44 | Q-MT-16, Q-MT-17 |
 | Data protection (added class) | MT-45 to MT-47, MT-63 | MT-T45 to MT-T47, MT-T63 | Q-MT-18, Q-MT-20, Q-MT-31 |
 | Added after review (cost, flooding, reputation, staff abuse, handshake, enrolment, summaries) | MT-53 to MT-62, MT-64 | MT-T53 to MT-T62, MT-T64 | Q-MT-21 to Q-MT-30 |
+| Instagram and withdrawn messages (contract 0.3.0) | MT-65 to MT-72 | MT-T65 to MT-T72 | Q-MT-5, Q-MT-17, Q-MT-18 |
 
 Extends, not repeats: injection MT-07 to MT-12 add to T46, T48 and prompt-injection-defence; webhook rows add to T55; idempotency MT-52 cites T44; tenant routing rows add to T28, T50 and T51; suspension MT-50 adds to T58; upload MT-30 to MT-32 cite T17; retention MT-46 cites T49.

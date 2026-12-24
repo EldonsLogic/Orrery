@@ -93,7 +93,7 @@ None is on the approval list yet ([hosting-rules.md](hosting-rules.md)), so none
 | Processor | Receives | Where | Basis |
 |---|---|---|---|
 | Hosting provider (per market) | Everything in section 2 marked Home | Home; not chosen | [hosting-shortlist.md](../architecture/hosting-shortlist.md) |
-| Meta (WhatsApp, Messenger), SMS provider | Phone numbers or handles, message text and template values (C3 until classified) | Outside; cross-border basis UNVERIFIED. Production held until LEG-003 and LEG-012 | [connector-messaging.md](../../contracts/connector-messaging.md) sections 11, 13 |
+| Meta (WhatsApp, Messenger, Instagram), SMS provider | Phone numbers or handles, message text and template values (C3 until classified) | Outside; cross-border basis UNVERIFIED. Production held until LEG-003 and LEG-012 | [connector-messaging.md](../../contracts/connector-messaging.md) sections 11, 13 |
 | Email provider | Recipient address and rendered email (C2 + PD) | UNVERIFIED | [connector-email.md](../../contracts/connector-email.md) |
 | Payment gateway (the tenant's own account) | Payment and order references; the payer types card data on the gateway's page | UNVERIFIED | [connector-payments.md](../../contracts/connector-payments.md) |
 | Courier | Consignee details, parcel and cash-on-delivery amount | UNVERIFIED | [shipping-connector.md](../../contracts/shipping-connector.md) |

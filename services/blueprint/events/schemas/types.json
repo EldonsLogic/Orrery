@@ -1051,6 +1051,14 @@
    "requires_trace": false,
    "data_schema": "data.message.schema.json#/$defs/status_changed"
   },
+  "message.withdrawn": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/withdrawn"
+  },
   "consent.recorded": {
    "schema_version": 1,
    "data_class": "personal",

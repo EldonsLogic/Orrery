@@ -1,10 +1,10 @@
 # Event stream
 
-Version: 0.5.0
+Version: 0.6.0
 Status: draft
 Owner: eldon
 
-Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed.
+Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed. 0.6.0 adds `message.withdrawn` and the channel `instagram` on the message and meter types ([ADR-0149](../docs/decisions/ADR-0149-messaging-0-3-0-instagram-and-withdrawn-messages.md), WEB-035); additive.
 
 Contract 4. What happened in a tenant, in a form that agents, the audit trail and metering can all consume. Events are facts, append-only, ordered per tenant. Business records live in the engine; events describe changes to them and everything the platform did.
 
@@ -94,6 +94,7 @@ No message body, phone number or handle in any of them: `contentHash` and opaque
 | `message.received` | message_id, conversation_id, channel, channel_account_ref, provider_event_id, content_hash, verification, flags, tainted |
 | `message.send_requested` | message_id, conversation_id, channel, channel_account_ref, country, mode, template_id, category, language, origin, sent_by, drafted_by, confirmation_id, payload_hash, tainted, sandbox, risk_class, consent_ref, approval_id, batch_id; for auto-replies inbound_message_id, auto_reply_policy_ref, approved_text_id, classified_intent, confidence, confidence_threshold |
 | `message.status_changed` | message_id, channel, channel_account_ref, provider status (`accepted` to `expired`), error_code, cost_micro_usd, provider_event_id, dedup_key |
+| `message.withdrawn` | since 0.6.0: message_id, conversation_id, channel (`instagram`), channel_account_ref, dedup_key: the sender withdrew the message and its words are erased; sent once per message, and a consumer that made its own copy from the text erases it |
 | `consent.recorded` | consent_id, supersedes, contact_ref, channel, country, purpose, captured_by, method, text_version, source_message_id (keyword opt-ins) |
 | `consent.revoked` | consent_id, supersedes (null for a first-record STOP), contact_ref, channel, country, purpose, revoked_by, source_message_id (keyword STOP) |
 

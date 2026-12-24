@@ -2,7 +2,7 @@
 
 Each test pins one finding: H1 (a contact STOP stays in force across the chain), M3 (a send is bound to its
 conversation, sender and sandbox), M4 (a first-record STOP and its scope), M5 (an old STOP never ends a later grant),
-M6 (per-channel timestamp format; Instagram blocked), M7 (status webhooks are deduplicated on message, status and
+M6 (per-channel timestamp format), M7 (status webhooks are deduplicated on message, status and
 time), M8 (auto-reply refusal and tracing), M9 (data class, retention, production hold), M10 (keyword consent only
 from signed, dated callbacks), L13 (batch approval binding). Fictional data only.
 Run: python3 -m pytest contracts/tests -q
@@ -207,15 +207,13 @@ def test_m10_keyword_grants_need_signed_dated_callbacks():
     assert "verification" in SCHEMA["$defs"]["inboundMessage"]["properties"]["webhook"]["required"]
 
 
-# M6: per-channel timestamp format; Instagram blocked until its webhook page is read.
-def test_m6_messenger_numeric_timestamp_and_instagram_blocked():
+# M6: per-channel timestamp format (Instagram, open since 0.3.0: test_messaging_instagram.py).
+def test_m6_messenger_numeric_timestamp():
     msgr = {**INBOUND, "channel": "messenger", "providerTimestampRaw": 1458692752478,
             "webhook": {**INBOUND["webhook"], "verification": "meta_hmac_sha256"}}
     assert V.is_valid(msgr)
     assert not V.is_valid({**msgr, "providerTimestampRaw": "1458692752478"})
-    assert not V.is_valid({**INBOUND, "channel": "instagram"})
-    assert "msg.meta_instagram" not in SCHEMA["$defs"]["capability"]["properties"]["connectorId"]["enum"]
-    assert "messenger-platform/webhooks" in DOC and "Instagram is blocked" in DOC
+    assert "messenger-platform/webhooks" in DOC
 
 
 # M9: classification, retention and the production hold.
@@ -1067,4 +1065,4 @@ def test_v020_button_sources_and_unverified_points_are_recorded():
                 "https://developers.facebook.com/docs/messenger-platform/reference/webhook-events/messaging_postbacks"):
         assert url in DOC, url
     assert "2026-12-16" in DOC and "button_reply" in RULES and "list_reply.description" in DOC
-    assert SCHEMA["version"] == "0.2.0"
+    assert SCHEMA["version"] == "0.3.0"

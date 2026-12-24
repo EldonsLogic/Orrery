@@ -1,4 +1,4 @@
-"""DSC-024 acceptance, machine-checked: every x-validator-rules entry of connector-messaging 0.2.0 and every MSG code
+"""DSC-024 acceptance, machine-checked: every x-validator-rules entry of connector-messaging 0.3.0 and every MSG code
 of its section 9 catalog maps to at least one test of this suite that exists. A contract change that adds a rule or a
 code fails here until a test covers it."""
 import re
@@ -90,6 +90,19 @@ RULE_TESTS = {
     47: ["test_msg_013_unknown_event_types", "test_msg_013_unknown_value_key_and_status",
         "test_review2_m1_every_drop_is_alerted_and_audited"],
     48: ["test_send_to_an_unknown_or_unverified_contact_is_refused"],
+    49: ["test_v030_a_withdrawal_removes_the_words_and_keeps_the_proof",
+         "test_v030_a_withdrawal_is_honoured_whatever_its_time",
+         "test_v030_a_withdrawal_is_no_repeat_of_its_message_and_its_own_repeat_adds_nothing",
+         "test_v030_a_withdrawal_reaches_only_its_own_account_and_message",
+         "test_v030_a_crash_after_erasing_is_finished_by_the_repeat"],
+    50: ["test_v030_both_arrival_orders_end_the_same",
+         "test_v030_a_withdrawal_that_came_first_still_holds_after_the_repeat_list_is_emptied",
+         "test_v030_an_old_store_file_gets_the_new_table_and_a_lost_one_is_refused"],
+    51: ["test_v030_a_withdrawn_stop_stays_a_stop", "test_v030_the_window_falls_back_to_the_last_message_that_still_stands",
+         "test_v030_a_withdrawal_never_moves_the_window_later", "test_v030_no_automatic_reply_to_a_withdrawn_message"],
+    52: ["test_msg_017_text_limit_is_counted_in_bytes"],
+    53: ["test_v030_our_own_message_is_never_an_inbound_message",
+         "test_v030_the_object_type_must_be_the_channel_of_the_account"],
 }
 
 
@@ -102,7 +115,7 @@ def test_every_validator_rule_maps_to_existing_tests():
 
 def test_every_catalog_code_has_a_refusal_test():
     catalog = sorted(set(re.findall(r"^\| `(MSG-[0-9]{3})` \|", DOC, re.M)))
-    assert catalog == ["MSG-%03d" % n for n in range(1, 17)]
+    assert catalog == ["MSG-%03d" % n for n in range(1, 18)]
     for code in catalog:
         prefix = "test_" + code.lower().replace("-", "_") + "_"
         assert any(t.startswith(prefix) for t in TESTS), code

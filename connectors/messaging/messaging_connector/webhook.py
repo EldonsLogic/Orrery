@@ -1,4 +1,5 @@
-"""Webhook receiver (contract sections 2, 6, 7 and 8; validator rules 0, 2, 3, 18, 19, 24 to 30, 34 to 37, 42, 45, 47).
+"""Webhook receiver (contract sections 2, 6, 7 and 8; validator rules 0, 2, 3, 18, 19, 24 to 30, 34 to 37, 42, 45, 47,
+49 to 51, 53).
 
 Order: verify the call over the raw bytes before parsing (MSG-001, 401, nothing processed); then, per entry of the
 signed body, resolve the tenant from the bound recipient account (MSG-002) and check it against the capability's
@@ -18,10 +19,12 @@ from .contract import (FUTURE_SKEW_SECONDS, Refused, inbound_dedup_key, instant,
 from .consent import head_of, standing_revoke
 from .durable import StoreUnavailable
 from .sanitise import sanitise, scrub
+from .withdrawal import erase, record_deletion
 
 WA_STATUS = {"sent": "sent", "delivered": "delivered", "read": "read", "failed": "failed"}
 SMS_STATUS = {"accepted": "accepted", "sent": "sent", "delivered": "delivered", "failed": "failed",
               "expired": "expired"}
+META_CHANNEL = {"whatsapp_business_account": "whatsapp", "page": "messenger", "instagram": "instagram"}
 COUNTRY_PREFIX = (("966", "SA"), ("971", "AE"), ("974", "QA"), ("20", "EG"))
 PARK_MINUTES = 10  # placeholder (section 8 item 2)
 
@@ -45,7 +48,8 @@ def _verify_hmac(secret, raw, header_value, prefix_payload=b""):
 
 
 def number_country(channel, handle):
-    """The verified number country of a WhatsApp or SMS sender (E.164 digits); Messenger has none (rule 5)."""
+    """The verified number country of a WhatsApp or SMS sender (E.164 digits); Messenger and Instagram have none (rule
+    5)."""
     from .registry import Registry
     if channel not in ("whatsapp", "sms"):
         return None
@@ -63,7 +67,15 @@ def _clean(value):
 
 def _events_meta(body):
     """Normalised events from a Meta body, one entry, change and message at a time (rule 2). An unknown object, field
-    or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1)."""
+    or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1). A body may be one
+    object or a list of them: Meta's Instagram pages show both (0.3.0). Each event names the channel of its object type,
+    which must be the channel of its account (rule 53)."""
+    for part in body if isinstance(body, list) and body else [body]:   # an empty list is an unknown body
+        for ev in _events_meta_object(part):
+            yield dict(ev, channel=META_CHANNEL.get(part["object"])) if ev["type"] != "unknown" else ev
+
+
+def _events_meta_object(body):
     obj = body.get("object") if isinstance(body, dict) else None
     if obj == "whatsapp_business_account":
         if not isinstance(body.get("entry"), list):
@@ -76,7 +88,7 @@ def _events_meta(body):
                 continue
             for change in changes:
                 yield from _wa_change(change)
-    elif obj == "page":
+    elif obj in ("page", "instagram"):
         if not isinstance(body.get("entry"), list):
             yield {"type": "unknown"}
             return
@@ -86,7 +98,7 @@ def _events_meta(body):
                 yield {"type": "unknown"}
                 continue
             for m in items:
-                yield from _page_item(m)
+                yield from _page_item(m, obj)
     else:
         yield {"type": "unknown"}
 
@@ -151,20 +163,29 @@ def _quick_reply_payload(msg):
     return _clean(qr["payload"]) if isinstance(qr, dict) and isinstance(qr.get("payload"), str) else None
 
 
-def _page_item(m):
+def _page_item(m, obj):
+    """One messaging item of a Page or an Instagram account (0.3.0: the same shape, with the marks below)."""
     if not isinstance(m, dict):
         yield {"type": "unknown"}
         return
     account = _clean((m.get("recipient") or {}).get("id")) if isinstance(m.get("recipient"), dict) else None
     sender = _clean(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
-    if isinstance(m.get("message"), dict):
+    marks = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
+    if marks.get("is_echo") or marks.get("is_self"):
+        yield {"type": "unknown"}   # rule 53: the business's own message is never a contact's
+    elif marks.get("is_deleted"):   # rule 49: words beside the mark are never read
+        mid = _clean(marks.get("mid"))
+        yield {"type": "message_deletion", "account": account, "providerMessageId": mid, "raw": m.get("timestamp"),
+               "eventId": "%s:deleted" % mid}
+    elif isinstance(m.get("message"), dict):
         msg = m["message"]
-        has_text = isinstance(msg.get("text"), str) and not msg.get("attachments")
+        # on Instagram the words count whatever is attached, so a STOP beside a picture is never lost
+        has_text = isinstance(msg.get("text"), str) and (obj == "instagram" or not msg.get("attachments"))
         yield {"type": "message", "account": account, "eventId": _clean(msg.get("mid")),
                "providerMessageId": _clean(msg.get("mid")), "from": sender, "raw": m.get("timestamp"),
                "text": _clean(msg.get("text")) if has_text else None,
                "contentType": "text" if has_text else "unsupported", "optOutOnly": _quick_reply_payload(msg)}
-    elif isinstance(m.get("delivery"), dict) and isinstance(m["delivery"].get("mids"), list):
+    elif obj == "page" and isinstance(m.get("delivery"), dict) and isinstance(m["delivery"].get("mids"), list):
         for mid in m["delivery"]["mids"]:
             mid = _clean(mid)
             yield {"type": "status", "account": account, "providerMessageId": mid, "status": "delivered",
@@ -305,10 +326,12 @@ def _resolve(conn, ep, ev):
 
 
 def _event(conn, ep, ev, now):
-    if ev["type"] not in ("message", "status"):
+    if ev["type"] not in ("message", "status", "message_deletion"):
         raise Refused("MSG-013")   # rule 47
     tenant, cap, method = _resolve(conn, ep, ev)
     try:
+        if ev.get("channel", cap["channel"]) != cap["channel"]:
+            raise Refused("MSG-013")   # rule 53: a Page body never reaches an Instagram account, or the reverse
         return _tenant_event(conn, tenant, cap, method, ev, now)
     except Refused as r:
         r.tenant = tenant          # the drop's audit record names the resolved tenant
@@ -321,8 +344,9 @@ def _tenant_event(conn, tenant, cap, method, ev, now):
         sent_at = parse_provider_time(ev.get("raw"), cap["webhook"]["timestampFormat"])
     except Refused:
         # fail towards revoking (0.2.0, ADR-0123): an opt-out with a missing or malformed time is still recorded,
-        # undated; every other event with such a time is dropped (rule 27)
-        if ev["type"] != "message" or "opt_out_keyword" not in _content(ev, cap, None)[0]["flags"]:
+        # undated; a deletion is honoured whatever its time (rule 49); every other such event is dropped (rule 27)
+        if ev["type"] != "message_deletion" and (
+                ev["type"] != "message" or "opt_out_keyword" not in _content(ev, cap, None)[0]["flags"]):
             raise Refused("bad_timestamp")
         sent_at, rejected = None, "missing" if ev.get("raw") is None else "malformed"
     if not isinstance(ev.get("eventId"), str) or not isinstance(ev.get("providerMessageId"), str):
@@ -333,6 +357,8 @@ def _tenant_event(conn, tenant, cap, method, ev, now):
               providerMessageId=_safe_id(ev["providerMessageId"]))
     if ev["type"] == "status":
         return _status(conn, tenant, cap, method, ev, sent_at, now)
+    if ev["type"] == "message_deletion":
+        return record_deletion(conn, tenant, cap, method, ev, now, rejected)
     return _message(conn, tenant, cap, method, ev, sent_at, now, rejected)
 
 
@@ -465,6 +491,8 @@ def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age
         if conv["lastInboundAt"] is None or t > instant(conv["lastInboundAt"]):
             conv["lastInboundAt"] = iso(t)
             conv["windowOpenUntil"] = iso(t + timedelta(hours=cap["serviceWindowHours"]))
+    if conn.durable.is_withdrawn(cap["channelAccountRef"], msg["providerMessageId"]):
+        erase(reg, tenant, cap, msg["providerMessageId"])   # rule 50: its deletion came first
     conn.audit("message.received", tenant, {"messageId": msg["messageId"], "contentHash": chash, "channel": channel})
     if opt_out:
         conn.durable.keep_stop_evidence(dkey, received)   # every opt-out, dated or not (rule 37, Low b)
@@ -508,7 +536,8 @@ def _conversation(conn, tenant, cap, contact):
 
 def _keyword_grant(conn, tenant, cap, msg, conv, matched, handle, now):
     """A contact's keyword opt-in becomes a grant only when bound to a signed, dated message (rules 5, 18, 19)."""
-    # the country of the number that wrote, never another number of the contact; Messenger has none (rule 5, M4)
+    # the country of the number that wrote, never another number of the contact; Messenger and Instagram
+    # have none (rule 5, M4)
     country = number_country(cap["channel"], handle)
     if (country is None or msg["providerSentAt"] is None or not msg["webhook"]["signatureVerified"]
             or instant(msg["providerSentAt"]) > now):   # a future-dated opt-in would make a real STOP look stale

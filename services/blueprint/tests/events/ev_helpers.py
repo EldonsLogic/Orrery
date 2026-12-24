@@ -157,6 +157,8 @@ DATA["message.send_requested"] = {"message_id": "msg_2", "conversation_id": "con
 DATA["message.status_changed"] = {"message_id": "msg_2", "channel": "whatsapp", "channel_account_ref": "ca_1",
                                   "status": "delivered", "cost_micro_usd": None, "provider_event_id": "evt.2",
                                   "dedup_key": _H}
+DATA["message.withdrawn"] = {"message_id": "msg_1", "conversation_id": "conv_1", "channel": "instagram",
+                             "channel_account_ref": "ca_1", "dedup_key": _H}
 DATA["consent.recorded"] = {"consent_id": "cns_1", "supersedes": None, "contact_ref": "ct_1", "channel": "whatsapp",
                             "country": "SA", "purpose": "marketing", "captured_by": "contact", "method": "web_form",
                             "text_version": "mkt-ar-1"}

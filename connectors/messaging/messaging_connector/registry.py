@@ -69,7 +69,7 @@ class Registry:
         return self._hmac("%s|%s" % (channel, canon))
 
     def number_key(self, channel, handle):
-        """The channel-free key of a WhatsApp or SMS number (review H2); None for Messenger."""
+        """The channel-free key of a WhatsApp or SMS number (review H2); None for Messenger and Instagram."""
         canon = self.canonical_handle(channel, handle) if channel in ("whatsapp", "sms") else None
         return None if canon is None else self._hmac("number|" + canon)
 
@@ -106,7 +106,8 @@ class Registry:
         return cap
 
     def add_contact(self, tenant, contact_ref, channel, handle, number_country, verified=True):
-        """``number_country`` is the country of this channel's number (review M4); None for Messenger."""
+        """``number_country`` is the country of this channel's number (review M4); None for Messenger and
+        Instagram."""
         key = self.handle_key(channel, handle)
         if (tenant, channel, key) in self.contact_by_handle:
             raise Refused("handle_already_bound")

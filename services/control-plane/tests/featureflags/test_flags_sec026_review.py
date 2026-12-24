@@ -265,7 +265,7 @@ def test_a_full_quota_is_noted_with_the_ticket(w):
     c, b, call = act(w, "propose")
     t = w.ticket(c, b)
     assert refusal(lambda: call(c, t)) == "FLG-003"
-    trace(w, "FLG-003", t)
+    trace(w, "FLG-003", t, "quota", paid=False)
 
 
 @pytest.mark.parametrize("error", [RuntimeError("anchor down"), KeyboardInterrupt()])

@@ -32,15 +32,34 @@ STAFF_CHANGE_ACTIONS = frozenset({"link", "unlink", "founder"})
 RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
 MFA_FOR_ALL_ACTION = "tenant.mfa_for_all"  # the step-up action an MFA-for-all ticket is bound to
+STAFF_REQUEST_ACTION = "staff.change.request"  # target: `staff_a` of the change
+STAFF_APPROVE_ACTION = "staff.change.approve"  # target: the change id
+
+
+def _digest(*shown) -> str:
+    """What a step-up ticket is bound to: SHA-256 (hex) over the compact UTF-8 JSON array of
+    `shown` (separators `,` and `:`, raw UTF-8). The client mints the ticket with it from what
+    the person sees; the service computes it again from its own rows."""
+    raw = json.dumps(shown, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def tenant_mfa_digest(tenant_id, enabled) -> str:
-    """SHA-256 (hex) of the setting the owner agrees to: the compact UTF-8 JSON
-    `["tenant.mfa_for_all/v1", tenant_id, enabled]` (separators `,` and `:`, raw
-    UTF-8). The client mints the ticket with it; the service recomputes it."""
-    raw = json.dumps(["tenant.mfa_for_all/v1", tenant_id, enabled], ensure_ascii=False,
-                     separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    """The setting the owner agrees to: `["tenant.mfa_for_all/v1", tenant_id, enabled]`."""
+    return _digest("tenant.mfa_for_all/v1", tenant_id, enabled)
+
+
+def staff_request_digest(action, staff_a, staff_b, flag) -> str:
+    """The change a staff member asks for: `["staff.change.request/v1", action, staff_a, staff_b,
+    flag]`; `staff_b` is `""` and `flag` the new value for a founder change, `flag` is false for a link."""
+    return _digest("staff.change.request/v1", action, staff_a, staff_b, flag)
+
+
+def staff_change_digest(change) -> str:
+    """The request the approver is shown: `["staff.change.approve/v1", change_id, action, staff_a,
+    staff_b, flag, requested_by, requested_at, expires_at]` (times are integers)."""
+    return _digest("staff.change.approve/v1", change.change_id, change.action, change.staff_a, change.staff_b,
+                   change.flag, change.requested_by, change.requested_at, change.expires_at)
 
 
 def secret_hash(secret: str) -> str:
@@ -164,6 +183,20 @@ class IdentityService:
             raise IdentityError("IDN-070")
         if not claims.mfa_satisfied or self.now() - claims.auth_time > STEP_UP_MAX_AGE:
             raise IdentityError("IDN-013")
+
+    def _spend(self, caller, ticket, action, target, digest) -> None:
+        """Spend a single-use step-up ticket bound to exactly this (SEC-026, ADR-0047 F2). Identity's
+        own refusal goes out as it is (IDN-065 for the ticket). No redeemer, any other error or any
+        answer but None is IDN-064: fail closed."""
+        try:
+            paid = (self.step_up_redeemer is not None
+                    and self.step_up_redeemer(caller, ticket, action, target, digest) is None)
+        except IdentityError:
+            raise
+        except Exception:
+            paid = False
+        if not paid:
+            raise IdentityError("IDN-064")
 
     def step_up_available(self, claims: AccessClaims) -> bool:
         """Non-consuming check that `require_step_up` would pass now (Q-541, Q-544).
@@ -329,11 +362,8 @@ class IdentityService:
                 raise IdentityError("IDN-070")  # defence in depth: never trust the redeemer alone
             if not is_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
-            if (self.step_up_redeemer is None
-                    or self.step_up_redeemer(caller, step_up_ticket, MFA_FOR_ALL_ACTION,
-                                             tenant_id, tenant_mfa_digest(tenant_id, enabled))
-                    is not None):
-                raise IdentityError("IDN-064")  # no redeemer, or not a clean pass: fail closed
+            self._spend(caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
+                        tenant_mfa_digest(tenant_id, enabled))
             if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
                 raise IdentityError("IDN-011")
             if enabled:
@@ -456,13 +486,15 @@ class IdentityService:
         return claims
 
     def _restricted_caller(self, caller: AccessClaims, *, founder_ok: bool = False):
-        """A live staff human with a fresh MFA step-up and the `platform_admin` role
-        (or, when `founder_ok`, an active founder). Refused when no staff role store
-        is configured (fail closed, Q-450)."""
+        """A live staff human with MFA and the `platform_admin` role (or, when `founder_ok`,
+        an active founder). Refused when no staff role store is configured (fail closed,
+        Q-450). The act itself is paid with a single-use ticket (`_spend`); a fresh sign-in
+        pays for nothing."""
         self.require_human(caller)
         if caller.realm is not Realm.STAFF:
             raise IdentityError("IDN-006")
-        self.require_step_up(caller)
+        if caller.mfa_satisfied is not True:
+            raise IdentityError("IDN-013")
         me = self.repo.get_staff(caller.subject)
         if (me is None or not me.active or me.session_version != caller.session_version
                 or me.kind is not PrincipalKind.HUMAN):
@@ -475,22 +507,33 @@ class IdentityService:
 
     # Restricted staff changes use dual control (Q-450, Q-451, Q-456): a platform_admin
     # requests, a different platform_admin or an active founder approves, and the
-    # founders are told on request and on apply.
-    def request_staff_link(self, caller, staff_a, staff_b) -> str:
-        return self._request_change(caller, "link", staff_a, staff_b, False)
+    # founders are told on request and on apply. Each of the two people spends their own
+    # single-use step-up ticket for their own step (SEC-026, ADR-0047 F2), after every other
+    # check: a missing, reused, expired or otherwise bound ticket is IDN-065 and changes
+    # nothing. Identity may answer late, so every check is made again after the payment; what
+    # changed in between writes nothing and the ticket stays spent.
+    def request_staff_link(self, caller, staff_a, staff_b, step_up_ticket=None) -> str:
+        return self._request_change(caller, "link", staff_a, staff_b, False, step_up_ticket)
 
-    def request_staff_unlink(self, caller, staff_a, staff_b) -> str:
-        return self._request_change(caller, "unlink", staff_a, staff_b, False)
+    def request_staff_unlink(self, caller, staff_a, staff_b, step_up_ticket=None) -> str:
+        return self._request_change(caller, "unlink", staff_a, staff_b, False, step_up_ticket)
 
-    def request_founder_change(self, caller, staff_id, founder: bool) -> str:
-        return self._request_change(caller, "founder", staff_id, "", founder)
+    def request_founder_change(self, caller, staff_id, founder: bool, step_up_ticket=None) -> str:
+        return self._request_change(caller, "founder", staff_id, "", founder, step_up_ticket)
 
-    def _request_change(self, caller, action, staff_a, staff_b, flag) -> str:
+    def _request_change(self, caller, action, staff_a, staff_b, flag, ticket) -> str:
+        """`ticket` comes from `MfaService.step_up_for(caller, code, STAFF_REQUEST_ACTION, staff_a,
+        staff_request_digest(action, staff_a, staff_b, flag))`."""
         with self.decision(f"staff.{action}.request", Realm.STAFF,
                            getattr(caller, "subject", None), None,
                            f"action={action} staff_a={staff_a} staff_b={staff_b} flag={flag}"):
-            self._restricted_caller(caller)
-            self._validate_change(action, staff_a, staff_b, flag, caller.subject)
+            def check():
+                self._restricted_caller(caller)
+                self._validate_change(action, staff_a, staff_b, flag, caller.subject)
+            check()
+            self._spend(caller, ticket, STAFF_REQUEST_ACTION, staff_a,
+                        staff_request_digest(action, staff_a, staff_b, flag))
+            check()
             now = self.now()
             change = StaffChange(secrets.token_urlsafe(16), action, staff_a, staff_b, flag,
                                  caller.subject, now, now + STAFF_CHANGE_TTL)
@@ -498,57 +541,67 @@ class IdentityService:
             self._notify(change, "requested")
             return change.change_id
 
-    def approve_staff_change(self, caller, change_id) -> None:
+    def _approvable(self, caller, change_id) -> tuple:
+        """Every check of an approval except its ticket: (request, clock, settle, reclaim)."""
+        me = self._restricted_caller(caller, founder_ok=True)
+        change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
+        now = self.now()
+        if change is None:
+            raise IdentityError("IDN-073")
+        if change.status is StaffChangeStatus.APPLIED and change.notice_pending is not True:
+            raise IdentityError("IDN-076")  # already applied and announced
+        # Applied, but the applied record or notice is not known to be out (the
+        # approver's outcome was unknown, ADR-0110): a caller who passes the
+        # approver checks settles it, then is told the request is closed.
+        settle = change.status is StaffChangeStatus.APPLIED and change.notice_pending is True
+        # A request left `applying` (store failure, process stop) is reclaimed
+        # once its lease has run out (PLT-048). It was never applied: the apply
+        # and the `applied` mark are one write.
+        reclaim = (change.status is StaffChangeStatus.APPLYING and _is_int(change.claimed_at)
+                   and change.claimed_at + STAFF_CHANGE_LEASE <= now)
+        if not settle and (change.expires_at <= now or (
+                change.status is not StaffChangeStatus.PENDING and not reclaim)):
+            raise IdentityError("IDN-073")
+        if caller.subject == change.requested_by:
+            raise IdentityError("IDN-071", "approver_is_requester")
+        if caller.subject in (change.staff_a, change.staff_b):
+            raise IdentityError("IDN-071", "approver_is_target")
+        # An account of the same person (linked in either direction, through a
+        # chain, or sharing a verified channel) is not a second approver: not for
+        # the requester, not for either party. A lookup failure fails closed.
+        if any(self._same_person(caller.subject, other) for other in
+               (change.requested_by, change.staff_a, change.staff_b)):
+            raise IdentityError("IDN-071", "approver_linked_to_party")
+        if not settle:
+            self._validate_change(change.action, change.staff_a, change.staff_b,
+                                  change.flag, change.requested_by)
+            if (change.action == "founder" and self.repo.any_founder_ever()
+                    and me.founder is not True):
+                # Once a founder has ever existed (active or not) only an active
+                # founder may make or remove one (Q-451). Bootstrap is only the
+                # case where no founder row exists at all (ADR-0085).
+                raise IdentityError("IDN-071", "founder_needs_founder_approval")
+        return change, now, settle, reclaim
+
+    def approve_staff_change(self, caller, change_id, step_up_ticket=None) -> None:
+        """`step_up_ticket` comes from `MfaService.step_up_for(caller, code, STAFF_APPROVE_ACTION,
+        change_id, staff_change_digest(change))`. Settling an applied change costs one too."""
         with self.decision("staff.change.approve", Realm.STAFF,
                            getattr(caller, "subject", None), None, str(change_id)) as ctx:
-            # One apply at a time: every check below is repeated inside the lock, so a
-            # stale approver or a concurrent un-found cannot act on old state. The
-            # notice and the clearing of `notice_pending` also happen inside it.
+            shown = staff_change_digest(self._approvable(caller, change_id)[0])
+            self._spend(caller, step_up_ticket, STAFF_APPROVE_ACTION, change_id, shown)
+            # One apply at a time, and no lock while identity answers: every check is made
+            # again inside the lock, so a stale approver or a concurrent un-found cannot act
+            # on old state. The notice and the clearing of `notice_pending` also happen
+            # inside it.
             with self._apply_lock:
-                me = self._restricted_caller(caller, founder_ok=True)
-                change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
-                now = self.now()
-                if change is None:
+                change, now, settle, reclaim = self._approvable(caller, change_id)
+                if staff_change_digest(change) != shown:  # not the request that was paid for
                     raise IdentityError("IDN-073")
-                if (change.status is StaffChangeStatus.APPLIED
-                        and change.notice_pending is not True):
-                    raise IdentityError("IDN-076")  # already applied and announced
-                # Applied, but the applied record or notice is not known to be out (the
-                # approver's outcome was unknown, ADR-0110): a caller who passes the
-                # approver checks settles it, then is told the request is closed.
-                settle = (change.status is StaffChangeStatus.APPLIED
-                          and change.notice_pending is True)
-                # A request left `applying` (store failure, process stop) is reclaimed
-                # once its lease has run out (PLT-048). It was never applied: the apply
-                # and the `applied` mark are one write.
-                reclaim = (change.status is StaffChangeStatus.APPLYING
-                           and _is_int(change.claimed_at)
-                           and change.claimed_at + STAFF_CHANGE_LEASE <= now)
-                if not settle and (change.expires_at <= now or (
-                        change.status is not StaffChangeStatus.PENDING and not reclaim)):
-                    raise IdentityError("IDN-073")
-                if caller.subject == change.requested_by:
-                    raise IdentityError("IDN-071", "approver_is_requester")
-                if caller.subject in (change.staff_a, change.staff_b):
-                    raise IdentityError("IDN-071", "approver_is_target")
-                # An account of the same person (linked in either direction, through a
-                # chain, or sharing a verified channel) is not a second approver: not for
-                # the requester, not for either party. A lookup failure fails closed.
-                if any(self._same_person(caller.subject, other) for other in
-                       (change.requested_by, change.staff_a, change.staff_b)):
-                    raise IdentityError("IDN-071", "approver_linked_to_party")
                 if settle:
                     self._settle_or_unknown(ctx, change, caller.subject)
                     ctx["no_deny"] = True  # the settle record stands in; nothing was approved now
                     raise IdentityError("IDN-076", "settled")
-                self._validate_change(change.action, change.staff_a, change.staff_b,
-                                      change.flag, change.requested_by)
-                if (change.action == "founder" and self.repo.any_founder_ever()
-                        and me.founder is not True):
-                    # Once a founder has ever existed (active or not) only an active
-                    # founder may make or remove one (Q-451). Bootstrap is only the
-                    # case where no founder row exists at all (ADR-0085).
-                    raise IdentityError("IDN-071", "founder_needs_founder_approval")
                 # Claim (pending, or a lapsed applying claim) -> applying by this
                 # approver now, with a fresh random claim id; compare-and-set on the
                 # status and the old claim. The loser of a race, or a stale approver,

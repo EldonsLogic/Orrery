@@ -8,20 +8,22 @@ the document store fixed at construction: no caller-supplied document, build sta
 
 - issue(staff, support grant, tenant, Blueprint id, revision, target): a verified, live staff-realm human session
   (active, current session version, MFA), an owner-approved support grant for the tenant with scope
-  `blueprint.migrate` (the tenant binding), the `blueprint_migrator` staff role and a fresh step-up that is spent (one
-  sign-in, keyed on subject and sign-in time, issues one grant). Every input is validated before any grant write; a refusal after the support grant
-  binds the caller to the tenant writes one `grant_issue_denied` event per sign-in and code. The
-  revision is loaded from the store; its build state must be a known pre-live frozen state and its content sha256 is
-  recorded. Then `grant_issue_requested` is audited (the grant's `audit_ref`, `aud:<tenant>:<seq>:<hash>`, names it),
-  the issue record is stored, and `grant_issued` is audited. The target must be above the stored version. If
-  `grant_issued` cannot be written the record is voided and the sign-in stays spent (the operator signs in again);
-  if the void fails too, no verifier accepts the grant, because it needs the `grant_issued` event as well.
+  `blueprint.migrate` (the tenant binding), the `blueprint_migrator` staff role and a single-use step-up ticket bound
+  to this session, tenant, support grant, revision, content hash and target (`stepup.py`, SEC-026, ADR-0047 F2; a
+  fresh sign-in pays for nothing). Every input is validated before the ticket is spent, and the person, the support
+  grant and the role are asked for again after it. A refusal after the support grant binds the caller to the tenant
+  writes one `grant_issue_denied` event per sign-in and code. The revision is loaded from the store; its build state
+  must be a known pre-live frozen state and its content sha256 is recorded. Then `grant_issue_requested` is audited
+  (the grant's `audit_ref`, `aud:<tenant>:<seq>:<hash>`, names it; `step_up_ref` names the ticket by the first 16 hex
+  characters of its SHA-256), the issue record is stored, and `grant_issued` is audited. The target must be above the
+  stored version. If `grant_issued` cannot be written the record is voided and the ticket stays spent (the operator
+  enters a new code); if the void fails too, no verifier accepts the grant, because it needs the `grant_issued` event.
 - verify (private `_verifier`, the `grant_verifier` migrate_stored hands to migrate(); there is no public verifier,
-  so a grant is only ever run on the stored revision): the same live staff session re-checked now, the support grant, the role,
-  a step-up still fresh, the issue record equal to the grant and bound to this tenant, the `grant_issue_requested`
-  event present and unchanged and the `grant_issued` event present; then `grant_used` is audited (read it as "use
-  attempted": a record-store failure after it leaves the grant unspent) and the grant spent once by compare-and-set.
-  Any doubt or error gives False; it never raises.
+  so a grant is only ever run on the stored revision): the same live staff session re-checked now, the support grant,
+  the role, at most `GRANT_TTL` since it was paid for, the issue record equal to the grant and bound to this tenant,
+  the `grant_issue_requested` event present and unchanged and the `grant_issued` event present; then `grant_used` is
+  audited (read it as "use attempted": a record-store failure after it leaves the grant unspent) and the grant spent
+  once by compare-and-set. Any doubt or error gives False; it never raises.
 - migrate_stored(staff, support grant, tenant, grant): loads the stored revision again, checks it still has the
   recorded content hash, runs `migrate()` with this service's verifier and saves the result only if the stored
   revision still has that hash (a conditional write): `save_requested` with the content hash is audited first, then
@@ -47,8 +49,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from identity.mfa.stepup import ticket_ref
 from identity.models import PrincipalKind, Realm
 from identity.tokens import AccessClaims, check_live
+
+from .stepup import issue_binding
 
 try:
     import migrate as _migrate_pkg  # noqa: F401
@@ -60,16 +65,18 @@ from migrate.core import PRE_LIVE_FROZEN, _grant_problem, parse_version  # noqa:
 MIGRATOR_ROLE = "blueprint_migrator"
 SUPPORT_SCOPE = "blueprint.migrate"
 ISSUED, USED, SAVING, SAVED, VOID = "issued", "used", "saving", "saved", "void"
+GRANT_TTL = 300  # seconds from the payment in which a grant may be run, or a stopped run taken up again
 _MAX_ID = 200
 _PREFIX = "blueprint.migration."
 
 
 class MigrationGrantError(Exception):
     """MGV-001 caller is not a live staff human with MFA; MGV-002 no approved support grant for this staff member,
-    tenant and scope; MGV-003 the migrator role is missing (or the role store failed); MGV-004 step-up not fresh or
-    already spent; MGV-005 bad input, or the stored revision is missing or not a pre-live frozen revision; MGV-006
-    audit write failed; MGV-007 grant record or document store failed; MGV-010 the run does not match a grant this
-    service issued (stored content changed, grant refused or already saved, migration or content refused)."""
+    tenant and scope; MGV-003 the migrator role is missing (or the role store failed); MGV-004 no step-up ticket for
+    exactly this grant (missing, used, expired, for something else), or the grant is older than `GRANT_TTL`; MGV-005 bad
+    input, or the stored revision is missing or not a pre-live frozen revision; MGV-006 audit write failed; MGV-007 grant
+    record or document store failed; MGV-010 the run does not match a grant this service issued (stored content changed,
+    grant refused or already saved, migration or content refused)."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -90,6 +97,8 @@ class GrantRecord:
     from_version: str
     previous_build_state: str
     source_sha256: str
+    issued_at: int
+    step_up_ref: str
     status: str = ISSUED
 
 
@@ -103,13 +112,17 @@ def _issue_payload(rec: GrantRecord) -> dict:
             "session_sha256": hashlib.sha256(rec.session_id.encode("utf-8")).hexdigest(),
             "auth_time": rec.auth_time, "support_grant_id": rec.support_grant_id, "blueprint_id": rec.blueprint_id,
             "revision": rec.revision, "from_version": rec.from_version, "target_version": rec.target_version,
-            "previous_build_state": rec.previous_build_state, "source_sha256": rec.source_sha256}
+            "previous_build_state": rec.previous_build_state, "source_sha256": rec.source_sha256,
+            "issued_at": rec.issued_at, "step_up_ref": rec.step_up_ref}
 
 
 class MigrationGrantService:
-    def __init__(self, *, identity, support, audit, records, documents, registry=None, validate_result: bool = True):
-        """`documents` is the tenant document store (get and save); `registry` and `validate_result` are passed to
-        migrate() (None: the migrate package's registry)."""
+    def __init__(self, *, identity, support, audit, records, documents, step_up=None, registry=None,
+                 validate_result: bool = True):
+        """`documents` is the tenant document store (get and save); `step_up` is `MfaService.redeem_step_up` (claims,
+        ticket, action, target, digest), without it no grant is issued (MGV-004); `registry` and `validate_result` are
+        passed to migrate() (None: the migrate package's registry)."""
+        self._step_up = step_up
         self._idn, self._support, self._audit, self._records = identity, support, audit, records
         self._documents, self._registry, self._validate = documents, registry, validate_result
 
@@ -144,17 +157,30 @@ class MigrationGrantService:
         if not ok:
             raise MigrationGrantError("MGV-003")
 
-    def _fresh(self, staff: AccessClaims) -> None:
+    def _pay(self, staff: AccessClaims, ticket, binding: tuple) -> str:
+        """Spend a single-use ticket bound to exactly `binding` and return its log reference. No redeemer, a refusal,
+        an error, or any answer but None is MGV-004."""
         try:
-            self._idn.require_step_up(staff)
+            ref = ticket_ref(ticket)
+            if ref is not None and self._step_up is not None and self._step_up(staff, ticket, *binding) is None:
+                return ref
         except Exception:
-            raise MigrationGrantError("MGV-004") from None
+            pass
+        raise MigrationGrantError("MGV-004")
+
+    def _clock(self) -> int:
+        try:
+            return self._idn.now()
+        except Exception:
+            raise MigrationGrantError("MGV-001") from None  # no clock, no live session
+
+    def _in_time(self, rec: GrantRecord) -> bool:
+        return 0 <= self._clock() - rec.issued_at < GRANT_TTL
 
     def _caller(self, staff, support_grant_id, tenant_id) -> AccessClaims:
         staff = self._staff(staff)
         self._bound(staff, support_grant_id, tenant_id)
         self._role(staff)
-        self._fresh(staff)
         return staff
 
     def _append(self, tenant_id: str, payload: dict) -> Any:
@@ -190,24 +216,22 @@ class MigrationGrantService:
 
     # --- issue ---------------------------------------------------------------------------------------------------
     def issue(self, staff, support_grant_id: str, tenant_id: str, blueprint_id: str, revision: int,
-              target_version: str) -> OperatorGrant:
-        """A grant to migrate the tenant's stored revision to `target_version`. Raises MigrationGrantError only."""
+              target_version: str, step_up_ticket=None) -> OperatorGrant:
+        """A grant to migrate the tenant's stored revision to `target_version`. `step_up_ticket` is minted for
+        `issue_binding` of the same arguments and the revision shown. Raises MigrationGrantError only."""
         staff = self._staff(staff)
         self._bound(staff, support_grant_id, tenant_id)
         try:
             source, start, state = self._issuable(staff, tenant_id, blueprint_id, revision, target_version)
+            ref = self._pay(staff, step_up_ticket, issue_binding(
+                tenant_id, support_grant_id, blueprint_id, revision, start, target_version, state, source))
+            self._caller(staff, support_grant_id, tenant_id)  # identity may answer late: asked again before any write
+            now = self._clock()
         except MigrationGrantError as e:
             self._deny(staff, support_grant_id, tenant_id, e.code)
             raise
-        step_up_key = (staff.subject, staff.auth_time)  # one sign-in, whatever tokens it minted
-        try:
-            spent = self._records.step_up_spent(step_up_key)
-        except Exception:
-            raise MigrationGrantError("MGV-007") from None
-        if spent is not False:
-            raise MigrationGrantError("MGV-004")  # this sign-in already issued a grant: no audit event either
         rec = GrantRecord("", tenant_id, staff.subject, staff.session_id, staff.auth_time, support_grant_id,
-                          blueprint_id, revision, target_version, start, state, source)
+                          blueprint_id, revision, target_version, start, state, source, now, ref)
         event = self._append(tenant_id, _issue_payload(rec))
         rec = dataclasses.replace(rec, audit_ref=f"aud:{tenant_id}:{event.seq}:{event.event_hash}")
         try:
@@ -216,11 +240,11 @@ class MigrationGrantService:
         except Exception:
             raise MigrationGrantError("MGV-005") from None
         try:
-            stored = self._records.put_new(rec, step_up_key)  # the arbiter: a race after the check loses here
+            stored = self._records.put_new(rec)
         except Exception:
-            raise MigrationGrantError("MGV-007") from None
+            stored = False
         if stored is not True:  # the request event then names no record, so no verifier accepts it
-            raise MigrationGrantError("MGV-004")
+            raise MigrationGrantError("MGV-007")
         try:
             self._append(tenant_id, {"action": _PREFIX + "grant_issued", "grant_audit_ref": rec.audit_ref})
         except MigrationGrantError:
@@ -229,10 +253,9 @@ class MigrationGrantService:
         return grant
 
     def _issuable(self, staff, tenant_id, blueprint_id, revision, target_version) -> tuple:
-        """The checks after the tenant binding: role, fresh step-up, inputs and the stored revision. Returns (source
-        sha256, start version, build state); raises MigrationGrantError. Nothing is written."""
+        """The checks after the tenant binding: role, inputs and the stored revision. Returns (source sha256, start
+        version, build state); raises MigrationGrantError. Nothing is written and no ticket is spent."""
         self._role(staff)
-        self._fresh(staff)
         if type(revision) is not int or revision < 1 or type(blueprint_id) is not str \
                 or not 0 < len(blueprint_id) <= _MAX_ID or parse_version(target_version) is None:
             raise MigrationGrantError("MGV-005")
@@ -281,7 +304,7 @@ class MigrationGrantService:
             return False
         staff = self._caller(staff, support_grant_id, tenant_id)
         rec = self._record(grant, staff, support_grant_id, tenant_id)
-        if rec is None or rec.status != (USED if resume else ISSUED):
+        if rec is None or rec.status != (USED if resume else ISSUED) or not self._in_time(rec):
             return False
         prefix, ref_tenant, seq, digest = grant.audit_ref.split(":")
         if prefix != "aud" or ref_tenant != tenant_id or not seq.isdigit():
@@ -317,6 +340,8 @@ class MigrationGrantService:
             raise MigrationGrantError("MGV-007") from None
         if rec is None or rec.status not in (ISSUED, USED):
             raise MigrationGrantError("MGV-010")  # not this session's grant, void, or saved already
+        if not self._in_time(rec):
+            raise MigrationGrantError("MGV-004")
         doc = self._load(tenant_id, rec.blueprint_id, rec.revision)
         try:
             same = _sha256(doc) == rec.source_sha256

@@ -1,0 +1,27 @@
+# Session log: sec-026-staff-change-step-up
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code (Claude Opus 5.6, `claude-opus-5-6`, worker of the coordinator)
+Plan IDs: SEC-026
+
+## Summary
+The Lows of both reads of #935 are closed, and asking for a staff change, approving one and issuing a Blueprint migration grant each spend a single-use step-up ticket bound to exactly what the person was shown (ADR-0047 F2); the 300 s sign-in window is gone from all three.
+
+## Files touched
+- services/control-plane/featureflags/admin.py, store.py: people read again after identity's last answer, every refused stop noted, a short random wait between tries, void requests and full quotas refused before the ticket, denials name flag, tenant and request.
+- services/control-plane/identity/service.py: `_spend`, `staff_request_digest`, `staff_change_digest`, `_approvable`; request and approval take `step_up_ticket`.
+- services/control-plane/identity/mfa/stepup.py: `ticket_ref` moved here from featureflags.
+- services/control-plane/blueprintmigration/stepup.py new; service.py, fakes.py: `issue` takes `step_up_ticket`, the grant holds the time and the ticket reference, the per-sign-in spend is gone.
+- Tests: test_flags_sec026_followups.py, test_sec026_stepup_staff_change.py, test_migration_step_up.py new; the shared test worlds mint a ticket unless a test passes its own.
+- docs: money-kill-release.md (known limits), control-plane README, ADR-0047 F2 and ADR-0117 items 6 and 7 (both Proposed, so edited in place).
+
+## Decisions
+- No founder decision. The request step of a staff change is paid too, not only the approval: both people of a two-person act pay, as for flags, and the window can go from the shared caller check.
+- A grant runs for 300 s from the payment (before: from the sign-in); same number, later start, same session only.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+The ADR-0118 caller checks, last-Owner guard and two-person tenant suspension: second draft PR, stacked on this one (SEC-026).

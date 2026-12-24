@@ -18,9 +18,8 @@ Fixed examples are pinned in `tests/featureflags/test_flags_sec026_stepup.py`.""
 
 import hashlib
 import json
-from typing import Optional
 
-from identity.mfa.stepup import ticket_hash, ticket_ok
+from identity.mfa.stepup import ticket_ref  # noqa: F401 (re-exported)
 
 PROPOSE_ACTION = "flags.propose"
 APPROVE_ACTION = "flags.approve"
@@ -46,10 +45,3 @@ def approve_binding(p) -> tuple:
 
 def release_binding(key, reason, epoch) -> tuple:
     return _binding(RELEASE_ACTION, f"flag:{key}", key, reason, epoch)
-
-
-def ticket_ref(ticket) -> Optional[str]:
-    """How the logs name a ticket: the first 16 hex characters of the SHA-256 that identity
-    stores for it. None for anything not shaped like a ticket, so a secret typed into the
-    wrong field is never hashed into a log."""
-    return ticket_hash(ticket)[:16] if ticket_ok(ticket) else None

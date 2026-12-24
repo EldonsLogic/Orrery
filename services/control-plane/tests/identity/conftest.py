@@ -1,3 +1,4 @@
+import secrets
 import sys
 from pathlib import Path
 
@@ -9,6 +10,9 @@ from identity import (AuditLog, Channel, IdentityService, InMemoryRepository,  #
                       InviteService, Membership, Person, Realm, RealmConfig, RoleInfo,
                       StaffIdentity, SupportGrantService, TenantState,
                       TestOnlyHmacSha256Signer)
+from identity.mfa.stepup import StepUpGrant, ticket_hash  # noqa: E402
+from identity.service import (STAFF_APPROVE_ACTION, STAFF_REQUEST_ACTION,  # noqa: E402
+                              staff_change_digest, staff_request_digest)
 
 T0 = 1_900_000_000
 OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}))
@@ -52,6 +56,44 @@ def email(addr):
     return Channel("email", addr)
 
 
+AUTO = object()
+
+
+class Screen(IdentityService):
+    """The real service behind a correct client: unless a test passes `step_up_ticket`, each step of a staff
+    change carries a ticket for exactly what it sends (SEC-026). `World.put_ticket` writes it into the factor
+    store, so these tests need no factor per account and the clock stands still; the tickets themselves are
+    tested with real codes in `test_sec026_stepup_staff_change.py`."""
+    world = None
+
+    def _mint(self, caller, make):
+        try:
+            return self.world.put_ticket(caller, *make())
+        except Exception:
+            return None  # a bad caller or input: the service must answer it itself
+
+    def _request_change(self, caller, action, staff_a, staff_b, flag, ticket):
+        if ticket is AUTO:
+            ticket = self._mint(caller, lambda: (STAFF_REQUEST_ACTION, staff_a,
+                                                 staff_request_digest(action, staff_a, staff_b, flag)))
+        return super()._request_change(caller, action, staff_a, staff_b, flag, ticket)
+
+    def request_staff_link(self, caller, staff_a, staff_b, step_up_ticket=AUTO):
+        return super().request_staff_link(caller, staff_a, staff_b, step_up_ticket)
+
+    def request_staff_unlink(self, caller, staff_a, staff_b, step_up_ticket=AUTO):
+        return super().request_staff_unlink(caller, staff_a, staff_b, step_up_ticket)
+
+    def request_founder_change(self, caller, staff_id, founder, step_up_ticket=AUTO):
+        return super().request_founder_change(caller, staff_id, founder, step_up_ticket)
+
+    def approve_staff_change(self, caller, change_id, step_up_ticket=AUTO):
+        if step_up_ticket is AUTO:
+            step_up_ticket = self._mint(caller, lambda: (
+                STAFF_APPROVE_ACTION, change_id, staff_change_digest(self.world.repo._changes[change_id])))
+        return super().approve_staff_change(caller, change_id, step_up_ticket)
+
+
 class World:
     def __init__(self):
         self.clock = FakeClock()
@@ -64,9 +106,10 @@ class World:
         self.staff_cfg = RealmConfig(Realm.STAFF, "https://staff-id.example.test",
                                      "platform-staff",
                                      TestOnlyHmacSha256Signer(b"s" * 32, "staff-1"))
-        self.idn = IdentityService(repo=self.repo, customer=self.customer_cfg,
-                                   staff=self.staff_cfg, roles=self.resolver,
-                                   audit=self.audit, clock=self.clock)
+        self.idn = Screen(repo=self.repo, customer=self.customer_cfg,
+                          staff=self.staff_cfg, roles=self.resolver,
+                          audit=self.audit, clock=self.clock)
+        self.idn.world, self.mfa = self, None
         self.invites = InviteService(self.idn)
         self.support = SupportGrantService(self.idn)
         for t in ("t-a", "t-b"):
@@ -111,6 +154,18 @@ class World:
             self.factor[pid] = start.factor_id
         self.support = SupportGrantService(self.idn, step_up=self.mfa.svc.redeem_step_up)
         self.idn.step_up_redeemer = self.mfa.svc.redeem_step_up
+
+    def put_ticket(self, claims, action, target, digest):
+        """A ticket as `step_up_for` would have stored it, without a code (see `Screen`)."""
+        if self.mfa is None:
+            from mfa_helpers import MfaWorld
+            self.mfa = MfaWorld(self)
+            self.idn.step_up_redeemer = self.mfa.svc.redeem_step_up
+        ticket = secrets.token_hex(32)
+        self.mfa.factors.put_step_up(ticket_hash(ticket), StepUpGrant(
+            claims.realm.value, claims.subject, claims.tenant, claims.session_id, action, target, digest,
+            self.clock() + self.mfa.svc.cfg.step_up_grant_ttl))
+        return ticket
 
     def ticket(self, claims, grant_id, action="support.approve", digest=None, repo=None):
         """Mint a ticket for `claims` the way a client would: a fresh code, bound

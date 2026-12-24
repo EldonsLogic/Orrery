@@ -138,7 +138,10 @@ def _option_names(q: Question, value: Any) -> set:
 
 
 # Short messages that hold a yes or a no word and answer neither.
-_NO_ANSWER = re.compile(r"(?:^| )(?:dunno|no comment|لا علم|مش دلوقتي|(?:لا نعرف|(?:مش|مو) فاهم)[^\W_]*)(?= |$)")
+_NO_ANSWER = re.compile(r"(?:^| )(?:dunno|maybe|perhaps|probably|no (?:comment|problem|worries|doubt|question|matter|preference)|not (?:no|false)"
+                        r"|ربما|يمكن|ممكن|لا علم|لا شك|مش دلوقتي|(?:ليه|ليش|لم|لما) لا"
+                        r"|(?:لا (?:نعرف|افهم|يهم|باس|مشكل)|(?:مش|مو) (?:فاهم|صحيح|مضبوط|مظبوط|بالضبط|اوي|قوي|كتير|كثير|دا[يئ]م|مهم"
+                        r"|مشكل|فارق))[^\W_]*)(?= |$)")
 _PART = re.compile(r"[^,;:.!?\n،؛؟]+[?؟]?")
 _NOT = re.compile(r"(?:^| )(?:not|never|cannot|no longer|(?:is|are|do|does|did|was|were|ca|wo)nt|مش|مو|ليس|ليست|لسنا"
                   r"|غير(?! الي )|لا [نيت][^\W_]+)(?= |$)|^(?:(?:احنا|نحن) )?ما [نيت]")
@@ -164,9 +167,9 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     toks = n.split()
     if q.type == "boolean" and (whole := plain_yes_no(text)) is not None:
         return {q.keys[0]: whole}
-    if q.type == "boolean" and 0 < len(toks) <= 3 and not _NO_ANSWER.search(n):
+    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n):
         yes, no = any(t in YES for t in toks), any(t in NO for t in toks)
-        if yes != no:
+        if yes != no and not (yes and _NOT.search(n.replace("why not", ""))):  # "not correct", "yes, not really"
             return {q.keys[0]: yes}
     elif q.type == "choice":
         hits = ([v for v, _ in q.options if n in _option_names(q, v)]  # "50-100" is not also "100+"

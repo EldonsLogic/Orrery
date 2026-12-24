@@ -167,18 +167,18 @@ def test_the_chat_list_and_the_plan_show_the_whole_sentence_around_the_quoted_wo
     assert ai.calls[-1]["untrusted_text"] == text
 
 
-@pytest.mark.parametrize("text,chat,plan", [
-    ("We leave ERP" + "Next and have 3 branches", "We leave … and have 3 branches", "We leave … and have 3 branches"),
-    ("We sell tables in 3 branches", "We sell … in 3 branches", "We sell tables in 3 branches"),  # the chat stream refuses "tab..."
-    ("We sell \ud83d tiles in 3 branches", "We sell … tiles in 3 branches", "We sell … tiles in 3 branches")])
-def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_stays(host, ai, text, chat, plan):  # noqa: F811
+@pytest.mark.parametrize("text,shown", [
+    ("We leave ERP" + "Next and have 3 branches", "We leave … and have 3 branches"),
+    ("We sell tables in 3 branches", "We sell tables in 3 branches"),  # a word that the chat stream refuses in our own text
+    ("We sell \ud83d tiles in 3 branches", "We sell … tiles in 3 branches")])
+def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_stays(host, ai, text, shown):  # noqa: F811
     finish(host)
     ai.on(text, [("q_branches", {"branches": 3}, "3 branches")])
     session(host).answers.pop("q_branches")
-    assert f"(you said: “{chat}”)" in say(host, text)
+    assert f"(you said: “{shown}”)" in say(host, text)
     say(host, "yes")
     row = rows(host)["q_branches"]
-    assert (row["status"], row["around"][0] + row["quote"] + row["around"][1]) == ("said", plan)
+    assert (row["status"], row["around"][0] + row["quote"] + row["around"][1]) == ("said", shown)
 
 
 def test_a_long_message_without_a_mark_is_shown_whole_and_the_reply_arrives(host, ai):  # noqa: F811

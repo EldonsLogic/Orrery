@@ -12,6 +12,7 @@ import argparse
 import getpass
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -33,7 +34,7 @@ for _sub in ("services/discovery", "services/discovery/templates", "services/ope
 from agui.audit import Auditor  # noqa: E402
 from agui.core import Dependencies, authenticate, handle_request  # noqa: E402
 from agui.errors import AuthFailure  # noqa: E402
-from agui.events import MAX_FIELD_CHARS  # noqa: E402
+from agui.events import MAX_FIELD_CHARS, sanitize  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
@@ -48,8 +49,9 @@ from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from .origins import origins  # noqa: E402
 from .review import owner_view  # noqa: E402
-from .talk import Talk, again, not_registered, propose_not_registered  # noqa: E402
+from .talk import Talk, again, not_registered, propose_not_registered, split_own  # noqa: E402
 
+log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
 TENANT, SUBJECT, OWNER = "tnt_demo_synthetic", "usr_demo_owner", "owner"
@@ -98,12 +100,21 @@ class DiscoveryRuntime:
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
-        text = "\n\n".join(self._turn(ctx))
-        mid = f"m-{ctx.run_id}"[:128]
+        text, own = split_own("\n\n".join(self._turn(ctx)))
+        mid = f"m-{uuid.uuid4().hex}"
         yield {"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"}
         # The list repeats the owner's sentence for each fact, so it can be longer than one event may be: cut between words.
-        for part in re.findall(rf"(?s).{{1,{MAX_FIELD_CHARS - 1}}}(?:\s|\Z)", text):
-            yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": part}
+        parts = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": m[0],
+                  "own": [(a - m.start(), b - m.start()) for a, b in own if a < m.end() and b > m.start()]}
+                 for m in re.finditer(rf"(?s).{{1,{MAX_FIELD_CHARS - 1}}}(?:\s|\Z)", text)]
+        if any(sanitize(x) is None for x in parts):  # the stream would drop it, and the owner would see nothing
+            log.warning("chat reply refused by the stream's check: a fixed sentence goes out")
+            with self._lock:
+                session = self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)][0]
+                if self.talk and self.talk.open(session):  # a yes counts only for a list that was seen
+                    self.talk._settle(session, False)
+            parts = [{**parts[0], "delta": LABELS["ar" if ctx.locale == "ar" else "en"]["not_shown"], "own": []}]
+        yield from parts
         yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
 
     def _turn(self, ctx) -> list:

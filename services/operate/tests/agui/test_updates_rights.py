@@ -221,7 +221,7 @@ def world(make, tools):
     deps, _ = make()
     repo, roles = InMemoryRepository(), RoleStore()
     identity = IdentityService(repo=repo, roles=roles, audit=AuditLog(), clock=lambda: T0, **{
-        name: RealmConfig(realm, f"https://{name}.example.test", "app", TestOnlyHmacSha256Signer(name.encode() * 8, name))
+        name: RealmConfig(realm, f"https://{name}.example.test", f"app-{name}", TestOnlyHmacSha256Signer(name.encode() * 8, name))
         for name, realm in (("customer", Realm.CUSTOMER), ("staff", Realm.STAFF))})
     deps.verifier = IdentityAdapter(identity)
     store = MemoryStore()
@@ -303,7 +303,7 @@ def test_the_adapter_hands_on_role_ids_and_refuses_a_role_without_one():
         roles = (RoleInfo("hr"),)
 
         def verify_customer_token(self, token, tenant_id):
-            return type("Claims", (), {"tenant": tenant_id, "subject": "u", "token_id": "t"})()
+            return type("Claims", (), {"tenant": tenant_id, "subject": "u", "token_id": "t", "session_id": "s"})()
 
         def caller_roles(self, claims, tenant_id):
             return self.roles

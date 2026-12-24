@@ -2,9 +2,10 @@
 
     python3 services/operate/tests/agui/updates_load.py
 
-In one process and on fakes: no sockets, no HTTP layer, no database, no engine. The streams run as the route runs them
-(`UpdatesStream.aiter`), with the product's own limits, the real outbox feed and the real rights (`FeedRights`). Every
-outside call sleeps for the given time, which stands for the network; the real service's own work comes on top.
+It needs the packages of services/blueprint/requirements.txt. In one process and on fakes: no sockets, no HTTP layer,
+no database, no engine. The streams run as the route runs them (`UpdatesStream.aiter`), with the product's own limits,
+the real outbox feed and the real rights (`FeedRights`). Every outside call sleeps for the given time, which stands
+for the network; the real service's own work comes on top.
 
 Each cell opens as many streams as one process allows (three tenants with ten each). When all are open the trouble of
 the cell starts, and an event that everybody may see happens for every tenant at a steady rate. A cell passes when
@@ -27,13 +28,16 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 
-import conftest  # noqa: F401  (puts services/operate and the event package on the path)
-from agui import Dependencies, Principal, UpdatesConfig, handle_updates_request
-from agui.audit import Auditor
-from agui.outbox import OutboxNotificationFeed
-from agui.rights import FeedRights, Record
-from evstream import Context, MemoryStore, build_event
+SERVICES = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(SERVICES / "operate"), str(SERVICES / "blueprint/events")]
+
+from agui import Dependencies, Principal, UpdatesConfig, handle_updates_request  # noqa: E402
+from agui.audit import Auditor  # noqa: E402
+from agui.outbox import OutboxNotificationFeed  # noqa: E402
+from agui.rights import FeedRights, Record  # noqa: E402
+from evstream import Context, MemoryStore, build_event  # noqa: E402
 
 TENANTS = ("t_load0", "t_load1", "t_load2")
 SICK = TENANTS[0]  # the tenant whose service is in trouble, in the cells that have one

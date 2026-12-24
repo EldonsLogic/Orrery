@@ -2996,7 +2996,7 @@
       "window": "Free-form replies are allowed until {time}. After that, only an approved template can be sent.",
       "noWindow": "Only an approved template can be sent.",
       "instagramWindow": "Replies are allowed until {time}. After that, wait until the customer writes again.",
-      "instagramNoWindow": "The time to reply is over. You can reply once the customer writes again.",
+      "instagramNoWindow": "You can reply once the customer writes again.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
     }

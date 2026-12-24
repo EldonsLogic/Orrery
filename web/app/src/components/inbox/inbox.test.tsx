@@ -247,6 +247,8 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
       expect(ig(iso)).toContain(t.reply.instagramNoWindow);
       expect(ig(iso)).not.toContain(instagramUntil);
     }
+    // A closed thread gets the same hint while its window may still be ahead, so the hint says nothing about time.
+    expect(t.reply.instagramNoWindow).not.toMatch(/time|over|until|مهلة|انتهت|حتى/i);
     for (const iso of ['2026-01-01T12:10:00Z', '2026-03-01T00:00:00Z']) {
       expect(ig(iso)).not.toContain(t.reply.noWindow);
       expect(ig(iso)).not.toContain(allowedUntil);

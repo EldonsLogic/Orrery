@@ -31,8 +31,12 @@ Reply from the screen, unread marks and search over message text (noted in the l
 - The hint "replies are allowed until" was seen with a browser clock set to 2026-01-01, because the example window is long over. With that clock server and browser disagree on the time, and the dev build reports it; with the real clock it does not.
 - A first browser run was thrown away: the dev server gives its scripts to `localhost` only, so at `127.0.0.1` the page was shown but did not react.
 
+## Review round (Claude Sonnet 5.6 at f0eef7c4: approve after 3 Low, RULES 42 passed)
+- The Instagram hint after the window says only "You can reply once the customer writes again.", in both languages: a closed thread can still have its window ahead, so "the time is over" could be untrue. A test holds it.
+- The WEB-035 row says which threads equal the contract's examples (WhatsApp and Instagram) and that the Arabic read by a native speaker is open.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-None for WEB-035. Review of both PRs, this one after the contract PR.
+The Arabic native read of the inbox texts, on Eldon's list outside the repo. Nothing to build for WEB-035. Review of both PRs, this one after the contract PR.

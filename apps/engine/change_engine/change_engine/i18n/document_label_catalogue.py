@@ -19,8 +19,11 @@ only ``ModuleNotFoundError``, so ``DocumentLabelCatalogueError`` from the import
 ``get_jenv``, which keeps an environment only once it is built. Every Jinja render on the site
 then fails (print view, web pages, e-mail templates), on every request, until the file is fixed:
 nothing prints, and no invoice prints with a wrong word. A broken label dict in the old Python
-module failed the same way. ``change_engine``, ``hooks`` and the install patches do not import
-this module and still load; whether ``bench migrate`` renders a template is not checked.
+module failed the same way. ``change_engine`` and ``hooks`` do not import this module and still
+load. CMP-046 does, through ``bilingual_tax_invoice``: its install patch (in ``never_skip_patches``,
+so a bad file stops the install or the migration) and its two Sales Invoice hooks (so a bad file
+also stops every Sales Invoice save and posting on the site, any company). Whether
+``bench migrate`` renders a template is not checked.
 Any edit of the file is a legal-wording change: Tier 3, ADR-0140.
 """
 

@@ -4,20 +4,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
+import DemoPage from '../app/demo/page';
 import { messages } from '../i18n';
 import { access, liveServices } from '../lib/live';
 import { createAguiPort } from '../chat/aguiPort';
 import { createFakePort } from '../chat/fake';
 import { ChatScreen } from '../components/chat/ChatScreen';
 import { ChatView } from '../components/chat/ChatView';
+import { fixtureBlueprint } from '../blueprint/fixture';
+import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
-import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS } from './api';
+import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS, WAIT_MS, type DemoConversation } from './api';
 import { DemoSignIn } from './DemoSignIn';
+import { TestPhone } from './TestPhone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
 let host: HTMLElement;
 const reply = (status: number, body: unknown) => vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), { status }));
+/** A service that takes the request and never answers; only the page itself can end it. */
+const hung = () => vi.fn<typeof fetch>((_url, init) => new Promise((_ok, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason))));
 const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)!;
 
 async function mount(node: ReactNode, locale: 'ar' | 'en' = 'en') {
@@ -57,7 +63,29 @@ describe('who asks', () => {
   });
 });
 
+describe('the sign-in page', () => {
+  it('exists only with the switch', () => {
+    expect(() => DemoPage()).not.toThrow();
+    for (const off of ['', '0', 'true']) {
+      vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', off);
+      expect(() => DemoPage()).toThrow('NEXT_HTTP_ERROR_FALLBACK;404');
+    }
+  });
+});
+
 describe('answers of the service', () => {
+  it('gives up on a service that hangs, and stops asking when the page is left', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hung());
+    const asked = Promise.all([demoSession(), demoConversation(), demoSignIn('x'), demoLeave('restart')]);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    await expect(asked).resolves.toEqual([null, null, 'generic', false]);
+    const left = new AbortController();
+    const reading = demoConversation(left.signal);
+    left.abort();
+    await expect(reading).resolves.toBeNull(); // at once: no time passes here
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it('reads a session, and null when it cannot', async () => {
     vi.stubGlobal('fetch', reply(200, { signedIn: true }));
     await expect(demoSession()).resolves.toEqual({ signedIn: true });
@@ -68,6 +96,8 @@ describe('answers of the service', () => {
       await expect(demoConversation()).resolves.toBeNull();
     }
     await expect(demoLeave('restart')).resolves.toBe(false);
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await expect(demoSession()).resolves.toEqual({ signedIn: false, ended: true });
   });
   it.each([
     ['sign-out', 200, true],
@@ -84,13 +114,21 @@ describe('answers of the service', () => {
     vi.stubGlobal('fetch', f);
     await expect(demoConversation()).resolves.toEqual({ turns: [{ role: 'user', text: 'Hi' }, { role: 'assistant', text: 'Hello' }], older: false });
     expect(f.mock.calls[0]![0]).toBe('/v1/demo/conversation');
+    vi.stubGlobal('fetch', reply(200, { turns: [], older: false, thread: 'm-1' }));
+    await expect(demoConversation()).resolves.toEqual({ turns: [], older: false, thread: 'm-1' });
+    vi.stubGlobal('fetch', reply(200, { turns: [], older: false, thread: null }));
+    await expect(demoConversation()).resolves.toEqual({ turns: [], older: false });
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'signed_out' } }));
+    await expect(demoConversation()).resolves.toBe('signed_out');
     vi.stubGlobal('fetch', reply(200, { turns: Array.from({ length: MAX_TURNS + 5 }, (_, i) => ({ role: 'owner', text: `${i}` })), older: false }));
-    const many = (await demoConversation())!;
+    const many = (await demoConversation()) as DemoConversation;
     expect([many.turns.length, many.turns[0]!.text, many.older]).toEqual([MAX_TURNS, '5', true]);
   });
   it('names why a sign-in failed', async () => {
     vi.stubGlobal('fetch', reply(403, { error: { code: 'wrong_passcode' } }));
     await expect(demoSignIn('x')).resolves.toBe('wrong_passcode');
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await expect(demoSignIn('x')).resolves.toBe('ended');
     vi.stubGlobal('fetch', reply(500, { error: { code: 'constructor' } }));
     await expect(demoSignIn('x')).resolves.toBe('generic');
   });
@@ -123,14 +161,81 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it('says on the sign-in page how long backups last, and that the AI provider keeps a copy which no button deletes', async () => {
+  it('says before the passcode in four labelled points what is typed, kept and copied, and what opening means', async () => {
     vi.stubGlobal('fetch', reply(200, { signedIn: false }));
     await mount(<DemoSignIn brand={null} />, locale);
     const said =
       locale === 'ar'
-        ? ['وتُحذف النسخ الاحتياطية بعد 7 أيام.', 'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بما يصله مدة تصل إلى 30 يومًا', 'وهذان الزرّان لا يحذفان تلك النسخة.']
-        : ['Backups are gone after 7 days.', 'The AI provider may keep what it receives for up to 30 days', 'Start again and Sign out do not delete that copy.'];
-    for (const words of said) expect(host.textContent).toContain(words);
+        ? [
+            ['ما تكتبه', 'بيانات وهمية فقط. خدمة ذكاء اصطناعي تقرأ رسائلك.'],
+            [
+              'ما نحفظه',
+              'كلامك وخطتك وشركتك التجريبية، في فرانكفورت، مع إخفاء ما نتعرّف عليه من أرقام الهاتف وعناوين البريد. نحذفها بعد 30 يومًا من آخر زيارة لك، أو الآن بزرّ «ابدأ من جديد» أو «تسجيل الخروج». وللحد من الاستخدام نحتفظ أيضًا بصيغة مرمّزة من عنوانك على الإنترنت مدة تصل إلى 30 يومًا بعد آخر زيارة لك، ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج». وتُحذف النسخ الاحتياطية بعد 7 أيام.',
+            ],
+            [
+              'نسخة المزوّد',
+              'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله، في الولايات المتحدة، مدة تصل إلى 30 يومًا. وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين إذا رصدتها أنظمة السلامة لديه. ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج».',
+            ],
+            ['موافقتك', 'إذا فتحت العرض التجريبي فأنت توافق على ذلك.'],
+          ]
+        : [
+            ['You type', 'Made-up details only. An AI service reads your messages.'],
+            [
+              'We keep',
+              'Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days.',
+            ],
+            [
+              'AI copy',
+              'The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it.',
+            ],
+            ['Your yes', 'If you open the demo, you agree to this.'],
+          ];
+    const list = host.querySelector('form dl')!;
+    const shown = [...list.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.tagName === 'DD' ? dt.nextElementSibling.textContent : null]);
+    expect(shown).toEqual(said);
+    const follows = (node: Element) => Boolean(list.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const mail = host.querySelector('a[href="mailto:hello@seshna.com"]')!;
+    expect(mail.textContent).toBe('hello@seshna.com');
+    expect([follows(mail), follows(host.querySelector('input')!)]).toEqual([true, true]);
+  });
+
+  it('takes the last refusal away while the next try runs', async () => {
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    vi.stubGlobal('fetch', reply(403, { error: { code: 'wrong_passcode' } }));
+    host.querySelector('input')!.value = 'nope';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    vi.stubGlobal('fetch', hung());
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(button(d.signIn.submitting)).toBeDefined();
+    expect(host.querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('says that the demo has ended, when the page opens and when a passcode is sent', async () => {
+    const ended = locale === 'ar' ? 'انتهى هذا العرض التجريبي. راسلنا على hello@seshna.com.' : 'This demo has ended. Write to hello@seshna.com.';
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(ended);
+    host.querySelector('input')!.value = 'right';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(ended);
+  });
+
+  it('says that a service that hangs was not reached, and lets the visitor try', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hung());
+    await mount(<DemoSignIn brand={null} />, locale);
+    expect(host.querySelector('input')!.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(WAIT_MS));
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(d.signIn.error.generic);
+    expect(host.querySelector('input')!.disabled).toBe(false);
+    host.querySelector('input')!.value = 'right';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(button(d.signIn.submitting)).toBeDefined();
+    await act(async () => vi.advanceTimersByTimeAsync(WAIT_MS));
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(d.signIn.error.generic);
+    expect(button(d.signIn.submit).disabled).toBe(false);
   });
 
   it('renders nothing on the sign-in page of any other build', async () => {
@@ -151,13 +256,14 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
   it('opens the chat on the whole conversation, at its latest message', async () => {
     const scroll = vi.fn();
     vi.stubGlobal('scrollTo', scroll);
-    vi.stubGlobal('fetch', reply(200, { turns: [{ role: 'owner', text: story }, { role: 'seshna', text: asked }, { role: 'owner', text: '<img src=x onerror=alert(1)> [pd:phone]' }], older: false }));
+    vi.stubGlobal('fetch', reply(200, { turns: [{ role: 'owner', text: story }, { role: 'seshna', text: asked }, { role: 'owner', text: '<img src=x onerror=alert(1)>\u202E [pd:phone]' }], older: false }));
     await mount(chatPage(), locale);
     const rows = [...host.querySelectorAll('ol > li')];
     expect(rows.map((x) => x.getAttribute('data-role'))).toEqual(['user', 'assistant', 'user']);
     expect(rows[0]!.textContent).toContain(story);
     expect(rows[1]!.querySelector('p')!.getAttribute('dir')).toBe('auto');
-    expect(rows[2]!.textContent).toContain(`<img src=x onerror=alert(1)> ${d.chat.hidden}`); // text, never a tag
+    expect(rows[1]!.querySelector('p')!.lang).toBe(locale);
+    expect(rows[2]!.textContent).toContain(`<img src=x onerror=alert(1)> ${d.chat.hidden}`); // text, never a tag, and no mark that turns the words around
     expect(host.querySelector('img')).toBeNull();
     expect(scroll).toHaveBeenCalled();
     expect(host.textContent).not.toContain(d.chat.older);
@@ -168,6 +274,52 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await mount(chatPage(), locale);
     expect(host.textContent).toContain(d.error);
     expect(host.textContent).not.toContain(d.chat.title);
+  });
+
+  it('says so too when the service hangs', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hung());
+    await mount(chatPage(), locale);
+    await act(async () => vi.advanceTimersByTimeAsync(WAIT_MS));
+    expect(host.querySelector('[role=alert]')?.textContent).toContain(d.error);
+  });
+
+  it('leads a signed-out visitor to the sign-in page', async () => {
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'signed_out' } }));
+    await mount(chatPage(), locale);
+    expect(host.querySelector('[role=alert] a')!.getAttribute('href')!.replace(/\/$/, '')).toBe('/demo');
+    expect(host.textContent).not.toContain(d.error);
+  });
+
+  it('names in every message the latest reply it shows, so an old step in one tab never answers the question of another', async () => {
+    const named: string[] = [];
+    let latest = 'm-1';
+    // the rule of the service: only a message that names the latest reply is an answer; any other gets the question again
+    const service = vi.fn<typeof fetch>(async (url, init) => {
+      if (url === '/v1/demo/conversation') return new Response(JSON.stringify({ turns: [{ role: 'seshna', text: asked }], older: false, thread: latest }));
+      if (url === '/v1/demo/next') return new Response(JSON.stringify({ next: ['confirm'] }));
+      const { threadId, runId } = JSON.parse(String(init!.body)) as { threadId: string; runId: string };
+      named.push(`${threadId} ${threadId === latest ? 'answers' : 'gets the question again'}`);
+      latest = `m-${named.length + 1}`;
+      const events = [{ type: 'RUN_STARTED', threadId, runId }, { type: 'TEXT_MESSAGE_START', messageId: latest }, { type: 'TEXT_MESSAGE_CONTENT', messageId: latest, delta: story }, { type: 'TEXT_MESSAGE_END', messageId: latest }, { type: 'RUN_FINISHED', threadId, runId }];
+      return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+    });
+    vi.stubGlobal('fetch', service);
+    const yes = async (tab: HTMLElement) => {
+      const sent = named.length;
+      await act(async () => [...tab.querySelectorAll('button')].find((b) => b.textContent === d.chat.next.confirm)!.click());
+      await vi.waitFor(() => expect(named).toHaveLength(sent + 1));
+      await act(async () => vi.waitFor(() => expect([...tab.querySelectorAll('button')].some((b) => b.textContent === d.chat.next.confirm)).toBe(true)));
+    };
+    await mount(chatPage(), locale);
+    const [first, firstRoot] = [host, root!];
+    await mount(chatPage(), locale);
+    await yes(host);
+    await yes(host);
+    await yes(first); // its step still stands under the first question
+    await yes(first);
+    act(() => firstRoot.unmount());
+    expect(named).toEqual(['m-1 answers', 'm-2 answers', 'm-1 gets the question again', 'm-4 answers']);
   });
 
   it.each([
@@ -237,7 +389,7 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
 
   it('leads from the first yes to the decision with buttons and links alone', async () => {
     const n = d.chat.next;
-    const offers = [['confirm'], ['usual'], ['plan', 'approval', 'a-step-this-page-does-not-know']];
+    const offers = [['confirm'], ['usual'], ['plan', 'approval', 'a-step-this-page-does-not-know', 'constructor']];
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ next: offers.shift() ?? [] }))));
     const chat = createFakePort(() => [], { manual: true });
     const answer = async () => {
@@ -263,5 +415,35 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
     expect(host.querySelector(`[aria-label="${d.chat.next.label}"]`)!.childElementCount).toBe(0);
     expect(host.textContent).toContain(asked);
+  });
+
+  it.each([
+    ['to the decision while it is open', ['plan', 'approval'], 'approval'],
+    ['to the practice company once approved', ['practice', 'try', 'plan'], 'practice'],
+    ['nowhere while that page is closed', ['try', 'plan'], null],
+    ['nowhere once rejected or sent back', ['plan'], null],
+    ['nowhere when the service cannot say', [], null],
+  ] as const)('ends the plan page with the way on: %s', async (_, next, on) => {
+    const f = vi.fn<typeof fetch>(async (url) => new Response(JSON.stringify(String(url).endsWith('/next') ? { next } : { status: 'draft', blueprint: fixtureBlueprint })));
+    vi.stubGlobal('fetch', f);
+    await mount(<LiveBlueprint services={{ url: '', token: '', online: true }} roles={['owner']} locale={locale} />, locale);
+    await vi.waitFor(() => expect(f.mock.calls.map((c) => c[0])).toContain('/v1/demo/next'));
+    await act(async () => undefined);
+    const found = [...host.querySelectorAll('a')].filter((a) => /^\/(approval|practice)/.test(a.getAttribute('href')!));
+    expect(found.map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual(on ? [[d.chat.next[on], on]] : []);
+    if (on) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('shows the code, says it proves nothing, and fetches the next one in time', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ code: ['111111', null, '333333'][n++], seconds: 3 }))));
+    await mount(<TestPhone decided={0} />, locale);
+    expect(host.textContent).toContain('111111');
+    expect(host.textContent).toContain(d.phone.body);
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(host.textContent).toContain(d.phone.used);
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(host.textContent).toContain('333333');
   });
 });

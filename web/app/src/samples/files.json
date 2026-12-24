@@ -1,0 +1,178 @@
+{
+ "baseCurrency": "SAR",
+ "rows": [
+  {
+   "row": 2,
+   "number": "OPEN-1",
+   "date": "2026-10-01",
+   "party": "",
+   "qty": "500",
+   "unit_price": "10.00",
+   "total": "5000.00",
+   "currency": "SAR",
+   "status": "ready",
+   "findings": []
+  },
+  {
+   "row": 3,
+   "number": "S-101",
+   "date": "2026-10-06",
+   "party": "Al Jadawel Beverage Trading Co.",
+   "qty": "10",
+   "unit_price": "15.00",
+   "total": "150.00",
+   "currency": "SAR",
+   "status": "ready",
+   "findings": []
+  },
+  {
+   "row": 4,
+   "number": "S-102",
+   "date": "2026-10-07",
+   "party": "شركة الأفق",
+   "qty": "4",
+   "unit_price": "15.00",
+   "total": "60.00",
+   "currency": "SAR",
+   "status": "ask",
+   "findings": [
+    {
+     "code": "PRE-801",
+     "params": {
+      "variants": [
+       "شركة الأفق",
+       "شركه الافق"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "row": 5,
+   "number": "S-103",
+   "date": "2026-10-08",
+   "party": "شركه الافق",
+   "qty": "6",
+   "unit_price": "15.00",
+   "total": "90.00",
+   "currency": "SAR",
+   "status": "ask",
+   "findings": [
+    {
+     "code": "PRE-801",
+     "params": {
+      "variants": [
+       "شركة الأفق",
+       "شركه الافق"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "row": 6,
+   "number": "S-104",
+   "date": "2026-10-09",
+   "party": "Al Nakheel Stores",
+   "qty": "12",
+   "unit_price": "15.00",
+   "total": "180.00",
+   "currency": "SAR",
+   "status": "ready",
+   "findings": []
+  },
+  {
+   "row": 7,
+   "number": "S-104",
+   "date": "2026-10-09",
+   "party": "Al Nakheel Stores",
+   "qty": "12",
+   "unit_price": "15.00",
+   "total": "180.00",
+   "currency": "SAR",
+   "status": "stopped",
+   "findings": [
+    {
+     "code": "PRE-401",
+     "params": {}
+    }
+   ]
+  },
+  {
+   "row": 8,
+   "number": "S-105",
+   "date": "2026-10-10",
+   "party": "Al Marsa Supplies",
+   "qty": "-3",
+   "unit_price": "15.00",
+   "total": "-45.00",
+   "currency": "SAR",
+   "status": "stopped",
+   "findings": [
+    {
+     "code": "PRE-601",
+     "params": {
+      "qty": "-3"
+     }
+    }
+   ]
+  },
+  {
+   "row": 9,
+   "number": "S-106",
+   "date": "1448-04-28",
+   "party": "Al Marsa Supplies",
+   "qty": "5",
+   "unit_price": "15.00",
+   "total": "75.00",
+   "currency": "SAR",
+   "status": "ask",
+   "findings": [
+    {
+     "code": "PRE-204",
+     "params": {}
+    }
+   ]
+  },
+  {
+   "row": 10,
+   "number": "S-107",
+   "date": "2026-10-12",
+   "party": "Gulf Office Centre",
+   "qty": "8",
+   "unit_price": "4.00",
+   "total": "32.00",
+   "currency": "USD",
+   "status": "ask",
+   "findings": [
+    {
+     "code": "PRE-702",
+     "params": {
+      "currency": "USD",
+      "base": "SAR"
+     }
+    }
+   ]
+  },
+  {
+   "row": 11,
+   "number": "S-108",
+   "date": "2026-10-13",
+   "party": "Al Marsa Supplies",
+   "qty": "7",
+   "unit_price": "15.00",
+   "total": "150.00",
+   "currency": "SAR",
+   "status": "stopped",
+   "findings": [
+    {
+     "code": "PRE-301",
+     "params": {
+      "expected": "105.00",
+      "stated": "150.00"
+     }
+    }
+   ]
+  }
+ ]
+}

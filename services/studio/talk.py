@@ -1,0 +1,237 @@
+"""The free-form side of the demo interview (WEB-062): the owner talks, and the host lists what it understood with the
+owner's own words. Nothing on that list counts until the owner says yes. A plain answer to the question on the screen
+(`_direct`) is read by code and counts at once. Without an AI connection this module is not used."""
+from __future__ import annotations
+
+import json
+import re
+
+from agui.events import ENGINE_MARKERS
+from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
+                               parse_deterministic, plain_choice, plain_yes_no, question_mark)
+from interview.free_text import REGISTRATION, read_by_code, tell
+from interview.session import MAX_QUOTE
+
+from .server import ENGINE_NAME
+
+_MARK = "\ufdd0"  # not a character: no text has it
+SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
+# What an owner writes in place of a registration number, as `_plain_words` has it: there is none, or the company is not
+# registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
+_NO_NUMBER = re.compile(r"(?:no )?(?:none|nothing|no (?:vat )?number|not (?:yet|applicable)|n a"
+                        r"|(?:we|i) (?:have (?:none|no (?:vat )?number)"
+                        r"|(?:dont|do not) have (?:one|it|any|(?:a|the) (?:vat )?number)))(?: yet)?"
+                        r"|(?:لا )?(?:(?:لا يوجد|ما في|مفيش|بدون)(?: (?:لدي|لدينا|عندي|عندنا))?"
+                        r"|(?:ليس|ما|لا) (?:لدي|لدينا|عندي|عندنا))(?: رقم(?: ضريبي)?)?(?: بعد)?")
+_UNREGISTERED = re.compile(r"(?:no )?(?:were |(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|have|has) )?)"
+                           r"(?:(?:not|no longer|arent|isnt) (?:vat )?registered|de ?registered)(?: (?:for|from) vat)?(?: yet| any ?more)?"
+                           r"|(?:لا )?(?:(?:(?:نحن|احنا|شركتنا|الشركه) )?"
+                           r"(?:غير|مش|مو|لسنا|ليست|لم نعد|ما عدنا|لم تعد(?: الشركه| شركتنا)?) (?:مسجلين|مسجلون|مسجله)"
+                           r"|الغينا (?:التسجيل|تسجيلنا))(?: (?:في|من) (?:الضريبه|ضريبه القيمه المضافه))?(?: بعد)?")
+
+_ABOUT_VAT = re.compile(r"\bv ?a ?t\b|\btrn\b|\btax(?:es|ed|able)?\b|\bzatca\b|regist|ضريب|لقيمه المضافه|[منت]سجي?ل|سجلنا")
+
+
+def about_vat(text: str) -> bool:
+    """A statement that names VAT, tax, ZATCA or a registration."""
+    return not asks(text) and bool(_ABOUT_VAT.search(_plain_words(text)))
+
+
+def _plain_words(text: str) -> str:
+    return _norm(text).replace("\u0629", "\u0647")  # the two are typed interchangeably at the end of a word
+
+
+def _unsendable(value) -> bool:
+    """The engine's name (ADR-0016) or a character that cannot be sent."""
+    text = json.dumps(value, ensure_ascii=False)
+    return bool(ENGINE_NAME.search(text)) or any("\ud800" <= c <= "\udfff" for c in text)
+
+
+def sendable(text: str) -> str:
+    """`text` with "…" for each word that cannot be sent (`_unsendable`). The facts beside such a word stay."""
+    return re.sub(rf"(?<![^\W_])[^\W_]*?(?:{ENGINE_NAME.pattern})[^\W_]*|[\ud800-\udfff]+", "…", text, flags=re.I)
+
+
+def _own(text: str) -> str:
+    """Marks the owner's own words in a reply: the chat stream refuses words that name our inner parts, and those of the owner
+    may look like one ("Cairo SQL")."""
+    return _MARK + text.replace(_MARK, "") + _MARK
+
+
+def split_own(text: str) -> tuple:
+    """(the reply without the marks, [start, end] of each place with the owner's own words), as `agui.events` takes them."""
+    out, own = "", []
+    for i, part in enumerate(text.split(_MARK)):
+        own += [(len(out), len(out) + len(part))] if i % 2 else []
+        out += part
+    return out, own
+
+
+def _not_typed(values: dict, text: str) -> bool:
+    """A value of the AI holds a word that the stream refuses, and the owner did not type it so ("site_config" for "site config")."""
+    return any(m[0].lower() not in text.lower() for m in ENGINE_MARKERS.finditer(json.dumps(values, ensure_ascii=False)))
+
+
+def _direct(q, text: str) -> bool:
+    """A plain answer to the question on the screen, which code reads without the AI: yes or no, one number, the name of
+    one option, or "I don't know". Anything that says more, or that reads like an instruction to us, goes to the AI."""
+    if clean_untrusted(text, MAX_OWNER_TEXT)[1]:
+        return False
+    if asks(text):
+        return False  # also "skip?": a question takes no usual setting
+    n = len(_norm(text).split())
+    if is_unknown(text):
+        return n <= 5 and not answers_too(text)  # "60 days later" and "yes, not sure when" say more; "skip this one" does not
+    if q.type == "boolean":
+        return plain_yes_no(text) is not None
+    if q.type == "choice":
+        return plain_choice(q, text)
+    if q.type in ("integer", "number") and n > 1:
+        return False  # "2 branches" is not an answer about days
+    return n <= 4 and parse_deterministic(q, text) is not None
+
+
+def not_registered(text: str) -> bool:
+    """The whole message says that the company is not registered (for VAT)."""
+    return not asks(text) and bool(_UNREGISTERED.fullmatch(_plain_words(text)))
+
+
+def propose_not_registered(iv, s, text: str) -> None:
+    """Answer the question about VAT registration with No, in the owner's words."""
+    said = " ".join(clean_untrusted(text, MAX_OWNER_TEXT)[0].split())[:MAX_QUOTE]
+    iv.propose(s, iv.catalog.get("q_vat_registered"), {"vat_registered": False}, said)
+
+
+def again(q) -> str:
+    """The line that asks `q` once more. A required question has no usual setting to offer."""
+    return "needed" if q.required else "retry"
+
+
+def _show(q, values: dict, lang: str) -> str:
+    labels = {v: names.get(lang) or names["en"] for v, names in q.options}
+    out = []
+    for v in values.values():
+        for x in v if isinstance(v, list) else [v]:
+            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{int(x) if x == int(x) else x:,}"
+            if (shown or str(x)) not in out:
+                out.append(shown or str(x))
+    return " / ".join(out)
+
+
+def _value(q, values: dict, lang: str) -> str:
+    """`_show` for a reply: a name or another text is in the owner's own words."""
+    return _own(_show(q, values, lang)) if q.type in ("text", "text_pair") else _show(q, values, lang)
+
+
+def _sentence(said: dict) -> str:
+    """The owner's whole sentence around the quoted words."""
+    before, after = said.get("around", ("", ""))
+    return _own(sendable(before + said.get("quote", "") + after))
+
+
+class Talk:
+    def __init__(self, interviewer, port):
+        self.iv, self.port = interviewer, port
+
+    @staticmethod
+    def open(s) -> list:
+        """Question ids waiting for the owner's yes."""
+        return [q for q, a in s.answers.items() if a["status"] == "proposed"] + list(s.pending)
+
+    def _settle(self, s, yes: bool) -> None:
+        for qid in [q for q in self.iv.catalog.ids() if q in s.pending]:  # the country before the VAT answers that came with it
+            self.iv.resolve_contradiction(s, qid, yes)
+        for qid in [q for q, a in s.answers.items() if a["status"] == "proposed"]:
+            (self.iv.confirm if yes else self.iv.reject)(s, qid)
+        self.iv.advance(s)
+
+    def can_finish(self, s) -> bool:
+        """Every required question is answered, so the rest may take the usual settings."""
+        return s.state != "complete" and all(q.id in s.answers for q in self.iv.catalog.questions if q.required)
+
+    def reply(self, s, text: str, words: dict, lang: str) -> list:
+        """Handle one owner message; the lines to say before the summary or the next question."""
+        waiting = self.open(s)
+        if waiting and (answer := plain_yes_no(text)) is not None:
+            self._settle(s, answer)
+            return [words["saved" if answer else "removed"]]
+        if not waiting and _norm(text) == _norm(words["usual_reply"]):
+            if self.can_finish(s):
+                self.iv.use_defaults(s)
+            return []  # a required answer is missing: its question is asked again
+        q = self.iv.catalog.get(s.current) if s.current else None
+        if not waiting and q and q.id in REGISTRATION and (plain_yes_no(text) is False or not_registered(text) or (
+                not asks(text) and _NO_NUMBER.fullmatch(_plain_words(text)))):
+            return self._no_number(s, q, text, words)
+        if not waiting and q and _direct(q, text):
+            return self._answer(s, text, words)
+        r = tell(self.iv, s, text, self.port)
+        for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
+            self.iv.reject(s, qid)
+            r.understood.remove(qid)
+            r.dropped += 1
+        for qid in [x for x in r.changed if _unsendable(s.pending[x]) or _not_typed(s.pending[x], text)]:
+            self.iv.resolve_contradiction(s, qid, False)
+            r.changed.remove(qid)
+            r.dropped += 1
+        kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang))
+                for q in map(self.iv.catalog.get, r.kept)]
+        if r.failed:
+            lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
+            # a number that code read is waiting for a yes: then the message is not also an answer
+            if q and not waiting and not self.open(s) and not r.suspicious and 0 < len(_norm(text).split()) <= SHORT:
+                # a company name may open like a question ("May I Foods"): there only a question mark makes it one
+                question = question_mark(text) if q.id == "q_company_name" else asks(text)
+                lines += [words[again(q)]] if is_unknown(text) or question else self._answer(s, text, words, sure=False)
+            return lines + ([words["say_no"]] if self.open(s) else [])
+        lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
+                                        ("hidden_number", r.hidden), ("left_out", r.dropped)) if on] + kept
+        if lines or r.understood or r.changed:
+            return lines
+        if q and not waiting and q.id in REGISTRATION:  # "our accountant keeps it": there is no usual setting to take
+            s.retries[q.id] = s.retries.get(q.id, 0) + 1
+            self.iv.advance(s)
+        return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
+
+    def _no_number(self, s, q, text: str, words: dict) -> list:
+        """The owner has no such number. Its question is left open, with a flag for a person. "Not registered" also answers
+        the question about VAT registration, and waits for a yes when that is new."""
+        self.iv.begin_turn(s)
+        s.flag("uncertain", q.id, "the owner gave no number")
+        s.retries[q.id] = self.iv.max_retries + 1
+        if q.id == "q_vat_number" and not_registered(text):
+            propose_not_registered(self.iv, s, text)
+        self.iv.advance(s)
+        return [words["no_number"]]
+
+    def _answer(self, s, text: str, words: dict, sure: bool = True) -> list:
+        """Take the message as the answer to the question on the screen; without `sure` it waits for the owner's yes."""
+        asked = s.current
+        took = asked in self.iv.answer(s, text, sure=sure).accepted
+        if took and not sure and _unsendable(s.answers[asked]):
+            self.iv.reject(s, asked)
+            return [words["left_out"]]
+        if took or (s.current != asked and is_unknown(text)):
+            return []
+        return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
+
+    def summary(self, s, lang: str, words: dict) -> list:
+        """What is waiting for a yes, in the order of the questions, each with the owner's whole sentence. A choice or a yes/no
+        that code could not read in the quoted words asks the owner to check it; a changed one always does."""
+        lines = []
+        for q in self.iv.catalog.questions:
+            a, new = s.answers.get(q.id), s.pending.get(q.id)
+            if new is not None:
+                line = words["change" if read_by_code(q, new, "") else "change_unread"]
+                lines.append(line.format(question=q.text[lang], old=_value(q, a["values"], lang),
+                                         new=_value(q, new, lang), quote=_sentence(s.said.get(q.id, {}))))
+            elif a and a["status"] == "proposed":
+                line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
+                lines.append(line.format(question=q.text[lang], value=_value(q, a["values"], lang), quote=_sentence(a)))
+        return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
+
+    @staticmethod
+    def noted(s) -> list:
+        """Requests for a person, in the owner's words, once each."""
+        return list(dict.fromkeys(_own(f["detail"]) for f in s.flags
+                                  if f["kind"] == "outside_request" and not _unsendable(f["detail"])))

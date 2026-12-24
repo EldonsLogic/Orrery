@@ -68,7 +68,8 @@ describe('language of text (A-11)', () => {
   });
   it('sets lang on single-language bubbles', () => {
     const out = render('en', <MessageList messages={[{ id: 'a', role: 'assistant', text: 'مرحبا', streaming: false }]} />);
-    expect(out).toContain('<bdi lang="ar">');
+    // dir="auto" on the element that holds the text itself: it skips text inside a <bdi>, which put Arabic on the left
+    expect(out).toMatch(/<p [^>]*dir="auto" lang="ar">مرحبا/);
   });
 });
 
@@ -80,7 +81,7 @@ describe('text safety', () => {
     expect(out).toContain('&lt;img');
     expect(out).toContain('**b**');
     expect(out).toContain('dir="auto"');
-    expect(out).toContain('<bdi lang="en">');
+    expect(out).toMatch(/<p [^>]*dir="auto" lang="en">&lt;img/);
   });
   it('mixes Arabic and English in one message', () => {
     const out = render('ar', <MessageList messages={[{ id: 'a', role: 'assistant', text: 'Invoice INV-001 مستحقة', streaming: false }]} />);

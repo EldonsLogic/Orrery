@@ -105,6 +105,7 @@
       "title": "Salary files and forms",
       "subtitle": "Built from approved payroll runs.",
       "later": "Coming later",
+      "demoMarkets": "The files here are for Qatar and Egypt.",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
@@ -2993,6 +2994,7 @@
     "denied": "Your role cannot open the inbox. Ask the account owner for access.",
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
     "instagram": "Instagram messages are not available yet.",
+    "demoChannels": "This inbox is for WhatsApp, Facebook Messenger and SMS.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
     "results": "{count, plural, one {# conversation} other {# conversations}}",
@@ -3415,7 +3417,7 @@
     },
     "entered": "Entered",
     "welcome": "Welcome to your practice company",
-    "everyReport": "You see every report here. In real use, each role sees only the reports your plan gives it.",
+    "everyReport": "These are the reports this practice month has figures for. Your plan can have more, such as stock on hand. In real use, each role sees only the reports your plan gives it.",
     "also": "More about this month:"
   },
   "approvals": {

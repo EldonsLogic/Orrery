@@ -132,6 +132,15 @@ describe('documents that belong together', () => {
   });
 });
 
+describe('the way on to the reminders', () => {
+  it('is a link in our own link colour, so it can be read in the dark theme too', async () => {
+    await mount(<ApprovalsScreen />);
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/reminders"]')!;
+    expect(link.textContent).toBe(messages.en.practiceReminders.title);
+    expect(link.className).toContain('inlineLink');
+  });
+});
+
 describe('the decision', () => {
   it.each(['en', 'ar'] as const)('says beside the button whom the judge stands in for, and that nothing leaves the practice company (%s)', async (locale) => {
     await mount(<ApprovalsScreen />, locale);

@@ -20,7 +20,7 @@ export function ApprovalsScreen() {
       {answer?.kind === 'ready' ? (
         <>
           <WaitingSection held={answer.data.held} approved={answer.data.approved.length} vat={answer.data.vatRegistered} desk={desk} />
-          <p>{t.rich('reminders', { link: (c) => <Link href="/reminders/">{c}</Link> })}</p>
+          <p>{t.rich('reminders', { link: (c) => <Link href="/reminders/" className={styles.inlineLink}>{c}</Link> })}</p>
         </>
       ) : (
         <PracticeStates answer={answer} retry={retry} />

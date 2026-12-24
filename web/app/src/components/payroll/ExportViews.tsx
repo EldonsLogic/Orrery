@@ -21,7 +21,7 @@ export function ExportIndex({ access }: { access: PayrollAccess }) {
   const { t } = useText();
   if (!access.salaries) return <Blocked title={t('exports.title')} message={access.view ? 'deniedSalaries' : 'denied'} />;
   return (
-    <Frame section="exports" title={t('exports.title')} subtitle={t('exports.subtitle')}>
+    <Frame section="exports" title={t('exports.title')} subtitle={onlineDemo() ? `${t('exports.subtitle')} ${t('exports.demoMarkets')}` : t('exports.subtitle')}>
       <ul className={styles.tiles}>
         {EXPORTS.filter((x) => 'href' in x || !onlineDemo()).map((x) => (
           <li key={x.id}>

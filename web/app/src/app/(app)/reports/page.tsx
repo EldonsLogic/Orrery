@@ -17,6 +17,7 @@ import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../..
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
 import { ReportsMessages, ReportsView } from '../../../components/reports/ReportsView';
+import practiceStyles from '../../../components/practice/Practice.module.css';
 import styles from '../../../components/reports/Reports.module.css';
 import type { PeriodOption, ReportResult, ReportsPort } from '../../../reports/types';
 import { Alert } from '../../../ui';
@@ -66,7 +67,7 @@ function PracticeReports({ data }: { data: Figures }) {
   const port = useMemo(() => createPracticeReportsPort(data, setFresh), [data]);
   const periods = useMemo(() => [data.period], [data]);
   const aging = (result: ReportResult) =>
-    result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp.rich('aging', { link: (c) => <Link href="/reminders/">{c}</Link> })}</p> : null;
+    result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp.rich('aging', { link: (c) => <Link href="/reminders/" className={practiceStyles.inlineLink}>{c}</Link> })}</p> : null;
   return <ReportsView port={port} periods={periods} notice={<><WaitingCall count={fresh.waiting} /><p className={styles.muted}>{tp('everyReport')}</p></>} after={aging} />;
 }
 

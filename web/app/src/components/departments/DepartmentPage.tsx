@@ -72,7 +72,7 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
       </section>
     );
   }
-  // No links: the record screens do not show these documents.
+  // No links to lists: what needs attention here waits for a decision, and the line above leads to the approvals.
   return (
     <div className={dept === 'inventory' ? practiceStyles.stock : practiceStyles.departments}>
       <DepartmentsView port={port} department={dept} notice={dept === 'inventory' ? `${tp('line')} ${tp('stock')}` : <WaitingCall count={fresh.waiting} />} />

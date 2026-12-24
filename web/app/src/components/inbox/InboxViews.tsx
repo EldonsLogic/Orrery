@@ -85,7 +85,7 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
       <header className={own.header}>
         <h1 className={own.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('sampleNotice')}</p>
-        {onlineDemo() ? null : <p className={styles.muted}>{t('instagram')}</p>}
+        <p className={styles.muted}>{t(onlineDemo() ? 'demoChannels' : 'instagram')}</p>
       </header>
       <div className={own.filters}>
         <TextField className={own.search} type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />

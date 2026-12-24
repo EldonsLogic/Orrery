@@ -311,16 +311,18 @@ describe('pages that read differently online', () => {
     expect(host.textContent).toContain(m.shell.group.notSaved);
     expect(host.textContent).not.toContain(send.requested);
   });
-  it.each(['en', 'ar'] as const)('the sample pages show what they have and announce nothing for later (%s)', async (locale) => {
+  it.each(['en', 'ar'] as const)('the sample pages say which countries and channels they have, and announce nothing for later (%s)', async (locale) => {
     const m = messages[locale];
     await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
     const tiles = [...host.querySelectorAll('article')];
     expect(tiles.length).toBeGreaterThan(1);
     expect(tiles.every((x) => x.querySelector('a'))).toBe(true); // each one opens
     expect(host.textContent).not.toContain(m.payroll.exports.later);
+    expect(host.textContent).toContain(m.payroll.exports.demoMarkets);
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
     expect(host.textContent).not.toContain(m.inbox.instagram);
+    expect(host.textContent).toContain(m.inbox.demoChannels);
     await online(<DocumentTemplatesScreen />, locale);
     await settle();
     expect(host.textContent).not.toContain(m.documents.buyerVat.note);

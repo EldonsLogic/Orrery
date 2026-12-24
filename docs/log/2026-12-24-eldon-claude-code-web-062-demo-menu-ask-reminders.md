@@ -32,6 +32,10 @@ The online demo now has every page in one menu, questions and payment reminders 
 - `MonthSection.tsx`, `PracticeScreen.tsx`, `PackDetail.tsx`, `Builder.tsx`, `OnboardingFlow.tsx`: each says what is true in the demo.
 - `AppShell.tsx`, `MenuBelow.tsx`, `SideNav.tsx`: the menu scrolls in a box of its own and says when pages are below; the open page is always in view.
 - Decision: Start again does not wait for a running question either; its result is thrown away.
+- `reports/page.tsx`, `practiceHome.everyReport`: the Reports page says which reports it shows, the ones the practice month has figures for.
+- `ApprovalsScreen.tsx`, `reports/page.tsx`: the links to the reminders have our link colour, found in the dark walk.
+- `ExportViews.tsx`, `InboxViews.tsx`: the salary files and the inbox say which countries and channels they are for.
+- `Crm.module.css`: the two large amounts of the sample sales page have room beside the menu on a tablet, found in the tablet walk.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

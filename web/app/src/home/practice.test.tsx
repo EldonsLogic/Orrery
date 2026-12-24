@@ -181,6 +181,18 @@ describe('the three pages of the practice company', () => {
     expect(await axeClean()).toEqual([]);
   });
 
+  it.each(['en', 'ar'] as const)('says which reports these are, and never that they are all of the plan’s (%s)', async (locale) => {
+    expect(messages[locale].practiceHome.everyReport).not.toMatch(/every report|كل التقارير/);
+    const out = await mount(<ReportsPage />, locale);
+    expect(out).toContain(locale === 'en' ? 'Your plan can have more, such as stock on hand.' : 'قد تحتوي خطتك على تقارير أخرى، مثل المخزون المتوفر.');
+    const owed = data.reports.reports.find((r) => r.id.includes('receivable'))!;
+    await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent!.includes(owed.labels[locale]))!.click());
+    await settle();
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/reminders"]')!;
+    expect(link.textContent).toBe(messages[locale].practiceReminders.title);
+    expect(link.className).toContain('inlineLink'); // our link colour, also in the dark theme
+  });
+
   it('a report that cannot be read again names no other period, because there is none', async () => {
     await mount(<ReportsPage />);
     fetched.mockImplementation(async () => answer({}, 500));

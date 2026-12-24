@@ -500,7 +500,12 @@ engine). Capabilities come only from the trusted session; engine roles are never
   of one group of equal names the owner confirmed in this batch (one file, or one part of a
   claim); a name equal only in capitals stays refused. The engine then names the second
   "<name> - 1" (`customer.py:129-140`), so our customer code is written on the customer card
-  (`customer_details`, on insert only; #967 Eldon 15). A supplier with a name another
+  (`customer_details`, on insert only; #967 Eldon 15). It shows on the card, not yet where a person
+  picks a customer: the engine's existing setting for that, the Customer's search fields (Customize
+  Form, a property setter; `customer_details` is a text field, which `doctype.py:1451-1466`
+  accepts), would show it under the name in every customer picker. Setting it is site setup
+  outside this importer (a fixture or the Blueprint's configuration), not done here, and not
+  checked on the engine. A supplier with a name another
   supplier holds is always refused (the engine names suppliers by their name,
   `supplier.py:108-111`). The same check runs when a file renames a customer or supplier
   (#967 Eldon M4). After every save, free text the engine stored otherwise than sent (it
@@ -520,8 +525,15 @@ engine). Capabilities come only from the trusted session; engine roles are never
   line that names one, read the document's `creation` with a lock; the rule for equal names
   compares name and `creation` of every holder (a plain read, as before). A
   renamed, deleted or replaced document refuses the whole import with `IMP-RECORD-CHANGED`,
-  list, row, field and a plain sentence (rename it back, or ask us). The update compares it
-  after the caller's rights are checked. A record kept without `creation` (layout 1, or written
+  list, row, field and a plain sentence. The name read back with `creation` must equal ours
+  exactly: the books find a name regardless of capitals and accents, and the engine allows a rename
+  that changes only those (`rename_doc.py:360-362`, "for fixing case, accents"), so "ALPHA" for our "Alpha" is refused the
+  same way, never with a wrong reason further on (#1024 N1). Ways out (#1024 N2): renamed, give
+  the old name back exactly; deleted, the owner sends the same record under a new code (a
+  warehouse: a new name) in every list that names it, or we restore the deleted record, which
+  puts its old `creation` back (`deleted_document.py:60-87`, read, not run); replaced by a new
+  document of the same name, a new code would meet that name (`IMP-DUPLICATE`), so the sentence
+  says "ask us". The update compares it after the caller's rights are checked. A record kept without `creation` (layout 1, or written
   before #1024; only bench sites, as the import was never on) is refused the same way and never
   filled in: which document is ours can no longer be told, and filling it in from today's
   document could approve a stranger's record.
@@ -563,8 +575,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   log line. The text can hold names from the file (the engine's own message); whole rows,
   tokens and tax numbers are never added on purpose. Rows there are counted over the whole
   claim for a claim in parts, while the owner sees part and row. A failure to write the log
-  never changes the answer. The owner's answer stays as it was. A lock wait that `transaction()`
-  turns into `IMP-BUSY` (below) writes no line; only a failure row lost to it does. Kept today (#1024, our Low): the
+  never changes the answer. The owner's answer stays as it was. After `IMP-BUSY` (below) no failure
+  row is tried; one line ("busy: failure row not tried") is written instead (#1024 N3). Kept today (#1024, our Low): the
   ten rotated files are never removed, the text can hold names and tax numbers from the engine's
   message, and several processes of one site write the same rotating file. How long the log is
   kept is part of the open decision on keeping customer data (Still open, point 8).
@@ -572,8 +584,14 @@ engine). Capabilities come only from the trusted session; engine roles are never
   temporary opening account is told so (`IMP-TEMPORARY-ACCOUNT`); a lock wait, a deadlock or a
   save by somebody else in the same seconds gives `IMP-BUSY` ("try again"), not "check the
   whole row". This holds for a wait on the lock row and on a locking read too (mapped in
-  `transaction()` after the rollback, #1024), and when the failure row then waits for the same
-  lock: that row is not written, the operator log says so, and the first answer stands. A trial
+  `transaction()` after the rollback, #1024), and when the failure row of another refusal then
+  waits for the same lock: that row is not written, the operator log says so, and the first
+  answer stands. After `IMP-BUSY` itself no failure row is tried (#1024 N3; the smaller of the two
+  fixes: no lock and no wait time changes, and it is shown offline, while a shorter wait on the
+  lock row would need the engine to prove it). The second person now sits through one lock wait
+  before "try again", two when the batch is already booked (the exact-retry read waits first);
+  each is the database's lock wait timeout (MariaDB's default 50 s, not changed in
+  `infra/dev/docker/my.cnf`; not measured, Still open point 5). A trial
   balance line on the temporary opening account is refused before anything is submitted
   (`IMP-TEMPORARY-LINE`, list, row, field `account`; #1024 Eldon L2): that account must end at
   zero. No lock row, no import (`IMP-RECOVERY`, #952 Low 1). A batch id longer than the
@@ -650,10 +668,12 @@ engine). Capabilities come only from the trusted session; engine roles are never
   they are missing or differ. Layout 2 only adds `records.engine_json` (#1024 item 10). An
   empty unstamped store, or one stamped layout 1 with key rules 1 (empty or filled), is brought
   forward once in the migrate hook: behind the lock row the stamp is read, the column is added
-  if missing (DDL commits first, so the lock row cannot span it; the change waits for any
+  if missing (`ADD COLUMN IF NOT EXISTS`, the column text shared with the table, so a second migrate
+  in the same seconds finds it made; DDL commits first, so the lock row cannot span it; the change waits for any
   transaction on the table), then the stamp and the column are read again behind the lock row
   and the stamp is changed last. A failure half-way leaves layout 1, still refused, and the next
-  migrate finishes the step. An unstamped store with rows, or any other version, stays refused.
+  migrate finishes the step. An unstamped store with rows, or any other version, stays refused;
+  with nothing to do the step rolls back at once, so the lock row is never left to the caller.
 
 Bench run: `tests/test_erp_013_live_bench.py`, inside the engine container with
 `services/` on the path. No CI job runs it: `.github/workflows/tests.yml` lists it as
@@ -680,8 +700,11 @@ bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (nex
    today). It must also show on the engine what is offline only so far: draft opening stock and
    payment entries holding the company, stock the warehouse held before the opening, a site's
    own float precision, the tax flag on a company with a default tax template, and #1024's
-   `creation` check and layout step.
-5. A run with two connections: an opening by hand in the same seconds, and two imports at once.
+   `creation` check and layout step, with the name read back exactly after a rename in capitals or
+   accents only (N1), `ADD COLUMN IF NOT EXISTS` on the pinned MariaDB 11.4, and a restored record
+   keeping its `creation` (N2).
+5. A run with two connections: an opening by hand in the same seconds, and two imports at once,
+   with the time the second person waits before `IMP-BUSY` measured (one or two lock waits, #1024 N3).
 6. Due dates per invoice, and a path for a company in the UAE.
 7. The accountant confirms Q-550, Q-551 and the start in the middle of a year.
 8. The decision on how long customer data is kept (above, the operator log included), and its code.
@@ -690,7 +713,8 @@ bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (nex
     and a native reader for the Arabic.
 11. The switch as its own Tier 3 PR.
 
-Also left (not conditions of the switch): Eldon's D4 and D13 and his points 11 and 27 are in
+Also left (not conditions of the switch): showing our customer code in the customer picker (#967
+item 15; the engine's search-fields setting, site setup outside the importer, see Masters); Eldon's D4 and D13 and his points 11 and 27 are in
 (slice 2b); the other six tests of his item 50 (their text is not in this repository), his open
 answers on item 7 (similar names in different parts are not compared) and item 56 (what
 withdraw may do and who may do it).

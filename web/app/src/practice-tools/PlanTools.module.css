@@ -71,6 +71,10 @@
   gap: var(--space-2);
 }
 
+.box {
+  min-inline-size: 0;
+}
+
 .hit {
   display: flex;
   flex-direction: column;

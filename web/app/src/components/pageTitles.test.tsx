@@ -48,7 +48,7 @@ describe('page title', () => {
       root = null;
     }
   });
-  it.each([['/ask/', 'practiceAsk'], ['/reminders/', 'practiceReminders'], ['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers'], ['/accountant/', 'demoAccountant'], ['/tools/', 'demoTools'], ['/search/', 'demoSearch'], ['/notifications/', 'demoNotifications'], ['/documents/', 'demoDocuments'], ['/files/', 'demoFiles'], ['/connections/', 'demoConnections'], ['/memory/', 'demoMemory'], ['/console/controls/', 'demoControls']] as const)('names %s by its own words', async (url, block) => {
+  it.each([['/ask/', 'practiceAsk'], ['/reminders/', 'practiceReminders'], ['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers'], ['/notifications/', 'demoNotifications'], ['/documents/', 'demoDocuments'], ['/files/', 'demoFiles'], ['/connections/', 'demoConnections'], ['/memory/', 'demoMemory'], ['/console/controls/', 'demoControls']] as const)('names %s by its own words', async (url, block) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;
       await mount(<RouteTitle />, locale);
@@ -57,7 +57,7 @@ describe('page title', () => {
       root = null;
     }
   });
-  it.each([['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/settings/branding/', 'branding'], ['/settings/documents/', 'documents']] as const)('names %s', async (url, route) => {
+  it.each([['/accountant/', 'accountant'], ['/tools/', 'tools'], ['/search/', 'search'], ['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/settings/branding/', 'branding'], ['/settings/documents/', 'documents']] as const)('names %s', async (url, route) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;
       await mount(<RouteTitle />, locale);

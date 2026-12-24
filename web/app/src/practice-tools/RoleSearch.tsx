@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import ask from '../components/practice/Ask.module.css';
+import { PracticeStates } from '../components/practice/PracticeStates';
 import { inLocale } from '../components/practice/words';
 import practice from '../components/practice/Practice.module.css';
 import { recordHref } from '../records/href';
 import { Button, Select, TextField } from '../ui';
-import { leaveIfSignedOut, PlanState } from './PlanPage';
+import { leaveIfSignedOut } from './PlanPage';
 import { MOST, search, type Found, type Loaded, type RoleWord } from './port';
 import styles from './PlanTools.module.css';
 
@@ -49,11 +49,18 @@ export function RoleSearch() {
   const t = useTranslations('demoSearch');
   const locale = useLocale();
   const example = t('example');
-  const [text, setText] = useState(example);
+  // Until the visitor types, the box follows the page's language: the saved one is applied after the first drawing.
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? example;
   const [role, setRole] = useState<RoleWord>('owner');
+  const latest = useRef({ role, typed });
+  latest.current = { role, typed };
   const [roles, setRoles] = useState<Found['roles']>([]);
   const [answer, setAnswer] = useState<Loaded<Found> | null>(null);
   const asking = useRef<AbortController | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Only the search's own refusal is about the words or the role; a busy service or a refused plan is not the visitor's fault.
+  const wrong = answer?.kind === 'refused' && answer.code === 'PRACTICE-SEARCH' ? answer : null;
 
   const run = useCallback(async (as: RoleWord, words: string) => {
     asking.current?.abort();
@@ -65,12 +72,13 @@ export function RoleSearch() {
     setAnswer(found);
   }, []);
   useEffect(() => {
-    void run('owner', example);
+    void run(latest.current.role, latest.current.typed ?? example);
     return () => asking.current?.abort();
   }, [run, example]);
 
   const send = (e: FormEvent) => {
     e.preventDefault();
+    setAnswer(null); // old results must not stand under new words
     void run(role, text);
   };
   const as = (word: RoleWord) => {
@@ -81,12 +89,12 @@ export function RoleSearch() {
   return (
     <div className={practice.page}>
       <header className={practice.head}>
-        <h1 className={practice.title}>{t('title')}</h1>
+        <h1 ref={heading} tabIndex={-1} className={practice.title}>{t('title')}</h1>
         <p className={practice.intro}>{t('intro')}</p>
       </header>
       {roles.length ? (
         <form onSubmit={send} className={styles.search} autoComplete="off">
-          <TextField label={t('text')} value={text} maxLength={60} onChange={(e) => setText(e.target.value)} error={answer?.kind === 'refused' ? inLocale(answer.message, locale) : undefined} className={ask.box} />
+          <TextField label={t('text')} value={text} maxLength={60} onChange={(e) => setTyped(e.target.value)} error={wrong ? inLocale(wrong.message, locale) : undefined} className={styles.box} />
           <Select label={t('role')} hint={t('roleNote')} value={role} onChange={(e) => as(e.target.value as RoleWord)}>
             {roles.map((r) => (
               <option key={r.role} value={r.role}>{inLocale(r.label, locale)}</option>
@@ -95,7 +103,16 @@ export function RoleSearch() {
           <Button type="submit" variant="primary">{t('send')}</Button>
         </form>
       ) : null}
-      {answer?.kind === 'ready' ? <Results data={answer.data} /> : answer?.kind === 'refused' && roles.length ? null : <PlanState answer={answer} retry={() => void run(role, text)} />}
+      {answer?.kind === 'ready' ? <Results data={answer.data} /> : wrong && roles.length ? null : (
+        <PracticeStates
+          answer={answer}
+          retry={() => {
+            heading.current?.focus();
+            setAnswer(null);
+            void run(role, text);
+          }}
+        />
+      )}
     </div>
   );
 }

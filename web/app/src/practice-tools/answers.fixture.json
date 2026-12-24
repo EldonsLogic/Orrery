@@ -37,7 +37,7 @@
    }
   ],
   "total": 91,
-  "assistant": 83,
+  "assistant": 76,
   "levels": [
    31,
    38,
@@ -666,7 +666,7 @@
        "ar": "تغيير حالته"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": true,
       "roles": [
        0,
@@ -844,8 +844,8 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 2,
       "assistant": "asks",
@@ -951,7 +951,7 @@
        "ar": "تغيير حالته"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        2
@@ -1096,11 +1096,11 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        4
@@ -1208,7 +1208,7 @@
        "ar": "تغيير حالته"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": true,
       "roles": [
        0,
@@ -1370,8 +1370,8 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 2,
       "assistant": "asks",
@@ -1470,11 +1470,11 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        2
@@ -1568,11 +1568,11 @@
      },
      {
       "label": {
-       "en": "Submit",
-       "ar": "تقديم"
+       "en": "Confirm",
+       "ar": "تأكيد"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        2
@@ -1673,7 +1673,7 @@
        "en": "Dispatch"
       },
       "level": 3,
-      "assistant": "asks",
+      "assistant": "never",
       "conditional": false,
       "roles": [
        6
@@ -1721,8 +1721,8 @@
      },
      {
       "label": {
-       "ar": "استعلام مقياس",
-       "en": "Query a metric"
+       "en": "Look up a figure",
+       "ar": "الاطلاع على رقم"
       },
       "level": 0,
       "assistant": "reads",
@@ -1777,8 +1777,8 @@
      },
      {
       "label": {
-       "ar": "اقتراح تعديل المخطط",
-       "en": "Propose a Blueprint change"
+       "en": "Propose a change to the plan",
+       "ar": "اقتراح تعديل على الخطة"
       },
       "level": 4,
       "assistant": "never",
@@ -1815,8 +1815,8 @@
        "en": "Large sales order approval"
       },
       "applies": {
-       "en": "Sales order: Submit",
-       "ar": "أمر بيع: إرسال"
+       "en": "Sales order: Confirm",
+       "ar": "أمر بيع: تأكيد"
       },
       "when": [
        {
@@ -1848,8 +1848,8 @@
        "en": "Discount approval"
       },
       "applies": {
-       "en": "Sales order: Submit",
-       "ar": "أمر بيع: إرسال"
+       "en": "Sales order: Confirm",
+       "ar": "أمر بيع: تأكيد"
       },
       "when": [
        {
@@ -1881,8 +1881,8 @@
        "en": "Large purchase order approval"
       },
       "applies": {
-       "en": "Purchase order: Submit",
-       "ar": "أمر شراء: إرسال"
+       "en": "Purchase order: Confirm",
+       "ar": "أمر شراء: تأكيد"
       },
       "when": [
        {
@@ -1923,8 +1923,8 @@
        "en": "Credit note approval"
       },
       "applies": {
-       "en": "Credit note: Submit",
-       "ar": "إشعار دائن: إرسال"
+       "en": "Credit note: Confirm",
+       "ar": "إشعار دائن: تأكيد"
       },
       "when": [],
       "steps": [
@@ -2013,8 +2013,8 @@
      "ar": "الفوترة الإلكترونية"
     },
     "text": {
-     "en": "Your plan sets this. Seshna does not send invoices to a tax authority yet. “Sandbox” means the plan is set for testing, not for live invoices.",
-     "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."
+     "en": "Your plan sets this. Seshna does not send invoices to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
+     "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."
     },
     "rows": [
      {
@@ -2046,8 +2046,8 @@
      "ar": "ترقيم المستندات"
     },
     "text": {
-     "en": "The first number of each record type.",
-     "ar": "الرقم الأول لكل نوع من السجلات."
+     "en": "The first number your plan sets for each type of record. The practice company's records are numbered differently, such as CUST-001 and INV-0001.",
+     "ar": "الرقم الأول الذي تحدده خطتك لكل نوع من السجلات. سجلات الشركة التجريبية مرقّمة بشكل مختلف، مثل CUST-001 وINV-0001."
     },
     "rows": [
      {
@@ -2201,8 +2201,8 @@
      "ar": "دليل الحسابات"
     },
     "text": {
-     "en": "The list of accounts is not in this plan. Seshna has one for Saudi Arabia; the one for your country is not ready yet.",
-     "ar": "دليل الحسابات ليس ضمن هذه الخطة. لدى Seshna دليل للسعودية، أما دليل بلدك فليس جاهزًا بعد."
+     "en": "This page shows no list of accounts: your plan holds none, and the one list Seshna has is a draft for Saudi Arabia. An accountant must sign a company's list of accounts before it uses real data.",
+     "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna مسودة خاصة بالسعودية. ويجب أن يوقّع محاسب على دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."
     },
     "rows": [],
     "rules": []
@@ -2264,17 +2264,13 @@
      },
      "id": "CUST-003",
      "name": {
-      "ar": "الينابيع للتوزيع ذ.م.م",
-      "en": "Al Yanabee Distribution LLC"
+      "en": "Al Yanabee Distribution LLC",
+      "ar": "الينابيع للتوزيع ذ.م.م"
      },
      "matched": [
       {
        "ar": "اسم العميل",
        "en": "Customer name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     },
@@ -2286,17 +2282,13 @@
      },
      "id": "CUST-008",
      "name": {
-      "ar": "دار الوفاء للتوزيع ذ.م.م",
-      "en": "Dar Al Wafa Distribution LLC"
+      "en": "Dar Al Wafa Distribution LLC",
+      "ar": "دار الوفاء للتوزيع ذ.م.م"
      },
      "matched": [
       {
        "ar": "اسم العميل",
        "en": "Customer name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     },
@@ -2308,17 +2300,13 @@
      },
      "id": "SUP-001",
      "name": {
-      "ar": "الشروق للتوزيع ذ.م.م",
-      "en": "Al Shorouk Distribution LLC"
+      "en": "Al Shorouk Distribution LLC",
+      "ar": "الشروق للتوزيع ذ.م.م"
      },
      "matched": [
       {
        "ar": "اسم المورد",
        "en": "Supplier name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     }
@@ -2374,17 +2362,13 @@
      },
      "id": "SUP-001",
      "name": {
-      "ar": "الشروق للتوزيع ذ.م.م",
-      "en": "Al Shorouk Distribution LLC"
+      "en": "Al Shorouk Distribution LLC",
+      "ar": "الشروق للتوزيع ذ.م.م"
      },
      "matched": [
       {
        "ar": "اسم المورد",
        "en": "Supplier name"
-      },
-      {
-       "ar": "البريد الإلكتروني",
-       "en": "Email"
       }
      ]
     }

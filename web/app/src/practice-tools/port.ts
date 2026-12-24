@@ -1,8 +1,7 @@
 // Three pages worked out from the judge's own approved plan (WEB-062, slice E2): `GET /v1/demo/tools`, `GET /v1/demo/accountant` and
 // `POST /v1/demo/search`, same origin, proved by the session cookie. The answers are what tool_rows(), accountant_rows() and find() in
 // services/studio/practice return. Each is drawn only when it has the whole shape the page reads and says that it is a stand-in.
-import { askDemo, isStandIn, type Refusal } from '../components/practice/AskPort';
-import type { Text } from '../components/practice/port';
+import { ask, readCompany, type Refusal, type Text } from '../demo/company';
 import { isMatch, isObject, isOneOf, isText, listOf } from '../lib/liveData';
 
 export type Loaded<T> = { kind: 'ready'; data: T } | Refusal;
@@ -32,6 +31,8 @@ export type AccountantRows = { company: Text; sections: Section[] };
 
 const isLocal = (v: unknown): v is Text => isObject(v) && isText(v.en, 600) && isText(v.ar, 600);
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+/** An answer that does not say of itself that it is made up is not drawn. */
+const isStandIn = (v: Record<string, unknown>) => v.standIn === true && v.realSystemBuilt === false;
 
 const isMove = (v: unknown): v is Action['moves'][number] => isObject(v) && isLocal(v.label) && typeof v.person === 'boolean';
 const isAction = (v: unknown): v is Action =>
@@ -65,8 +66,8 @@ const isSection = (v: unknown): v is Section =>
   isObject(v) && isLocal(v.title) && (v.text === null || isLocal(v.text)) && listOf(v.rows, isRow) && listOf(v.rules, isRule);
 const isAccountantRows = (v: unknown): v is AccountantRows => isObject(v) && isStandIn(v) && isLocal(v.company) && listOf(v.sections, isSection);
 
-export const readTools = (signal: AbortSignal): Promise<Loaded<ToolRows>> => askDemo('/v1/demo/tools', isToolRows, { signal });
-export const readAccountant = (signal: AbortSignal): Promise<Loaded<AccountantRows>> => askDemo('/v1/demo/accountant', isAccountantRows, { signal });
+export const readTools = (signal: AbortSignal): Promise<Loaded<ToolRows>> => readCompany<ToolRows>('tools', isToolRows, signal);
+export const readAccountant = (signal: AbortSignal): Promise<Loaded<AccountantRows>> => readCompany<AccountantRows>('accountant', isAccountantRows, signal);
 /** The words go in the body, so no address, history or server log holds them. */
 export const search = (role: RoleWord, text: string, signal: AbortSignal): Promise<Loaded<Found>> =>
-  askDemo('/v1/demo/search', isFound(role), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, text }), signal });
+  ask('/v1/demo/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, text }), signal }, (body) => (isFound(role)(body) ? body : undefined));

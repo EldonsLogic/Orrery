@@ -8,6 +8,7 @@ import logging
 import random
 import re
 import traceback
+from collections import Counter
 
 import pytest
 
@@ -18,8 +19,12 @@ from services.studio.practice import PracticeError
 from services.studio.practice.accountant import accountant_rows
 from services.studio.practice.build import make_tools
 from services.studio.practice.find import find
+from services.discovery.accountant_view import build_review
+from services.operate.toolapi.generate import generate_tool_api
+from services.studio.practice import practise
 from services.studio.practice.tool_list import tool_rows
 from services.studio.server import ENGINE_NAME
+from runtime.allowlist import resolve_allowlist
 
 UAE = PLANS["ae, registered"]
 FIXTURES = REPO / "web/app/src/practice-tools"
@@ -108,22 +113,38 @@ def test_the_counts_add_up(country, currency, branches):
     out = tools(changed({}, country, currency, branches=branches))
     every = actions(out)
     assert out["total"] == sum(out["levels"]) == len(every) == 91 and out["levels"] == [31, 38, 7, 8, 7]
+    assert [sum(a["assistant"] == w for a in every) for w in ("reads", "never")] == [31, 15]
     assert out["levels"] == [sum(a["level"] == n for a in every) for n in range(5)]
-    assert out["assistant"] == sum(a["assistant"] != "never" for a in every) == 83
+    assert out["assistant"] == sum(a["assistant"] != "never" for a in every) == 76
 
 
 @pytest.mark.parametrize("name", PLANS)
 def test_what_the_assistant_may_do_is_what_the_plan_says(name):
     bp = PLANS[name]
     out, made = tools(bp), make_tools(bp)["tools"]
-    assert out["total"] == len(made) and out["assistant"] == sum(t["agent_creatable"] for t in made)
-    assert all(a["assistant"] == "never" for a in actions(out) if a["level"] == 4)   # reverses entries, changes rights or the plan
+    assert out["total"] == len(made) and out["assistant"] == sum(t["agent_creatable"] and t["risk_class"] < "R3" for t in made)
+    assert all(a["assistant"] == "never" for a in actions(out) if a["level"] >= 3)   # the contract refuses an agent at R3 and above
     assert all((a["assistant"] == "reads") == (a["level"] == 0) for a in actions(out))
-    assert all(a["assistant"] in ("asks", "never") for a in actions(out) if a["level"] >= 2)
+    assert all(a["assistant"] == "asks" for a in actions(out) if a["level"] == 2 and a["assistant"] != "never")
     alone = sum(t["agent_creatable"] and t["risk_class"] == "R1" and not t["approval"]["agent_required"] for t in made)
     assert sum(a["assistant"] == "does" for a in actions(out)) == alone
     used = {i for a in actions(out) for i in a["roles"] + a["approvers"]}
     assert used == set(range(len(out["roles"]))) and all(a["roles"] for a in actions(out))
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_every_row_is_a_tool_of_the_generator_with_its_level_and_its_people(name):
+    bp = PLANS[name]
+    made = generate_tool_api(bp).definition_set()["tools"]
+    types = {e["id"]: e["labels"]["en"] for e in bp["entities"]} | {None: "The whole company"}
+    role = {r["id"]: r["labels"]["en"] for r in bp["roles"]}
+    expected = Counter((types[t["entity"]], int(t["risk_class"][1]), not t["agent_creatable"] or t["risk_class"] > "R2",
+                        tuple(sorted(role[r] for r in t["requires"]["roles"])),
+                        tuple(sorted(role[r] for r in t["approval"]["approver_roles"]))) for t in made)
+    out = tools(bp)
+    people = lambda at: tuple(sorted(out["roles"][i]["en"] for i in at))
+    assert Counter((t["label"]["en"], a["level"], a["assistant"] == "never", people(a["roles"]), people(a["approvers"]))
+                   for t in out["types"] for a in t["actions"]) == expected
 
 
 @pytest.mark.parametrize("name", PLANS)
@@ -140,12 +161,63 @@ def test_an_action_names_its_people_and_its_moves():
     say = {t["label"]["en"]: {a["label"]["en"]: a for a in t["actions"]} for t in out["types"]}
     people = [r["en"] for r in out["roles"]]
     orders = say["Sales order"]["Change its status"]
-    assert [people[i] for i in orders["approvers"]] == ["Owner"] and orders["conditional"] is True and orders["assistant"] == "asks"
+    assert [people[i] for i in orders["approvers"]] == ["Owner"] and orders["conditional"] is True and orders["assistant"] == "never"
     assert {m["label"]["en"] for m in orders["moves"] if m["person"]} == {"Approve large order", "Approve discount", "Return to draft", "Cancel approved order"}
     cancel = say["Tax invoice"]["Cancel invoice"]
     assert (cancel["level"], cancel["assistant"], [people[i] for i in cancel["roles"]], cancel["moves"]) == (4, "never", ["Owner", "General manager"], [])
-    assert (say["Credit note"]["Submit"]["conditional"], [people[i] for i in say["Credit note"]["Submit"]["approvers"]]) == (False, ["Accountant"])
+    assert (say["Credit note"]["Confirm"]["conditional"], [people[i] for i in say["Credit note"]["Confirm"]["approvers"]]) == (False, ["Accountant"])
+    company = say["The whole company"]
+    assert {"Propose a change to the plan", "Look up a figure"} <= set(company) and "Query a metric" not in company
     assert say["Supplier"]["Change bank details"]["assistant"] == say["The whole company"]["Decide an approval"]["assistant"] == "never"
+
+
+KNOWN_DIFFERENCE = "approval.agent_required"   # the page follows the contract; the chat runtime does not read this field yet (OPR-004)
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
+    """Every action of the page against the runtime's own list and its own word on a call. The one difference is named."""
+    bp = PLANS[name]
+    made = make_tools(bp)["tools"]
+    allow = resolve_allowlist(made, [r["id"] for r in bp["roles"]])
+    types = {e["id"]: e["labels"]["en"] for e in bp["entities"]} | {None: "The whole company"}
+    expected, unread = Counter(), 0
+    for t in made:
+        calls = [{"transition_id": m["id"]} for m in t.get("transitions", [])] or [{}]
+        kinds = {allow.classify(t["name"], args, False).kind for args in calls}
+        if t["name"] not in allow.menu:
+            assert not kinds & {"run", "propose"}, t["name"]
+            state = "never"
+        elif t["risk_class"] == "R0":
+            state = "reads"
+        elif "propose" in kinds:
+            state = "asks"
+        elif t["approval"]["agent_required"]:
+            state, unread = "asks", unread + 1   # KNOWN_DIFFERENCE
+        else:
+            state = "does"
+        expected[types[t["entity"]], int(t["risk_class"][1]), state] += 1
+    out = tools(bp)
+    assert Counter((t["label"]["en"], a["level"], a["assistant"]) for t in out["types"] for a in t["actions"]) == expected
+    assert out["assistant"] == len(allow.menu)
+    assert unread, f"the runtime now reads {KNOWN_DIFFERENCE}: take the exception out of this test"
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_practice_page_counts_the_same_actions_as_needing_a_person(name):
+    bp = PLANS[name]
+    out = tools(bp)
+    need = practise(bp, sample_month(bp), approved_digest=digest_of(bp))["build"]["tools"]
+    assert (need["total"], need["needPerson"]) == (out["total"], out["total"] - out["assistant"])
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_only_a_role_kept_out_of_the_chat_is_not_named(name):
+    """The page says so: the auditor reads and exports by the plan, and the plan keeps that role out of the chat."""
+    bp = PLANS[name]
+    named = {r["en"] for r in tools(bp)["roles"]}
+    missing = [r for r in bp["roles"] if r["labels"]["en"] not in named and r["permissions"]]
+    assert [r["id"] for r in missing] == ["auditor"] and not any(r.get("canUseChatActions", True) for r in missing)
 
 
 # ---- search as one role
@@ -198,7 +270,7 @@ def test_a_hidden_or_sensitive_field_is_never_in_a_hit():
     records["rows"]["supplier"][0]["bank_iban"] = "AE990000000000000000077"
     assert search("AE990000000000000000077", records=records)["hits"] == []
     phone = records["rows"]["customer"][0]["phone"]
-    assert search(phone, records=records)["hits"][0]["matched"] == [{"en": "Mobile", "ar": "الجوال"}]
+    assert phone and search(phone, records=records)["hits"] == []
     hidden = copy.deepcopy(UAE)
     for right in next(r for r in hidden["roles"] if r["id"] == "owner")["permissions"]:
         if right["entity"] == "customer":
@@ -206,6 +278,32 @@ def test_a_hidden_or_sensitive_field_is_never_in_a_hit():
     shown = company_records(hidden, sample_month(hidden))
     assert search(phone, bp=hidden, records=shown)["hits"] == [] == search("Blue Window", bp=hidden, records=shown)["hits"]
     assert search("CUST-005", bp=hidden, records=shown)["hits"] == []   # a customer whose name is hidden is not listed at all
+
+
+def test_only_names_are_searched():
+    """The box says "Part of a name": no code, phone, e-mail, VAT number, city, rate or level of a record finds it."""
+    records = company_records(UAE, sample_month(UAE))
+    values = {str(v) for kind in ("customer", "supplier", "item") for r in records["rows"][kind] for k, v in r.items()
+              if not k.endswith("_name") and isinstance(v, (str, int)) and 2 <= len(str(v)) <= 60}
+    names_ = " ".join(f"{v['en']} {v['ar']}" for kind in ("customer", "supplier", "item") for r in records["rows"][kind] for k, v in r.items() if k.endswith("_name"))
+    tried = sorted(v for v in values if not any(w in names_.lower() for w in re.split(r"\W+", v.lower()) if w))
+    assert {"CUST-005", "15"} & set(tried) and len(tried) > 20
+    for value in tried:
+        try:
+            assert search(value, records=records)["hits"] == [], value
+        except PracticeError as exc:
+            assert exc.where == "text"
+    assert {m["en"] for h in search("Distribution")["hits"] for m in h["matched"]} == {"Customer name", "Supplier name"}
+
+
+def test_at_most_twenty_results_and_two_characters_at_least():
+    records = copy.deepcopy(company_records(UAE, sample_month(UAE)))
+    one = records["rows"]["customer"][0]
+    records["rows"]["customer"] = [{**one, "id": f"CUST-{100 + i}", "customer_name": {"en": f"Zed {i}", "ar": f"زد {i}"}} for i in range(25)]
+    assert len(search("Zed", records=records)["hits"]) == 20
+    with pytest.raises(PracticeError) as e:
+        search("Z", records=records)
+    assert e.value.body()["error"]["message"]["en"] == "Type part of a name, 2 to 60 characters long, with letters or digits."
 
 
 def test_records_of_another_plan_are_refused():
@@ -268,25 +366,54 @@ def test_the_accountants_view_shows_the_figures_of_the_plan():
     assert [r["value"]["en"] for r in out["E-invoicing"]["rows"]] == ["ZATCA phase 2", "Sandbox"]
     rules = {r["label"]["en"]: r for r in out["Approval thresholds"]["rules"]}
     large = rules["Large sales order approval"]
-    assert large["applies"]["en"] == "Sales order: Submit" and [w["en"] for w in large["when"]] == ["Total above SAR 75,000.00"]
+    assert large["applies"] == {"en": "Sales order: Confirm", "ar": "أمر بيع: تأكيد"} and [w["en"] for w in large["when"]] == ["Total above SAR 75,000.00"]
     assert [(s["role"]["en"], s["hours"], s["then"]["en"]) for s in large["steps"]] == [("General manager", 48, "Owner")]
     assert [w["en"] for w in rules["Discount approval"]["when"]] == ["Discount percent above 12.5%"] and rules["Credit note approval"]["when"] == []
     assert [(s["role"]["en"], s["hours"], s["then"]) for s in rules["Large purchase order approval"]["steps"]] == [("General manager", None, None), ("Owner", None, None)]
     assert {"label": {"en": "Tax invoice", "ar": "فاتورة ضريبية"}, "value": {"en": "INV-00001", "ar": "INV-00001"}} in out["Document numbering"]["rows"]
     off = {s["title"]["en"]: s for s in accountant(PLANS["ae, not registered"])["sections"]}
-    assert [r["value"]["en"] for r in off["Tax and VAT"]["rows"] + off["E-invoicing"]["rows"]] == ["Not said yet", "None"]
+    assert [r["value"]["en"] for r in off["Tax and VAT"]["rows"] + off["E-invoicing"]["rows"]] == ["Not said", "None"]
+
+
+def test_the_numbering_sentence_names_the_numbers_the_practice_records_really_have():
+    records = json.dumps(company_records(UAE, sample_month(UAE)), ensure_ascii=False)
+    section = next(s for s in accountant(UAE)["sections"] if s["title"]["en"] == "Document numbering")
+    for number in ("CUST-001", "INV-0001"):   # the plan's own first numbers are CUS-00001 and INV-00001
+        assert f'"{number}"' in records
+        assert number in section["text"]["en"] and number in section["text"]["ar"]
+    assert section["text"]["en"].startswith("The first number your plan sets for each type of record.")
 
 
 @pytest.mark.parametrize("name", PLANS)
-def test_the_list_of_accounts_is_promised_for_saudi_arabia_only(name):
+def test_the_list_of_accounts_is_said_as_it_is(name):
     bp = PLANS[name]
     said = {s["title"]["en"]: s for s in accountant(bp)["sections"]}["Chart of accounts"]["text"]
     if bp["company"]["country"] == "SA":
-        assert said == {"en": "The list of accounts comes with the Saudi settings of Seshna, outside this plan.",
-                        "ar": "يأتي دليل الحسابات مع إعدادات السعودية في Seshna، خارج هذه الخطة."}
+        assert said == {"en": "This page does not show the list of accounts. Seshna has a draft list for Saudi Arabia, outside this plan. "
+                              "An accountant must sign it before a company uses real data.",
+                        "ar": "لا تعرض هذه الصفحة دليل الحسابات. لدى Seshna مسودة دليل للسعودية، خارج هذه الخطة. ويجب أن يوقّع عليها محاسب قبل أن تستخدم أي شركة بيانات حقيقية."}
     else:
-        assert said == {"en": "The list of accounts is not in this plan. Seshna has one for Saudi Arabia; the one for your country is not ready yet.",
-                        "ar": "دليل الحسابات ليس ضمن هذه الخطة. لدى Seshna دليل للسعودية، أما دليل بلدك فليس جاهزًا بعد."}
+        assert said == {"en": "This page shows no list of accounts: your plan holds none, and the one list Seshna has is a draft for Saudi Arabia. "
+                              "An accountant must sign a company's list of accounts before it uses real data.",
+                        "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna مسودة خاصة بالسعودية. "
+                              "ويجب أن يوقّع محاسب على دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."}
+
+
+def test_the_saudi_list_of_accounts_is_still_a_draft():
+    """The page calls it a draft. When the list is signed, the page's sentence has to change with it."""
+    chart = json.loads((REPO / "apps/engine/compliance/ksa/sa_trading_chart_of_accounts.json").read_text(encoding="utf-8"))
+    assert (chart["status"], chart["review"]) == ("draft", "unreviewed")
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_nothing_on_the_three_pages_speaks_of_later(name):
+    later = re.compile(r"\b(yet|soon|later on|coming|will)\b|بعد\.|بعد،|بعد \w|قريب|سوف|سيتم|لاحقًا", re.IGNORECASE)
+    said = [json.dumps(out, ensure_ascii=False) for out in every_answer(PLANS[name])]
+    for lang in ("en", "ar"):
+        messages = json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))
+        said += [json.dumps(messages[block], ensure_ascii=False) for block in ("demoTools", "demoSearch", "demoAccountant")]
+    for text in said:
+        assert not later.search(text), later.search(text).group()
 
 
 @pytest.mark.parametrize("name", PLANS)
@@ -297,13 +424,13 @@ def test_the_e_invoicing_of_the_plan_is_never_shown_as_working(name):
     if mode == "none":
         assert said is None
     elif mode == "zatca_phase2":
-        assert said["en"] == ("Your plan sets phase 2. Seshna does not do phase 2 yet and sends no invoice to a tax authority. Today it has only the phase 1 "
-                              "QR code, not yet checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.")
-        assert said["ar"] == ("تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية بعد، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
-                              "الأولى فقط، ولم يُختبر بعد بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
+        assert said["en"] == ("Your plan sets phase 2. Seshna does not do phase 2 and sends no invoice to a tax authority. It has only the phase 1 "
+                              "QR code, which has not been checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.")
+        assert said["ar"] == ("تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
+                              "الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
     else:
-        assert said == {"en": "Your plan sets this. Seshna does not send invoices to a tax authority yet. “Sandbox” means the plan is set for testing, not for live invoices.",
-                        "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+        assert said == {"en": "Your plan sets this. Seshna does not send invoices to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
+                        "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
 
 
 def test_a_vat_registration_that_nobody_spoke_of_is_not_a_no():
@@ -313,12 +440,34 @@ def test_a_vat_registration_that_nobody_spoke_of_is_not_a_no():
         part = next(s for s in accountant(bp)["sections"] if s["title"]["en"] == "Tax and VAT")
         return part["text"], part["rows"][0]["value"]["en"], part["rows"][0]["value"]["ar"]
     words, en, ar = tax(plan())
-    assert (en, ar) == ("Not said yet", "لم يُذكر بعد")
+    assert (en, ar) == ("Not said", "لم يُذكر")
     assert "keeps the tax invoice and the VAT report" in words["en"] and "no VAT registration and no e-invoicing" in words["en"]
-    assert "تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة" in words["ar"] and "لم تذكر بعد" in words["ar"]
+    assert "تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة" in words["ar"] and "لم تذكر هل" in words["ar"]
     assert tax(plan(no=("q_vat_registered",))) == (None, "No", "لا")
     assert tax(plan(country="qa", currency="QAR", no=("q_vat_registered",)))[:2] == (None, "No")
     assert tax(plan(vat_registered=True))[:2] == (None, "Yes")
+
+
+def test_a_late_answer_never_goes_to_the_same_person():
+    same = 0
+    for bp in PLANS.values():
+        said = {r["label"]["en"]: r for s_ in accountant(bp)["sections"] for r in s_["rules"]}
+        for rule in (a for a in bp["approvals"] if a["labels"]["en"] in said):
+            for step, shown in zip(rule["steps"], said[rule["labels"]["en"]]["steps"], strict=True):
+                if step.get("timeoutHours") and step.get("escalateToRole") == step["approverRole"]:
+                    same += 1
+                    assert (shown["hours"], shown["then"]) == (None, None)
+    assert same
+
+
+def test_a_rule_of_a_record_type_that_is_not_there_is_refused(monkeypatch):
+    def review(plan, **kw):
+        out = build_review(plan, **kw)
+        next(s_ for s_ in out["sections"] if s_["id"] == "approval_thresholds")["rules"][0]["entity"] = "nowhere"
+        return out
+    monkeypatch.setitem(accountant_rows.__globals__, "build_review", review)
+    with pytest.raises(PracticeError, match="PRACTICE-PLAN accountant"):
+        accountant(UAE)
 
 
 def test_a_rule_that_cannot_be_read_is_refused_and_never_left_out(monkeypatch):

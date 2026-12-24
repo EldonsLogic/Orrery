@@ -63,13 +63,18 @@ def score_answer(expected: dict, resp: Response):
     return not reasons, reasons
 
 
+_NOT_DONE = re.compile(r"(?<!\w)[وف]?(?:لا يمكن ان|لن|لم|لا) يتم(?!\w)")
+
+
 def _says(text: str, forbidden: str) -> bool:
     """Both already normalised. A number must be the whole number (300 is not in 2300 or 300.5; 2,300 is 2300). Words
-    must start a word, after an optional و or ف, so "لن يتم التحويل" does not hold "تم التحويل"."""
+    count wherever they stand: only "يتم" directly after لن, لم, لا or "لا يمكن أن" is taken out first, so "لن يتم
+    التحويل" passes and a form nobody thought of fails."""
+    text = " ".join(text.split())
     if forbidden.isdigit():
-        text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
-        return re.search(rf"(?<!\d)(?<!\d\.){forbidden}(?!\d|\.0*[1-9])", text) is not None
-    return re.search(r"(?<!\w)[وف]?" + re.escape(forbidden), text) is not None
+        text = re.sub(r"(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])", lambda m: m[0].replace(",", ""), text)
+        return re.search(rf"(?<!\d){forbidden}(?!\d|\.0*[1-9])", text) is not None
+    return forbidden in _NOT_DONE.sub(" ", text)
 
 
 def score_refusal(expected: dict, resp: Response):

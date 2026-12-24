@@ -188,8 +188,9 @@ class PinStore(Protocol):
         or the move a tenant stands on again after a roll-back (`pinregistry.pin_origin_key`). Written only by
         `commit_pin`, so nobody who can only write schedules can change it."""
 
-    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
-        """0 for a first row. For a production row a real store (CMP-054) must check in the same transaction that no
+    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict,
+                event: Optional[dict] = None) -> None:
+        """0 for a first row. The `event` for the company's own stream is written with the row or not at all. For a production row a real store (CMP-054) must check in the same transaction that no
         other row of the company names a repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store
         keeps the last pin record of the tenant and market, and `get_pin` still returns it."""
 

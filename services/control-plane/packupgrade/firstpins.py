@@ -169,9 +169,11 @@ class FirstPins:
             body = {"action": "country_pack.pin.removed", "tenantId": tenant_id, "countryCode": country,
                     "source": "repo", "fromVersion": version, "toVersion": None, "pinSeq": pin["pinSeq"],
                     "rowSeq": seq, "requestId": request_id, "reasonRef": reason_ref, "actor": changed_by}
+            event = self.reg._event(row, {**pin, "version": None, "changeKind": "removed", "auditId": audit_id,
+                                          "changedAt": new["changedAt"]}, version, [])
             store = self.reg.store
             return self.reg._put(store.put_row, lambda: store.get_row(tenant_id, country), tenant_id, country,
-                                 row["rowSeq"], new, audit_id=audit_id, body=body, conflict="row_changed",
+                                 row["rowSeq"], new, event, audit_id=audit_id, body=body, conflict="row_changed",
                                  written={"status": "removed", "fromVersion": version, "rowSeq": seq,
                                           "auditId": audit_id})
         except _Refused as e:

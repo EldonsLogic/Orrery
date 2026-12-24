@@ -290,8 +290,9 @@ class PinRegistry:
     def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
                 schedule_ref=None, approval_use=None, schedule_move=None, recheck=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
-        fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs between the two: what it refuses is not
-        written, and the intent gets its `aborted` entry; for a signed pin it returns the newest index, read again."""
+        fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs
+        between the two: what it refuses is not written, and the intent gets its `aborted` entry; for a signed pin it
+        returns the newest index, read again."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         last = pin or _read(self.store.get_pin, tenant_id, country)
         _need(last is None or _int(last.get("pinSeq")), "registry_unavailable")
@@ -336,8 +337,9 @@ class PinRegistry:
     @staticmethod
     def _event(row, pin, from_version, follow_ups) -> dict:
         """The company's own record of its pin change, `country_pack.pin_changed` (ADR-0071 section 5, ADR-0093 section
-        9), written with the pin or not at all. It carries the change's one audit id and never a staff id, a reason or
-        an approver. The store that sends it adds the company's `sequence`."""
+        9), written with the pin or not at all; when a draft is removed, with the row that loses it. It carries the
+        change's one audit id and never a staff id, a reason or an approver. The store that sends it adds the company's
+        `sequence`."""
         data = {"country": pin["countryCode"], "pack_id": pin["packId"], "from_version": from_version,
                 "to_version": pin["version"], "source": pin["source"], "change_kind": pin["changeKind"],
                 "pin_seq": pin["pinSeq"], "site_class": row["siteClass"]}

@@ -329,7 +329,7 @@ class FakePinStore:
             self.lose_put = False
             raise TimeoutError("lost answer")
 
-    def put_row(self, tenant_id, country, expected_row_seq, row):
+    def put_row(self, tenant_id, country, expected_row_seq, row, event=None):
         self._hook(self, "on_put_row")
         if self.fail_put:
             self.put_tried = True  # reads fail from here on (fail_reads_after_put)
@@ -338,6 +338,7 @@ class FakePinStore:
         if (cur["rowSeq"] if cur else 0) != expected_row_seq:
             raise StoreConflict("conflict")
         self.rows[(tenant_id, country)] = copy.deepcopy(row)
+        self.events += [copy.deepcopy(event)] if event else []
         self._lost()
 
     def put_floor(self, country, key_env, expected_floor_seq, floor):

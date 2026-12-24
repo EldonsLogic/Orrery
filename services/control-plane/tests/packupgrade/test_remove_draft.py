@@ -1,5 +1,7 @@
 """CMP-047, second review of #1008 (N1): a company leaves its draft pack without a signed one, by a founder's audited
 removal. All data is fictional."""
+import json
+
 import pytest
 
 from pu_support import ACC, D3, FDR, OTHER, T0, stamp
@@ -35,6 +37,31 @@ def test_the_audit_entry_says_who_when_and_why(r):  # noqa: F811
         "country_pack.pin.removed", "intent", stamp(T0), "reason:goes-live-in-ae", FDR)
     assert (entry["tenantId"], entry["countryCode"], entry["source"], entry["fromVersion"], entry["toVersion"]) == (
         "tenant-s", "SA", "repo", "0.1.0", None)
+
+
+def test_the_company_gets_its_own_event_in_the_same_write(r):  # noqa: F811
+    r.pin_repo()
+    out = remove(r)
+    event = r.store.events[-1]
+    assert len(r.store.events) == 2 and event["event_id"] != r.store.events[0]["event_id"]
+    assert (event["type"], event["tenant_id"], event["occurred_at"], event["trace"]) == (
+        "country_pack.pin_changed", "tenant-s", stamp(T0), {"audit_id": out["auditId"]})
+    assert event["data"] == {"country": "SA", "pack_id": "sa", "from_version": "0.1.0", "to_version": None,
+                             "source": "repo", "change_kind": "removed", "pin_seq": 1, "site_class": "sandbox"}
+    assert not any(private in json.dumps(event) for private in (FDR, FOUNDER["tokenId"], "reason:"))
+
+
+@pytest.mark.parametrize("fault", ["fail_put", "race"])
+def test_a_removal_that_was_not_written_leaves_no_event(r, fault):  # noqa: F811
+    r.pin_repo()
+    if fault == "fail_put":
+        r.store.fail_put = True
+        with pytest.raises(OSError):
+            remove(r)
+    else:
+        r.store.on_put_row = lambda: r.store.rows[("tenant-s", "SA")].update(rowSeq=9)
+        refused(remove(r), "row_changed", False)
+    assert [e["data"]["change_kind"] for e in r.store.events] == ["initial"]
 
 
 def test_the_number_of_the_next_pin_goes_on(r):  # noqa: F811

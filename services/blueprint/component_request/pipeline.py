@@ -2,8 +2,8 @@
 
 Agents propose, humans decide (ADR-0048). The model only drafts, through an injected DraftingPort; the draft is
 validated and never trusted. The risk class is never inferred from a name: policy.py proves a need plain or parks it as
-`needs_human_classification` for a verified human (who can never attest `plain` over a money field). Approval is a human
-act, never automatic, and builds nothing: BPL-017 writes code later. Time is the caller's: every method takes `now`
+`needs_human_classification` for a verified human (who can never attest `plain` over a money field). Approval takes two
+different people, one of them a founder (Q-420), is never automatic, and builds nothing: BPL-017 writes code later. Time is the caller's: every method takes `now`
 (UTC, `YYYY-MM-DDTHH:MM:SSZ`). The record history is append-only. Records are global ("built once for everyone"): they
 hold no tenant text, only opaque tenant references with pattern-restricted evidence ids.
 
@@ -30,7 +30,7 @@ from .codes import RequestError
 from .draft import DraftingPort, classify_draft, digest, validate_draft
 from .text import clean, injection, per_client, personal_data, scope_hits
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"      # 2: `approvals`, two approvers (Q-420). A record of format 1 is refused, never read as approved
 
 
 GAP_KINDS_CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "gap-analysis-kinds.json"
@@ -78,6 +78,7 @@ MAX_DRAFT_ATTEMPTS = 3
 MAX_CLOCK_JUMP = timedelta(hours=1)
 HOST_SKEW = timedelta(minutes=5)
 DEFAULT_MIN_TENANTS = 2
+APPROVERS = 2                   # two different people, one of them a founder (Q-420, Eldon 2026-12-24 on PR 921, item 55)
 MIN_KEY_BYTES = 32
 REJECT_REASONS = ("not_generalisable", "duplicate", "out_of_scope", "quality", "other")
 REOPEN_REJECT_REASONS = {"quality", "other"}
@@ -104,7 +105,7 @@ SHAPE = {"manifest": ["id", "version", "kind (configurable)", "name {ar,en}", "d
          "generalisation": ["rationale", "tenant_specific (false)"]}
 _RECORD_KEYS = {"schema", "id", "request_key", "status", "need", "requirement_ids", "tenants", "flags", "requested_by", "created_at",
                 "draft", "draft_digest", "draft_attempts", "drafted_by", "submitted_by", "generalisation", "classification",
-                "refusal", "decision", "history", "key_id", "draft_key_id", "seal"}
+                "refusal", "approvals", "decision", "history", "key_id", "draft_key_id", "seal"}
 _MODEL_KEYS = {"id", "version", "kind", "name", "description", "provides", "requires", "parameters", "tests",
                "engineCompatibility", "i18n", "dataHandling"}
 
@@ -189,16 +190,20 @@ class ComponentRequests:
     approved record fail closed (CRQ-022). A key that is not bytes of 32 or more, an empty or non-text key id, an empty
     `integrity_keys` and a `key_id` that names no key are a ValueError here, so a badly configured host does not start.
     `host_now`, when given, returns the host's UTC time and bounds every `now`.
+    `founders` returns the ids of the people who are founders now (identity `founder_ids`). It is asked at every approval;
+    without it, or when it fails or names nobody, nothing can be approved (CRQ-026).
     """
 
     def __init__(self, drafter: DraftingPort, library: Any, *, owner_github: str, reviewer_roles=DEFAULT_REVIEWER_ROLES,
                  licence_spdx: str = "LicenseRef-Proprietary", engine: dict | None = None,
                  min_tenants: int = DEFAULT_MIN_TENANTS, integrity_key: bytes | None = None,
-                 integrity_keys: dict | None = None, key_id: str | None = None, host_now: Callable[[], str] | None = None):
+                 integrity_keys: dict | None = None, key_id: str | None = None, host_now: Callable[[], str] | None = None,
+                 founders: Callable[[], Any] | None = None):
         self._drafter, self._library = drafter, library
         self._roles = frozenset(reviewer_roles)
         self._fixed = {"owner": {"github": owner_github}, "licence": {"spdx": licence_spdx}}
         self._engine, self._min_tenants, self._host_now = engine, min_tenants, host_now
+        self._founders = founders
         # master keys by id, for rotation: the seal, the draft digest and the tenant hash each use their own derived key (R5)
         self._keys, self._active = _key_ring(integrity_key, integrity_keys, key_id)
         self._records: dict[str, dict] = {}
@@ -261,6 +266,7 @@ class ComponentRequests:
                    or r["need"].get("kind") not in KINDS or not isinstance(r["need"].get("ref"), str)
                    or not isinstance(r["tenants"], dict) or not isinstance(r["flags"], list)
                    or not isinstance(r["generalisation"], dict) or not isinstance(r["classification"], dict)
+                   or not isinstance(r["approvals"], list) or not all(isinstance(a, dict) for a in r["approvals"])
                    or not (r["decision"] is None or isinstance(r["decision"], dict))
                    or (r["status"] == codes.REFUSED) != isinstance(r["refusal"], dict)
                    or (r["status"] in (codes.DRAFTED, codes.IN_REVIEW, codes.APPROVED) and r["draft"] is None))
@@ -330,7 +336,7 @@ class ComponentRequests:
                "generalisation": {"attested_by": None, "attested_at": None},
                "classification": {"need_attested_by": None, "need_attested_at": None, "draft": None,
                                   "draft_attested_by": None, "draft_attested_at": None, "draft_attested_digest": None},
-               "refusal": None, "decision": None, "history": [], "key_id": None, "draft_key_id": None, "seal": None}
+               "refusal": None, "approvals": [], "decision": None, "history": [], "key_id": None, "draft_key_id": None, "seal": None}
         self._records[rid] = rec
         self._add_evidence(rec, tenant, g["evidence"])
         self._event(rec, now, by, "requested", detail={"tenant": tenant})
@@ -522,13 +528,16 @@ class ComponentRequests:
         self._human(rec, reviewer)
         if rec["status"] not in (codes.DRAFTED, codes.IN_REVIEW):
             raise RequestError(codes.BAD_TRANSITION, "only a drafted or in-review request can be attested")
+        if reviewer.id.lower() in {a["by"].lower() for a in rec["approvals"]}:
+            raise RequestError(codes.SELF_APPROVAL, "who approved this request may not attest it as well")
         rec["generalisation"]["attested_by"], rec["generalisation"]["attested_at"] = reviewer.id, now
         self._event(rec, now, reviewer, "attested")
         return self._out(rec)
 
     @_sealed
     def approve(self, request_id: str, reviewer: Actor, now: str) -> dict:
-        """Record a human approval. Never automatic; re-checks the need and re-validates the stored draft first. Builds nothing."""
+        """Record one human approval. The second one, by another person, approves the request; one of the two is a founder
+        (Q-420). Never automatic; every approval re-checks the need and re-validates the stored draft. Builds nothing."""
         if not self._keys:
             raise RequestError(codes.INTEGRITY, "no integrity key configured: an approval cannot be trusted")
         if self._host_now is None:
@@ -537,11 +546,30 @@ class ComponentRequests:
         self._tick(now, rec)
         self._human(rec, reviewer, approving=True)
         self._need(rec, codes.IN_REVIEW, codes.APPROVED)
+        if reviewer.id.lower() in {a["by"].lower() for a in rec["approvals"]}:
+            raise RequestError(codes.SAME_APPROVER, "this person has approved it already: the second approval needs another person")
         self._verify(rec)
+        founder = reviewer.id.lower() in self._founder_ids()
+        if rec["approvals"] and not founder and not any(a["founder"] is True for a in rec["approvals"]):
+            raise RequestError(codes.FOUNDER_NEEDED, "one of the two approvers must be a founder")
+        covers = {"draft_digest": rec["draft_digest"], "need": dict(rec["need"])}
+        rec["approvals"].append({"by": reviewer.id, "at": now, "founder": founder, **covers})
+        if len(rec["approvals"]) < APPROVERS:
+            self._event(rec, now, reviewer, "approval_recorded")
+            return self._out(rec)
         self._move(rec, codes.APPROVED, now, reviewer, "approved")
-        rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "approved", "draft_digest": rec["draft_digest"],
-                           "need": dict(rec["need"])}
+        rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "approved", **copy.deepcopy(covers)}
         return self._out(rec)
+
+    def _founder_ids(self) -> set:
+        try:
+            ids = self._founders()
+            ok = isinstance(ids, (list, tuple, set, frozenset)) and ids and all(isinstance(i, str) for i in ids)
+        except Exception:                                       # no list or a failing one: nobody is a founder
+            ok = False
+        if not ok:
+            raise RequestError(codes.FOUNDER_NEEDED, "the list of founders is missing, empty or cannot be read")
+        return {i.lower() for i in ids}
 
     @_sealed
     def reject(self, request_id: str, reviewer: Actor, now: str, reason: str) -> dict:
@@ -567,7 +595,7 @@ class ComponentRequests:
         if not ok:
             raise RequestError(codes.BAD_TRANSITION, "only a parked or quality-rejected request can be reopened")
         self._move(rec, codes.REQUESTED, now, reviewer, "reopened")
-        rec.update(draft=None, draft_digest=None, draft_attempts=0, drafted_by=None, submitted_by=None, decision=None,
+        rec.update(draft=None, draft_digest=None, draft_attempts=0, drafted_by=None, submitted_by=None, approvals=[], decision=None,
                    generalisation={"attested_by": None, "attested_at": None},
                    classification={"need_attested_by": None, "need_attested_at": None, "draft": None,
                                    "draft_attested_by": None, "draft_attested_at": None, "draft_attested_digest": None})

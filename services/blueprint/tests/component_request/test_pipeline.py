@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from cr_support import ask, forge, AGENT, TEN, TEN2, RID, KEY, build, CLERK, REVIEWER, T0, T1, T2, T3, gap, good_draft
+from cr_support import approve, ask, forge, AGENT, TEN, TEN2, RID, KEY, build, CLERK, REVIEWER, T0, T1, T2, T3, gap, good_draft
 
 from component_request import Actor, RequestError, codes, digest, label, validate_draft
 from component_request.pipeline import REJECT_REASONS
@@ -21,10 +21,10 @@ def test_full_path_needs_a_human_and_records_history():
     r = to_review(s)
     assert r["status"] == "in_review" and r["draft"]["manifest"]["certification"]["level"] == "draft"
     assert r["draft"]["manifest"]["origin"] == {"source": "component_factory", "requestId": r["id"]}
-    r = s.approve(r["id"], REVIEWER, T3)
+    r = approve(s, r["id"], T3)
     assert r["status"] == "approved" and r["decision"]["by"] == "founder-b"
-    assert [h["to"] for h in r["history"]] == ["requested", "drafted", "in_review", "approved"]
-    assert [h["seq"] for h in r["history"]] == [1, 2, 3, 4]
+    assert [h["to"] for h in r["history"]] == ["requested", "drafted", "in_review", "in_review", "approved"]
+    assert [h["seq"] for h in r["history"]] == [1, 2, 3, 4, 5]
 
 
 def _sys(**kw):

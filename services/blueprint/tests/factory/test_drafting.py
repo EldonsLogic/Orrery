@@ -71,7 +71,9 @@ def forge(source, fn):
     """Change a stored record as a writer who holds the seal key: digest, decision and seal are made to match again."""
     rec = source._records[CR.RID]
     fn(rec)
-    rec["draft_digest"] = rec["decision"]["draft_digest"] = source._draft_digest(rec, rec["draft"])
+    rec["draft_digest"] = source._draft_digest(rec, rec["draft"])
+    for x in (rec["decision"], *rec["approvals"]):
+        x["draft_digest"] = rec["draft_digest"]
     source._seal(rec)
 
 
@@ -81,13 +83,14 @@ def approve(source, r=None):
         CR.ask(source, CR.gap(), CR.T0)
         source.draft(CR.RID, CR.T1, CR.AGENT)
         source.submit_for_review(CR.RID, CR.T2, CR.CLERK)
-        source.approve(CR.RID, CR.REVIEWER, CR.T3)
+        CR.approve(source, CR.RID, CR.T3)
     if r is not None and r != REQ:
         def edit(rec):
             rec["draft"]["manifest"].update(id=r["component_id"], description=r["description"])
             rec["draft"]["manifest"]["name"]["en"] = r["title"]
             rec["need"].update(r["need"])
-            rec["decision"]["need"].update(r["need"])
+            for x in (rec["decision"], *rec["approvals"]):
+                x["need"].update(r["need"])
         forge(source, edit)
     return CR.RID
 

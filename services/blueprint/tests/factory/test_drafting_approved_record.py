@@ -53,7 +53,7 @@ def test_the_approved_sealed_record_is_drafted_and_traced(env, tmp_path):
     out = e[0].draft(RID, NOW)
     assert out.status == "drafted", (out.code, out.reason)
     want = {"id": RID, "version": "0.1.0", "draft_digest": before["draft_digest"], "seal": before["seal"],
-            "key_id": before["key_id"], "approved_by": "founder-b", "approved_at": CR.T3}
+            "key_id": before["key_id"], "approved_by": ["reviewer-c", "founder-b"], "approved_at": CR.T3}
     on_disk = json.loads((out.draft_dir / "draft.json").read_text(encoding="utf-8"))
     assert out.record["approved_record"] == want == on_disk["approved_record"] and on_disk["record_id"] == RID
     assert all(r["approved_record"] == want for r in e[3])                       # the pending record and the final one
@@ -524,3 +524,36 @@ def test_another_approved_version_is_another_draft_and_another_call(env, tmp_pat
     assert (a.status, b.status) == ("drafted", "drafted") and a.draft_dir != b.draft_dir
     assert sent[0]["idempotency_key"] != sent[1]["idempotency_key"]
     assert a.record["approved_record"]["draft_digest"] != b.record["approved_record"]["draft_digest"]
+
+
+# ---- two approvers, one of them a founder (Q-420) ---------------------------------------------------------------------
+def test_one_approval_is_not_enough(env, tmp_path):
+    s = at_status("in_review")
+    s.approve(RID, CR.REVIEWER, CR.T3)
+    e = env(source=s)
+    refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, "status_in_review", tmp_path)
+
+
+def _event(r, **kw):
+    next(h for h in r["history"] if h["event"] == "approval_recorded").update(kw)
+
+
+@pytest.mark.parametrize("fn,reason", [
+    (lambda r: r["approvals"].pop(0), "two_approvers_needed"),                              # the old format: one approver
+    (lambda r: r.update(approvals=[]), "two_approvers_needed"),
+    (lambda r: r["approvals"].append(dict(r["approvals"][0], by="reviewer-e")), "two_approvers_needed"),
+    (lambda r: (r["approvals"][0].update(by=" Founder\u200b-B"), _event(r, actor=" Founder\u200b-B")), "two_approvers_needed"),
+    (lambda r: (r["approvals"][0].update(by=""), _event(r, actor="")), "two_approvers_needed"),
+    (lambda r: r["approvals"][0].update(by="reviewer-e"), "two_approvers_needed"),          # no such event in the history
+    (lambda r: _event(r, actor_kind="agent"), "two_approvers_needed"),
+    (lambda r: r["approvals"].reverse(), "two_approvers_needed"),                           # the last one is not the decision
+    (lambda r: r["approvals"][0].update(draft_digest="0" * 64), "decision_not_for_this_draft"),
+    (lambda r: r["approvals"][0]["need"].update(ref="other"), "decision_not_for_this_draft"),
+    (lambda r: r["approvals"][1].update(founder=False), "founder_approval_needed"),
+    (lambda r: r["approvals"][1].update(founder="yes"), "founder_approval_needed")])
+def test_two_approvals_are_checked_again_here_even_when_the_seal_is_right(env, tmp_path, fn, reason):
+    s = store()
+    T.approve(s)
+    CR.forge(s, RID, fn, reseal=True)
+    e = env(source=s)
+    refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, reason, tmp_path)

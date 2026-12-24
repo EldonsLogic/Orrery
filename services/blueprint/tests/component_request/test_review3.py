@@ -3,7 +3,7 @@ import sys
 from dataclasses import dataclass
 
 import pytest
-from cr_support import AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, FakeLibrary, ask, build, gap, good_draft
+from cr_support import approve, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, FakeLibrary, ask, build, gap, good_draft
 
 from component_request import Actor, RequestError, codes, policy, validate_draft
 from component_request.draft import classify_draft
@@ -39,7 +39,8 @@ def test_an_attester_may_not_approve(system, what):
     with pytest.raises(RequestError) as e:
         s.approve(rid, human("attester-1"), T3)
     assert e.value.code == codes.SELF_APPROVAL
-    assert s.approve(rid, human("a-fourth-person"), T3)["status"] == "approved"
+    s.approve(rid, human("a-fourth-person"), T3)
+    assert s.approve(rid, REVIEWER, T3)["status"] == "approved"
 
 
 # R2: money hidden in allowed field types
@@ -129,7 +130,7 @@ def test_keys_are_separated_and_rotate(system):
     s.submit_for_review(rid, T2, CLERK)
     r = s.get(rid)
     assert r["key_id"] == "k2" and r["draft_key_id"] == "k1"              # resealed under the new key, draft digest keeps its key
-    assert s.approve(rid, REVIEWER, T3)["status"] == "approved"
+    assert approve(s, rid, T3)["status"] == "approved"
     del s._keys["k1"]                                                      # key withdrawn: the draft can no longer be trusted
     with pytest.raises(RequestError):
         s.get(rid)

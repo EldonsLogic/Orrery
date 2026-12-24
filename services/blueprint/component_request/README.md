@@ -4,15 +4,18 @@ Turns a gap analysis `component_request` (DSC-006) into a `ComponentRequest` rec
 
 ```python
 from component_request import Actor, ComponentRequests
-reqs = ComponentRequests(drafting_port, library_registry, owner_github="...", integrity_key=host_key)
+reqs = ComponentRequests(drafting_port, library_registry, owner_github="...", integrity_key=host_key, host_now=clock,
+                         founders=identity_repo.founder_ids)
 out = reqs.intake(gap_request, principal, now)      # created | refused | duplicate | in_library
 reqs.draft(id, now, actor); reqs.submit_for_review(id, now, actor)
-reqs.approve(id, Actor("human", "b", ("component_reviewer",), True), now)   # or reject(id, reviewer, now, reason)
+reqs.approve(id, Actor("human", "b", ("component_reviewer",), True), now)   # still in_review: the first of two
+reqs.approve(id, Actor("human", "c", ("component_reviewer",), True), now)   # approved; or reject(id, reviewer, now, reason)
 ```
 `now` is the caller's clock (`YYYY-MM-DDTHH:MM:SSZ`, never earlier than the last event). `DraftingPort.draft(brief)` is the only model call.
 
 ## Rules
 - Status: `requested -> drafted -> in_review -> approved | rejected`, plus `refused` (routed to a human-built path, reason code, ar/en labels), `needs_human_classification` (not provably plain: parked) and `drafting_failed` (three drafter failures park it; a human `reopen` restores it, or a quality-rejected one, and clears every attestation). History is append-only. Approval is never automatic: only a verified human with a reviewer role who is not the requester, drafter, submitter or any attester of the need, draft or generalisation (ids case-insensitive); the need and stored draft are re-judged first.
+- **Two approvers** (Q-420; Eldon, 2026-12-24, on #921 item 55). `approve` is called by two different people. The first call is recorded and the request stays `in_review`; the second approves it. One of the two is a founder: someone the host's `founders()` names at that moment, never a role or a name in the request. Both pass the same checks. Refused: the same person twice (`CRQ-025`), two people who are not founders, or a founder list that is missing, empty or unreadable (`CRQ-026`). Who approved may not attest afterwards. A reopen clears the approvals. A third person reviews the drafted code (`factory/promotion.py`). The store compares ids: two accounts of one person count as two people here, so the host passes one id per person.
 - **Plain is proven, never inferred from a name** (`policy.py`, reviewed Tool API tables first). Verdicts: `refuse` (reviewed ledger or stock entity, identity domain, sensitive data such as iban, national id, password, passport, salary, card, secret in English or Arabic, or a restricted word: the normalised word lists with plural stems, split letters, confusables and Arabic broken plurals are a secondary deny only), `plain` (every word of the name is benign vocabulary and every field is allow-listed: text, long_text, date, datetime, select with a closed options list, checkbox, link to a plain entity, attachment), `unproven` (anything else, including any money, decimal, percent, integer or boolean field). Unproven is parked, not refused: a verified human `attest_risk_class` says `plain` (the request goes on; the draft attestation is bound to the draft digest) or another class (routed to the human-built path). A human can never attest `plain` for a draft with a money-typed field. The pipeline never takes a risk class from the model.
 - AI drafts may provide only `entity`, `screen`, `report` and `print_format` artifacts; permissions only read, list, create, update, export for tenant role names; `requires` only on library manifests whose artifacts all prove plain; test paths under `tests/` with no dot segments; the draft must provide the need it was drafted for. Workflow and component-binding needs are not draftable.
 - Kinds: `entity`, `workflow`, `report`, `component`, `integration` and `platform` (configurable, never drafted by a model: refused at once as `unclassified`, or `forbidden_scope` when hinted rigid, route `human_built`), and the rigid-zone `compliance`, `vat`, `payroll`, `wps` (BPL-071). A rigid-zone request is recorded and refused at once (`forbidden_scope`, route `human_built`), whatever its `kind_hint`; it is re-judged on every draft and approval, so it never reaches a model, a component or production. Any other kind is malformed.
@@ -25,6 +28,6 @@ reqs.approve(id, Actor("human", "b", ("component_reviewer",), True), now)   # or
 
 Keys: `integrity_key` (or `integrity_keys` by id plus `key_id`) is a master key; the seal, the draft digest and the tenant hash each use their own derived key, records carry `key_id` and `draft_key_id`, so a key can rotate. A key must be bytes of at least 32; a weak key, an empty key id or an empty ring stops the start. `approve` also needs `host_now`. The Principal must be the real `agui.ports.Principal`. Link targets also consult library manifests that declare ledger, stock or permission classes; words of the reviewed table never make a new name plain.
 
-Reason codes `CRQ-001..017` in `codes.py`, labels in `labels.json` (ar and en, same keys; tested). Open: Q-420 to Q-433.
+Reason codes `CRQ-001..026` in `codes.py`, labels in `labels.json` (ar and en, same keys; tested). Open: Q-420 to Q-433.
 
 Run: `uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest services/blueprint/tests/component_request -q -p no:cacheprovider`

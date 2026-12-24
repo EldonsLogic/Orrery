@@ -12,6 +12,7 @@ T0 = "2026-11-20T10:00:00Z"
 T1 = "2026-11-20T10:05:00Z"
 T2 = "2026-11-20T10:10:00Z"
 T3 = "2026-11-20T10:15:00Z"
+LATE = "2026-11-20T10:20:00Z"
 
 
 TEN = "tenant-aaa1"
@@ -94,7 +95,14 @@ def forge(s, rid, fn, reseal=False):
 
 AGENT = Actor("agent", "discovery-agent")
 CLERK = Actor("human", "founder-a", ("component_reviewer",), True)
-REVIEWER = Actor("human", "founder-b", ("component_reviewer",), True)
+REVIEWER = FOUNDER_B = Actor("human", "founder-b", ("component_reviewer",), True)
+SECOND = Actor("human", "reviewer-c", ("component_reviewer",), True)      # the other approver; not a founder
+
+
+def approve(s, rid, now, last=REVIEWER):
+    """Both approvals: `SECOND` first, then `last`, whose approval is the decision."""
+    s.approve(rid, SECOND, now)
+    return s.approve(rid, last, now)
 
 
 def build(result=None, exc=None, library=(), **kw):
@@ -102,4 +110,5 @@ def build(result=None, exc=None, library=(), **kw):
     kw.setdefault("min_tenants", 1)
     kw.setdefault("integrity_key", b"test-integrity-key-of-32-bytes-or-more")
     kw.setdefault("host_now", lambda: "2026-11-20T12:30:00Z")
+    kw.setdefault("founders", lambda: ("founder-a", "founder-b", "founder-c", "founder-z"))
     return ComponentRequests(d, FakeLibrary(library), owner_github="example-owner", **kw), d

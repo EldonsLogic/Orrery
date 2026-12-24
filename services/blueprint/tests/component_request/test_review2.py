@@ -2,7 +2,7 @@
 import copy
 
 import pytest
-from cr_support import AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, TEN2, Prin, ask, forge, gap, good_draft
+from cr_support import approve, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, TEN2, Prin, ask, forge, gap, good_draft
 
 from component_request import Actor, RequestError, codes, policy, validate_draft
 from component_request.draft import classify_draft
@@ -146,7 +146,7 @@ def test_unproven_need_is_parked_then_attested_plain_by_a_human_and_proceeds(sys
     s.attest_risk_class(rid, REVIEWER, "plain", T2)
     assert s.get(rid)["classification"]["draft_attested_digest"] == s.get(rid)["draft_digest"]
     s.submit_for_review(rid, T3, CLERK)
-    done = s.approve(rid, Actor("human", "founder-z", ("component_reviewer",), True), LATER)
+    done = approve(s, rid, LATER, Actor("human", "founder-z", ("component_reviewer",), True))
     assert done["status"] == "approved" and done["classification"]["need_attested_by"] == "founder-b"
 
 
@@ -239,7 +239,7 @@ def test_two_real_tenants_in_two_sessions_count_and_raw_ids_are_not_stored(syste
     assert any("tenant" in h["detail"] for h in r["history"])                      # the tenant ref is on the event, auditable
     s.draft(rid, T2, AGENT)
     s.submit_for_review(rid, T3, CLERK)
-    assert s.approve(rid, REVIEWER, LATER)["status"] == "approved"
+    assert approve(s, rid, LATER)["status"] == "approved"
 
 
 # N3: whole-record seal

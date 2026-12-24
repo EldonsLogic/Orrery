@@ -19,7 +19,9 @@ Order: platform staff check, read and verify the record, build the request from 
 | `FDR-016` | `record_not_found` | No such record |
 | `FDR-017` | `status_<status>` | Not approved: requested, drafted, in review, rejected, refused, parked, or any status BPL-016 adds later (such as withdrawn) |
 | `FDR-017` | `no_human_decision` | Marked approved, but the decision and the last history event do not name the same human at the same time |
-| `FDR-017` | `decision_not_for_this_draft` | The decision covers another draft or another need |
+| `FDR-017` | `decision_not_for_this_draft` | The decision, or one of the two approvals, covers another draft or another need |
+| `FDR-017` | `two_approvers_needed` | Not exactly two approvals by two different people that the record's history confirms |
+| `FDR-017` | `founder_approval_needed` | Neither approver was a founder when they approved |
 | `FDR-018` | `wrong_key_or_changed_after_sealing` | The seal does not verify, or the store has no key for it. A keyed seal cannot tell the two apart |
 | `FDR-018` | `draft_changed_after_sealing` | The stored draft does not match its digest |
 | `FDR-018` | `record_changed_while_drafting` | Still valid, but another version than the one the model was asked about |
@@ -34,11 +36,11 @@ Codes `FDR-001` to `FDR-015` (content, model, draft, sandbox and staff checks) a
 ## What the model is told, and what is recorded
 - The request holds the approved component id, need, English name and description, as one `untrusted` block. The content checks run on it again. Tenant references and evidence stay in the record.
 - Every audit record names the `record_id` that was asked for, refusals included (empty when it is not a valid id).
-- `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, approver and approval time. The seal covers the whole record. The store can seal an unchanged record again under a new key, so match older audit records by draft digest, approver and approval time.
+- `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, both approvers and the time of the second approval. The seal covers the whole record. The store can seal an unchanged record again under a new key, so match older audit records by draft digest, approvers and approval time.
 - The draft folder and the model call key are bound to the draft digest. One sandbox root never holds two drafts of one approved version. After a refused reply, `attempt=2` asks the model again; the same attempt replays the stored reply for 24 hours.
 
 ## Who approves
-Only the BPL-016 pipeline approves: a verified human reviewer who is not the requester, drafter, submitter or attester. This module has no approval path, and a model reply that claims one is refused as malformed.
+Only the BPL-016 pipeline approves: two different verified human reviewers, one of them a founder, neither of them the requester, drafter, submitter or an attester (Q-420). A third person reviews the draft: promotion refuses both approvers (`PRM-002`, `reviewer_is_approver`). This module has no approval path, and a model reply that claims one is refused as malformed.
 
 ## Limits
 - **Tenants.** BPL-016 records are global: they hold hashed tenant references, name no owning tenant, and staff tokens carry no tenant. So any platform staff member can draft from any approved record, and a principal from any tenant is refused (`FDR-015`) before the record is read. A per-tenant rule would need a founder decision and a change in BPL-016.
@@ -46,7 +48,7 @@ Only the BPL-016 pipeline approves: a verified human reviewer who is not the req
 - **Stricter than BPL-016.** An approved record can still be refused here: the word lists match its title or description (`FDR-003`, including ordinary words such as `user`, `role` or `price`), a need a human attested as plain (`FDR-004`), or a component id in a namespace already in use such as `sales` (`FDR-014`). Also refused: a need name with a dot or of one character (`FDR-001`), and instruction-like text that BPL-016 misses, such as Arabic with vowel marks (`FDR-002`). Approval is final and the text cannot be edited, so that need goes to a human-built path.
 - **`codegen` is a second AI path that nothing calls.** Only its own tests import `codegen/generate.py` (checked 2026-12-23). It has its own gate (sealed store, approved record, decision for this draft) but lacks checks made here: platform staff, superseded, the second read of the record, that the decision names the record's need, and that the last history event is the same human's approval. It also accepts a subclass of the store. Add these before anything calls it.
 - The draft must provide exactly the approved need under the approved component id. Its version number, parameters, tests and code are the model's and are not compared with the approved manifest and spec; the reviewer at promotion does that.
-- **Promotion** reads the record again, before the `pending` audit record and directly before the move, and refuses with `PRM-009` when the approval no longer stands or is not the one the draft names. It trusts the audit store for which files were drafted. It compares the reviewer only with the person who started the draft, not with the person who asked for the component or approved it.
+- **Promotion** reads the record again, before the `pending` audit record and directly before the move, and refuses with `PRM-009` when the approval no longer stands or is not the one the draft names. It trusts the audit store for which files were drafted. It compares the reviewer with the person who started the draft and with both approvers, not with the person who asked for the component. An approver may start the draft.
 - **An approval cannot be taken back and does not expire.** A withdraw step in BPL-016, before any server uses this, is proposed, for the founders to decide.
 - **A real staff sign-in cannot draft yet.** Real staff sign-ins carry no tenant today, so the fake model port refuses (`FDR-005`). It fails closed and needs an answer before wiring.
 - The host is trusted to wire the real store, key and principal. After the second read a small window remains until the move; the result is still an unreviewed sandbox draft.

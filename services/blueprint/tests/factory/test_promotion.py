@@ -203,7 +203,7 @@ def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_p
     CR.ask(p.source, g, CR.T3)
     p.source.draft(rid, CR.T3, CR.AGENT)
     p.source.submit_for_review(rid, CR.T3, CR.CLERK)
-    p.source.approve(rid, CR.REVIEWER, CR.T3)
+    CR.approve(p.source, rid, CR.T3)
     other = T.D.record_version(p.source.get(rid))
     p, audit, review = says(made, tmp_path, record_id=rid, approved_record=other)
     no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
@@ -456,3 +456,12 @@ def test_unreadable_added_folder_is_refused(made, tmp_path):
 
 def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
     assert P._norm("re​́mi") == P._norm("rémi") == P._norm("RÉMI")
+
+
+@pytest.mark.parametrize("actor", ["founder-b", "reviewer-c", "Reviewer-C ", "ｆounder-b"])
+def test_who_approved_the_request_cannot_promote_its_draft(made, tmp_path, actor):
+    """Two approvers and a third person who reviews (Q-420, Eldon 2026-12-24)."""
+    p, audit = made[2](dict(REVIEWER, actor_id=actor))
+    out = p.promote(made[1], LATER)
+    assert (out.code, out.reason) == (P.SELF_REVIEW, "reviewer_is_approver") and nothing_promoted(tmp_path)
+    assert [r["status"] for r in audit] == ["refused"]

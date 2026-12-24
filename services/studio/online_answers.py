@@ -5,6 +5,7 @@ so are digits, document numbers and the names of the sample customers, suppliers
 No words of a question are kept."""
 from __future__ import annotations
 
+import hashlib
 import time
 from urllib.parse import parse_qs
 
@@ -19,6 +20,7 @@ from .practice.reminders import reminders
 from .practice.tool_list import company_name, tool_rows
 
 ASK_BYTES = 4000  # one question of 300 characters, each written the longest way
+PICK_KEPT = 120  # seconds the AI's pick is remembered; the page sends a question again for about half a minute
 
 
 class Refused(Exception):
@@ -70,13 +72,15 @@ class Answers:
         if asked is None:
             raise Refused(400, "invalid_request")
         plan, began = self._approved_plan(space), time.monotonic()
-        chosen = self._choice(space, asked.text, plan) if asked.text is not None and space.choose else None
+        chosen, spent = self._choice(space, asked.text, plan) if asked.text is not None and space.choose else (None, False)
 
         def make(plan, month, approved, digest, made):
             if asked.text is None:
                 return answer(asked.question, plan, month, approved, asked.lang, asked.about, approved_digest=digest, made=made)
             return ask(asked.text, plan, month, approved, asked.lang, lambda *_: chosen, approved_digest=digest, made=made)
         status, out = self._worked_out(space, make)
+        if spent and out.get("kind") == "unsure":
+            out = {**out, "aiLimit": True}  # the page says why the AI didn't choose
         self._log("asked", space=space.sid[:8], status=status, kind=out.get("kind", ""), by=out.get("by", ""), ms=round((time.monotonic() - began) * 1000))
         return self._json(status, out)
 
@@ -102,23 +106,34 @@ class Answers:
         return self._json(*self._worked_out(space, lambda plan, month, approved, digest, made: find(
             plan, made["records"], role=asked["role"], text=asked["text"], approved_digest=digest)))
 
-    def _choice(self, space, text: str, plan: dict):
-        """The question the AI picks for words that code can't place, or None: the visitor then chooses. It is asked before the
-        place in the line is taken, so a slow AI keeps no calculation waiting; it counts as one of the day's messages."""
+    def _choice(self, space, text: str, plan: dict) -> tuple:
+        """(the question the AI picks for words that code can't place, or None: the visitor then chooses; whether the day's picks are used
+        up). It is asked before the place in the line is taken, so a slow AI keeps no calculation waiting, and it holds only `picking`,
+        so this judge can approve meanwhile. The same words within PICK_KEPT get the pick they had."""
         try:
             words = open_words(text, sample_month(plan))
         except ValueError:  # no sample month: `_worked_out` says so
-            return None
+            return None, False
         if not words:
-            return None
-        self._hold(space)
+            return None, False
+        key = hashlib.sha256(words.encode("utf-8", "surrogatepass")).digest()
+        if not space.picking.acquire(blocking=False):
+            raise Refused(429, "busy", 2)
         try:
-            self.store.count_message(space.sid)
-            return read_choice(space.choose(choice_request(words, IDS)))
+            if space.closed or space.busy.locked():  # left, or its answer could not be worked out now: the AI isn't asked for nothing
+                raise Refused(429, "busy", 2)
+            if space.picked and space.picked[0] == key and self._clock() - space.picked[1] < PICK_KEPT:
+                return space.picked[2], False
+            self.store.count_pick(space.sid)
+            chosen = None
+            try:
+                chosen = read_choice(space.choose(choice_request(words, IDS)))
+            except Exception as exc:  # noqa: BLE001 - no AI, no money left or a broken reply: the visitor chooses
+                self._log("choice_failed", space=space.sid[:8], type=type(exc).__name__)
+            space.picked = key, self._clock(), chosen
+            return chosen, False
         except LimitReached:
-            self._log("message_limit", space=space.sid[:8])
-        except Exception as exc:  # noqa: BLE001 - no AI, no money left or a broken reply: the visitor chooses
-            self._log("choice_failed", space=space.sid[:8], type=type(exc).__name__)
+            self._log("question_limit", space=space.sid[:8])
+            return None, True
         finally:
-            space.busy.release()
-        return None
+            space.picking.release()

@@ -48,8 +48,8 @@ def asks(b, text=None, lang="en", **more):
     return b.call("POST", ASK, {**({"text": text} if text is not None else {}), "lang": lang, **more}, **env)
 
 
-def count(b):
-    return b.app.store._db.execute("SELECT messages FROM spaces WHERE id = ?", (sid(b),)).fetchone()[0]
+def count(b, what="messages"):
+    return b.app.store._db.execute(f"SELECT {what} FROM spaces WHERE id = ?", (sid(b),)).fetchone()[0]
 
 
 def plan_of(b):
@@ -106,13 +106,16 @@ def test_the_ai_only_names_a_question_and_reads_no_name_or_figure_of_the_company
     b.call("GET", PATH)
     month = sample_month(plan_of(b))
     ours = [r["name"]["en"].split(" LLC")[0] for r in (month["suppliers"][0], month["items"][1])]
-    out = asks(b, f"{OPEN} for Al Khaima, {ours[0]} and {ours[1]}, call 0501234567?").json
+    out = asks(b, f"{OPEN} INV-0003x, call 0501234567 or write to ahmed.saleh@example.com, IBAN AE070331234567890123456?").json
     assert out["by"] == "ai" and out["question"] == "sales_month" and out["figure"]["amount"] == "0.00"
-    assert count(b) == was + 2 and b.app.store.spent(sid(b)) > spent  # the company, and this one
-    request, = ai.picked
+    assert asks(b, f"{OPEN} for Al Khaima?").json["title"] == practice_ask.WORDS["en"]["cannot.one"]  # one customer: no figure of the company
+    assert asks(b, f"{OPEN} for {ours[0]} and {ours[1]}").json["kind"] == "cannot"  # a supplier, an item: the AI isn't asked
+    assert count(b) == was + 1 and count(b, "picks") == 2 and b.app.store.spent(sid(b)) > spent  # the company; the two questions the AI read
+    request, named = ai.picked
+    assert "customer" in named.payload["user"] and "khaima" not in named.payload["user"].casefold()
     assert set(json.loads(request.payload["user"])) == {"question", "ids"} and request.max_output_tokens == 1000
     sent = json.dumps(request.payload, ensure_ascii=False)
-    assert not any(x.casefold() in sent.casefold() for x in ("Khaima", "0501234567", "Al Noor", "0.00", *ours))
+    assert not any(x.casefold() in sent.casefold() for x in ("Khaima", "0501234567", "ahmed", "saleh", "example.com", "0331234567890123456", "AE07", "Al Noor", "0.00", *ours))
 
 
 @pytest.mark.parametrize("says", ['{"id": "none"}', '{"id": "delete_everything"}', "not json", '{"id": "sales_month", "x": 1}', None, RuntimeError("down")])
@@ -129,7 +132,7 @@ def test_without_the_ai_and_after_the_days_messages_the_visitor_chooses(make):
     b = approved(make(ai := Chooser(), Limits(messages_per_day=4), db="two.sqlite"))  # three for the plan, one for the company
     assert b.call("GET", PATH).status == 200
     out = asks(b, OPEN)
-    assert out.status == 200 and out.json["kind"] == "unsure" and ai.picked == []
+    assert out.status == 200 and out.json["kind"] == "unsure" and out.json["aiLimit"] is True and ai.picked == []
     assert asks(b, "sales this month").json["kind"] == "answer"  # code goes on answering
 
 
@@ -145,6 +148,96 @@ def test_a_question_is_short(make):
     b = approved(make(Provider()))
     assert b.call("POST", ASK, {"text": "x" * online_answers.ASK_BYTES, "lang": "en"}).status == 413
     assert asks(b, "\U0001f600" * 300).status == 200  # the longest one that is allowed still fits
+
+
+def full(line):
+    """All places of a line, taken until the returned `done` is called."""
+    places = [line.place() for _ in range(1 + online_practice.WAITING)]
+    for place in places:
+        place.__enter__()
+    return lambda: [place.__exit__(None, None, None) for place in places]
+
+
+# ---- one question is one pick, and picks have a day's share of their own
+@pytest.mark.parametrize("says", ['{"id": "sales_month"}', '{"id": "none"}', RuntimeError("down")])
+def test_a_question_sent_again_after_busy_is_read_by_the_ai_once(make, says):
+    b = approved(app := make(ai := Chooser(says)))
+    assert b.call("GET", PATH).status == 200
+    done = full(app._reads)
+    assert [refused(asks(b, OPEN), 429, "busy") for _ in range(4)] == [True] * 4
+    done()
+    out = asks(b, OPEN).json
+    assert len(ai.picked) == 1 and count(b, "picks") == 1 and out["kind"] == ("answer" if "sales" in str(says) else "unsure")
+    asks(b, f"{OPEN} today or what")  # other words are another question
+    assert len(ai.picked) == 2 and count(b, "picks") == 2
+
+
+def test_a_pick_is_remembered_for_a_short_time_by_one_judge_and_without_the_words(make):
+    app = make(ai := Chooser())
+    a, b, clock = approved(app), approved(app, ip="203.0.113.10"), app._clock
+    asks(a, f"{OPEN} zebra"), asks(a, f"{OPEN} zebra")
+    assert len(ai.picked) == 1 and "zebra" not in repr(vars(app.spaces.get(sid(a))))
+    asks(b, f"{OPEN} zebra")
+    assert len(ai.picked) == 2  # another judge's question is their own
+    app._clock = lambda: clock() + online_answers.PICK_KEPT + 1
+    asks(a, f"{OPEN} zebra")
+    assert len(ai.picked) == 3
+
+
+def test_after_the_days_picks_the_ready_questions_go_on_and_the_answer_says_so(make):
+    b = approved(make(ai := Chooser(), Limits(picks_per_day=2)))
+    assert b.call("GET", PATH).status == 200
+    assert [asks(b, f"{OPEN} {w}").json["kind"] for w in ("one", "two")] == ["answer"] * 2
+    out = asks(b, f"{OPEN} three").json
+    assert out["kind"] == "unsure" and out["aiLimit"] is True and len(out["near"]) == 3 and len(ai.picked) == 2
+    assert "aiLimit" not in asks(b, question="sales_month").json and asks(b, "sales this month").json["kind"] == "answer"
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200 and count(b, "picks") == 2  # starting again gives no new ones
+
+
+def test_questions_never_take_the_days_room_of_an_approval(make):
+    """Eight messages a day: three went to the plan and one to the company, so four approvals are left whatever is asked."""
+    b = approved(make(ai := Chooser(), Limits(messages_per_day=8)))
+    assert b.call("GET", PATH).status == 200 and count(b) == 4
+    kinds = [asks(b, f"{OPEN} {w}").json["kind"] for w in ("one", "two", "three", "four", "five", "six")]
+    assert kinds == ["answer"] * 4 + ["unsure"] * 2 and len(ai.picked) == 4  # messages and picks stay under the day's messages together
+    assert refused(b.send("hello"), 429, "daily_limit")  # the chat shares them
+    ids = waiting(b)
+    assert [release(b, i).status for i in [i for i in ids if i.startswith("INV-")][:4]] == [200] * 4 and count(b) == 8
+    assert refused(release(b, waiting(b)[0]), 429, "daily_limit")  # its own limit still holds
+
+
+def test_an_approval_works_while_the_ai_reads_a_question_of_the_same_judge(make):
+    b = approved(make(ai := Chooser()))
+    assert b.call("GET", PATH).status == 200
+    first = [i for i in waiting(b) if i.startswith("INV-")][0]
+    ai.inside.clear()
+    ai.gate, out = threading.Event(), []
+    t = threading.Thread(target=lambda: out.append(asks(b, OPEN)))
+    t.start()
+    assert ai.inside.wait(60)
+    assert release(b, first).status == 200 and b.call("GET", REMINDERS).status == 200 and asks(b, question="overdue").status in (200, 429)
+    ai.gate.set()
+    t.join(60)
+    assert out[0].status == 200 and out[0].json["figure"]["amount"] != "0.00"  # the answer counts the approval made meanwhile
+
+
+def test_a_judge_is_not_put_away_while_the_ai_reads_their_question(make, monkeypatch):
+    app = make(ai := Chooser())
+    a, b = approved(app), approved(app, ip="203.0.113.10")
+    assert a.call("GET", PATH).status == b.call("GET", PATH).status == 200
+    ai.inside.clear()
+    ai.gate, out = threading.Event(), []
+    t = threading.Thread(target=lambda: out.append(asks(a, OPEN).status))
+    t.start()
+    assert ai.inside.wait(60)
+    monkeypatch.setattr(online, "MAX_RUNTIMES", 1)
+    space = app.spaces._open[sid(a)]
+    app.spaces.get(sid(b))
+    assert app.spaces._open.get(sid(a)) is space and not space.closed
+    ai.gate.set()
+    t.join(60)
+    app.spaces.get(sid(b))
+    assert out == [200] and space.closed and sid(a) not in app.spaces._open
 
 
 # ---- who may ask, and for what
@@ -221,7 +314,7 @@ def test_a_question_for_the_ai_waits_beside_the_chat_messages_and_keeps_nobody_f
     ai.gate, out = threading.Event(), []
     t = threading.Thread(target=lambda: out.append(asks(b, OPEN).status))
     t.start()
-    assert ai.inside.wait(60)
+    assert ai.inside.wait(60) and not b.app.spaces.get(sid(b)).busy.locked()
     assert b.app.pace._inside["messages"] == 1 and not b.app.pace._inside["all"] and not b.app._line.turn.locked()
     assert b.call("GET", PATH).status == b.call("GET", "/v1/discovery/draft").status == 200  # this judge's pages open too
     assert refused(asks(b, OPEN), 429, "busy") and refused(b.send("hello"), 429, "busy")
@@ -233,10 +326,9 @@ def test_a_question_for_the_ai_waits_beside_the_chat_messages_and_keeps_nobody_f
 def test_no_question_goes_to_the_ai_while_something_else_of_this_judge_is_worked_out(make):
     b = approved(make(ai := Chooser()))
     assert b.call("GET", PATH).status == 200
-    before = count(b)
     with b.app.spaces.get(sid(b)).busy:
         assert refused(asks(b, OPEN), 429, "busy")
-    assert ai.picked == [] and count(b) == before
+    assert ai.picked == [] and count(b, "picks") == 0
     assert asks(b, OPEN).status == 200 and len(ai.picked) == 1
 
 
@@ -246,14 +338,6 @@ def test_both_are_worked_out_one_at_a_time_and_say_so_when_the_line_is_full(make
     with b.app._reads.place(), b.app._reads.place(), b.app._reads.place(), b.app._reads.place():
         assert all(refused(r, 429, "busy") for r in both(b))
     assert [r.status for r in both(b)] == [200, 200]
-
-
-def full(line):
-    """All places of a line, taken until the returned `done` is called."""
-    places = [line.place() for _ in range(1 + online_practice.WAITING)]
-    for place in places:
-        place.__enter__()
-    return lambda: [place.__exit__(None, None, None) for place in places]
 
 
 def test_questions_and_reminders_never_stand_in_the_line_of_approvals(make):

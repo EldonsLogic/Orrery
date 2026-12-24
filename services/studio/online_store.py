@@ -45,6 +45,7 @@ class Limits:
     day_micro_usd: int = 3_000_000
     total_micro_usd: int = 50_000_000
     messages_per_day: int = 60      # one space
+    picks_per_day: int = 20         # one space: typed questions that the AI reads, inside the messages of the day
     new_spaces_per_day: int = 1000
     source_spaces_per_day: int = 40  # one address: a shared office fits, one person cannot fill the day
     keep_days: int = 30
@@ -64,7 +65,7 @@ class Store:
             BEGIN EXCLUSIVE;
             PRAGMA locking_mode = EXCLUSIVE;
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
-                source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0, picks INTEGER NOT NULL DEFAULT 0,
                 practice TEXT, practice_seal TEXT, approvals TEXT, approvals_seal TEXT, closed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sources (day INTEGER NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL,
@@ -76,7 +77,7 @@ class Store:
             COMMIT;""")
         flag = "INTEGER NOT NULL DEFAULT 0"
         for table, column, kind in (("spaces", "practice", "TEXT"), ("spaces", "practice_seal", "TEXT"), ("spaces", "approvals", "TEXT"),
-                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spend", "settled", flag)):
+                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spaces", "picks", flag), ("spend", "settled", flag)):
             if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:  # a disk of an earlier version
                 self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
@@ -124,13 +125,21 @@ class Store:
                 self._db.execute("UPDATE spaces SET seen = ? WHERE id = ?", (now, row[0]))
             return row[0]
 
-    def count_message(self, sid: str) -> None:
-        """Counts one message of the space, or raises LimitReached."""
+    def count_message(self, sid: str, chat: bool = False) -> None:
+        """Counts one message, build or approval of the space, or raises LimitReached. A chat message shares the day's messages with
+        the questions the AI read. A build or an approval doesn't, so no question can take its place."""
+        self._count(sid, "messages", "picks", "messages + picks < ?" if chat else "messages < ?", self.limits.messages_per_day)
+
+    def count_pick(self, sid: str) -> None:
+        """Counts one typed question for the AI, or raises LimitReached."""
+        self._count(sid, "picks", "messages", "messages + picks < ? AND picks < ?", self.limits.messages_per_day, self.limits.picks_per_day)
+
+    def _count(self, sid: str, one: str, other: str, room: str, *most: int) -> None:
         today = self._now() // DAY
         with self._lock:
             done = self._db.execute(
-                "UPDATE spaces SET messages = CASE WHEN day = ? THEN messages + 1 ELSE 1 END, day = ? "
-                "WHERE id = ? AND (day <> ? OR messages < ?)", (today, today, sid, today, self.limits.messages_per_day))
+                f"UPDATE spaces SET {one} = CASE WHEN day = ? THEN {one} + 1 ELSE 1 END, {other} = CASE WHEN day = ? THEN {other} ELSE 0 END, day = ? "
+                f"WHERE id = ? AND (day <> ? OR ({room}))", (today, today, today, sid, today, *most))
             if done.rowcount != 1:
                 raise LimitReached()
 

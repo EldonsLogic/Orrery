@@ -305,6 +305,35 @@ def test_daily_limits_and_deletion():
     assert s.space_of("x" * 43) is None and s.space_of(None) is None
 
 
+def test_questions_the_ai_picks_share_the_day_with_the_chat_and_take_nothing_from_an_approval():
+    clock = Clock()
+    s = Store(":memory:", Limits(messages_per_day=5, picks_per_day=3), clock)
+    sid, _ = s.open_space("a")
+    counted = lambda: s._db.execute("SELECT messages, picks FROM spaces").fetchone()  # noqa: E731
+    for _ in range(3):
+        s.count_pick(sid)
+    with pytest.raises(LimitReached):
+        s.count_pick(sid)  # their own limit
+    s.count_message(sid, chat=True), s.count_message(sid, chat=True)
+    with pytest.raises(LimitReached):
+        s.count_message(sid, chat=True)  # three questions and two messages are the day's five
+    for _ in range(3):
+        s.count_message(sid)  # builds and approvals still have their five
+    with pytest.raises(LimitReached):
+        s.count_message(sid)
+    assert counted() == (5, 3)
+    clock.t += DAY
+    s.count_message(sid)
+    assert counted() == (1, 0)  # a new day starts both again
+    for _ in range(3):
+        s.count_pick(sid)
+    with pytest.raises(LimitReached):
+        s.count_message(sid, chat=True) or s.count_message(sid, chat=True)
+    clock.t += DAY
+    s.count_pick(sid)
+    assert counted() == (0, 1)
+
+
 def test_a_visit_is_written_down_once_a_minute_and_keeps_the_space():
     clock = Clock()
     s = Store(":memory:", Limits(), clock)

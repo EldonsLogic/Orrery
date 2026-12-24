@@ -175,6 +175,8 @@ class Space(DiscoveryRuntime):
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self._lock = lock
         self.busy = threading.Lock()  # one message, decision or restart at a time
+        self.picking = threading.Lock()  # one typed question with the AI at a time; it reads nothing of the space, so an approval goes on beside it
+        self.picked = None  # (digest of the words, when, the question the AI picked): the same question sent again after "busy" isn't read twice
         self.closed = False  # dropped: a request that still holds this object must not save anything back
         self._writing = threading.Lock()  # so nothing is written between `close` and what deletes the space
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
@@ -464,8 +466,12 @@ class Spaces:
             space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed, self._notify)
             self._open[sid] = space
             for old in list(self._open)[:-MAX_RUNTIMES]:
-                if self._open[old].busy.acquire(blocking=False):  # never while it is answering; then for good
-                    self._open.pop(old).closed = True
+                x = self._open[old]
+                if x.picking.acquire(blocking=False):  # never while it is answering; then for good
+                    if x.busy.acquire(blocking=False):
+                        self._open.pop(old).closed = True
+                    else:
+                        x.picking.release()
             return space
 
     def drop(self, sid: str, also=None) -> None:
@@ -777,7 +783,7 @@ class App(Answers):
             raise Refused(413, "message_too_long")
         self._hold(space)
         try:
-            self._count(space)
+            self._count(space, chat=True)
             began, cost = time.monotonic(), self.store.spent(space.sid)
             status, headers, body = space.stream(raw, env.get("HTTP_ACCEPT_LANGUAGE", ""))
             log("message", space=space.sid[:8], status=status, ms=round((time.monotonic() - began) * 1000),
@@ -912,9 +918,9 @@ class App(Answers):
             return self._json(409, made)
         return self._json(200, {"approved": len(made["practice"]["approved"]), "waiting": len(made["practice"]["held"])})
 
-    def _count(self, space: Space) -> None:
+    def _count(self, space: Space, chat: bool = False) -> None:
         try:
-            self.store.count_message(space.sid)
+            self.store.count_message(space.sid, chat)
         except LimitReached:
             log("message_limit", space=space.sid[:8])
             raise Refused(429, "daily_limit", 300) from None

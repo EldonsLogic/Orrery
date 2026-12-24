@@ -92,6 +92,12 @@ The online demo now has every page in one menu, questions and payment reminders 
   shown, a no for good. The accountant's page says "Not said yet" where nobody spoke of VAT, and what the plan does meanwhile.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
+- No page of the demo shows a code of the machine: requests, campaigns, segments and templates carry their names in both languages, and a test reads every screen for words with
+  an underscore and for ids. Merged #954 at 8e242bb9b: a tax invoice fits a phone, with a button for its full size that a keyboard can move.
+- Review of Ask and the reminders (5 Medium, 9 Low, no High): a question about one customer, supplier or item is not answered with the company's figure, it says so and leads to
+  where that record stands. "Including VAT" and "without VAT" stay with the amount that was asked for, and amounts say whether they include VAT. Every answer names the last day
+  of its month. The AI reads a question once, also when the page sends it again after "busy", and at most 20 questions of one company a day; no question takes the room of an
+  approval, and an approval goes on while the AI reads. A test now holds that emails and bank numbers are hidden from the AI. Headings have no gap, and a draft of a look ahead says so.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

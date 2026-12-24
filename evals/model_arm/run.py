@@ -129,7 +129,7 @@ class GatewayAdapter(ModelPortAdapter):
         try:
             result = self.router.execute(
                 GatewayContext(tenant_id=TENANT, actor_kind="agent", actor_id="evals", correlation_id=self.run_id),
-                ModelCallRequest(tier=self.config["tier"], purpose="eval", prompt_version=self.config["prompt_version"],
+                ModelCallRequest(tier=self.config["tier"], purpose="build", prompt_version=self.config["prompt_version"],
                                  payload=_payload(self.prompt, record),
                                  max_output_tokens=self.config["max_output_tokens"]))
         except (BudgetRefusedError, BudgetExceededError):

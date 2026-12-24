@@ -3,6 +3,7 @@ import dataclasses
 import json
 
 import pytest
+from identity import Realm
 from desk_support import ACC, ACC2, D, FDR, FDR2, NOTES, OTHER, DeskWorld
 from pp_support import EDITS, HAVE_SCHEMA, schema_errors
 
@@ -143,6 +144,14 @@ def test_what_cannot_work_costs_no_code(w):
     w.mfa.svc.redeem_step_up(c, t, *b)  # still unspent
 
 
+def test_an_old_publish_digest_costs_no_code(w):
+    w.both_sign()
+    c, b = w.claims(FDR), publish_binding(w.row(), w.row().sign_offs)
+    t = w.ticket(c, b)
+    assert code(w.desk.publish, c, D, HEX, t) == "PP-020" and w.index() is None
+    w.mfa.svc.redeem_step_up(c, t, *b)  # still unspent
+
+
 def test_the_record_names_the_step_up_and_never_claims_a_newer_check(w):
     c, b = w.claims(ACC), sign_off_binding(w.row(), "market_accountant")
     t = w.ticket(c, b)
@@ -256,6 +265,13 @@ def test_no_session_a_customer_a_service_and_a_dead_session_get_nothing(w):
         assert code(w.desk.list_drafts, bad) == "PP-017"
         assert code(w.desk.sign_off, bad, D, HEX, HEX) == "PP-017"
         assert code(w.desk.publish, bad, D, HEX, HEX) == "PP-017"
+
+
+@pytest.mark.parametrize("other", [{"realm": Realm.CUSTOMER}, {"tenant": "t_other"}, {"mfa_satisfied": False}])
+def test_claims_that_are_not_a_staff_session_with_mfa_get_nothing(w, other, monkeypatch):
+    claims = dataclasses.replace(w.claims(FDR), **other)
+    monkeypatch.setattr(w.idn, "require_human", lambda _: None)  # the desk checks it itself, too
+    assert code(w.desk.list_drafts, claims) == "PP-017" and code(w.desk.publish, claims, D, HEX, HEX) == "PP-017"
 
 
 def test_the_view_has_what_a_person_must_read(w):

@@ -34,6 +34,11 @@ def _note_ok(v) -> bool:
             and not any(unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp") for c in v))
 
 
+def _actor(claims) -> Actor:
+    """The token id as a contract `ref`: identity's ids are URL-safe base64 and can begin with `-` or `_`, a `ref` cannot."""
+    return Actor(claims.subject, "jti:" + claims.token_id)
+
+
 class PackDesk:
     def __init__(self, *, publisher: PackPublisher, drafts, identity, step_up, refusals, viewer_role: str | None = None):
         """`identity` is the IdentityService, `refusals(dict)` the platform security stream (best effort).
@@ -186,13 +191,13 @@ class PackDesk:
             return {"status": "signed"}
 
     def _to_publish(self, claims, draft_id):
-        staff, _, row = self._open(claims, draft_id)
+        _, _, row = self._open(claims, draft_id)
         landed = self._landed(row.draft, self._index(row.draft.country))
         if landed:
             _check(landed[0] == "published", "PP-021")
             return row, (), landed[1]
         standing = self._standing(row)
-        self.pub.check_publish(row.draft, [s.record for s in standing], Actor(staff.staff_id, claims.token_id))
+        self.pub.check_publish(row.draft, [s.record for s in standing], _actor(claims))
         self._different_people(*(s.record["signerId"] for s in standing))
         return row, standing, None
 
@@ -210,7 +215,7 @@ class PackDesk:
             try:
                 # one ticket is one try: its own request id, so its own audit entry and publish id
                 out = self.pub.publish("packs.publish:" + ref, row.draft, [s.record for s in standing],
-                                       Actor(claims.subject, claims.token_id), step_up_ref=ref)
+                                       _actor(claims), step_up_ref=ref)
                 return {"status": "published", "publishId": out["record"]["publishId"], "replayed": False}
             except PublishError as e:
                 if e.code != "PP-041":
@@ -261,7 +266,7 @@ class PackDesk:
         d = row.draft
         entry = {"action": f"country_pack.{action}", "at": _stamp(self.pub.clock()), "draftId": row.draft_id,
                  "countryCode": d.country, "packId": d.pack_id, "version": d.version, **more,
-                 "actor": {"kind": "staff", "subject": claims.subject, "tokenId": claims.token_id}}
+                 "actor": {"kind": "staff", "subject": claims.subject, "tokenId": _actor(claims).token_id}}
         _port("PP-030", self.pub.audit.write, "audit:" + _derive_id(key, action), entry)
 
     def _save(self, expected_seq, row) -> None:

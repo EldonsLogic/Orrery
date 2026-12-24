@@ -1,12 +1,14 @@
 """WEB-050, ADR-0150: a failure in the middle, a retry, two at once. Nothing is half done and nothing is published twice."""
 import dataclasses
+import json
 import threading
 
 import pytest
-from desk_support import ACC, D, FDR, DeskWorld
+from desk_support import ACC, D, FDR, OTHER, DeskWorld
 from pp_support import EVIDENCE
 
 from packpublish import PublishError
+from packpublish.canon import canonical
 from packpublish.ports import DraftConflict
 from packpublish.stepup import publish_binding, sign_off_binding
 
@@ -77,6 +79,21 @@ def test_an_unknown_outcome_is_said_and_the_retry_publishes_nothing_new(w):
     once(w, out["publishId"])
 
 
+def test_a_version_withdrawn_before_the_answer_is_not_called_published(w):
+    w.both_sign()
+    commit = w.store.commit_publish
+
+    def lands_and_is_withdrawn(*a):
+        commit(*a)
+        idx = w.index()
+        gone = idx["published"].pop()
+        idx["withdrawn"].append({"version": gone["version"], "contentDigest": gone["contentDigest"], "reasonRef": "r:1"})
+        w.store.indexes["SA"] = canonical(idx)
+        raise TimeoutError
+    w.store.commit_publish = lands_and_is_withdrawn
+    assert code(w.publish_as, FDR) == "PP-041"
+
+
 def test_a_store_that_wrote_nothing_can_be_tried_again_with_a_new_code(w):
     w.both_sign()
     commit, w.store.commit_publish = w.store.commit_publish, boom
@@ -127,6 +144,19 @@ def test_the_audit_entries_name_the_person_the_step_up_and_the_content(w):
     assert all(e["statementDigest"] == w.row().draft.statement_digest and e["draftId"] == D for e in signed)
     pub = next(e for e in w.audit.entries.values() if e["action"] == "country_pack.publish")
     assert pub["actor"]["subject"] == FDR and pub["stepUpRef"].startswith("stepup:") and pub["stepUpRef"] not in refs
+
+
+@pytest.mark.parametrize("first", "-_a")
+def test_every_token_id_identity_can_make_signs_and_publishes(w, first):
+    """A token id is URL-safe base64, so it can begin with `-` or `_`, which a contract `ref` cannot."""
+    ids = {}
+    for sid, role in ((ACC, "market_accountant"), (FDR, "founder")):
+        c = dataclasses.replace(w.claims(sid), token_id=first + "token-of-" + sid[-1])
+        ids[sid] = "jti:" + c.token_id
+        w.sign_as(sid, role, claims=c)
+    w.publish_as(FDR, claims=c)
+    named = [(e["actor"]["subject"], e["actor"]["tokenId"]) for e in w.audit.entries.values() if e["action"] != "country_pack.draft_saved"]
+    assert named == [(ACC, ids[ACC]), (FDR, ids[FDR]), (FDR, ids[FDR])]
 
 
 def test_every_refusal_is_noted_once_and_a_dead_log_changes_no_answer(w):
@@ -195,7 +225,7 @@ def test_a_change_while_the_code_is_checked_stops_the_act(w, act, what):
     if act == "publish":
         w.sign_as(FDR, "founder")
     change, want = CHANGES[what]
-    spend = w.desk.step_up.spend
+    spend, signed = w.desk.step_up.spend, w.actions().count("country_pack.sign_off")
 
     def then(*a):
         out = spend(*a)
@@ -205,6 +235,7 @@ def test_a_change_while_the_code_is_checked_stops_the_act(w, act, what):
     fn = w.publish_as if act == "publish" else lambda: w.sign_as(FDR, "founder")
     assert code(fn) == (want[act] if isinstance(want, dict) else want)
     assert w.index() is None and "country_pack.publish" not in w.actions()
+    assert w.actions().count("country_pack.sign_off") == signed  # not even tried
     assert act == "publish" or ("founder", FDR) not in w.signed_by()
 
 
@@ -250,8 +281,6 @@ def test_a_published_draft_is_closed(w):
 
 
 def test_a_withdrawn_version_is_shown_as_withdrawn_and_not_published_again(w):
-    import json
-    from packpublish.canon import canonical
     w.both_sign()
     w.publish_as(FDR)
     idx = w.index()
@@ -271,7 +300,15 @@ def test_a_draft_needs_a_plain_id_and_one_note_per_evidence_item(w, kw):
 
 
 def test_a_draft_is_saved_only_over_the_one_that_was_read(w):
+    tried = w.actions()
     assert code(w.save, seq=0) == "PP-025" and code(w.save, seq=5) == "PP-025" and w.row().seq == 1
+    assert w.actions() == tried
+
+
+def test_only_a_signer_of_the_country_prepares_a_draft(w):
+    w.trusted.accountants[("AE", OTHER)] = "Accountant of another country"
+    assert code(w.save, OTHER, seq=1) == "PP-010" and code(w.save, OTHER, draft_id="new") == "PP-010"
+    assert w.row().seq == 1 and w.row("new") is None
 
 
 # --- the request ----------------------------------------------------------------------------------------------------------------------------------

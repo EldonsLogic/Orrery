@@ -17,6 +17,9 @@ The pack publishing screen now has a real server side in our lane (the staff des
 - web/app/src/packpublish/httpPort.ts and its test; types, model, port, fixture; the two screen files; `packs.view` in console/access.ts and the menu; texts in English and Arabic; one more screen in the accessibility run.
 - docs/PLAN.md (WEB-050 row), docs/open-questions.md (Q-470).
 
+## Found by the checks
+- CI failed now and then: a token id that begins with `-` or `_` was refused as a `ref` (PP-001), about one session in 32. The desk now writes `jti:` plus the id. `rollback_pin` and the scheduler in `packupgrade/` have the same check and need the same form before CMP-054 connects them (ADR-0150, known limits).
+
 ## Decisions
 - ADR-0150 (Proposed). `packs.view` as its own permission is Eldon's decision of 2026-12-04.
 - Open for Eldon: who besides the signers may read drafts. The code lets only signers read until he answers.

@@ -17,7 +17,8 @@ Plan ID: WEB-050.
 
    | What `PackPublisher` takes | Where the desk gets it |
    |---|---|
-   | `signer_id`, `actor.subject`, `actor.token_id` | the verified staff token |
+   | `signer_id`, `actor.subject` | the verified staff token |
+   | `actor.token_id` | `jti:` plus the token's id. A token id can begin with `-` or `_`, and the contract's `ref` cannot, so the bare id would refuse about one session in 32 |
    | `role` | the roster (item 2) |
    | `mfa {assertionRef, method, authTime}` | the spent ticket: `stepup:` plus the ticket's SHA-256, `totp`, and the earliest moment the code can have been checked (now minus the ticket's lifetime) |
    | `signature` | the request; production requires it, dev and staging do not (Q-652) |
@@ -71,6 +72,7 @@ Plan ID: WEB-050.
 - The first version of a country has no published base to compare with. The screen says so. The list of changes is then not the whole pack.
 - `redeem_step_up` does not return when the code was checked, so `authTime` in the record is up to 120 seconds too early, never too late.
 - A recovery code also buys a ticket, and the record then still says `totp`. Identity would have to return the method.
+- The bare token id has the same problem in two callers that are not connected yet: `rollback_pin` here and the scheduler in `packupgrade/` (both check it as a `ref`). They need the same `jti:` form before CMP-054 connects them.
 - A session that is ended between the last check and the write still completes that one write.
 
 ## Question for Eldon

@@ -29,6 +29,7 @@ from typing import Any, Mapping
 
 from .bilingual_tax_invoice import (
     InvoiceBranding,
+    InvoiceReadRefused,
     _doc_num_to_dec,
     _format_issue_date,
     _get_attr_or_key,
@@ -177,6 +178,8 @@ def _supply_date(doc: Any) -> str | None:
     """The stated supply date; None when it is blank or is not a date (``_refusals`` says which)."""
     try:
         return _format_issue_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
+    except InvoiceReadRefused:  # a hidden supply date is a refusal, not a blank one (ERP-025, #965 review)
+        raise
     except ValueError:
         return None
 

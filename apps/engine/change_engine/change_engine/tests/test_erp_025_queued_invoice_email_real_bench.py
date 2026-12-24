@@ -18,6 +18,11 @@ control on the same path that does produce the attachment, so muted mail cannot 
 A permitted sender's queued attachment is byte for byte what the engine made before (its own send,
 which renders as Administrator), with the PDF's creation date set aside.
 
+Slice 8b round 2 (review of #970): the whole attachment, PDF step included, is made as the sender, so a
+private image the sender may not open is not inlined (test_13, with a positive control when it is shared with
+them); a print that arrives ready-made is refused (test_12); a refusal leaves a notice for the owner (test_14);
+the stored copy sits on the queue row (test_10); upstream's send code is pinned by source (test_01).
+
 Mail is captured with ``frappe.flags.in_test`` (upstream then keeps the message instead of calling SMTP).
 The invoice, roles, users, permission rows, property setter, notification and mail account made here
 are removed at the end. All data is synthetic and the CI site is throwaway.
@@ -26,8 +31,13 @@ from __future__ import annotations
 
 import contextlib
 import email
+import hashlib
 import http.server
+import inspect
+import io
 import re
+import struct
+import zlib
 import threading
 import uuid
 
@@ -37,7 +47,7 @@ except ImportError:
     frappe = None
 
 from change_engine.print_formats.bilingual_tax_invoice import InvoiceReadRefused, install_bilingual_tax_invoice_print_format
-from change_engine.print_formats.queued_invoice_email import refusal_in
+from change_engine.queued_invoice_email import refusal_in
 
 # Import modules, not classes: a TestCase class bound by name here would be collected again.
 from change_engine.tests import test_ce_sec_005_real_bench as _sec005_bench
@@ -67,6 +77,39 @@ def _attachment(message) -> bytes:
     if len(parts) != 1:
         raise AssertionError(f"expected one attachment, found {len(parts)}")
     return parts[0].get_payload(decode=True)
+
+
+# Source pins of the upstream code queued_invoice_email mirrors or reuses (frappe 15.131.0, 60bcacf2).
+UPSTREAM_PINS = {"EmailQueue.send": "0441ea764c9b3ae3d053bf41abf0449888f1f6a3b0c03b7c421da05d59b7bee0",
+                 "SendMailContext.attachments": "f563dc1b68a7768d37a7015cea8598c76d7243fb1673c5d5767e1c68c42dbe39",
+                 "SendMailContext._store_file": "ea79c53bd581a77b4f0a4c1873113c0eb1ff7b87503642cf23434c8b8919e432"}
+SECRET_SIZE = (7, 5)  # the private image's size, unlike any other image of a print
+
+
+def _source_pin(fn) -> str:
+    text = "\n".join(line.rstrip() for line in inspect.getsource(fn).splitlines()).strip()
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _png(width: int, height: int) -> bytes:
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + b"\xcc\x22\x22" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _has_secret_image(pdf: bytes) -> bool:
+    """Whether the PDF embeds an image of the private file's size."""
+    from pypdf import PdfReader
+
+    for page in PdfReader(io.BytesIO(pdf)).pages:
+        objects = (page.get("/Resources") or {}).get("/XObject") or {}
+        for ref in objects.values():
+            obj = ref.get_object()
+            if obj.get("/Subtype") == "/Image" and (obj.get("/Width"), obj.get("/Height")) == SECRET_SIZE:
+                return True
+    return False
 
 
 def _pdf_without_dates(content: bytes) -> bytes:
@@ -258,6 +301,15 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         self.assertFalse(frappe.are_emails_muted())
         self.assertTrue(frappe.db.get_value("Sales Invoice", self._invoice, "tax_id"))
 
+    def test_01b_upstream_send_code_is_the_pinned_one(self):
+        upstream = self._queue_class.__mro__[1]
+        from frappe.email.doctype.email_queue.email_queue import SendMailContext
+
+        self.assertEqual(self._queue_class.__module__, "change_engine.queued_invoice_email")  # no other app overrides it
+        self.assertEqual({"EmailQueue.send": _source_pin(upstream.send),
+                          "SendMailContext.attachments": _source_pin(SendMailContext.attachments.func),
+                          "SendMailContext._store_file": _source_pin(SendMailContext._store_file)}, UPSTREAM_PINS)
+
     def test_02_print_view_and_pdf_refuse_each_restricted_user_and_pass_the_permitted_one(self):
         self.assertIn(CUSTOMER, self._print(PERMITTED))
         self.assertTrue(self._print(PERMITTED, as_pdf=True).startswith(b"%PDF"))
@@ -381,22 +433,37 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
                     self.assertTrue(_attachment(sent))
 
 
-    def test_10_with_stored_copies_on_the_queued_copy_is_the_senders_print(self):
-        """Upstream stores each print attachment as a private File on the email record (or the queue row)
-        when this setting is on. The queued path stores the print made with the sender's rights, as the job's
-        user; who may open that File is upstream's rule (read on the email record), not changed here."""
+    def test_10_with_stored_copies_on_the_invoice_copy_is_the_senders_print_kept_on_the_queue_row(self):
+        """Upstream stores each print attachment as a private File on the email record when this setting is on,
+        and whoever may read that record (its sender, Inbox Users and System Managers who read the invoice) may
+        open it. The invoice copy, made with the sender's rights, is kept on the queue row instead: only System
+        Managers read that. Sending at once works too (the copy is stored without the sender's write right)."""
         frappe.db.set_single_value("System Settings", "store_attached_pdf_document", 1)
         try:
             row, sent = self._flush(self._mail(PERMITTED, now=False))
             self.assertEqual(row.status, "Sent")
-            stored = frappe.get_all("File", {"attached_to_doctype": "Communication",
-                                             "attached_to_name": row.communication}, ["name", "is_private"])
+            self.assertEqual(frappe.get_all("File", {"attached_to_doctype": "Communication",
+                                                     "attached_to_name": row.communication}), [])
+            stored = frappe.get_all("File", {"attached_to_doctype": "Email Queue", "attached_to_name": row.name},
+                                    ["name", "is_private"])
             self.assertEqual([f.is_private for f in stored], [1])
-            content = frappe.get_doc("File", stored[0].name).get_content()
-            self.assertEqual(content, _attachment(sent))
+            file = frappe.get_doc("File", stored[0].name)
+            self.assertEqual(file.get_content(), _attachment(sent))
+            # An Inbox User who reads the invoice reads its email record (role All reads only its own), and so
+            # would open a copy kept there; not this one.
+            frappe.get_doc("User", NO_CUSTOMER).add_roles("Inbox User")
+            self.assertTrue(frappe.has_permission("Communication", "read", doc=row.communication, user=NO_CUSTOMER))
+            self.assertFalse(frappe.has_permission("File", "read", doc=file, user=NO_CUSTOMER))
             for user in (NO_CUSTOMER, NO_ADDRESS):
                 self.assertRaises(InvoiceReadRefused, self._mail, user, now=False)  # refused before anything is stored
+            at_once = self._mail(PERMITTED, now=True)
+            self.assertEqual(at_once.status, "Sent")
+            self.assertEqual(len(frappe.get_all("File", {"attached_to_doctype": "Email Queue",
+                                                         "attached_to_name": at_once.name})), 1)
         finally:
+            frappe.db.rollback()
+            frappe.db.delete("Has Role", {"parent": NO_CUSTOMER, "role": "Inbox User"})
+            frappe.clear_cache(user=NO_CUSTOMER)
             frappe.db.set_single_value("System Settings", "store_attached_pdf_document", 0)
             frappe.db.commit()
 
@@ -412,6 +479,91 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         finally:
             frappe.get_doc("User", PERMITTED).add_roles(MAILER)
             frappe.db.commit()
+
+
+    def test_12_a_ready_made_invoice_print_is_refused_by_every_path(self):
+        """``communication.email.make(print_html=...)`` queues the caller's HTML as the attachment; the engine
+        made the PDF from it as Administrator, inlining any private image. It is refused, never cleaned."""
+        from frappe.core.doctype.communication.email import make
+
+        html = '<img src="/private/files/anything.png">'
+        for job in (False, True):
+            with self.subTest(job=job):
+                subject = f"ERP025 ready {uuid.uuid4().hex[:8]}"
+                frappe.set_user(PERMITTED)
+                frappe.local.job = frappe._dict(job_id="erp025b") if job else None
+                frappe.flags.in_test, frappe.flags.sent_mail = True, None
+                try:
+                    with contextlib.ExitStack() as stack:
+                        if not job:
+                            caught = stack.enter_context(self.assertRaises(Exception))
+                        make(doctype="Sales Invoice", name=self._invoice, content="Your invoice", subject=subject,
+                             recipients=RECIPIENT, send_email=1, print_format=PF, print_html=html, now=False)
+                finally:
+                    frappe.local.job = None
+                    frappe.set_user("Administrator")
+                if job:
+                    row = frappe.get_doc("Email Queue", {"reference_name": self._invoice,
+                                                         "message": ["like", f"%{subject}%"]})
+                    self._assert_refused_send(row, "invoice_mail_ready_print")
+                else:
+                    self.assertEqual(refusal_in(caught.exception).code, "invoice_mail_ready_print")
+                frappe.db.rollback()
+
+    def test_13_a_private_image_in_a_stock_format_text_field_is_in_the_pdf_only_for_a_sender_who_may_open_it(self):
+        """The Standard format prints the item description as HTML. A private image there was inlined into the
+        mailed PDF as Administrator; now as the sender, so only a sender who may open the file gets it."""
+        settings = frappe.db.get_single_value("Print Settings", "send_print_as_pdf")
+        frappe.db.set_single_value("Print Settings", "send_print_as_pdf", 1)
+        secret = frappe.get_doc({"doctype": "File", "file_name": f"erp025-{uuid.uuid4().hex[:6]}.png",
+                                 "is_private": 1, "content": _png(*SECRET_SIZE)}).insert(ignore_permissions=True)
+        item = frappe.get_all("Sales Invoice Item", {"parent": self._invoice}, ["name", "description"])[0]
+        frappe.db.set_value("Sales Invoice Item", item.name, "description",
+                            f'{item.description}<img src="{secret.file_url}">', update_modified=False)
+        frappe.db.commit()
+        try:
+            self.assertFalse(frappe.has_permission("File", "read", doc=secret, user=PERMITTED))
+            before = self._mail(PERMITTED, now=False, print_format="Standard")
+            frappe.flags.in_test, frappe.flags.sent_mail = True, None
+            self._queue_class.__mro__[1].send(frappe.get_doc("Email Queue", before.name))  # the engine's own send
+            frappe.flags.in_test = False
+            self.assertTrue(_has_secret_image(_attachment(frappe.flags.sent_mail)))  # the hole this closes
+            row, sent = self._flush(self._mail(PERMITTED, now=False, print_format="Standard"))
+            self.assertEqual(row.status, "Sent")
+            self.assertFalse(_has_secret_image(_attachment(sent)))
+            frappe.share.add_docshare("File", secret.name, PERMITTED, read=1, flags={"ignore_share_permission": True})
+            frappe.db.commit()
+            row, sent = self._flush(self._mail(PERMITTED, now=False, print_format="Standard"))
+            self.assertEqual(row.status, "Sent")
+            self.assertTrue(_has_secret_image(_attachment(sent)))  # a sender who may open it: as before
+        finally:
+            frappe.db.rollback()
+            frappe.db.set_value("Sales Invoice Item", item.name, "description", item.description, update_modified=False)
+            frappe.db.delete("DocShare", {"share_doctype": "File", "share_name": secret.name})
+            frappe.delete_doc("File", secret.name, ignore_permissions=True, force=True)
+            frappe.db.set_single_value("Print Settings", "send_print_as_pdf", settings)
+            frappe.db.commit()
+
+    def test_14_a_refusal_leaves_a_notice_for_the_owner_or_the_system_managers(self):
+        before = frappe.db.count("Notification Log")
+        row = self._mail(NO_CUSTOMER, now=False, job=True)
+        self._assert_refused_send(row, "invoice_not_available")
+        notices = frappe.get_all("Notification Log", {"document_type": "Email Queue", "document_name": row.name},
+                                 ["for_user", "subject", "type"])
+        self.assertEqual([(n.for_user, n.type) for n in notices], [(NO_CUSTOMER, "Alert")])
+        self.assertTrue(notices[0].subject.endswith("(invoice_not_available)"))
+        for word in (CUSTOMER, self._invoice, "Sales Invoice"):
+            self.assertNotIn(word, notices[0].subject)
+        row = self._mail("Administrator", now=False, job=True)
+        self._assert_refused_send(row, "invoice_mail_no_sender")
+        users = frappe.get_all("Notification Log", {"document_type": "Email Queue", "document_name": row.name},
+                               pluck="for_user")
+        from frappe.utils.user import get_system_managers
+
+        self.assertEqual(sorted(users), sorted(get_system_managers(only_name=True) or ["Administrator"]))
+        self.assertGreater(frappe.db.count("Notification Log"), before)
+        frappe.db.delete("Notification Log", {"document_type": "Email Queue"})
+        frappe.db.commit()
 
 
 def _user(email_id: str, roles) -> None:

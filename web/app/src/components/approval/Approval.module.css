@@ -277,13 +277,15 @@
   font-weight: var(--text-body-weight);
 }
 
-/* An item with more to say opens under its name. */
+/* An item with more to say opens under its name; the whole height of the line answers to a finger. */
 .rows > li:has(> .fold) {
-  padding-block: var(--space-0_5);
+  padding-block: 0;
 }
 
 .fold > summary {
-  padding-block: var(--space-1);
+  box-sizing: border-box;
+  min-block-size: var(--touch-target);
+  padding-block: var(--space-1_5);
   cursor: pointer;
 }
 

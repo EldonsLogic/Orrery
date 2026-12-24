@@ -19,7 +19,8 @@ YES = {"yes", "y", "yeah", "yep", "sure", "correct", "true", "ok", "okay", "نع
        "صح", "طبعا", "بلي", "اكيد", "تمام"}
 NO = {"no", "n", "nope", "false", "لا", "كلا", "لأ", "لاء", "مو", "مش"}
 UNKNOWN = ("i dont know", "i do not know", "not sure", "no idea", "dont know", "skip", "later",
-           "لا اعرف", "ما اعرف", "مش عارف", "مو متاكد", "لست متاكد", "ما ادري", "لا ادري", "تخطي", "لاحقا", "مدري")
+           "لا اعرف", "ما اعرف", "مش عارف", "مو متاكد", "لست متاكد", "ما ادري", "لا ادري", "تخطي", "لاحقا", "مدري",
+           "مش متاكد", "مو عارف", "لا اعلم", "no clue", "لا اذكر", "مش فاكر", "لا فكرة", "no opinion")
 _NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
 
 
@@ -160,16 +161,23 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
 
 # Words that add nothing beside "I don't know": "sorry, I really don't know yet". One that is missing here only means that
 # the question is asked again.
-_FILLERS = set("i we really just honestly sorry please this that it question for now yet today maybe me ask well ill will tell"
-               " ok okay sure thanks thank you and or then the to at moment next answer about inshallah"
+_FILLERS = set("i we really just honestly sorry please this that it question now yet today maybe me ask well ill will tell"
+               " ok okay thanks thank you and or then the to at moment next answer about inshallah still hmm lets dunno"
+               " احنا يعني طيب ممكن خلينا لسه لسا بعد للحين"
                " هذا هذه السؤال الان الحين دلوقتي حاليا اليوم والله ان شاء الله بس انا نحن او يمكن ربما شكرا من فضلك لو سمحت اسف عفوا"
                " معلش تمام صراحه صراحة بصراحه بصراحة شيء شي عن".split())
+
+
+# "I'm not sure", "I have no idea", "no idea at all", "for now": words that only open or close the phrase. Read before the
+# punctuation goes, so "I am, not sure" stays a yes beside a doubt.
+_BESIDE = re.compile(r"\b(?:(?:i['\u2019]?m|i am) +(?=(?:really +|still +)?not sure)|i have +(?=(?:really +)?no idea)|for +(?=now\b))"
+                     r"|(?<=no idea) +at all\b", re.I)
 
 
 def answers_too(text: str) -> bool:
     """Beside "I don't know" the text says something more: "yes, not sure when", "registered, number later". The usual
     setting could then be the opposite of what the owner said, so every word that is not a mere filler counts."""
-    rest = _UNKNOWN.sub(" ", _norm(text)).split()
+    rest = _UNKNOWN.sub(" ", _norm(_BESIDE.sub("", text))).split()
     # "this one" and "that one" name the question; "one" by itself is a number
     return any(t not in _FILLERS and not (t == "one" and before in ("this", "that")) for before, t in zip(["", *rest], rest))
 

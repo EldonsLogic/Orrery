@@ -479,7 +479,7 @@ def test_a_company_name_with_skip_or_later_inside_a_word_is_taken(host, ai, name
 @pytest.mark.parametrize("qid,text", [
     *(("q_vat_registered", x) for x in ("yes, not sure when", "yes, will send later", "not sure, yes", "نعم، لست متأكد", "نعم لاحقا",
                                          "registered, not sure when", "we are registered, number later", "of course, later",
-                                         "مسجلين، لا أعرف الرقم", "أجل، لا أعرف متى")),
+                                         "مسجلين، لا أعرف الرقم", "أجل، لا أعرف متى", "sure, later", "for sure, later")),
     ("q_finance_department", "ما عندنا، تخطي"), ("q_branches", "three, not sure"), ("q_einvoice_environment", "live, not sure"),
     ("q_einvoice_environment", "production, not sure"), ("q_vat_filing", "monthly, not sure")])
 def test_an_answer_beside_i_dont_know_never_takes_the_usual_setting(host, ai, qid, text, mode):
@@ -491,6 +491,25 @@ def test_an_answer_beside_i_dont_know_never_takes_the_usual_setting(host, ai, qi
     reply = say(host, text)
     line = "I didn't find a new fact" if mode == "ai" else apphost.LABELS["en"]["retry"]
     assert line in reply and s.current == qid and qid not in s.answers and len(ai.calls) == (mode != "no ai")
+
+
+@pytest.mark.parametrize("mode", ["ai", "ai down", "no ai"])
+@pytest.mark.parametrize("plain", ["I don't know", "I'm not sure", "no opinion", "لسه مش عارف", "مش متأكد", "لا أعلم"])
+def test_i_dont_know_ends_a_question_that_was_asked_again(host, ai, plain, mode):
+    """Nobody is asked for ever: a plain "I don't know", also said twice, takes the usual setting."""
+    s = at(host, "q_vat_registered")
+    more = "registered, not sure when"
+    if mode == "ai":
+        ai.on(more)
+    if mode == "no ai":
+        host.deps.runtime.talk = None
+    say(host, more)
+    assert s.current == "q_vat_registered" and "q_vat_registered" not in s.answers
+    for _ in range(2):  # the second one answers the next question
+        say(host, plain)
+    a = s.answers["q_vat_registered"]
+    assert (a["values"], a["status"]) == ({"vat_registered": False}, "default")
+    assert s.current != "q_vat_registered" and len(ai.calls) == (mode != "no ai")
 
 
 @pytest.mark.parametrize("ai_on", [True, False])

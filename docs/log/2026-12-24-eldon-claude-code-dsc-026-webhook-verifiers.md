@@ -52,6 +52,12 @@ Amazon SNS developer guide (verifying signatures, delivery retries, preparing an
 - Q-729 and Q-939 to Q-944: the answers on Eldon's side are written into `docs/open-questions.md`, in the wording for the general word, with "Partner: pending" where the contract changes. Nothing of them is built here; that is the next slice.
 - New in the list of what is left: what must be decided before SES goes live (renewal of Amazon's intermediates, who gets the alerts, retries for the full hour, a dead-letter queue).
 
+## Review round 3 (Claude Sonnet 5.6, at `63b75d166`: RULES 42 passed, 1 Medium, 1 Low, both closed)
+- Medium: a company whose only key is lost got no alert. The alert now names every version an active opt-out or the current setting names and nobody holds, so it also comes for a company without opt-outs and for a lost current key while an older one is still held. A company that never had a key is refused without that alert.
+- Low: a store that went away between the mark and the audit row silenced the alert for good. Row and mark are one store step now (`append_once`, guarantee 8 for a durable store in the README). Tested with the store going away at every call of a whole send, before the call and after it wrote.
+- Found on the way: a blank stored key counted as held, so an opted-out address was "not on the list". It counts as gone now, and no entry is moved to a blank key.
+- 15 new tests fail on the source of `63b75d166`; 1,368 passed on this machine after the fix, with `cryptography` 51.0.1. 16 guards were taken out one at a time in a copy and each turned a test red. Two had no test in the first pass: one got a test, the other changed nothing and was removed.
+
 ## Tokens or cost
 Unknown.
 

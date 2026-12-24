@@ -109,39 +109,33 @@ def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
-    "No" is said only when the keys that were read cover every active entry: a key change between the two reads
-    moves entries to a version not read yet (key_rotation.py), so both are read again. An entry under a key that
-    is gone could be anyone's: nothing is sent.
+    "No" is said only when the keys that were read cover every active entry and the current version: a key change
+    between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
+    under a key that is gone could be anyone's: nothing is sent, and the lost version is alerted.
     """
     for _ in range(3):
-        keys = store.get("hash_keys", tenant) or {}
-        if not keys:
-            raise SendRefused("unavailable", "no address-hash key for tenant")
+        current = store.get("hash_key_current", tenant)
+        keys = {k: key for k, key in (store.get("hash_keys", tenant) or {}).items() if key and isinstance(key, bytes)}
         rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
         if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
             return True
-        gone = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} - set(keys)
-        if not gone:
+        named = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} | ({current} if current else set())
+        gone = named - set(keys)
+        if keys and not gone:
             return False
     _alert_lost_keys(store, tenant, gone)
-    raise SendRefused("unavailable", "an opt-out under a key that is not held")
+    raise SendRefused("unavailable", "an address-hash key is not held")
 
 
 def _alert_lost_keys(store, tenant, gone):
-    """One alert for each key version, not for each mail: nobody of this tenant can send until it is back (README)."""
+    """One alert for each key version, not for each mail: nobody of this tenant can send until it is back (README).
+
+    The row and the mark that it was written are one step of the store, so no failure can leave the mark alone. A
+    store that fails here refuses the send all the same, and the next send tries again.
+    """
     for version in sorted(gone, key=str):
-        mark = (tenant, version)
-        try:
-            if not store.claim("optout_key_alerts", mark, True, None):
-                continue
-            try:
-                store.append("audit", {"event": "email.send_refused", "tenantId": tenant, "code": "optout_key_missing",
-                                       "addressHashKeyId": version, "alert": True})
-            except BaseException:
-                store.release("optout_key_alerts", mark)
-                raise
-        except Exception:
-            pass  # refused all the same; the next send tries the alert again
+        store.append_once("audit", {"event": "email.send_refused", "tenantId": tenant, "code": "optout_key_missing",
+                                    "addressHashKeyId": version, "alert": True}, "optout_key_alerts", (tenant, version))
 
 
 def _when(value):
@@ -425,7 +419,7 @@ def current_key(store, tenant):
     """The tenant's current address-hash key, named explicitly (a store need not keep key order, review L7)."""
     key_id = store.get("hash_key_current", tenant)
     key = (store.get("hash_keys", tenant) or {}).get(key_id)
-    if not isinstance(key_id, str) or not isinstance(key, bytes):
+    if not isinstance(key_id, str) or not isinstance(key, bytes) or not key:
         raise SendRefused("unavailable", "no current address-hash key")
     return key_id, key
 

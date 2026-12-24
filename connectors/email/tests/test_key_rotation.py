@@ -70,7 +70,7 @@ def change_during(store, at):
     return todo
 
 
-@pytest.mark.parametrize("at", list(itertools.combinations_with_replacement(range(6), 4)))
+@pytest.mark.parametrize("at", list(itertools.combinations_with_replacement(range(9), 4)))
 def test_the_lookup_finds_an_opt_out_wherever_the_key_changes_and_nobody_else_is_held_back(at):
     for address, found in ((ADDRESS, True), ("ct_b@inbox.example.test", False)):
         s, token = mailed()
@@ -147,6 +147,111 @@ def test_an_alert_that_could_not_be_written_still_refuses_and_is_written_by_the_
     refused("unavailable", s, again(s, 2))
     refused("unavailable", s, again(s, 3))
     assert len(key_alerts(s)) == 1
+
+
+def keys_gone(store, held, tenant=T):
+    """The keys of one company are lost; ``held`` is what the store answers now (None: no entry at all)."""
+    store.hash_keys[tenant] = held
+    if held is None:
+        del store.hash_keys[tenant]
+
+
+@pytest.mark.parametrize("held", [None, {}, {"key_v1": None}, {"key_v1": b""}])
+@pytest.mark.parametrize("opted_out", [True, False])
+def test_the_only_key_lost_is_alerted_once_and_nothing_is_sent(held, opted_out):
+    s, token = mailed()
+    if opted_out:
+        post(s, token)
+    s.audit.clear()
+    keys_gone(s, held)
+    for n, purpose in enumerate(("marketing", "transactional", "marketing")):
+        provider = SandboxProvider()
+        refused("unavailable", s, confirm(s, dict(base(purpose), idempotencyKey="01JF000000000000000000003%d" % n)), provider=provider)
+        assert provider.outbox == []
+    alert = {"event": "email.send_refused", "tenantId": T, "code": "optout_key_missing", "addressHashKeyId": "key_v1", "alert": True}
+    assert s.audit == [alert]
+    assert suppressed(s, OTHER, ADDRESS, "marketing") is False and s.audit == [alert]  # the other company is not touched
+    s.hash_keys[T] = {"key_v1": KEY}  # the repair of the README
+    assert suppressed(s, T, ADDRESS, "marketing") is opted_out
+    assert suppressed(s, T, "ct_b@inbox.example.test", "marketing") is False and s.audit == [alert]
+
+
+def test_no_entry_is_moved_to_a_key_that_is_blank():
+    s, token = mailed()
+    post(s, token)
+    rotate(s)
+    s.hash_keys[T]["key_v2"] = b""
+    before = copy.deepcopy(s.suppressions)
+    with pytest.raises(SendRefused):
+        rehash_suppressions(s, T)
+    assert s.suppressions == before
+
+
+def test_every_lost_version_of_a_company_without_any_key_has_its_own_alert():
+    s = lost_key()
+    keys_gone(s, None)
+    for n in range(3):
+        refused("unavailable", s, again(s, n))
+    assert [a["addressHashKeyId"] for a in key_alerts(s)] == ["key_v1", "key_v2"]  # the opt-out's and the current one
+
+
+def test_the_current_key_lost_while_the_older_one_is_held_is_alerted_once():
+    s, _ = mailed()
+    rotate(s)
+    keys_gone(s, {"key_v1": KEY})
+    for n in range(3):
+        refused("unavailable", s, again(s, n))
+    assert [a["addressHashKeyId"] for a in key_alerts(s)] == ["key_v2"]
+
+
+def test_a_company_that_never_had_a_key_is_refused_without_a_lost_key_alert():
+    s, _ = mailed()
+    keys_gone(s, None)
+    del s.hash_key_current[T]
+    refused("unavailable", s, again(s, 1))
+    with pytest.raises(SendRefused):  # the lookup itself never says "not on the list" without a key
+        suppressed(s, T, ADDRESS, "marketing")
+    assert key_alerts(s) == []
+
+
+def goes_away(store, at, answer_lost):
+    """The store goes away at its call number ``at`` and stays away: before the call, or after it wrote but
+    before its answer arrived. Returns the calls made."""
+    calls = []
+
+    def watched(name, call):
+        def run_it(*args):
+            calls.append(name)
+            if len(calls) == at and answer_lost:
+                call(*args)
+            store.fail = store.fail or len(calls) == at
+            return call(*args)
+        return run_it
+    for name in [n for n in dir(type(store)) if not n.startswith("_") and callable(getattr(type(store), n))]:
+        setattr(store, name, watched(name, getattr(store, name)))
+    return calls
+
+
+@pytest.mark.parametrize("answer_lost", [False, True])
+@pytest.mark.parametrize("only_key", [False, True])
+def test_a_store_that_goes_away_at_any_step_never_silences_or_doubles_the_alert(only_key, answer_lost):
+    for at in itertools.count(1):
+        s = lost_key()
+        s.hash_key_current[T] = "key_v1" if only_key else "key_v2"
+        if only_key:
+            keys_gone(s, None)
+        send, provider = again(s, 1), SandboxProvider()
+        calls = goes_away(s, at, answer_lost)
+        refused("unavailable", s, send, provider=provider)
+        for name in set(calls):
+            delattr(s, name)  # the store is back
+        s.fail = False
+        refused("unavailable", s, again(s, 2), provider=provider)
+        refused("unavailable", s, again(s, 3), provider=provider)
+        assert [a["addressHashKeyId"] for a in key_alerts(s)] == ["key_v1"] and provider.outbox == [], (at, calls)
+        if len(calls) < at:  # the send ended before call number ``at``: every step was tried
+            break
+    assert at > 10
 
 
 def test_the_repair_in_the_readme_lets_mail_go_out_again_and_keeps_the_opt_out():

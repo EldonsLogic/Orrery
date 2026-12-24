@@ -62,6 +62,15 @@ class MemoryStore:
         self._check(table)
         getattr(self, table).append(value)
 
+    def append_once(self, table, value, marks, key):
+        """Append ``value`` and set ``key`` in the table ``marks`` in one atomic step; nothing if the key is there."""
+        with self._lock:
+            self._check(table)
+            self._check(marks)
+            if key not in getattr(self, marks):
+                getattr(self, table).append(value)
+                getattr(self, marks)[key] = True
+
     def claim(self, table, key, value, may_take):
         """Atomically set key if absent, or if may_take(existing) is true; return whether it was taken."""
         with self._lock:

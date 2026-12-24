@@ -265,7 +265,8 @@ class UnsettledRouterTests(StoreHooks, unittest.TestCase):
                 with self.assertRaises(BudgetRefusedError):
                     router.execute(_ctx(), _req(5, 5))
                 left_over = router.unsettled_charges(store, "t_a")
-                self.assertEqual([c.stage for c in left_over], ["meter"] if meter_fails else [])
+                self.assertEqual(left_over, ())  # slice C1: an owed event no longer latches; the store owes it
+                self.assertEqual([i.kind for i in store.owed("t_a")], ["event"] if meter_fails else [])
                 self.assertEqual(self.totals(store, TENANT)[0], [10, 10])  # the cost landed once either way
 
 

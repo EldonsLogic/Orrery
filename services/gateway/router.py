@@ -366,16 +366,47 @@ class MeteredGatewayRouter:
         with self._undelivered_lock:
             return tuple(self._undelivered)
 
-    def _deliver(self, alerts: tuple[OverrunAlert, ...]) -> None:
-        # Never raises: a paid, metered reply is not turned into an error by the alert path, and no alert is lost.
-        for alert in alerts:
-            try:
-                if self._alert_sink is None:
-                    raise LookupError("no alert sink")
+    def _send_alert(self, alert: OverrunAlert) -> bool:
+        """Never raises. True when the alert went to the sink, or, on a router with no sink, to `undelivered_alerts`
+        (its only destination); False when the sink failed: the alert stays owed in the store and is sent again."""
+        try:
+            if self._alert_sink is not None:
                 self._alert_sink(alert)
-            except Exception:
-                with self._undelivered_lock:
-                    self._undelivered.append(alert)
+                return True
+        except Exception:
+            pass
+        with self._undelivered_lock:
+            self._undelivered.append(alert)
+        return self._alert_sink is None
+
+    def deliver_owed(self, store: BudgetStore, tenant_id: str | None = None, *, limit: int = 100) -> int:
+        """Send what the store owes (README, "Owed events and alerts"): claims up to `limit` items of one tenant, or
+        of every tenant of the store with None (to run on a schedule, slice D), sends each once and acknowledges the
+        sent ones. At least once: a process killed between the sink and the acknowledgement leaves the item to be
+        sent again when its claim ends, with the same event id, or the same hold id and kind for an alert."""
+        claim = new_op_id()
+        sent: dict[str, list[tuple[str, str]]] = {}
+        for item in store.claim_owed(tenant_id, claim=claim, limit=limit):
+            if item.kind == "event":
+                try:
+                    self._meter.send_event(item.event)
+                except Exception:
+                    continue
+            elif item.alert is None or not self._send_alert(item.alert):
+                continue
+            sent.setdefault(item.tenant_id, []).append(item.key)
+        return sum(store.ack_owed(tenant, claim, tuple(keys)) for tenant, keys in sent.items())
+
+    def _acknowledge(self, store: BudgetStore, ctx: GatewayContext, claim: str, keys: list[tuple[str, str]],
+                     backlog: bool) -> None:
+        # Never raises: what is not acknowledged here is sent again when the claim ends (at least once).
+        try:
+            if keys:
+                store.ack_owed(ctx.tenant_id, claim, tuple(keys))
+            if backlog:  # what other calls of this tenant left owed is sent by this one
+                self.deliver_owed(store, ctx.tenant_id)
+        except Exception:
+            _log.warning("owed events or alerts not acknowledged: tenant=%s claim=%s", ctx.tenant_id, claim)
 
     def _settle(self, ctx: GatewayContext, store: BudgetStore, usage: CallUsage, call_id: str | None, *,
                 cost: int, tokens: int, hold: Hold | None = None,
@@ -385,6 +416,11 @@ class MeteredGatewayRouter:
         A failed commit or a failed meter write is written down in the store as an `UnsettledCharge` with the original
         operation id, and the tenant is refused (`meter_unavailable`, content withheld) in every process until it is
         settled. The usage event of a failed commit is written at once: the cost is real either way.
+
+        The commit keeps its usage event and alerts owed in the store in the same step, held by this call's operation
+        id, and this call acknowledges what it delivered; a process killed in between leaves them owed, and any
+        process sends them once the claim ends (`deliver_owed`). A failed meter write leaves the event owed. A commit
+        that landed but lost its answer: the event is written at once and its owed copy acknowledged.
         """
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
         op_id = new_op_id()
@@ -397,19 +433,19 @@ class MeteredGatewayRouter:
             return self._meter.record_call(ctx, usage, call_id=call_id, event_id=event_id, occurred_at=occurred_at,
                                            enforce_budget=False, charge_store=False)
 
-        def owed(**flags: bool) -> UnsettledCharge:
+        try:
+            event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
+        except Exception:  # never stops the charge (the usage was checked before dispatch, so not expected)
             event = None
-            if flags["event_due"]:  # the event is kept only while it is owed (ADR-0138 decision 4)
-                try:
-                    event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
-                except Exception:  # never stops the record (the usage was checked before dispatch, so not expected)
-                    pass
-            return dataclasses.replace(charge, event=event, **flags)
+
+        def owed(**flags: bool) -> UnsettledCharge:
+            # The event is kept only while it is owed (ADR-0138 decision 4); the store then owes it (migration 0004).
+            return dataclasses.replace(charge, event=event if flags["event_due"] else None, **flags)
         try:
             if hold is not None:
                 try:
                     outcome = store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost,
-                                           tokens=tokens, op_id=op_id)
+                                           tokens=tokens, op_id=op_id, event=event, owed_by=op_id)
                 except HoldNotFound:
                     # This router marks every hold sent and commits it once, so the hold ended at its TTL, was
                     # charged its estimate (Q-923) and then pruned. Charge only what the cost exceeds the estimate
@@ -420,10 +456,10 @@ class MeteredGatewayRouter:
                         tokens=max(0, tokens - hold.tokens), estimate=Spend(), layers=layers, late=True)
                     outcome = store.charge_unreserved(
                         ctx.tenant_id, layers, cost_micro_usd=charge.cost_micro_usd, tokens=charge.tokens,
-                        attribution=attribution, late=True, op_id=charge.charge_id)
+                        attribution=attribution, late=True, op_id=charge.charge_id, event=event, owed_by=op_id)
             else:
                 outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
-                                                  attribution=attribution, op_id=op_id)
+                                                  attribution=attribution, op_id=op_id, event=event, owed_by=op_id)
         except Exception as exc:
             try:
                 meter()
@@ -431,13 +467,19 @@ class MeteredGatewayRouter:
             except Exception:
                 written = False
             store.record_unsettled(owed(event_due=not written))
+            if written and event is not None:  # a commit that landed but lost its answer owes the event just written
+                self._acknowledge(store, ctx, op_id, [(charge.hold_id or charge.charge_id, "event")], False)
             raise _meter_unavailable(ctx, False) from exc
-        self._deliver(outcome.alerts)
+        sent = [(outcome.hold_id, a.kind) for a in outcome.alerts if self._send_alert(a)]
         try:
             record = meter()
         except Exception as exc:
-            store.record_unsettled(owed(charge_due=False, event_due=True))
+            if event is None:  # nothing owed in the store: written down for a person, and the tenant latched
+                store.record_unsettled(owed(charge_due=False, event_due=True))
+            self._acknowledge(store, ctx, op_id, sent, False)
             raise _meter_unavailable(ctx, False) from exc
+        self._acknowledge(store, ctx, op_id, sent + [(outcome.hold_id, "event")] * (event is not None),
+                          outcome.owed_backlog)
         return outcome, record
 
     @staticmethod

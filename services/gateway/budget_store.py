@@ -81,6 +81,7 @@ class CommitOutcome:
     overrun_cost_micro_usd: int
     overrun_tokens: int
     alerts: tuple[OverrunAlert, ...]
+    owed_backlog: bool = False  # the tenant has owed events or alerts that no process holds (`claim_owed`)
 
 
 @dataclass(frozen=True)
@@ -107,10 +108,13 @@ class BudgetStore(ABC):
 
     @abstractmethod
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
-               op_id: str | None = None) -> CommitOutcome:
+               op_id: str | None = None, event: Mapping[str, Any] | None = None,
+               owed_by: str | None = None) -> CommitOutcome:
         """Commit the actual cost once. Raises `HoldNotFound` for an unknown, ended, pruned or other tenant's hold.
         `op_id` names the operation: the caller keeps it, so a commit whose outcome is unknown can be settled later
-        with the same id (`record_unsettled`) and lands once."""
+        with the same id (`record_unsettled`) and lands once. With `owed_by` (a claim token) the commit's usage
+        `event` and its alerts are kept owed in the same step (`OwedItem`), held by that claim until the caller has
+        delivered them and calls `ack_owed`; a repeat owes nothing again."""
 
     @abstractmethod
     def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
@@ -122,10 +126,12 @@ class BudgetStore(ABC):
     @abstractmethod
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False,
-                          op_id: str | None = None) -> CommitOutcome:
+                          op_id: str | None = None, event: Mapping[str, Any] | None = None,
+                          owed_by: str | None = None) -> CommitOutcome:
         """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or, with `late=True`,
         what a late reply exceeds the estimate by after its hold was charged at its TTL and pruned): no cap check, the
-        whole amount is overrun over a zero hold, so later reservations see it. `op_id` as for `commit`."""
+        whole amount is overrun over a zero hold, so later reservations see it. `op_id`, `event` and `owed_by` as for
+        `commit`."""
 
     @abstractmethod
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
@@ -160,6 +166,20 @@ class BudgetStore(ABC):
     @abstractmethod
     def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
         """The operator wrote this charge's usage event (README). False for another tenant's or an unknown charge."""
+
+    @abstractmethod
+    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100) -> tuple["OwedItem", ...]:
+        """Claim up to `limit` owed events and alerts that no process holds, oldest first, for one tenant (or, with
+        None, the whole store: the scheduled delivery). A claim is a lease: one killed before `ack_owed` is replaced
+        once it ends. Two claimers at once never get the same item."""
+
+    @abstractmethod
+    def ack_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
+        """Delivered: clear these (owed_id, kind) items of this tenant still held by `claim`. Returns how many."""
+
+    @abstractmethod
+    def owed(self, tenant_id: str) -> tuple["OwedItem", ...]:
+        """This tenant's owed events and alerts, held or not (README: who is owed what)."""
 
 
 def _over_cap(policy: BudgetPolicy, cur_cost: int, cur_tokens: int, add_cost: int,
@@ -217,9 +237,9 @@ class LocalBudgetStore(BudgetStore):
     """
 
     def __init__(self, *, clock: Callable[[], float] = time.monotonic, released_retention_s: float = 3600.0,
-                 max_released_holds: int = 10_000) -> None:
-        if released_retention_s <= 0 or max_released_holds < 1:
-            raise ValueError("released_retention_s and max_released_holds must be positive")
+                 max_released_holds: int = 10_000, owed_lease_s: float = 60.0) -> None:
+        if released_retention_s <= 0 or max_released_holds < 1 or not 0 < owed_lease_s <= 3600:
+            raise ValueError("released_retention_s, max_released_holds and owed_lease_s must be positive")
         self._clock = clock
         self._lock = threading.Lock()
         self._seq = itertools.count(1)  # tie-breaker in the expiry heap only; hold ids are random
@@ -241,6 +261,11 @@ class LocalBudgetStore(BudgetStore):
         # Operation id -> (request, outcome), as PostgreSQL keeps a hold's `op_id`: a repeat gets the first answer.
         self._ops: OrderedDict[str, tuple[tuple[Any, ...], CommitOutcome]] = OrderedDict()
         self._latch_log = LatchLog(_log)
+        # Owed events and alerts by (owed_id, kind) -> [item, claim, leased until], as migration 0004's `owed`. Only
+        # commits made with `owed_by`, and replays, owe: the meter's own commits (GatewayMeter.record_call) have no
+        # deliverer.
+        self._owed: dict[tuple[str, str], list[Any]] = {}
+        self._owed_lease_s = owed_lease_s
 
     def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
                 attribution: Attribution, ttl_s: float | None) -> Hold:
@@ -301,13 +326,15 @@ class LocalBudgetStore(BudgetStore):
 
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False,
-                          op_id: str | None = None) -> CommitOutcome:
+                          op_id: str | None = None, event: Mapping[str, Any] | None = None,
+                          owed_by: str | None = None, _replay: bool = False) -> CommitOutcome:
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
+        _check_owing(tenant_id, event, owed_by)
         request = ("charge", tenant_id, layers, cost_micro_usd, tokens, attribution, late)
         with self._lock:
             if op_id is not None and op_id in self._ops:
-                return self._repeat_locked(op_id, request)
+                return self._backlog_locked(tenant_id, self._repeat_locked(op_id, request))
             keys = tuple(_layer_key(tenant_id, layer) for layer in layers)
             for key in keys:
                 self._layers.setdefault(key, _LayerState())
@@ -315,7 +342,9 @@ class LocalBudgetStore(BudgetStore):
                             tuple(layer.policy for layer in layers), attribution,
                             state="released" if late else "open")  # a zero hold: nothing held to end
             self._holds[hs.hold.hold_id] = hs
-            return self._keep_op_locked(op_id, request, self._commit_locked(hs, cost_micro_usd, tokens, self._clock()))
+            outcome = self._commit_locked(hs, cost_micro_usd, tokens, self._clock())
+            self._owe_locked(outcome, tenant_id, event, owed_by, _replay)
+            return self._backlog_locked(tenant_id, self._keep_op_locked(op_id, request, outcome))
 
     def _repeat_locked(self, op_id: str, request: tuple[Any, ...]) -> CommitOutcome:
         first, outcome = self._ops[op_id]
@@ -340,20 +369,65 @@ class LocalBudgetStore(BudgetStore):
             hs.sent = True
 
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
-               op_id: str | None = None) -> CommitOutcome:
+               op_id: str | None = None, event: Mapping[str, Any] | None = None,
+               owed_by: str | None = None, _replay: bool = False) -> CommitOutcome:
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
+        _check_owing(tenant_id, event, owed_by)
         request = ("commit", hold_id, tenant_id, cost_micro_usd, tokens)
         with self._lock:
             if op_id is not None and op_id in self._ops:
-                return self._repeat_locked(op_id, request)
+                return self._backlog_locked(tenant_id, self._repeat_locked(op_id, request))
             now = self._clock()
             self._sweep_locked(now)  # an unsent hold past its TTL is released before its commit is judged
             hs = self._holds.get(hold_id)
             # Checked before any state change; the same error for unknown, ended and other-tenant holds.
             if hs is None or hs.state not in ("open", "released", "charged") or hs.hold.tenant_id != tenant_id:
                 raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
-            return self._keep_op_locked(op_id, request, self._commit_locked(hs, cost_micro_usd, tokens, now))
+            outcome = self._commit_locked(hs, cost_micro_usd, tokens, now)
+            self._owe_locked(outcome, tenant_id, event, owed_by, _replay)
+            return self._backlog_locked(tenant_id, self._keep_op_locked(op_id, request, outcome))
+
+    def _owe_locked(self, outcome: CommitOutcome, tenant_id: str, event: Mapping[str, Any] | None,
+                    owed_by: str | None, replay: bool) -> None:
+        # As migration 0004: in the same step as the commit, held by the committing caller if it gives a claim.
+        if owed_by is None and event is None and not replay:
+            return
+        items = [OwedItem(outcome.hold_id, "event", tenant_id, event=dict(event))] if event is not None else []
+        items += [OwedItem(outcome.hold_id, a.kind, tenant_id, alert=a) for a in outcome.alerts]
+        until = None if owed_by is None else self._clock() + self._owed_lease_s
+        for item in items:
+            self._owed.setdefault(item.key, [item, owed_by, until])
+
+    def _backlog_locked(self, tenant_id: str, outcome: CommitOutcome) -> CommitOutcome:
+        now = self._clock()
+        backlog = any(i.tenant_id == tenant_id and (u is None or u <= now) for i, _, u in self._owed.values())
+        return replace(outcome, owed_backlog=backlog)
+
+    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100) -> tuple[OwedItem, ...]:
+        if not claim or not 1 <= limit <= 1000:
+            raise ValueError("a claim needs a token and a limit from 1 to 1000")
+        with self._lock:
+            now, got = self._clock(), []
+            for entry in self._owed.values():  # insertion order: oldest first
+                item, _, until = entry
+                if len(got) < limit and (tenant_id is None or item.tenant_id == tenant_id) and (
+                        until is None or until <= now):
+                    entry[0] = item = replace(item, tries=item.tries + 1)
+                    entry[1:] = [claim, now + self._owed_lease_s]
+                    got.append(item)
+            return tuple(got)
+
+    def ack_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
+        with self._lock:
+            done = [k for k in set(keys) if (e := self._owed.get(k)) and e[0].tenant_id == tenant_id and e[1] == claim]
+            for k in done:
+                del self._owed[k]
+            return len(done)
+
+    def owed(self, tenant_id: str) -> tuple[OwedItem, ...]:
+        with self._lock:
+            return tuple(e[0] for e in self._owed.values() if e[0].tenant_id == tenant_id)
 
     def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:
         h = hs.hold
@@ -417,14 +491,19 @@ class LocalBudgetStore(BudgetStore):
     def record_unsettled(self, charge: UnsettledCharge) -> None:
         with self._lock:
             new = charge.charge_id not in self._unsettled
+            if new and charge.event_due and isinstance(charge.event, Mapping) and (
+                    charge.event.get("tenant_id") == charge.tenant_id):  # owed and sent automatically (0004)
+                key = (charge.hold_id or charge.charge_id, "event")
+                self._owed.setdefault(key, [OwedItem(*key, charge.tenant_id, event=dict(charge.event)), None, None])
+                charge = replace(charge, event_due=False)
             # The event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
             self._unsettled.setdefault(charge.charge_id, charge if charge.event_due else replace(charge, event=None))
-        if new:
+        if new and (charge.charge_due or charge.event_due):
             self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
 
     def _due(self, tenant_id: str) -> bool:
         with self._lock:
-            return any(c.tenant_id == tenant_id for c in self._unsettled.values())
+            return any(c.tenant_id == tenant_id and (c.charge_due or c.event_due) for c in self._unsettled.values())
 
     def settle_unsettled(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
         with self._settling:
@@ -435,10 +514,11 @@ class LocalBudgetStore(BudgetStore):
                 try:  # the public methods, so a store that still fails keeps the charge due
                     if c.hold_id is None:
                         self.charge_unreserved(tenant_id, c.layers, cost_micro_usd=c.cost_micro_usd, tokens=c.tokens,
-                                               attribution=c.attribution, late=c.late, op_id=c.charge_id)
+                                               attribution=c.attribution, late=c.late, op_id=c.charge_id,
+                                               _replay=True)
                     else:
                         self.commit(c.hold_id, tenant_id=tenant_id, cost_micro_usd=c.cost_micro_usd, tokens=c.tokens,
-                                    op_id=c.charge_id)
+                                    op_id=c.charge_id, _replay=True)
                     done = True
                 except HoldNotFound:  # as in migration 0003: nothing more is owed only within the estimate
                     done = c.cost_micro_usd <= c.estimate.cost_micro_usd and c.tokens <= c.estimate.tokens
@@ -450,7 +530,8 @@ class LocalBudgetStore(BudgetStore):
                     else:
                         self._unsettled[c.charge_id] = replace(c, charge_due=not done, hold_missing=not done)
             with self._lock:
-                left = tuple(c for c in self._unsettled.values() if c.tenant_id == tenant_id)
+                left = tuple(c for c in self._unsettled.values()
+                             if c.tenant_id == tenant_id and (c.charge_due or c.event_due))
             self._latch_log.tell(tenant_id, left)
             return left
 
@@ -600,6 +681,30 @@ class UnsettledCharge:
     def stage(self) -> str:
         """`stuck` (an administrator decides), `commit` (the cost is not in the store yet) or `meter` (event owed)."""
         return "stuck" if self.hold_missing else "commit" if self.charge_due else "meter"
+
+
+@dataclass(frozen=True)
+class OwedItem:
+    """A usage event or alert owed for a charge (migration 0004): `owed_id` is the hold id, or the charge id of a
+    charge without a hold; `kind` is `event`, `overrun` or `platform_over_cap`. Delivered at least once: the event
+    keeps its `event_id`, and an alert its hold id and kind, so a receiver drops a repeat."""
+
+    owed_id: str
+    kind: str
+    tenant_id: str
+    event: Mapping[str, Any] | None = None
+    alert: OverrunAlert | None = None
+    tries: int = 0
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.owed_id, self.kind)
+
+
+def _check_owing(tenant_id: str, event: Mapping[str, Any] | None, owed_by: str | None) -> None:
+    # Never owe a tenant another tenant's event (the SQL check_owing does the same).
+    if (event is not None and (not isinstance(event, Mapping) or event.get("tenant_id") != tenant_id)) or owed_by == "":
+        raise ValueError("an owed event must be the tenant's own, and a claim must not be empty")
 
 
 class LatchLog:

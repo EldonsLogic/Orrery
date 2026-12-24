@@ -25,7 +25,7 @@ from gateway import Attribution, BudgetLayer, BudgetPolicy, BudgetRefusedError, 
 from gateway.budget_store import Spend, TenantLatched, UnsettledCharge, new_op_id  # noqa: E402
 
 MIGRATIONS = sorted((GATEWAY_PARENT / "gateway" / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
-TABLES = ("layer", "platform_overrun", "hold", "hold_layer", "attribution", "unsettled")
+TABLES = ("layer", "platform_overrun", "hold", "hold_layer", "attribution", "unsettled", "owed")
 
 
 def missing() -> str | None:
@@ -91,7 +91,8 @@ class Database:
 
     def advance(self, seconds: float) -> None:
         """Let time pass for every stored hold: the functions read the database clock and take no test clock."""
-        for table, columns in (("hold", ("expires_at", "ended_at")), ("hold_layer", ("expires_at",))):
+        for table, columns in (("hold", ("expires_at", "ended_at")), ("hold_layer", ("expires_at",)),
+                               ("owed", ("owed_at", "leased_until"))):
             moves = ", ".join(f"{c} = {c} - make_interval(secs => $1)" for c in columns)
             self.admin(f"UPDATE gateway_budget.{table} SET {moves}", float(seconds))
 
@@ -288,6 +289,22 @@ def _work(spec: dict) -> None:
             say("latched")
     elif spec["job"] == "settle":
         say(len(store.settle_unsettled(tenant)))
+    elif spec["job"] == "commit_owing":  # commits a sent hold above its estimate with its event, killed before the ack
+        hold = store.reserve(tenant, layers, cost_micro_usd=10, tokens=1, attribution=who, ttl_s=600)
+        store.mark_sent(hold.hold_id, tenant_id=tenant)
+        event = {"event_id": spec["event_id"], "tenant_id": tenant, "type": "meter.ai_usage"}
+        store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=15, tokens=1, event=event, owed_by="op_w")
+        say(hold.hold_id)
+        sys.stdin.readline()
+    elif spec["job"] == "deliver":  # claims what is owed, "sends" it to stdout, then acknowledges unless told not to
+        claim = new_op_id()
+        items = store.claim_owed(tenant, claim=claim, limit=spec.get("limit", 100))
+        say("claimed")
+        sys.stdin.readline()  # killed here: claimed, nothing sent
+        say(json.dumps(sorted([i.owed_id, i.kind, (i.event or {}).get("event_id")] for i in items)))
+        sys.stdin.readline()
+        if spec.get("ack", True):
+            say(store.ack_owed(tenant, claim, tuple(i.key for i in items)))
     elif spec["job"] == "outage":  # a sent call and a charge without a hold, both failing while the database is out
         hold = store.reserve(tenant, layers, cost_micro_usd=40, tokens=1, attribution=who, ttl_s=600)
         store.mark_sent(hold.hold_id, tenant_id=tenant)

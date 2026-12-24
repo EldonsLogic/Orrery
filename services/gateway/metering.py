@@ -524,6 +524,13 @@ class GatewayMeter:
                                  cached_tokens=usage.cached_tokens)
         return build_ai_usage_event(ctx, usage, cost, event_id=event_id, occurred_at=occurred_at)
 
+    def send_event(self, event: Mapping[str, Any]) -> None:
+        """Send an owed `meter.ai_usage` event (PLT-011 slice C) to the event sink unchanged, with its own `event_id`,
+        so a copy that did arrive is a repeat. Raises without a sink: the event then stays owed."""
+        if self._event_sink is None:
+            raise LookupError("no event sink")
+        self._event_sink(copy.deepcopy(dict(event)))
+
     @property
     def required_layers(self) -> frozenset[str]:
         return self._required_layers

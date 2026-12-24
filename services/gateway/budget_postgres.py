@@ -37,6 +37,7 @@ from .budget_store import (
     HoldNotFound,
     LatchLog,
     OverrunAlert,
+    OwedItem,
     Spend,
     TenantLatched,
     UnsettledCharge,
@@ -74,8 +75,8 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
                        WHERE t.attrelid = c.oid AND a.grantee IN (SELECT oid FROM mine))))
         OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
-                'commit_hold', 'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
-                'record_unsettled', 'settle_due', 'event_written'))"""
+                'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
+                'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'owed_of'))"""
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
 # Refused for what was sent (a data or integrity error, or a value the driver cannot encode), never for an outage.
 _CONTENT_STATES = ("22", "23")
@@ -124,8 +125,9 @@ class _Database:
             except Exception as exc:
                 # Name and code only: driver text can carry a host, a user or row values.
                 state = getattr(exc, "sqlstate", None)
-                failure = f"{type(exc).__name__}/{state}"
                 refused = isinstance(exc, _Refused)
+                # A refusal carries the driver error's type and code (N1 of #971), never its text.
+                failure = str(exc) if refused else f"{type(exc).__name__}/{state}"
                 retry = not refused and (str(state).startswith(_RETRY_STATES) if state is not None
                                          else not isinstance(exc, (ValueError, TypeError, LookupError, ImportError,
                                                                    BudgetStoreUnavailable)))
@@ -217,13 +219,16 @@ class PostgresBudgetStore(BudgetStore):
     def __init__(self, *, region: str, connect_args: Callable[[], Mapping[str, Any]],
                  tenant_region: Callable[[str], str | None], default_ttl_s: float, retention_s: float = 3600.0,
                  attempt_timeout_s: float = 2.0, deadline_s: float = 4.0, settle_deadline_s: float = 15.0,
-                 max_connections: int = 8) -> None:
+                 max_connections: int = 8, owed_lease_s: float = 60.0) -> None:
         if sys.version_info < (3, 11):  # asyncio.timeout; without this every call would be refused, with no reason
             raise RuntimeError("the PostgreSQL budget store needs Python 3.11 or later")
         if not isinstance(region, str) or not region:
             raise ValueError("region must be a non-empty string")
-        for value in (default_ttl_s, retention_s, attempt_timeout_s, deadline_s, settle_deadline_s):
+        for value in (default_ttl_s, retention_s, attempt_timeout_s, deadline_s, settle_deadline_s, owed_lease_s):
             _positive(value)
+        if owed_lease_s > 3600:
+            raise ValueError("owed_lease_s must be at most 3600")
+        self._lease = timedelta(seconds=owed_lease_s)
         if settle_deadline_s > 60 or retention_s < 300:
             # A record pruned while its operation is still being retried could be charged twice.
             raise ValueError("settle_deadline_s must be at most 60 and retention_s at least 300")
@@ -297,25 +302,29 @@ class PostgresBudgetStore(BudgetStore):
             projected_value=0 if shared else current + added)
 
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
-               op_id: str | None = None) -> CommitOutcome:
+               op_id: str | None = None, event: Mapping[str, Any] | None = None,
+               owed_by: str | None = None) -> CommitOutcome:
         _amounts(cost_micro_usd, tokens)
-        row = self._one("commit", "SELECT * FROM gateway_budget.commit_hold($1, $2, $3, $4, $5, $6)",
-                        (hold_id, tenant_id, op_id or new_op_id(), cost_micro_usd, tokens), self._settle_s)
+        row = self._one("commit", "SELECT * FROM gateway_budget.commit_owing($1, $2, $3, $4, $5, $6, $7::jsonb, $8, "
+                        "$9)",
+                        (hold_id, tenant_id, op_id or new_op_id(), cost_micro_usd, tokens, _event(event), owed_by,
+                         self._lease), self._settle_s)
         if row["status"] == "not_found" and row["hold_id"] == hold_id:
             raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
         return _outcome("commit", row, hold_id, tenant_id, cost_micro_usd, tokens)
 
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False,
-                          op_id: str | None = None) -> CommitOutcome:
+                          op_id: str | None = None, event: Mapping[str, Any] | None = None,
+                          owed_by: str | None = None) -> CommitOutcome:
         _amounts(cost_micro_usd, tokens)
         columns = _columns(layers)
         hold_id = op_id or new_op_id()  # also the hold id, the same on every retry
         try:
-            row = self._one("charge", "SELECT * FROM gateway_budget.charge_unreserved($1, $2, $3, "
-                            f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12)",
+            row = self._one("charge", "SELECT * FROM gateway_budget.charge_owing($1, $2, $3, "
+                            f"{_LAYERS.format(4, 5, 6, 7)}, $8, $9, $10, $11, $12, $13::jsonb, $14, $15)",
                             (hold_id, tenant_id, *columns, cost_micro_usd, tokens, attribution.agent_id,
-                             attribution.grant_id, late), self._settle_s)
+                             attribution.grant_id, late, _event(event), owed_by, self._lease), self._settle_s)
             return _outcome("charge", row, hold_id, tenant_id, cost_micro_usd, tokens)
         except BudgetStoreUnavailable:
             # The caller never learns this id, and an operator needs it to see whether the charge landed (README).
@@ -465,6 +474,26 @@ class PostgresBudgetStore(BudgetStore):
             raise _odd("event")
         return row["done"]
 
+    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100) -> tuple[OwedItem, ...]:
+        if tenant_id is not None:
+            self._check_tenant(tenant_id)
+        rows = self._db.call("claim", "SELECT * FROM gateway_budget.claim_owed($1, $2, $3, $4, $5)",
+                             (self.region, tenant_id, claim, self._lease, limit), self._deadline_s)
+        if len(rows) > limit or any(r["claim"] != claim for r in rows):
+            raise _odd("claim")
+        return tuple(_owed_item(r, tenant_id) for r in rows)
+
+    def ack_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
+        row = self._one("ack", "SELECT * FROM gateway_budget.ack_owed($1, $2, $3, $4::text[], $5::text[])",
+                        (tenant_id, claim, [k[0] for k in keys], [k[1] for k in keys]), self._deadline_s)
+        return _count("ack", row["acked"])
+
+    def owed(self, tenant_id: str) -> tuple[OwedItem, ...]:
+        self._check_tenant(tenant_id)
+        rows = self._db.call("owed", "SELECT * FROM gateway_budget.owed_of($1, $2)", (self.region, tenant_id),
+                             self._deadline_s)
+        return tuple(_owed_item(r, tenant_id) for r in rows)
+
 
 def _unsettled(row: Any, tenant_id: str) -> UnsettledCharge:
     flags = (row["late"], row["charge_due"], row["event_due"], row["hold_missing"])
@@ -479,6 +508,30 @@ def _unsettled(row: Any, tenant_id: str) -> UnsettledCharge:
                            Attribution(row["agent_id"], row["grant_id"]), row["late"], row["call_id"],
                            row["charge_due"], row["event_due"], row["hold_missing"],
                            None if row["event"] is None else json.loads(row["event"]))
+
+
+def _event(event: Mapping[str, Any] | None) -> str | None:
+    try:
+        return None if event is None else json.dumps(event, sort_keys=True, allow_nan=False)
+    except Exception:
+        raise _Refused("unsendable") from None
+
+
+def _owed_item(row: Any, tenant_id: str | None) -> OwedItem:
+    """An owed row as the port's item; one of another tenant than asked for, or one that is not whole, is odd."""
+    kind, tenant = row["kind"], row["tenant_id"]
+    if (tenant_id is not None and tenant != tenant_id) or not isinstance(tenant, str) or not tenant:
+        raise _odd("owed")
+    if kind == "event":
+        event = json.loads(row["event"]) if isinstance(row["event"], str) else None
+        if not isinstance(event, dict) or event.get("tenant_id") != tenant:
+            raise _odd("owed")
+        return OwedItem(row["owed_id"], kind, tenant, event=event, tries=_count("owed", row["tries"]))
+    if kind not in ("overrun", "platform_over_cap") or not isinstance(row["late"], bool):
+        raise _odd("owed")
+    alert = OverrunAlert(kind, tenant, row["owed_id"], _count("owed", row["over_cost"]),
+                         _count("owed", row["over_tokens"]), row["late"])
+    return OwedItem(row["owed_id"], kind, tenant, alert=alert, tries=_count("owed", row["tries"]))
 
 
 def _odd(op: str) -> BudgetStoreUnavailable:
@@ -514,7 +567,7 @@ def _columns(layers: tuple[BudgetLayer, ...]) -> tuple[list[Any], list[Any], lis
 def _outcome(op: str, row: Any, hold_id: str, tenant_id: str, cost: int, tokens: int) -> CommitOutcome:
     late, over_cap = row["late"], row["platform_over_cap"]
     if (row["status"] != "ok" or row["hold_id"] != hold_id or not isinstance(late, bool)
-            or not isinstance(over_cap, bool)):
+            or not isinstance(over_cap, bool) or not isinstance(row["backlog"], bool)):
         raise _odd(op)
     over = _count(op, row["over_cost"]), _count(op, row["over_tokens"])
     # A late commit of a sent hold overruns only by what exceeds its estimate (Q-923), so for a commit `late` no longer
@@ -524,4 +577,4 @@ def _outcome(op: str, row: Any, hold_id: str, tenant_id: str, cost: int, tokens:
         raise _odd(op)
     kinds = (("overrun",) if over != (0, 0) or late else ()) + (("platform_over_cap",) if over_cap else ())
     return CommitOutcome(hold_id, late, *over, tuple(OverrunAlert(kind, tenant_id, hold_id, *over, late)
-                                                     for kind in kinds))
+                                                     for kind in kinds), row["backlog"])

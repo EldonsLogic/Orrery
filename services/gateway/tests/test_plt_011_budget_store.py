@@ -697,7 +697,7 @@ class FixRound1RouterTests(StoreHooks, unittest.TestCase):
             router.execute(_ctx(session_id="s_victim"), _req(5, 5))
         self.assertEqual((err.exception.reason, err.exception.scope), ("exceeded", "session"))
 
-    def test_a_failed_meter_write_latches_the_store_and_keeps_the_charge(self) -> None:
+    def test_a_failed_meter_write_leaves_the_event_owed_and_latches_nothing(self) -> None:
         def sink_down(event):
             raise ConnectionError("event sink down")
 
@@ -710,18 +710,15 @@ class FixRound1RouterTests(StoreHooks, unittest.TestCase):
         with self.assertRaises(BudgetRefusedError) as err:
             router.execute(_ctx(), _req(5, 5), call_id="call_m")
         self.assertEqual((err.exception.reason, err.exception.reservation_released), ("meter_unavailable", False))
-        for _ in range(2):
-            with self.assertRaises(BudgetRefusedError):
-                router.execute(_ctx(), _req(5, 5))
-        self.assertEqual(len(calls), 1)
-        (unsettled,) = router.unsettled_charges(store, "t_a")
-        self.assertEqual((unsettled.stage, unsettled.cost_micro_usd, unsettled.call_id), ("meter", 10, "call_m"))
-        # The owed event is kept whole, so it can be sent unchanged from any process (slice B).
-        self.assertEqual((unsettled.event["type"], unsettled.event["data"]["input_tokens"],
-                          unsettled.event["data"]["cost_micro_usd"]), ("meter.ai_usage", 5, 10))
-        self.assertFalse(router.event_written(store, "t_b", unsettled))  # not another tenant's to lift
-        self.assertTrue(router.event_written(store, "t_a", unsettled))  # after the operator wrote the event once
+        # Slice C1: the store owes the event, kept whole, so any process sends it unchanged; nothing latches.
         self.assertEqual(router.unsettled_charges(store, "t_a"), ())
+        (item,) = store.owed("t_a")
+        self.assertEqual((item.kind, item.event["type"], item.event["data"]["input_tokens"],
+                          item.event["data"]["cost_micro_usd"]), ("event", "meter.ai_usage", 5, 10))
+        self.assertEqual(store.owed("t_b"), ())  # not another tenant's to see
+        with self.assertRaises(BudgetRefusedError):  # the sink is still down: withheld, but the call was made
+            router.execute(_ctx(), _req(5, 5))
+        self.assertEqual((len(calls), len(store.owed("t_a"))), (2, 2))
 
     def test_alerts_are_never_lost_and_never_turn_a_paid_reply_into_an_error(self) -> None:
         def sink_down(alert):

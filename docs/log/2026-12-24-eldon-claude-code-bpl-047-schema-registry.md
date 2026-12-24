@@ -21,5 +21,11 @@ One slice of BPL-047 (Tier 3): one registry of Blueprint schema versions, `meta.
 - ADR-0144 (Proposed) with two open points for the founders: when production paths accept only the current version, and one step instead of one per contract number.
 - The samples, the template and the engine mappings stay 0.1.0 documents, unchanged byte for byte.
 
+## Tests
+- Blueprint 4560, contracts 1389, discovery 860 and 463, studio 190, operate 3912, control-plane migration 66, evals rehearsal 23, scripts 35: passed. New chain and version tests again after two additions: 196 passed.
+- 26 rules broken one at a time, each caught by a named test. Two breaks first went unnoticed (a middle version without a schema, a step that fills in a default); tests added for both.
+- Seen and left alone: `services/studio/tests/test_apphost_decide.py::test_a_foreign_origin_is_refused` sometimes fails with a connection reset, on `main` too (1 of 12 repeats there, 2 of 12 on this branch).
+- Not run here: a real bench, the full `apps/engine` and `evals` suites. The Arabic texts of the three new codes need a native reader.
+
 ## Next step
 Review of the PR (Tier 3). Still open in BPL-047: the engine mapping hash and `touchesLedgerOrTax` (Q-55, Q-59), then open point 1 of ADR-0144.

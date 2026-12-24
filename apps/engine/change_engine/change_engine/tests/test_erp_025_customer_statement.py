@@ -743,7 +743,11 @@ class TestLinesTableCssFixRound1(unittest.TestCase):
         self.assertEqual(rules[kind], "table-layout: fixed;")
         self.assertNotIn("table-layout", rules[".lines-table"])  # the others keep auto widths
         for col, width in ((1, "20mm"), (2, "44mm"), (4, "40mm"), (5, "40mm")):
-            self.assertEqual(rules[f"{kind} th:nth-child({col})"], f"width: {width};")
+            self.assertEqual(rules[f"{kind} col:nth-child({col})"], f"width: {width};")
+            self.assertNotIn(f"{kind} th:nth-child({col})", rules)
+        # Eldon's #939 item 2: the name row spans all five, so the widths sit on five columns.
+        doc = _doc(self)
+        self.assertEqual(doc.count("<colgroup><col/><col/><col/><col/><col/></colgroup><thead>"), 1)
         self.assertIn("overflow-wrap: anywhere", rules[".lines-table td"])
         self.assertNotIn("nowrap", rules[".code-col"])  # a long document number wraps
         self.assertIn("white-space: nowrap", rules[".num-col"])  # amounts never wrap
@@ -983,10 +987,17 @@ class TestCallerDutiesWrittenChange2(unittest.TestCase):
                      "overwrites it", "``ignore_err``", "exchange gain and loss",
                      "cards of the rows' own ``company`` and ``party``", "``get_balance_on``",
                      "never None", "ledger, not group, account", "reader's own rights",
-                     "accepted by Eldon's line-by-line review"):
+                     "accepted by Eldon's line-by-line review",
+                     "the last figure is the sum of the ledger entries compared with the engine's "
+                     "closing row", "``document_reader._ledger_balance``"):
             with self.subTest(duty=duty):
                 self.assertIn(duty, doc)
         self.assertNotIn("confirms or changes it in the morning", doc)
+        # Eldon's #939 item 4: the last figure is our sum of the ledger entries, so the old
+        # "never ours" and "Call get_balance_on" duty are gone.
+        self.assertNotIn("never ours", doc)
+        self.assertNotIn("Call ``get_balance_on``", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

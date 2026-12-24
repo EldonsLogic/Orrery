@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before all three.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before the partner's agreement, both reviews and that decision.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -131,10 +131,14 @@ requests of WEB-062.
       and before the AI (items 6 and 7, ADR-0139). Names, places and short numbers are not, nor, in our storage, the
       registration and VAT numbers given as answers.
     - *Where it goes, and for how long:* to our host in Frankfurt, until 30 days after the last visit, and 7 more days in
-      backups; and to an AI provider abroad, for up to 30 days, in some cases up to 2 years (item 5). "Start again" and
+      backups; and to an AI provider abroad, for up to 30 days, longer in some cases,
+      such as up to 2 years when its safety systems flag it (item 5). "Start again" and
       "Sign out" delete it on our host at once, not in the backups and not at the provider.
+    - *The visitor's address* is personal data too: the store keeps only a keyed digest of it (item 8). What the host
+      platform logs is UNVERIFIED.
     - *Notice:* it comes before the passcode on the sign-in page, so before the first word. It says in Arabic and English what
       is kept, where and for how long, how to delete it, what the AI provider may keep, and whom to write to: hello@seshna.com.
+      Not built yet: it comes with pull request #946 and the service.
     - *Ground (proposed; a founder must decide it before the host goes online):* the judge reads the notice and chooses to go on.
     - *Law:* which law applies, and whether this ground and the copy at the provider are allowed under it, is UNVERIFIED; no
       counsel has answered. What the repo has: [the PDPL of Saudi Arabia and of the UAE](../compliance/data-protection-and-residency.md),

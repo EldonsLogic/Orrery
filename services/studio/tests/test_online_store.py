@@ -132,6 +132,15 @@ def test_a_space_without_a_row_gets_no_money():
     assert s.spent() == 0
 
 
+def test_a_signed_out_space_gets_no_money():
+    s = Store(":memory:")
+    sid, _ = s.open_space("a")
+    s.close_space(sid)
+    with pytest.raises(SpendRefused):
+        s.hold(sid, 1)
+    assert s.spent() == 0
+
+
 def test_one_address_shares_its_money_and_its_new_spaces():
     s = Store(":memory:", Limits(source_micro_usd=100, source_spaces_per_day=2))
     (a, _), (b, _), (other, _) = s.open_space("home"), s.open_space("home"), s.open_space("office")

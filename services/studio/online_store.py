@@ -136,7 +136,7 @@ class Store:
 
     def save(self, sid: str, answers: dict, stamp: Optional[str]) -> None:
         """Nothing is written after `close_space`, nor over MOST characters (ValueError; counted as typed: in the file an
-        Arabic letter takes six)."""
+        Arabic letter takes six). After Start again (`erase`) a late answer is still taken: the service must stop it."""
         if len(json.dumps(answers, ensure_ascii=False)) > MOST:
             raise ValueError("the saved interview is too long")
         with self._lock:
@@ -205,7 +205,7 @@ class Store:
         today = self._now() // DAY
         try:
             with self._lock:
-                if self._db.execute("SELECT 1 FROM spaces WHERE id = ?", (sid,)).fetchone() is None:
+                if self._db.execute("SELECT 1 FROM spaces WHERE id = ? AND closed = 0", (sid,)).fetchone() is None:
                     raise SpendRefused()
                 source = self._db.execute(
                     "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "

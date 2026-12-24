@@ -68,6 +68,7 @@ def digest_agent(ctx):
 
 def fake_port(principal, budgets, cls=FakeModelCallPort, **kw):
     b = {"tenant": 1_000_000, **budgets}
+    principal = {**principal, "grant_max_data_class": "C2"}   # the run token's ceiling (PLT-045), set where it is minted
     return cls(principal=principal, registry=copy.deepcopy(REG), budgets=b, layers=tuple(b), **kw)
 
 

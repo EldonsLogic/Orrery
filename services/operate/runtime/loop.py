@@ -17,7 +17,7 @@ from .allowlist import Allowlist
 from .errors import firewall_exception, map_tool_error
 from .models import (Caller, Limits, ModelReply, ModelRequest, RunEvent, RunResult, Span, Step, TaintState, ToolCall,
                      ToolRequest, ToolResponse, Usage)
-from .ports import BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
+from .ports import CHARGE_UNCONFIRMED, BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
 from privacy.fields import filter_result
 from privacy.market import MarketRefused
 from privacy.mask import mask_value
@@ -150,6 +150,9 @@ class AgentLoop:
                 try:
                     reply = check_reply(self.model.complete(req))
                 except BudgetStop as e:
+                    if e.kind == CHARGE_UNCONFIRMED:  # not a used-up budget: no `agent.budget_exceeded` (OPR-045)
+                        self._span("model", m0, "charge_unconfirmed", error_code="ai_charge_unconfirmed")
+                        raise _Stop("stopped", "charge_unconfirmed", "ai_charge_unconfirmed")
                     self._span("model", m0, "budget_stop", error_code="budget_exceeded")
                     raise _Stop("stopped", "budget", "budget_exceeded", str(getattr(e, "kind", "") or "cost")[:64])
                 except MarketRefused as e:  # OPR-026: no model call on this tenant's market; a policy stop, not a fault

@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from typing import Callable, Iterable, Optional
 
-from agui.errors import AuthFailure
+from agui.errors import STOPS, AuthFailure, RunStopped
 from agui.ports import RuntimeContext, RuntimeUsage
 
 from privacy.gate import MarketRefused, PrivacyModelPort, check_market
@@ -100,6 +100,8 @@ class AguiRuntimeAdapter:
                     raise AuthFailure(403)  # only the no-roles case is an auth failure
                 if r.error_code in ("internal_error", "permission_denied"):
                     raise RuntimeError("agent run failed")  # the endpoint maps it to a generic internal error
+                if r.error_code in STOPS:  # ends as a typed code with its own sentence, never as assistant text (Q-233)
+                    raise RunStopped(r.error_code)
                 if r.error_code in OUTCOME_KEYS:
                     yield from self._text(OUTCOME_KEYS[r.error_code])
 

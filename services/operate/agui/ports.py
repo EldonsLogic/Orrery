@@ -13,6 +13,7 @@ class Principal:
     subject: str
     role_ids: tuple = ()
     session_id: str = ""
+    token_id: str = ""  # the verified token's id; a model call for a user is refused without it (Q-905)
 
 
 @dataclass(frozen=True)
@@ -79,4 +80,4 @@ class IdentityAdapter:
             raise PermissionError("tenant mismatch")
         roles = tuple(getattr(r, "id", r) for r in self._identity.caller_roles(claims, tenant_id))
         return Principal(tenant_id=claims.tenant, subject=claims.subject, role_ids=roles,
-                         session_id=claims.token_id)
+                         session_id=claims.session_id, token_id=claims.token_id)

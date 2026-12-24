@@ -18,6 +18,7 @@ Q-127 option A (GOV-058) moved the gateway rows (PLT-009, PLT-010, PLT-011, PLT-
 8. Conversation items carry `role` and `turn` with their own trust; the request carries `thread_tainted`, which the gateway only raises.
 9. 0.2.1 (re-review Lows): references resolve only for a release active for the calling service and tools within the run-token grant; taint is recorded per thread, session and run; a `user` block needs a user principal and the caller is accountable for conversation labels; a charged fallback that ends in refusal reports `reservation_released: false`; the 1 MiB cap is on the unescaped UTF-8 form; malformed input, duplicate `content_id` and duplicate tools are `invalid_request`; idempotency is also scoped to the actor.
 10. Eldon-lane callers test against the deterministic fake `services/operate/runtime/model_call_fake.py`. The partner's gateway implements the contract; this ADR does not change `services/gateway/`.
+11. Added 2026-12-24 (contract 0.6.0, PLT-045 in plan row OPR-004; Eldon's item 13 on PR 490): a call with a run token that names no readable data-class ceiling is refused (`invalid_request`, `data_class_above_grant`). The fake port let it pass. The gateway has no ceiling check yet; it follows this text when it adds one (partner lane).
 
 ## Alternatives rejected
 - Callers keep importing `gateway` internals (today's `gateway_port.py`): couples Eldon rows to partner-lane code and leaves no frozen surface while PLT-009 is built.

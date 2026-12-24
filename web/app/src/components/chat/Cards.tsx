@@ -127,7 +127,7 @@ export function ClarifyPrompt({ clarifyKey }: { clarifyKey: string }) {
 export function ChatError({ code, demo = false }: { code: string; demo?: boolean }) {
   const t = useTranslations('chat.errors');
   const td = useTranslations('demo.chat.error');
-  const known = ['forbidden', 'rate_limited', 'unavailable', 'invalid_request', 'cancelled', 'timeout'];
+  const known = ['forbidden', 'rate_limited', 'unavailable', 'invalid_request', 'cancelled', 'timeout', 'ai_charge_unconfirmed'];
   return (
     <Alert tone={code === 'cancelled' ? 'info' : 'danger'} title={t('title')} className={styles.error}>
       {demo && (code === 'signed_out' || code === 'daily_limit')

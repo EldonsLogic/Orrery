@@ -21,7 +21,7 @@ TOOL = {"name": "sales_order.get", "description": "Read one sales order", "input
 PRINCIPAL = {"service": "operate", "tenant_id": "t_acme", "actor_kind": "agent", "actor_id": "ag_sales_1",
              "role_ids": ["sales"], "session_id": "s1", "on_behalf_of": "u_1",
              "agent_id": "ag_sales_1", "run_id": "run_1", "thread_id": "th_1",
-             "tool_grant": ["sales_order.get"]}                       # run_id, agent_id, grant: from the signed run token
+             "tool_grant": ["sales_order.get"], "grant_max_data_class": "C3"}   # from run_id on: the signed run token
 SECRET = "sk-" + "A1b2C3d4" * 4
 
 
@@ -540,6 +540,21 @@ def test_block_above_the_run_grant_data_class_is_refused():
     pr = dict(PRINCIPAL, grant_max_data_class="C1")
     assert refused(port(pr), req()) == ("invalid_request", "data_class_above_grant")     # the C2 user item
     assert port(dict(PRINCIPAL, grant_max_data_class="C2")).complete(req())["kind"] == "reply"
+
+
+@pytest.mark.parametrize("ceiling", [None, "", "C9", 3, ["C3"]])
+def test_a_run_token_without_a_readable_data_class_ceiling_is_refused(ceiling):
+    # PLT-045 (now under OPR-004): the lowest class does not help, a missing ceiling is not "no limit"
+    low = req(blocks=REQ["blocks"][:2] + [conv("untrusted", "tool", source="tool:x")])
+    for ids in ({}, {"run_id": None}, {"agent_id": None}):              # either id says the call has a run token
+        pr = {k: v for k, v in dict(PRINCIPAL, grant_max_data_class=ceiling, **ids).items() if v is not None}
+        r = copy.deepcopy(low)
+        r["caller"] = {k: v for k, v in r["caller"].items() if k not in ids}
+        assert refused(port(pr, layers=("tenant",)), r) == ("invalid_request", "data_class_above_grant"), ids
+
+
+def test_a_call_without_a_run_token_has_no_ceiling():
+    assert port(USER_PRINCIPAL, layers=("tenant",)).complete(user_req())["kind"] == "reply"
 
 
 def test_output_schema_by_reference_and_conformance():

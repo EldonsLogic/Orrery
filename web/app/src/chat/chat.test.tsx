@@ -197,6 +197,9 @@ describe('flows with the fake port', () => {
     expect(e.run).toBe('idle');
     expect(render('ar', <ChatError code={e.errorCode!} />)).toContain(messages.ar.chat.errors.forbidden);
     expect(render('en', <ChatError code="SELECT * FROM x" />)).toContain(messages.en.chat.errors.unknown);
+    // OPR-045: an AI charge that is still being checked has its own sentence; it is not a used-up budget.
+    const paused = fold([{ type: 'run_error', code: 'ai_charge_unconfirmed' }]);
+    for (const l of ['en', 'ar'] as const) expect(render(l, <ChatError code={paused.errorCode!} />)).toContain(messages[l].chat.errors.ai_charge_unconfirmed);
   });
   it('activity list shows tool, risk and outcome only', () => {
     const out = render('en', <ActivityList steps={[{ callId: 'c', tool: 'sales_order.list', risk: 'R1', outcome: 'denied' }]} />);

@@ -1965,6 +1965,7 @@
       "invalid_request": "The request could not be understood.",
       "cancelled": "The request was stopped.",
       "timeout": "The request took too long.",
+      "ai_charge_unconfirmed": "The assistant is paused while we check the cost of an AI request. This does not mean that your AI budget is used up. The check usually finishes by itself: try again in a few minutes. If the assistant had already started on your request, look first at what is already done. If it stays paused, contact support.",
       "unknown": "Something went wrong. Try again."
     },
     "sources": {

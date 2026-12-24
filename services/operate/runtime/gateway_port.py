@@ -4,6 +4,8 @@
 A port is bound to one verified caller's `GatewayContext`, so it is built per request: `gateway_model_for(router)`
 returns the `model_for(principal, run_id)` factory the AG-UI adapter takes (H2). The precheck estimate grows with the
 real request size, so the gateway projects the next call's cost from the route's price before it dispatches (M6).
+Every call names its `caller` (contracts/model-call.md section 1 rule 2, Q-905): a copy of the verified context, never of
+the request, so the router refuses a call whose run has no verified token id before it reserves or sends anything.
 The router's transport must return a `ModelReply` as `ProviderResponse.output`. Anything else fails the run closed."""
 from __future__ import annotations
 
@@ -14,6 +16,8 @@ from .models import ModelReply, ModelRequest, Usage
 from .ports import BudgetStop
 
 CHARS_PER_TOKEN = 3  # conservative for mixed Arabic and English text
+CALLER_IDS = ("tenant_id", "actor_kind", "actor_id", "token_id", "session_id", "on_behalf_of", "agent_id", "run_id",
+              "thread_id", "correlation_id")
 
 
 def estimate_input_tokens(request: ModelRequest, floor: int = 0) -> int:
@@ -25,12 +29,18 @@ def estimate_input_tokens(request: ModelRequest, floor: int = 0) -> int:
     return max(int(floor), -(-n // CHARS_PER_TOKEN))
 
 
+def caller_of(ctx) -> dict:
+    """The contract's `caller` for a verified context; an id the context does not have is left out."""
+    ids = {k: getattr(ctx, k) for k in CALLER_IDS if getattr(ctx, k) is not None}
+    return {**ids, "role_ids": list(ctx.role_ids)}
+
+
 class GatewayModelPort:
-    def __init__(self, router, ctx, *, tier: str = "mid", agent_id: str | None = None,
-                 prompt_version: str = "unversioned", est_input_tokens: int = 2000, est_output_tokens: int = 1000):
+    def __init__(self, router, ctx, *, tier: str = "mid", prompt_version: str = "unversioned",
+                 est_input_tokens: int = 2000, est_output_tokens: int = 1000):
         from gateway import ModelCallRequest  # lazy: the host puts services/ on the path
         self._router, self._ctx, self._req = router, ctx, ModelCallRequest
-        self._tier, self._agent, self.prompt_version = tier, agent_id, prompt_version
+        self._tier, self.prompt_version = tier, prompt_version
         self._est = (est_input_tokens, est_output_tokens)
         self.model_id = f"tier:{tier}"
 
@@ -40,14 +50,15 @@ class GatewayModelPort:
 
     def complete(self, request: ModelRequest) -> ModelReply:
         from gateway import BudgetExceededError
-        call = self._req(tier=self._tier, purpose="agent", payload=request, agent_id=self._agent,
+        call = self._req(tier=self._tier, purpose="agent", payload=request, caller=caller_of(self._ctx),
                          prompt_version=self.prompt_version,
                          estimated_input_tokens=estimate_input_tokens(request, self._est[0]),
                          estimated_output_tokens=self._est[1])
         try:
             res = self._router.execute(self._ctx, call)
         except BudgetExceededError as e:
-            kind = getattr(e, "limit_kind", None)
+            reason = getattr(e, "reason", None)  # a contract refusal; any reason but `exceeded` is not a used-up limit
+            kind = reason if reason and reason != "exceeded" else getattr(e, "limit_kind", None)
             raise BudgetStop(str(kind)[:64] if kind else "cost")
         out = res.output
         if not isinstance(out, ModelReply):
@@ -63,7 +74,7 @@ def gateway_context(principal, run_id: str):
     from gateway import GatewayContext
     return GatewayContext(tenant_id=principal.tenant_id, actor_kind="user", actor_id=principal.subject,
                           correlation_id=run_id, role_ids=tuple(principal.role_ids),
-                          session_id=principal.session_id or None)
+                          session_id=principal.session_id or None, token_id=principal.token_id or None)
 
 
 def gateway_model_for(router, **port_kw):

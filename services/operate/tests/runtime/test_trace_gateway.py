@@ -68,7 +68,7 @@ def _gateway(budget):
                                 input_tokens=400, output_tokens=100, model_id="m-mid")
     router = MeteredGatewayRouter(meter=meter, routes={"mid": ModelRoute("mid", "m-mid", "p")}, transport=transport)
     ctx = GatewayContext(tenant_id="t_acme", actor_kind="user", actor_id="u_1", correlation_id="run_1",
-                         role_ids=("sales",), session_id="s1")
+                         role_ids=("sales",), session_id="s1", token_id="tok_1")
     return meter, GatewayModelPort(router, ctx, est_input_tokens=100, est_output_tokens=100)
 
 
@@ -88,7 +88,8 @@ def test_budget_exhaustion_mid_run_through_gateway_precheck():
 def test_gateway_port_rejects_non_reply_output():
     router = MeteredGatewayRouter(meter=GatewayMeter(), routes={"mid": ModelRoute("mid", "m-mid")},
                                   transport=lambda *a: ProviderResponse("raw text", 1, 1))
-    ctx = GatewayContext(tenant_id="t_acme", actor_kind="user", actor_id="u_1", correlation_id="c")
+    ctx = GatewayContext(tenant_id="t_acme", actor_kind="user", actor_id="u_1", correlation_id="c",
+                         token_id="tok_1")
     loop = AgentLoop(model=GatewayModelPort(router, ctx), tools=FakeTools(), allow=resolve_allowlist(DEFS, ("sales",)),
                      limits=Limits(), clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
     assert loop.run(caller=CALLER, run_id="r", user_text="x").error_code == "internal_error"

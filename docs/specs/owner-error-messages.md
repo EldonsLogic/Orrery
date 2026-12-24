@@ -162,6 +162,14 @@ Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to t
 - Next step: human review by the person or role the policy names for that action (for example cancelling a posted invoice needs a different approver, AP-FIN-02), chosen from the policy result; the message never implies a draft exists, because this stop creates no request for that call (`services/operate/runtime/allowlist.py`, `loop.py`). For the unavailable case, retry later.
 - Reason code (log only): `needs_approval`, `propose_unavailable`
 
+### E12. The cost of an AI request is still being checked
+- Key: `errors.ai_charge_unconfirmed` (existing; OPR-045). OPR-005 decides whether it moves to `errors.owner.*` with the others.
+- When: the gateway refuses a model call with `budget_refused`, `meter_unavailable` (contracts/model-call.md section 5): the cost store cannot be reached, or a cost of this or an earlier call is not confirmed as written. No limit is used up, so it is never E7 or E10.
+- English: "The assistant is paused while we check the cost of an AI request. This does not mean that your AI budget is used up. The check usually finishes by itself: try again in a few minutes. If the assistant had already started on your request, look first at what is already done. If it stays paused, contact support."
+- Arabic: "توقف المساعد مؤقتاً لأننا نتحقق من تكلفة أحد طلبات الذكاء الاصطناعي. هذا لا يعني أن ميزانية الذكاء الاصطناعي لديك قد نفدت. ينتهي التحقق عادةً من تلقاء نفسه: حاول مرة أخرى بعد دقائق. إذا كان المساعد قد بدأ العمل على طلبك، فراجع أولاً ما تم إنجازه. إذا استمر التوقف، فتواصل مع الدعم."
+- Next step: try again in a few minutes; the next request makes the gateway settle the open cost. In rare cases one of our people has to close it, so the last step is support.
+- Reason code (log only): `meter_unavailable`
+
 ## 4. Mapping to existing catalogue entries
 
 Existing ADR-0036 entries are reused by id, not duplicated. Wording above is a proposal; where it differs from the current catalogue text, the change goes through a catalogue version bump (minor, backward compatible) in its own plan row, not here. New entries needed, if the chat adopts this spec, go to the chat error table, not the Tool API catalogue (`errors.owner.*` are chat-level classes, not ADR-0036 domain errors): `role_not_allowed`, `review_needed`, `second_approver_needed`, `no_second_approver`, `run_stopped`, `budget_reached`, `budget_reached_no_date`, `prepared_not_posted`, `prepare_unavailable`, `record_not_found`, `contact_opted_out`, `channel_not_ready`, `service_busy`, `limit_reached`, `something_went_wrong`.

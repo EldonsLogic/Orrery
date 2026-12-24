@@ -5,8 +5,9 @@ from .contract import inbound_dedup_key, instant, iso, require_schema
 
 
 def record_deletion(conn, tenant, cap, method, ev, now, rejected):
-    """Rules 49 to 51 (0.3.0, ADR-0149): the sender withdrew a message. Done on every delivery and marked seen last, so
-    a crash in between is finished by the provider's retry. The mark is written before the message is looked for."""
+    """Rules 49 to 51 (0.3.0, ADR-0149): the sender withdrew a message. The mark is written before the message is looked
+    for. The event is marked seen last, after its audit line: until then a failure, or a stopped process, leaves the
+    whole of it to the provider's next delivery (the audit line may then stand twice, the object is handed on once)."""
     ref, pmid, received = cap["channelAccountRef"], ev["providerMessageId"], iso(now)
     dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
     obj = {"kind": "message_deletion", "tenantId": tenant, "messageId": None, "providerMessageId": pmid,
@@ -17,7 +18,7 @@ def record_deletion(conn, tenant, cap, method, ev, now, rejected):
     require_schema(obj)
     conn.durable.keep_withdrawal(ref, pmid, received)
     erased = erase(conn.registry, tenant, cap, pmid)
-    if not conn.durable.claim_inbound(dkey, received):
+    if conn.durable.seen_inbound(dkey):
         return None
     obj["messageId"] = erased[0]["messageId"] if erased else None
     if rejected:
@@ -25,7 +26,7 @@ def record_deletion(conn, tenant, cap, method, ev, now, rejected):
         conn.audit("webhook.time_rejected", tenant, {"code": "bad_timestamp", "messageId": obj["messageId"],
                                                      "providerTimeRejected": rejected})
     conn.audit("message.withdrawn", tenant, {"messageId": obj["messageId"], "channel": cap["channel"]})
-    return obj
+    return obj if conn.durable.claim_inbound(dkey, received) else None
 
 
 def erase(reg, tenant, cap, pmid):

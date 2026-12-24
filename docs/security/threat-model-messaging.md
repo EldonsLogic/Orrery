@@ -267,7 +267,7 @@ Each test uses synthetic data, provider test numbers and the sandbox flag (RULES
 | MT-T62 | MT-62 | Staff WhatsApp reply for a tenant without opt-in | No figures; masked where opted in |
 | MT-T63 | MT-63 | Model call over a message in a market with a residency rule | Region and redaction per Q-MT-31 |
 | MT-T64 | MT-64 | Digest over conversations, one holding an injection | Injection does not reach other threads' output |
-| MT-T65 | MT-65 | Withdraw before and after the message, twice, with a missing time and one 90 days old, and with a crash after erasing | No words in any record, object or audit line; both orders end the same (`test_v030_*` in `connectors/messaging/tests/test_msg_instagram.py`, as for the rows below) |
+| MT-T65 | MT-65 | Withdraw before and after the message, twice, with a missing time and one 90 days old, and with a failure at each step | No words in any record, object or audit line; both orders end the same (`test_v030_*` in `connectors/messaging/tests/test_msg_instagram.py`, as for the rows below) |
 | MT-T66 | MT-66 | Withdraw a message and read the thread | The record shows a withdrawn message with time, hash and flags |
 | MT-T67 | MT-67 | STOP, then withdraw it, in both orders; withdraw the last message before a reply | Revokes stand; the reply is refused (MSG-006 or MSG-003) |
 | MT-T68 | MT-68 | Echo and self message, with the ids both ways round | MSG-013, no conversation, no window |

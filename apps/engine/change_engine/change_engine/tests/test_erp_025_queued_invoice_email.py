@@ -219,11 +219,20 @@ def _stubs(state):
     if state.get("rename_send"):  # upstream renames EmailQueue.send: our override is never called
         EmailQueue.send_v2 = EmailQueue.send
         del EmailQueue.send
+    auto_repeat = types.ModuleType("frappe.automation.doctype.auto_repeat.auto_repeat")  # slice 8d
+
+    class AutoRepeat:
+        def send_notification(self, new_doc):
+            state.setdefault("auto_repeat_mails", []).append(new_doc.name)
+
+    auto_repeat.AutoRepeat = AutoRepeat
     printview = types.ModuleType("frappe.www.printview")
     printview.get_html_and_style = get_html_and_style
     modules = {"frappe": frappe, "frappe.utils": types.ModuleType("frappe.utils"), "frappe.utils.user": user_module,
-               "frappe.email.doctype.email_queue.email_queue": upstream, "frappe.www.printview": printview}
-    for parent in ("frappe.email", "frappe.email.doctype", "frappe.email.doctype.email_queue", "frappe.www"):
+               "frappe.email.doctype.email_queue.email_queue": upstream, "frappe.www.printview": printview,
+               "frappe.automation.doctype.auto_repeat.auto_repeat": auto_repeat}
+    for parent in ("frappe.email", "frappe.email.doctype", "frappe.email.doctype.email_queue", "frappe.www",
+                   "frappe.automation", "frappe.automation.doctype", "frappe.automation.doctype.auto_repeat"):
         modules[parent] = types.ModuleType(parent)
     return modules
 

@@ -1575,3 +1575,5 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 01:39Z pushed #914 at d74d8d2f (Eldon's thirteen texts); last text check by Claude Sonnet 5.5 started.
 - 01:40Z #914's documents merged down into the #916 branch (local); last fix round of #916 started (Claude Opus 5.5, tax and security).
 - 01:40Z coordinator 229 hands over to 230 (soft limit).
+- 01:41Z pushed #922 at e6c521f2 (two Lows, Claude Opus 5.5); 01:44Z its delta check posted (Claude Sonnet 5.5): PASS, RULES 42 PASS. 01:45Z pushed #912 at ef4235b0 (Eldon's delta: combining marks, break points; Claude Opus 5.5); check by Claude Sonnet 5.5 started (tax).
+- 01:46Z coordinator 230 took over (Claude Opus 5.6). 01:48Z merged #926 (open questions Q-945 and Q-946) on Eldon's approval at 8cde4de4, required checks green (RULES 10). 01:50Z started three reviews of Eldon's PRs: #898 delta at b5f9b324 (Claude Sonnet 5.5), #927 round 1 at 1f0b8a4a (Claude Opus 5.5), #928 round 1 with RULES 42 at 2b4b53e5 (Claude Opus 5.5, tax and security).

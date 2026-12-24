@@ -123,6 +123,18 @@ def test_a_question_never_shows_as_the_owners_words(host, ai, ai_on):  # noqa: F
     assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "Egypt", "Egypt")
 
 
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_a_yes_beside_i_dont_know_is_never_shown_as_an_assumed_no(host, ai, ai_on):  # noqa: F811
+    at(host, "q_vat_registered")
+    typed = "yes, not sure when"
+    if ai_on:  # the AI reads it, and the owner confirms the list
+        ai.on(typed, [("q_vat_registered", {"vat_registered": True}, "yes")])
+    for text in (typed, "yes", "no", "usual settings"):
+        say(host, text)
+    row = rows(host)["q_vat_registered"]
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "Yes", "yes")
+
+
 def test_a_number_that_was_left_out_is_not_in_the_words_beside_a_line(host, ai):  # noqa: F811
     at(host, "q_languages")
     typed, heard = "Our licence is 1010 123 456 and we have 4 branches", "Our licence is [pd:number] and we have 4 branches"

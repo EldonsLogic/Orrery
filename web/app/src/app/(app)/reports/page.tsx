@@ -8,9 +8,9 @@ import { createDemoReportsPort, createPracticeReportsPort } from '../../../repor
 import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
 import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
-import { BrokenPart, Beside, MadeUp, PracticeTables } from '../../../components/practice/PracticeParts';
+import { BrokenPart, Beside, MadeUp, PracticeNotice, PracticeTables } from '../../../components/practice/PracticeParts';
+import practiceStyles from '../../../components/practice/PracticeParts.module.css';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
-import { WaitingCall } from '../../../components/practice/WaitingCall';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
 import { liveServices, onlineDemo, type LiveServices } from '../../../lib/live';
@@ -101,7 +101,8 @@ function PracticeReports({ data }: { data: Figures }) {
     <ReportsView
       port={port}
       periods={periods}
-      notice={<><WaitingCall count={fresh.waiting} />{which === null ? <BrokenPart /> : <p className={styles.muted}>{which}</p>}</>}
+      notice={<><PracticeNotice count={fresh.waiting} more={which ?? undefined} />{which === null ? <BrokenPart /> : null}</>}
+      chosen={practiceStyles.chosen}
       beside={beside}
       after={after}
     />

@@ -60,6 +60,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal('scrollTo', () => undefined);
+  Element.prototype.scrollIntoView = () => undefined; // jsdom has none
   fetched = vi.fn(async () => answer(data));
   vi.stubGlobal('fetch', fetched);
   replace.mockReset();
@@ -153,7 +154,8 @@ describe('the three pages of the practice company', () => {
     await press();
     expect(fetched.mock.calls.length).toBe(before + 1);
     expect(host.textContent).toContain('1,234.56');
-    expect(host.textContent).toContain('Nothing waits for a person.');
+    expect(host.textContent).toContain(messages.en.practiceHome.line);
+    expect(host.textContent).not.toContain(messages.en.practiceHome.call.go);
     fetched.mockImplementation(async () => answer({}, 500));
     await press();
     expect(host.querySelector('[role="alert"], [role="status"]')).toBeTruthy();

@@ -12,10 +12,11 @@ export type Read<T> = T | 'broken' | undefined;
 const COLUMNS = {
   warehouse: 'name', item: 'name', customer: 'name', supplier: 'name', branch: 'name', what: 'name', party: 'name',
   document: 'text', day: 'day', due: 'day', state: 'state',
-  on_hand: 'count', to_deliver: 'count', days_left: 'count', days_late: 'count',
+  on_hand: 'count', to_deliver: 'count', arriving: 'count', reorder_level: 'count', days_left: 'count', days_late: 'count',
+  'left': 'number', // the server's column name; quoted because the style check takes a bare one for a CSS offset
   value: 'money', sales: 'money', waiting: 'money', amount: 'money', owed: 'money', late: 'money', in: 'money', out: 'money', balance: 'money',
 } as const;
-export const TABLE_IDS = ['by_warehouse', 'by_customer', 'by_branch', 'by_supplier', 'by_invoice', 'orders', 'money_moves'] as const;
+export const TABLE_IDS = ['low_stock', 'by_warehouse', 'by_customer', 'by_branch', 'by_supplier', 'by_invoice', 'orders', 'money_moves'] as const;
 const STATES = ['waiting', 'approved', 'no_approval'];
 
 export type ColumnId = keyof typeof COLUMNS;
@@ -37,6 +38,7 @@ const isCell: Record<string, (v: unknown, names: Names) => boolean> = {
   day: (v) => isMatch(v, DAY),
   state: (v) => STATES.includes(v as string),
   count: (v) => Number.isSafeInteger(v) && (v as number) >= 0,
+  number: (v) => Number.isSafeInteger(v), // may be below zero: more is promised than there is
   money: (v) => isMatch(v, AMOUNT),
 };
 

@@ -2,15 +2,17 @@
 
 // WEB-062: what Home, Reports and Departments of the practice company draw from the newer parts of its figures: the tables,
 // what waits beside a figure, the links to other pages, and the line in place of a part that cannot be read.
+import type { ComponentProps } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { demoPageOf } from '../../lib/demoPages';
 import { PHONE_QUERY, useMedia } from '../../lib/useMedia';
 import { dayText, figureText } from '../../reports/format';
 import type { ColumnId, PracticeTable, Read, Tables } from '../../home/practiceParts';
-import { Alert, Icon, Table } from '../../ui';
+import { Alert, Badge, Icon, Table } from '../../ui';
 import { cx } from '../../ui/cx';
 import departments from '../departments/Departments.module.css';
+import { WaitingCall } from './WaitingCall';
 import styles from './PracticeParts.module.css';
 
 /** In place of a part of the answer that cannot be read: never a half table, never a zero. */
@@ -40,15 +42,32 @@ export function Beside({ amount, currency }: { amount: string | undefined; curre
 
 // The single figures of the made-up stock and cash; the value of stock is the one that is said to hold no VAT.
 const STOCK_VALUE = 'inventory.stock_value';
-const MADE_UP = [STOCK_VALUE, 'inventory.items_in_stock', 'inventory.low_stock_items', 'finance.cash_position'];
+const LOW = 'inventory.low_stock_items';
+const MADE_UP = [STOCK_VALUE, 'inventory.items_in_stock', LOW, 'finance.cash_position'];
 
-/** Under one stock or cash figure: that it is made up. */
+/**
+ * Above the figures of the practice company, said once per page: that they are made up. While something waits, the call to
+ * decide says it; when nothing does, one plain line. `more` is what the page adds to it.
+ */
+export function PracticeNotice({ more, ...call }: ComponentProps<typeof WaitingCall> & { more?: string }) {
+  const t = useTranslations('practiceHome');
+  const waits = call.count > 0;
+  return (
+    <>
+      {waits ? <WaitingCall {...call} /> : null}
+      {waits && !more ? null : <p className={styles.line}>{[waits ? null : t('line'), more].filter(Boolean).join(' ')}</p>}
+    </>
+  );
+}
+
+/** Under one stock or cash figure: that it is made up, and what "low" or "value" means there. */
 export function MadeUp({ metric, vat }: { metric: string; vat: boolean }) {
   const t = useTranslations('practiceHome');
   if (!MADE_UP.includes(metric)) return null;
   return (
     <span className={styles.beside}>
       {vat && metric === STOCK_VALUE ? <span>{t('figureBeforeVat')}</span> : null}
+      {metric === LOW ? <span>{t('lowShort')}</span> : null}
       <span>{t('madeUp')}</span>
     </span>
   );
@@ -85,16 +104,20 @@ type Props = { found: Read<Tables>; currency: string; vat: boolean; asOf: string
 export function PracticeTables({ found, currency, vat, asOf }: Props) {
   if (found === undefined) return null;
   if (found === 'broken') return <BrokenPart />;
+  // The low items, by the server's own list, so that the long table can mark them too.
+  const lowTable = found.tables.find((table) => table.id === 'low_stock');
+  const at = lowTable?.columns.findIndex((c) => c.id === 'item') ?? -1;
+  const low = new Set(lowTable?.rows.map((row) => row[at]));
   return (
     <>
       {found.tables.map((table) => (
-        <One key={table.id} table={table} names={found.names} currency={currency} vat={vat} asOf={asOf} />
+        <One key={table.id} table={table} names={found.names} currency={currency} vat={vat} asOf={asOf} low={low} />
       ))}
     </>
   );
 }
 
-function One({ table, names, currency, vat, asOf }: { table: PracticeTable; names: Tables['names']; currency: string; vat: boolean; asOf: string }) {
+function One({ table, names, currency, vat, asOf, low }: { table: PracticeTable; names: Tables['names']; currency: string; vat: boolean; asOf: string; low: ReadonlySet<unknown> }) {
   const t = useTranslations('practiceHome');
   const locale = useLocale() as 'en' | 'ar';
   const has = (id: ColumnId) => table.columns.some((c) => c.id === id);
@@ -112,9 +135,12 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
   // Deliveries and receipts that follow two different rules are not summed up in one sentence.
   const invoiced = alone.length > 0 && !alone.some(Boolean); // goods count with their invoice, so it is said once
   const goods = invoiced ? t('goodsInvoiced') : alone.length && alone.every(Boolean) ? t('goodsAlone') : '';
+  const stock = table.id === 'by_warehouse';
   const notes = [
-    table.id === 'by_warehouse' && table.madeUp ? [t('stockMadeUp'), goods, invoiced ? '' : t('invoiceCounts')].filter(Boolean).join(' ') : null,
-    has('to_deliver') ? t('toDeliver') : null,
+    table.id === 'low_stock' ? t('lowStock') : null,
+    stock && table.madeUp ? [t('stockMadeUp'), goods, invoiced ? '' : t('invoiceCounts')].filter(Boolean).join(' ') : null,
+    stock && has('to_deliver') ? t('toDeliver') : null,
+    stock && has('arriving') ? t('arriving') : null,
     table.id === 'orders' ? t('ordersAll') : null,
     table.id === 'money_moves' && table.madeUp ? t('cashMadeUp') : null,
     vat && (has('sales') || has('waiting') || has('value')) ? t('beforeVat') : null,
@@ -139,11 +165,16 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
         columns={columns.map((c) => ({
           key: c.id,
           header: c.unit === 'money' ? t('inCurrency', { name: t(`columns.${c.id}`), currency }) : t(`columns.${c.id}`),
-          numeric: c.unit === 'money' || c.unit === 'count',
+          numeric: c.unit === 'money' || c.unit === 'count' || c.unit === 'number',
           rowHeader: c.id === (MAIN[table.id] ?? table.columns[0]!.id),
           wrap: NAMED.includes(c.id),
           className: NAMED.includes(c.id) ? styles.named : undefined,
-          render: (row: { cells: PracticeTable['rows'][number] }) => text(c.unit, row.cells[c.n]!),
+          render: (row: { cells: PracticeTable['rows'][number] }) => (
+            <>
+              {text(c.unit, row.cells[c.n]!)}
+              {stock && c.id === 'item' && low.has(row.cells[c.n]) ? <Badge tone="warning" icon={<Icon name="warning" />} className={styles.low}>{t('lowMark')}</Badge> : null}
+            </>
+          ),
         }))}
         rows={table.rows.map((cells) => ({ cells }))}
         rowKey={(_, i) => i}

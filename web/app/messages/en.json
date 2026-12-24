@@ -3065,7 +3065,7 @@
       "inventory": {
         "stock_value": "Value of stock, at cost price",
         "items_in_stock": "Items in stock",
-        "low_stock_items": "Items at or below their reorder level, once the goods still to deliver are taken off"
+        "low_stock_items": "Items low in stock"
       }
     },
     "entities": {
@@ -3111,6 +3111,10 @@
     "goodsAlone": "Goods count when they are delivered or received. Your plan asks nobody to approve that.",
     "invoiceCounts": "An invoice counts once a person approves it.",
     "toDeliver": "\"To deliver\" is what customers ordered and have not received yet. It can be more than you have on hand: then you buy more first. An order that waits for a person is not in it.",
+    "arriving": "\"Ordered from suppliers\" is what you ordered and have not received yet. An order that waits for a person is not in it.",
+    "lowStock": "An item is low when what is left is at its reorder level or below. What is left is what you have on hand, less what customers ordered and have not received yet, plus what you ordered from suppliers and have not received yet. An order that waits for a person does not count.",
+    "lowShort": "At or below their reorder level after orders",
+    "lowMark": "Low stock",
     "ordersAll": "In real use each sales representative sees only their own orders here. This practice company has no sales representative, so you see all of them.",
     "beforeVat": "Amounts are before VAT.",
     "withVat": "Amounts include VAT.",
@@ -3123,6 +3127,7 @@
       "suppliers": "You owe no supplier money on an approved invoice. When you approve an unpaid supplier invoice, you see here whom you owe and how much."
     },
     "tables": {
+      "low_stock": "Items low in stock",
       "by_warehouse": "Stock on hand by warehouse and item",
       "by_customer": "Sales by customer",
       "owedByCustomer": "What each customer owes",
@@ -3137,6 +3142,9 @@
       "item": "Item",
       "on_hand": "On hand",
       "to_deliver": "To deliver to customers",
+      "arriving": "Ordered from suppliers",
+      "left": "Left after orders",
+      "reorder_level": "Reorder level",
       "value": "Value at cost price",
       "customer": "Customer",
       "supplier": "Supplier",

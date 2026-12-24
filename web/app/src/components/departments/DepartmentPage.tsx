@@ -16,8 +16,7 @@ import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
 import type { DepartmentHome, DepartmentId, HomeFigure } from '../../departments/types';
 import { Alert } from '../../ui';
-import { BrokenPart, Beside, GoTo, MadeUp, PracticeTables } from '../practice/PracticeParts';
-import { WaitingCall } from '../practice/WaitingCall';
+import { BrokenPart, Beside, GoTo, MadeUp, PracticeNotice, PracticeTables } from '../practice/PracticeParts';
 import { useSession } from '../shell/SessionProvider';
 import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
 import styles from './Departments.module.css';
@@ -108,8 +107,8 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
         department={dept}
         beside={beside}
         after={after}
-        // An approval moves no stock by itself, so Inventory does not say that it would.
-        notice={uncounted ? `${tp('line')} ${tp('stock')}` : dept === 'inventory' ? tp('line') : <WaitingCall count={fresh.waiting} />}
+        // Inventory too: a purchase order that waits is why an item is low, and its approval changes that.
+        notice={uncounted ? `${tp('line')} ${tp('stock')}` : <PracticeNotice count={fresh.waiting} />}
       />
     </div>
   );

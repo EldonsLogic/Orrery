@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon's side: yes (general word); partner: pending. A security review by a different model (RULES 42) is due before this is accepted.
+Approved by: Eldon's side: yes (general word). Partner: yes to "SEC-009 on Valkey 9.1 with an instance of its own", reported by the partner's coordinator on 2026-12-24, 22:52Z ([#924](https://github.com/EldonsLogic/Orrery/pull/924#issuecomment-8048723027)), given in general words together with other points. The client, the other details of this ADR and the shared paths: partner: pending. A security review by a different model (RULES 42) is due before this is accepted.
 
 > Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
 
@@ -40,7 +40,7 @@ All links were read on 2026-12-24.
 - Whenever another server takes over, planned maintenance included, the memory starts at 0. For up to an hour each of our servers then keeps to its share of the hourly limits. That is strict, and safe.
 - Google's own default policy throws out keys that have an end time when memory is full ([settings](https://docs.cloud.google.com/memorystore/docs/valkey/supported-instance-configurations)). All our counters have one, so the policy must be set when the instance is made; until then every server counts alone.
 - An instance split over several machines is refused, because the one memory key cannot sit next to every tenant's counters. Our need is small: a hit took 80 bytes in a counter of 300 or 600 hits (measured in CI, 2026-12-24), so a company of 100 people at every limit for a full hour, about 18,400 hits by arithmetic, needs about 1.5 MB.
-- Google's sign-in tokens last [one hour by default](https://docs.cloud.google.com/memorystore/docs/valkey/about-iam-auth). The adapter asks for a password for each new connection.
+- Google's sign-in tokens last [one hour by default](https://docs.cloud.google.com/memorystore/docs/valkey/about-iam-auth). The adapter asks for a password for each new connection, so the host refreshes the token outside that call.
 - Still to do under SEC-009: the host wiring, the number of servers, the key secret, the alert and the load test on a host. What else is inside the server's container image is for counsel, as in Q-15.
 - Prices were not compared.
 

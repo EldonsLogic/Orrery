@@ -19,10 +19,12 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .sharedlimit import MAX_STORE_WAIT_S, StoreFault, StoreReply, _Slots
+from .sharedlimit import MAX_STORE_WAIT_S, StoreFault, StoreReply, Window, _Slots
 
 LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 REFUSALS = {b"evicts": "evicts", b"unknown_server": "unknown_server"}  # what the script says instead of numbers
+# What `check` counts on. A tenant part of zeros is no company's (theirs are digests), and the counter ends by itself.
+PROBE = Window("0" * 32 + "." + "0" * 32, 1.0, 2)
 
 # KEYS: the memory key, then one sorted set per counter. ARGV[1]: {hit, spans (window of each counter), limits (of the
 # first #limits counters, the ones asked about), owed ({counter, hit id, age})}, times in microseconds.
@@ -84,7 +86,9 @@ return reply
 @dataclass(frozen=True, repr=False)  # no repr: it would put the address into a log
 class ValkeySettings:
     """All of it from the deploy settings. `credentials` returns (user, password) and is asked for each new connection,
-    so a short-lived token works. Without TLS only a server on this machine is accepted."""
+    so a short-lived token works. It must return at once, from a value that the host refreshes outside this call:
+    nothing here limits its time, and until it returns it keeps a thread and a place that other calls need. Without TLS
+    only a server on this machine is accepted."""
     host: str
     port: int
     credentials: Callable[[], tuple]
@@ -121,8 +125,9 @@ class ValkeyCounterStore:
         self._slots, self._closed = _Slots(), False
 
     def check(self) -> None:
-        """Raises `StoreFault` unless the server answers and is set up as it must be."""
-        self.take((), "", (), MAX_STORE_WAIT_S)
+        """Raises `StoreFault` unless the server answers and is set up as it must be. It counts one hit on `PROBE`:
+        that runs every command counting needs, and with the memory key it touches two parts of a server that is split."""
+        self.take((PROBE,), "check", (), MAX_STORE_WAIT_S)
 
     def take(self, windows: tuple, hit: str, owed: tuple, timeout_s: float) -> StoreReply:
         if self._closed:

@@ -17,7 +17,7 @@ import pytest
 from counter_store_contract import Bench, CounterStoreContract, key
 from runtime import RateLimited, RateRule
 from runtime.sharedlimit import TENANT_WORKERS, Owed, SharedRateLimiter, StoreFault, Window
-from runtime.valkeystore import SCRIPT, ValkeyCounterStore, ValkeySettings
+from runtime.valkeystore import PROBE, SCRIPT, ValkeyCounterStore, ValkeySettings
 
 REQUIRED = os.environ.get("REQUIRE_LIMIT_STORE") == "1"
 if not REQUIRED:
@@ -393,6 +393,43 @@ def test_close_ends_every_connection_also_the_one_in_use(server):
     conn, = store._idle
     store.close()
     assert conn._sock is None
+
+
+@pytest.mark.parametrize("right", [r[1:] for r in RIGHTS if r[0] == "+" and r != "+del"])  # "del": wrong policy only
+def test_the_check_finds_a_user_without_a_right_that_counting_needs(server, right):
+    server.admin.execute_command("ACL", "SETUSER", USER, "-" + right)
+    try:
+        assert fault(server.store().check) in ("sign_in", "error")
+    finally:
+        server.ready()
+    server.store().check()
+
+
+def test_the_check_finds_a_server_that_is_split_over_machines(server):
+    """One server in cluster mode refuses keys of two parts in one step, as many would."""
+    split = Server("LIMIT_STORE_SPLIT_PORT")
+    for _ in range(100):
+        try:
+            split.admin.execute_command("CLUSTER ADDSLOTSRANGE", 0, 16383)
+        except valkey.ResponseError:  # it has them already
+            pass
+        try:
+            split.admin.set("up", 1)
+            break
+        except valkey.ResponseError:
+            time.sleep(0.1)
+    store = split.store()
+    store.take((), "", (), 5.0)  # the memory key alone is no proof
+    assert fault(store.check) == fault(store.take, one(), "a", (), 5.0) == "error"
+
+
+def test_the_check_counts_for_no_company_and_leaves_nothing(server):
+    server.store().check()
+    server.store().check()  # a second host that starts at the same time
+    assert PROBE.key == "0" * 32 + "." + "0" * 32 and server.admin.zcard(stored(PROBE.key)) == 1
+    assert key_slot(stored(PROBE.key).encode()) != key_slot(b"limits:memory")
+    time.sleep(1.2)
+    assert server.admin.keys("*" + "0" * 32 + "*") == []
 
 
 def test_a_restart_with_its_data_saved_starts_the_memory_again(server):

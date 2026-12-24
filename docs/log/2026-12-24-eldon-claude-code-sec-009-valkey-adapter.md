@@ -33,10 +33,12 @@ The next slice of SEC-009, stacked on #1005: the choice of Valkey for the shared
 - Partner's round 1 of #1005, merged here with main (7c32b3cc). The adapter's part: `close()` for the connections, and a test that runs the limiter on four real refusals of a real server (full, a read-only copy, a wrong policy, a wrong password): the share, the reason in the log, and the hits handed over afterwards. The hash tag was there already. Seven rules taken out one at a time on GitHub, each turned a test red; 39 tests pass on real servers.
 - The three Lows of the partner's fix-check of #1005 (a58194cb) are closed here, so that its approved head stays: how long a hand-over of many hits takes is in the design note (N1), a call after `close()` has a test (N2), and one call without an answer no longer ends the whole hand-over (N3).
 - `python-tests` was red at 4f390bc39 in `test_cmp_046_reserved_fields.py`, which this change does not touch; the branch was cut before #995. The merge of main brings the fix.
+- Security review at 96bf1c8d0 by Claude Sonnet 5.6 (RULES 42): passed, three Lows, closed in one push. L1: `check()` asked with the memory key only, so it missed a split server and a user without a right that counting needs; it now counts on a counter no company can have. CI got a third server, in cluster mode, for this; with the old check seven of the new tests fail there, with the new one all 51 pass. L2: `credentials` has no time limit; docstring and design note say that it must return at once. L3: the partner's answer is recorded in ADR-0156 and Q-562.
+- Partner's answer, reported by the partner's coordinator on 2026-12-24, 22:52Z ([#924](https://github.com/EldonsLogic/Orrery/pull/924#issuecomment-8048723027)): yes to "SEC-009 on Valkey 9.1 with an instance of its own", in general words together with other points. The client and the shared paths: partner: pending.
 - No Docker and no Valkey on the founder's machine: everything that needs a server ran on GitHub.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-The partner's yes to ADR-0156, the security review by a different model (RULES 42), then the host wiring under SEC-009.
+The reviewer's check of this push (RULES 42), the partner's yes to the client and the shared paths, the partner's own line-by-line read, then the host wiring under SEC-009.

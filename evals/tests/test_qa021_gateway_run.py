@@ -8,6 +8,7 @@ import pytest
 
 from evals.gate import floors
 from evals.harness import __main__ as cli
+from evals.harness import runner
 from evals.harness.adapters import get_adapter
 from evals.harness.records import SETS_DIR, load_set
 from evals.harness.runner import run_set
@@ -84,13 +85,14 @@ def test_bad_config_refuses(tmp_path, changes):
         run.load_config(config(tmp_path, **changes))
 
 
-def test_only_committed_sets_are_sent(tmp_path, wire):
+def test_only_committed_sets_are_sent(tmp_path, wire, monkeypatch):
     fake = wire(Fake())
     shutil.copytree(SETS_DIR, tmp_path / "sets")
     with pytest.raises(ValueError, match="committed"):
         run_set("arabic_core", "gateway:" + config(tmp_path), str(tmp_path / "sets"))
+    monkeypatch.setattr(runner, "load_set", lambda *a: (RECORDS, []))
     with pytest.raises(ValueError, match="config is for set"):
-        run_set("intent_routing", "gateway:" + config(tmp_path))
+        run_set("another_set", "gateway:" + config(tmp_path))
     assert fake.sent == []
 
 

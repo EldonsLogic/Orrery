@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 Author: eldon
-Tool and model: claude-code (claude-sonnet-5-6, worker subagent of the coordinator)
+Tool and model: claude-code (claude-sonnet-5-6, worker subagent of the coordinator); review round: claude-opus-5-6
 Plan IDs: OPR-046
 
 ## Summary
@@ -17,6 +17,8 @@ Largest tested events per tenant at which every repeat passed (next size tested 
 | run, report of 4 metrics | 5,000 | 10,000 |
 | department home, sales (3 figures) | 10,000 | 25,000 |
 | department home, accounting (1 figure) | 25,000 (largest tested) | not found |
+
+In a FAIL cell of the tables below the p95 is cut at 5 s, because the refusal is sent then: without the limit the 20-metric run needs 5.5 to 6.8 s at 2,500 events, about 27 s at 10,000 and 63 s at 25,000 (measured in the review).
 
 The two list routes read no events and pass. Refusal counting, both caps, the three rate limits and slot return after time limits and loader errors behaved as the ADR says.
 
@@ -65,21 +67,43 @@ Load average at end: (4.482421875, 6.42041015625, 7.7958984375)
 Verdict against 5.0 s at the concurrent caps: FAIL
 ```
 
+## Review round: one failing cell again
+The review asked for proof that every cell runs at the caps. Event loads now wait until all 16 slots are taken; the harness stops with an error if they never are. Each call's time counts from the common release, so a late start counts too. One repeat, `load_harness.py --events 2500`, same machine, load average 5.8 at the start and 5.9 at the end:
+
+| route | events per tenant | alone | p50 | p95 | p99 | served of calls | refusals | longest slot hold | p95 under limit |
+|---|---|---|---|---|---|---|---|---|---|
+| run four | 2500 | 0.033 | 1.055 | 1.528 | 1.541 | 80 of 80 | none | 1.527 | pass |
+| run twenty | 2500 | 0.188 | 5.024 | 5.041 | 5.043 | 0 of 80 | RPT-007 80 | 5.264 | FAIL |
+| home sales | 2500 | 0.024 | 0.257 | 1.403 | 1.413 | 80 of 80 | none | 1.411 | pass |
+| home accounting | 2500 | 0.011 | 0.118 | 0.465 | 0.470 | 80 of 80 | none | 0.469 | pass |
+
+The same cell fails as before. The three repeats above ran before this change, so nothing in them proves that their fast cells filled every slot.
+
 ## Not covered
-- In process only: no HTTP layer, sockets, database or engine. The loader returns a list already in memory and the audit store is in memory, so real figures are higher.
+- In process only: no HTTP layer, sockets, database or engine. The loader returns a list already in memory and the audit store is in memory, so real figures are higher. Decoding stored events needs the interpreter, so it is multiplied by the calls running at once.
+- No latency is measured under the item 7 rate limits: they are only counted, with a standing clock. ADR-0126 item 15 (g) asks for the measurement at the item 7 and item 16 limits, so before switch-on a cell with list calls at 600 per tenant per minute during the waves is still needed.
+- Events are spread over ten years, so about 1 in 180 falls in the month asked for. That is the mildest case for the month figures; many events in one month cost more.
 - Event volumes are my choice; neither the ADR nor the code caps a tenant's event count. No real tenant volume is known.
 - Five waves of 16 per cell per repeat (80 calls), so p99 is close to the slowest call. 100 stored reports (the list's cap; the code caps no stored count).
 - Python 3.12 (CI's version). Not run on a quiet machine or on a server.
 
-## Likely reason
-- One event load per request, then a full pass of it per metric: `services/operate/metrics/service.py:83-90`, called once per report entry at `services/operate/reports/builder.py:122-131`. Every pass re-parses each date with `strptime` (`services/operate/metrics/registry.py:44`, reached from lines 75 and 121).
-- A definition may name the same metric many times (`builder.py:221` caps entries at 20 and does not ask for distinct ones), and a run does not cache (ADR-0126 item 16 (b)), so 20 entries cost 20 passes.
+## Reason
+Found in the review by taking one cell apart (16 runs of 20 metrics, 2,500 events per tenant, no time limit):
+
+| 16 runs | time | thread switches |
+|---|---|---|
+| one after the other | 2.9 s | 5,000 |
+| at the same time, as built | 9.2 and 10.3 s | 1.0 and 1.2 million |
+| at the same time, the lock of `strptime` taken out | 3.1 and 3.4 s | 10,000 to 11,000 |
+
+- **Main reason:** `strptime` (`services/operate/metrics/registry.py:44`) takes one lock for the whole process on every call. 16 threads queue for it about 650,000 times per wave, which makes the work about three times slower than one run after the other.
+- `strptime` is also slow by itself: about two thirds of a single run (40,625 dates, about 130 of 200 ms).
+- The work is repeated. A definition may name the same metric many times (`services/operate/reports/builder.py:221` caps entries at 20 and does not ask for distinct ones) and a run does not cache (ADR-0126 item 16 (b)), so 20 entries with 4 different metrics cost five times the needed passes. The costly pass is the formula (`metrics/service.py:103` into `registry.py:74-75` and `120-121`), called per entry from `builder.py:122-131`; the pass at `metrics/service.py:83-90` is about 2% of a run.
 - The work is pure Python, so the 16 slot threads (`services/operate/readroutes/guards.py:74`) share the interpreter lock and each call waits for the others.
 - The deadline is checked only between metrics (`builder.py:129`, `core.py:333-359`), so a slot can be held past 5 s (longest hold in the table).
-- A one-off `cProfile` of one 20-metric run at 10,000 events (script outside the repo) put most of the time under `strptime`.
 
 ## Proposed change (not made; product code is untouched)
-1. In one request, prepare the snapshot once (parse each date once, or replace `strptime` at `registry.py:44` with `datetime.fromisoformat` on the already fixed format, keeping the same refusals) and compute each distinct metric and parameter set once, reusing it for repeated entries. Re-run this harness.
+1. In one request, read each date once and without `strptime` for the usual form, keeping the same refusals, and compute each distinct metric and parameter set once, reusing it for repeated entries. Re-run this harness. This is its own PR.
 2. Then decide with the figures: a lower process-wide cap (16), or an event volume the switch-on is limited to, or pre-aggregated figures. A cap or limit change needs a new ADR.
 
 ## Files touched
@@ -92,7 +116,8 @@ Verdict against 5.0 s at the concurrent caps: FAIL
 ## Tests run
 - `services/operate/tests` in one run, `-n 2`, Python 3.12: 3922 passed, 1 skipped (includes `test_load_harness.py`).
 - `check_docs.py`, `check_repo_hygiene.py`, `check_plan_independence.py`, `check_lanes.py` against the merge base, `scan_secrets.py`: passed.
-- After the three measured repeats one line of the harness changed: the stuck-load probe waits 0.25 s instead of 0.05 s before its time limit, so a busy CI machine cannot free a slot early. The latency cells are unaffected.
+- Review round: `test_load_harness.py` three times in a row, 13 passed each; three of them are new and failed before the change. The stuck-load probe now has a time limit of 2 s and sends its calls side by side: eight times the margin for a late slot thread in the same total time (4.1 s). With two slot threads made to start late it still passes at 1.5 s; the old probe failed at 0.3 s.
+- Review round, `services/operate/tests` in one run, `-n 2`, Python 3.12: 3925 passed, 1 skipped.
 
 ## Tokens or cost
 Unknown.

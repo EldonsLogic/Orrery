@@ -18,6 +18,30 @@ def test_every_route_at_the_caps_is_served_and_counted(world, what):
     assert (cell["hold"] is None) == what.startswith("list")  # list routes take no slot
 
 
+@pytest.mark.parametrize("what", ["run four", "home accounting"])
+def test_a_cell_that_does_not_fill_the_caps_stops_with_an_error(what):
+    world = lh.World(20, time_limit_s=60.0)
+    world.slots.per_tenant -= 1  # one call of each tenant is refused, so a slot stays free
+    with pytest.raises(RuntimeError, match="caps were not reached"):
+        lh.measure(world, what, waves=1)
+    world.slots.drain()
+    assert world.gate is None and world.slots.in_use() == 0
+
+
+def test_every_event_load_waits_until_all_slots_are_taken(world, monkeypatch):
+    seen, load = [], world.load
+
+    def spy(tenant):
+        events = load(tenant)
+        seen.append(world.gate is not None and world.gate.is_set())
+        return events
+    monkeypatch.setattr(world, "load", spy)
+    world.cold()
+    lh.wave(world, "home sales")
+    world.slots.drain()
+    assert seen == [True] * lh.PROCESS
+
+
 def test_caps_refuse_and_timed_out_work_keeps_and_then_returns_its_slot(world):
     got = lh.probe_slot_caps(world)
     assert dict(got["codes"]) == {"RPT-007": lh.PROCESS, "5th of one tenant: rate_limited": 1,

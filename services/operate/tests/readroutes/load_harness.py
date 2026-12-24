@@ -1,14 +1,16 @@
 """Load measurement of the report and department read routes (OPR-046, ADR-0126 items 7, 15 (g) and 16).
 
 In process on fakes: `handle_request` is called from threads, with no sockets, HTTP layer, database or engine. The
-event loader hands back a list already in memory, so a real loader's time comes on top of every figure here.
+event loader hands back a list already in memory. A real loader's work comes on top of every figure here, and the
+part of it that needs the interpreter (decoding) is multiplied by the calls running at once.
 
     python3 services/operate/tests/readroutes/load_harness.py --repeat 3
 
 A latency cell sends waves of as many simultaneous calls as the process-wide cap (the per-tenant cap from each
-tenant), lets every slot drain between waves and starts each wave with an empty metric cache. It passes when the
-95th percentile of all answers is under the time limit and the only refusals are the time limit's own. Exit code 1
-means a cell did not pass. `test_load_harness.py` runs the same code at a tiny size without timing assertions.
+tenant), lets every slot drain between waves and starts each wave with an empty metric cache. In a run or home cell
+no event load returns before every slot is taken; a wave that never fills them stops the harness with an error. A
+cell passes when the 95th percentile of all answers, counted from the common release, is under the time limit and
+the only refusals are the time limit's own. Exit code 1 means a cell did not pass. `test_load_harness.py` runs the same code at a tiny size without timing assertions.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from rr_support import NOW, SECRET, FakeVerifier, MemoryStore, call, inv
@@ -113,8 +116,9 @@ class World:
         self.cold()
 
     def load(self, tenant):
-        if self.gate is not None:
-            self.gate.wait(60)
+        gate = self.gate
+        if gate is not None:
+            gate.wait(60)
         if self.error:
             raise self.error
         return list(self.events[tenant])
@@ -137,19 +141,29 @@ class World:
 
 
 def wave(world: World, what: str) -> list:
-    """PROCESS calls released together; (seconds, status, code) of each."""
-    barrier, out = threading.Barrier(PROCESS), []
+    """PROCESS calls released together; (seconds since the release, status, code) of each. Event loads wait until
+    every slot is taken, so a fast cell is measured at the caps too."""
+    released, out, takes_slots, full = [], [], not what.startswith("list"), False
+    barrier = threading.Barrier(PROCESS, action=lambda: released.append(time.perf_counter()))
 
     def one(i):
         barrier.wait()
-        start = time.perf_counter()
         status, code, _ = world.ask(what, i // PER_TENANT, i % PER_TENANT)
-        out.append((time.perf_counter() - start, status, code))
+        out.append((time.perf_counter() - released[0], status, code))
     threads = [threading.Thread(target=one, args=(i,)) for i in range(PROCESS)]
+    world.gate = threading.Event() if takes_slots else None
     for t in threads:
         t.start()
+    if takes_slots:
+        while not full and not out:  # an answer before the loads are let go is a refusal: the caps were not filled
+            full = world.slots.in_use() == PROCESS
+            time.sleep(0.001)
+        world.gate.set()
     for t in threads:
         t.join()
+    world.gate = None
+    if takes_slots and not full:
+        raise RuntimeError(f"the caps were not reached: {what}, {dict(Counter(c[2] for c in out))}")
     if len(out) != PROCESS:
         raise RuntimeError("a client thread failed")
     return out
@@ -190,15 +204,18 @@ def measure(world: World, what: str, waves: int) -> dict:
 def probe_slot_caps(world: World) -> dict:
     """Fill both caps with runs whose event load is stuck: they time out and keep their slots."""
     limit = world.deps.time_limit_s
-    # long enough for a slot thread to reach the stuck load before its own deadline check
-    world.deps.limiter, world.deps.time_limit_s, world.gate = default_limiter(), 0.25, threading.Event()
+    # long enough for a late slot thread to reach the stuck load before its own deadline check
+    world.deps.limiter, world.deps.time_limit_s, world.gate = default_limiter(), 2.0, threading.Event()
     codes: Counter = Counter()
+
+    def together(tenants):
+        callers = [(t, u) for t in tenants for u in range(PER_TENANT)]
+        with ThreadPoolExecutor(len(callers)) as pool:
+            codes.update(pool.map(lambda c: world.ask("run four", *c)[1], callers))
     try:
-        for tenant in range(TENANTS):
-            for user in range(PER_TENANT):
-                codes[world.ask("run four", tenant, user)[1]] += 1
-            if tenant == 0:
-                codes["5th of one tenant: " + world.ask("run four", 0, 4)[1]] += 1
+        together([0])
+        codes["5th of one tenant: " + world.ask("run four", 0, 4)[1]] += 1
+        together(range(1, TENANTS))
         codes["over the process cap: " + world.ask("home sales", TENANTS)[1]] += 1
         held = world.slots.in_use()
     finally:
@@ -295,6 +312,8 @@ def main(argv=None) -> int:
         print(f"| {what} | {n} | {each('alone')} | {each('p50')} | {each('p95')} | {each('p99')} | "
               f"{codes['served']} of {sum(c['calls'] for c in rs)} | {_codes(codes)} | "
               f"{f'{max(holds):.3f}' if holds else 'no slot'} | {verdict} |")
+    print(f"\nThe p95 of a FAIL cell is cut at {TIME_LIMIT_S} s: the refusal is sent then, the work takes longer. "
+          f"Every wave of a run or home cell held all {PROCESS} slots at once.")
     world = World(volumes[0])
     caps, errors, rates = probe_slot_caps(world), probe_errors(world), probe_rate_limits(world)
     print(f"\nSlot caps (stuck loader): {dict(caps['codes'])}; held after the time limits: "

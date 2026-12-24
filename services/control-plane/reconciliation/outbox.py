@@ -4,21 +4,52 @@ sections 3.2 and 4; PLT-038). In-memory fake: a real store does the same in one 
 - One store per Seshna service and tenant; every event names that tenant, and the relay checks it again.
 - The record and its outbox row commit together or not at all.
 - The relay takes rows still pending (never "after the last id sent") and marks one sent only after the sink
-  acknowledged it; the sink must append idempotently on `event_id` (the events MemoryStore does). Dead letters
-  for an event the sink rejects for good are R-OUTBOX work, not built here.
+  acknowledged it; the sink must append idempotently on `event_id` (the events MemoryStore does).
+- Order holds per record (section 4.4). An event the sink refuses holds up the later events of its own record and no
+  other. After `MAX_REFUSALS` refusals it is a dead letter and still holds its record up, until `requeue` puts it back
+  in its old place. Nothing calls `requeue` yet: who may release or drop a dead letter is a founder decision.
+- Any other fault is one of the event store, not of the event: the run ends, every row stays as it is and the next
+  run tries again. `outbox_check.py` (R-OUTBOX) reports what waits too long.
 - Delivery is at least once; consumers drop a (tenant, `event_id`) they have already handled."""
 from __future__ import annotations
 
 import copy
+import re
 import threading
+import time
 from contextlib import contextmanager
 from typing import Callable, Iterator, Protocol
 
 from .owners import check_write
 
 
+PENDING, SENT, DEAD = "pending", "sent", "dead"
+# The event store refuses an event with one of its error codes (services/blueprint/events/evstream/errors.py).
+REFUSAL = re.compile(r"EVS-[A-Z]+-[0-9]{3}")
+# Not a refusal for good: the event it names as its cause may still wait in this or another outbox.
+CAUSE_NOT_STORED = "EVS-CAUSE-001"
+# Refused this often, an event is a dead letter: the rule and the number of the engine outbox (record-ownership.md 3.1
+# rule 5, `_MAX_DELIVERY_ATTEMPTS`), so that an event store updated after its producer does not make dead letters.
+MAX_REFUSALS = 5
+
+
 class EventSink(Protocol):
-    def append(self, event: dict) -> dict: ...
+    def append(self, event: dict) -> dict: ...  # the stored event, with its sequence
+
+
+class BadAcknowledgement(Exception):
+    """The sink did not answer with this event, this tenant and a sequence: whether it stored the event is unknown."""
+
+
+def _record(event: dict) -> tuple[str, str]:
+    """The record an event is about (`subject`, contracts/events.md); an event without one is a record of its own."""
+    subject = event.get("subject")
+    if subject is None:
+        return "", event["event_id"]
+    names = (subject.get("entity"), subject.get("id")) if isinstance(subject, dict) else (None, None)
+    if not all(isinstance(x, str) and x for x in names):
+        raise ValueError("the subject of an outbox event must name its record")
+    return names
 
 
 class _Tx:
@@ -40,13 +71,14 @@ class _Tx:
 class ServiceStore:
     """One Seshna service's store for one tenant: its records plus its outbox table."""
 
-    def __init__(self, service: str, tenant_id: str) -> None:
+    def __init__(self, service: str, tenant_id: str, clock: Callable[[], int] = lambda: int(time.time())) -> None:
         if not service.startswith("seshna.") or not isinstance(tenant_id, str) or not tenant_id:
             raise ValueError("a service store belongs to one Seshna service and one tenant")
         self.service, self.tenant_id = service, tenant_id
-        self._lock = threading.Lock()
+        self._lock, self._clock = threading.Lock(), clock
+        self.relaying = threading.Lock()  # one relay at a time, as the engine outbox: two could pass each other
         self.records: dict[tuple[str, str], dict] = {}
-        self.outbox: list[dict] = []  # {"event": ..., "status": "pending" | "sent"}
+        self.outbox: list[dict] = []  # in the order written: event, record, status, written_at, refusals
 
     @contextmanager
     def transaction(self) -> Iterator[_Tx]:
@@ -56,35 +88,86 @@ class ServiceStore:
             ids = [e["event_id"] for e in tx.events]
             if len(set(ids)) != len(ids) or set(ids) & {r["event"]["event_id"] for r in self.outbox}:
                 raise ValueError("event_id already used in this outbox")  # nothing of the transaction commits
+            now = self._clock()
+            rows = [{"event": e, "record": _record(e), "status": PENDING, "written_at": now, "refusals": 0}
+                    for e in tx.events]  # before the first write: an event that cannot be written stops its record too
             self.records.update(tx.records)
-            self.outbox.extend({"event": e, "status": "pending"} for e in tx.events)
+            self.outbox.extend(rows)
 
     def pending(self) -> list[dict]:
         with self._lock:
-            return [r for r in self.outbox if r["status"] == "pending"]
+            return [r for r in self.outbox if r["status"] == PENDING]
+
+    def unsent(self) -> list[dict]:
+        with self._lock:
+            return [r for r in self.outbox if r["status"] != SENT]
+
+    def report(self) -> list[dict]:
+        """Every unsent row without its event: all that R-OUTBOX reads."""
+        return [{"tenant_id": r["event"].get("tenant_id"), "event_id": r["event"]["event_id"], "status": r["status"],
+                 "written_at": r.get("written_at"), "reason": r.get("reason"), "dead_at": r.get("dead_at")}
+                for r in self.unsent()]
 
     def mark_sent(self, row: dict) -> None:
         with self._lock:
-            row["status"] = "sent"
+            row["status"] = SENT
+
+    def refuse(self, row: dict, reason: str) -> bool:
+        """Count one refusal; the last one makes the row a dead letter. True when it did."""
+        with self._lock:
+            row["refusals"] += 1
+            if row["refusals"] < MAX_REFUSALS:
+                return False
+            row.update(status=DEAD, reason=reason, dead_at=self._clock())
+            return True
+
+    def requeue(self, event_id: str) -> None:
+        """Send a dead letter again, in its old place, before the later events of its record."""
+        with self._lock:
+            row = next((r for r in self.outbox if r["status"] == DEAD and r["event"]["event_id"] == event_id), None)
+            if row is None:
+                raise ValueError("no dead letter with this event_id")
+            row.update(status=PENDING, refusals=0, reason=None, dead_at=None)
 
 
 def relay(store: ServiceStore, sink: EventSink, on_alert: Callable[[str, dict], None]) -> int:
-    """Send pending rows in order; returns how many were acknowledged. A failed send, or a row of another tenant,
-    leaves that row and every later one pending for the next run and raises an alert naming service and tenant:
-    it never skips ahead, so per-store order holds."""
-    sent = 0
-    for row in store.pending():
-        detail = {"service": store.service, "tenant_id": store.tenant_id}
-        if row["event"].get("tenant_id") != store.tenant_id:
-            on_alert("outbox_wrong_tenant", detail)
-            break
-        try:
-            sink.append(copy.deepcopy(row["event"]))
-        except Exception as exc:  # the row stays pending; R-OUTBOX ages it
-            on_alert("outbox_send_failed", {**detail, "error": type(exc).__name__})
-            break
-        store.mark_sent(row)
-        sent += 1
+    """Send pending rows in the order written; returns how many were acknowledged. A refused event or a dead letter
+    holds up the later rows of its record only. Any other fault, and a row of another tenant, ends the run. Alerts name
+    service, tenant, event id and code, never the event or the error's text. They go out after the sending, so an alert
+    channel that is down holds up no event; one lost with it is still a row that R-OUTBOX reports."""
+    if not store.relaying.acquire(blocking=False):
+        return 0
+    own, sent, held, alerts = {"service": store.service, "tenant_id": store.tenant_id}, 0, set(), []
+    try:
+        for row in store.unsent():
+            event, record = row["event"], row.get("record")
+            if event.get("tenant_id") != store.tenant_id:
+                alerts.append(("outbox_wrong_tenant", own))
+                break
+            if row["status"] == DEAD or record in held:
+                held.add(record)
+                continue
+            try:
+                stored = sink.append(copy.deepcopy(event))
+                if not (isinstance(stored, dict) and type(stored.get("sequence")) is int and stored["sequence"] >= 1
+                        and all(stored.get(k) == event[k] for k in ("event_id", "tenant_id"))):
+                    raise BadAcknowledgement
+            except Exception as exc:
+                code = getattr(exc, "code", None)
+                if not isinstance(code, str) or not REFUSAL.fullmatch(code):
+                    alerts.append(("outbox_send_failed", {**own, "error": type(exc).__name__}))
+                    break
+                held.add(record)
+                dead = code != CAUSE_NOT_STORED and store.refuse(row, code)
+                alerts.append(("outbox_dead_letter" if dead else "outbox_event_refused",
+                               {**own, "event_id": event["event_id"], "reason": code}))
+                continue
+            store.mark_sent(row)
+            sent += 1
+    finally:
+        store.relaying.release()
+        for kind, detail in alerts:
+            on_alert(kind, detail)
     return sent
 
 

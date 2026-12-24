@@ -56,7 +56,8 @@ class Sink:
         if self.fail:
             self.fail -= 1
             raise ConnectionError
-        return self.events.setdefault(event["event_id"], event)  # idempotent on event_id
+        self.events.setdefault(event["event_id"], event)  # idempotent on event_id
+        return {**event, "sequence": list(self.events).index(event["event_id"]) + 1}
 
 
 def ev(i, tenant=T):
@@ -169,7 +170,7 @@ def run(journal, facts, mappings, engine, now, approvals=None, alerts=None, atte
 def test_classify_every_result():
     now = 10_000
     facts = [fact("c1", "r1"), fact("c2", "r2", amount=999), fact("c3", "r3"), fact("c4", "r4", at=now - 10),
-             fact("c5", "r5", ok=False), fact("c6", "r6"), fact("c7", "r9", final=False)]
+             fact("c5", "r5", ok=False), fact("c6", "r6"), fact("c7", "r9", final=False, at=now - 10)]
     mappings = {"r1": "rec_1", "r2": "rec_2", "r6": "rec_gone", "r7": "rec_7", "r8": "rec_8"}
     engine = {**REC1, "rec_2": rc.EngineRecord("rec_2", 1000, "EGP", 0),
               "rec_7": rc.EngineRecord("rec_7", 500, "EGP", 0),
@@ -183,7 +184,7 @@ def test_classify_every_result():
 def test_failed_payment_is_never_matched_and_its_state_is_journaled():  # partner H1
     [f] = classify([fact("c5", "r5", ok=False)], {}, {})
     assert f["result"] == "no_effect" and f["succeeded"] is False and f["final"] is True
-    [f] = classify([fact("c5", "r5", ok=False, final=False)], {}, {})
+    [f] = classify([fact("c5", "r5", ok=False, final=False)], {}, {}, grace=11)
     assert f["result"] == "pending"
 
 
@@ -280,6 +281,24 @@ def test_no_proposal_while_the_attempt_is_unsettled(attempt):  # partner M4
     assert approvals.proposals == {} and alerts[0][0] == "proposal_held"
 
 
+@pytest.mark.parametrize("attempt", ["garbage", None, ["applied"]])
+def test_no_proposal_under_an_attempt_state_we_do_not_know(attempt):  # partner N3, #692
+    approvals, alerts = FakeApprovals(), []
+    run(FakeJournal(), [fact("c3", "r3")], {}, {}, 10, approvals, alerts, attempts={"r3": attempt})
+    assert approvals.proposals == {} and alerts[0][0] == "proposal_held"
+
+
+def test_a_fact_that_never_becomes_final_is_a_discrepancy_after_the_grace_period():  # partner N2, #692
+    open_fact = [fact("c1", "r1", final=False)]
+    assert classify(open_fact, {"r1": "rec_1"}, REC1, now=9, grace=10)[0]["result"] == "pending"
+    journal, alerts = FakeJournal(), []
+    for now in (10, 200):
+        run(journal, open_fact, {"r1": "rec_1"}, REC1, now, alerts=alerts, max_age=100)
+    assert [k for k, _ in alerts] == ["mismatch", "mismatch", "aged_discrepancy"]
+    run(journal, [fact("c1", "r1")], {"r1": "rec_1"}, REC1, 300, alerts=alerts, max_age=100)
+    assert len(alerts) == 3, "final and equal: the discrepancy ends"
+
+
 # --- job, journal, proposals, alerts --------------------------------------------------------------------------
 def test_proposal_id_is_derived_and_runs_do_not_duplicate_it():
     journal, approvals, alerts = FakeJournal(), FakeApprovals(), []
@@ -296,6 +315,10 @@ def test_changed_amount_on_a_reported_fact_is_a_mismatch():  # partner M5
     [f] = run(journal, [fact("c3", "r3", amount=9000)], {}, {}, 20, approvals, alerts)
     assert f["result"] == "mismatch" and alerts == [("mismatch", {"tenant_id": T, "account": A, "key": "capture:c3"})]
     assert list(approvals.proposals.values())[0]["amount_minor"] == 1000
+    for now in (30, 40):  # partner N1, #692: it stays a mismatch while the open proposal shows the first amount
+        assert run(journal, [fact("c3", "r3", amount=9000)], {}, {}, now, approvals, alerts)[0]["result"] == "mismatch"
+    assert len(alerts) == 3
+    assert run(journal, [fact("c3", "r3")], {}, {}, 50, approvals, alerts)[0]["result"] == "missing_in_engine"
 
 
 def test_only_missing_in_engine_opens_a_proposal():  # partner M8
@@ -406,9 +429,9 @@ def test_unknown_outcome_status_map(status, result):
     assert rc.unknown_outcome_findings(T, A, ["k"], lambda k: status)[0]["result"] == result
 
 
-@pytest.mark.parametrize("status,stored", [(None, "unexpected"), ("Completed", "unexpected"),
+@pytest.mark.parametrize("status,stored", [(None, "unexpected"), ("Completed", "unexpected"), ({}, "unexpected"),
                                            ("<script>", "unexpected"), (ConnectionError, "error")])
-def test_unexpected_answer_is_a_discrepancy_for_that_key_only(status, stored):  # partner L4
+def test_unexpected_answer_is_a_discrepancy_for_that_key_only(status, stored):  # partner L4, N4
     def answer(k):
         if k == "ok":
             return "completed"

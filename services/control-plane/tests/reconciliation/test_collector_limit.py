@@ -162,6 +162,21 @@ def test_a_collector_that_raises_keyboard_interrupt_fails_its_own_job_only(night
     assert tick(s) == {HUNG: "failed", AFTER[2]: "ok"} and alerts == [failed("ReconcileError")]
 
 
+def test_a_collector_that_raises_the_schedulers_own_lost_alert_error_is_alerted(night):  # partner L2, #937
+    s, _, alerts, hang = night(Hang(error=sc.AlertLost()))
+    hang.on = False
+    assert tick(s) == {HUNG: "failed"} and alerts == [failed("ReconcileError")]
+
+
+@pytest.mark.parametrize("value", [(1, 2), {1: "a"}, float("nan")])
+def test_an_answer_that_the_copy_would_change_is_refused(value, night):  # partner L3, #937
+    s, _, alerts, _ = night()
+    s._collectors[HUNG] = lambda ctx: [{"tenant_id": "t1", "account": "a", "key": "k", "result": rc.MATCHED,
+                                        "more": value}]
+    assert tick(s) == {HUNG: "failed"} and alerts == [failed("ReconcileError")]
+    assert s.journal.verify("t1", "a") == 0
+
+
 def test_a_collector_that_never_returns_keeps_one_thread(night):
     s, clock, alerts, hang = night()
     tick(s)

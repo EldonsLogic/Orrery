@@ -21,15 +21,18 @@ MATCHED, NO_EFFECT, MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, PENDING = 
     "matched", "no_effect", "missing_in_engine", "missing_at_provider", "mismatch", "pending")
 UNKNOWN_OUTCOME = "unknown_outcome"  # a business operation reconcile_unknown could not decide
 SETTLED = "settled"  # reconcile_unknown answered completed or not_applied
-RESULTS = frozenset({MATCHED, NO_EFFECT, MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, PENDING,
-                     UNKNOWN_OUTCOME, SETTLED})
-DISCREPANCIES = frozenset({MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, UNKNOWN_OUTCOME})
+# R-OUTBOX (`outbox_check.py`, section 4.5)
+CLEAR, OUTBOX_AGED, DEAD_LETTER, SEQUENCE_GAP = "clear", "outbox_aged", "dead_letter", "sequence_gap"
+DISCREPANCIES = frozenset({MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, UNKNOWN_OUTCOME, OUTBOX_AGED,
+                           DEAD_LETTER, SEQUENCE_GAP})
+RESULTS = DISCREPANCIES | {MATCHED, NO_EFFECT, PENDING, SETTLED, CLEAR}
 _CCY = re.compile(r"[A-Z]{3}")
 # Fact types with a matching rule (section 6.2). Refunds, disputes and payouts match on their own provider id
 # against their own engine entry; until those rules exist every other type is a mismatch for a human.
 MATCHABLE = frozenset({"capture"})
-# Submission-attempt states (section 5) under which no posting proposal opens (section 6.5 rule 3).
-ATTEMPT_UNSETTLED = frozenset({"created", "unknown"})
+# The submission-attempt states (section 5) under which a posting proposal opens; under every other one, and under a
+# state we do not know, it is held (section 6.5 rule 3).
+ATTEMPT_SETTLED = ("applied", "failed")
 
 
 class ReconcileError(Exception):
@@ -63,7 +66,7 @@ class JournalState:
     """What a run read from its journal, and the head it read it at; `run_job` appends only from that head."""
     head: int
     claims: dict = field(default_factory=dict)       # engine record ref -> key of the capture that matched it
-    last_money: dict = field(default_factory=dict)   # fact key -> (amount_minor, currency) last journaled
+    first_money: dict = field(default_factory=dict)  # fact key -> (amount_minor, currency) first journaled
 
 
 class Journal(Protocol):
@@ -93,15 +96,15 @@ def proposal_id(tenant_id: str, account: str, fact_type: str, fact_id: str) -> s
 
 
 def read_state(journal: Journal, tenant_id: str, account: str) -> JournalState:
-    """Verify the chain and read claims and last amounts at one head."""
+    """Verify the chain and read claims and first amounts at one head."""
     head = journal.verify(tenant_id, account)
-    claims, last_money = {}, {}
+    claims, first_money = {}, {}
     for e in journal.entries(tenant_id, account):
         if e.get("claim") and e.get("engine_ref"):
             claims.setdefault(e["engine_ref"], e["key"])
         if e.get("fact_type") and _money_ok(e.get("amount_minor"), e.get("currency")):
-            last_money[e["key"]] = (e["amount_minor"], e["currency"])
-    return JournalState(head, claims, last_money)
+            first_money.setdefault(e["key"], (e["amount_minor"], e["currency"]))
+    return JournalState(head, claims, first_money)
 
 
 def _fact_ok(f: ProviderFact) -> bool:
@@ -118,8 +121,9 @@ def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappin
     both read only. The caller passes only the mappings of records inside the read window: every unclaimed mapping
     passed in with no fact becomes `missing_at_provider` after the grace period.
     An engine record is claimed for good by the one successful capture that matched it (`state.claims`); another
-    capture on it is a mismatch in any later window. A fact whose amount or currency changed since it was last
-    journaled is a mismatch. A bad field is a mismatch for that fact only."""
+    capture on it is a mismatch in any later window. A fact whose amount or currency is not the one first journaled is
+    a mismatch on every run, because an open proposal shows the first one. A bad field is a mismatch for that fact
+    only."""
     _nonneg_int("grace_seconds", grace_seconds)
     _nonneg_int("skew_seconds", skew_seconds)
     if type(now) is not int:
@@ -147,12 +151,13 @@ def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappin
         claim = False
         if not ok or not f.reference or f.fact_type not in MATCHABLE or f.observed_at > now + skew_seconds:
             result = MISMATCH  # bad field, no reference of ours, no rule for the type, or a future provider time
-        elif state.last_money.get(key, (f.amount_minor, f.currency)) != (f.amount_minor, f.currency):
+        elif state.first_money.get(key, (f.amount_minor, f.currency)) != (f.amount_minor, f.currency):
             result = MISMATCH  # the provider changed an amount it had already reported
         elif ref is not None and rec is None:
             result = MISMATCH  # a mapping that points at no engine record (for example after a restore)
         elif not f.final:
-            result = PENDING  # not finished at the provider: re-read next run
+            # not finished at the provider: re-read next run, and for a human once the grace period is over (6.1)
+            result = PENDING if now - f.observed_at < grace_seconds else MISMATCH
         elif rec is None:
             if not f.succeeded:
                 result = NO_EFFECT  # declined or failed: nothing to post, and never a `matched` for its attempt
@@ -163,7 +168,7 @@ def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappin
             else:
                 result = MISSING_IN_ENGINE
                 finding["proposal_id"] = proposal_id(tenant_id, account, f.fact_type, f.fact_id)
-                if attempts[f.reference] in ATTEMPT_UNSETTLED:
+                if attempts[f.reference] not in ATTEMPT_SETTLED:
                     finding["proposal_held"] = True  # no round opens while the attempt is unsettled (6.5 rule 3)
         elif not f.succeeded:
             result = MISMATCH  # a failed capture with an engine record
@@ -215,6 +220,8 @@ def _check_finding(tenant_id: str, account: str, f: dict) -> None:
     if f["result"] == MISSING_IN_ENGINE and f.get("proposal_id") != proposal_id(
             tenant_id, account, f.get("fact_type"), f.get("fact_id")):
         raise ReconcileError("proposal id does not derive from this tenant, account and fact")
+    if any(type(n) is not int for n in f.get("figures", {}).values()):
+        raise ReconcileError("the figures of an alert are whole numbers only")
 
 
 def run_job(tenant_id: str, account: str, module: str, findings: list[dict], state: JournalState, now: int,
@@ -240,7 +247,7 @@ def run_job(tenant_id: str, account: str, module: str, findings: list[dict], sta
                                                             "amount_minor": f["amount_minor"],
                                                             "currency": f["currency"]})
         elif f["result"] in DISCREPANCIES:
-            on_alert(f["result"], detail)
+            on_alert(f["result"], {**f.get("figures", {}), **detail})
     own = [e for e in journal.entries(tenant_id, account) if e.get("module") == module]  # chain shared by modules
     for aged in aged_discrepancies(own, now, max_age_seconds):
         on_alert("aged_discrepancy", {"tenant_id": tenant_id, "account": account, **aged})
@@ -265,7 +272,7 @@ def unknown_outcome_findings(tenant_id: str, account: str, keys: Iterable[str],
             status = reconcile_unknown(k)
         except Exception:
             status = "error"
-        if status not in _OUTCOME_RESULT and status != "error":
+        if not isinstance(status, str) or status not in _OUTCOME_RESULT and status != "error":
             status = "unexpected"
         out.append({"tenant_id": tenant_id, "account": account, "key": f"op:{k}",
                     "result": _OUTCOME_RESULT.get(status, UNKNOWN_OUTCOME), "status": status})

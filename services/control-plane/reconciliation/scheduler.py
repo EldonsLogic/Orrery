@@ -29,10 +29,11 @@ A collector runs in a daemon thread of its own and is waited for at most `collec
 fails like any other (`job_failed`, `CollectorTimeout`), its lease is released and the next job starts. It gets no
 port to write with, so nothing it answers later is used. Its answer is copied in its own thread, so an answer that
 loads while it is read is under the same limit. From the next slot until its thread returns, that job is refused
-(`CollectorStuck`). With `max_running_collectors_per_tenant` threads running, every job of the tenant is
-(`TenantCollectorsFull`), with `max_running_collectors` every job of all (`CollectorsFull`); each further tick at the
-same moment can pass either by one. A refused start is not an attempt: the next tick tries again. Only a restart ends
-a thread that never returns.
+(`CollectorStuck`). Running threads are counted per process: a second scheduler host would start the job again beside a
+stuck one (it cannot write, so nothing is written twice). With `max_running_collectors_per_tenant` threads running,
+every job of the tenant is (`TenantCollectorsFull`), with `max_running_collectors` every job of all (`CollectorsFull`);
+each further tick at the same moment can pass either by one. A refused start is not an attempt: the next tick tries
+again. Only a restart ends a thread that never returns.
 A tick always goes on with the tenant whose jobs have taken the least time in it. So one tenant, whether its
 collectors hang or are slow, holds up another's jobs by at most one limit and one job's store calls, plus the time
 those jobs take themselves. Several such tenants add up (one provider that hangs for all of them), and the tick ends
@@ -40,10 +41,12 @@ only after their last job. A tick called meanwhile runs the jobs behind a hung o
 except those on the hung job's own chain, which wait for its lease.
 A collector given up while it asks the engine to `reconcile_unknown` may go on asking; the contract makes that safe at
 any time (business-operations section 7 rule 3).
-Required before real collectors are connected: running `check_missed` in its own process; stores and an alert channel
-that give up by themselves (they are called in the tick's thread without a limit here, because a write given up from
-outside could still land later); and no `ThreadPoolExecutor` inside a collector, because the process waits for its
-threads when it exits, so a hung one would hold up the restart."""
+Required before real collectors are connected: one scheduler host, or a stuck mark in the run ledger; running
+`check_missed` in its own process; stores and an alert channel that give up by themselves (they are called in the tick's
+thread without a limit here, because a write given up from outside could still land later); network time limits of its
+own in every collector; no call in a collector that keeps Python's lock (for example a slow regular expression on
+provider text), because it stops the tick and its limit too; and no `ThreadPoolExecutor` inside a collector, because the
+process waits for its threads when it exits, so a hung one would hold up the restart."""
 from __future__ import annotations
 
 import json
@@ -196,7 +199,8 @@ class RunContext:
     state: JournalState  # what the run read; the collector gets no journal, so it cannot append around the checks
 
 
-# In a thread of its own; a real one also sets its own network timeouts. Its findings are plain JSON values.
+# In a thread of its own; a real one also sets its own network timeouts. Its findings are plain JSON values: lists, and
+# dicts with text keys; an answer with a tuple or a number as a key is refused.
 Collector = Callable[[RunContext], list]
 
 
@@ -347,9 +351,12 @@ class Scheduler:
                 answer = collect(ctx)
                 if not isinstance(answer, list):
                     raise ReconcileError("collector must return a list of findings")
-                good, answer = True, json.loads(json.dumps(answer))  # plain values only: reading them cannot hang
-            except KeyboardInterrupt:  # never the operator's: Ctrl-C reaches the main thread, not this one
-                good, answer = False, ReconcileError("the collector raised KeyboardInterrupt")
+                given, answer = answer, json.loads(json.dumps(answer))  # plain values only: reading them cannot hang
+                if answer != given:
+                    raise ReconcileError("a finding holds a value that is not plain JSON")
+                good = True
+            except (KeyboardInterrupt, AlertLost) as exc:  # never the operator's (Ctrl-C reaches the main thread) and
+                good, answer = False, ReconcileError(f"the collector raised {type(exc).__name__}")  # never this run's
             except BaseException as exc:  # raised again in the tick, which contains it per job
                 good, answer = False, exc
             with self._turn:

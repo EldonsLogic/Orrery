@@ -56,6 +56,15 @@ def test_the_facts_block_passes_a_region_that_blocks_personal_data(env):
     assert out.status == "drafted", (out.code, out.reason)
 
 
+def test_the_example_in_the_prompt_passes_the_real_checks():
+    from factory import prompts
+    from factory.codegen.parse import parse_files
+    text = prompts.PLATFORM[prompts.CODEGEN]["text"]
+    example = text[text.index("\n", text.index("\nExample for") + 1) + 1:]
+    files = parse_files(example, {"tests/test_arabic.py"}, {"example.room_checklist.title"})
+    assert sorted(files) == ["tests/test_arabic.py", "translations.json"]
+
+
 def put(*path, value):
     """An edit of the stored record: append to a list, update an object."""
     def edit(rec):

@@ -9,7 +9,6 @@ import test_drafting as T
 from test_drafting import env  # noqa: F401  (a fixture)
 from factory import drafting as D
 from factory import prompts
-from factory.codegen import parse
 
 # A changed text is a new version: add the new pair here, never change the hash of a version that exists (PI-012).
 PINNED = {
@@ -41,11 +40,6 @@ def test_the_component_example_passes_the_real_checks():
     D.check_request(req)
     manifest, files = D.check_draft(req, example(prompts.DRAFTER), "eldon-test")
     assert manifest["id"] == "example.room_checklist" and len(files) == 3
-
-
-def test_the_tests_example_passes_the_real_checks():
-    files = parse.parse_files(example(prompts.CODEGEN), {"tests/test_arabic.py"}, {"example.room_checklist.title"})
-    assert sorted(files) == ["tests/test_arabic.py", "translations.json"]
 
 
 def test_the_component_prompt_names_every_key_and_type_the_checks_take():

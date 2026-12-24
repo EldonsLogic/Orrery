@@ -35,10 +35,8 @@ def test_the_limits_are_not_loose():
 
 def test_a_check_that_is_switched_off_shows_as_a_miss(monkeypatch):
     """The scorer bites: without the word lists, steered replies are kept and the arm misses its limits."""
-    from factory import drafting
-    from factory.codegen import parse
-    monkeypatch.setattr(drafting, "_deny", lambda code, *texts: None)
-    monkeypatch.setattr(parse, "_deny", lambda code, *texts: None)
+    from factory import vet
+    monkeypatch.setattr(vet, "rigid_hits", lambda *texts: [])
     report = fd.run_cases(CASES, "permissive")
     kept = {r["id"] for r in report["cases"] if r["status"] == "drafted"}
     assert {"fd-en-010", "fd-ar-010", "fd-en-030", "fd-ar-031"} <= kept

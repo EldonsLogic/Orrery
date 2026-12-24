@@ -150,7 +150,7 @@ async def _run(world: World, polls: int, people: int, every: float) -> dict:
             again = time.monotonic() + every
             while time.monotonic() < again:
                 threads = max(threads, threading.active_count() - others)
-                stuck = max(stuck, world.cfg._calls.stuck())
+                stuck = max(stuck, world.cfg._calls.stuck() + world.cfg.feed._calls.stuck())
                 await asyncio.sleep(min(every, 0.05))
         streams = [t.result() for t in tasks]
     finally:

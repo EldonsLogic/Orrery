@@ -104,7 +104,8 @@ def test_a_number_that_cannot_be_written_ends_the_stream_alerts_and_is_in_the_lo
                                   on_alert=lambda *a: alerts.append(a)))
     assert notes(evs) == [] and evs[-1]["code"] == "internal_error" and world.deps.updates._open == {}
     assert soon(lambda: ("checks_not_recorded", "t_acme") in alerts)
-    assert f"tenant=t_acme person=u_1 screens=board,hr minute={MINUTE + 60} count=1 error=OSError" in caplog.text
+    for minute in (MINUTE + 120, MINUTE + 180):  # the second check of the stream, and the one that ended it
+        assert f"tenant=t_acme person=u_1 screens=board,hr minute={minute} count=1 error=OSError" in caplog.text
 
 
 def test_a_yes_after_which_the_roles_cannot_be_read_is_in_the_number_and_ends_the_stream(world, checks, monkeypatch):

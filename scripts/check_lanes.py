@@ -57,7 +57,7 @@ def main():
     if not me:
         print(f"Lane check skipped: founder unknown for '{actor or '?'}' (CI enforces with the PR author).")
         return 0
-    changed = git("diff", "--name-only", a.base, a.head)
+    changed = git("diff", "--no-renames", "--name-only", a.base, a.head)  # a moved file counts at both paths
     foreign = {}
     for f in changed:
         lane = lane_of(f)

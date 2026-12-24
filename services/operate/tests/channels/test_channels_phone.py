@@ -3,10 +3,11 @@ import hashlib
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 
 import pytest
-from channel_helpers import Rig, by_channel, note
+from channel_helpers import Rig, by_channel, note, wait_until
 from channels_pg import KEY
 from fakes import XorBox
 
@@ -14,6 +15,7 @@ import channels
 from channels import (CONSENT_VERSIONS, AddressVault, IdentityPeople, PersonRefused, PhoneOptIn, consent_text,
                       load_catalog)
 from channels import phone as phone_mod
+from channels.people import BoundedPeople
 
 ROOT = Path(__file__).resolve().parents[4]
 A, B = "+966500000001", "+966500000002"
@@ -182,20 +184,24 @@ def test_a_number_and_a_code_may_be_typed_in_arabic_digits(digits):
 
 
 @pytest.mark.parametrize("why", ["budget", "provider", "audit"])
-def test_a_code_that_was_not_sent_does_not_count_for_the_day(why):
+def test_a_code_that_was_not_sent_counts_for_the_person_and_not_for_the_number(why):
     r = Phones(budget=0 if why == "budget" else 99)
     r.wa.fail_with = RuntimeError("down") if why == "provider" else None
     sink = r.svc._audit
     r.svc._audit = (lambda e: 1 / 0) if why == "audit" else sink
-    for _ in range(6):
+    for _ in range(5):
         o = r.phones.offer(U1, "en")
         refused("code_not_sent", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
         refused("code_closed", r.phones.confirm, U1, o.opt_in_id, "000000")
+    assert r.budget.used.get("t1", 0) == 0
     r.budget.limits["t1"], r.wa.fail_with, r.svc._audit = 99, None, sink
-    for _ in range(3):
-        r.ask()
     o = r.phones.offer(U1, "en")
-    refused("too_many_codes", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
+    refused("too_many_tries", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
+    for _ in range(3):
+        r.ask(U2, A)
+    o = r.phones.offer(U2, "en")
+    refused("too_many_codes", r.phones.send_code, fresh(U2), o.opt_in_id, A, "en")
+    assert [x for x in r.rows() if x != "confirm_gone"] == ["code_person_limit", "code_number_limit"]
 
 
 def test_a_code_that_may_have_arrived_counts_for_the_day():
@@ -217,7 +223,7 @@ def test_the_owner_of_a_number_is_not_flooded():
     for i in range(4):
         r.ask(U1, f"+96651000000{i}")
     o = r.phones.offer(U1, "en")
-    refused("too_many_codes", r.phones.send_code, fresh(U1), o.opt_in_id, B, "en")
+    refused("too_many_tries", r.phones.send_code, fresh(U1), o.opt_in_id, B, "en")
 
 
 # --- a channel that is off, full or broken ----------------------------------------------------------------------------
@@ -348,6 +354,24 @@ def test_every_stop_leaves_a_row_that_names_whose_link_it_ended():
     assert A not in repr(r.audit_log)
 
 
+@pytest.mark.parametrize("sink", [lambda e: False, lambda e: 1 / 0])
+def test_a_stop_while_the_audit_is_down_ends_the_link_and_its_row_comes_with_the_repeat(sink, caplog):
+    r = Phones()
+    r.link()
+    r.audit = sink
+    for number in (A, B):
+        with caplog.at_level(logging.CRITICAL, logger="seshna.channels"), pytest.raises(channels.ChannelFailure) as e:
+            r.phones.stop(number)  # the webhook answers with an error, so the provider sends the STOP again
+        assert e.value.code == "audit_unavailable"
+    assert r.bindings._rows == {} and r.send().reason == "consent_revoked" and r.rows() == ["linked"]
+    assert "outcome=stopped " in caplog.text and A not in caplog.text
+    r.audit = lambda e: r.audit_log.append(e)
+    r.phones.stop(A)
+    r.phones.stop(B)
+    assert [(e["outcome"], e["tenant_id"], e["user_id"]) for e in r.audit_log if e["event"] == "channel.opt_in"][1:] == [
+        ("stopped", *U1), ("stopped_without_link", None, None)]
+
+
 def test_the_messaging_connector_knows_the_words_of_the_consent_text():
     sys.path.insert(0, str(ROOT / "connectors" / "messaging"))
     try:
@@ -390,6 +414,78 @@ def test_a_reminder_never_goes_to_a_number_that_was_replaced_a_moment_ago():
     real = r.claims.claim
     r.claims.claim = lambda *a: (r.bindings.bind("t1", "u1", "whatsapp", B, r.now[0]), real(*a))[1]
     assert r.send().reason == "no_binding" and all(m.template_id == "phone_code" for m in r.wa.sent)
+
+
+# --- an identity service that does not answer -------------------------------------------------------------------------
+@pytest.mark.parametrize("look", [1, 2])
+def test_a_question_about_the_person_that_hangs_sends_nothing(monkeypatch, look):
+    r = Phones()
+    r.link()
+    gate, asked, real = threading.Event(), [], r.people.member
+    sent, spent = len(r.wa.sent), dict(r.budget.used)
+
+    def member(*a):
+        asked.append(a)
+        return real(*a) if len(asked) != look else gate.wait(20)
+
+    r.people.member = member
+    if look == 1:
+        monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.05)
+    else:  # the first answer may take its time on a slow machine
+        r.svc._audit = lambda e: (r.audit_log.append(e), monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.05))[0]
+        r.svc.notify = lambda n: (r.svc._one(n, "whatsapp", r.svc._prepare),)
+    assert r.send(event_id="evt-7").reason == "store_unavailable" and len(r.wa.sent) == sent and len(asked) == look
+    assert r.budget.used == spent and not r.claims.is_claimed("t1", "evt-7", "u1", "whatsapp")
+    gate.set()
+    r.people.member, r.svc._audit = real, lambda e: r.audit_log.append(e)
+    monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 120)
+    assert r.send(event_id="evt-7").status == "sent"
+
+
+def test_a_sign_in_that_is_not_answered_refuses_every_step(monkeypatch):
+    r = Phones()
+    o, code, gate = r.ask(), r.code(), threading.Event()
+    r.people.signed_in = lambda *a, **kw: gate.wait(20)
+    monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.02)
+    inbox = channels.Inbox(r.people, r.inbox_store, r.svc)
+    for call, *args in ((r.phones.offer, U1, "en"), (r.phones.send_code, fresh(U1), o.opt_in_id, A, "en"),
+                        (r.phones.confirm, U1, o.opt_in_id, code), (r.phones.withdraw, U1, "whatsapp"),
+                        (inbox.items, U1), (inbox.open, U1, "x" * 32)):
+        refused("try_again", call, *args)
+    gate.set()
+    assert len(r.wa.sent) == 1 and r.bindings._rows == {}
+
+
+def test_a_holder_is_not_taken_for_gone_when_nobody_answers(monkeypatch):
+    r = Phones()
+    r.link()
+    o, code, gate = r.ask(T2, A), r.code(), threading.Event()
+    r.people.has_left = lambda *a: gate.wait(20)
+    real = r.store.confirm
+    r.store.confirm = lambda *a, **kw: (real(*a, **kw), monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.02))[0]
+    refused("try_again", r.phones.confirm, T2, o.opt_in_id, code)
+    gate.set()
+    assert r.bindings.get("t1", "u1", "whatsapp").address == A
+
+
+def test_questions_that_never_return_do_not_collect_threads(monkeypatch):
+    monkeypatch.setattr("channels.people.MAX_QUESTIONS", 2)
+    monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 0.02)
+    gate, asked = threading.Event(), []
+
+    class Stuck:
+        def member(self, *a):
+            asked.append(a)
+            return gate.wait(20)
+
+    people = BoundedPeople(Stuck())
+    for _ in range(5):
+        with pytest.raises(TimeoutError):
+            people.member("t1", "u1")
+    assert len(asked) <= 2
+    gate.set()
+    monkeypatch.setattr("channels.people.PEOPLE_SECONDS", 120)
+    assert wait_until(lambda: people._places._value == 2) and people.member("t1", "u1") is True
 
 
 # --- a role that is gone ----------------------------------------------------------------------------------------------

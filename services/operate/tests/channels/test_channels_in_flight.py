@@ -257,12 +257,14 @@ def test_an_unknown_send_that_never_answers_well_keeps_its_unit_and_shows_it_as_
     assert rows["outcome_unknown"]["units_reserved"] == 1 and "cost_units" not in rows["outcome_unknown"]
 
 
-def test_a_failed_send_shows_the_unit_it_keeps():
+@pytest.mark.parametrize("budget_down", [False, True])
+def test_a_send_that_failed_for_certain_costs_nothing_and_shows_a_unit_it_could_not_give_back(budget_down):
     r = stuck()
-    r.wa.send = lambda message: 1 / 0
-    assert send(r).reason == "adapter_failed" and r.budget.used == {"t1": 1}
+    r.wa.send, r.budget.fail_release = lambda message: 1 / 0, budget_down
+    assert send(r).reason == "adapter_failed" and r.budget.used == {"t1": int(budget_down)}
     (row,) = [e for e in r.audit_log if e["outcome"] == "adapter_failed"]
-    assert row["units_reserved"] == 1 and "cost_units" not in row
+    assert row.get("units_reserved", 0) == int(budget_down) and "cost_units" not in row
+    assert send(r).reason == "duplicate"  # the event had its one try
 
 
 def test_a_push_reserves_nothing_and_its_unknown_row_says_so():

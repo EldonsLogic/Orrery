@@ -173,17 +173,37 @@ def test_a_confirm_that_meets_a_withdrawal_or_a_stop_links_nothing(w):
 
 def test_the_last_unit_goes_to_one_of_two_sends_that_overlap(w):
     w.db.admin("INSERT INTO channels.tenant_setting VALUES ('t1', true, true, 2)")
-    assert w.s.spend.reserve("t1", "a", 1) is True
-    assert overlapping(w, "SELECT channels.budget_reserve('t1', 'b', 1, '2026-12')", (),
-                       lambda: w.s.spend.reserve("t1", "c", 1)) == (True, False)
+    assert w.s.spend.reserve("t1", "a", 1, "u1", 100) is True
+    assert overlapping(w, "SELECT channels.budget_reserve('t1', 'b', 1, '2026-12', 'u2', 100)", (),
+                       lambda: w.s.spend.reserve("t1", "c", 1, "u3", 100)) == ("ok", False)
+
+
+def test_the_last_unit_of_a_share_goes_to_one_of_two_sends_that_overlap(w):
+    w.db.admin("INSERT INTO channels.tenant_setting VALUES ('t1', true, true, 10)")
+    assert w.s.spend.reserve("t1", "a", 1, "u1", 20) is True
+    assert overlapping(w, "SELECT channels.budget_reserve('t1', 'b', 1, '2026-12', 'u1', 20)", (),
+                       lambda: w.s.spend.reserve("t1", "c", 1, "u1", 20)) == ("ok", "person")
+
+
+def test_the_last_try_of_a_day_goes_to_one_of_two_that_overlap(w):
+    w.s.opt_ins.start(P1, "o-1", "whatsapp", "consent-v1", "en")
+    first = "SELECT channels.opt_in_code('t1', 'u1', 'o-1', '\\x01', 'h1', 'c1', $1, $2, 0, 1, 3)"
+    assert overlapping(w, first, (NOW, NOW + 600),
+                       lambda: w.coded(P1, A, oid="o-2", per_person=1)[1]) == ("ok", "person_limit")
+
+
+def test_a_reservation_without_a_person_is_refused(w):
+    w.db.admin("INSERT INTO channels.tenant_setting VALUES ('t1', true, true, 10)")
+    with pytest.raises(StoreUnavailable):
+        w.s.spend.reserve("t1", "a", 1, None, 20)
 
 
 def test_a_send_that_waits_for_the_budget_counts_what_was_spent_meanwhile(w):
     """`budget_reserve` could also read first and wait only when it writes; it would then add to a full budget."""
     w.db.admin("INSERT INTO channels.tenant_setting VALUES ('t1', true, true, 2)")
-    assert w.s.spend.reserve("t1", "a", 1) is True
+    assert w.s.spend.reserve("t1", "a", 1, "u1", 100) is True
     assert overlapping(w, "SELECT units FROM channels.budget_use FOR UPDATE", (),
-                       lambda: w.s.spend.reserve("t1", "b", 1), w.db.admin_login(),
+                       lambda: w.s.spend.reserve("t1", "b", 1, "u1", 100), w.db.admin_login(),
                        "UPDATE channels.budget_use SET units = 2") == (1, False)
 
 

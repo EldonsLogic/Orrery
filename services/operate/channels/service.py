@@ -11,17 +11,18 @@ send refuses, is audited when the audit is up, and nothing is sent (fail closed)
 in time the result is always "sent" (a later acceptance leaves it "unknown"): a failed spend update is audited as
 `spend_record_failed`, never turned into a refusal.
 
-Claim and reservation name their attempt and are given back whenever nothing was sent (a refusal, an exit, a send thread
-stopped before it could call the adapter), also when the call that made them failed, so a redelivery may try again. Once
-a send was attempted both are kept: an event is sent at most once per user and channel, and a unit for a send that fails
-at the provider stays spent (the cap errs low, never high). A row written after a send attempt (`sent`, `sent_late`,
-`outcome_unknown`, `adapter_failed`, `spend_record_failed`) is retried, then alerted through the required `AuditAlert`
-port, then logged at CRITICAL; it never changes the result and never causes a second send. Each `Outbound` carries the
-attempt id as the provider idempotency key. Push has its own literal-true flag (`push_enabled`, default off) and a
-per-tenant switch (`TenantSettings.push_enabled`, literal True only). Push is always tried first and is not blocked by a
-WhatsApp refusal; whether WhatsApp should go only when push is refused is design section 12 question 9, and the flag
-stays off until it is answered. There is no approve, decide or inbound path here; inbound Q&A is a later row.
-`tenant_id` must come from the verified event envelope (design section 13).
+Claim and reservation name their attempt and are given back whenever nothing was sent (a refusal, an exit, a send
+thread stopped before it could call the adapter), also when the call that made them failed, so a redelivery may try
+again. Once a send was attempted the claim is kept: an event is sent at most once per user and channel. The unit is
+kept when the message went out or may have gone out, and given back when the adapter says that it did not. A row
+written after a send attempt (`sent`, `sent_late`, `outcome_unknown`, `adapter_failed`, `spend_record_failed`) is
+retried, then alerted through the required `AuditAlert` port, then logged at CRITICAL; it never changes the result and
+never causes a second send. Each `Outbound` carries the attempt id as the provider idempotency key. Push has its own
+literal-true flag (`push_enabled`, default off) and a per-tenant switch (`TenantSettings.push_enabled`, literal True
+only). Push is always tried first and is not blocked by a WhatsApp refusal; whether WhatsApp should go only when push
+is refused is design section 12 question 9, and the flag stays off until it is answered. There is no approve, decide
+or inbound path here; inbound Q&A is a later row. `tenant_id` must come from the verified event envelope (design
+section 13).
 
 Send guards, all before the claim: the address must fit its channel, a push host must be on the stored allow-list, the
 stored time limit must be readable, the adapter must declare that it never follows redirects, and the send needs a place
@@ -45,6 +46,7 @@ from threading import Event, Lock, Thread
 
 from .errors import OUTCOME_UNKNOWN, ChannelFailure
 from .models import CHANNELS, KINDS, LOCALES, PURPOSE, Delivery, Notification, Outbound, Person
+from .people import BoundedPeople
 from .templates import CONSENT_VERSIONS, lint_text, render_code, render_template
 
 # Refusals whose text says that nothing went out: before one is given, the claim store is asked about an earlier send.
@@ -55,6 +57,7 @@ _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
 _LOG = logging.getLogger("seshna.channels")
 EXPECTED_WHATSAPP_COST = 1  # units reserved before a WhatsApp send until provider rates exist
+PERSON_BUDGET_PERCENT = 20  # placeholder: what the messages of one person may use of the company's monthly budget
 MIN_SEND_SECONDS, MAX_SEND_SECONDS = 1, 10  # placeholders: a stored send limit outside them is bad configuration
 # Placeholders, per channel and `ChannelService` (one per process): sends in flight, overdue or not. Each has one thread,
 # so this bounds the threads too. One company gets at most its share, so its stuck sends leave places for the others.
@@ -161,7 +164,7 @@ class ChannelService:
         self._cfg, self._adapters = config, dict(adapters)
         self._consent, self._bindings, self._settings = consent, bindings, settings
         self._audit, self._clock, self._spend, self._claims = audit, clock, spend, claims
-        self._guards, self._people, self._links = guards, people, links
+        self._guards, self._people, self._links = guards, BoundedPeople(people), links
         self._in_flight, self._flight_lock = {}, Lock()  # (channel, tenant_id): sends in flight, never 0
 
     def notify(self, n: Notification) -> tuple[Delivery, ...]:
@@ -246,10 +249,11 @@ class ChannelService:
                 raise ChannelFailure("duplicate")
             if channel == "whatsapp":
                 reserved = EXPECTED_WHATSAPP_COST  # before the call, for the same reason
-                fits = self._reserve(n.tenant_id, attempt_id, reserved)
+                fits = self._reserve(n, attempt_id, reserved)
                 if fits is not True:
-                    reserved = 0 if fits is False else reserved  # a clear no reserved nothing
-                    raise ChannelFailure("budget_exhausted")
+                    share_used = _is(fits, "person")
+                    reserved = 0 if fits is False or share_used else reserved  # a clear no reserved nothing
+                    raise ChannelFailure("person_share_used" if share_used else "budget_exhausted")
             self._write_audit(n, channel, attempt_id, text, "attempt", None, ctx.get("consent_id"), strict=True)
             if "address" in ctx and self._agreed(n, channel, ctx) != ctx["address"]:
                 raise ChannelFailure("no_binding")  # withdrawn, stopped, left or linked anew since the first look
@@ -350,6 +354,9 @@ class ChannelService:
                     reserved, again = self._give_back(n, channel, attempt_id, reserved, claimed=True)
                     interrupt = interrupt or again
             outcome, result = answer
+            if outcome == "adapter_failed" and not cancelled:  # it is not out: no unit for it, but the claim stays
+                reserved, again = self._give_back(n, channel, attempt_id, reserved, claimed=False)
+                interrupt = interrupt or again
             if outcome != "sent":
                 self._write_durable(n, channel, attempt_id, text, outcome, None, consent_id, held=reserved)
         if outcome == "sent":
@@ -394,7 +401,7 @@ class ChannelService:
         return Delivery(channel, "sent", None, mid)
 
     def _give_back(self, n, channel, attempt_id, units: int, claimed: bool):
-        """Only where the adapter was never called. Returns `units`, or 0 once released, and an exit met on the way:
+        """Only for a message that is not out. Returns `units`, or 0 once released, and an exit met on the way:
         it does not raise, so one failed step neither stops the other nor hides what the caller is already raising."""
         interrupt = None
         if units:
@@ -416,9 +423,9 @@ class ChannelService:
                 interrupt = interrupt or e
         return units, interrupt
 
-    def _reserve(self, tenant_id: str, attempt_id: str, units: int):
+    def _reserve(self, n: Notification, attempt_id: str, units: int):
         try:
-            return self._spend.reserve(tenant_id, attempt_id, units)
+            return self._spend.reserve(n.tenant_id, attempt_id, units, n.user_id, PERSON_BUDGET_PERCENT)
         except Exception:  # missing or faulty budget store: no WhatsApp spend without a working cap
             return None
 

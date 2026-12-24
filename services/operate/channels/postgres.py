@@ -186,8 +186,9 @@ class PostgresBudget(_Store):
     def _period(self) -> str:
         return datetime.fromtimestamp(self._clock(), timezone.utc).strftime("%Y-%m")
 
-    def reserve(self, tenant_id, attempt_id, units):
-        return self._one("budget_reserve", tenant_id, attempt_id, units, self._period())[0]
+    def reserve(self, tenant_id, attempt_id, units, user_id, person_percent):
+        answer = self._one("budget_reserve", tenant_id, attempt_id, units, self._period(), user_id, person_percent)[0]
+        return {"ok": True, "person": "person"}.get(answer, False)
 
     def charge(self, tenant_id, attempt_id, units):
         self._one("budget_charge", tenant_id, attempt_id, units)

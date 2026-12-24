@@ -107,12 +107,14 @@ CREATE TABLE channels.budget_use (
 CREATE TABLE channels.budget_attempt (
   tenant_id text NOT NULL,
   attempt_id text NOT NULL,
+  user_id text,  -- whose message it is; NULL only where the release came before the reservation
   period text NOT NULL,
   units bigint NOT NULL,
   extra bigint NOT NULL DEFAULT 0,
   released boolean NOT NULL DEFAULT false,
   PRIMARY KEY (tenant_id, attempt_id)
 );
+CREATE INDEX budget_person ON channels.budget_attempt (tenant_id, user_id, period);
 CREATE TABLE channels.inbox (
   tenant_id text NOT NULL,
   user_id text NOT NULL,
@@ -204,7 +206,9 @@ BEGIN
     VALUES (p_id, p_tenant, p_user, p_channel, p_version, p_language, p_now) ON CONFLICT DO NOTHING;
 END $$;
 
--- 'ok', 'gone' (not this person's, closed, too old, or it had its one code) or 'limited' (codes of the last day).
+-- 'ok', 'gone' (not this person's, closed, too old, or it had its one code), 'person_limit' (every try of this person in
+-- the last day, whatever became of it) or 'number_limit' (codes that went out to this number, from every company). The
+-- last one is a try as well.
 CREATE FUNCTION channels.opt_in_code(p_tenant text, p_user text, p_id text, p_sealed bytea, p_hash text, p_code text,
     p_now double precision, p_until double precision, p_oldest double precision, p_per_person integer,
     p_per_number integer)
@@ -216,26 +220,32 @@ BEGIN
   SELECT * INTO r FROM channels.opt_in o
     WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user FOR UPDATE;
   IF NOT FOUND OR r.closed_at IS NOT NULL OR r.created_at < p_oldest THEN RETURN 'gone'; END IF;
-  IF r.code_hash IS NOT NULL THEN RETURN CASE WHEN r.code_hash = p_code THEN 'ok' ELSE 'gone' END; END IF;
+  IF r.code_hash IS NOT NULL THEN
+    RETURN CASE WHEN r.code_hash <> p_code THEN 'gone' WHEN r.address_hash IS NULL THEN 'number_limit' ELSE 'ok' END;
+  END IF;
   SELECT count(*) INTO v_person FROM channels.opt_in o
     WHERE o.tenant_id = p_tenant AND o.user_id = p_user AND o.coded_at > p_now - 86400;
+  IF v_person >= p_per_person THEN RETURN 'person_limit'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('number ' || p_hash, 0));  -- also taken by number_stop
   PERFORM channels.anywhere();  -- the owner of a number is spared codes from every company together
   SELECT count(*) INTO v_number FROM channels.opt_in o WHERE o.address_hash = p_hash AND o.coded_at > p_now - 86400;
   PERFORM channels.enter(p_tenant);
-  IF v_person >= p_per_person OR v_number >= p_per_number THEN RETURN 'limited'; END IF;
+  IF v_number >= p_per_number THEN
+    UPDATE channels.opt_in o SET code_hash = p_code, coded_at = p_now, code_until = 0 WHERE o.opt_in_id = p_id;
+    RETURN 'number_limit';
+  END IF;
   UPDATE channels.opt_in o SET address_sealed = p_sealed, address_hash = p_hash, code_hash = p_code, coded_at = p_now,
     code_until = p_until WHERE o.opt_in_id = p_id;
   RETURN 'ok';
 END $$;
 
--- The code was not sent after all: it closes and does not count for the day, unless somebody tried it meanwhile. Else a
--- provider that is down would give a guesser new codes without end.
+-- The code was not sent after all: it closes. It still counts for the person who asked, so that nobody can make the
+-- provider try without end. For the number it counts only when somebody entered a code meanwhile.
 CREATE FUNCTION channels.opt_in_unsent(p_tenant text, p_user text, p_id text, p_now double precision)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM channels.enter(p_tenant);
-  UPDATE channels.opt_in o SET coded_at = NULL, address_hash = NULL WHERE o.opt_in_id = p_id
+  UPDATE channels.opt_in o SET address_hash = NULL WHERE o.opt_in_id = p_id
     AND o.tenant_id = p_tenant AND o.user_id = p_user AND o.tries = 0 AND o.consent_id IS NULL;
   UPDATE channels.opt_in o SET closed_at = coalesce(o.closed_at, p_now), address_sealed = NULL
     WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user;
@@ -276,6 +286,9 @@ BEGIN
         ended_at = NULL, end_reason = NULL;
   EXCEPTION WHEN unique_violation THEN RETURN 'taken';
   END;
+  PERFORM channels.anywhere();  -- a STOP sent from this number until now was not about this link, nor about its person
+  UPDATE channels.binding b SET stopped_hash = NULL WHERE b.channel = r.channel AND b.stopped_hash = r.address_hash;
+  PERFORM channels.enter(p_tenant);
   UPDATE channels.opt_in o SET consent_id = p_consent, closed_at = p_now, address_sealed = NULL WHERE o.opt_in_id = p_id;
   RETURN 'ok';
 END $$;
@@ -315,7 +328,7 @@ BEGIN
 END $$;
 
 -- STOP from a number: every link and open opt-in it has, in whatever company. Answers whose link this STOP ended, also
--- when it is repeated after a lost answer or sent again.
+-- when it is repeated after a lost answer or sent again. Once somebody linked the number anew, it names no earlier holder.
 CREATE FUNCTION channels.number_stop(p_channel text, p_hash text, p_now double precision)
 RETURNS TABLE (tenant_id text, user_id text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -369,24 +382,30 @@ BEGIN
     AND c.user_id = p_user AND c.channel = p_channel AND c.held);
 END $$;
 
--- Units of one company in one month. The row of the month is locked first, so two sends at the edge cannot both fit.
-CREATE FUNCTION channels.budget_reserve(p_tenant text, p_attempt text, p_units bigint, p_period text)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE v_used bigint; v_cap bigint; v_released boolean;
+-- Units of one company in one month, and in it of one person, whose share is p_percent of the company's budget and at
+-- least one unit. 'ok', 'full' (the company's budget, or a reservation that was given back) or 'person' (their share). The
+-- row of the month is locked first, so two sends at an edge cannot both fit.
+CREATE FUNCTION channels.budget_reserve(p_tenant text, p_attempt text, p_units bigint, p_period text, p_user text,
+    p_percent integer)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE v_used bigint; v_mine bigint; v_cap bigint; v_released boolean;
 BEGIN
   PERFORM channels.enter(p_tenant);
-  IF p_units IS NULL OR p_units < 1 THEN RAISE EXCEPTION 'bad units'; END IF;
+  IF p_user IS NULL OR p_units IS NULL OR p_units < 1 THEN RAISE EXCEPTION 'bad reservation'; END IF;
   INSERT INTO channels.budget_use (tenant_id, period) VALUES (p_tenant, p_period) ON CONFLICT DO NOTHING;
   SELECT u.units INTO v_used FROM channels.budget_use u WHERE u.tenant_id = p_tenant AND u.period = p_period FOR UPDATE;
   SELECT a.released INTO v_released FROM channels.budget_attempt a
     WHERE a.tenant_id = p_tenant AND a.attempt_id = p_attempt;
-  IF FOUND THEN RETURN NOT v_released; END IF;
+  IF FOUND THEN RETURN CASE WHEN v_released THEN 'full' ELSE 'ok' END; END IF;
   SELECT s.whatsapp_units INTO v_cap FROM channels.tenant_setting s WHERE s.tenant_id = p_tenant;
-  IF v_cap IS NULL OR v_used + p_units > v_cap THEN RETURN false; END IF;
-  INSERT INTO channels.budget_attempt (tenant_id, attempt_id, period, units)
-    VALUES (p_tenant, p_attempt, p_period, p_units);
+  IF v_cap IS NULL OR v_used + p_units > v_cap THEN RETURN 'full'; END IF;
+  SELECT coalesce(sum(a.units + a.extra), 0) INTO v_mine FROM channels.budget_attempt a
+    WHERE a.tenant_id = p_tenant AND a.user_id = p_user AND a.period = p_period AND NOT a.released;
+  IF v_mine + p_units > greatest(1, v_cap * p_percent / 100) THEN RETURN 'person'; END IF;
+  INSERT INTO channels.budget_attempt (tenant_id, attempt_id, user_id, period, units)
+    VALUES (p_tenant, p_attempt, p_user, p_period, p_units);
   UPDATE channels.budget_use u SET units = u.units + p_units WHERE u.tenant_id = p_tenant AND u.period = p_period;
-  RETURN true;
+  RETURN 'ok';
 END $$;
 -- What the message cost above its reservation, in the month of the reservation and without a limit: it is out.
 CREATE FUNCTION channels.budget_charge(p_tenant text, p_attempt text, p_units bigint)

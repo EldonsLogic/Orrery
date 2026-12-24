@@ -92,12 +92,14 @@ class BudgetStore(Protocol):
     """Per-tenant WhatsApp spend for the current budget period, shared and durable in production. Every call names the
     attempt it is for, so a repeat changes nothing and a unit goes back to the period it came from.
 
-    `reserve` is atomic: it adds `units` and returns True only when spent + units stays within the tenant's budget;
-    otherwise it changes nothing and returns False. `charge` adds units already spent (the actual cost above a
+    `reserve` is atomic: it adds `units` and returns True only when spent + units stays within the tenant's budget and
+    this person's part of it within `person_percent` of that budget, or one unit where the share is smaller. Otherwise it
+    changes nothing and returns False (the budget) or "person" (their share). `charge` adds units already spent (the actual cost above a
     reservation) without a limit check, because the message is already out. `release` undoes the attempt's reservation
     when nothing was sent, also one that was cut off and lands later."""
 
-    def reserve(self, tenant_id: str, attempt_id: str, units: int) -> bool: ...
+    def reserve(self, tenant_id: str, attempt_id: str, units: int, user_id: str,
+                person_percent: int) -> bool | str: ...
 
     def charge(self, tenant_id: str, attempt_id: str, units: int) -> None: ...
 
@@ -130,11 +132,12 @@ class OptInStore(Protocol):
 
     def set_code(self, person: Person, opt_in_id: str, channel: str, phone: str, code: str, *, valid: float,
                  offer_age: float, per_person: int, per_number: int) -> str:
-        """The one code of this opt-in: "ok", "gone" or "limited" (codes of the last day, for the person or for the
-        number across all companies). Keeps the number sealed and the code only as a keyed hash."""
+        """The one code of this opt-in: "ok", "gone", "person_limit" (every try of the person in the last day, sent or
+        not) or "number_limit" (codes that went out to the number in the last day, from all companies). Keeps the number
+        sealed and the code only as a keyed hash."""
         ...
 
-    def unsent(self, person: Person, opt_in_id: str) -> None: ...  # it did not go out: closed; counted only if tried
+    def unsent(self, person: Person, opt_in_id: str) -> None: ...  # it did not go out: closed, no code for the number
 
     def confirm(self, person: Person, opt_in_id: str, code: str, consent_id: str, purpose: str, *, tries: int) -> str:
         """The right code, once and in time, writes the consent and the link in one step: "ok", "wrong", "taken" (another
@@ -149,7 +152,7 @@ class OptInStore(Protocol):
 
     def stop(self, channel: str, phone: str) -> list[tuple[str, str]]:
         """The same for a number, in every company. Answers (tenant, user) of the links that its STOP ended, also when
-        the same STOP comes again."""
+        the same STOP comes again, and nobody once the number was linked anew."""
         ...
 
     def sweep(self, *, opt_in_age: float, link_kept: float, link_age: float) -> None: ...

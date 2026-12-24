@@ -112,7 +112,7 @@ class MemorySendGuards:
 
 class MemoryBudgetStore:
     """Per-tenant WhatsApp units of the clock's month. `reserve` refuses when used + units would pass the tenant's limit
-    (no limit = 0). `used` is this month's; the attempts remember which month they belong to."""
+    (no limit = 0) or the person's share of it. `used` is this month's; the attempts remember their month and person."""
 
     def __init__(self, limits: dict[str, int] | None = None, clock=lambda: 0.0):
         self.limits, self.clock = dict(limits or {}), clock
@@ -132,16 +132,21 @@ class MemoryBudgetStore:
         used = self.months.setdefault(month, {})
         used[tenant_id] = used.get(tenant_id, 0) + units
 
-    def reserve(self, tenant_id: str, attempt_id: str, units: int) -> bool:
+    def reserve(self, tenant_id: str, attempt_id: str, units: int, user_id: str, person_percent: int):
         if self.fail_reserve:
             raise OSError("budget store down")
         with self._lock:
             a = self.attempts.get((tenant_id, attempt_id))
             if a is not None:
                 return not a["released"]
-            if self.used.get(tenant_id, 0) + units > self.limits.get(tenant_id, 0):
+            limit, month = self.limits.get(tenant_id, 0), self._month()
+            if self.used.get(tenant_id, 0) + units > limit:
                 return False
-            self.attempts[tenant_id, attempt_id] = {"month": self._month(), "units": units, "extra": 0,
+            mine = sum(a["units"] + a["extra"] for (t, _), a in self.attempts.items()
+                       if (t, a.get("user"), a["month"]) == (tenant_id, user_id, month) and not a["released"])
+            if mine + units > max(1, limit * person_percent // 100):
+                return "person"
+            self.attempts[tenant_id, attempt_id] = {"month": month, "user": user_id, "units": units, "extra": 0,
                                                     "released": False}
             self._add(tenant_id, self._month(), units)
             return True
@@ -268,10 +273,11 @@ class MemoryOptInStore:
 
     def start(self, person, opt_in_id, channel, text_version, language):
         self._mine(person, opt_in_id)
-        self.rows.setdefault(opt_in_id, dict(
-            tenant=person.tenant_id, user=person.user_id, channel=channel, version=text_version, language=language,
-            created=self.clock(), phone=None, code=None, coded=None, until=None, tries=0, wrong=None, consent=None,
-            closed=False))
+        with self._lock:
+            self.rows.setdefault(opt_in_id, dict(
+                tenant=person.tenant_id, user=person.user_id, channel=channel, version=text_version, language=language,
+                created=self.clock(), phone=None, code=None, coded=None, until=None, tries=0, wrong=None, consent=None,
+                closed=False))
 
     def set_code(self, person, opt_in_id, channel, phone, code, *, valid, offer_age, per_person, per_number):
         with self._lock:
@@ -279,11 +285,15 @@ class MemoryOptInStore:
             if r is None or r["closed"] or r["created"] < now - offer_age:
                 return "gone"
             if r["code"] is not None:
-                return "ok" if r["code"] == self.vault.code(opt_in_id, code) else "gone"
+                if r["code"] != self.vault.code(opt_in_id, code):
+                    return "gone"
+                return "ok" if r["phone"] else "number_limit"
             day = [x for x in self.rows.values() if x["coded"] is not None and x["coded"] > now - 86400]
-            if (sum((x["tenant"], x["user"]) == (r["tenant"], r["user"]) for x in day) >= per_person
-                    or sum(x["phone"] == phone for x in day) >= per_number):
-                return "limited"
+            if sum((x["tenant"], x["user"]) == (r["tenant"], r["user"]) for x in day) >= per_person:
+                return "person_limit"
+            if sum(x["phone"] == phone for x in day) >= per_number:
+                r.update(code=self.vault.code(opt_in_id, code), coded=now, until=0)
+                return "number_limit"
             r.update(phone=phone, code=self.vault.code(opt_in_id, code), coded=now, until=now + valid)
             return "ok"
 
@@ -293,7 +303,7 @@ class MemoryOptInStore:
             if r is not None:
                 r["closed"] = True
                 if not r["tries"] and r["consent"] is None:
-                    r.update(coded=None, phone=None)
+                    r["phone"] = None
 
     def _held_by(self, channel, phone):
         return next((b for (_, _, c), b in self.bindings._rows.items() if c == channel and b.address == phone), None)
@@ -317,6 +327,7 @@ class MemoryOptInStore:
                                    language=r["language"], consent_id=consent_id)
             self.bindings.bind(r["tenant"], r["user"], r["channel"], r["phone"], now, person.member_version, person.roles)
             self.stopped.pop((r["tenant"], r["user"], r["channel"]), None)
+            self.stopped = {k: v for k, v in self.stopped.items() if (k[2], v[0]) != (r["channel"], r["phone"])}
             r.update(consent=c.consent_id, closed=True)
             return "ok"
 

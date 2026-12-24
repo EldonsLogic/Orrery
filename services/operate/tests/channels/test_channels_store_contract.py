@@ -2,7 +2,9 @@
 PostgreSQL ones (OPR-015, ADR-0151). What differs here would make the other tests prove nothing."""
 import os
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 
 import channels_pg
 import pytest
@@ -10,7 +12,7 @@ from channel_helpers import Rig, by_channel, note
 from fakes import (MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore, MemoryInboxStore,
                    MemoryOptInStore, MemorySendGuards, MemoryTenantSettings, XorBox)
 
-from channels import AddressVault, ChannelStores, Person
+from channels import AddressVault, ChannelStores, Person, PersonRefused, PhoneOptIn, SendResult
 
 NOW = 1_798_000_000.0  # 2026-12-23 04:26:40 UTC
 A, B = "+966500000001", "+966500000002"
@@ -22,8 +24,9 @@ DAY = 86400
 class World:
     """The stores, a clock that the test moves, and the settings that an administrator writes."""
 
-    def __init__(self, stores, clock, setting, platform):
+    def __init__(self, stores, clock, setting, platform, again=None, spent=None):
         self.s, self.clock, self.setting, self.platform = stores, clock, setting, platform
+        self.again, self.spent = again, spent  # the same stores for another process; what a company used this month
 
     def coded(self, person=P1, phone=A, code="123456", oid=None, channel="whatsapp", **kw):
         oid = oid or f"o-{person.tenant_id}-{person.user_id}-{self.clock[0]}"
@@ -73,8 +76,14 @@ def w(request):
             db.admin("INSERT INTO channels.push_host SELECT unnest($1::text[])", hosts)
             db.admin("INSERT INTO channels.send_limit VALUES ('push', $1)", seconds)
 
-        yield World(stores, clock, setting, platform)
-        stores.guards._db.close()
+        def spent(tenant):
+            return db.admin("SELECT coalesce(sum(units), 0)::int FROM channels.budget_use WHERE tenant_id = $1",
+                            tenant)[0][0]
+
+        all_stores = [stores]
+        yield World(stores, clock, setting, platform, lambda: all_stores.append(db.stores(now)) or all_stores[-1], spent)
+        for s in all_stores:
+            s.guards._db.close()
         return
     consent, bindings, inbox = MemoryConsentStore(), MemoryBindingStore(), MemoryInboxStore(now)
     settings, budget, guards = MemoryTenantSettings(), MemoryBudgetStore(clock=now), MemorySendGuards([])
@@ -88,8 +97,8 @@ def w(request):
     def platform(hosts, seconds):
         guards.hosts, guards.seconds = hosts, seconds
 
-    yield World(ChannelStores(consent, bindings, settings, MemoryClaimStore(), budget, guards, opt_ins, inbox),
-                clock, setting, platform)
+    stores = ChannelStores(consent, bindings, settings, MemoryClaimStore(), budget, guards, opt_ins, inbox)
+    yield World(stores, clock, setting, platform, lambda: stores, lambda tenant: budget.used.get(tenant, 0))
 
 
 # --- settings ---------------------------------------------------------------------------------------------------------
@@ -143,8 +152,8 @@ def test_parallel_claims_of_one_event_give_it_to_one(w):
 
 
 # --- budget -----------------------------------------------------------------------------------------------------------
-def fits(w, attempt, units=1, tenant="t1"):
-    return w.s.spend.reserve(tenant, attempt, units)
+def fits(w, attempt, units=1, tenant="t1", user="u1", percent=100):
+    return w.s.spend.reserve(tenant, attempt, units, user, percent)
 
 
 def test_a_company_without_a_budget_spends_nothing(w):
@@ -192,6 +201,33 @@ def test_a_new_month_starts_at_zero_and_a_unit_goes_back_to_its_own_month(w):
     assert fits(w, "dec-3") is True
 
 
+def test_one_person_uses_no_more_than_their_share(w):
+    w.setting("t1", units=10)
+    mine = lambda attempt: fits(w, attempt, percent=20)  # noqa: E731
+    assert [mine("a"), mine("b"), mine("c"), mine("b")] == [True, True, "person", True]
+    assert fits(w, "d", user="u2", percent=20) is True
+    w.s.spend.release("t1", "a")  # not sent after all
+    assert [mine("e"), mine("f")] == [True, "person"]
+    w.s.spend.charge("t1", "b", 1)  # it cost more than expected, and that counts too
+    w.s.spend.release("t1", "e")
+    assert mine("g") == "person"
+    w.clock[0] += 10 * DAY  # January
+    assert mine("h") is True
+
+
+def test_a_share_is_at_least_one_message_and_never_more_than_the_budget(w):
+    w.setting("t1", units=3)
+    assert [fits(w, "a", percent=20), fits(w, "b", percent=20)] == [True, "person"]
+    assert [fits(w, f"c{i}", user=f"u{i}", percent=20) for i in (2, 3, 4)] == [True, True, False]
+
+
+def test_parallel_sends_of_one_person_pass_only_their_share(w):
+    w.setting("t1", units=10)
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda i: fits(w, f"a{i}", percent=30), range(8)))
+    assert got.count(True) == 3 and got.count("person") == 5
+
+
 def test_parallel_sends_at_the_edge_pass_only_what_is_left(w):
     w.setting("t1", units=3)
     with ThreadPoolExecutor(8) as pool:
@@ -229,27 +265,35 @@ def test_wrong_codes_run_out(w):
     assert w.confirm(oid, tries=3) == "gone" and w.binding() is None and w.consent() is None
 
 
-def test_a_code_that_did_not_go_out_closes_and_does_not_count(w):
-    for i in range(4):
-        oid, answer = w.coded(P1, A, oid=f"n{i}", per_person=2, per_number=2)
+def test_a_code_that_did_not_go_out_closes_and_counts_for_its_person_only(w):
+    for i in range(3):
+        oid, answer = w.coded(P1, A, oid=f"n{i}", per_person=3, per_number=1)
         assert answer == "ok"
         for person in (P2, OTHER):  # not theirs
             w.s.opt_ins.unsent(person, oid)
         assert w.coded(P1, A, oid=oid)[1] == "ok"  # still open
         w.s.opt_ins.unsent(P1, oid)
         assert w.confirm(oid) == "gone" and w.binding() is None
-    assert [w.coded(P1, A, oid=f"m{i}", per_person=2)[1] for i in range(3)] == ["ok", "ok", "limited"]
-    assert [w.coded(P2, A, oid=f"k{i}")[1] for i in range(2)] == ["ok", "limited"]
+    assert w.coded(P1, B, oid="n3", per_person=3)[1] == "person_limit"
+    assert [w.coded(p, A, oid=f"k-{p.tenant_id}", per_number=1)[1] for p in (P2, OTHER)] == ["ok", "number_limit"]
 
 
-def test_a_code_that_was_tried_counts_also_when_it_did_not_go_out(w):
-    """Else a provider that is down would give a guesser new codes without end."""
+@pytest.mark.parametrize("code, answer", [("000000", "wrong"), ("123456", "ok")])
+def test_a_code_that_somebody_entered_counts_for_the_number_also_when_it_did_not_go_out(w, code, answer):
+    oid, _ = w.coded(P1, A)
+    assert w.confirm(oid, code=code) == answer  # while the send was still running
+    w.s.opt_ins.unsent(P1, oid)
+    assert w.confirm(oid, consent_id="c-next") == "gone" and (w.binding() is not None) == (answer == "ok")
+    assert w.coded(P2, A, per_number=1)[1] == "number_limit"
+
+
+def test_a_try_for_a_number_that_had_its_codes_counts_for_the_person(w):
+    assert w.coded(P2, A, per_number=1)[1] == "ok"
     for i in range(2):
-        oid, answer = w.coded(P1, A, oid=f"n{i}", per_person=2)
-        assert answer == "ok" and w.confirm(oid, code="000000") == "wrong"
-        w.s.opt_ins.unsent(P1, oid)
-        assert w.confirm(oid, consent_id="c-next") == "gone"
-    assert w.coded(P1, B, oid="n2", per_person=2)[1] == "limited" == w.coded(P2, A, oid="n3", per_number=2)[1]
+        for _ in range(2):  # and the same call again
+            assert w.coded(P1, A, oid=f"n{i}", per_person=2, per_number=1)[1] == "number_limit"
+        assert w.coded(P1, A, oid=f"n{i}", code="654321")[1] == "gone" == w.confirm(f"n{i}")
+    assert w.coded(P1, B, oid="n2", per_person=2)[1] == "person_limit"
 
 
 def test_a_right_code_for_a_number_that_is_taken_is_no_try(w):
@@ -278,9 +322,11 @@ def test_one_opt_in_has_one_code(w):
 
 
 def test_codes_of_a_day_are_limited_per_person_and_per_number_across_companies(w):
-    assert [w.coded(p, A, oid=f"n{i}")[1] for i, p in enumerate((P1, P2, OTHER, OTHER))] == ["ok"] * 3 + ["limited"]
+    assert [w.coded(p, A, oid=f"n{i}")[1] for i, p in enumerate((P1, P2, OTHER, OTHER))] == [
+        "ok", "ok", "ok", "number_limit"]
     assert w.coded(OTHER, B, oid="n9")[1] == "ok"
-    assert [w.coded(P1, f"+96650000001{i}", oid=f"p{i}", per_person=3)[1] for i in range(3)] == ["ok", "ok", "limited"]
+    assert [w.coded(P1, f"+96650000001{i}", oid=f"p{i}", per_person=3)[1] for i in range(3)] == [
+        "ok", "ok", "person_limit"]
     w.clock[0] += DAY + 1
     assert w.coded(P1, A, oid="next-day", per_person=3)[1] == "ok"
 
@@ -347,6 +393,15 @@ def test_a_stop_that_comes_again_names_the_same_link_until_there_is_a_new_one(w)
     assert w.s.opt_ins.stop("whatsapp", B) == []
 
 
+def test_a_stop_never_names_an_earlier_holder_of_the_number(w):
+    for person in (P1, P2):
+        w.link(person, A)
+        assert [w.s.opt_ins.stop("whatsapp", A) for _ in range(2)] == [[(person.tenant_id, person.user_id)]] * 2
+    w.link(OTHER, A)
+    w.s.opt_ins.close("t2", "u1", "whatsapp", "withdrawn")
+    assert w.s.opt_ins.stop("whatsapp", A) == []
+
+
 def test_the_trace_of_a_stop_ends_with_the_age_of_a_link(w):
     w.link(P1, A)
     w.s.opt_ins.stop("whatsapp", A)
@@ -406,31 +461,116 @@ def test_parallel_openings_of_one_link_open_it_once(w):
 
 
 # --- the whole service on these stores --------------------------------------------------------------------------------
-def service(w, sent):
-    """Reminders by WhatsApp to u1 of t1, on the stores of this world and with a provider that takes a moment."""
-    w.setting("t1", cleared=True, units=2)
-    w.link(P1, A)
-    s, rig = w.s, Rig(whatsapp=True, push=False)
-    guards = MemorySendGuards([])
-    provider = rig.wa.send
-    rig.wa.send = lambda m: (time.sleep(0.05), sent.append(m), provider(m))[-1]
-    rig.people.roles["t1", "u1"] = set(P1.roles)
-    rig.svc._consent, rig.svc._bindings, rig.svc._settings, rig.svc._claims = s.consent, s.bindings, s.settings, s.claims
-    rig.svc._spend, rig.svc._links, rig.svc._guards, rig.svc._clock = s.spend, s.opt_ins, guards, lambda: w.clock[0]
-    return lambda event: by_channel(rig.svc.notify(note(event_id=event)))["whatsapp"]
+def process(stores, w, provider):
+    """The service and the phone opt-in of one process, on `stores`; `provider` takes its messages."""
+    rig = Rig(whatsapp=True, push=False)
+    rig.wa.send, now = provider, lambda: w.clock[0]
+    svc = rig.svc
+    svc._consent, svc._bindings, svc._settings = stores.consent, stores.bindings, stores.settings
+    svc._claims = stores.claims
+    svc._spend, svc._links, svc._guards, svc._clock = stores.spend, stores.opt_ins, MemorySendGuards([]), now
+    rig.people.roles = {m: set(P1.roles) for m in rig.people.versions}
+    rig.phones = PhoneOptIn(rig.people, stores.opt_ins, svc, lambda e: True, now)
+    return rig
+
+
+def reminders(w, units, users=("u1",)):
+    """Sends an event to a person who linked a phone, with a provider that takes a moment. And what the provider got."""
+    w.setting("t1", cleared=True, units=units)
+    for i, user in enumerate(users):
+        w.link(Person("t1", user, 1, P1.roles), f"+96650000002{i}")
+    sent = []
+    rig = process(w.s, w, lambda m: (time.sleep(0.05), sent.append(m), SendResult("wa-1", 1))[-1])
+    return lambda event, user="u1": by_channel(rig.svc.notify(note(event_id=event, user_id=user)))["whatsapp"], sent
 
 
 def test_one_event_sent_by_eight_workers_at_once_goes_out_once(w):
-    sent = []
-    send = service(w, sent)
+    send, sent = reminders(w, 10)
     with ThreadPoolExecutor(8) as pool:
         got = sorted(str(d.reason) for d in pool.map(lambda _: send("evt-1"), range(8)))
     assert got == ["None"] + ["duplicate"] * 7 and len(sent) == 1
 
 
 def test_at_the_edge_of_the_budget_only_what_is_left_goes_out(w):
-    sent = []
-    send = service(w, sent)
+    users = [f"u{i}" for i in range(1, 7)]
+    send, sent = reminders(w, 2, users)
+    with ThreadPoolExecutor(6) as pool:
+        got = sorted(str(d.reason) for d in pool.map(lambda u: send("evt-1", u), users))
+    assert got == ["None"] * 2 + ["budget_exhausted"] * 4 and len(sent) == 2 == w.spent("t1")
+
+
+def test_reminders_to_one_person_stop_at_their_share_and_the_others_still_get_theirs(w):
+    send, sent = reminders(w, 10, ("u1", "u2"))
     with ThreadPoolExecutor(6) as pool:
         got = sorted(str(d.reason) for d in pool.map(lambda i: send(f"evt-{i}"), range(6)))
-    assert got == ["None"] * 2 + ["budget_exhausted"] * 4 and len(sent) == 2
+    assert got == ["None"] * 2 + ["person_share_used"] * 4 and len(sent) == 2 == w.spent("t1")
+    assert send("evt-1", "u2").status == "sent"
+
+
+# One person who asks for codes in a loop, from two processes at once, each with its own connections.
+def loop(w, provider, tries=24, days=1, units=20):
+    """What became of every try, one count for each day. The share of one person is a fifth of `units`."""
+    w.setting("t1", cleared=True, units=units)
+    both, got = [process(w.again(), w, provider) for _ in range(2)], []
+    for day in range(days):
+        with ThreadPoolExecutor(8) as pool:
+            got.append(Counter(pool.map(lambda i: ask(both[i % 2], phone=f"+9665{day}00001{i:02}"), range(tries))))
+        w.clock[0] += DAY + 1
+    w.clock[0] -= DAY + 1
+    return both[0], got
+
+
+def ask(rig, user="u1", phone=A):
+    try:
+        o = rig.phones.offer(("t1", user), "en")
+        rig.phones.send_code(("fresh", "t1", user), o.opt_in_id, phone, "en")
+    except PersonRefused as e:
+        return e.code
+    return "sent"
+
+
+def test_a_person_who_asks_for_codes_in_a_loop_gets_five_tries_a_day_and_their_share_a_month(w):
+    out = []
+    rig, days = loop(w, lambda m: out.append(m) or SendResult("wa-1", 1), days=3)
+    assert days == [{"sent": 4, "code_not_sent": 1, "too_many_tries": 19}] + [
+        {"code_not_sent": 5, "too_many_tries": 19}] * 2
+    assert len(out) == 4 == w.spent("t1") and ask(rig, "u2") == "sent"
+
+
+def test_a_loop_while_the_provider_is_down_costs_the_company_nothing(w):
+    out, down = [], [True]
+
+    def provider(m):
+        out.append(m)
+        if down[0]:
+            raise RuntimeError("down")
+        return SendResult("wa-1", 1)
+
+    rig, days = loop(w, provider, days=2, units=50)  # a share of 10, so that only the limit of the day is at work
+    assert days == [{"code_not_sent": 5, "too_many_tries": 19}] * 2 and len(out) == 10 and w.spent("t1") == 0
+    down[0] = False
+    assert [ask(rig), ask(rig, "u2")] == ["too_many_tries", "sent"] and w.spent("t1") == 1
+
+
+def test_a_loop_while_every_second_send_fails_stays_within_both_limits(w):
+    turn, out = count(), []
+
+    def provider(m):
+        if next(turn) % 2 == 0:
+            raise RuntimeError("down")
+        out.append(m)
+        return SendResult("wa-1", 1)
+
+    rig, days = loop(w, provider, days=5)
+    assert all(d["too_many_tries"] == 19 for d in days) and next(turn) <= 25
+    assert 2 <= len(out) == sum(d["sent"] for d in days) == w.spent("t1") <= 4
+    assert ask(rig, "u2") in ("sent", "code_not_sent")  # whichever turn it is: never the budget
+    assert w.s.spend.reserve("t1", "somebody-else", 1, "u3", 20) is True
+
+
+def test_a_send_that_may_have_gone_out_is_paid_for(w):
+    def provider(m):
+        raise TimeoutError
+
+    _, days = loop(w, provider)
+    assert days == [{"sent": 4, "code_not_sent": 1, "too_many_tries": 19}] and w.spent("t1") == 4

@@ -31,7 +31,7 @@ def default_address(channel, user="u1"):
 
 
 class Rig:
-    def __init__(self, whatsapp=False, cleared=True, push=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
+    def __init__(self, whatsapp=False, cleared=True, push=True, budget=100, tenants=("t1",), catalog_dir=None, **kw):
         self.push, self.wa = FakeAdapter("push"), FakeAdapter("whatsapp")
         self.consent, self.bindings = MemoryConsentStore(), MemoryBindingStore()
         self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set(), push_tenants=set(tenants))

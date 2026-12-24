@@ -8,7 +8,7 @@ from __future__ import annotations
 TABLE = frozenset({
     "channel_disabled", "tenant_not_cleared", "no_consent", "consent_revoked", "no_binding", "binding_expired",
     "budget_exhausted", "lint_failed", "template_unavailable", "adapter_failed", "store_unavailable",
-    "audit_unavailable", "invalid_notification", "duplicate",
+    "audit_unavailable", "invalid_notification", "duplicate", "person_share_used",
 })
 # A send that passed its time limit. It is no refusal, so it is outside TABLE: the message may be out, and its text
 # (`channels.errors.outcome_unknown`) says so. No screen may show it as "not sent".
@@ -30,8 +30,8 @@ class ChannelFailure(Exception):
 
 # What a signed-in person reads while linking a phone or opening a link: `channels.person.<code>`. Each names the way out.
 PERSON = frozenset({
-    "signed_out", "confirm_identity", "not_offered", "no_role", "phone_format", "too_many_codes", "code_not_sent",
-    "code_wrong", "code_closed", "phone_taken", "link_used", "link_expired", "link_unknown", "try_again",
+    "signed_out", "confirm_identity", "not_offered", "no_role", "phone_format", "too_many_codes", "too_many_tries",
+    "code_not_sent", "code_wrong", "code_closed", "phone_taken", "link_used", "link_expired", "link_unknown", "try_again",
 })
 
 

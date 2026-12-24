@@ -19,13 +19,14 @@ import uuid
 
 from .errors import ChannelFailure, PersonRefused
 from .models import CHANNELS, LOCALES, PURPOSE, Offer
+from .people import BoundedPeople
 from .service import audit_written, critical, is_phone
 from .templates import CONSENT_VERSIONS, consent_text
 
 _CODE = re.compile(r"[0-9]{6}")
 _DIGITS = {start + i: str(i) for start in (0x0660, 0x06F0) for i in range(10)}  # Arabic-Indic, as Arabic keyboards type
-# Placeholders. A guesser gets at most CODES_PER_PERSON * CODE_TRIES tries a day against a million codes, and the owner of
-# a number at most CODES_PER_NUMBER messages a day, from every company together.
+# Placeholders, for one day. A person may ask for CODES_PER_PERSON codes, sent or not, so they guess at most CODE_TRIES
+# times that many of a million codes. The owner of a number gets at most CODES_PER_NUMBER, from every company together.
 CODE_MINUTES, CODE_TRIES, OFFER_SECONDS = 10, 5, 3600
 CODES_PER_PERSON, CODES_PER_NUMBER = 5, 3
 CHANNEL = "whatsapp"  # a push link needs no code; it comes with the push adapter
@@ -60,11 +61,11 @@ class AddressVault:
 class PhoneOptIn:
     def __init__(self, people, store, channels, audit, clock, *, catalog_dir: str | None = None):
         # people: People. store: OptInStore. channels: ChannelService, which sends the code behind its own guards.
-        self._people, self._store, self._channels = people, store, channels
+        self._people, self._store, self._channels = BoundedPeople(people), store, channels
         self._audit, self._clock, self._catalog = audit, clock, catalog_dir
 
     def _member(self, claims, *, fresh: bool = False):
-        person = self._people.signed_in(claims, fresh=fresh)
+        person = self._try(lambda: self._people.signed_in(claims, fresh=fresh))
         if not person.roles:
             raise PersonRefused("no_role")
         return person
@@ -93,10 +94,11 @@ class PhoneOptIn:
             person, opt_in_id, CHANNEL, phone, code, valid=CODE_MINUTES * 60, offer_age=OFFER_SECONDS,
             per_person=CODES_PER_PERSON, per_number=CODES_PER_NUMBER))
         if answer != "ok":
-            self._log(person.tenant_id, person.user_id, f"code_{'limited' if answer == 'limited' else 'refused'}")
-            raise PersonRefused("too_many_codes" if answer == "limited" else "code_closed")
+            limit = {"person_limit": "too_many_tries", "number_limit": "too_many_codes"}.get(answer)
+            self._log(person.tenant_id, person.user_id, f"code_{answer if limit else 'refused'}")
+            raise PersonRefused(limit or "code_closed")
         sent = self._channels.send_code(person.tenant_id, person.user_id, opt_in_id, phone, code, locale, CODE_MINUTES)
-        if sent.status == "refused":  # an unknown one may have arrived: the person can still enter it, and it counts
+        if sent.status == "refused":  # an unknown one may have arrived: the person can still enter it
             self._try(lambda: self._store.unsent(person, opt_in_id))
             raise PersonRefused("code_not_sent")
 
@@ -147,7 +149,7 @@ class PhoneOptIn:
 
     def withdraw(self, claims, channel: str) -> None:
         """From the settings screen. It holds from the moment this returns, whatever the audit does."""
-        person = self._people.signed_in(claims)
+        person = self._try(lambda: self._people.signed_in(claims))
         if channel not in CHANNELS:
             raise PersonRefused("try_again")
         self._try(lambda: self._store.close(person.tenant_id, person.user_id, channel, "withdrawn"))
@@ -155,13 +157,15 @@ class PhoneOptIn:
 
     def stop(self, phone: str) -> None:
         """A STOP from this number. The inbound webhook calls it, after its signature check, for a message that the
-        messaging connector's `sanitise` flags `opt_out_keyword`. It raises when the store fails, so that the webhook
-        answers with an error and the provider sends the STOP again. Every STOP leaves an audit row: whose link it
-        ended, the same one when it comes again, or that the number had none."""
+        messaging connector's `sanitise` flags `opt_out_keyword`. Every STOP leaves an audit row: whose link it ended, the
+        same one when it comes again, or that the number had none. The link ends first, whatever the audit does. This
+        raises when the store fails, and also when the row was refused: the webhook then answers with an error, the
+        provider sends the STOP again, and the row is written from what the store kept."""
         if not is_phone(phone):
             raise ValueError("not a phone number")
-        for tenant_id, user_id in self._store.stop(CHANNEL, phone) or [(None, None)]:
-            self._log(tenant_id, user_id, "stopped" if tenant_id else "stopped_without_link")
+        ended = self._store.stop(CHANNEL, phone) or [(None, None)]
+        if not all([self._log(t, u, "stopped" if t else "stopped_without_link") for t, u in ended]):
+            raise ChannelFailure("audit_unavailable")
 
     def leave(self, tenant_id: str, user_id: str) -> None:
         """For whoever ends a membership: wipes the numbers and empties the inbox now. The links stopped counting with

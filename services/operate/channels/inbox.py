@@ -11,6 +11,7 @@ import secrets
 
 from .errors import PersonRefused
 from .models import Delivery, InboxItem, Notification
+from .people import BoundedPeople
 
 LINK_SECONDS = 86400  # placeholder from design section 4
 MAX_ITEMS = 50
@@ -22,7 +23,7 @@ def _hash(link_id: str) -> str:
 
 class Inbox:
     def __init__(self, people, store, channels) -> None:  # People, InboxStore, ChannelService
-        self._people, self._store, self._channels = people, store, channels
+        self._people, self._store, self._channels = BoundedPeople(people), store, channels
 
     def deliver(self, tenant_id: str, user_id: str, kind: str, count: int, event_id: str,
                 locale: str = "ar") -> tuple[Delivery, ...]:
@@ -38,17 +39,19 @@ class Inbox:
         return self._channels.notify(n)
 
     def items(self, claims) -> list[InboxItem]:
-        person = self._people.signed_in(claims)
         try:
-            return self._store.items(person, MAX_ITEMS)
+            return self._store.items(self._people.signed_in(claims), MAX_ITEMS)
+        except PersonRefused:
+            raise
         except Exception:
             raise PersonRefused("try_again") from None
 
     def open(self, claims, link_id: str) -> InboxItem:
         """Once, for its own person. Signed out, the link is asked for again after the sign-in and is still unused."""
-        person = self._people.signed_in(claims)
         try:
-            status, item = self._store.open(person, _hash(link_id))
+            status, item = self._store.open(self._people.signed_in(claims), _hash(link_id))
+        except PersonRefused:
+            raise
         except Exception:
             raise PersonRefused("try_again") from None
         if status != "ok" or item is None:

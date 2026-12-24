@@ -8,6 +8,8 @@ from channels.models import CHANNELS, Binding, Consent, Outbound, SendResult
 
 
 class FakeAdapter:
+    follows_redirects = False
+
     def __init__(self, channel: str):
         if channel not in CHANNELS:
             raise ValueError("unknown channel")
@@ -87,6 +89,19 @@ class MemoryTenantSettings:
         return tenant_id in self._push
 
 
+class MemorySendGuards:
+    """Platform-wide send guards; a test sets `hosts` or `seconds` to bad data, or replaces a method to make it fail."""
+
+    def __init__(self, hosts, seconds=5.0):
+        self.hosts, self.seconds = hosts, seconds
+
+    def push_hosts(self):
+        return self.hosts
+
+    def send_seconds(self, channel: str):
+        return self.seconds
+
+
 class MemoryBudgetStore:
     """Per-tenant WhatsApp units. `reserve` refuses when used + units would pass the tenant's limit (no limit = 0)."""
 
@@ -123,6 +138,11 @@ class MemoryClaimStore:
     def __init__(self):
         self.claimed: set[tuple] = set()
         self.fail = False
+
+    def is_claimed(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool:
+        if self.fail:
+            raise OSError("claim store down")
+        return (tenant_id, event_id, user_id, channel) in self.claimed
 
     def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool:
         if self.fail:

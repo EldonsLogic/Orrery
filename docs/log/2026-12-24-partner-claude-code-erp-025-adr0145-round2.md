@@ -20,3 +20,8 @@ Unknown.
 
 ## Next step
 Eldon reads the changed lines of ADR-0145 (ERP-025). The advisor was rate-limited in this session, so the second-model security read (RULES 42) of the changed lines is still needed.
+
+## Fix round 1 (review of #1030 at `0bcfa5a6`)
+- New Medium: 1.1 now lists the entities the reader loads per kind (receipt: payment entry, company, customer; statement: account, customer, company, ledger entries, `document_reader.py:188, 204, 216, 364-369`); the gateway needs `read` on each, and refuses until the contract file names them. 1.8 narrowed to what holds: a removed role leaving no `read` on at least one listed entity is caught before re-sync; a narrowed scope or a newly hidden field only by the engine after it. 1.5 keeps the explicit Administrator and Guest refusal. The statement count is refused before the report.
+- Lows A to G fixed in the text (alert reason codes and rate limit, count order after `_no_rows_hidden`, 7b and 7c wait on the hand-back format, ADR-0038 not edited, one shared shadow-user helper, PDF text test and `tax_invoice` test, General Ledger report roles). Low H: nits fixed; the merge of main is left to the coordinator.
+- Founder question 3's interim now says 7b, 7c and 7e wait (follows from Low C; the question stays open).

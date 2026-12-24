@@ -207,6 +207,8 @@ _NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousan
                        r"|(?:و|ب)?(?:ال)?(?:مي[هة]|م[اي]?ئ[هة]|الف|الاف|تلاف|الفين|مليون|مليونين|ملايين|مليار|نص|نصف|اسبوع|اسبوعين|اسابيع"
                        r"|شهر|شهرين|شهور|اشهر|سن[هة]|سنتين|سنين|سنوات))(?= |$)")
 
+_PERCENT = re.compile(r"(?:^| )(?:ب|في?) ?ال(?:مي[هة]|م[اي]?ئ[هة])(?= |$)")  # "10 بالمية" is ten percent, and "5 مية" five hundred
+
 
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
@@ -228,6 +230,8 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):
         nums = numbers(text)
+        if q.id == "q_discount_threshold":
+            n = _PERCENT.sub("", n)
         if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not asks(text) and not _NOT_BARE.search(n):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None

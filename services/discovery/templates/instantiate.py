@@ -46,6 +46,13 @@ COUNTRIES: dict[str, dict[str, Any]] = {
     "qa": {"code": "QA", "einvoicing": "none", "component": None,
            "vat_rate": None, "filing": None, "hijri": True, "vat_applicable": False},  # UNVERIFIED
 }
+
+
+def vat_applies(country: Any) -> bool:
+    """False for a country where we found no VAT: nothing in its plan is a tax invoice, whatever the owner answers."""
+    return COUNTRIES.get(str(country).lower(), {}).get("vat_applicable", True)
+
+
 ZATCA_COMPONENT = "compliance.zatca_sa"
 ZATCA_FIELD_PREFIX = "zatca_"
 NAME_TOKEN = "{{company.name}}"
@@ -230,7 +237,7 @@ def instantiate(template_path: str | Path, answers: dict, now: str | None = None
     bp = load_template(template_path)  # fresh object: the template is never modified
     bp.pop("$schema", None)  # the template's relative schema path means nothing next to the output
     ctry = COUNTRIES[a["country"]]
-    if a["vat_registered"] and not ctry.get("vat_applicable", True):
+    if a["vat_registered"] and not vat_applies(a["country"]):
         raise InstantiationError(
             f"answer 'vat_registered': VAT for country {a['country']} is UNVERIFIED and not modelled; answer false")
     tmpl_locs = copy.deepcopy(bp["locations"])

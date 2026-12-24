@@ -18,6 +18,8 @@ def read(qid, text):
                                                 "50000 a month", "50000 في الشهر", "7 and a half", "not 3", "مش 3", "is it 50000", "50000?", "50000؟")),
     *(("q_customer_terms", x) for x in ("2 months", "1 month", "3 weeks", "1 year", "2 شهر", "3 شهور", "3 أشهر", "2 أسبوع", "3 أسابيع", "2 سنة",
                                          "شهر واحد 1", "30 days, end of month")),
+    *(("q_discount_threshold", x) for x in ("5 مية", "5 مئة", "5 hundred", "مش 10 بالمية", "10 ونص بالمية", "10 بالمية?")),
+    ("q_sales_order_threshold", "10 بالمية"), ("q_po_threshold", "10 في المئة"), ("q_customer_terms", "10 بالمائة"),
     ("q_branches", "2 hundred"), ("q_branches", "do you mean 3"), ("q_branches", "هل هي 3")])
 def test_a_number_beside_a_scale_a_period_or_a_question_is_asked_again(qid, text):
     assert read(qid, text) is None
@@ -30,6 +32,9 @@ def test_a_number_beside_a_scale_a_period_or_a_question_is_asked_again(qid, text
 @pytest.mark.parametrize("qid,text,value", [
     *(("q_sales_order_threshold", x, 50000) for x in ("50,000", "50000", "٥٠٬٠٠٠", "٥٠٠٠٠", "50,000 SAR", "above 50000 riyals", "50000 ريال", "فوق 50000")),
     *(("q_customer_terms", x, 30) for x in ("30", "30 days", "within 30 days", "٣٠ يوم", "خلال 30 يوم")),
+    *(("q_discount_threshold", x, 10) for x in ("10 بالمية", "10 بالميه", "10 بالمئة", "10 بالمائة", "10 في المية", "١٠ في المية", "10 في المئة", "10 في المائة",
+                                                "10 ب المية", "10 ف المية", "خصم 10 بالمئة", "حتى 10 في المية بس", "لا يزيد عن 10 بالمئة", "10٪", "10 per cent")),
+    ("q_discount_threshold", "7.5 بالمية", 7.5),
     ("q_branches", "we have 3 branches", 3), ("q_branches", "عندنا ٣ فروع", 3), ("q_discount_threshold", "7.5", 7.5),
     ("q_discount_threshold", "10%", 10), ("q_discount_threshold", "not more than 10 percent", 10), ("q_discount_threshold", "لا يزيد عن 10", 10)])
 def test_a_plain_number_is_read_as_before(qid, text, value):

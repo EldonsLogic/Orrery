@@ -48,7 +48,9 @@ describe('what the plan does not cover', () => {
     const rows = [...el.querySelectorAll('li')].map((li) => li.textContent!);
     expect(rows).toHaveLength(2);
     names.forEach((name, i) => expect(rows[i]).toContain(name));
-    expect(rows[0]).toContain('CR-0123456789abcdef');
+    expect(rows[0]).toContain('CR-01234567');
+    expect(rows[0]).not.toContain('CR-012345678'); // the short code
+    expect(rows[0]).toContain({ en: 'In this demo nobody works on it.', ar: 'ولا أحد يعمل عليه في هذا العرض التجريبي.' }[locale]);
     expect(el.querySelector('h2')!.textContent).toBe(messages[locale].notCovered.title);
     expect(el.textContent).toContain(listed.note[locale]);
     expect(el.textContent).toContain(extra);
@@ -56,7 +58,7 @@ describe('what the plan does not cover', () => {
   it('shows the own words of another business as plain text and lists no need', async () => {
     const el = await mount(<NotCovered data={{ kind: 'person', words: 'A <b>dental</b> clinic, call …' }} />);
     expect(el.textContent).toContain('in your own words: “A <b>dental</b> clinic, call …”');
-    expect(el.textContent).toContain('a person will look at what else you need');
+    expect(el.textContent).toContain('We have no list for it, so we cannot say what is missing.');
     expect(el.querySelector('li, b')).toBeNull();
     act(() => root?.unmount());
     host?.remove();
@@ -73,6 +75,10 @@ describe('what the plan does not cover', () => {
       expect(parseNotCovered({ notCovered })).toBe('bad');
       expect((await mount(<NotCovered data="bad" />)).textContent).toContain(messages.en.notCovered.unavailable);
     });
+  it.each(['en', 'ar'] as const)('says nothing that would need a person to follow up (%s)', (locale) => {
+    const said = [...Object.values(messages[locale].notCovered), messages[locale].planOrigins.needsVatCheck, messages[locale].planOrigins.needsNoVat];
+    expect(said.filter((x) => /person|team|فريق/.test(x))).toEqual([]);
+  });
   it('accepts what the host sends', () => {
     for (const v of [null, listed, { kind: 'unknown' }, { kind: 'person', words: 'x' }]) expect(parseNotCovered({ notCovered: v })).toEqual(v);
   });
@@ -93,6 +99,26 @@ describe('on the plan screens', () => {
     const text = (await mount(<LiveApproval services={services} />)).textContent!;
     expect(text.indexOf('Kitchen')).toBeGreaterThan(-1);
     expect(text.indexOf('Kitchen')).toBeLessThan(text.indexOf(messages.en.planOrigins.title));
+  });
+});
+
+describe('an answer about VAT in a country without it', () => {
+  it.each(['en', 'ar'] as const)('says why the plan has an invoice, beside the words of the owner when there are any (%s)', async (locale) => {
+    const words = messages[locale].planOrigins;
+    const row = { id: 'q_vat_registered', status: 'held' as const, value: { en: 'No', ar: 'لا' }, needs: 'no_vat' as const };
+    const text = async (r: object) => {
+      const rows = parseOrigins({ origins: [r] })!.rows;
+      const shown = (await mount(<PlanOrigins origins={{ rows, canCorrect: true }} />, locale)).querySelector('li')!.textContent!;
+      act(() => root?.unmount());
+      host?.remove();
+      return shown;
+    };
+    const said = await text({ ...row, quote: 'yes we are' });
+    expect(said).toContain('yes we are');
+    expect(said).toContain(words.needsNoVat);
+    const open = await text(row);
+    expect(open).toContain(words.needsNoVat);
+    expect(open).not.toContain(words.noWords);
   });
 });
 

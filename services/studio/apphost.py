@@ -37,7 +37,7 @@ from agui.errors import AuthFailure  # noqa: E402
 from agui.events import MAX_FIELD_CHARS, sanitize  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
-from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
+from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 
@@ -136,6 +136,7 @@ class DiscoveryRuntime:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
             took, business = self._took_registered(session), sector.confirmed(session)
+            without_vat = self._yes_without_vat(session)
             if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
                 fresh = self.talk and not session.answers
                 parts.append(words["tell" if fresh else "resume"])
@@ -160,6 +161,8 @@ class DiscoveryRuntime:
                     parts.append(words[again(self.interviewer.catalog.get(asked))])
             if self._took_registered(session) and not took:
                 parts.append(words["vat_assumed"].format(reply=words["unregistered_reply"]))
+            if self._yes_without_vat(session) and not without_vat:
+                parts.append(words["no_vat"])
             if sector.confirmed(session) not in (None, business) and (line := sector.fit(session, words)):
                 parts.append(line)
             self._sessions[key] = (session, ctx.thread_id)
@@ -182,11 +185,11 @@ class DiscoveryRuntime:
                         parts.append(words["refused_name_length"].format(max=MAX_NAME))
                 else:
                     parts.append(words["done" if blueprint else "incomplete"])
-                    if held:
-                        questions = [self.interviewer.catalog.get(q).text[lang] for q in held]
+                    questions = [self.interviewer.catalog.get(q).text[lang] for q in held if q != sector.SECTOR]  # `sector.fit` said it
+                    if questions:
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
                     if blueprint and vat_open(session, blueprint):
-                        parts.append(words["vat_open"])
+                        parts.append(words["vat_open" if vat_applies(blueprint["company"]["country"]) else "no_vat"])
                     noted = self.talk.noted(session) if self.talk else []
                     if noted:
                         parts.append("\n".join([words["noted"], *(f"- {x}" for x in noted)]))
@@ -199,10 +202,20 @@ class DiscoveryRuntime:
         return parts
 
     @staticmethod
-    def _took_registered(session) -> bool:
+    def _has_vat(session) -> bool:
+        """The owner's country has VAT, or is not known yet."""
+        a = session.answers.get("q_country")
+        return not a or a["status"] != "confirmed" or vat_applies(a["values"]["country"])
+
+    def _took_registered(self, session) -> bool:
         """Yes stands for VAT registration only because the owner gave a VAT number (`Interviewer._use_default`)."""
         a = session.answers.get("q_vat_registered")
-        return bool(a) and a["status"] == "default" and a["values"]["vat_registered"] is True
+        return bool(a) and a["status"] == "default" and a["values"]["vat_registered"] is True and self._has_vat(session)
+
+    def _yes_without_vat(self, session) -> bool:
+        """The owner said Yes to VAT registration in a country without VAT: the plan does not follow, and the chat says why."""
+        a = session.answers.get("q_vat_registered")
+        return bool(a) and a["status"] == "confirmed" and a["values"]["vat_registered"] is True and not self._has_vat(session)
 
     def _build(self, session) -> tuple:
         """(blueprint, question, error, held): (draft, None, "", questions whose answer still needs a person) when it
@@ -220,7 +233,9 @@ class DiscoveryRuntime:
             return None, question, str(exc) if question else "", ()
         said = {q: v for q, v in data["interview"].items() if q not in data["defaults_used"]}
         vat = session.answers.get("q_vat_registered")
-        if vat and vat["status"] == "confirmed":  # its No also names the invoice; a usual setting does not
+        if not vat_applies(data["answers"]["country"]):  # an invoice and no VAT report, whatever was answered
+            said["q_vat_registered"] = False
+        elif vat and vat["status"] == "confirmed":  # its No also names the invoice; a usual setting does not
             said["q_vat_registered"] = vat["values"]["vat_registered"]
         result = apply_answers(blueprint, {**usual_settings(self.interviewer.catalog), **said})
         blueprint, held = result.blueprint, tuple(q for q in result.held if q in said)  # a person sees only what was said

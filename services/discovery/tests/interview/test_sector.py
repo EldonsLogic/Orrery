@@ -4,7 +4,7 @@ import json
 import re
 
 import pytest
-from instantiate import DEFAULT_TEMPLATE, InstantiationError, instantiate
+from instantiate import COUNTRIES, DEFAULT_TEMPLATE, InstantiationError, instantiate, vat_applies
 from interview import Interviewer, load_catalog
 from interview.apply_answers import apply_answers, usual_settings
 from interview.extract import parse_deterministic, plain_choice
@@ -158,3 +158,23 @@ def test_a_registered_company_keeps_the_plan_it_has_today():
 def test_qatar_still_refuses_a_registered_company():
     with pytest.raises(InstantiationError):
         base("qa", vat_registered=True)
+
+
+def test_the_countries_without_vat_are_those_of_the_country_packs():
+    packs = DEFAULT_TEMPLATE.parents[4] / "components/compliance/country_pack/packs"
+    supported = {c: json.loads((packs / c / "0.1.0/pack.json").read_text(encoding="utf-8"))["tax"]["vatSupported"] for c in COUNTRIES}
+    assert {c: vat_applies(c) for c in COUNTRIES} == supported == {"sa": True, "ae": True, "eg": True, "qa": False}
+    assert vat_applies("QA") is False and vat_applies(None) is True
+
+
+@pytest.mark.parametrize("country,registered", [("qa", False), ("sa", True)])
+def test_a_yes_and_a_number_reach_the_plan_only_where_there_is_vat(country, registered):
+    iv = Interviewer(CATALOG)
+    s = iv.start("s", "en")
+    for qid, values in {"q_company_name": {"name_en": "A", "name_ar": "A"}, "q_country": {"country": country}, "q_vat_registered": {"vat_registered": True},
+                        "q_vat_number": {"vat_number": VAT["vat_number"]}}.items():
+        s.answers[qid] = {"values": values, "source": "owner", "status": "confirmed"}
+    data = iv.draft_input(s)
+    assert data["ready"] and data["answers"]["vat_registered"] is registered and ("vat_number" in data["answers"]) is registered
+    assert instantiate(DEFAULT_TEMPLATE, data["answers"], now=NOW)["compliance"]["vat"]["registered"] is registered
+    assert s.answers["q_vat_registered"]["values"] == {"vat_registered": True}  # what the owner said is kept

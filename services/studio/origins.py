@@ -5,11 +5,13 @@ plan does not hold: an answer the plan does not show is marked for a person. Rea
 are not touched. Pure code: no model call, no network."""
 from __future__ import annotations
 
+from instantiate import vat_applies  # apphost has put services/discovery/templates on the path
+
 from .talk import _show, _unsendable, sendable
 
 # said: from the owner's words. assumed: a usual setting, to be confirmed. held: the owner said something the plan does
-# not hold, or nobody knows whether the company is registered for VAT, so a person must act. missing: nobody has given it and
-# there is no usual setting.
+# not hold, or nobody knows whether the company is registered for VAT or whether its country has none, so a person must act.
+# missing: nobody has given it and there is no usual setting.
 STATUSES = ("said", "assumed", "held", "missing")
 
 
@@ -138,7 +140,10 @@ def origins(catalog, session, blueprint: dict, held) -> list:
         row = {"id": q.id, "status": status, "value": _text(q, value, blueprint)}
         if status == "held" and q.id in VAT_ONLY and no_vat:
             row["needs"] = "vat"
-        if q.id == "q_vat_registered" and vat_open(session, blueprint):
+        if q.id == "q_vat_registered" and not vat_applies(blueprint["company"]["country"]):
+            if status != "said":  # their own No is what the plan says
+                row.update(status="held", needs="no_vat")
+        elif q.id == "q_vat_registered" and vat_open(session, blueprint):
             row.update(status="held", needs="vat_check")
         words = answer.get("quote") if said else None
         if words and not _unsendable(words):

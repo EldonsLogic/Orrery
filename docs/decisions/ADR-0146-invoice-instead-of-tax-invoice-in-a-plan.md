@@ -1,0 +1,55 @@
+# ADR-0146: When a plan says "Invoice" instead of "Tax invoice" and has no VAT report
+
+Status: Proposed
+Owner: eldon
+Approved by: pending (Tier 3, tax: Eldon and the partner)
+
+## Context
+The one plan template names its sales document "Tax invoice" ("فاتورة ضريبية") and holds a VAT report. The interview asks
+whether the company is registered for VAT. For a company that is not, both are wrong in the plan its owner approves.
+Qatar is a market where we found no VAT: it is not on the tax authority's list of taxes, and the Qatar pack has it switched
+off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-questions.md),
+`components/compliance/country_pack/packs/qa/0.1.0/pack.json` `tax.vatSupported: false`).
+
+## Decision
+1. The plan says "Invoice" ("فاتورة") and leaves out the VAT report in two cases only:
+   - the owner answered the VAT question with a clear No of their own, and it is confirmed;
+   - the company is in a country where we found no VAT, whatever the owner answered. A Yes gets one sentence that says why, and
+     the interview goes on. The list of these countries is `vat_applicable` in `COUNTRIES`
+     (`services/discovery/templates/instantiate.py`), today Qatar. A test holds it equal to `tax.vatSupported` of the four
+     country packs, so switching VAT on for a country is one value there and one in its pack.
+2. "Not sure", no answer, the usual setting and an answer the owner has not confirmed keep "Tax invoice" and the VAT report in Saudi
+   Arabia, the UAE and Egypt. The chat and the plan page tell the owner to check with their accountant.
+3. Plain code decides this. The AI never does.
+4. For Qatar the screens say "We found no VAT among the taxes of your country today" and that no accountant has checked it.
+   They do not say that the country has no VAT ([marketing-country-facts.md](../research/marketing-country-facts.md) Q2; Q-406 c).
+5. What stays for every company: the VAT number and VAT amount fields, the tax rules and functions, the VAT questions of the
+   interview, "Tax invoices" in the app's Records menu and in the sample documents (they show the sample company), and the
+   titles of printed documents, which come from the engine side.
+
+## What is UNVERIFIED about the law
+The repo has no source that says what a seller without a VAT registration must, or must not, call its invoice.
+| Country | What the repo has | Open |
+|---|---|---|
+| Saudi Arabia | Registration is mandatory above SAR 375,000 a year (marketing-country-facts.md S3, an excerpt). A supply of non-registered sellers on a marketplace needs no tax invoice ([ksa-vat-return.md](../compliance/ksa-vat-return.md), "Sales without a tax invoice": our reading of one example) | Whether that holds for every unregistered seller, and what its document must show |
+| UAE | Mandatory above AED 375,000 (marketing-country-facts.md U3). A tax invoice shows the supplier's tax registration number ([uae-tax-invoice.md](../compliance/uae-tax-invoice.md), Art. 59(1) b) | That a seller without the number may not use the name "Tax Invoice" is our inference |
+| Egypt | Mandatory above EGP 500,000 (marketing-country-facts.md E3, an excerpt). The tax authority's page asks for electronic tax invoices "across all taxpayers" (same file, E5) | Whether an unregistered company must issue them too ([egypt-research.md](../compliance/egypt-research.md), question 1). If so, "Invoice" is wrong there |
+| Qatar | No VAT on the tax authority's list (VERIFIED for that page). "No VAT in force and no date" rests on advisers (UNVERIFIED, qatar-research.md Q1) | An accountant's word, and the start date once a law exists |
+
+## Open questions
+1. An accountant for each market confirms the name for an unregistered seller, Egypt first (LEG-019 is the sign-off route).
+2. Should a company without VAT also lose the VAT fields and the VAT questions? Recommended: later, as a reviewed change of its own.
+3. When a country switches VAT on, plans made before that keep "Invoice" until their owner answers again. Who tells them?
+
+## Alternatives rejected
+- "Invoice" for "not sure" as well: a registered company could then approve a plan without its tax invoice.
+- Asking again until the owner in Qatar says No: the interview never ends for an owner who says Yes.
+- Naming the country in the texts: each new country would need new words in two languages.
+
+## Consequences
+- A plan with a confirmed No, and every plan in Qatar, has new content, so an approval given before has to be given again.
+- Outside Qatar the plan of a registered company is the same, byte for byte (WEB-062).
+- Before a real customer sees this: open question 1 (WEB-062, LEG-019).
+
+## Supersedes
+None.

@@ -336,9 +336,12 @@ class Interviewer:
                 answers.update({k: v for k, v in a["values"].items() if not (isinstance(v, str) and v in SENTINELS)})
             else:
                 interview[q.id] = a["values"][q.id]
-        errors: list = []
+        errors, rules = [], instantiate_module()
+        if not rules.vat_applies(answers.get("country")):  # the answers stay as given; the plan has no registration and no number
+            answers["vat_registered"] = False
+            answers.pop("vat_number", None)
         try:
-            instantiate_module().check_answers(dict(answers))
+            rules.check_answers(dict(answers))
         except Exception as e:  # noqa: BLE001 - InstantiationError from a script loaded by path
             errors.append(str(e))
         missing = [q.id for q in self.catalog.questions if q.required and q.id not in s.answers]

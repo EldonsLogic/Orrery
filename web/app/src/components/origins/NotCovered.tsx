@@ -27,7 +27,7 @@ export function NotCovered({ data }: { data: Data | null | 'bad' }) {
             {data.needs.map((n) => (
               <li key={n.ref} className={styles.row}>
                 <span className={styles.value}>{pick(n.label, locale, '')}</span>
-                <span className={styles.muted}>{t.rich('requested', { ...quoted, id: n.request })}</span>
+                <span className={styles.muted}>{t.rich('requested', { ...quoted, brand: (c) => <bdi>{c}</bdi>, id: n.request.slice(0, 11) })}</span>
               </li>
             ))}
           </ul>

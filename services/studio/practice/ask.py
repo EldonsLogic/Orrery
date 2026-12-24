@@ -327,7 +327,8 @@ NOBODY = frozenset(_plain(
     "who whom what which how much many do does did can could would should has have had is are am was were be still currently now already yet so far not and or to for in on at of from by with up "
     "the a an our my your this that these those there it he she they them we us i me you all any anyone anybody everyone everybody each every other else people money amount "
     "customer customers client clients buyer buyers debtor debtors supplier suppliers vendor vendors creditor creditors invoice invoices bill bills payment payments anything practice "
-    "bank loan loans vat tax month today date october "
+    "bank loan loans vat tax month today date october shops companies stores businesses firms sales purchase purchases order orders delivery deliveries shipment shipments report reports figure figures reminder reminders "
+    "most least company government authority هناك بالمال الطلبات طلبات التسليم المشتريات المبيعات للحكومه لهييه "
     "من مين كم ما ماذا هل هو هي الذي التي اللي مع في عن عند لمن الي او و وكم وما ومن ومتي وحتي حتي متي اكثر باكثر اقل فوق العملاء عملاء العميل عميل للعملاء الزبائن زبائن الزبون زبون للزبائن "
     "الموردين موردين المورد مورد الموردون للموردين الناس الكل كل جميع احد شخص هذا هذه الشهر شهر الان حاليا اكتوبر البنك للبنك الضريبه للضريبه التجريبيه فاتوره فواتير الفواتير"))
 NAME_TAIL = re.compile(r"(?: (?:in total|altogether|overall|in all|right now|now|currently|today|so far|yet|this month|at the moment|(?:in|for) october|هذا الشهر|الان|حاليا))+$")
@@ -341,10 +342,14 @@ NAME_SLOTS = tuple(re.compile(p) for p in (
     r"\b(?:علينا|ندين|ندفع) (ل\w+(?: \w+){0,3})$",
     r"^هل (\w+(?: \w+){0,2}?) (?:متاخر|متاخره|تاخر|تاخرت)$",
     r"\b(?:اشترينا من|بعنا الي) (\w+(?: \w+){0,3})$",
-    r"\bمبيعات (علي)$",
+    r"\b(?:مبيعات|رصيد) (علي)$",
+    r"\bwhen (?:will|does|do|is|must|should) ((?:\w+ ){1,3}?)(?:pay|paying)\b",
+    r"\bمتي (?:يدفع|تدفع|يسدد|تسدد|سيدفع|سيسدد) (?:لنا )?(\w+(?: \w+){0,2})$",
     r"\bشركه (\w+)",
-    r"\b(\w+) (?:company|llc|ltd)\b",
 ))
+# "Money Company" is a name although both words are ordinary: before "company" only these are none.
+BEFORE_COMPANY = re.compile(r"\b(\w+) (?:company|llc|ltd)\b")
+NO_FIRM = frozenset("the our this that my your a an practice whole entire total of in for is does do did has have and to by from what which each every any how about".split())
 
 
 SUBJECT = frozenset("money business فلوس مال عمل اعمال".split())   # words about the company as a whole: an AI may pick any question
@@ -354,7 +359,7 @@ AND = re.compile(r" (?:and|also|plus|ثم|كذلك|ايضا) ")
 def _somebody(line: str) -> bool:
     """Whether the words name, where a customer or a supplier stands, somebody who is neither: the records' names are out of `line` already."""
     for part in AND.split(f" {line.strip()} "):
-        part = NAME_TAIL.sub("", part.strip())
+        part = re.sub(r"\b(?:total|whole|entire) company\b", "company", NAME_TAIL.sub("", part.strip()))
         for slot in NAME_SLOTS:
             for said in slot.finditer(part):
                 words = said[1].split()
@@ -362,6 +367,8 @@ def _somebody(line: str) -> bool:
                     continue
                 if any(NOBODY.isdisjoint(_stems(w)) and not w.isdigit() and w not in ("whole", "entire") for w in words):
                     return True
+        if any(said[1] not in NO_FIRM for said in BEFORE_COMPANY.finditer(part)):
+            return True
     return False
 
 
@@ -398,7 +405,7 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     if has("low"):   # items below what the company wants to keep; low sales or a low balance are something else
         return (None if has("customer", "supplier", "invoice", "wait", "sales", "sell", "cash", "best", "largest", "branch", "vat", "owe", "paid") else "low_stock"), None
     if has("stock") and not has("best", "largest"):
-        return (None if has("customer", "supplier", "order", "invoice", "wait", "sales", "sell", "buy", "branch") else "stock_on_hand"), None
+        return (None if has("customer", "supplier", "order", "invoice", "wait", "sales", "sell", "buy", "branch", "owe", "to_us", "by_us") else "stock_on_hand"), None
     if has("worst"):
         return None, None
     if has("branch"):
@@ -510,7 +517,7 @@ def find(text: str, month: dict) -> Found:
     both = _asked(line) if topic is None and one is None and question not in ("owed_until", "record_state") else []
     if len(both) > 1:   # two questions in one: the visitor says which, neither is dropped silently
         question, unknown = None, unknown or ("two",)
-    if topic in (None, "other_time") and one is None and not people and _somebody(line):
+    if topic in (None, "other_time") and one is None and not people and not (papers or missing) and _somebody(line):   # a document number: no name is looked for
         question, topic = None, topic or "unknown_name"
     # An AI's pick is an answer only when a word of the visitor is about it: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
@@ -604,7 +611,7 @@ WORDS = {
         "cannot.staff": "The practice month has no salaries and no staff records.", "cannot.future": "The practice month holds what happened. It doesn't guess ahead.",
         "cannot.other_time": "The practice company has one month. It can't tell a single day, another month or a year.",
         "cannot.act": "This box answers questions. It doesn't send, pay, change or approve anything.",
-        "cannot.unknown_name": "That name is not a customer or a supplier of the practice company.",
+        "cannot.unknown_name": "I can't match every word to a customer or a supplier of the practice company.",
         "vat.before": "The amounts are before VAT.", "vat.with": "Amounts include VAT.",
         "cannot.one": "Ask answers for the whole company",
         "cannot.one_customer": "It can't work this out for one customer. Reports shows the sales of each customer.",
@@ -687,7 +694,7 @@ WORDS = {
         "owed_until.how": "المبلغ المتبقي في كل فاتورة مبيعات مقيَّدة، وموعد سدادها. وتعرض الصفحة الرئيسية الإجمالي.",
         "cannot.staff": "لا يضم الشهر التجريبي رواتب ولا سجلات موظفين.", "cannot.future": "يضم الشهر التجريبي ما حدث فقط، ولا يخمّن ما سيأتي.",
         "cannot.other_time": "للشركة التجريبية شهر واحد. لا يمكنها عرض يوم بعينه ولا شهر آخر ولا سنة.",
-        "cannot.unknown_name": "هذا الاسم ليس من عملاء الشركة التجريبية ولا من مورديها.",
+        "cannot.unknown_name": "لا يمكنني مطابقة كل كلمة مع عميل أو مورد في الشركة التجريبية.",
         "cannot.act": "هذا المربع يجيب عن الأسئلة فقط. لا يرسل شيئًا ولا يدفع ولا يغيّر ولا يعتمد.",
         "vat.before": "المبالغ قبل الضريبة.", "vat.with": "المبالغ شاملة الضريبة.",
         "cannot.one": "الإجابات هنا عن الشركة كلها",

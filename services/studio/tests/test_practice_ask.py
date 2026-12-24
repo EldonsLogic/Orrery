@@ -218,7 +218,8 @@ STRANGERS = (
     "Best Buy owes us|how much does Best Buy owe us|May owes us|how much does May owe us|Will owes us|Total owes us|how much do we owe Total|what do we owe Best Buy|"
     "how much do we owe May|how much do we owe Will|Money Company owes us|how much does Ali owe us|is Total late|how much does Zebra Stores owe us|"
     "كم لنا عند علي|كم يدين لنا علي|كم علينا لعلي|هل علي متأخر|مبيعات علي|كم لنا عند أفضل|كم لنا عند شركة المال|كم علينا لشركة المال|مبيعات شركة الإجمالي|"
-    "هل شركة المال متأخرة|كم اشترينا من شركة الإجمالي|كم لنا عند خيمة")
+    "هل شركة المال متأخرة|كم اشترينا من شركة الإجمالي|كم لنا عند خيمة|"
+    "متى يدفع علي|متى يسدد لنا علي|رصيد علي|when will Total pay|when does Best Buy pay")
 
 
 @pytest.mark.parametrize("text", split(STRANGERS))
@@ -238,9 +239,34 @@ def test_a_document_number_does_not_let_an_unknown_word_pass_for_the_company(tex
 
 
 @pytest.mark.parametrize("text", split("who still owes us|who else owes us|how much do we owe in total|how much do we owe in October|how much do customers owe us|what is the total customers owe us|"
-                                       "who owes us and how much|are any invoices late|من يدين لنا وكم|كم علينا للموردين الآن|كم لنا عند العملاء هذا الشهر|من مدين لنا بأكثر من 1000"))
+                                       "who owes us and how much|are any invoices late|من يدين لنا وكم|كم علينا للموردين الآن|كم لنا عند العملاء هذا الشهر|من مدين لنا بأكثر من 1000|"
+                                       "total company sales|which shops owe us|which companies owe us|متى يدفع العملاء|when do customers have to pay|when do they pay|كم رصيد البنك"))
 def test_a_question_that_names_nobody_is_not_taken_for_a_name(text):
     assert heard(text).topic != "unknown_name"
+
+
+NAMES_NOBODY = (
+    "is INV-0001 late|is INV-0001 overdue|are sales invoices overdue|who do we owe the most|which supplier do we owe the most|how much do we owe the tax authority",
+    "are any orders late|are our orders overdue|are deliveries late|is the delivery late|is the report late|are the figures late|what does the company owe us|how much VAT do we owe the government|"
+    "من يدين لنا بالمال|هل هناك فواتير متأخرة|هل الطلبات متأخرة|هل التسليم متأخر|كم علينا لهيئة الضريبة|كم علينا للحكومة")
+
+
+@pytest.mark.parametrize("text", split("|".join(NAMES_NOBODY)))
+def test_words_that_name_nobody_are_never_said_to_be_an_unknown_name(text):
+    for lang in ("en", "ar"):
+        out = ask(text, PLAN, MONTH, [], lang)
+        assert out.get("text") != A.WORDS[lang]["cannot.unknown_name"], text
+
+
+@pytest.mark.parametrize("text", split(NAMES_NOBODY[0]))
+def test_a_question_that_was_answered_is_answered_still(text):
+    assert ask(text, PLAN, MONTH, [], "en")["kind"] == "answer"
+
+
+@pytest.mark.parametrize("text", split("how much do we owe for stock|what do we owe on our stock"))
+def test_what_is_owed_for_stock_is_not_the_value_of_the_stock(text):
+    out = ask(text, PLAN, MONTH, [], "en")
+    assert out.get("question") != "stock_on_hand" and (out["kind"] != "answer" or out["question"] == "payables")
 
 
 def test_the_state_of_a_named_document_is_still_answered_beside_an_unknown_word():

@@ -106,26 +106,44 @@ def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
 
 def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str, doctype: str,
                             start_time: float) -> Optional[Dict[str, Any]]:
-    """BPL-033 slice 5 A: before the hold of a revert that puts back an older report, the report must still be the row
-    this deployment wrote (`written_report`, `report_fingerprint`). A report a person changed since, or that went away,
-    is refused and left as it is (`report_changed`); a deployment recorded without what it wrote cannot be checked
-    (`report_unverifiable`). Nothing is written and no hold is left. A failed read raises (the caller answers
-    `engine_unavailable`). ``None`` when the revert may go on, also for a new report (disabled on the way back)."""
+    """BPL-033 slice 5 A: before the hold of a revert that puts back an older report, in this order: the deployment must
+    have recorded what it wrote (else `report_unverifiable`); the report must still be that row, Custom Role readers
+    included (`get_report_state`, `report_fingerprint`; a person's change, or a report that went away, is
+    `report_changed`); no later deployment of the same report may still be applied (#979 M2, `report_newer_deployment`,
+    also when it wrote the same content); every link of the old version must still exist on the engine: a reader role
+    (#979 M1, `report_role_missing`), or the record type, module, letter head or any other link (`report_link_missing`),
+    because the engine's save would refuse it after the hold. Nothing is written and no hold is left. A
+    failed or missing read raises (the caller answers `inspection_failed`), never "go on". ``None`` when the revert may
+    go on, also for a new report (disabled on the way back, unchecked)."""
     baseline = record.get("baseline_snapshot") or {}
-    if not (baseline.get("had_existing_report") and baseline.get("previous_report_data")):
+    previous = baseline.get("previous_report_data")
+    if not (baseline.get("had_existing_report") and previous):
         return None
     outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
     written = record.get("written_report") or outcome.get("written_report")
     name = record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
+    current = db.get_report_state(name) if isinstance(written, dict) else None
     if not isinstance(written, dict):
         code, disposition = "report_unverifiable", "REPORT_NOT_VERIFIABLE"
         reason = "The deployment did not record the report it wrote, so a change since cannot be ruled out; nothing was reverted."
-    else:
-        current = db.get_report(name)
-        if current is not None and report_fingerprint(current) == written:
-            return None
+    elif current is None or report_fingerprint(current) != written:
         code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
         reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
+    elif db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
+        code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
+        reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
+    elif gone := db.missing_report_links(previous):
+        if "roles" in gone:
+            code, disposition = "report_role_missing", "REPORT_ROLE_MISSING"
+            reason = "A reader role of the earlier report no longer exists; nothing was reverted."
+        else:
+            code, disposition = "report_link_missing", "REPORT_LINK_MISSING"
+            reason = "A record the earlier report links to no longer exists; nothing was reverted."
+    else:
+        return None
+    # #979 L4: a refusal before the hold leaves the deployment's audit row as it was (like the other refusals before the
+    # hold); this fixed line, with no report content, is its trace.
+    logger.warning("revert of %s refused before any write: %s (%s)", deployment_id, code, doctype)
     return {
         "deployment_id": deployment_id,
         "status": "REJECTED",

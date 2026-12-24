@@ -388,16 +388,20 @@ def restorable_report(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def report_fingerprint(row: Dict[str, Any]) -> Dict[str, Any]:
-    """What a report row holds, without the engine's bookkeeping: the same for the engine's `as_dict` and its stored text
-    form, and for child rows in any order. Two rows with the same fingerprint show and give the same report."""
+    """What a report row holds, without the engine's bookkeeping (times, names, owner, places, document state): the
+    same for the engine's `as_dict` and its stored text form. Reader rows (`roles`) count in any order; the rows of
+    every other child table (columns, filters) count in their order. A field an engine upgrade adds reads as a change
+    (the revert is then refused: fail closed). The key `custom_role_readers` (#979 M4, added by the adapter's
+    `get_report_state` and `apply_report`) counts like any other value."""
     plain = json.loads(json.dumps(row, default=str))
     out: Dict[str, Any] = {}
     for key, value in plain.items():
         if key in _REPORT_BOOKKEEPING:
             continue
         if isinstance(value, list) and all(isinstance(r, dict) for r in value):
-            rows = [{k: v for k, v in r.items() if k not in _CHILD_ROW_BOOKKEEPING} for r in value]
-            value = sorted(rows, key=lambda r: json.dumps(r, sort_keys=True))
+            value = [{k: v for k, v in r.items() if k not in _CHILD_ROW_BOOKKEEPING} for r in value]
+            if key == "roles":
+                value = sorted(value, key=lambda r: json.dumps(r, sort_keys=True))
         out[key] = value
     return out
 

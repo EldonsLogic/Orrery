@@ -291,7 +291,9 @@ class _Bench:
         self.meta_first = meta_first  # Frappe inserts the Custom Field row before it alters the table
         self.db = db or _DurableDb()
         self.statements = [STMT] if statements is None else statements
-        self.module = types.SimpleNamespace(db=self.db, clear_cache=lambda **kw: None, get_doc=self._get_doc)
+        # get_all (#979 M4): a report's Custom Role readers, read after its write; this bench holds none
+        self.module = types.SimpleNamespace(db=self.db, clear_cache=lambda **kw: None, get_doc=self._get_doc,
+                                            get_all=lambda *a, **k: [])
 
     def _get_doc(self, args, *rest, **kwargs):
         if not isinstance(args, dict):  # BPL-033 slice 5 A: a report read back after its write (no fields emulated)

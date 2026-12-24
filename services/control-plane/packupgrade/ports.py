@@ -33,6 +33,10 @@ class Registry(Protocol):
         """The tenant registry rows (`country_pack_registry_row`) of one market and cohort. Read only: the cohort
         is the registry's, never the caller's (CMP39-T49)."""
 
+    def companies_on(self, country: str, version: str, content_digest: str) -> list:
+        """The ids of every company of the market whose pin is exactly this signed content now, in any cohort and
+        whatever put it there. Raise when a row or pin cannot be read or is not valid: a roll-back ends on this."""
+
 
 class StepUpVerifier(Protocol):
     def verify(self, ref: str, subject: str) -> Optional[str]:

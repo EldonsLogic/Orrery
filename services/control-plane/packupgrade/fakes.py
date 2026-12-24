@@ -64,10 +64,15 @@ class FakeIndexSource:
 class FakeRegistry:
     def __init__(self, rows: list):
         self.rows, self.lie = rows, {}  # lie: {tenantId: fields} returned over the stored row (tests only)
+        self.mover = None  # the FakePinMover that holds the pins of these rows
 
     def cohort_rows(self, country, cohort):
         out = [copy.deepcopy(r) for r in self.rows if r["countryCode"] == country and r["cohort"] == cohort]
         return [{**r, **self.lie.get(r["tenantId"], {})} for r in out]
+
+    def companies_on(self, country, version, content_digest):
+        return [r["tenantId"] for r in self.rows
+                if r["countryCode"] == country and self.mover.pins.get(r["tenantId"]) == version]
 
 
 class FakeStepUps:

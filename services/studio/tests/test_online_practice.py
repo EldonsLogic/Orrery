@@ -24,12 +24,12 @@ def built(monkeypatch):
     """Counts the builds and puts a quick answer in the place of the real one."""
     plans = []
 
-    def quick(plan, month):
+    def quick(plan, month, approved_digest):
         plans.append(plan["company"]["legalName"]["en"])
         return answer(plan, n=len(plans))
     monkeypatch.setattr(online_practice, "practise", quick)
     for name in ("company_records", "figures"):
-        monkeypatch.setattr(online_practice, name, lambda plan, month, approved: answer(plan, n=len(plans)))
+        monkeypatch.setattr(online_practice, name, lambda plan, month, approved, approved_digest: answer(plan, n=len(plans)))
     return plans
 
 
@@ -61,15 +61,55 @@ def test_the_answer_is_the_practice_company_of_the_approved_plan(make):
     b = approved(make(Provider()))
     plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
     month = sample_month(plan)
-    made = practise(plan, month)
+    d = {"approved_digest": online.content_digest(plan)}
+    made = practise(plan, month, **d)
     of = {d["id"]: d["against"] for kind in month["documents"].values() for d in kind if "against" in d}
     held = [{**h, "against": of.get(h["id"])} for h in made["held"]]
     assert {h["id"]: h["against"] for h in held if h["kind"] == "payment_in"} == {"PAY-0001": "INV-0003", "PAY-0002": "INV-0004"}
-    for path, made in zip(PATHS, ({**made, "held": held, "vatRegistered": False, "approved": []}, company_records(plan, month), figures(plan, month))):
+    for path, made in zip(PATHS, ({**made, "held": held, "vatRegistered": False, "approved": []}, company_records(plan, month, **d), figures(plan, month, **d))):
         r = b.call("GET", path)
         assert r.status == 200 and r.json == made
         assert r.json["realSystemBuilt"] is False and r.headers["Cache-Control"] == "no-store"
     assert b.call("GET", PATH).json["build"]["stepCount"] == 86
+
+
+def test_every_part_gets_the_digest_of_the_approval_not_of_the_plan_it_is_given(make):
+    """The digest is the one stored when the judge approved, so another plan is refused whatever it is asked with."""
+    b = approved(make(Provider()))
+    space = b.app.spaces.get(sid(b))
+    plan, given = space.approved_plan(), space.given[-1]
+    assert given == online.content_digest(plan) == b.app.store.load(sid(b))[0]["approvedDigest"]
+    other = {**plan, "company": {**plan["company"], "legalName": {"en": "Another", "ar": "شركة أخرى"}}}
+    assert space.make_practice(other)[1] == "PRACTICE-PLAN"
+    month = sample_month(other)
+    for part in (practise, company_records, figures):
+        with pytest.raises(PracticeError, match="PRACTICE-PLAN"):
+            part(other, month, approved_digest=given)
+
+
+def test_an_approval_without_its_own_digest_opens_nothing(make, built):
+    """The seal of the approval covers the digest: one that was changed in the database, or that is missing, is none."""
+    b = approved(make(Provider()))
+    saved, stamp = b.app.store.load(sid(b))
+    for forged in ("0" * 64, "", None, 7, "\ud800"):
+        b.app.store.save(sid(b), {**saved, "approvedDigest": forged}, stamp)
+        b.app = make(Provider())
+        assert refused(b.call("GET", PATH), 409, "not_approved") and built == []
+    b.app.store.save(sid(b), saved, stamp)
+    b.app = make(Provider())
+    assert b.call("GET", PATH).status == 200
+
+
+def test_back_to_an_earlier_approved_plan_opens_that_one(make, built):
+    b = approved(make(Provider()))
+    was = b.answers()["q_branches"]["values"]
+    b.answers()["q_branches"]["values"] = {"branches": 3}
+    assert refused(b.call("GET", PATH), 409, "not_approved")
+    space = b.app.spaces.get(sid(b))
+    space.identity = online.TestPhone(space.tenant, online.SUBJECT)  # its code can be used at once
+    assert b.approve().status == 200 and b.call("GET", PATH).status == 200
+    b.answers()["q_branches"]["values"] = was
+    assert b.call("GET", PATH).status == 200 and len(built) == 2
 
 
 def test_one_build_answers_all_three_addresses(make, built):
@@ -135,7 +175,7 @@ def test_only_the_services_own_plan_counts_and_nothing_the_browser_sends(make, b
 @pytest.mark.parametrize("name", ["practise", "company_records", "figures"])
 def test_an_answer_about_another_plan_is_not_shown_or_stored(make, built, monkeypatch, name):
     b = approved(make(Provider()))
-    monkeypatch.setattr(online_practice, name, lambda *args: {"planDigest": "0" * 64, "held": []})
+    monkeypatch.setattr(online_practice, name, lambda *args, **kw: {"planDigest": "0" * 64, "held": []})
     assert b.call("GET", PATH).status == 500 and stored(b) == (None, None)
 
 
@@ -213,7 +253,7 @@ def test_a_build_that_ends_after_start_again_leaves_nothing_behind(make, monkeyp
     old = b.app.spaces.get(sid(b))
     plan = old.approved_plan()
 
-    def late(plan, month):
+    def late(plan, month, approved_digest):
         b.app.spaces.drop(old.sid, b.app.store.erase)
         return answer(plan, n=1)
     monkeypatch.setattr(online_practice, "practise", late)
@@ -229,7 +269,7 @@ class Slow:
         self.go, self.inside, self.now, self.most = threading.Event(), threading.Semaphore(0), 0, 0
         monkeypatch.setattr(online_practice, "practise", self)
 
-    def __call__(self, plan, month):
+    def __call__(self, plan, month, approved_digest):
         self.now += 1
         self.most = max(self.most, self.now)
         self.inside.release()
@@ -294,7 +334,7 @@ def test_one_judge_holds_one_place_in_the_line(make, monkeypatch):
 def test_builds_count_as_messages_of_the_day(make, monkeypatch):
     calls = []
 
-    def broken(plan, month):
+    def broken(plan, month, approved_digest):
         calls.append(1)
         raise KeyError("inside detail")
     monkeypatch.setattr(online_practice, "practise", broken)
@@ -308,10 +348,10 @@ def test_builds_count_as_messages_of_the_day(make, monkeypatch):
 def test_a_failed_build_gives_its_place_back(make, monkeypatch):
     app = make(Provider())
     b = approved(app)
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: 1 / 0)
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: 1 / 0)
     for _ in range(online_practice.WAITING + 3):
         assert b.call("GET", PATH).status == 500
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, n=1))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: answer(plan, n=1))
     assert b.call("GET", PATH).json["n"] == 1
 
 
@@ -319,7 +359,7 @@ def test_a_failed_build_gives_its_place_back(make, monkeypatch):
 def test_a_plan_that_cannot_be_built_gets_the_plain_answer_once(make, monkeypatch, capfd):
     calls = []
 
-    def no(plan, month):
+    def no(plan, month, approved_digest):
         calls.append(1)
         raise PracticeError("PRACTICE-PLAN", "tools: entity Al Noor Trading at /entities/3")
     monkeypatch.setattr(online_practice, "practise", no)
@@ -348,14 +388,14 @@ def test_a_month_that_cannot_be_made_says_nothing_of_the_inside(make, monkeypatc
 
 def test_the_engine_name_never_leaves(make, monkeypatch):
     b = approved(make(Provider()))
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, x="ERPNext"))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: answer(plan, x="ERPNext"))
     r = b.call("GET", PATH)
     assert r.status == 500 and b"ERPNext" not in r.raw
 
 
 def test_an_answer_over_the_size_is_neither_sent_nor_stored(make, monkeypatch):
     b = approved(make(Provider()))
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, x="y" * online_practice.MOST))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: answer(plan, x="y" * online_practice.MOST))
     assert refused(b.call("GET", PATH), 409, "PRACTICE-PLAN") and len(stored(b)[0]) < 1000
 
 

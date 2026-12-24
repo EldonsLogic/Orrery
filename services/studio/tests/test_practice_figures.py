@@ -18,8 +18,8 @@ for _sub in ("services/discovery", "services/discovery/templates"):
 from jsonschema import Draft202012Validator  # noqa: E402
 
 from services.datasets.plan_month import sample_month  # noqa: E402
-from services.studio.practice import PracticeError, practise, release  # noqa: E402
-from services.studio.practice.figures import figures  # noqa: E402
+from services.studio.practice import PracticeError, figures as figures_mod  # noqa: E402
+from test_practice import digest_of, plan as any_plan, practise, release  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
 from instantiate import instantiate  # noqa: E402
 from interview.apply_answers import apply_answers  # noqa: E402
@@ -74,6 +74,10 @@ def expected(month, waiting: set) -> dict:
             "purchases": sum((n for i, (n, _) in bills.items() if i not in waiting), Decimal(0)),
             "purchases_all": sum(n for n, _ in bills.values()),
             "payables": sum((n + v for i, (n, v) in bills.items() if i not in waiting), Decimal(0))}
+
+
+def figures(plan, month, released=()):
+    return figures_mod.figures(plan, month, released, approved_digest=digest_of(plan))
 
 
 def by_metric(rows) -> dict:
@@ -235,3 +239,12 @@ def test_no_engine_name_and_amounts_are_text():
     assert not ENGINE_NAME.search(json.dumps(out, ensure_ascii=False))
     for kpi in out["home"]["kpis"]:
         assert "count" in kpi["value"] or isinstance(kpi["value"]["amount"], str)
+
+
+def test_figures_of_a_plan_that_is_not_the_approved_one_are_refused():
+    plan, month = made("ae", "AED", False)
+    for digest in (digest_of(any_plan()), None, ""):
+        with pytest.raises(PracticeError, match="PRACTICE-PLAN"):
+            figures_mod.figures(plan, month, approved_digest=digest)
+    with pytest.raises(TypeError):
+        figures_mod.figures(plan, month)

@@ -327,6 +327,8 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     except (SimulatorError, review.ReviewError) as exc:
         raise PracticeError("PRACTICE-MONTH", f"month: {exc.code}") from None
     _need(report["status"] == "completed", "run stopped")
+    if any(s["outcome"] == "held" and s["stage"] == "create" for s in report["steps"]):   # no draft, so nothing to list or release
+        raise PracticeError("PRACTICE-PLAN", "run: a draft waits for a person")
     drafts = {s["sourceId"]: s["recordId"] for s in report["steps"] if s["stage"] == "create"}
     postings = {s["sourceId"].split(":", 2)[2]: s["sourceId"] for s in report["steps"] if s["outcome"] == "held" and drafts[s["sourceId"]]}
     waiting = sorted([i for i, d in sample.docs.items() if d.get("rules")] + list(postings), key=lambda i: sample.docs[i]["date"])

@@ -88,7 +88,7 @@ describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice
     expect(JSON.parse(String(init.body))).toEqual({ ids: ['BILL-0001'] });
     expect(button('Approve Supplier invoice BILL-0001')).toBeUndefined();
     const status = host.querySelector('[role="status"]')!;
-    expect(status.textContent).toBe('Supplier invoice BILL-0001 is approved.14 items still wait.');
+    expect(status.textContent).toBe('Supplier invoice BILL\u20110001 is approved.14 items still wait.');
     expect(document.activeElement!.textContent).toBe(m.waiting.title);
     expect(document.activeElement!.closest('section')!.contains(status)).toBe(true);
     expect(host.textContent).toContain('You have approved 1 item so far.');

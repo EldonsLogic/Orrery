@@ -20,10 +20,11 @@ for _sub in ("services/discovery", "services/discovery/templates"):
 
 from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio import practice  # noqa: E402
-from services.studio.practice import PracticeError, build, month as month_mod, practise, release  # noqa: E402
+from services.studio.practice import PracticeError, build, month as month_mod  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
 from simulator import simulated_port  # noqa: E402
-from build_state.canon import content_digest  # noqa: E402
+from build_state.canon import content_digest, plain  # noqa: E402
+from build_state.errors import BuildStateError  # noqa: E402
 from build_state.machine import BuildStateMachine  # noqa: E402
 from instantiate import instantiate  # noqa: E402
 from interview.apply_answers import apply_answers  # noqa: E402
@@ -42,6 +43,22 @@ def plan(limit="75000", country="ae", currency="AED", branches=1, no=(), **answe
                          {"q_sales_order_threshold": limit, "q_sales_approver": "owner", **dict.fromkeys(no, False)})
     assert not done.held
     return done.blueprint
+
+
+def digest_of(bp):
+    """What the calling server holds for the plan the owner approved. A plan that has none is refused before it is compared."""
+    try:
+        return content_digest(plain(bp))
+    except BuildStateError:
+        return "unreadable"
+
+
+def practise(bp, month):
+    return practice.practise(bp, month, approved_digest=digest_of(bp))
+
+
+def release(bp, month, ids):
+    return practice.release(bp, month, ids, approved_digest=digest_of(bp))
 
 
 def line(item, quantity, unit_price):
@@ -132,6 +149,40 @@ def test_the_digest_is_the_one_the_owner_approved(done):
     assert done["planDigest"] == content_digest(plan())
 
 
+def edited(bp):
+    bp["approvals"][0]["conditions"][0]["value"] = "999999999"
+    return bp
+
+
+@pytest.mark.parametrize("approved", [lambda: content_digest(plan(limit="50000")), lambda: content_digest(plan()), lambda: None, lambda: ""],
+                         ids=["another plan", "the plan before it was edited", "none", "empty"])
+@pytest.mark.parametrize("call", ["practise", "release"])
+def test_a_plan_that_is_not_the_approved_one_is_refused_before_anything_runs(call, approved, monkeypatch):
+    monkeypatch.setattr(practice, "make_tools", lambda *a: pytest.fail("ran"))
+    bp = edited(plan())
+    with pytest.raises(PracticeError) as e:
+        if call == "practise":
+            practice.practise(bp, small_month(), approved_digest=approved())
+        else:
+            practice.release(bp, small_month(), [], approved_digest=approved())
+    assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "plan: not the approved one")
+
+
+def test_the_approved_digest_must_be_given():
+    with pytest.raises(TypeError):
+        practice.practise(plan(), small_month())
+    with pytest.raises(TypeError):
+        practice.release(plan(), small_month(), [])
+
+
+def test_a_build_that_drops_another_number_of_fields_than_it_names_is_refused(monkeypatch):
+    real = build.PracticeSession.apply
+    monkeypatch.setattr(build.PracticeSession, "apply", lambda self, *a: {**real(self, *a), "droppedFields": 0})
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), small_month())
+    assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "build: fields left out")
+
+
 # ---- the month
 def test_sales_and_purchases_match_and_every_posting_and_the_large_order_wait(done):
     got = rows(done)
@@ -175,6 +226,13 @@ def test_orders_wait_only_above_the_plans_own_limits():
     vat = small_month(tax=("VAT", "0.05"))
     vat["documents"]["sales_order"] = [order("AT", "600")]   # 75,000 and 5% VAT is above the limit
     assert practise(plan(vat_registered=True), vat)["held"][0]["amount"] == "78750.00"
+
+
+def test_an_order_exactly_on_an_at_or_above_limit_is_held():
+    bp, m = plan(), small_month()
+    bp["approvals"][0]["conditions"][0]["op"] = "gte"
+    m["documents"]["sales_order"] = [order("AT", "600"), order("UNDER", "599")]   # 75,000.00 and 74,875.00
+    assert [h["id"] for h in practise(bp, m)["held"] if h["kind"] == "sales_order"] == ["AT"]
 
 
 def test_a_rule_this_code_cannot_read_holds_the_order():
@@ -227,6 +285,20 @@ def test_a_payment_is_not_released_before_its_invoice():
 def test_a_payment_goes_with_its_invoice_and_the_invoice_may_go_alone(ids):
     out = release(plan(), small_month(), ids)
     assert out["released"] == ids and not set(ids) & {h["id"] for h in out["held"]}
+
+
+@pytest.mark.parametrize("tool", ["sales_invoice.create", "payment.create"])
+def test_a_plan_that_makes_a_draft_itself_wait_is_refused(tool, monkeypatch):
+    real = practice.make_tools
+
+    def raised(bp):
+        tools = copy.deepcopy(real(bp))
+        next(t for t in tools["tools"] if t["name"] == tool)["risk_class"] = "R3"
+        return tools
+    monkeypatch.setattr(practice, "make_tools", raised)
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), small_month())
+    assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "run: a draft waits for a person")
 
 
 def test_releasing_nothing_is_the_same_month(done):

@@ -60,16 +60,16 @@ class Line:
             self._places.release()
 
 
-def _company(plan: dict, month: dict, approved, before) -> dict:
+def _company(plan: dict, month: dict, digest: str, approved, before) -> dict:
     """The practice page's part. The build does not depend on the approvals, so an approval keeps the one of `before`. When
     newer code makes the company again, an approval of an item that its month no longer holds is dropped."""
     made = before
     if made is None:
-        made = practise(plan, month)
+        made = practise(plan, month, approved_digest=digest)
         waiting = {h["id"] for h in made["held"]}
         approved = [i for i in approved if i in waiting]
     if approved:
-        now = release(plan, month, list(approved))
+        now = release(plan, month, list(approved), approved_digest=digest)
         made = {**made, "month": now["month"], "held": now["held"]}
     of = {d["id"]: d["against"] for kind in month["documents"].values() for d in kind if d.get("against")}  # an invoice's order, a payment's invoice
     return {**made, "held": [{**h, "against": of.get(h["id"])} for h in made["held"]],
@@ -77,13 +77,15 @@ def _company(plan: dict, month: dict, approved, before) -> dict:
 
 
 def make(plan: dict, digest: str, approved=(), before=None) -> tuple:
-    """(the answer as text, "" or the code of a refusal). `plan` is the service's own copy and `digest` the one its owner
-    approved; the month is made here too. `approved` are the ids a person approved so far and `before` the practice part of the
+    """(the answer as text, "" or the code of a refusal). `plan` is the service's own copy and `digest` the one of the
+    owner's approval, never worked out from this `plan`; the month is made here too. `approved` are the ids a person approved so far and `before` the practice part of the
     same plan, when there is one. A refusal is an answer: the same plan would be refused again."""
     try:
         month = sample_month(plan)
-        first = _company(plan, month, approved, before)
-        made = {"practice": first, "records": company_records(plan, month, first["approved"]), "figures": figures(plan, month, first["approved"])}
+        first = _company(plan, month, digest, approved, before)
+        ids = first["approved"]
+        made = {"practice": first, "records": company_records(plan, month, ids, approved_digest=digest),
+                "figures": figures(plan, month, ids, approved_digest=digest)}
         if any(made[part]["planDigest"] != digest for part in PARTS):
             raise RuntimeError("the practice company of another plan")
         text = json.dumps(made, ensure_ascii=True, allow_nan=False)

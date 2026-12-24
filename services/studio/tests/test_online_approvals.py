@@ -24,10 +24,10 @@ def small(monkeypatch):
     def company(plan, approved=()):
         calls.append(list(approved))
         return answer(plan, month={"approved": list(approved)}, held=[{"id": i} for i in ("INV-1", "INV-2", "SO-1") if i not in approved])
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: company(plan))
-    monkeypatch.setattr(online_practice, "release", lambda plan, month, ids: company(plan, ids))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: company(plan))
+    monkeypatch.setattr(online_practice, "release", lambda plan, month, ids, approved_digest: company(plan, ids))
     for name in ("company_records", "figures"):
-        monkeypatch.setattr(online_practice, name, lambda plan, month, ids: answer(plan, approved=list(ids)))
+        monkeypatch.setattr(online_practice, name, lambda plan, month, ids, approved_digest: answer(plan, approved=list(ids)))
     return calls
 
 
@@ -155,7 +155,7 @@ def test_an_item_that_newer_code_no_longer_holds_is_dropped(make, small, monkeyp
     b = approved(make(Provider()))
     release(b, "INV-1", "SO-1")
     monkeypatch.setattr(online_practice, "CODE", "another version")
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, held=[{"id": "INV-1"}]))
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: answer(plan, held=[{"id": "INV-1"}]))
     assert b.call("GET", PATH).json["approved"] == ["INV-1"]
 
 
@@ -251,7 +251,7 @@ def test_a_fault_leaves_the_company_as_it_was(make, small, monkeypatch, capfd, e
     release(b, "INV-1")
     row = kept(b)
 
-    def fail(*args):
+    def fail(*args, **kw):
         raise exc
     monkeypatch.setattr(online_practice, "release", fail)
     r = release(b, "INV-2")

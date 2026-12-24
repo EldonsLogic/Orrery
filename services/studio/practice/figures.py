@@ -207,9 +207,10 @@ def _home(books: _Books) -> dict:
                            "amount": {"amount": h["amount"], "currency": h["currency"]}, "reason": h["reason"]} for h in books.held]}
 
 
-def figures(plan: dict, month: dict, released=()) -> dict:
-    """`month` is the sample month of the plan, `released` the ids a person has approved so far. Raises PracticeError."""
-    result = release(plan, month, list(released))   # checks the plan, the month and the ids; says what still waits
+def figures(plan: dict, month: dict, released=(), *, approved_digest: str) -> dict:
+    """`month` is the sample month of the plan, `released` the ids a person has approved so far and `approved_digest` the digest
+    of the plan the owner approved. Raises PracticeError."""
+    result = release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
     checked, digest = check_plan(plan)
     books = _Books(checked, month, result)
     return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,

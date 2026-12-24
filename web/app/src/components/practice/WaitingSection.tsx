@@ -81,7 +81,7 @@ export function WaitingSection({ held, approved, vat, desk }: { held: ReadonlyAr
   const said = (): ReactNode => {
     if (!result) return null;
     if (result.kind === 'approved') {
-      const what = result.items.length === 1 ? t('said.one', { item: name(result.items[0]!) }) : t('said.many', { count: result.items.length });
+      const what = result.items.length === 1 ? t('said.one', { item: whole(result.items[0]!) }) : t('said.many', { count: result.items.length });
       return <Alert role="presentation" tone="success" icon={<Icon name="statusDone" />} title={what}>{t('said.left', { count: held.length })}</Alert>;
     }
     return (

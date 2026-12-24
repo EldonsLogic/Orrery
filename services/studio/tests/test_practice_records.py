@@ -8,15 +8,19 @@ from itertools import product
 
 import pytest
 
-from test_practice import TEMPLATE, apply_answers, instantiate, plan, sample_month
-from services.studio.practice import PracticeError, practise, release
-from services.studio.practice.records import MASTERS, VERBS, company_records
+from test_practice import TEMPLATE, apply_answers, digest_of, instantiate, plan, practise, release, sample_month
+from services.studio.practice import PracticeError, records
+from services.studio.practice.records import MASTERS, VERBS
 from services.studio.server import ENGINE_NAME
 
 COUNTRIES = [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")]
 VAT = {"not registered": {}, "registered": {"vat_registered": True}, "prices include VAT": {"vat_registered": True, "inside": True}}
 PARTS_OFF = {"q_quotes": "sales_quote", "q_price_lists": "price_list", "q_stock_transfers": "stock_transfer"}
 FULL = {"sales_order", "sales_invoice", "purchase_order", "purchase_invoice", "payment", *MASTERS}   # what the month has records of
+
+
+def company_records(bp, month, released=()):
+    return records.company_records(bp, month, released, approved_digest=digest_of(bp))
 
 
 def changed(answers, country="ae", currency="AED", inside=False, **company):
@@ -150,6 +154,19 @@ def test_it_says_what_it_is_in_both_languages_with_no_engine_word_and_no_float()
             [walk(x) for x in v]
     walk(out)
     assert not ENGINE_NAME.search(json.dumps(out, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("approved", [lambda: digest_of(plan(limit="50000")), lambda: digest_of(plan()), lambda: None, lambda: ""],
+                         ids=["another plan", "the plan before it was edited", "none", "empty"])
+def test_records_of_a_plan_that_is_not_the_approved_one_are_refused(approved, monkeypatch):
+    monkeypatch.setattr(records, "make_tools", lambda *a: pytest.fail("ran"))
+    bp = plan()
+    bp["approvals"][0]["conditions"][0]["value"] = "999999999"
+    with pytest.raises(PracticeError) as e:
+        records.company_records(bp, sample_month(plan()), approved_digest=approved())
+    assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "plan: not the approved one")
+    with pytest.raises(TypeError):
+        records.company_records(bp, sample_month(plan()))
 
 
 def test_an_id_that_does_not_wait_and_the_engines_name_are_refused():

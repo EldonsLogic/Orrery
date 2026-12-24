@@ -130,6 +130,7 @@ class Space(DiscoveryRuntime):
         # What this judge decided (see `_seen`): it outlives a restart, the sealed log does not. The latest approval, and every
         # plan that was rejected or sent back, so that no later answer can make one of those open to approval again.
         self.approved, self.sent_back = None, {state: [] for state in SENT_BACK}
+        self.given = []  # the digests of the plans this judge approved: the stored one, then those of this process
         self.talked = {"turns": [], "older": False}  # what the chat page shows again; replaced whole, never changed in place
         saved, stamp = store.load(sid)
         if isinstance(saved, dict):
@@ -143,6 +144,10 @@ class Space(DiscoveryRuntime):
                 self._keep(*(x for x in turns if isinstance(x, list) and len(x) == 2 and x[0] in SPEAKERS and isinstance(x[1], str)),
                            older=saved.get("older") is True)
                 self.approved = saved["approved"] if isinstance(saved.get("approved"), str) else None
+                digest = saved.get("approvedDigest")
+                if self.approved and isinstance(digest, str) and digest.isascii() \
+                        and hmac.compare_digest(self.approved.encode("utf-8", "surrogatepass"), self._sealed(digest).encode()):
+                    self.given = [digest]
                 for state in SENT_BACK:
                     self.sent_back[state] = [x for x in saved[state] if isinstance(x, str)] if isinstance(saved.get(state), list) else []
                 if isinstance(stamp, str):
@@ -239,20 +244,29 @@ class Space(DiscoveryRuntime):
                 f["detail"] = mask(f["detail"])
             data["said"] = {k: mask(v) for k, v in data["said"].items()}
             self.store.save(self.sid, {"session": data, "thread": thread, **self.talked,
-                                       "approved": self.approved, **self.sent_back}, self._stamps.get(session.id))
+                                       "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None, **self.sent_back}, self._stamps.get(session.id))
 
     def _seen(self, blueprint: dict, state: str = "approved") -> str:
         """What the owner read and decided on, sealed with the host's secret for this space: a value written into the
         database by hand, or copied from another space or another decision, is none. A rejection closes the plan at any
         price, the other two hold at the price shown, as in the flow."""
+        return self._sealed(content_digest(blueprint), state)
+
+    def _sealed(self, digest: str, state: str = "approved") -> str:
         price = () if state == "rejected" else (PLANNED_DIGEST,)
-        return self._keyed({"approved": "approval"}.get(state, state), self.sid, content_digest(blueprint), *price)
+        return self._keyed({"approved": "approval"}.get(state, state), self.sid, digest, *price)
 
     # ----- the practice company (online_practice.py) ----------------------------------------------------------------
     def approved_plan(self):
         """The plan as the answers make it now, when this judge approved exactly that plan; otherwise None."""
         draft = self.draft(self.principal)
-        return draft["blueprint"] if draft["status"] == "draft" and self._approved(draft["blueprint"]) else None
+        return draft["blueprint"] if draft["status"] == "draft" and self._approved(draft["blueprint"]) and self._given(draft["blueprint"]) else None
+
+    def _given(self, plan: dict) -> str:
+        """The digest that an approval of this judge was given on, when it is the one of `plan`; otherwise "", which the practice
+        package refuses."""
+        digest = content_digest(plan)
+        return next((given for given in self.given if given == digest), "")
 
     def _practice_seal(self, plan: dict, answer: str) -> str:
         """Ties a stored answer to this space, this plan and the code that made it, keyed with the host's secret."""
@@ -285,7 +299,7 @@ class Space(DiscoveryRuntime):
     def make_practice(self, plan: dict) -> tuple:
         """(the practice company, "" or the code of a refusal), stored for the next time in place of an earlier one."""
         approved = self._kept_approvals(plan)
-        answer, refused = online_practice.make(plan, content_digest(plan), approved)
+        answer, refused = online_practice.make(plan, self._given(plan), approved)
         return self._keep_practice(plan, answer, approved), refused
 
     def approve_items(self, plan: dict, made: dict, ids: list) -> tuple:
@@ -293,7 +307,7 @@ class Space(DiscoveryRuntime):
         approved = online_practice.approved_with(made, ids)
         if approved == made["practice"]["approved"]:
             return made, ""
-        answer, refused = online_practice.make(plan, content_digest(plan), approved, made["practice"])
+        answer, refused = online_practice.make(plan, self._given(plan), approved, made["practice"])
         return (json.loads(answer) if refused else self._keep_practice(plan, answer, approved)), refused
 
     def _live(self, blueprint: dict) -> str:
@@ -342,7 +356,8 @@ class Space(DiscoveryRuntime):
             state = self._live(draft["blueprint"])
             seal = self._seen(draft["blueprint"], state) if state in ("approved", *SENT_BACK) else None
             if state == "approved":
-                self.approved = seal
+                self.approved, digest = seal, content_digest(draft["blueprint"])
+                self.given = [*(d for d in self.given if d != digest), digest][-MAX_WORLDS:]
                 self.store.keep_practice(self.sid)  # a newly approved plan starts with a new practice company, nothing approved in it
             elif seal and seal not in self.sent_back[state]:
                 self.sent_back[state].append(seal)

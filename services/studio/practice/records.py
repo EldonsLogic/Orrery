@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 from ...datasets.loader import load_market
-from .build import NOTICES, STAND_IN, check_plan, checked_output, make_tools
+from .build import NOTICES, STAND_IN, PracticeError, check_plan, checked_output, make_tools
 from .month import INVOICES, ORDERS, check_month, minor_to_str, run_month, to_minor
 
 MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
@@ -52,9 +52,12 @@ def _steps(plan: dict, tools: list, entity: dict) -> tuple:
     return {"id": own["id"], "entity": entity["id"], "states": states}, gate, after
 
 
-def company_records(blueprint: dict, month: dict, released=()) -> dict:
-    """`month` is a sample month and `released` the ids the owner approved so far, as for `release`. Raises PracticeError."""
+def company_records(blueprint: dict, month: dict, released=(), *, approved_digest: str) -> dict:
+    """`month` is a sample month, `released` the ids the owner approved so far and `approved_digest` the digest of the plan the
+    owner approved, as for `release`. Raises PracticeError."""
     plan, digest = check_plan(blueprint)
+    if digest != approved_digest:
+        raise PracticeError("PRACTICE-PLAN", "plan: not the approved one")
     tools = make_tools(plan)
     sample = check_month(month, plan)
     _, held, released = run_month(plan, sample, tools, digest, released)

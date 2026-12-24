@@ -110,8 +110,11 @@ The online demo now has every page in one menu, questions and payment reminders 
   sub-pages in both languages and counts.
 - Merged `main` at 291992503, #955 at 2707623cd, #959 at 9afc09bc1 and #958 at 6912d6f69. The example of the chat says in one sentence that the company keeps a minimum stock,
   so a judge sees what runs low until the order to the supplier is approved. Ask has a question for it: each low item with what is left and its reorder level.
-- `test_ten_judges_in_one_room_are_never_refused` failed once on GitHub: ten pages at the same moment took longer than the two seconds a request waits for a place there. The
-  test now checks the places alone; the two seconds have tests of their own.
+- `test_ten_judges_in_one_room_are_never_refused` failed once on GitHub: ten pages at the same moment took longer than the two seconds a request waits for a place there. It is
+  now `test_there_are_places_enough_for_ten_judges_in_one_room`; the time belongs to the load test on the host. The Studio step on GitHub prints its 25 slowest tests.
+- A page that is only read asks a busy service again by itself: after the time the answer names, five times with growing gaps, then the page offers Try again. An approval, a
+  code, a question or a deletion goes out once and the judge reads the answer.
+- Merged #954 at 1195ce487 (two example bands, no line about a UAE invoice), then `main` with #955 and #954.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

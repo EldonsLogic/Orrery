@@ -10,7 +10,7 @@ import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
 import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
 import { BrokenPart, Beside, MadeUp, PracticeNotice, PracticeTables } from '../../../components/practice/PracticeParts';
-import practiceStyles from '../../../components/practice/PracticeParts.module.css';
+import partStyles from '../../../components/practice/PracticeParts.module.css';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
@@ -104,7 +104,7 @@ function PracticeReports({ data }: { data: Figures }) {
       port={port}
       periods={periods}
       notice={<><PracticeNotice count={fresh.waiting} more={which ?? undefined} />{which === null ? <BrokenPart /> : null}</>}
-      chosen={practiceStyles.chosen}
+      chosen={partStyles.chosen}
       beside={beside}
       after={after}
     />

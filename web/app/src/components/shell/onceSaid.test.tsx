@@ -99,9 +99,9 @@ const OWN: Record<string, (m: Words) => string> = {
   manufacturing: (m) => m.manufacturing.sampleNotice, 'manufacturing/boms': (m) => m.manufacturing.sampleNotice, payroll: (m) => m.payroll.sampleNotice, 'payroll/runs/*/payslips/*': (m) => m.payroll.payslip.sample,
   'settings/users': (m) => m.settingsUsers.sample, 'console/components': (m) => m.console.factory.demoNote, 'console/packs': (m) => m.console.packs.sampleNote, 'console/controls': (m) => m.demoControls.intro,
 };
-/** Counts the elements whose whole text is `words`, whatever stands in place of `{…}`. */
+/** Counts the elements whose text is `words`, whatever stands in place of `{…}`, or starts with them as a sentence. */
 const count = (main: Element, words: string) => {
-  const like = new RegExp(`^${words.replace(/<\/?\w+>/g, '').replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '.+')}$`);
+  const like = new RegExp(`^${words.replace(/<\/?\w+>/g, '').replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '.+')}(?: .*)?$`);
   const plain = (e: Element) => e.textContent!.replace(/[\u2066-\u2069]/g, '').trim();
   return [...main.querySelectorAll('*')].filter((e) => like.test(plain(e)) && ![...e.children].some((c) => like.test(plain(c)))).length;
 };

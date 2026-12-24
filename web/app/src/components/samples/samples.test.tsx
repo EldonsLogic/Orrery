@@ -159,9 +159,9 @@ describe('tax invoice and receipt', () => {
     await mount(<DocumentSamples />);
     expect(frame().getAttribute('sandbox')).toBe('');
     // The product's own document; on screen a margin above and below it, and the band that marks it as an example.
-    const shown = (html: string) => expect(frame().getAttribute('srcdoc')!.replace(/<style>[^<]*sample-band[^<]*<\/style>/, '').replace(/<div class="sample-band"[\s\S]*?<\/div>/, '')).toBe(html);
+    const shown = (html: string) => expect(frame().getAttribute('srcdoc')!.replace(/<style>[^<]*sample-band[^<]*<\/style>/, '').replace(/<div class="sample-band[\s\S]*?<\/div>/g, '')).toBe(html);
     shown(saudi.html);
-    expect(frame().getAttribute('srcdoc')).toContain('body{padding-block:14mm}');
+    expect(frame().getAttribute('srcdoc')).toContain('body{padding-block:8mm}');
     const paper = host.querySelector<HTMLElement>('[role="region"]')!; // scrolls sideways on a phone, by keyboard too
     expect(paper.tabIndex).toBe(0);
     expect(paper.dir).toBe('rtl'); // the paper reads from the right, so a phone opens on its title and totals
@@ -174,36 +174,44 @@ describe('tax invoice and receipt', () => {
     expect(host.querySelector('dl')).toBeNull();
   });
 
-  it.each(['en', 'ar'] as const)('carries inside each document, on screen and in print, the band in both languages (%s)', async (locale) => {
+  it.each(['en', 'ar'] as const)('carries the band inside the page of each document and again at its QR code or total, on screen and in print (%s)', async (locale) => {
     await mount(<DocumentSamples />, locale);
     for (const kind of values()) {
       choose(kind);
-      const band = doc().body.firstElementChild!;
-      expect(band.getAttribute('role')).toBe('note');
-      expect([...band.querySelectorAll('p')].map((p) => [p.lang, p.dir, p.textContent])).toEqual([
-        ['ar', 'rtl', 'مثال، ليست وثيقة ضريبية صالحة'],
-        ['en', 'ltr', 'Example, not a valid tax document'],
-      ]);
-      const css = [...doc().querySelectorAll('style')].map((e) => e.textContent!).find((c) => c.includes('.sample-band'))!;
+      const shown = doc();
+      const bands = [...shown.querySelectorAll('.sample-band')];
+      expect(bands).toHaveLength(2);
+      for (const band of bands) {
+        expect(band.getAttribute('role')).toBe('note');
+        expect([...band.querySelectorAll('p')].map((p) => [p.lang, p.dir, p.textContent])).toEqual([
+          ['ar', 'rtl', 'مثال، ليست وثيقة ضريبية صالحة'],
+          ['en', 'ltr', 'Example, not a valid tax document'],
+        ]);
+      }
+      const [top, short] = bands as [Element, Element];
+      expect(shown.querySelector('.document-page')!.firstElementChild).toBe(top); // a picture cut to the page keeps it
+      // Directly under the QR code, outside its quiet zone; where there is no code, directly under the total.
+      expect(short.previousElementSibling!.className).toBe(kind === 'saudi' ? 'qr-clear-zone' : 'totals-table');
+      expect(short.closest(kind === 'saudi' ? '.qr-panel' : '.summary-totals-cell')).not.toBeNull();
+      const css = [...shown.querySelectorAll('style')].map((e) => e.textContent!).find((c) => c.includes('.sample-band'))!;
       expect(css.split('@media screen')[0]).toContain('.sample-band{'); // outside the screen rules, so it prints too
-      expect(css).not.toMatch(/#[0-9a-f]{3}|rgb|display:\s*none/i);
+      expect(css).not.toMatch(/#[0-9a-f]{3}|rgb|display:\s*none|position:|[^-](left|right):/i);
     }
   });
 
-  it('offers the documents the samples hold, and says so when the UAE invoice is not one of them (CMP-046)', async () => {
+  it('offers only the documents the samples hold, without a word about one they do not', async () => {
     await mount(<DocumentSamples data={{ saudi, receipt }} />);
     expect(values()).toEqual(['saudi', 'receipt']);
-    expect(text()).toContain('The UAE tax invoice follows once its checks are done.');
+    expect(text()).not.toMatch(/UAE|Emirates/);
     await mount(<DocumentSamples data={{ saudi, uae: saudi, receipt }} />);
     expect(values()).toEqual(['saudi', 'uae', 'receipt']);
-    expect(text()).not.toContain('follows once');
     choose('uae');
     expect(doc().querySelector('.sample-band')).not.toBeNull();
   });
 
   it.each([
-    ['en', 'Preview: these examples were made in a test. A native Arabic reader has not yet checked the wording. This example was not sent to a tax authority.'],
-    ['ar', 'معاينة: أُعدّت هذه الأمثلة في اختبار. لم يراجع قارئ لغته الأم العربية صياغتها بعد. لم يُرسل هذا المثال إلى أي هيئة ضريبية.'],
+    ['en', 'Preview: these examples were made in a test. A native Arabic reader has not checked the wording. This example was not sent to a tax authority.'],
+    ['ar', 'معاينة: أُعدّت هذه الأمثلة في اختبار. لم يراجع قارئ لغته الأم العربية صياغتها. لم يُرسل هذا المثال إلى أي هيئة ضريبية.'],
   ] as const)('says above the document that it was made in a test (%s)', async (locale, note) => {
     await mount(<DocumentSamples />, locale);
     const p = [...host.querySelectorAll('p')].find((e) => e.textContent === note)!;
@@ -226,7 +234,7 @@ describe('tax invoice and receipt', () => {
     const frame = host.querySelector('iframe')!;
     const sheet = readFileSync(join(__dirname, 'Samples.module.css'), 'utf8').match(/\.sheet \{[^}]*?block-size: (\d+)px/)!;
     expect([frame.style.transform, paper.style.blockSize]).toEqual(['scale(0.5)', `${Number(sheet[1]) / 2}px`]); // the whole page, half as large
-    const banded = () => doc().body.firstElementChild!.className === 'sample-band';
+    const banded = () => doc().querySelector('.document-page')!.firstElementChild!.className === 'sample-band';
     expect(banded()).toBe(true);
     expect(text()).not.toContain(sideways);
     const button = [...host.querySelectorAll('button')].find((b) => b.textContent === full)!;
@@ -307,6 +315,11 @@ describe('notifications', () => {
     await settle();
     expect(document.activeElement).toBe(again);
     expect(status.isConnected && status.textContent).toContain('14 items need your approval.');
+  });
+  it.each(['en', 'ar'] as const)('says once whose records these are (%s)', async (locale) => {
+    await mount(<NotificationsPage />, locale);
+    expect(items()).toBe(15);
+    expect(text().split(fixture.notices.company[locale])).toHaveLength(2);
   });
   it('shows one kind when it is chosen', async () => {
     await mount(<NotificationsPage />);

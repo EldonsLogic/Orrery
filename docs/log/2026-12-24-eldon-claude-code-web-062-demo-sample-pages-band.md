@@ -15,7 +15,9 @@ The partner's review of #954 answered (M1, M2, L1 to L4), with the UAE tax invoi
 - web/app/src/components/samples/FileCheck.tsx, Samples.module.css, web/app/messages/{en,ar}.json: date column, honest counts, wording
 
 ## Decisions
-- Partner on #954: show the Saudi invoice and the receipt with the band; hold the UAE invoice.
+- Partner on #954: show the Saudi invoice and the receipt with the band; hold the UAE invoice until CMP-046.
+- Founder's rule for the demo: the page lists only what it shows, so it says nothing about the UAE invoice.
+- Partner's M3: the band sits at the top of the document's page and again under the QR code, or under the total.
 
 ## Tokens or cost
 Unknown.

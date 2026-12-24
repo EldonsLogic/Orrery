@@ -142,8 +142,10 @@ def test_a_failed_request_gives_its_place_back(make, monkeypatch):
     assert [a.call("GET", "/v1/discovery/draft").status for _ in range(5)] == [500] * 5 and not app.pace._inside
 
 
-def test_ten_judges_in_one_room_are_never_refused(make, monkeypatch):
-    monkeypatch.setattr(pace, "PATIENCE", 60.0)   # the rule is about places; how long a page takes depends on the machine that runs this test
+def test_there_are_places_enough_for_ten_judges_in_one_room(make, monkeypatch):
+    """Places only: six are answered and four wait. Whether the wait stays within PATIENCE depends on the machine. That is measured elsewhere: the
+    load test runs on the host itself, and a page that is refused asks again by itself (web/app/src/demo/patient.ts)."""
+    monkeypatch.setattr(pace, "PATIENCE", 60.0)
     app = make(Provider())
     judges = [Browser(app).sign_in() for _ in range(10)]
     for j in judges:

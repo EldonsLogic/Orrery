@@ -358,7 +358,7 @@ jobs:
 
       - name: Studio API and static tests
         if: steps.filter.outputs.studio == 'true' && !cancelled()
-        run: python3 -m pytest services/studio/tests -q -n auto
+        run: python3 -m pytest services/studio/tests -q -n auto --durations=25
 
       # --- apps/engine ---
       - name: Install dependencies (apps/engine)

@@ -2354,6 +2354,7 @@
       "OA-011": "This is not your company.",
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
+      "busy": "The demo is busy at this moment. Nothing was recorded. Wait a few seconds, then try again.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
       "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
@@ -3862,9 +3863,8 @@
     "total": "Total",
     "vat": "VAT",
     "qrNote": "This is the phase 1 QR code of the Saudi e-invoicing rules.",
-    "note": "Preview: these examples were made in a test. A native Arabic reader has not yet checked the wording. This example was not sent to a tax authority.",
+    "note": "Preview: these examples were made in a test. A native Arabic reader has not checked the wording. This example was not sent to a tax authority.",
     "band": "Example, not a valid tax document",
-    "uaeLater": "The UAE tax invoice follows once its checks are done.",
     "unreadable": "This example could not be shown.",
     "fullSize": "Full size",
     "fit": "Fit the screen",

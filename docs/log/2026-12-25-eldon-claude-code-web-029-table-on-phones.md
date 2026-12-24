@@ -13,6 +13,10 @@ The shared table says when more is to a side, and keeps the first column in view
 - web/app/src/ui/tableEdges.ts (new) and its tests: measures what is hidden on each side
 - web/app/src/ui/ui.test.tsx, components/records/recordsDesign.test.tsx, components/crm/crm.test.tsx: updated to the new markup
 
+## Checked in a headless browser (built app, one page at a time)
+- Payroll runs, payroll run, Qatar file, record list, consent, work orders at 375, 768 and 1280, both languages, light and dark: measured; a selection viewed as pictures.
+- Found and fixed there: the table widened its parent on the CRM pipeline; a 192 px first column could never be held on a phone; the arrow covered titles; the fade cut through a title.
+
 ## Decisions
 - None. Script is used because CSS alone cannot apply the half-width rule or take the tab stop away.
 
@@ -20,4 +24,4 @@ The shared table says when more is to a side, and keeps the first column in view
 Unknown.
 
 ## Next step
-Draft PR, review by a different model. WEB-029 stays doing.
+Draft PR #1048, review by a different model. WEB-029 stays doing.

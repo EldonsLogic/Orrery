@@ -229,13 +229,16 @@ BEGIN
   RETURN 'ok';
 END $$;
 
--- The code was not sent after all: it closes and does not count for the day.
+-- The code was not sent after all: it closes and does not count for the day, unless somebody tried it meanwhile. Else a
+-- provider that is down would give a guesser new codes without end.
 CREATE FUNCTION channels.opt_in_unsent(p_tenant text, p_user text, p_id text, p_now double precision)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM channels.enter(p_tenant);
-  UPDATE channels.opt_in o SET closed_at = coalesce(o.closed_at, p_now), coded_at = NULL, address_sealed = NULL,
-    address_hash = NULL WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user;
+  UPDATE channels.opt_in o SET coded_at = NULL, address_hash = NULL WHERE o.opt_in_id = p_id
+    AND o.tenant_id = p_tenant AND o.user_id = p_user AND o.tries = 0 AND o.consent_id IS NULL;
+  UPDATE channels.opt_in o SET closed_at = coalesce(o.closed_at, p_now), address_sealed = NULL
+    WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user;
 END $$;
 
 -- The right code writes the consent and the link together, once. 'ok', 'wrong', 'taken' (another person's link has

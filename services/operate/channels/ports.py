@@ -134,7 +134,7 @@ class OptInStore(Protocol):
         number across all companies). Keeps the number sealed and the code only as a keyed hash."""
         ...
 
-    def unsent(self, person: Person, opt_in_id: str) -> None: ...  # the code did not go out: closed and not counted
+    def unsent(self, person: Person, opt_in_id: str) -> None: ...  # it did not go out: closed; counted only if tried
 
     def confirm(self, person: Person, opt_in_id: str, code: str, consent_id: str, purpose: str, *, tries: int) -> str:
         """The right code, once and in time, writes the consent and the link in one step: "ok", "wrong", "taken" (another

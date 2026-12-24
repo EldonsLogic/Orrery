@@ -235,11 +235,21 @@ def test_a_code_that_did_not_go_out_closes_and_does_not_count(w):
         assert answer == "ok"
         for person in (P2, OTHER):  # not theirs
             w.s.opt_ins.unsent(person, oid)
-        assert w.confirm(oid, code="000000", consent_id=f"w{i}") == "wrong"
+        assert w.coded(P1, A, oid=oid)[1] == "ok"  # still open
         w.s.opt_ins.unsent(P1, oid)
         assert w.confirm(oid) == "gone" and w.binding() is None
     assert [w.coded(P1, A, oid=f"m{i}", per_person=2)[1] for i in range(3)] == ["ok", "ok", "limited"]
     assert [w.coded(P2, A, oid=f"k{i}")[1] for i in range(2)] == ["ok", "limited"]
+
+
+def test_a_code_that_was_tried_counts_also_when_it_did_not_go_out(w):
+    """Else a provider that is down would give a guesser new codes without end."""
+    for i in range(2):
+        oid, answer = w.coded(P1, A, oid=f"n{i}", per_person=2)
+        assert answer == "ok" and w.confirm(oid, code="000000") == "wrong"
+        w.s.opt_ins.unsent(P1, oid)
+        assert w.confirm(oid, consent_id="c-next") == "gone"
+    assert w.coded(P1, B, oid="n2", per_person=2)[1] == "limited" == w.coded(P2, A, oid="n3", per_number=2)[1]
 
 
 def test_a_right_code_for_a_number_that_is_taken_is_no_try(w):

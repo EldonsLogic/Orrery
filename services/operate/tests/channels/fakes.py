@@ -291,7 +291,9 @@ class MemoryOptInStore:
         with self._lock:
             r = self._mine(person, opt_in_id)
             if r is not None:
-                r.update(closed=True, coded=None, phone=None)
+                r["closed"] = True
+                if not r["tries"] and r["consent"] is None:
+                    r.update(coded=None, phone=None)
 
     def _held_by(self, channel, phone):
         return next((b for (_, _, c), b in self.bindings._rows.items() if c == channel and b.address == phone), None)

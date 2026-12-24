@@ -80,6 +80,8 @@ describe('turns', () => {
       expect(out).toMatch(/href="\/records\/sales_order\/SO-00001\/?"/);
       expect(out).toMatch(/href="\/records\/sales_order\/SO-00002\/?"/);
       expect(out).toContain(messages[l].chat.sources.label);
+      // the link is named by what it shows, so it can be said aloud (WCAG 2.5.3)
+      expect(out).not.toMatch(/<a[^>]*aria-label=[^>]*href="\/records|<a[^>]*href="\/records[^>]*aria-label=/);
       expect(out).toContain('<bdi>Seshna</bdi>');
     });
   }
@@ -144,6 +146,20 @@ describe('composer and empty state', () => {
       expect(out).toContain(messages[l].chat.empty.title);
       expect(out).toMatch(/<button[^>]*>(?:(?!<\/button>).)*How much cash|<button[^>]*>(?:(?!<\/button>).)*النقد/);
       expect(out).not.toMatch(/>\s*Approve\s*</i);
+    });
+  }
+  it('on phones the greeting starts at the top, so the docked message box covers none of its buttons (WEB-062)', () => {
+    const phone = sheet.slice(sheet.indexOf('@media (max-width: 47.9375rem) {'));
+    expect(phone).toMatch(/\.empty \{[^}]*margin-block: 0 auto/);
+  });
+  it('lets go of the message box on a short screen or at 200% zoom, and keeps a focused prompt clear of it', () => {
+    expect(sheet).toMatch(/@media \(max-height: 30rem\), \(max-width: 47\.9375rem\) and \(max-height: 36rem\) \{\s*\.dock \{\s*position: relative/);
+    expect(sheet).toMatch(/\.prompt \{[^}]*scroll-margin-block-end:/);
+  });
+  for (const l of ['en', 'ar'] as const) {
+    it(`an empty message box follows the page's direction, so its hint starts where the text will (${l})`, () => {
+      const out = render(l, <Composer mode="ask" running={false} onMode={() => {}} onSend={() => true} onCancel={() => {}} />);
+      expect(/<textarea[^>]*>/.exec(out)?.[0]).not.toContain('dir=');
     });
   }
   it('keeps every size on the foundation roles (no px in the stylesheet)', () => {

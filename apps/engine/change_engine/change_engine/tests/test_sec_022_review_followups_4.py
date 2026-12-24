@@ -9,6 +9,7 @@ Synthetic data only.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import unittest
 from unittest import mock
@@ -268,7 +269,7 @@ def _relation_step(
     ptr = f"/entities/{pointer_entity}/relations/{rid}" if pointer is None else pointer
     if kind == "relation.add":
         phase, impact, ddl = 5, "data_shape", "additive"
-        defn: dict = {"id": rid, "kind": "many_to_one", "labels": {"en": rid, "ar": rid}}
+        defn: dict = {"id": rid, "kind": "reference", "labels": {"en": rid, "ar": rid}}  # BPL-033: the schema value
         if target is not _OMIT:
             defn["target"] = target
         params: dict = {"definition": defn}
@@ -277,7 +278,7 @@ def _relation_step(
         params = {"property": "/labels/en", "before": rid, "after": rid + "2"}
     else:  # relation.quarantine
         phase, impact, ddl = 15, "destructive", "none"
-        defn = {"id": rid, "kind": "many_to_one", "labels": {"en": rid, "ar": rid}}
+        defn = {"id": rid, "kind": "reference", "labels": {"en": rid, "ar": rid}}
         if target is not _OMIT:
             defn["target"] = target
         params = {"definition": defn}
@@ -1148,21 +1149,29 @@ class TestEntityAddInlineTargets(_AdapterPlanBase):
                         res,
                     )
 
-        # Positive control: entity.add with valid inline link field, string field, and relation plans ok.
-        good = _entity(
-            1,
-            "widget",
-            fields=[
-                {"id": "ref_item", "type": "link", "target": "item", "labels": {"en": "Item", "ar": "Item"}},
-                {"id": "note", "type": "string", "labels": {"en": "Note", "ar": "Note"}},
-            ],
-            relations=[
-                {"id": "rel_cust", "target": "customer", "kind": "many_to_one", "labels": {"en": "Cust", "ar": "Cust"}},
-            ],
-        )
+        # Positive control: entity.add with valid inline link field, string field, and relation plans ok on the in-memory
+        # adapter. The engine adapter blocks the inline relation itself (BPL-033: it creates no inline relation, so it
+        # refuses one rather than apply the entity without it); without the relation it plans ok there too.
+        def good(relations):
+            return _entity(
+                1,
+                "widget",
+                fields=[
+                    {"id": "ref_item", "type": "link", "target": "item", "labels": {"en": "Item", "ar": "Item"}},
+                    {"id": "note", "type": "string", "labels": {"en": "Note", "ar": "Note"}},
+                ],
+                relations=relations,
+            )
+
+        rel_cust = {"id": "rel_cust", "target": "customer", "kind": "reference", "labels": {"en": "Cust", "ar": "Cust"}}
         for name, adapter in self._adapters():
             with self.subTest(control="valid_inline", adapter=name):
-                res = self._plan_on_customer(adapter, [good], f"idemp_ent_ok_{name}")
+                res = self._plan_on_customer(adapter, [good([rel_cust])], f"idemp_ent_ok_{name}")
+                want = ("ok", None, "auto_approved") if name == "in_memory" else ("blocked", "unsupported_value_type", "rejected")
+                self.assertEqual((res["steps"][0]["disposition"], res["steps"][0].get("reasonCode"), res["verdict"]), want, res)
+        for name, adapter in self._adapters():
+            with self.subTest(control="valid_inline_no_relation", adapter=name):
+                res = self._plan_on_customer(adapter, [good([])], f"idemp_ent_ok_norel_{name}")
                 self.assertEqual(res["steps"][0]["disposition"], "ok", res)
                 self.assertEqual(res["verdict"], "auto_approved", res)
 
@@ -1287,6 +1296,18 @@ class TestSubjectIdMatchesPointer(_AdapterPlanBase):
             self.assertEqual(seen["in_memory"], seen["offline_engine"])
 
 
+def _older_engine_takes_type(adapter: ChangeEngineAdapter, step: dict):
+    """BPL-033 slice 2: the engine backend now refuses every `/type` change at plan (it writes none). The type-change
+    history these tests read is that of an older site, whose backend answered applied to a type change and wrote
+    nothing; this emulates that site. The in-memory adapter needs nothing."""
+    if adapter.frappe_backend is None or step["params"].get("property") != "/type":
+        return contextlib.nullcontext()
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch("change_engine.adapter.frappe_backend.unbuilt_definition_reason", return_value=None))
+    stack.enter_context(mock.patch.object(FrappeRuntimeBackend, "execute_step", lambda *a, **k: None))
+    return stack
+
+
 class TestTypeChangeHistoryRefusesOptions(_AdapterPlanBase):
     """Fix round 2 item 2: any earlier or same-artifact /type change defeats the non-link /options proof."""
 
@@ -1332,6 +1353,10 @@ class TestTypeChangeHistoryRefusesOptions(_AdapterPlanBase):
     ) -> None:
         inv = _inverse_for(base, target, [inv_step])
         art = _artifact([step], base=base, target=target, inverse=inv)
+        with _older_engine_takes_type(adapter, step):
+            self._plan_and_apply_gated(adapter, art, key)
+
+    def _plan_and_apply_gated(self, adapter: ChangeEngineAdapter, art: dict, key: str) -> None:
         pl = adapter.call("plan", _ctx(), {"artifact": art})
         self.assertTrue(pl["ok"], pl)
         self.assertEqual(pl["result"]["verdict"], "needs_gate_approval", pl)

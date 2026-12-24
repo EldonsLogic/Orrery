@@ -1,0 +1,183 @@
+"""WEB-062: the records of the practice company. They show the figures of the test month, whatever the owner answered."""
+from __future__ import annotations
+
+import copy
+import json
+from decimal import Decimal
+from itertools import product
+
+import pytest
+
+from test_practice import TEMPLATE, apply_answers, digest_of, instantiate, plan, practise, release, sample_month
+from services.studio.practice import PracticeError, records
+from services.studio.practice.records import MASTERS, VERBS
+from services.studio.server import ENGINE_NAME
+
+COUNTRIES = [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")]
+VAT = {"not registered": {}, "registered": {"vat_registered": True}, "prices include VAT": {"vat_registered": True, "inside": True}}
+PARTS_OFF = {"q_quotes": "sales_quote", "q_price_lists": "price_list", "q_stock_transfers": "stock_transfer"}
+FULL = {"sales_order", "sales_invoice", "purchase_order", "purchase_invoice", "payment", *MASTERS}   # what the month has records of
+
+
+def company_records(bp, month, released=()):
+    return records.company_records(bp, month, released, approved_digest=digest_of(bp))
+
+
+def changed(answers, country="ae", currency="AED", inside=False, **company):
+    """A plan of the interview with these answers. Unlike `plan`, any answer may be given."""
+    if country == "sa" and company.get("vat_registered"):
+        company["vat_number"] = "300000000000003"
+    base = instantiate(TEMPLATE, {"name_en": "Al Noor Trading", "name_ar": "النور للتجارة", "country": country, "currency": currency, **company},
+                       now="2026-12-24T00:00:00Z")
+    done = apply_answers(base, {**answers, **({"q_prices_include_vat": True} if inside else {})})
+    assert not done.held
+    return done.blueprint
+
+
+def many():
+    for (country, currency), (vat, how) in product(COUNTRIES, VAT.items()):
+        if country != "qa" or not how:   # our plans have no VAT in Qatar
+            yield f"{country}, {vat}", changed({}, country, currency, branches=3, **how)
+    for q in (*PARTS_OFF, "q_credit_limits", "q_reorder_levels", "q_finance_department"):
+        yield f"{q} no", changed({q: False, **({"q_quotes": False} if q == "q_price_lists" else {})})   # quotes need price lists
+    yield "all parts off", changed({q: False for q in (*PARTS_OFF, "q_credit_limits", "q_reorder_levels")})
+    yield "low limits", changed({"q_sales_order_threshold": "500", "q_po_threshold": "900", "q_discount_threshold": "0", "q_sales_approver": "owner"})
+    yield "other terms", changed({"q_customer_terms": 0, "q_supplier_terms": 90, "q_default_unit": "kg"}, languages=["en", "ar"])
+    yield "three decimals", changed({}, "ae", "KWD")
+
+
+PLANS = dict(many())
+
+
+def total(rows, field):
+    return sum((Decimal(r[field]["value"]) for r in rows if field in r), Decimal(0))
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_totals_of_each_type_are_the_figures_of_the_month(name):
+    bp = PLANS[name]
+    month = sample_month(bp)
+    try:
+        page = practise(bp, month)
+    except PracticeError:   # these plans are refused by the build step alone (review of package C, H1); the month itself runs
+        page = {**release(bp, month, []), "build": None}
+    before = company_records(bp, month)["rows"]
+    figures = {r["metric"]: r for r in page["month"]["rows"]}
+    for metric, kind, field in (("sales_net", "sales_invoice", "subtotal"), ("vat_output", "sales_invoice", "vat_amount"),
+                                ("purchases_net", "purchase_invoice", "subtotal"), ("vat_input", "purchase_invoice", "vat_amount")):
+        assert total(before[kind], field) == Decimal(figures[metric]["expected"]) == Decimal(figures[metric]["actual"]), metric
+    assert len(before["sales_invoice"] + before["purchase_invoice"] + before["payment"]) == page["month"]["documents"]
+    assert len(before["sales_order"] + before["purchase_order"]) == page["month"]["orders"]
+
+    # what waits here is what waits there: the same ids, amounts, reasons and people
+    held = {h["id"]: (h["amount"], h["currency"], h["reason"], h["approvers"]) for h in page["held"]}
+    waiting = {r["id"]: (*(r.get("total_amount") or r["amount"]).values(), r["waiting"]["reason"], r["waiting"]["approvers"])
+               for rows in before.values() for r in rows if "waiting" in r}
+    assert waiting == held and held
+    assert not any("outstanding_amount" in r or "paid_amount" in r for r in before["sales_invoice"] + before["purchase_invoice"])
+
+    after = company_records(bp, month, list(held))["rows"]
+    done = {r["metric"]: r["actual"] for r in release(bp, month, list(held))["month"]["rows"]}
+    assert total(after["sales_invoice"], "outstanding_amount") == Decimal(done["receivables"])
+    assert total(after["purchase_invoice"], "outstanding_amount") == Decimal(done["payables"])
+    assert not any("waiting" in r for rows in after.values() for r in rows)
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_every_record_fits_the_plan_and_adds_up(name):
+    bp = PLANS[name]
+    out = company_records(bp, sample_month(bp))
+    entities = {e["id"]: e for e in out["entities"]}
+    assert [(e["id"], e["labels"], [f["id"] for f in e["fields"]]) for e in out["entities"]] \
+        == [(e["id"], e["labels"], [f["id"] for f in e["fields"]]) for e in bp["entities"]]
+    assert {k for k, e in entities.items() if e["kind"] != "child"} == set(out["rows"])
+    assert {k for k, rows in out["rows"].items() if rows} == FULL   # an empty type stays empty
+    for kind, rows in out["rows"].items():
+        fields = {f["id"]: f for f in entities[kind]["fields"]}
+        flow = next((w for w in out["workflows"] if w["entity"] == kind and w["id"] == entities[kind].get("workflow")), None)
+        extra = {"id", "history", "waiting", "state", *(r["id"] for r in entities[kind].get("relations", []))}
+        assert len({r["id"] for r in rows}) == len(rows)
+        for r in rows:
+            assert set(r) - extra <= set(fields), r["id"]
+            assert not [f for f in fields.values() if f.get("required") and f["id"] not in r], r["id"]
+            assert (r.get("state") in [s["id"] for s in flow["states"]]) if flow else "state" not in r
+            assert not flow or next(s["waits"] for s in flow["states"] if s["id"] == r["state"]) == ("waiting" in r), r["id"]   # its colour
+            for f, v in ((fields[k], v) for k, v in r.items() if k in fields):
+                if f["type"] == "link":
+                    assert v in [x["id"] for x in out["rows"][f["target"]]], (r["id"], f["id"])
+                if f["type"] == "select":
+                    assert v in [o["value"] for o in f["options"]], (r["id"], f["id"])
+            if "lines" in r and kind != "price_list":
+                lines = total(r["lines"], "line_total") * (100 - Decimal(r.get("discount_percent", "0"))) / 100
+                inside = bp["compliance"]["vat"].get("pricesIncludeVat")
+                assert abs(lines - Decimal(r["total_amount" if inside else "subtotal"]["value"])) < Decimal("0.01")
+                assert total([r], "subtotal") + total([r], "vat_amount") == total([r], "total_amount")
+
+
+def test_a_released_invoice_shows_what_is_paid_and_owed_and_who_released_it():
+    bp = plan()
+    month = sample_month(bp)
+    by_id = {r["id"]: r for rows in company_records(bp, month, ["INV-0003", "INV-0004", "PAY-0002", "SO-0012"])["rows"].values() for r in rows}
+    owed = {i: (by_id[i]["paid_amount"]["value"], by_id[i]["outstanding_amount"]["value"], by_id[i]["state"]) for i in ("INV-0003", "INV-0004")}
+    assert owed == {"INV-0003": ("0.00", "2549.22", "submitted"), "INV-0004": ("4872.40", "0.00", "submitted")}   # PAY-0001 still waits
+    assert by_id["SO-0012"]["state"] == "approved" and by_id["SO-0014"]["state"] == "pending_approval"
+    assert [(h["event"], h.get("to"), h["by"]["en"]) for h in by_id["SO-0012"]["history"]] == [
+        ("state", "approved", "Owner"), ("state", "pending_approval", "The sample month"), ("created", None, "The sample month")]
+
+
+def test_the_rights_are_the_plans_own():
+    bp = plan()
+    out = company_records(bp, sample_month(bp))
+    may = {verb: {t["entity"] for t in out["tools"] if t["name"].endswith("." + verb) and "owner" in t["requires"]["roles"]} for verb in VERBS}
+    assert may["create"] == {"customer", "supplier", "item", "price_list", "sales_order", "purchase_order"}
+    assert may["list"] == set(out["rows"])
+    rep = next(t for t in out["tools"] if t["name"] == "customer.list")["field_access"]["hidden_by_role"]["sales_rep"]
+    assert rep == ["credit_limit"] and {"id": "sales_rep", "labels": bp["roles"][3]["labels"]} in out["roles"]
+
+
+def test_it_says_what_it_is_in_both_languages_with_no_engine_word_and_no_float():
+    bp = plan(branches=2)
+    before = copy.deepcopy(bp)
+    out = company_records(bp, sample_month(bp))
+    assert bp == before and out == company_records(bp, sample_month(bp))
+    assert out["standIn"] is True and out["realSystemBuilt"] is False and out["planDigest"] == practise(bp, sample_month(bp))["planDigest"]
+    assert out["notices"]["company"]["en"].startswith("Sample records for your plan.")
+    first = out["rows"]["customer"][0]
+    assert first["customer_name"]["en"] != first["customer_name"]["ar"] and first["city"] == {"en": "Abu Dhabi", "ar": "أبوظبي"}
+
+    def walk(v):
+        assert not isinstance(v, float)
+        if isinstance(v, dict):
+            assert ("en" in v) == ("ar" in v)
+            [walk(x) for x in v.values()]
+        elif isinstance(v, list):
+            [walk(x) for x in v]
+    walk(out)
+    assert not ENGINE_NAME.search(json.dumps(out, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("approved", [lambda: digest_of(plan(limit="50000")), lambda: digest_of(plan()), lambda: None, lambda: ""],
+                         ids=["another plan", "the plan before it was edited", "none", "empty"])
+def test_records_of_a_plan_that_is_not_the_approved_one_are_refused(approved, monkeypatch):
+    monkeypatch.setattr(records, "make_tools", lambda *a: pytest.fail("ran"))
+    bp = plan()
+    bp["approvals"][0]["conditions"][0]["value"] = "999999999"
+    with pytest.raises(PracticeError) as e:
+        records.company_records(bp, sample_month(plan()), approved_digest=approved())
+    assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "plan: not the approved one")
+    with pytest.raises(TypeError):
+        records.company_records(bp, sample_month(plan()))
+
+
+def test_an_id_that_does_not_wait_and_the_engines_name_are_refused():
+    bp = plan()
+    with pytest.raises(PracticeError, match="PRACTICE-RELEASE"):
+        company_records(bp, sample_month(bp), ["SO-0001"])
+    bp["entities"][0]["labels"]["en"] = "ERP" + "Next customer"
+    with pytest.raises(PracticeError, match="PRACTICE-TEXT"):
+        company_records(bp, sample_month(bp))
+
+
+def test_the_largest_plan_stays_within_the_size_the_route_may_send():
+    sizes = {n: len(json.dumps(company_records(bp, sample_month(bp)))) for n, bp in (("two", plan(branches=2)), ("fifty", plan(branches=50)))}
+    assert sizes["two"] < 130_000 and sizes["fifty"] < 200_000, sizes

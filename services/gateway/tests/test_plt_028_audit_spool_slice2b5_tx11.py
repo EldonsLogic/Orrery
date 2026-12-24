@@ -9,6 +9,7 @@ import dataclasses
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from gateway.spool import (  # noqa: E402
     BodyTooLarge, PlatformOperator, RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull,
 )
 from gateway.spool import admission, stops  # noqa: E402
+from gateway.spool.constants import STAFF_SUBJECT_PATTERN  # noqa: E402
 
 FIELDS, TS, OK, WAIT, INSTANCE, MIB = base.INTENT_FIELDS, base.TS, {"status": 200}, step7.WAIT, base.INSTANCE, 1024**2
 REASON, MARKER, FakeAuditStore, held = step7.REASON, step7.MARKER, step7.FakeAuditStore, step7.held
@@ -99,6 +101,7 @@ class ReconcileMissingTests(Tx11Case):
         refused = ((None, "no verified platform operator"), ("op-7", "no verified platform operator"),
                    (PlatformOperator("", True, True), "no verified platform operator"),
                    (PlatformOperator(7, True, True), "no verified platform operator"),
+                   (PlatformOperator("op 7", True, True), "no verified platform operator"),  # not a staff subject
                    *((dataclasses.replace(ADMIN, spool_admin=v),
                       "the operator does not have the spool-admin permission")
                      for v in (False, None, 1, "true")),
@@ -109,8 +112,10 @@ class ReconcileMissingTests(Tx11Case):
                 self.events.clear()
                 self.nothing_written(s, operator=operator)
                 self.assertEqual(self.events, [("reconcile_missing", {
+                    # README condition 16: only a staff subject of the contract is passed on ("" and 7 are not)
                     "operator": operator.operator_id if isinstance(getattr(operator, "operator_id", None), str)
-                    else "-malformed-", "audit_ids": ("lost1",), "reference": "INC-1",
+                    and re.fullmatch(STAFF_SUBJECT_PATTERN, operator.operator_id) else "-malformed-",
+                    "audit_ids": ("lost1",), "reference": "INC-1",
                     "result": "refused", "detail": why, "instance_id": INSTANCE, "stream": "tenant", "ts": TS})])
         self.events.clear()
         self.call(s, "lost1")
@@ -355,6 +360,7 @@ def _child(directory: str, point: str) -> None:
             os.kill(os.getpid(), signal.SIGKILL)
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
+    base.issue_on_use().start()
     with base.roomy_volume():
         SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=base.FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS,

@@ -320,3 +320,8 @@
     margin-inline-start: 0;
   }
 }
+
+.title:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}

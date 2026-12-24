@@ -69,7 +69,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           }}
           id="chat-input"
           className={styles.textarea}
-          dir="auto"
+          dir={text ? 'auto' : undefined} // an empty box keeps the page's direction: "auto" would set the Arabic hint from the left
           rows={1}
           value={text}
           maxLength={MAX_MESSAGE_LENGTH}

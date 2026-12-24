@@ -851,11 +851,17 @@ class FrappeRuntimeBackend:
         except FrappeBackendError:
             raise
         except Exception as exc:
-            raise FrappeBackendError(
+            err = FrappeBackendError(
                 "engine_unavailable",
                 stage="execute" if yielded else "acquire",
                 side_effect_free=not yielded,
-            ) from exc
+            )
+            # ERP-022: only the engine's own "this site does not exist" (init raises it when the site has no folder) is
+            # told apart; no detail goes into the response. Not limited to before the yield for the simulator: a failed
+            # init leaves it bound to that site, and its next session meets the missing site in the first query.
+            missing = getattr(f, "IncorrectSitePath", None)
+            err.site_missing = isinstance(missing, type) and isinstance(exc, missing)
+            raise err from exc
         finally:
             if switched:
                 try:
@@ -1044,11 +1050,26 @@ class FrappeRuntimeBackend:
                     (tenant_id,),
                     as_dict=True,
                 )
-        except Exception:
-            return None
+        except FrappeBackendError as exc:
+            # ERP-022: only a site that does not exist is "no state" (a new tenant's site may not exist yet). A missing
+            # table is made above and a missing row gives no rows. Any other failure is a refusal that can be retried:
+            # read as "new", provision_site would write defaults and the state copy over an existing site.
+            if getattr(exc, "site_missing", False):
+                return None
+            if exc.code != "engine_unavailable":
+                raise
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
         if not rows:
             return None
-        row = rows[0]
+        try:
+            return self._site_state_from_row(rows[0])
+        except Exception as exc:  # a copy that cannot be read is never taken for no copy
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
+
+    @staticmethod
+    def _site_state_from_row(row: Any) -> dict[str, Any]:
         if not isinstance(row, dict):
             keys = (
                 "tenant_id",

@@ -921,7 +921,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--regional-settings-only", metavar="SITE",
         help="Create nothing: check this existing site's System Settings time zone and country against its country_code "
              "and repair them, printing old and new values; users whose own zone is empty or Asia/Kolkata get the "
-             "country's. A site that holds records is refused, not changed, unless only users are wrong: their zone "
+             "country's (a user who chose Asia/Kolkata looks the same and is changed too; --dry-run is refused "
+             "here). A site that holds records is refused, not changed, unless only users are wrong: their zone "
              "converts only what they see and type, so they are repaired. Run it "
              "with the site's scheduler paused and no one signed in: a record made during the check is not seen. After "
              "company setup it usually only checks: setup leaves records, so a needed change is refused and listed.",
@@ -1071,6 +1072,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                                             f"{creds_path}: {lost}; remove the site and start again)") from failed
                 raise ProvisioningError(f"{failed} (the site exists; its credentials are kept in {creds_path}, mode 0600; "
                                         f"{advice})") from failed
+            if provisioner.created_credentials is not None and creds_path is None:
+                # Review item 13: without --credentials-file the site still exists; say so and what to do. A password
+                # this run generated is lost (never printed), so that site is removed; one the operator gave is kept.
+                site = config.site_name
+                if config.admin_password and provisioner.reached_settings_steps:
+                    advice = f"finish it with --ledger-settings-only {site} and --regional-settings-only {site}, or remove it"
+                elif config.admin_password:
+                    advice = "remove the site and start again"
+                else:
+                    advice = ("its generated admin password was not kept; remove the site and start again with "
+                              "--credentials-file")
+                raise ProvisioningError(f"{failed} (the site {site} exists; {advice})") from failed
             if creds_fd is not None:
                 try:
                     os.close(creds_fd)

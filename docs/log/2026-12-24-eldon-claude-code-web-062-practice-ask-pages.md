@@ -30,3 +30,4 @@ Unknown. No AI call.
 - "Which customer?" says so when an AI picked the question.
 - Links that stand alone are as high as a finger needs. Each button of a draft names its invoice for a screen reader.
 - The reminders page says that every name and figure is made up, and a copied text starts with a line that says it is a draft of a made-up company.
+- The partner's Low from #958: a test holds that a broken number of late invoices is not named on Home.

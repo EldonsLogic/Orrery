@@ -122,8 +122,8 @@ describe('fake port sample signer names', () => {
     const f = createFakePort({ staffId: 'staff-fixture-9', roles: ['founder'] });
     expect(await f.signOff(d('PD-sample-sa-240'), 'founder', '')).toEqual({ ok: true });
     const r = await f.list();
-    const d = r.ok ? r.drafts.find((x) => x.id === 'PD-sample-sa-240') : undefined;
-    expect(d?.signOffs.some((x) => /you/i.test(x.signerName))).toBe(false);
+    const signed = r.ok ? r.drafts.find((x) => x.id === 'PD-sample-sa-240') : undefined;
+    expect(signed?.signOffs.some((x) => /you/i.test(x.signerName))).toBe(false);
   });
 });
 

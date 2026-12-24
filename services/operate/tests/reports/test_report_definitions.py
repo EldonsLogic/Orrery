@@ -103,9 +103,53 @@ def raises(exc):
     return define
 
 
-class Hostile(dict):  # passes the dict check, then raises when a field is read
-    def get(self, *a):
+class TwoFaced(dict):  # `get()` answers the true roles, `[]` answers wider ones
+    def __getitem__(self, k):
+        return frozenset({"owner", "accountant"}) if k == "roles" else super().__getitem__(k)
+
+
+class Hostile(dict):  # `[]` raises
+    def __getitem__(self, k):
         raise RuntimeError("db secret")
+
+
+class Anyone(set):  # says that every set of viewers is within it
+    def __ge__(self, other):
+        return True
+
+
+class Text(str):  # not plain text: its comparison is its own code
+    def __eq__(self, other):
+        raise RuntimeError("db secret")
+
+    __hash__ = str.__hash__
+
+
+class Yes(str):  # text that says it equals anything
+    def __eq__(self, other):
+        return True
+
+    __hash__ = str.__hash__
+
+
+class Uncompared:  # a code that is not text, and raises when compared
+    def __eq__(self, other):
+        raise RuntimeError("db secret")
+
+
+class NoCode(MetricError):
+    def __init__(self):
+        Exception.__init__(self, "db secret")
+
+
+def coded(code):
+    e = MetricError("MET-001")
+    e.code = code
+    return e
+
+
+BAD_CODES = [NoCode(), coded(Text("MET-001")), coded(Uncompared())]
+
 
 
 @both
@@ -114,12 +158,29 @@ class Hostile(dict):  # passes the dict check, then raises when a field is read
     (raises(MetricError("MET-007")), "RPT-007"), (raises(OSError("db secret")), "RPT-007"),
     (lambda p, ref: None, "RPT-007"), (lambda p, ref: {}, "RPT-007"), (broken(id="sales.order_count"), "RPT-007"),
     (broken(unit="percent"), "RPT-007"), (broken(grain="year"), "RPT-007"), (broken(roles="owner"), "RPT-007"),
-    (lambda p, ref: Hostile(), "RPT-007"),
+    (lambda p, ref: TwoFaced(broken()(p, ref)), "RPT-007"), (lambda p, ref: Hostile(broken()(p, ref)), "RPT-007"),
+    (broken(roles=Anyone({"owner"})), "RPT-007"), (broken(roles=frozenset({"owner", 1})), "RPT-007"),
+    (broken(roles=frozenset({Text("owner")})), "RPT-007"), (broken(unit=Text("money")), "RPT-007"),
+    (broken(grain=Text("month")), "RPT-007"),
+    (broken(id=Yes("sales.nope")), "RPT-007"), (broken(unit=Yes("percent")), "RPT-007"),
+    (broken(grain=Yes("year")), "RPT-007"),
+    *[(raises(e), "RPT-007") for e in BAD_CODES],
 ])
 def test_a_definition_that_raises_or_is_malformed_refuses(how, define, code):
     got, text, calls = refusal(how, Public(define=define), OWNER, report("sales.revenue", viewers=("owner",)))
     assert got == code and "secret" not in text
     assert "load" not in calls  # refused before any event is read
+
+
+@pytest.mark.parametrize("error", BAD_CODES, ids=["no_code", "text_subclass", "not_text"])
+def test_a_metric_error_from_get_without_a_plain_code_refuses(error):
+    def get(*a, **k):
+        raise error
+
+    svc = Public()
+    svc.get = get
+    got, text, _ = refusal("run", svc, OWNER, report("sales.revenue"))
+    assert got == "RPT-007" and "secret" not in text
 
 
 @both

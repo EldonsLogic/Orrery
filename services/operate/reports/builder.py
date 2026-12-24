@@ -130,9 +130,10 @@ class ReportBuilder:
                 res = self._svc.get(p, m["ref"], {k: v for k, v in params.items() if k in keys},
                                     events=events, cache=cache)
             except MetricError as e:
-                if e.code == "MET-004":
+                code = getattr(e, "code", None)
+                if type(code) is str and code == "MET-004":
                     raise
-                raise ReportError("RPT-004" if e.code in ("MET-001", "MET-002") else "RPT-007") from None
+                raise ReportError(_refusal(code)) from None
             except Exception:  # event loader or other port failure: coded, no data in the message
                 raise ReportError("RPT-007") from None
             rows.append({"metric_id": res["metric_id"], "label_key": res["label_key"], "unit": res["unit"],
@@ -190,17 +191,24 @@ class ReportBuilder:
     # ---- helpers -----------------------------------------------------------------------------------------
     def _definition(self, p, ref) -> dict:
         """One metric definition, read with the rights of `p`. Call it only for an id in the catalog of `p`: for
-        any other id a failure here (RPT-007) would tell `p` that the id exists. Any doubt refuses."""
+        any other id a failure here (RPT-007) would tell `p` that the id exists. Any doubt refuses. Each field is
+        read once; the caller gets a fresh dict of exactly the values that were checked."""
         try:
             d = self._svc.definition(p, ref)
-            if not (isinstance(d, dict) and d.get("id") == ref and d.get("grain") in ("month", "as_of")
-                    and d.get("unit") in ("money", "count") and isinstance(d.get("roles"), (set, frozenset))):
+            if type(d) is not dict:
+                raise ReportError("RPT-007")
+            ident, grain, unit, roles = d["id"], d["grain"], d["unit"], d["roles"]
+            if not (type(ident) is str and ident == ref and type(grain) is str and grain in ("month", "as_of")
+                    and type(unit) is str and unit in ("money", "count") and type(roles) in (set, frozenset)):
+                raise ReportError("RPT-007")
+            roles = frozenset(roles)
+            if not all(type(x) is str for x in roles):
                 raise ReportError("RPT-007")
         except MetricError as e:
-            raise ReportError("RPT-004" if e.code in ("MET-001", "MET-002") else "RPT-007") from None
+            raise ReportError(_refusal(getattr(e, "code", None))) from None
         except Exception:
             raise ReportError("RPT-007") from None
-        return d
+        return {"grain": grain, "unit": unit, "roles": roles}
 
     @staticmethod
     def _principal(principal):
@@ -241,6 +249,11 @@ class ReportBuilder:
             raise ReportError("RPT-001")
         if "filters" in r or "schedule" in r or "entity" in r:  # v0: metric refs only; filters need dimensions
             raise ReportError("RPT-001")
+
+
+def _refusal(code) -> str:
+    """The report code for the `code` of a MetricError. A code that is not plain text is never compared."""
+    return "RPT-004" if type(code) is str and code in ("MET-001", "MET-002") else "RPT-007"
 
 
 def _digits(s: str) -> str:

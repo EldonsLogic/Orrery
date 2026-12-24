@@ -1,4 +1,4 @@
-"""In-memory `CounterStore` for tests: the behaviour a real shared cache must show (SEC-009, Q-562).
+"""In-memory `CounterStore` for tests. It passes `counter_store_contract.py`, as a real one must (SEC-009, Q-562).
 
 One lock makes `take` one step for every server that shares the object. `Serving` puts it in its own process, so
 two real worker processes can race on it."""
@@ -25,13 +25,17 @@ class MemoryCounterStore:
     def between(self) -> None:
         """Runs after the check and before the record: a race test waits here."""
 
+    def _expire(self) -> float:
+        now = self._last = max(self._last, self._clock())
+        for key, (window_s, _) in list(self._keys.items()):  # a real cache expires a whole key by itself
+            if not self._live(key, window_s, now):
+                del self._keys[key]
+        return now
+
     def take(self, windows, hit, owed, timeout_s):
         with self._lock:
             self.calls.append((windows, hit, owed))
-            now = self._last = max(self._last, self._clock())
-            for key, (window_s, _) in list(self._keys.items()):  # a real cache expires a whole key by itself
-                if not self._live(key, window_s, now):
-                    del self._keys[key]
+            now = self._expire()
             for o in owed:
                 if o.age_s < o.window_s:
                     self._live(o.key, o.window_s, now).setdefault(o.hit, now - o.age_s)
@@ -47,6 +51,16 @@ class MemoryCounterStore:
                 full = not free and len(times) >= w.limit
                 counts.append((len(times), times[len(times) - w.limit] + w.window_s - now if full else 0.0))
             return StoreReply(free, now - self._born, tuple(counts))
+
+    def holds(self, key) -> bool:
+        with self._lock:
+            self._expire()
+            return key in self._keys
+
+    def lose(self) -> None:
+        with self._lock:
+            self._keys.clear()
+            self._born = self._expire()
 
     def total(self) -> list:
         """Hits per key, largest first."""

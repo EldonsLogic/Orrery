@@ -8,9 +8,10 @@ import time
 import evstream  # noqa: F401  on the path via conftest; a missing package fails, never skips
 import pytest
 
+from counter_store_contract import Bench, CounterStoreContract
 from counter_store_fake import MemoryCounterStore, Serving
-from runtime import RateLimited, RateLimitedTools, RateLimiter, RateRule, ToolRequest
-from runtime.sharedlimit import Owed, SharedRateLimiter, StoreReply, Window
+from runtime import DEFAULT_RULES, RateLimited, RateLimitedTools, RateLimiter, RateRule, ToolRequest
+from runtime.sharedlimit import STORE_WORKERS, TENANT_WORKERS, SharedRateLimiter, StoreReply, _Slots
 
 SECRET = b"k" * 32
 USER2 = (RateRule("turn", "user", 60, 2),)
@@ -66,44 +67,29 @@ def admitted(lims, tries, *a):
     return ok
 
 
-# ---- the store's contract: a real adapter must pass these too ----------------------------------------------------
-def test_store_counts_and_expires_in_one_step():
-    clock = Clock()
-    store, w = MemoryCounterStore(clock), (Window("k", 60.0, 2),)
-    assert store.take(w, "a", (), 1).counts[0][0] == 1
-    clock.t += 15
-    assert store.take(w, "b", (), 1) == StoreReply(True, 15.0, ((2, 0.0),))
-    assert store.take(w, "c", (), 1) == StoreReply(False, 15.0, ((2, 45.0),))
-    clock.t += 45  # the oldest hit leaves its window, in the same call that counts the new one
-    assert store.take(w, "d", (), 1).recorded
-    clock.t += 60
-    store.take((Window("other", 60.0, 2),), "e", (), 1)
-    assert store.total() == [1]  # no counter outlives its window
+# ---- the store's contract, on the fake and on a store in another process with its own clock -----------------------
+class TestFakeStore(CounterStoreContract):
+    @pytest.fixture
+    def bench(self):
+        clock = Clock()
+        store = MemoryCounterStore(clock)
+
+        def advance(seconds):
+            clock.t += seconds
+        yield Bench(lambda: store, advance, store.holds, store.lose)
 
 
-def test_store_records_in_every_window_or_in_none():
-    store = MemoryCounterStore(Clock())
-    store.take((Window("tenant", 60.0, 1),), "a", (), 1)
-    reply = store.take((Window("user", 60.0, 5), Window("tenant", 60.0, 1)), "b", (), 1)
-    assert (reply.recorded, [c for c, _ in reply.counts]) == (False, [0, 1])
-
-
-def test_store_adds_owed_hits_at_their_age_and_never_twice():
-    clock = Clock()
-    store, w = MemoryCounterStore(clock), (Window("k", 60.0, 2),)
-    owed = (Owed("k", 60.0, "x", 50.0), Owed("k", 60.0, "old", 60.0))
-    for _ in range(3):  # a server that saw no answer sends them again
-        store.take((), "", owed, 1)
-    assert store.take(w, "a", (), 1).counts[0][0] == 2  # "x" once, "old" had already left the window
-    clock.t += 5
-    store.take((), "", owed[:1], 1)  # sent once more: "x" keeps its first time
-    clock.t += 5
-    assert store.take(w, "b", (), 1).recorded
+class TestStoreInAnotherProcess(CounterStoreContract):
+    @pytest.fixture
+    def bench(self):
+        with Serving(ctx=multiprocessing.get_context("spawn")) as s:
+            store = s.Store()
+            yield Bench(lambda: store, time.sleep, store.holds, store.lose)
 
 
 # ---- one count for all servers -----------------------------------------------------------------------------------
 def test_servers_share_one_count_and_the_refusal_is_the_old_one():
-    lims, _, clock = world((RateRule("turn", "user", 60, 2), RateRule("turn", "tenant", 60, 3)), servers=3)
+    lims, _, clock = world((RateRule("turn", "user", 60, 2), RateRule("turn", "tenant", 60, 3)), n=3)
     lims[0].admit("turn", "t_a", "u_1")
     clock.t += 15
     lims[1].admit("turn", "t_a", "u_1")
@@ -157,7 +143,7 @@ def test_two_worker_processes_race_for_one_count():
 
 def test_two_servers_that_check_at_the_same_moment():
     """Both calls stand between check and record. With one step for both, the second sees the first."""
-    lims, store, _ = world((RateRule("turn", "user", 60, 1),), wait_s=5.0)
+    lims, store, _ = world((RateRule("turn", "user", 60, 1),), servers=1, n=2, wait_s=5.0)
     both = threading.Barrier(2)
 
     def between():
@@ -184,6 +170,8 @@ def test_keys_hold_no_personal_data_and_need_the_secret():
     assert store.inner.calls[1][0][0].key == key  # every server finds the same counter
     SharedRateLimiter(clock, store, 2, b"z" * 32, USER2).admit("turn", "acme-trading", "layla@acme.example")
     assert store.inner.calls[2][0][0].key != key  # a guessed id cannot be checked without the secret
+    lims[0].admit("turn", "other-company", "layla@acme.example")
+    assert not set(store.inner.calls[3][0][0].key.split(".")) & set(key.split("."))  # one person, two companies
 
 
 @pytest.mark.parametrize("one,two", [(("t_a", "u_1"), ("t_b", "u_1")), (("t_a", "bu_1"), ("t_ab", "u_1")),
@@ -232,12 +220,16 @@ def test_a_share_refusal_reads_like_every_other_limit_refusal():
     lim.admit("turn", "t_a", "u_1")
 
 
-def test_a_limit_below_the_server_count_has_no_share_and_says_so():
-    lims, store, _ = world((RateRule("turn", "user", 60, 2),), servers=3)
-    lims[0].admit("turn", "t_a", "u_1")
-    store.mode = down
-    e = reason(lims[1])
-    assert (e.reason, e.retryable) == ("store_error", False)
+@pytest.mark.parametrize("rules", [(RateRule("turn", "user", 60, 2),), DEFAULT_RULES])
+def test_more_servers_than_the_smallest_limit_is_a_wrong_setup(rules, caplog):
+    """The share would be nothing, so the first outage would refuse every chat. The store works here."""
+    least = min(r.limit for r in rules)
+    kind = rules[0].kind
+    world(rules, least)[0][0].admit(kind, "t_a", "u_1")
+    assert "setup refused" not in caplog.text
+    lims, store, _ = world(rules, least + 1, n=1)
+    assert "setup refused: servers" in caplog.text  # at setup, not only with the first call
+    assert (reason(lims[0], kind, "t_a", "u_1").reason, store.inner.calls) == ("policy_missing", [])
 
 
 @pytest.mark.parametrize("servers", [None, 0, -1, 1.5, True, "3", float("nan"), 10 ** 9])
@@ -327,6 +319,116 @@ def test_a_flood_during_an_outage_takes_only_its_own_share():
     assert sorted(got) == ["u_1", "u_1", "u_2"]
 
 
+def held_for(tenant, store, gate):
+    """The store answers everyone but `tenant`, whose calls wait for `gate`. Returns the list of its waiting calls."""
+    waiting, mark = [], []
+
+    def take(windows, hit, owed, timeout_s):
+        if windows and windows[0].key.startswith(mark[0]):
+            waiting.append(hit)
+            gate.wait(30)
+        return store.inner.take(windows, hit, owed, timeout_s)
+    mark.append(SharedRateLimiter(Clock(), store, 1, SECRET, USER2)._key(USER2[0], tenant, "").split(".")[0])
+    store.mode = take
+    return waiting
+
+
+def test_one_tenant_cannot_use_up_the_way_to_the_store():
+    """The store is healthy and tenant A floods it. Tenant B, half way to its limit, is judged by the store."""
+    rules = (RateRule("turn", "user", 60, 20),)
+    (lim, _), store, _ = world(rules, wait_s=5.0)
+    assert admitted([lim], 10, "turn", "t_b", "u_1") == 10  # B's share of 20 on this server is used
+    gate = threading.Event()
+    waiting = held_for("t_a", store, gate)
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", "t_a", f"u_{i}")) for i in range(40)]
+    try:
+        [t.start() for t in ts]
+        while len(waiting) < 2:
+            time.sleep(0.005)
+        assert admitted([lim], 5, "turn", "t_b", "u_1") == 5
+        assert len(waiting) == 2 < STORE_WORKERS
+    finally:
+        gate.set()
+        [t.join() for t in ts]
+
+
+def test_a_free_slot_goes_to_the_tenant_served_longest_ago():
+    """Four busy tenants hold every slot and more of their calls wait. A fifth tenant comes last and is served first."""
+    slots, order = _Slots(), []
+    busy = [t for t in "abcd" for _ in range(TENANT_WORKERS)]
+    assert len(busy) == STORE_WORKERS and all(slots.take(t, 1) for t in busy)
+    assert slots.take("e", 0.01) is False
+
+    def wait(tenant):
+        if slots.take(tenant, 30):
+            order.append(tenant)
+            slots.give(tenant)
+    ts = [threading.Thread(target=wait, args=(t,)) for t in "aaaabbbbccccdddd"]
+    [t.start() for t in ts]
+    while sum(slots._waiting.values()) < 16:
+        time.sleep(0.005)
+    ts.append(threading.Thread(target=wait, args=("e",)))
+    ts[-1].start()
+    while "e" not in slots._waiting:
+        time.sleep(0.005)
+    slots.give(busy[0])  # one place: until "e" gives it back, nobody else can have it
+    ts[-1].join(30)
+    assert order[:1] == ["e"]
+    [slots.give(t) for t in busy[1:]]
+    [t.join(30) for t in ts]
+    assert len(order) == 17
+    assert not (slots._used or slots._waiting or slots._served)  # nothing is kept for tenants that are gone
+
+
+def test_a_refused_flood_does_not_reach_the_store():
+    lims, store, clock = world()
+    assert admitted(lims[:1], 3) == 2
+    asked = len(store.inner.calls)
+    clock.t += 20
+    e = [reason(lims[0]) for _ in range(50)][-1]
+    assert (e.reason, e.retry_after_s, len(store.inner.calls)) == ("user_limit", 40, asked)
+    lims[0].admit("turn", "t_a", "u_2")  # only the full counter is remembered
+    clock.t += 40
+    lims[0].admit("turn", "t_a", "u_1")  # and only until the store has a place again
+
+
+def test_a_server_that_knows_the_limit_is_reached_gives_no_share_in_an_outage():
+    lims, store, _ = world((RateRule("turn", "user", 60, 6),))
+    assert (admitted(lims[:1], 6), admitted(lims[1:], 1)) == (6, 0)
+    store.mode = down
+    assert admitted(lims, 20) == 0
+
+
+def test_a_refusal_learned_while_a_call_waits_holds_for_that_call_too():
+    lims, store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=5.0)
+    assert admitted(lims[:1], 6) == 6
+
+    def meanwhile(*_):
+        store.mode = None
+        reason(lims[1])  # another call of the same user asks the store, which is full
+        raise ConnectionError
+    store.mode = meanwhile
+    assert reason(lims[1]).reason == "user_limit"
+
+
+def test_no_way_to_the_store_is_our_fault_and_not_too_fast():
+    rules = (RateRule("turn", "user", 60, 4),)
+    (lim, _), store, _ = world(rules, wait_s=0.1)
+    gate = threading.Event()
+    waiting = held_for("t_a", store, gate)
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", "t_a", f"v_{i}")) for i in range(2)]
+    try:
+        [t.start() for t in ts]
+        while len(waiting) < 2:
+            time.sleep(0.005)
+        assert admitted([lim], 2) == 2  # both slots of the tenant are taken: this server's share
+        e = reason(lim)
+        assert (e.reason, e.retryable) == ("store_error", False)  # two of four: the caller is not over the limit
+    finally:
+        gate.set()
+        [t.join() for t in ts]
+
+
 def test_an_answer_that_comes_too_late_is_counted_once():
     lims, store, _ = world((RateRule("turn", "user", 60, 4),), wait_s=0.1)
     go, done = threading.Event(), threading.Event()
@@ -372,6 +474,8 @@ def test_after_an_outage_the_store_knows_what_every_server_admitted():
     clock.t += 10
     store.mode = None
     assert [lim.sync() for lim in lims] == [True] * 3
+    sent = len(store.inner.calls)
+    assert [lim.sync() for lim in lims] == [True] * 3 and len(store.inner.calls) == sent  # handed over once
     assert admitted(lims, 30) == 0
     clock.t += 50  # they leave the window at their real age, not at the age of the hand-over
     assert admitted(lims, 30) == 6
@@ -399,7 +503,7 @@ def test_hits_are_handed_over_without_another_call():
 
 def test_a_store_that_restarts_empty_gives_nobody_a_second_full_allowance():
     lims, store, clock = world((RateRule("turn", "user", 60, 6),), servers=3)
-    assert admitted(lims[:1], 9) == 6  # all of it on one server
+    assert admitted(lims[:1], 6) == 6  # all of it on one server, which has not been refused yet
     store.inner = MemoryCounterStore(clock)  # restarted, and it forgot everything
     assert [admitted([lim], 9) for lim in lims] == [0, 2, 2]  # shares until it has seen a whole window
     clock.t += 60
@@ -504,7 +608,7 @@ def test_tools_give_the_same_error_with_a_shared_count():
     rules = (RateRule("tool", "user", 10, 1),)
     treq = ToolRequest("sales_order.get", {}, "idem_1", "t_a", "u_1", ("sales",), "s1", "run_1")
     alone = RateLimitedTools(Tools(), RateLimiter(Clock(), rules))
-    shared = RateLimitedTools(Tools(), world(rules)[0][0])
+    shared = RateLimitedTools(Tools(), world(rules, servers=1)[0][0])
     assert alone.call(treq) == shared.call(treq) == "sent"
     assert alone.call(treq) == shared.call(treq)
     assert shared.call(treq).error == {"code": "rate_limited", "retryable": True, "retry_after_s": 10}

@@ -4,9 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert } from '../../ui';
-import { cx } from '../../ui/cx';
-import button from '../../ui/Button.module.css';
-import { demoNext } from '../../demo/api';
+import { WayOn } from '../../demo/WayOn';
 import { buildBlueprintView } from '../../blueprint/summary';
 import type { Blueprint } from '../../blueprint/types';
 import { access, type LiveServices } from '../../lib/live';
@@ -48,19 +46,12 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
   const t = useTranslations('blueprint');
   const td = useTranslations('demo');
   const [state, setState] = useState<State>({ status: 'loading' });
-  // The online demo only: the plan page ends on the way on, the decision while there is one to make, then the practice company.
-  const [on, setOn] = useState<'approval' | 'practice'>();
   const { url, token, online } = services;
   useEffect(() => {
     const abort = new AbortController();
     void fetchDraft({ url, token, online }, abort.signal).then((s) => {
       if (!abort.signal.aborted) setState(s);
     });
-    if (online) {
-      void demoNext(abort.signal).then((steps) => {
-        if (!abort.signal.aborted) setOn((['approval', 'practice'] as const).find((s) => steps.includes(s)));
-      });
-    }
     return () => abort.abort();
   }, [url, token, online]);
 
@@ -80,15 +71,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
           origins={<PlanOrigins origins={state.origins} />}
           locale={locale}
           fromAnswers
-          after={
-            on ? (
-              <div>
-                <Link href={`/${on}/`} className={cx(button.root, button.primary, button.md)}>
-                  {td(`chat.next.${on}`)}
-                </Link>
-              </div>
-            ) : null
-          }
+          after={online ? <WayOn /> : null}
         />
       );
     } catch {

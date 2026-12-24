@@ -8,6 +8,11 @@
   margin-block: calc(var(--main-pad-block) * -1) var(--main-pad-block);
 }
 
+/* A band under the group's line starts a little below it. */
+.block:has(> p) {
+  padding-block-end: var(--space-1_5);
+}
+
 .notice {
   display: flex;
   flex-wrap: wrap;
@@ -31,6 +36,7 @@
 
 /* From a small basis, so the line and Start again share one row on a phone too. */
 .words {
+  position: relative;
   flex: 1 1 12rem;
 }
 
@@ -42,7 +48,6 @@
 /* As tall as the button beside it: one row, and room for a finger. */
 .words summary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   column-gap: var(--space-1);
   min-block-size: var(--control-sm);
@@ -64,6 +69,18 @@
   align-items: center;
   gap: var(--space-0_5);
   color: var(--color-primary);
+}
+
+/* Phones: the arrow alone, so the line and Start again keep one row; the word stays for assistive technology. */
+@media (max-width: 30rem) {
+  .moreWord {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .words[open] .more > svg {

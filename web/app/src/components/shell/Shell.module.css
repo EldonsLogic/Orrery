@@ -509,6 +509,11 @@
   padding-inline: max(var(--page-pad), var(--safe-inline));
 }
 
+.main[data-notice='true'] {
+  /* The online demo's one-line notice above the page (Demo.module.css), so the empty chat still fits the window. */
+  --above-page: calc(var(--control-sm) + var(--space-2) + var(--border-width));
+}
+
 .main:focus {
   outline: none;
 }

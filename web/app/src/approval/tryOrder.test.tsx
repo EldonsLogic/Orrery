@@ -55,6 +55,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each(['en', 'ar'] as const)('an approved plan leads on to the practice company, only when the service offers it (%s)', async (locale) => {
+  for (const next of [['practice', 'try', 'plan'], ['try', 'plan']]) {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url) => new Response(JSON.stringify(String(url).endsWith('/next') ? { next } : { status: 'review', view: approvedView }))));
+    await mount(locale);
+    const link = [...host.querySelectorAll('a')].find((a) => a.textContent === messages[locale].demo.chat.next.practice);
+    expect(link?.getAttribute('href')?.replaceAll('/', '')).toBe(next[0] === 'practice' ? 'practice' : undefined);
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+  }
+});
+
 describe('Try your plan', () => {
   it('is not offered before the plan is approved', async () => {
     serve(fixtureReview, 200, waits);

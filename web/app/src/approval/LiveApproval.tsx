@@ -7,6 +7,7 @@ import { Alert, TextField } from '../ui';
 import { OwnerApprovalView } from '../components/approval/OwnerApprovalView';
 import styles from '../components/approval/Approval.module.css';
 import { TestPhone } from '../demo/TestPhone';
+import { WayOn } from '../demo/WayOn';
 import type { LiveServices } from '../lib/live';
 import { TryPlan } from './TryPlan';
 import { formKey } from './decide';
@@ -96,7 +97,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
     return (
       <Drawn fallback={failed}>
-        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={<TryPlan services={services} origins={state.origins} />} />
+        <OwnerApprovalView view={state.view} port={port} origins={state.origins} coverageNote={t('live.examples')} stepUp={stepUp} approved={<>{online ? <WayOn /> : null}<TryPlan services={services} origins={state.origins} /></>} />
       </Drawn>
     );
   }

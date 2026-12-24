@@ -6,7 +6,7 @@
   --turn-gap: var(--space-3);
   display: flex;
   flex-direction: column;
-  min-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--main-pad-block));
+  min-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--main-pad-block) - var(--above-page, 0rem));
 }
 
 @media (min-width: 48rem) {

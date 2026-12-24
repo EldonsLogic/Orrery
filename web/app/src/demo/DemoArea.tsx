@@ -40,7 +40,7 @@ export function DemoNotice() {
       <div className={styles.notice}>
         <details className={styles.words}>
           <summary>
-            {t('short')} <span className={styles.more}>{t('more')}<Icon name="chevronDown" size="sm" /></span>
+            {t('short')} <span className={styles.more}><span className={styles.moreWord}>{t('more')}</span><Icon name="chevronDown" size="sm" /></span>
           </summary>
           <p>{t('notice')}</p>
           <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>

@@ -196,6 +196,13 @@ describe('pages that read differently online', () => {
       expect(host.textContent).not.toContain(words.saved);
     }
   });
+  it.each(['en', 'ar'] as const)('the tab icon takes the sample company\'s letter (%s)', async (locale) => {
+    await online(<BrandingScreen />, locale);
+    await settle();
+    const f = messages[locale].branding.favicon;
+    expect(host.textContent).toContain(f.title);
+    expect(host.textContent).not.toContain(f.noLetter);
+  });
   it.each(['en', 'ar'] as const)('a staff decision is not sent, and says so without our internal words (%s)', async (locale) => {
     const f = messages[locale].console.factory;
     const c = f.actions;

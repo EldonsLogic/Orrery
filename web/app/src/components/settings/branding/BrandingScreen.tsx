@@ -9,6 +9,7 @@ import { createBrandingController } from '../../../settings/branding/controller'
 import { createFakeBrandingPort, type BrandingPort, type BrandingSettings } from '../../../settings/branding/port';
 import { FAVICON_WARNING_KEY, faviconPlan } from '../../../settings/branding/favicon';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
+import { pick } from '../../../blueprint/format';
 import { plainText } from '../../../factory/text';
 import { cx } from '../../../ui/cx';
 import button from '../../../ui/Button.module.css';
@@ -27,6 +28,7 @@ const tileVars = (theme: Theme) =>
 export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => BrandingPort }) {
   const { session } = useSession();
   const t = useTranslations('branding');
+  const locale = useLocale();
   const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
   // One port per workspace: nothing loaded or saved for one tenant can reach another.
   const port = useMemo(() => (tenantId === null ? null : (portFor ?? (() => createFakeBrandingPort()))(tenantId)), [tenantId, portFor]);
@@ -42,8 +44,8 @@ export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => Br
     );
   }
   // The key throws the editor's state away on a workspace switch.
-  // The tab icon letter comes from the workspace name, never the person's name.
-  const workspaceName = session.memberships.find((m) => m.tenantId === tenantId)?.name ?? '';
+  // The tab icon letter comes from the workspace name, never the person's name. The online demo shows a sample company.
+  const workspaceName = onlineDemo() ? pick(fixtureBlueprint.company.tradeName, locale, '') : (session.memberships.find((m) => m.tenantId === tenantId)?.name ?? '');
   return <BrandingEditor key={tenantId} port={port} initial={null} workspaceName={workspaceName} />;
 }
 

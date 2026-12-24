@@ -198,7 +198,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
               />
             </div>
           </div>
-          <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} inert={drawer}>
+          <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} data-notice={demo || undefined} inert={drawer}>
             {demoNotice}
             {switchFailed ? (
               <Alert tone="danger" title={t('workspace.failedTitle')}>

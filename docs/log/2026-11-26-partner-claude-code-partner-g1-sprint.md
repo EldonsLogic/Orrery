@@ -1778,3 +1778,8 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - CMP-046 slice 3 (builder Opus 5.5): split into #975 (the one UAE VAT rate file and its reader, draft, nobody has signed) and #976 (print and posting compare the posted rate with the file). Round 1 and RULES 42 by Sonnet 5.5 run now.
 - #953 at 459c7ea4: `merge-bookkeeping` is red (not required, an older merge resolved by hand). Eldon is asked to renew his review when `python-tests` and `real-bench-tests` are green. #966 at 395e23ce: last delta check by Sonnet 5.5 runs.
 - Asked the partner: card Q (may a UAE invoice be entered while the VAT file is unsigned; built: yes, only the print refuses) and card R (how code knows which tax line is VAT; must be settled before the file is signed).
+- #953 (BPL-033 slice 3) merged at 459c7ea4: Eldon approved 13:22Z, RULES 42 PASS ours and his. His answer to item 9: this one repair may be planned without a way back, if the owner reads that before approving; the sentence is his side's work.
+- #966 at 395e23ce: delta check and RULES 42 PASS by Sonnet 5.5 (13:25Z), now on main. Next: the BPL-027 bench rerun with it, then Eldon.
+- #975 and #976 (CMP-046 slice 3): round 1 and RULES 42 PASS by Sonnet 5.5 (13:28Z), no Blocker or High; five Medium must close before the VAT file may be marked reviewed; one fix round next.
+- #970 (ERP-025 slice 8b): fix round 1 of 2 by Opus 5.5 done (ADR-0147, Proposed), main merged in, offline tests green; being pushed, then the fix-check.
+- Coordinator 251 retires at its context limit about 13:30Z; 252 carries on in this log.

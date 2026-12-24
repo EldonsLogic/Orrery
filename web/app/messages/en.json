@@ -462,7 +462,6 @@
       "totals": "Totals",
       "linesEmpty": "No lines yet.",
       "activity": "Activity",
-      "activityEmpty": "No activity yet.",
       "event": {
         "created": "{name} created this record",
         "updated": "{name} changed this record",
@@ -3296,7 +3295,6 @@
   "practiceHome": {
     "line": "This is your practice company. Every figure here is made up.",
     "month": "Practice month: {month}",
-    "waiting": "Amounts count only what is entered. {count, plural, =0 {Nothing waits for a person.} one {# item still waits for a person.} other {# items still wait for a person.}}",
     "kpis": {
       "sales": "Sales",
       "salesNet": "Sales before VAT",

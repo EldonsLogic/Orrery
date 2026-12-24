@@ -9,6 +9,7 @@ import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
 import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
 import { BrokenPart, Beside, MadeUp, PracticeNotice, PracticeTables } from '../../../components/practice/PracticeParts';
+import { inLocale } from '../../../components/practice/words';
 import practiceStyles from '../../../components/practice/PracticeParts.module.css';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
@@ -74,7 +75,7 @@ function PracticeReports({ data }: { data: Figures }) {
     missing === undefined ? tp('everyReport')
     : missing === 'broken' ? null
     : missing.length === 0 ? tp('allReports')
-    : tp('someReports', { shown: reports.length, total: reports.length + missing.length, names: new Intl.ListFormat(locale).format(missing.map((m) => `\u2068${m[locale]}\u2069`)) });
+    : tp('someReports', { shown: reports.length, total: reports.length + missing.length, names: new Intl.ListFormat(locale).format(missing.map((m) => `\u2068${inLocale(m, locale)}\u2069`)) });
   const broken = (id: string) => waitingOf(waiting, id) === 'broken';
   const beside = (result: ReportResult, row: ResultRow) => {
     const found = waitingOf(waiting, result.report_id);

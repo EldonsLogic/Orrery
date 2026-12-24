@@ -96,13 +96,14 @@ function KpiTile({ kpi, locale, ns, label, entered = false }: { kpi: Kpi; locale
             <span className={styles.caption}>{t('vsLast')}</span>
           </>
         ) : null}
-        {kpi.overdue ? (
+        {kpi.overdue && kpi.overdue !== 'broken' ? (
           <Badge tone="warning" icon={<Icon name="warning" />}>
             {t('overdue', { count: formatNumber(locale, kpi.overdue, ns) })}
           </Badge>
         ) : null}
         {kpi.oldestDays ? <span className={styles.caption}>{t('oldest', { days: kpi.oldestDays, n: formatNumber(locale, kpi.oldestDays, ns) })}</span> : null}
       </div>
+      {kpi.overdue === 'broken' ? <BrokenPart /> : null}
     </li>
   );
 }

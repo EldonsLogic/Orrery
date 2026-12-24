@@ -28,13 +28,14 @@ export function BrokenPart() {
 /** Under a figure: what it counts, and what still waits for a person beside it. */
 export function Beside({ amount, currency }: { amount: string | undefined; currency: string | null }) {
   const t = useTranslations('practiceHome');
+  const names = useTranslations('home.currency');
   const locale = useLocale();
   if (amount === undefined) return null;
   return (
     <span className={styles.beside}>
       <span>{t('entered')}</span>
       <span className={styles.wait}>
-        <Icon name="statusWaiting" /> <bdi dir="ltr">{currency} {figureText(amount, locale, 'latn')}</bdi> {t('kpis.waiting')}
+        <Icon name="statusWaiting" /> <bdi dir="ltr">{currency && names.has(currency) ? names(currency) : currency} {figureText(amount, locale, 'latn')}</bdi> {t('kpis.waiting')}
       </span>
     </span>
   );
@@ -73,10 +74,13 @@ export function MadeUp({ metric, vat }: { metric: string; vat: boolean }) {
   );
 }
 
-/** Links to other pages of the demo; a page this build does not have is left out. */
+/** Links to other pages of the practice company; a page this build does not have, or shows with other data, is left out. */
 export function GoTo({ to }: { to: ReadonlyArray<readonly [href: string, label: string]> }) {
   const t = useTranslations('practiceHome.go');
-  const there = to.filter(([href]) => demoPageOf(href)?.ready);
+  const there = to.filter(([href]) => {
+    const page = demoPageOf(href);
+    return page?.ready && page.group === 'practice';
+  });
   if (!there.length) return null;
   return (
     <nav className={cx(departments.section, styles.goTo)} aria-label={t('title')}>

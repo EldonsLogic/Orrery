@@ -126,7 +126,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
   const plural = pick(entity.pluralLabels, locale, entityId);
   const { fields, totals } = splitTotals(data, model);
   const lines = buildLines(data, entityId, caller, locale, recordId);
-  const activity = recordId ? buildActivity(data, entityId, caller, locale, recordId) : null;
+  const activity = recordId ? buildActivity(data, entityId, caller, locale, recordId) : [];
   const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', numberingSystem: 'latn', calendar: 'gregory', timeZone: 'UTC' } as Intl.DateTimeFormatOptions);
   const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', numberingSystem: 'latn', calendar: 'gregory', timeZone: 'UTC' } as Intl.DateTimeFormatOptions); // an event with a date and no time
 
@@ -255,25 +255,21 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
             <Card as="section" aria-label={t('totals')} className={styles.section}><Totals totals={totals} label={t('totals')} /></Card>
           ) : null}
         </div>
-        {activity ? (
+        {activity.length ? (
           <aside className={styles.detailSide} aria-labelledby="record-activity">
             <Card className={styles.section}>
               <h2 id="record-activity" className={styles.sectionTitle}><Icon name="history" />{t('activity')}</h2>
-              {activity.length ? (
-                <ol className={styles.timeline}>
-                  {activity.map((a) => (
-                    <li key={a.key} className={styles.event}>
-                      <span className={styles.eventText}>
-                        {t(`event.${a.event}`, { name: a.by })}
-                        {a.stateLabel ? <> <StatusBadge label={a.stateLabel} tone={a.tone} /></> : null}
-                      </span>
-                      <time dateTime={a.at} className={styles.eventTime}>{(a.at.length === 10 ? day : when).format(new Date(a.at))}</time>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className={styles.caption}>{t('activityEmpty')}</p>
-              )}
+              <ol className={styles.timeline}>
+                {activity.map((a) => (
+                  <li key={a.key} className={styles.event}>
+                    <span className={styles.eventText}>
+                      {t(`event.${a.event}`, { name: a.by })}
+                      {a.stateLabel ? <> <StatusBadge label={a.stateLabel} tone={a.tone} /></> : null}
+                    </span>
+                    <time dateTime={a.at} className={styles.eventTime}>{(a.at.length === 10 ? day : when).format(new Date(a.at))}</time>
+                  </li>
+                ))}
+              </ol>
             </Card>
           </aside>
         ) : null}

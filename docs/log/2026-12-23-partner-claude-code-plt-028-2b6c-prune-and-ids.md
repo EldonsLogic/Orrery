@@ -36,3 +36,14 @@ Cross-model review of this PR (Claude Sonnet 5.5) and the RULES 42 security revi
 - **L1:** spec 6.3 names the choice. **L4:** the tx11 test computes the expected operator from the pattern.
 - Tests: 12 new cases in `test_plt_028_audit_spool_slice2b6c.py` (H1 x3; H2 for TX3, TX12 and path R; the TX3/path R race; a duplicate that must free nothing; a rolled-back TX3 that must not end a later read; M2; M1 x2), all failing at e7125242; 12 of 13 mutations of the fix caught (the survivor is a guard that cannot be reached). `test_plt_028_audit_spool_slice2b5_tx11.py` (L4). Final run: 13 `test_plt_028_*` files plus `test_edge_gateway`, 419 tests, OK.
 - Decisions: none. Every new choice is (P) and listed in Q-938.
+
+## Fix round 2 (coordinator 228, Claude Opus 5.5; Eldon's line-by-line at aa54170e and our round 2 at the same head)
+- Base: c80f9bd95, the merge of `origin/main` (1c7e408dd) into this branch; it settled the `docs/open-questions.md` conflict Eldon named.
+- **Change 1:** `apply_ack` refuses a `wm_seq` above `head_seq`, also for a replay; `head_seq` is read in the same transaction under the writer lock (`prune.py`). Spec 6.3 sentence.
+- **Change 2:** one call deletes at most `READ_BATCH_RECORDS` (500) rows; a longer range is pruned in steps, each with only its own receipts. Spec 6.3 sentence. No caller outside the slice2b6c tests, and none of those prunes more than 8 rows.
+- **Change 3:** the `receipt_rejected` page goes out inside the transaction, before COMMIT. `_page` swallows a pager's `Exception`, so a failing pager cannot roll the deletion back; a slow pager holds the writer lock, and README 18 already requires a pager that only queues.
+- **Change 4 and our Low:** README 17: the 8,192 limit is shared by every company of the file; a security refusal without an id leaves no record; two conditions before wiring; the wiring exports `audit_ids_refused` and `issued_unused()`.
+- **Change 5:** README 12 and spec 7.2: on a completely full disk TX5 and `truncate_wal` fail too, nothing is lost, someone must free space first.
+- **For the connecting slices:** README 19 (audit id in a receipt; a rule for `receipt_version`, condition only, because a fixed bound does not stop a stuck floor) and README 20 (#893's D2, D3, D5, D10, D16 and D17, which were not listed before).
+- Tests: 5 new cases and one changed (`test_every_seq_in_the_range_must_exist`). 5 mutations in a scratch copy, all caught: no head check, the head check after the replay exit, no row limit, `>=` for `>`, the page back after COMMIT. The old `through_seq > head` line can no longer be reached; it stays as a guard, and no test catches its removal. Final run under both locks: all 13 `test_plt_028_*` files plus `test_edge_gateway`, 430 tests, OK.
+- Decisions: none.

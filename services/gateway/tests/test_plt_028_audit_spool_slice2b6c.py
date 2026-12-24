@@ -23,7 +23,8 @@ import test_plt_028_audit_spool_slice2b5 as step7  # noqa: E402
 from gateway.spool import (  # noqa: E402
     AckReceipt, AdmissionRefused, AuditIdsExhausted, RecordRefused, SpoolFile, SpoolNotServing, rows as spool_rows,
 )
-from gateway.spool import spool as spool_module  # noqa: E402
+from gateway.spool import prune as prune_module, spool as spool_module  # noqa: E402
+from gateway.spool.constants import READ_BATCH_RECORDS  # noqa: E402
 from gateway.spool.spool import SpoolFailedClosed  # noqa: E402
 
 FIELDS, TS, OK, WAIT, INSTANCE = base.INTENT_FIELDS, base.TS, {"status": 200}, step7.WAIT, base.INSTANCE
@@ -88,7 +89,33 @@ class ApplyAckRefusalTests(Case):
         s = self.forwarding()
         names = self.filled(s)
         self.assert_refused(s, RecordRefused, "tenant", 9, 9, 1, committed(4, 5, 6, 8))
-        self.assertEqual(s.apply_ack("tenant", names["open"], 9, 1, committed(4, 5, 6, 8)), 8)
+        # Eldon's change 1 on #920: a watermark above the last row (8) is refused, also when through_seq exists
+        self.assert_refused(s, RecordRefused, "tenant", names["open"], 9, 1, committed(4, 5, 6, 8))
+        self.assertEqual(s.apply_ack("tenant", names["open"], 8, 1, committed(4, 5, 6, 8)), 8)
+
+    def test_a_watermark_above_the_last_row_is_refused_also_for_a_replay(self) -> None:
+        """4.7: a store ahead of the file is a mismatch, so nothing is pruned on its word (change 1)."""
+        s = self.forwarding()
+        self.filled(s)
+        self.assert_refused(s, RecordRefused, "tenant", 3, 10**9, 1, [])
+        self.assertEqual(s.apply_ack("tenant", 3, 8, 1, []), 3)
+        self.assert_refused(s, RecordRefused, "tenant", 3, 9, 1, [])  # a replay too
+        self.assertEqual(s.apply_ack("tenant", 3, 8, 1, []), 0)
+
+    def test_one_call_deletes_at_most_read_batch_records_rows(self) -> None:
+        """Change 2: one call deletes at most READ_BATCH_RECORDS rows (scaled down to 3 here); a longer range is pruned
+        in steps, each with only the receipts at or below its own through_seq."""
+        self.assertEqual(READ_BATCH_RECORDS, 500)
+        s = self.forwarding()
+        self.filled(s)
+        with mock.patch.object(prune_module, "READ_BATCH_RECORDS", 3):
+            self.assert_refused(s, RecordRefused, "tenant", 4, 4, 1, committed(4))
+            self.assertEqual(s.apply_ack("tenant", 3, 3, 1, []), 3)  # exactly the limit
+            self.assert_refused(s, RecordRefused, "tenant", 7, 7, 1, committed(4, 5, 6))  # 4 rows
+            self.assert_refused(s, RecordRefused, "tenant", 6, 8, 1, committed(4, 5, 6, 8))  # all receipts each step
+            self.assertEqual(s.apply_ack("tenant", 6, 8, 1, committed(4, 5, 6)), 3)
+            self.assertEqual(s.apply_ack("tenant", 8, 8, 1, committed(8)), 2)
+        self.assertEqual(self.rows("SELECT seq FROM records"), [])
 
     def test_a_row_missing_inside_the_range_is_damage(self) -> None:
         s = self.forwarding()
@@ -253,30 +280,74 @@ class ApplyAckTests(Case):
         self.assertEqual(s.apply_ack("tenant", 7, 7, 1, [AckReceipt(2, "rejected"), *committed(4, 5, 6)]), 7)
         self.assert_mirror(s)
 
+    def test_the_rejected_page_goes_out_before_commit(self) -> None:
+        """Change 3: the `receipt_rejected` page is sent before COMMIT. A call that then rolls back has paged, and
+        pages again when it is repeated (harmless); a kill after COMMIT is in CrashTests."""
+        s = self.forwarding()
+        self.filled(s)
+        before, receipts = self.state(), [AckReceipt(2, "rejected"), *committed(4, 5, 6)]
+        paged_at_commit: list = []
 
-def _child(directory: str, point: str) -> None:
-    """Crash child: a file of every class, then TX5 through 7, killed at `point`."""
+        def hook(point: str) -> None:
+            if point == "tx5.before_commit":
+                paged_at_commit.append([p for p in s.pages if p[0] == "receipt_rejected"])
+                raise OSError("power")
+
+        s._hook = hook
+        with self.assertRaises(OSError):
+            s.apply_ack("tenant", 7, 7, 1, receipts)
+        page = ("receipt_rejected", "tenant: 1 rejected or in conflict, seq 2")
+        self.assertEqual((paged_at_commit, self.state(), s.receipt_rejected_total), ([[page]], before, 0))
+        s._hook = None
+        self.assertEqual(s.apply_ack("tenant", 7, 7, 1, receipts), 7)
+        self.assertEqual(([p for p in s.pages if p[0] == "receipt_rejected"], s.receipt_rejected_total),
+                         ([page, page], 1))
+
+    def test_a_failing_pager_never_rolls_the_deletion_back(self) -> None:
+        """The page runs inside the transaction: a pager that raises is recorded, and the rows are still deleted."""
+        def pager(event: str, detail: str) -> None:
+            if event == "receipt_rejected":
+                raise RuntimeError("pager down")
+
+        s = self.forwarding(pager=pager)
+        self.filled(s)
+        self.assertEqual(s.apply_ack("tenant", 7, 7, 1, [AckReceipt(2, "rejected"), *committed(4, 5, 6)]), 7)
+        self.assertEqual((self.rows("SELECT seq FROM records"), s.receipt_rejected_total), ([{"seq": 8}], 1))
+        self.assertIn(("pager_failed", "receipt_rejected: RuntimeError"), s.pages)
+        self.assert_mirror(s)
+
+
+def _child(directory: str, point: str, mode: str = "") -> None:
+    """Crash child: a file of every class, then TX5 through 3, killed at `point`. With `mode` "rejected", row 2 has a
+    `rejected` receipt and each page is appended to `pages.txt` and synced before the pager returns."""
     def hook(p: str) -> None:
         if p == point:
             os.kill(os.getpid(), signal.SIGKILL)
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
+    def pager(event: str, detail: str) -> None:
+        with open(os.path.join(directory, "pages.txt"), "a", encoding="utf-8") as f:
+            f.write(f"{event}|{detail}\n")
+            f.flush()
+            os.fsync(f.fileno())
+
     base.issue_on_use().start()
     with base.roomy_volume():
         s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",
-                            clock=lambda: TS, store=FakeAuditStore())
+                            clock=lambda: TS, store=FakeAuditStore(), pager=pager if mode else None)
         s.write_intent("w1", "t1", FIELDS)
         s.write_outcome("w1", OK)
         s.write_read_outcome("r1", "t2", FIELDS, OK)
         s.write_intent("open", "t2", FIELDS)
         s._hook = hook
-        s.apply_ack("tenant", 3, 3, 1, committed(1, 2, 3))
+        s.apply_ack("tenant", 3, 3, 1, [*committed(1, 3), AckReceipt(2, "rejected" if mode else "committed")])
     sys.exit(3)  # the hook was not reached
 
 
 class CrashTests(Case):
-    def crash_at(self, point: str) -> None:
-        proc = subprocess.run([sys.executable, __file__, "--child", self.dir, point], timeout=60, capture_output=True)
+    def crash_at(self, point: str, mode: str = "") -> None:
+        proc = subprocess.run([sys.executable, __file__, "--child", self.dir, point, *([mode] if mode else [])],
+                              timeout=60, capture_output=True)
         self.assertEqual(proc.returncode, -signal.SIGKILL, proc.stderr.decode()[-2000:])
 
     def test_sigkill_at_dp5(self) -> None:
@@ -301,6 +372,27 @@ class CrashTests(Case):
         self.assertEqual(s.apply_ack("tenant", 3, 3, 1, committed(1, 2, 3)), 0)
         self.assertEqual(self.rows("SELECT audit_id, phase FROM records ORDER BY seq"),
                          [{"audit_id": "open", "phase": "intent"}, {"audit_id": "open", "phase": "outcome"}])
+
+    def test_a_kill_after_commit_never_deletes_a_rejected_row_without_its_page(self) -> None:
+        """Change 3: killed right after COMMIT, the rejected row is gone and its page was already sent. Killed before
+        COMMIT, the page was sent and the row stays; the same ack after the restart pages again (harmless)."""
+        page = "receipt_rejected|tenant: 1 rejected or in conflict, seq 2\n"
+        pages = os.path.join(self.dir, "pages.txt")
+        self.crash_at("tx5.after_commit", "rejected")
+        self.assertEqual(self.rows("SELECT pruned_through FROM checkpoint"), [{"pruned_through": 3}])
+        with open(pages, encoding="utf-8") as f:
+            self.assertEqual([line for line in f if line.startswith("receipt_rejected|")], [page])
+        self.clear()
+        self.crash_at("tx5.before_commit", "rejected")
+        c = self.chains()
+        self.assertEqual((sorted(c)[1:4], self.rows("SELECT pruned_through FROM checkpoint")),
+                         ([1, 2, 3], [{"pruned_through": 0}]))
+        with open(pages, encoding="utf-8") as f:
+            self.assertEqual([line for line in f if line.startswith("receipt_rejected|")], [page])
+        s = self.start(store=FakeAuditStore(at(3, c[3], 3, c[3])))
+        self.assertEqual(s.apply_ack("tenant", 3, 3, 1, [*committed(1, 3), AckReceipt(2, "rejected")]), 3)
+        self.assertEqual(([p for p in s.pages if p[0] == "receipt_rejected"], s.receipt_rejected_total),
+                         ([("receipt_rejected", "tenant: 1 rejected or in conflict, seq 2")], 1))
 
 
 class IssuedIdTests(Case):
@@ -819,6 +911,6 @@ class StaffSubjectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--child"]:
-        _child(*sys.argv[2:4])
+        _child(*sys.argv[2:5])
     else:
         unittest.main()

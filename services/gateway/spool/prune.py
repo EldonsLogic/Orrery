@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import sqlite3
 from typing import Any
 
-from .constants import RECEIPT_COMMITTED, RECEIPT_STATUSES, RECORD_UNITS
+from .constants import READ_BATCH_RECORDS, RECEIPT_COMMITTED, RECEIPT_STATUSES, RECORD_UNITS
 from .errors import RecordRefused, SpoolNotServing
 from .recovery import _Fail
 
@@ -39,7 +39,13 @@ class Pruning:
         every `write_through` row in it has exactly one receipt. Another row needs a receipt only if it is `rejected`
         or in `conflict`; without one it counts as `committed`. Receipts at or below `pruned_through` are ignored, so a
         replay after a lost reply writes nothing and returns 0. `rejected` and `conflict` rows are deleted like the
-        others, add to `receipt_rejected_total` and page once per call.
+        others, add to `receipt_rejected_total` and page once per call. The page goes out inside the transaction,
+        before COMMIT (Eldon's change 3 on #920): a kill after COMMIT can then not delete such a row without its page,
+        and a page for a call that rolls back comes again when the call is repeated, which is harmless.
+
+        Refused also (6.3, Eldon's changes 1 and 2 on #920): a `wm_seq` above the last row of this file (4.7: a store
+        ahead of the file is a mismatch), and more than `READ_BATCH_RECORDS` rows in one call; the caller prunes a
+        longer range in steps, each with only the receipts at or below its own `through_seq`.
 
         Also refused, on the refusing side where 6.3 says nothing (the result lists each as a question): unless
         `may_forward` holds (4.4: nothing is acknowledged or pruned before steps 5 and 7, nor after a mismatch);
@@ -72,6 +78,8 @@ class Pruning:
                 raise RecordRefused("receipt_version is below the version of the last prune")
             if wm_seq < pruned:
                 raise RecordRefused("the store's watermark is below what this file has pruned")
+            if wm_seq > head:  # read in this transaction, under the writer lock: no row can be appended in between
+                raise RecordRefused("the store's watermark is above the last row of this file")
             live = [r for r in given if r.seq > pruned]
             if any(r.seq > through_seq for r in live):
                 raise RecordRefused("a receipt names a row above through_seq")
@@ -80,7 +88,9 @@ class Pruning:
                 raise RecordRefused("two receipts name one row")
             if through_seq <= pruned:
                 return 0  # a replay after a lost reply (R3-3, local half)
-            if through_seq > head:
+            if through_seq - pruned > READ_BATCH_RECORDS:  # one call stays small: the -wal grows with each row deleted
+                raise RecordRefused(f"more than {READ_BATCH_RECORDS} rows in one call; prune in steps")
+            if through_seq > head:  # defensive: through_seq <= wm_seq <= head is already checked
                 raise RecordRefused("through_seq names a row that does not exist")
             rows = conn.execute("SELECT seq, tenant_id, audit_class, chain FROM records WHERE seq > ? AND seq <= ? "
                                 "ORDER BY seq", (pruned, through_seq)).fetchall()
@@ -105,11 +115,12 @@ class Pruning:
                 self.receipt_rejected_total += len(result)
 
             self._ledger.on_commit(settle)
+            if result:  # before COMMIT (change 3); seq numbers only: never a body, a tenant or an audit id
+                # `_page` never raises an Exception, so a failing pager cannot roll the deletion back; the pager must
+                # only queue the page (README 18), because it runs under the writer lock.
+                self._page("receipt_rejected", f"{self.stream}: {len(result)} rejected or in conflict, seq "
+                           f"{result[0]}" + (f" to {result[-1]}" if len(result) > 1 else ""))
             return len(rows)
 
         with self.stream_guard:
-            deleted = self._transaction("tx5", tx5)
-        if result:  # seq numbers only: never a body, a tenant or an audit id
-            self._page("receipt_rejected", f"{self.stream}: {len(result)} rejected or in conflict, seq {result[0]}"
-                       + (f" to {result[-1]}" if len(result) > 1 else ""))
-        return deleted
+            return self._transaction("tx5", tx5)

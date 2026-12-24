@@ -130,6 +130,8 @@ The online demo now has every page in one menu, questions and payment reminders 
 - The proxy check (`services/studio/check_proxy.py`) reads slowly only for the visitors that are meant to be slow. Before, it also fetched every file of the first page through a
   very small buffer, and on GitHub's Linux one test of it took 112 seconds.
 - Ask and reminders are cut out for `main` on two branches, `web-062-practice-ask-main` (server) and `web-062-practice-ask-pages` (pages). No pull request yet.
+  Both are merged back here at a70f9de06. A new test holds that the company the service stored answers like one that is worked out anew.
+- GitHub at 279484f3f: the Studio step took 596 s (722 s before the change of the proxy check).
 
 ## Tokens or cost
 The paid AI run: 55,752 tokens in, 4,683 out, USD 0.3167. The tokens of the session itself: unknown.

@@ -16,8 +16,8 @@ from test_practice import digest_of, plan as any_company, release
 from test_practice_figures import figures, totals
 from test_practice_records import PLANS, company_records, sample_month
 from test_practice_reminders import reminders
-from services.studio import online_practice, practice
-from services.studio.practice import PracticeError, build
+from services.studio import practice
+from services.studio.practice import PracticeError, build, records
 from services.studio.practice import ask as A
 from services.studio.practice import reminders as reminders_module
 from services.studio.practice.month import minor_to_str
@@ -479,12 +479,18 @@ def test_an_id_that_does_not_wait_is_refused():
 
 
 # ----- the company that is already made -----------------------------------------------------------------------------
+def worked_out(plan, approved):
+    """The two parts an answer can be given, as text and back, with the approved ids beside the first: a host keeps them that way."""
+    month, given = sample_month(plan), {"approved_digest": digest_of(plan)}
+    return json.loads(json.dumps({"practice": {**practice.release(plan, month, approved, **given), "approved": approved}, "records": records.company_records(plan, month, approved, **given)}))
+
+
 @pytest.mark.parametrize("name", list(PLANS))
 def test_the_company_that_is_already_made_gives_the_same_answers(name):
     plan, month = PLANS[name], sample_month(PLANS[name])
     held = [h["id"] for h in release(plan, month, [])["held"]]
     for approved in ([], held):
-        made = json.loads(online_practice.make(plan, digest_of(plan), approved)[0])
+        made = worked_out(plan, approved)
         given = {"approved_digest": digest_of(plan), "made": made}
         assert reminders_module.reminders(plan, month, approved, **given) == reminders(plan, month, approved)
         for question in A.IDS:
@@ -495,7 +501,7 @@ def test_the_company_that_is_already_made_gives_the_same_answers(name):
 def test_a_company_of_another_plan_or_other_approvals_is_refused():
     other, digest = PLANS["low limits"], digest_of(PLAN)
     held = [h["id"] for h in release(PLAN, MONTH, [])["held"]]
-    made, theirs = (json.loads(online_practice.make(p, digest_of(p), [])[0]) for p in (PLAN, other))
+    made, theirs = (worked_out(p, []) for p in (PLAN, other))
     mixed = {**made, "records": theirs["records"]}
     for plan, approved, given, company in ((PLAN, [], digest, theirs), (other, [], digest_of(other), made), (other, [], digest, made), (PLAN, [], "", made),
                                            (PLAN, [], None, made), (PLAN, held, digest, made), (PLAN, [], digest, mixed)):

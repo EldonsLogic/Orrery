@@ -11,10 +11,13 @@ import pytest
 from services.datasets.plan_month import sample_month
 from services.studio import online, online_practice
 from services.studio.online_store import DAY, Limits, Store
-from services.studio.practice import PracticeError, practise
+from services.studio.practice import PracticeError, ask, practise
 from services.studio.practice.figures import figures
 from services.studio.practice.records import company_records
+from services.studio.practice.reminders import reminders
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
+from test_practice import digest_of
+from test_practice_records import PLANS
 
 PATH, RECORDS, FIGURES = PATHS = ("/v1/demo/practice", "/v1/demo/records", "/v1/demo/figures")
 
@@ -541,3 +544,16 @@ def test_the_store_reads_back_what_it_kept_for_one_space():
     assert s.practice(a) == ("text", "seal", "[]", "seal2") and s.practice(b) == none and s.practice("nobody") == none
     s.keep_practice(a)
     assert s.practice(a) == none
+
+
+def test_the_stored_company_gives_the_same_answers_as_one_worked_out_anew():
+    """Ask and the reminders read what the service stored (`make`); test_practice_ask.py compares the same with parts made by hand."""
+    plan = PLANS["ae, registered"]
+    month, given = sample_month(plan), {"approved_digest": digest_of(plan)}
+    held = [h["id"] for h in practise(plan, month, **given)["held"]]
+    for approved in ([], held[:3], held):
+        text, refusal = online_practice.make(plan, digest_of(plan), approved)
+        made = json.loads(text)
+        assert refusal == "" and reminders(plan, month, approved, **given, made=made) == reminders(plan, month, approved, **given)
+        for question in ask.IDS:
+            assert ask.answer(question, plan, month, approved, "ar", **given, made=made) == ask.answer(question, plan, month, approved, "ar", **given), question

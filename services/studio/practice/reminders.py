@@ -58,8 +58,8 @@ def _due(invoice: dict, customer: dict, plan: dict):
 
 
 def made_of(made: dict, plan: dict, released, approved_digest: str) -> dict:
-    """`made`, the parts online_practice.make worked out before, when they are of exactly this plan with exactly these approvals.
-    Raises PracticeError for any other."""
+    """`made`, the parts `practice` (from release, with the ids that were `approved`) and `records` worked out before, when they are of
+    exactly this plan with exactly these approvals. Raises PracticeError for any other."""
     digests = {approved_digest, content_digest(plan), made["practice"]["planDigest"], made["records"]["planDigest"]}
     if len(digests) != 1 or made["practice"]["approved"] != list(released):
         raise PracticeError("PRACTICE-PLAN", "made: of another plan")

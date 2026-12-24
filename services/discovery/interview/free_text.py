@@ -17,7 +17,8 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, number_copy, over, parse_deterministic
+from .extract import (MAX_OWNER_TEXT, NO, RUN, _norm, below_zero, clean_untrusted, detect_language, number, number_copy, number_spans,
+                      over, parse_deterministic)
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
@@ -43,7 +44,7 @@ _PERIODS = {w: n for n, words in {30: "month months شهر شهور اشهر", 7
 _ONE_PERIOD = {"month", "week", "شهر", "اسبوع"}
 _TWO_PERIODS = {"شهرين": 60, "شهران": 60, "اسبوعين": 14, "اسبوعان": 14}
 _TERMS = ("q_customer_terms", "q_supplier_terms")
-_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
+_TOKEN = re.compile(rf"{RUN}|[^\W\d_]+")
 _ASCII_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
 # A code on its own: every part holds a digit, but for one to three capitals in front ("CN 1234567", never "Call 055...").
 # Its letters may be of any alphabet: "1234-أب-56" is one too.
@@ -97,17 +98,13 @@ def _words(text: str) -> list:
     return _TOKEN.findall(number_copy(text).replace("ة", "ه").replace("ى", "ي"))
 
 
-def _digits(token: str) -> Optional[float]:
-    return float(token.replace(",", "")) if token[0].isdigit() else None
-
-
 def number_values(text: str) -> set:
-    """Every number the text states, in digits or words. A number followed by "thousand" is only the product, so a
-    value that lost its multiplier is never found."""
+    """Every number the text states, in digits or words, but for one that can be read in two ways (`number`). A number followed
+    by "thousand" is only the product, so a value that lost its multiplier is never found."""
     toks, out, i = _words(text), set(), 0
     while i < len(toks):
         t, bare = toks[i], toks[i][1:] if toks[i][:1] == "و" else ""
-        n, i = _digits(t), i + 1
+        n, i = number(t), i + 1
         if n is None:
             n = _WHOLE.get(t, _WHOLE.get(bare))
         if n is None and t in _TENS:
@@ -139,11 +136,11 @@ def day_values(text: str) -> set:
             if before:
                 rest.pop()
                 out |= {n * _PERIODS[t] for n in before}
-            elif t in _ONE_PERIOD:
+            elif t in _ONE_PERIOD and not (rest and rest[-1][0].isdigit()):  # not "7,5 شهر"
                 out.add(_PERIODS[t])
         else:
             rest.append(t)
-    return out | number_values(" ".join(rest))
+    return out | number_values(", ".join(rest))
 
 
 def _within(part: str, whole: str) -> bool:
@@ -175,7 +172,7 @@ def _word_spans(text: str) -> list:
 
 
 def _places(quote: str, text: str) -> Iterator[tuple]:
-    """(start, end) of every place where `text` has the words of `quote`."""
+    """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
     have = [w for w, _, _ in spans]
     for i in range(len(have) - len(want) + 1 if want else 0):
@@ -183,7 +180,8 @@ def _places(quote: str, text: str) -> Iterator[tuple]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
             start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            yield start, end
+            if not any(a < start < b or a < end < b for a, b in number_spans(text)):
+                yield start, end
 
 
 def _typed(text: str) -> str:
@@ -268,6 +266,8 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
         return all(_within(str(v), quote) and _within(str(v), text) for v in values.values())
     if q.type in ("integer", "number"):
         have = day_values(quote) if q.id in _TERMS else number_values(quote)
+        if q.type == "number":  # a limit: "-5" is not 5. Before a count a dash may open a line ("-3 branches")
+            have -= below_zero(text)
         return all(float(v) in have for v in values.values())
     if q.id == "q_size_band":
         return _in_band(next(iter(values.values())), quote)

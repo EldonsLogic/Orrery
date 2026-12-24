@@ -15,9 +15,8 @@ import json
 import secrets
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
 
-from . import _paths as P  # apphost has put services/discovery on the path
+from . import _paths  # noqa: F401  # apphost has put services/discovery on the path
 
 from build_state import BuildStateMachine, SignOffLedger  # noqa: E402
 from build_state import Principal as MachinePrincipal  # noqa: E402
@@ -26,11 +25,10 @@ from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
 from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
 from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
-from quote import generate_quote  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
 from .digests import content_digest  # noqa: E402
-from .review import PLANNED, library  # noqa: E402
+from .review import library, planned_quote  # noqa: E402
 from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
 
@@ -137,7 +135,7 @@ class Approvals:
         self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
         gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
-        quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
+        quote = planned_quote(blueprint, gap, now)
         late = _Late()
         self.machine = BuildStateMachine(
             identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=_valid, reviews=_Refuse(),

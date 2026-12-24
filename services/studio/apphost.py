@@ -40,9 +40,9 @@ from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
+from interview.extract import asks, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
-from interview.extract import plain_yes_no  # noqa: E402
-from interview.free_text import REGISTRATION  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
 
@@ -50,12 +50,13 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .digests import content_digest, worked_out_anew  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
-from . import sector  # noqa: E402
-from .origins import origins, vat_open  # noqa: E402
+from . import currency, sector  # noqa: E402
+from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import SHORT, Talk, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
+from .talk import SHORT, Talk, _sentence, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
 from .try_plan import read_amount, try_order  # noqa: E402
 
+_LIST = re.compile(r"\d{1,2}(?:(?: ?, ?| (?:and|&|و) ?)\d{1,2}){2,}")  # "1,2 and 3"
 log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -151,6 +152,8 @@ class DiscoveryRuntime:
             for q in self.interviewer.catalog.questions:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
+            if unclear_number(ctx.user_text):  # it is never guessed, so its question comes back until it is answered
+                session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
             asked, unread, offered = session.current, False, session.id in self._offered
@@ -183,11 +186,12 @@ class DiscoveryRuntime:
                 parts += own
             elif self.talk:
                 parts += self.talk.reply(session, ctx.user_text, words, lang)
+                parts += self._number_form(session, asked, ctx.user_text, words, by_code=words["ai_down"] in parts and not waiting)
                 unread = words["ai_down"] in parts and not self.talk.open(session)
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, ctx.user_text).accepted
                 if unread and asked and session.current == asked:
-                    parts.append(words[again(self.interviewer.catalog.get(asked))])
+                    parts += [words[again(self.interviewer.catalog.get(asked))], *self._number_form(session, asked, ctx.user_text, words, by_code=True)]
             if unread and vat and asked not in REGISTRATION and self._has_vat(session) and about_vat(ctx.user_text):
                 q, a = self.interviewer.catalog.get("q_vat_registered"), session.answers["q_vat_registered"]
                 if vat == "confirmed" and a["values"]["vat_registered"]:  # only the owner's yes to a change replaces it
@@ -202,6 +206,7 @@ class DiscoveryRuntime:
                 self._offered.add(session.id)
             if self._yes_without_vat(session) and not without_vat:
                 parts.append(words["no_vat"])
+            parts += self._other_currency(session, words)
             if sector.confirmed(session) not in (None, business) and (line := sector.fit(session, words)):
                 parts.append(line)
             self._sessions[key] = (session, ctx.thread_id)
@@ -224,7 +229,7 @@ class DiscoveryRuntime:
                         parts.append(words["refused_name_length"].format(max=MAX_NAME))
                 else:
                     parts.append(words["done" if blueprint else "incomplete"])
-                    questions = [" ".join([self.interviewer.catalog.get(q).text[lang], words.get(f"held_why_{q}", "")]).strip()
+                    questions = [" ".join([self.interviewer.catalog.get(q).text[lang], self._held_why(session, blueprint, q, words, lang)]).strip()
                                  for q in held if q != sector.SECTOR]  # `sector.fit` said it
                     if questions:
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
@@ -241,6 +246,39 @@ class DiscoveryRuntime:
                 if finish:
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
+
+    def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:
+        """How to write a number that was not read: one that can be read in two ways, or (`by_code`) the only one in the answer to
+        a number question. Nothing for a name or a registration number, and for a list ("1,2 and 3")."""
+        q, copy, unclear = self.interviewer.catalog.get(asked) if asked else None, number_copy(text), unclear_number(text)
+        amount = by_code and q is not None and q.type in ("integer", "number")
+        if not unclear:
+            unread = amount and asked == session.current and asked not in session.answers and len(number_spans(text)) == 1 and not asks(text)
+            return [words["number_alone"]] if unread else []
+        lists = [[int(n) for n in re.findall(r"\d+", m[0])] for m in _LIST.finditer(copy) if unclear in m[0]]
+        code = (asked in REGISTRATION or sum(map(str.isdigit, unclear)) > 9
+                or not amount and unclear not in number_copy(hide_registration(text, asked)))
+        named = any(isinstance(v, str) and unclear in number_copy(v) for a in session.answers.values() for v in a["values"].values())
+        listed = any(items == list(range(items[0], items[0] + len(items))) for items in lists)
+        return [] if code or named or listed else [words["number_form"].format(number=unclear)]
+
+    def _other_currency(self, session, words: dict) -> list:
+        """An amount the owner named in another currency is never taken as the company's: its question comes back."""
+        own = currency.of_company(session.answers)
+        changed = [q for q in MONEY if q in session.pending and currency.another(session.said.get(q, {}), own)]
+        for qid in changed:
+            self.interviewer.resolve_contradiction(session, qid, False)
+        given = [q for q in MONEY if currency.another(session.answers.get(q, {}), own)]
+        self.interviewer.ask_again(session, *given)
+        if given:
+            self.interviewer.advance(session)
+        return [words["other_currency"].format(currency=own)] if changed or given else []
+
+    def _held_why(self, session, blueprint: dict, qid: str, words: dict, lang: str) -> str:
+        """Why an answer waits for a person. For a limit: the owner's words, and the stricter one the plan uses until then."""
+        if qid in (*MONEY, *PERCENT):
+            return words["held_limit"].format(said=_sentence(session.answers[qid]), plan=in_plan(self.interviewer.catalog.get(qid), blueprint)[lang])
+        return words.get(f"held_why_{qid}", "")
 
     @staticmethod
     def _has_vat(session) -> bool:
@@ -280,9 +318,9 @@ class DiscoveryRuntime:
             said["q_vat_registered"] = vat["values"]["vat_registered"]
         result = apply_answers(blueprint, {**usual_settings(self.interviewer.catalog), **said})
         blueprint, held = result.blueprint, tuple(q for q in result.held if q in said)  # a person sees only what was said
-        locale = blueprint["company"]["locale"]
-        if not locale.get("currency") and blueprint["company"]["country"] in MARKET_CURRENCY:  # the owner named none: the country's own
-            locale["currency"] = MARKET_CURRENCY[blueprint["company"]["country"]]
+        company = blueprint["company"]
+        if not company["locale"].get("currency") and company["country"] in MARKET_CURRENCY:  # the owner named none: the country's own
+            company["locale"]["currency"] = MARKET_CURRENCY[company["country"]]
         if said.get(sector.SECTOR) == sector.OTHER:  # in the plan, but only a person can say what such a business needs
             held = (sector.SECTOR, *held)
         text = json.dumps(blueprint, ensure_ascii=False)
@@ -348,7 +386,8 @@ class DiscoveryRuntime:
 
     def try_plan(self, p: Principal, body: dict) -> tuple:
         """(status, payload). Who must approve an order or a discount, only on the plan the owner approved: a
-        changed answer makes another plan, which has to be approved first. Nothing is stored or built."""
+        changed answer makes another plan, which has to be approved first. The sources of the plan's lines come from the same
+        plan as the answer. Nothing is stored or built."""
         draft = self.draft(p)
         with self._deciding_lock:
             if draft["status"] != "draft" or not self._approved(draft):
@@ -356,7 +395,7 @@ class DiscoveryRuntime:
         asked = read_amount(body)
         if asked.refused:
             return 400, {"error": {"code": asked.refused}}
-        return 200, {"ok": True, **try_order(draft["blueprint"], asked)}
+        return 200, {"ok": True, **try_order(draft["blueprint"], asked), **{k: draft[k] for k in ("origins", "canCorrect")}}
 
     def review(self, p: Principal) -> dict:
         return self._review_of(self.draft(p), p)

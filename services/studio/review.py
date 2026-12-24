@@ -1,6 +1,6 @@
 """Read-only owner review of the interview draft for the loopback demo host (WEB-062): the DSC-009 view over the draft,
-the DSC-006 gap report against the studio's sample component library and a DSC-008 quote that holds only our planned
-price (planned_price.json). There is no decision here: no step-up, no signer, nothing stored."""
+the DSC-006 gap report against `library()` and a DSC-008 quote that holds only our planned price (planned_price.json).
+There is no decision here: no step-up, no signer, nothing stored."""
 from __future__ import annotations
 
 import json
@@ -20,10 +20,13 @@ from registry import Registry  # noqa: E402
 from .digests import content_digest  # noqa: E402
 from .sector import needs  # noqa: E402
 
-# the one price the screen shows, "AED 2,000 a month, planned", in every country: the owner's decision is bound to a
-# quote of exactly this, so no amount the owner cannot see is ever sealed
+# The one planned price a month, before VAT, the same in every country. The owner's decision is bound to a quote of exactly this,
+# and the screen shows it in words (`ownerApproval.cost.planned`), so no amount the owner cannot see is ever sealed.
 PLANNED = load_price_book(Path(__file__).with_name("planned_price.json"))
-PLANNED_DIGEST = digest(PLANNED)
+_LABELS = json.loads(Path(__file__).with_name("apphost_labels.json").read_text(encoding="utf-8"))
+BEFORE_VAT = {lang: words["price_before_vat"] for lang, words in _LABELS.items()}
+NOT_FINAL = {lang: words["price_planned"] for lang, words in _LABELS.items()}
+PLANNED_DIGEST = digest({"price": PLANNED, "words": [BEFORE_VAT, NOT_FINAL]})  # an approval kept over a restart holds for this price in these words
 
 
 class _Identity:
@@ -64,22 +67,38 @@ class _DraftGate:
 
 
 def library() -> Registry:
-    """The sample components plus the report components of the real library, admitted by the registry's own checks: a
-    manifest it refuses covers nothing."""
+    """The sample components and the library's report components, admitted by the registry's own checks: a manifest it refuses
+    covers nothing."""
     files = [f for folder in (P.REGISTRY_DIR, P.REPORTS_DIR) for f in sorted(folder.glob("*.json"))]
     return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
 
 
+def planned_quote(blueprint: dict, gap: dict, now: int) -> dict:
+    """The quote with our planned price, in the words of the page: before VAT (the service calls a rate of 0 "no VAT applies", which
+    nobody has decided), planned and not a final offer (its warning says "not for a customer"). The amounts, the codes and the
+    status stay as the service wrote them, and the fingerprint covers the new words."""
+    quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
+    body = {k: v for k, v in quote.items() if k not in ("quote_id", "digest")}
+    for part in body["totals"].values():
+        part["tax"].update(label_key="quote.tax.before_vat", params={}, labels=BEFORE_VAT)
+    for warning in body["warnings"]:
+        if warning["key"] == "quote.warning.placeholder_prices":
+            warning["labels"] = NOT_FINAL
+    sealed = digest(body)
+    return {**body, "quote_id": "QTE-" + sealed[:16].upper(), "digest": sealed}
+
+
 def for_screen(view: dict, blueprint: dict) -> dict:
-    """The view with the company's currency for the limits it lists, and with the quote's table replaced by our planned price in words, the same price the quote holds."""
-    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "sections": [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"}
-                                 if s["id"] == "cost" else s for s in view["sections"]]}
+    """The view with the company's currency for the limits it lists, and with the quote's table replaced by the planned
+    price in words, the same price the quote holds."""
+    planned = [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"} if s["id"] == "cost" else s for s in view["sections"]]
+    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "sections": planned}
 
 
 def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
     now = int(time.time())
     gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
-    quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
+    quote = planned_quote(blueprint, gap, now)
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),
         gate=_DraftGate(content_digest(blueprint)), content_digest=content_digest, clock=lambda: now,

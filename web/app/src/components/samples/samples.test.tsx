@@ -276,7 +276,7 @@ describe('bring your files', () => {
     choose('ask');
     expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(why()).toContain('one customer spelled two ways');
-    expect(host.querySelector('a[href^="/records/customer"]')).not.toBeNull();
+    expect(host.querySelector('a[href^="/records"][href$="?type=customer"]')).not.toBeNull();
   });
   it.each([['en', 'Date'], ['ar', 'التاريخ']] as const)('shows the date of each row, so the Hijri one can be seen (%s)', async (locale, header) => {
     await mount(<FileCheck />, locale);

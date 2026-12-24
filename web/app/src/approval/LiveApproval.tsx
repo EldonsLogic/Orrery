@@ -117,7 +117,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
           coverageNote={t('live.examples')}
           draftNote={online ? td('draft') : undefined}
           stepUp={stepUp}
-          approved={<>{online ? <WayOn /> : null}<TryPlan services={services} origins={state.origins} /></>}
+          approved={<>{online ? <WayOn /> : null}<TryPlan services={services} /></>}
         />
       </Drawn>
     );

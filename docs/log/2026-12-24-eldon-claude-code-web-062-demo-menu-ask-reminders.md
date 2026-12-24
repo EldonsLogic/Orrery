@@ -142,3 +142,8 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 ## P9 after its first review, and main (evening)
 - Ask: a question with a word the code does not know (a name, a place, a day, a condition) shows three buttons and no figure. An AI's pick is then the first button. It gives the answer itself only when the code has every word and still finds no question.
 - The fixes stand in #1036 (server) and #1038 (pages); this branch holds both, and main with #958 and #959.
+
+## Try your plan and typed numbers (#983 at 8039f6b49), and a walk over every link
+- Merged #983: its version of `try_plan.py`, the price, the number and currency rules and the page `/approval/try/`. Kept from this branch: the digests that are worked out anew for a decision, the approval that outlives a restart, `PLANNED_DIGEST`. That mark now covers the price and its words ("planned", "before VAT").
+- A crawl of 205 addresses (English and Arabic, before and after the approvals) and of the buttons on each page of the menu found two links that led back to the chat: "Suppliers" and "Supplier invoices" on Departments, Purchasing. The online build has one page for all record types, so these links now use its address (`recordHref`).
+- The scripted answers of the local walk now hold the minimum stock and the number of staff, as the real AI reads them from the example.

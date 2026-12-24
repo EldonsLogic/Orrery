@@ -1,0 +1,90 @@
+# Session log: web-062-demo-plan-rules
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: Claude Code (claude-opus-5-6)
+Plan IDs: WEB-062
+
+## Summary
+Part P7 of the online demo, cut out of `web-062-online-service` onto `main` (f36f1c428): "Try your plan" on its own page, the one planned price, and limits with a fraction. The final state of the code was taken over and changed where it is named below.
+
+## Files touched
+- `services/studio/try_plan.py`, `apphost.py`, `decide.py`: `POST /v1/discovery/try`, answered only for the plan the owner approved.
+- `services/studio/planned_price.json`, `review.py`: the planned price, AED 2,000 a month in every country, behind the page and the sealed approval.
+- `services/discovery/interview/apply_answers.py`: a number with a fraction goes to a person instead of into the plan.
+- `services/studio/origins.py`: the currency never wraps away from its number.
+- `web/app/src/approval/{tryOrder.ts,TryPlan.tsx,TryPlanPage.tsx}`, `web/app/src/app/(app)/approval/try/page.tsx`, `demo/NextSteps.tsx`, `ownerApproval.try` in both message files.
+- `web/app/src/blueprint/{summary,format,types}.ts`: a limit as text keeps every digit; no currency without an amount.
+- `services/studio/README.md`, and tests beside each part.
+
+## Changed against the demo branch
+- Limits: typed money (ADR-0084) is read exactly and only in the company's currency; a float, or money for a percent, is an error. Before, only `value` was read.
+- The limit is shown with every digit that is compared.
+- Two roles with one name show their id.
+- "Try your plan" has its own page, because `LiveApproval.tsx` is being changed in `web-062-phone-approval-plan`. The page says once that what is typed is an example.
+- Left out: the report components in the gap report, `buildState` on the draft, the card inside the approval page.
+
+## Decisions
+- The planned price stays as Eldon typed it; he will revisit it. No new decision here.
+- Founder question, in the pull request: whether an owner's own limit with a fraction should go into the plan as typed money. Today the plan keeps the usual limit and names the owner's as open.
+
+## Checks
+- Python, touched files and their neighbours: 542 passed; VAT, free text and practice company: passed. Web: 1,368 passed in 58 files, `tsc`, eslint, token, right-to-left and variable checks.
+- Each rule taken out in a scratch copy: 45 changes on the server, 29 in the web app, each turned a test red. Six had no test at first (comparisons other than "more than", length of the typed text, action of a rule, smallest limit, missing origin, second press); the price of the read-only view and the owner's own currency had none either. All eight have one now.
+- One of these new tests was wrong at first: it typed a currency in the chat, which only the AI reads. The full run showed it; it now sets the answer itself, and the check was repeated.
+- Pictures with the real host and made-up answers, Arabic 375 and English 1280, before and after the approval.
+
+## Prompt
+Sub-agent brief from the coordinator: bring "Try your plan", the planned price, limits with a fraction and the open Lows of the last review of #957 to `main` as one draft pull request; exact decimals only; tests at, just under and just above a limit with a fraction for SAR, AED, EGP, QAR; every rule taken out turns a test red; do not touch `OwnerApprovalView.tsx`, `Approval.module.css`, `LiveApproval.tsx`.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+WEB-062: review by another model, Eldon's line-by-line review (limits are Tier 3), the partner's review. After `web-062-phone-approval-plan`: the points listed in the pull request for the three approval files.
+
+## Second round, after the read by Claude Sonnet 5.6 at 45678a27b
+That read recalculated 166,089 answers of "Try your plan" (0 wrong) and gave RULES 42 PASS. It named three medium and eight low points; all are in this round.
+
+- **A typed number is never guessed.** "7,5" was read as 75 and "1000,50" as 100,050 (`extract.py`; so on `main` until now). Commas now stand only between whole groups of three, a dot before the decimals. Any other form gives no number: the chat says how to write it and the question comes back, with the AI, with the AI down and without it. A number glued to letters ("1,000SAR", which was read as 1) and a dot before exactly three digits ("50.000") are asked again too.
+- **A limit with a fraction becomes the whole number below it** (1,000 for 1,000.50; 7 for 7.5; 0 for 0.5), so the plan is never looser than what the owner said. The line stays open for a person; the chat, the list of sources and Try your plan name both numbers. Before, the plan kept the usual 50,000.
+- **The sealed quote and the page say the same.** The quote said "No VAT applies" in all four countries, was marked incomplete, and listed six reports to be priced by hand. The six reports are components on `main` (BPL-073); the gap report now reads them, so they are part of the plan and of its price. What another kind of business misses has no price, in the quote and on the page.
+- Low points: a limit is named only where one number is the whole truth; the field is locked while the host answers; the sources come with the answer; only a wrong number is an error of the field; Persian digits, the Arabic comma and "at most two decimals"; the example line stands in every state of the page; the link to the rules lands on them (`LandOnPart.tsx`; before, the page stayed at the top); tests for the rules that had none.
+
+### Decision
+Eldon, 24 December 2026, typed in the coordinator chat and passed on by the coordinator, on the price line: "Yes, before VAT". The page reads "AED 2,000 a month, planned, before VAT", in all four countries, and the quote says that VAT is not included and has not been worked out. The price itself stays provisional.
+
+The question about fractions in the first part of this log is settled for this pull request by the rule above. The exact figure goes into the plan as typed money in the next pull request, as soon as #978 is on `main`.
+
+### Files of this round
+`services/discovery/interview/{extract,free_text,apply_answers}.py`, `services/studio/{_paths,apphost,decide,origins,review,try_plan}.py`, `apphost_labels.json`, `README.md`, `web/app/src/approval/{LandOnPart.tsx,TryPlan.tsx,TryPlanPage.tsx,tryOrder.ts}`, `web/app/src/app/(app)/approval/page.tsx`, `web/app/src/components/origins/NotCovered.tsx`, both message files, tests beside each part.
+
+### Checks of this round
+- Python: the studio host tests, `test_try_plan.py`, `test_practice.py` and all interview tests, 2,578 in all, pass. The first run had 205 failures in `test_practice.py`: a limit handed over as text stopped the plan. Only a number with a fraction is changed now; that file and `test_apply_answers.py` were run again.
+- Web: 349 tests pass (`approval`, `components/origins`, `components/approval`); `tsc`, eslint, token, right-to-left and variable checks.
+- The number readers before and after, on 789 recorded owner messages: 6 differ, all codes or file numbers ("3000.1234.5600.003", "file 12.345").
+- Each rule taken out in a scratch copy: 33 on the server and 32 in the web app. Two had no test that noticed (a number inside a company name with the AI; no "say so in the chat" where the chat takes no corrections); both have one now and were tried again. One has no effect of its own: without the check that a step is an object, the broken answer still ends in "That did not work".
+- The real host with made-up answers in a browser, Arabic 375 and English 1280. The link to the rules lands 85 px from the top with the focus, from the link and after a reload.
+
+### Next step
+Another model reads this round (RULES 42 for the new head), then the line-by-line review by Eldon and the partner's review. After #978: the exact figure as typed money, and the points for the three approval files in the pull request.
+
+## Third round, after the read by Claude Sonnet 5.6 at dbf4ce81
+RULES 42 PASS, one medium and six low points; all are closed in this round, with `main` merged in (6b64c830f, which has #978, #980, #958 and #959).
+
+- **The AI cannot quote a part of a number.** A quote "5" from "above 2,5" was accepted as 5 %, "50" from "50.000" as 50, and also "75" from a clear "75,000". A place in the owner's text that starts or ends inside a typed number no longer counts (`_places` in `free_text.py`, `number_spans` in `extract.py`), with Western, Arabic, Persian and full-width digits and marks.
+- "50 000" and "50'000" are numbers that can be read in two ways, like "50.000": asked again with how to write it. Before, the AI could read "50 000" as 50, and "50 000SAR" was read as 50 without the AI.
+- "-5" and "minus 5" are not 5: asked again at a number question, and never taken from the AI for a limit.
+- An amount beside another currency word than the company's is asked again (`currency.py`), also when it was said before the country, and when it would change an answer. Nothing is converted. The company's own word is accepted ("1000 riyals" in Saudi Arabia and Qatar). The words are a fixed list: one that is not in it is not noticed.
+- The line on how to write a number no longer appears for a registration number, a list ("1,2 and 3") or a name; one that was not read for another reason ("1,000SAR", "50 thousand") now gets a line of its own.
+- The list of open answers starts with "the draft does not have them exactly as you gave them yet", which also fits a limit that the draft holds as the whole number below.
+- The sealed quote: the sentence of its warning says what the page says (planned, before VAT, no final offer). The code `quote.warning.placeholder_prices`, the quote's status "draft" and the price book's status "placeholder" stay. No file in `contracts/` names them: they belong to the pricing service (`services/discovery/quote`), and the owner approval reads the code (`sections.py`).
+
+### Checks of this round
+- Tests first: 78 of the 205 cases in the three touched test files fail on the code of dbf4ce81 and pass here.
+- 23 rules of this round taken out one at a time: each turns a test red. Five had no test that noticed at first; each got one. A sixth added nothing beside the others and is gone.
+- The number readers before and after on 1,466 sentences with a digit: what differs are codes ("INV-2031" is no longer an amount), registration and phone numbers in groups, and invoice columns, which these readers do not read.
+- The approval pages and the lists of sources: 394 web tests and the types pass. No web code changes in this round. The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's review; another model has not read this round yet. #978 is on `main` now, so the exact figure as typed money and the points for the three approval files can follow in the next PR.

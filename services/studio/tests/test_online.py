@@ -14,7 +14,7 @@ import pytest
 
 from services.gateway.router import ProviderNotReached, ProviderResponse, TransportFailure
 from services.studio import _paths as P
-from services.studio import online
+from services.studio import online, review
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits, Store
 from services.studio import sector
@@ -721,6 +721,8 @@ def test_the_decision_is_sealed_against_the_planned_price_and_no_other_amount(ma
     flow = next(iter(space._worlds.values())).flow
     quote = flow._quotes.load(None, None)
     assert b.call("GET", "/v1/discovery/review").json["view"]["quoteDigest"] == quote["digest"]
+    assert all(part["tax"]["labels"] == review.BEFORE_VAT for part in quote["totals"].values())
+    assert review.NOT_FINAL in [w["labels"] for w in quote["warnings"]] and "No VAT applies" not in json.dumps(quote)
     amounts = {(m["currency"], m["minor"]) for rows in quote["lines"].values() for r in rows for m in (r["unit"], r["total"])}
     assert amounts <= {("AED", 200000), ("AED", 0)}
     assert [quote["totals"][k]["total"]["minor"] for k in ("recurring", "one_off")] == [200000, 0]
@@ -733,11 +735,14 @@ def test_the_planned_price_is_the_same_in_every_country(country):
     bp = online.DiscoveryRuntime.__init__.__globals__["instantiate"](
         online.P.REPO / "services/discovery/templates/trading-distribution/blueprint.template.json",
         {"name_en": "A", "name_ar": "ب", "country": country, "vat_registered": False}, now="2026-12-23T00:00:00Z")
-    from services.studio import review
-    quote = review.generate_quote(bp, review.analyse(bp, review.library(), "sandbox"), review.PLANNED,
-                                  now=review.datetime.now(review.timezone.utc))
+    quote = review.planned_quote(bp, review.analyse(bp, review.library(), "sandbox"), 1_798_000_000)
     assert quote["totals"]["recurring"]["total"]["minor"] == 200000 and quote["currency"] == "AED"
     assert quote["totals"]["one_off"]["total"]["minor"] == 0
+
+
+def test_the_mark_of_a_kept_approval_covers_the_price_and_its_words():
+    assert online.PLANNED_DIGEST == review.digest({"price": review.PLANNED, "words": [review.BEFORE_VAT, review.NOT_FINAL]})
+    assert online.PLANNED_DIGEST != review.digest({"price": review.PLANNED, "words": [review.BEFORE_VAT, review.BEFORE_VAT]})
 
 
 def test_an_approval_does_not_outlive_a_change_of_the_planned_price(make, monkeypatch):

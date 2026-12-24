@@ -3,7 +3,7 @@
 // component turns them into words. Nothing here names the engine, a component or a tool API.
 import { scopeOf } from './access';
 import { layoutFlow } from './flows';
-import { dayName, joinList, languageName, monthDay, numberText, pick, regionName } from './format';
+import { dayName, decimalText, joinList, languageName, monthDay, numberText, pick, regionName } from './format';
 import { summarisePending } from './pending';
 import {
   msg,
@@ -41,9 +41,9 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
   const fieldLabel = (entity: string, field: string) => pick(ent(entity)?.fields.find((f) => f.id === field)?.labels, locale, field);
   // An amount is written as on the approval page: the currency first, held left to right in either language.
   const amount = (entity: string, g: BpGuard) => {
-    const number = numberText(g.value, locale, sys);
-    const money = ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency;
-    return money ? `\u2066${money}\u00a0${number}\u2069` : number;
+    const number = g.money ? decimalText(g.money.amount, locale, sys) : numberText(g.value, locale, sys);
+    const money = g.money?.currency ?? (ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency);
+    return money && number ? `\u2066${money}\u00a0${number}\u2069` : number; // "is filled in" has no amount, so no currency either
   };
   const guardMsg = (entity: string, g: BpGuard): Msg => msg(`guard.${g.op}`, { field: fieldLabel(entity, g.field), value: amount(entity, g) });
 

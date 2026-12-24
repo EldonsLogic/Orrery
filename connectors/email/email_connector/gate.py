@@ -120,9 +120,28 @@ def suppressed(store, tenant, address, purpose):
         rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
         if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
             return True
-        if all(e.get("addressHashKeyId") in keys for e in rows if e.get("state") == "active"):
+        gone = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} - set(keys)
+        if not gone:
             return False
+    _alert_lost_keys(store, tenant, gone)
     raise SendRefused("unavailable", "an opt-out under a key that is not held")
+
+
+def _alert_lost_keys(store, tenant, gone):
+    """One alert for each key version, not for each mail: nobody of this tenant can send until it is back (README)."""
+    for version in sorted(gone, key=str):
+        mark = (tenant, version)
+        try:
+            if not store.claim("optout_key_alerts", mark, True, None):
+                continue
+            try:
+                store.append("audit", {"event": "email.send_refused", "tenantId": tenant, "code": "optout_key_missing",
+                                       "addressHashKeyId": version, "alert": True})
+            except BaseException:
+                store.release("optout_key_alerts", mark)
+                raise
+        except Exception:
+            pass  # refused all the same; the next send tries the alert again
 
 
 def _when(value):

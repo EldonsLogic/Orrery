@@ -93,15 +93,82 @@ def test_a_send_never_reaches_an_opted_out_person_wherever_the_key_changes():
 
 
 def test_an_opt_out_under_a_key_that_is_gone_stops_every_send_of_that_company_only():
-    s, token = mailed()
-    post(s, token)
-    s.consents = [c for c in s.consents if c["status"] == "granted"]  # only the list can stop a send here
-    drop_old(s)
-    s.hash_key_current[T] = "key_v2"
-    s.contacts[(T, "ct_a")] = dict(s.contacts[(T, "ct_a")], address="other@inbox.example.test")
+    s = lost_key()
     refused("unavailable", s, again(s, 1))
     s.suppressions[0]["tenantId"] = OTHER
     assert run(s, again(s, 2))[0]["sent"] == ["ct_a"]
+
+
+def key_alerts(store):
+    return [a for a in store.audit if a["code"] == "optout_key_missing"]
+
+
+def lost_key():
+    """ct_a opted out under key_v1; the contact has another address by now, and key_v1 is gone."""
+    s, token = mailed()
+    post(s, token)
+    s.consents = [c for c in s.consents if c["status"] == "granted"]
+    s.contacts[(T, "ct_a")] = dict(s.contacts[(T, "ct_a")], address="other@inbox.example.test")
+    drop_old(s)
+    s.hash_key_current[T] = "key_v2"
+    s.audit.clear()
+    return s
+
+
+def test_a_lost_key_is_alerted_once_for_each_company_and_key_and_not_for_each_mail():
+    s = lost_key()
+    for n in range(3):
+        refused("unavailable", s, again(s, n))
+    refused("unavailable", s, confirm(s, dict(base("transactional"), idempotencyKey="01JF0000000000000000000020")))
+    first = {"event": "email.send_refused", "tenantId": T, "code": "optout_key_missing", "addressHashKeyId": "key_v1", "alert": True}
+    assert s.audit == [first]
+    s.suppressions += [dict(s.suppressions[0], addressHashKeyId="key_v0"), dict(s.suppressions[0], tenantId=OTHER)]
+    s.hash_keys[OTHER] = {"key_v2": NEW}
+    for tenant in (T, OTHER, T, OTHER):
+        with pytest.raises(SendRefused):
+            suppressed(s, tenant, ADDRESS, "marketing")
+    assert s.audit == [first, dict(first, addressHashKeyId="key_v0"), dict(first, tenantId=OTHER)]
+
+
+def test_a_key_change_that_works_raises_no_alert():
+    s, token = mailed()
+    post(s, token)
+    change_during(s, (1, 1, 1, 1))
+    assert suppressed(s, T, "ct_b@inbox.example.test", "marketing") is False and key_alerts(s) == []
+
+
+@pytest.mark.parametrize("table", ["audit", "optout_key_alerts"])
+def test_an_alert_that_could_not_be_written_still_refuses_and_is_written_by_the_next_send(table):
+    s = lost_key()
+    s.fail_tables = {table}
+    refused("unavailable", s, again(s, 1))
+    assert key_alerts(s) == []
+    s.fail_tables = set()
+    refused("unavailable", s, again(s, 2))
+    refused("unavailable", s, again(s, 3))
+    assert len(key_alerts(s)) == 1
+
+
+def test_the_repair_in_the_readme_lets_mail_go_out_again_and_keeps_the_opt_out():
+    s = lost_key()
+    refused("unavailable", s, again(s, 1))
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": NEW}  # step 2: the key job holds the version again, for lookup
+    assert run(s, again(s, 2))[0]["sent"] == ["ct_a"]
+    s.contacts[(T, "ct_a")] = dict(s.contacts[(T, "ct_a")], address=ADDRESS)  # the address that opted out
+    refused("EML-005", s, again(s, 3))
+    assert rehash_suppressions(s, T) == {"moved": 1, "kept": 0}  # step 3
+    assert rows_per_version(s, T)["key_v1"]["suppressions"] == 0
+    assert len(key_alerts(s)) == 1
+
+
+def test_a_key_that_is_lost_again_after_the_repair_is_alerted_again():
+    s = lost_key()
+    refused("unavailable", s, again(s, 1))
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": NEW}
+    assert rehash_suppressions(s, T) == {"moved": 0, "kept": 1}  # another address by now: the entry keeps its version
+    drop_old(s)
+    refused("unavailable", s, again(s, 2))
+    assert len(key_alerts(s)) == 2
 
 
 def test_the_address_that_was_checked_is_the_one_that_is_mailed():

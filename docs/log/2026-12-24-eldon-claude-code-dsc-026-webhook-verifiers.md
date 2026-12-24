@@ -20,7 +20,7 @@ The Amazon SNS and SendGrid webhooks get their real checks (both refused every r
 - `connectors/email/README.md`, `docs/legal/licence-register.md`, `.github/workflows/tests.yml`.
 
 ## Decisions
-- No ADR: all inside ADR-0081 (Proposed) and the contract. Q-729 and Q-939 to Q-944 stay open; the code keeps refusing or its interim.
+- No ADR: all inside ADR-0081 (Proposed) and the contract. For Q-729 and Q-939 to Q-944 the code keeps refusing or its interim (answers: review round 2).
 - An SNS message signed longer ago than the dedup memory lasts, less five minutes, is refused. Without it a captured message could be applied again after 192 hours.
 - No trusted certificate is 503 with an alert, a wrong signature is 401: Amazon drops a message after any other 4xx.
 - The unsubscribe link counts once per opt-in of the person, so it works again after a new opt-in.
@@ -45,6 +45,12 @@ Amazon SNS developer guide (verifying signatures, delivery retries, preparing an
 - Found while closing M1: the contact was read twice, so a mail could go to an address that had not been checked. It is read once now.
 - The tests were run against the old source first: 19 new or changed ones fail there. Each new guard was then taken out in a copy (26): the first round missed two, which got a test.
 - GitHub installs `cryptography` 51.0.1, the pinned version (job log at `ce0e86775`).
+
+## Review round 2 (Claude Sonnet 5.6, at `d11a44f5e`: round 1 closed, 1 Medium, 1 Low, both closed)
+- Medium: when the key of an opt-out is gone, the stop of all sends is now reported: one audit row `email.send_refused` with code `optout_key_missing` and an alert, once for each company and key version. The README has the repair, and tests run the alert and the repair.
+- Low: the two corrections of contract section 5 are Q-973, open for both founders. The contract file is unchanged.
+- Q-729 and Q-939 to Q-944: the answers on Eldon's side are written into `docs/open-questions.md`, in the wording for the general word, with "Partner: pending" where the contract changes. Nothing of them is built here; that is the next slice.
+- New in the list of what is left: what must be decided before SES goes live (renewal of Amazon's intermediates, who gets the alerts, retries for the full hour, a dead-letter queue).
 
 ## Tokens or cost
 Unknown.

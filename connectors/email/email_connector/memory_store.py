@@ -21,7 +21,7 @@ class MemoryStore:
               "documents", "link_allowlists", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
               "recipient_claims", "send_budgets", "domain_warmups", "send_counts",
               "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
-              "platform_counters", "sns_subscriptions", "unsubscribe_tokens", "recent")
+              "platform_counters", "sns_subscriptions", "unsubscribe_tokens", "recent", "optout_key_alerts")
 
     def __init__(self):
         self.fail = False
@@ -65,7 +65,7 @@ class MemoryStore:
     def claim(self, table, key, value, may_take):
         """Atomically set key if absent, or if may_take(existing) is true; return whether it was taken."""
         with self._lock:
-            self._check()
+            self._check(table)
             rows = getattr(self, table)
             if key in rows and not (may_take and may_take(rows[key])):
                 return False

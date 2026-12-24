@@ -42,6 +42,8 @@ def rehash_suppressions(store, tenant):
         moved = proved and store.swap_rows("suppressions", chain, [
             dict(r, addressHash=address_hash(key, address), addressHashKeyId=key_id) for r in chain])
         done["moved" if moved else "kept"] += len(chain)
+    for version in keys:  # held now: if it is lost later, that is a new alert (gate.suppressed)
+        store.release("optout_key_alerts", (tenant, version))
     return done
 
 

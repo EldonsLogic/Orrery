@@ -142,11 +142,39 @@ reader rows' own names (the engine refuses an older `modified` as stale, and upd
 when that row is gone), under a row lock that checks the stamp again (the lock covers the report and its reader rows; the Custom Role is read
 again there but not locked). A change that lands between the check and that lock
 (a person's save, or a linked record deleted) leaves the deployment held: see the runbook. The revert never writes or removes a
-Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report still disables
-it, unchecked. The endpoint does not update this adapter's own record of the site: until the adapter's rollback of the same
-revision runs (it writes the same report again and brings the record back), the owner's export, which reads that record,
-can be wrong (for example it can say a reader was removed while the engine lets them read again). What the next forward
-apply does after an endpoint revert has not been traced. Whether the endpoint should refuse deployments the adapter made is open (#979 M3).
+Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report disables it,
+after two checks (#1042 round 2): no later deployment of the report is still applied (asked first, `report_newer_deployment`,
+also when this adapter made the later one), and the report is still the row it wrote (`report_unverifiable`,
+`report_changed`); its stored outcome keeps that row, so the direct endpoint can tell our switched-off report from a person's.
+**Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
+The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
+workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
+(`rollbackApproved`) and keeps this adapter's record, and so the owner's export, right. The endpoint knows them by the id
+the adapter gives every deployment (`dep_cf_`, `dep_ps_`, `dep_wf_`, `dep_rep_` or `dep_fo_`, then 32 hex characters, or 8
+digits for rows written before 049c349cc), read from the argument and from the stored row. The direct endpoints' own ids
+(12 hex characters) are not of that shape, and the four direct endpoints refuse a caller-picked id of that shape, or any
+`dep_fo_` id, before any work (`invalid_deployment_id`, #1042 round 1): a change under it could never go back there.
+The endpoint revert above is for changes made through the direct report endpoint; on the real bench, tests 13 to 15 check
+the refusal, and test_15b runs the direct endpoint's own change and revert (#1042 round 1).
+**The direct report endpoint does not write over a report it did not make** (#979 M4). `apply_report_change` refuses,
+under its locks and before any intent, an existing report of the same name unless a report deployment of this site made it
+(`report_not_ours`, one fixed text, nothing of the report's content): an `APPLIED` deployment whose outcome names exactly
+the stored name, or one taken back by disabling the report it made while the report is still disabled, and the report
+must still be a non-standard Report Builder report in the Change Engine module. A report put back to its earlier version
+by a revert is not counted. An unreadable audit row is passed over when a readable one proves ownership, and refuses
+(`engine_unavailable`) when none does. Our report must also already be on exactly the requested record type: its stored
+`ref_doctype` equal to both the call's `doctype` and the definition's `ref_doctype`, or the call is refused, still before
+any intent (`report_other_record_type`, #1042 round 1), because the locks and the hold check cover the call's `doctype`
+only. A failed ownership read refuses (`engine_unavailable`). It then reads the report again under a
+row lock just before its write (#979 L18): a person's save, or a report a person made, in between ends `REPORT_CHANGED`,
+nothing written and no hold. Before any intent it also compares the report with what our newest deployment of it left
+there (#1042 round 2; Q-960 option 1: stop, say so, the owner chooses): that deployment's `written_report`, or the same
+switched off when its revert disabled it, read newest first (a revert that put an older version back is passed over), and
+compared as the revert compares (`report_fingerprint`, Custom Role readers included, so the engine's own normalising at
+save is ours). A hand change, or a report a person deleted and made again under our name, is refused (`report_changed`),
+and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). "Ours" includes a report this adapter made: the direct endpoint can still rewrite it without the adapter's
+approval, and this adapter's record, and so the owner's export, is then wrong until the adapter writes that report again.
+The adapter's own report steps keep their own check (`_report_ours`).
 
 **The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived
 `field.reorder` of the entity's list (contract 9.4), artifact schema 0.3.0 at contract 0.3.0; a caller must compile with the

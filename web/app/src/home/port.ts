@@ -1,6 +1,7 @@
 import type { SessionClaims } from '../lib/session';
 import { liveHome, simulatingHome } from './fixture';
 import { practiceOn, readFigures } from './practice';
+import { cashOf, overdueOf } from './practiceParts';
 import type { HomeOverview } from './types';
 
 /**
@@ -13,7 +14,7 @@ export type HomePort = { overview: (claims: SessionClaims) => Promise<HomeOvervi
 export const FINANCE_ROLES = ['owner', 'accountant'];
 
 export const scopeOverview = (o: HomeOverview, roles: ReadonlyArray<string>): HomeOverview =>
-  roles.some((r) => FINANCE_ROLES.includes(r)) ? o : { ...o, today: null, kpis: [], approvals: [], activity: [] };
+  roles.some((r) => FINANCE_ROLES.includes(r)) ? o : { ...o, today: null, kpis: [], cash: undefined, approvals: [], activity: [] };
 
 /** WEB-062: home of the judge's practice company. No time of day and no past months exist, so no today, activity or trend. */
 export async function practiceOverview(): Promise<HomeOverview> {
@@ -26,7 +27,8 @@ export async function practiceOverview(): Promise<HomeOverview> {
   return {
     ...base,
     asOf: data.home.asOf,
-    kpis: data.home.kpis,
+    kpis: data.home.kpis.map((k) => ({ ...k, overdue: overdueOf(k.overdue) })),
+    cash: cashOf(data.home.cash),
     approvals: data.home.approvals,
     practice: { state: 'ready', period: data.period.period, vat: data.vatRegistered, waiting: data.waiting },
   };

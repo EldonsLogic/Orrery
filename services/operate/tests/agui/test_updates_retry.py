@@ -2,7 +2,9 @@
 times. It is never shown before it is decided, nothing behind it is shown first, and a reconnect does not lose it."""
 import pytest
 
+from agui import Principal
 from agui import cursor as cursors
+from agui.calls import NotAsked
 from agui.notifications import Unresolved
 from agui.outbox import BACKLOG_UNRESOLVED, OutboxNotificationFeed
 from evstream import MemoryStore
@@ -188,6 +190,43 @@ def test_the_place_the_feed_has_scanned_to_does_not_pass_over_an_undecided_item(
     deps, _ = make()
     evs, _ = collect(updates(deps, cfg=cfg_for(outbox(Flaky()), authorize=Flaky(2, times=1)), polls=3))
     assert ids(evs) == ["thr_1", "thr_2", "thr_3"]
+
+
+@pytest.mark.parametrize("where", ["authorizer", "resolver"])
+def test_a_question_that_was_not_asked_because_of_others_never_uses_up_the_tries(make, where):
+    """More calls hang in the process than it bears. The item waits longer than `undecided_tries` and is not lost."""
+    deps, store = make()
+    left = [7]
+
+    def crowded(*args):
+        left[0] -= 1
+        if left[0] >= 0:
+            raise NotAsked("too many calls are stuck in this process")
+        return allow_all(*args) if where == "authorizer" else resolve(*args)
+
+    events = MemoryStore()
+    emit(events, "thread")
+    feed = OutboxNotificationFeed(events, crowded if where == "resolver" else resolve)
+    cfg = cfg_for(feed, undecided_tries=2, **({"authorize": crowded} if where == "authorizer" else {}))
+    evs, _ = collect(updates(deps, cfg=cfg, polls=9))
+    assert ids(evs) == ["thr_1"] and cfg.given_up_count == 0 and reasons(store) == []
+
+
+@pytest.mark.parametrize("asked,sent", [(2, []), (3, ["notification.new"])])
+def test_roles_taken_away_while_the_record_is_read_stop_the_frame(make, asked, sent):
+    """The authorizer is asked once for the item and again before each of its two frames."""
+    deps, _ = make()
+    calls = []
+
+    def reads_the_record(principal, n):
+        calls.append(principal.role_ids)
+        if len(calls) == asked:
+            deps.verifier.tokens["tok-a"] = Principal("t_acme", "u_1", ("hr",), "s1")
+        return allow_all(principal, n)
+
+    evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=reads_the_record), polls=2))
+    assert [e["name"] for e in evs if e["type"] == "CUSTOM"] == sent and evs[-1]["type"] == "RUN_ERROR"
+    assert ("Layla" in raw) is bool(sent)
 
 
 def test_an_event_that_can_never_be_looked_up_is_given_up_and_the_rest_is_shown(make):

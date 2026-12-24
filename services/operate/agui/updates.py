@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from . import cursor as cursors
 from . import events as ev
 from .alerts import Alerts
-from .calls import BoundedCalls, CallRefused
+from .calls import BoundedCalls, CallRefused, NotAsked
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
 from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
@@ -264,17 +264,17 @@ def _valid_seq(x) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= MAX_SEQ
 
 
-UNDECIDED = object()
+UNDECIDED, NOT_ASKED = object(), object()
 
 
 def _fields(cfg, principal, n):
-    """The record and field grant in force now: a frozenset of param names, None to deny, or UNDECIDED when the
-    authorizer raised or did not answer. Only a set of names shows anything."""
+    """The record and field grant in force now: a frozenset of param names, None to deny, UNDECIDED when the authorizer
+    raised or did not answer, or NOT_ASKED (`calls.NotAsked`). Only a set of names shows anything."""
     try:
         fields = cfg.ask("authorize", principal.tenant_id, cfg.call_seconds, cfg.authorize, principal, n)
     except Exception as exc:
         cfg.authorize_failed(principal.tenant_id, exc)
-        return UNDECIDED
+        return NOT_ASKED if isinstance(exc, NotAsked) else UNDECIDED
     if not isinstance(fields, (set, frozenset)) or not all(isinstance(f, str) for f in fields):
         return None
     return frozenset(fields)
@@ -349,14 +349,14 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested = frozenset(surfaces)
     checks = _Checks(cfg, deps.verifier, p, requested)
-    waiting = [None, 0]  # the position held at, and the polls in a row that could not decide the item after it
+    waiting = [None, 0]  # the position held at, and the polls in a row that asked in vain about the item after it
 
     def read(call, *args):
         return cfg.ask("feed", p.tenant_id, cfg.feed_seconds, call, *args)
 
-    def try_later(position) -> bool:
+    def try_later(position, asked: bool) -> bool:
         """The item after `position` could not be decided. True: stay before it and ask again on the next poll."""
-        waiting[:] = [position, waiting[1] + 1 if waiting[0] == position else 1]
+        waiting[:] = [position, (waiting[1] if waiting[0] == position else 0) + asked]
         return waiting[1] < cfg.undecided_tries
 
     def current():
@@ -435,14 +435,15 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
                 before, seq = seq, nseq  # past dropped items too (no stall); the heartbeat signs this, so no resume retries them
                 fresh, allowed = current()  # re-verified per item: a revocation mid-batch stops the rest of it
+                asked = getattr(n, "asked", True)
                 try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
                     reason, value = ("undecided", None) if isinstance(n, Unresolved) else check(n, p.tenant_id, allowed)
                     if reason == "ok" and not _audience_ok(n, fresh):
                         reason = "audience_mismatch"
                     if reason == "ok":  # current record and field authorization, per principal, not just per role
                         fields = _fields(cfg, fresh, n)
-                        if fields is UNDECIDED:
-                            reason = "undecided"
+                        if fields is UNDECIDED or fields is NOT_ASKED:
+                            reason, asked = "undecided", fields is UNDECIDED
                         elif fields is None:
                             reason = "record_not_authorized"
                         else:
@@ -462,21 +463,24 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     reason, frames = "malformed", None
                 item_sent = 0
                 for f in frames if reason == "ok" else ():
-                    again, now_allowed = current()  # permissions changed since this item was checked: send nothing more
+                    # before every frame, the first included: the record grant again, and last the identity. The grant
+                    # takes time; roles or a session withdrawn meanwhile end the stream, and a grant that was revoked
+                    # or narrowed stops the rest of this item
+                    now_fields = _fields(cfg, fresh, n)
+                    again, now_allowed = current()
                     if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
                         raise AuthFailure(401)
-                    # the record grant is asked again before every frame, the first included:
-                    # a revoked or narrowed grant stops the rest of this item
-                    now_fields = _fields(cfg, again, n)
-                    if now_fields is UNDECIDED or now_fields is None or not fields <= now_fields:
+                    unsure = now_fields is UNDECIDED or now_fields is NOT_ASKED
+                    if unsure or now_fields is None or not fields <= now_fields:
                         # an item shown in part is not asked about again: its first frame carried the cursor past it
-                        reason = "undecided" if now_fields is UNDECIDED and not item_sent else "record_not_authorized"
+                        reason = "undecided" if unsure and not item_sent else "record_not_authorized"
+                        asked = now_fields is not NOT_ASKED
                         break
                     yield f
                     sent += 1
                     item_sent += 1
                 if reason == "undecided":
-                    if try_later(before):  # neither shown nor passed over: this item and all after it wait
+                    if try_later(before, asked):  # neither shown nor passed over: this item and all after it wait
                         seq, held = before, True
                         break
                     cfg.given_up(p.tenant_id)

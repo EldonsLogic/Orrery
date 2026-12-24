@@ -72,6 +72,7 @@ class Membership:
     mfa_required: bool = False
     invited_by: Optional[str] = None
     created_at: int = 0
+    owner_role_ending: bool = False  # their owner role is being taken away: not an owner who stays
 
 
 @dataclass(frozen=True)

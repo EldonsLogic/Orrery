@@ -74,7 +74,7 @@ PUBLIC_TEXT = {
     "IDN-073": "This staff change request is no longer open. Ask a platform admin to "
                "send a new request.",
     "IDN-074": "We could not confirm that this staff change was saved and announced. Wait "
-               "a minute, then approve it again to finish it.",
+               "a minute, then do the same step again to finish it.",
     "IDN-075": "Your account was changed by another request at the same moment. "
                "Try again.",
     "IDN-076": "This staff change is already applied. Nothing more is needed.",
@@ -107,6 +107,7 @@ PUBLIC_TEXT_AR = {
     "IDN-013": "يتطلب هذا عاملًا ثانيًا للتحقق. أعدّ تطبيق المصادقة وسجّل الدخول به من جديد، ثم أعد المحاولة.",
     "IDN-014": "يتطلب هذا الدور عاملًا ثانيًا للتحقق. اطلب من الشخص إعداد تطبيق المصادقة أولًا، ثم امنحه الدور.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
+    "IDN-074": "لم نتمكن من تأكيد حفظ هذا التغيير والإعلان عنه. انتظر دقيقة ثم كرّر الخطوة نفسها لإكماله.",
     "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو أحد مشرفيها. اطلب ذلك من أحدهم.",
     "IDN-081": "يخص هذا الإجراء مالكًا أو دور المالك، فلا يستطيع تنفيذه إلا مالك. اطلب ذلك من أحد ملاك الشركة.",
     "IDN-082": "هذا آخر مالك يستطيع تسجيل الدخول، ولا بد للشركة من مالك. عيّن أولًا مالكًا آخر أعدّ تطبيق المصادقة، ثم أعد المحاولة.",

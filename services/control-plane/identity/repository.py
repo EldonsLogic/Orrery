@@ -189,12 +189,12 @@ class Repository(ABC):
         """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
 
     def has_active_member(self, tenant_id: str, person_ids) -> bool:
-        """One of these owners can sign in here: active, with an active membership and a second
-        factor, which an owner's sign-in needs (`policy.MFA_FUNCTIONS`)."""
+        """One of these owners can sign in here and stays one: active, with an active membership, a second
+        factor, which an owner's sign-in needs (`policy.MFA_FUNCTIONS`), and no `owner_role_ending`."""
         for pid in person_ids:
             m, p = self.get_membership(pid, tenant_id), self.get_person(pid)
-            if m is not None and m.status is MembershipStatus.ACTIVE and p is not None and p.active \
-                    and p.mfa_enrolled is True:
+            if m is not None and m.status is MembershipStatus.ACTIVE and not m.owner_role_ending \
+                    and p is not None and p.active and p.mfa_enrolled is True:
                 return True
         return False
 
@@ -207,10 +207,10 @@ class Repository(ABC):
     def bump_membership_session(self, person_id: str, tenant_id: str, other_owners=None,
                                 **fields) -> bool:
         """End every session of this membership: raise its session version by one
-        (and set `status` or `mfa_required` when given) on the current row, changing
+        (and set `status`, `mfa_required` or `owner_role_ending` when given) on the current row, changing
         nothing else, so a concurrent suspension or bump is never undone (N2). False
         if there is no row."""
-        if not set(fields) <= {"status", "mfa_required"}:
+        if not set(fields) <= {"status", "mfa_required", "owner_role_ending"}:
             raise IdentityError("IDN-051")  # a coding mistake, not a lost race
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
@@ -280,7 +280,8 @@ class Repository(ABC):
         row and the asker's staff row still equals `asker`; False (nothing written) otherwise."""
     @abstractmethod
     def tenant_changes_waiting(self, now: int) -> tuple:
-        """Oldest first: pending and not expired at `now`, or applied with a result record missing."""
+        """Oldest first: pending and not expired at `now`, or applied with a result record missing. The service
+        leaves out what can no longer be approved."""
     @abstractmethod
     def note_tenant_change_logs(self, change: TenantChange, unlogged: tuple) -> bool:
         """Set only `unlogged`, if the stored row still equals `change`; False otherwise."""

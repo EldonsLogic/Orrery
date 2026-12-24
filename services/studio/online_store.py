@@ -1,11 +1,13 @@
 """Storage of the online judge demo (WEB-062, ADR-0141): spaces, their answers and the AI spending ledger, in SQLite.
 
-One process and one connection, every statement under one lock. A cookie is stored only as its digest. Nothing here is
+One process and one connection, every statement under one lock. A second process cannot open the file: `Store` raises, so
+the service does not start (ADR-0141, "one process serves everyone"). A cookie is stored only as its digest. Nothing here is
 logged. Stored answers are untrusted: the caller reads them through `Session.from_dict`."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -15,6 +17,8 @@ from typing import Any, Optional
 
 DAY = 86_400
 SEEN = 60  # a visit is written down once a minute: every request asks for its space, and a write costs far more than a read
+MOST = 400_000  # characters of one saved text: the interview with its conversation, or the practice company
+EMPTY = "answers = NULL, stamp = NULL, practice = NULL, practice_seal = NULL, approvals = NULL, approvals_seal = NULL"
 
 
 class LimitReached(Exception):
@@ -26,7 +30,8 @@ class SourceLimitReached(LimitReached):
 
 
 class SpendRefused(Exception):
-    """This AI call could pass a spending limit, so it is not sent. `limit` names which one."""
+    """This AI call is not sent: it could pass a spending limit, or the ledger cannot tell. `limit` is the name of that limit,
+    "store" after a database error, or "" for an unknown space or a wrong amount."""
 
     def __init__(self, limit: str = ""):
         super().__init__(limit)
@@ -50,22 +55,30 @@ class Store:
         self.gate = gate  # the caller's digest of the passcode: with another one, no earlier cookie opens a space
         self.limits, self._clock, self._lock = limits, clock, threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        if path != ":memory:":
+            os.chmod(path, 0o600)  # SQLite gives its journal file the same mode
         self._db.execute("PRAGMA secure_delete = ON")  # deleted answers are overwritten, not only unlinked
+        self._db.execute("PRAGMA journal_mode = TRUNCATE")  # under a kept lock the usual mode leaves them in the journal file
+        # The lock taken here is kept until `close` or the end of the process, however it ends. A second one waits 5 seconds, then raises.
         self._db.executescript("""
+            BEGIN EXCLUSIVE;
+            PRAGMA locking_mode = EXCLUSIVE;
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
                 source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0,
-                practice TEXT, practice_seal TEXT, approvals TEXT, approvals_seal TEXT);
+                practice TEXT, practice_seal TEXT, approvals TEXT, approvals_seal TEXT, closed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sources (day INTEGER NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, source));
             CREATE TABLE IF NOT EXISTS alerts (day INTEGER NOT NULL, kind TEXT NOT NULL, tries INTEGER NOT NULL,
                 sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
-                micro_usd INTEGER NOT NULL);""")
-        there = {row[1] for row in self._db.execute("PRAGMA table_info(spaces)")}
-        for column in ("practice", "practice_seal", "approvals", "approvals_seal"):  # a disk of an earlier version has its table without them
-            if column not in there:
-                self._db.execute(f"ALTER TABLE spaces ADD COLUMN {column} TEXT")
+                micro_usd INTEGER NOT NULL, settled INTEGER NOT NULL DEFAULT 0);
+            COMMIT;""")
+        flag = "INTEGER NOT NULL DEFAULT 0"
+        for table, column, kind in (("spaces", "practice", "TEXT"), ("spaces", "practice_seal", "TEXT"), ("spaces", "approvals", "TEXT"),
+                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spend", "settled", flag)):
+            if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:  # a disk of an earlier version
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     def _hash(self, token: str) -> str:
         return hashlib.sha256(f"{self.gate}.{token}".encode("utf-8")).hexdigest()
@@ -122,8 +135,12 @@ class Store:
                 raise LimitReached()
 
     def save(self, sid: str, answers: dict, stamp: Optional[str]) -> None:
+        """Nothing is written after `close_space`, nor over MOST characters (ValueError; counted as typed: in the file an
+        Arabic letter takes six)."""
+        if len(json.dumps(answers, ensure_ascii=False)) > MOST:
+            raise ValueError("the saved interview is too long")
         with self._lock:
-            self._db.execute("UPDATE spaces SET answers = ?, stamp = ? WHERE id = ?",
+            self._db.execute("UPDATE spaces SET answers = ?, stamp = ? WHERE id = ? AND closed = 0",
                              (json.dumps(answers, ensure_ascii=True), stamp, sid))
 
     def load(self, sid: str) -> tuple:
@@ -132,14 +149,16 @@ class Store:
             row = self._db.execute("SELECT answers, stamp FROM spaces WHERE id = ?", (sid,)).fetchone()
         try:
             return (json.loads(row[0]) if row and row[0] else None), (row[1] if row else None)
-        except ValueError:
+        except (ValueError, RecursionError):  # damaged, or nested too deeply
             return None, None
 
     def keep_practice(self, sid: str, answer=None, seal=None, approvals=None, approvals_seal=None) -> None:
         """The one practice company of the space and the ids approved in it, together or not at all; without values both are
-        deleted. They live in the space's own row, so they are deleted with it."""
+        deleted. They live in the space's own row, so they are deleted with it. Refused as in `save`."""
+        if any(len(text) > MOST for text in (answer, seal, approvals, approvals_seal) if text):
+            raise ValueError("the practice company is too long")
         with self._lock:
-            self._db.execute("UPDATE spaces SET practice = ?, practice_seal = ?, approvals = ?, approvals_seal = ? WHERE id = ?",
+            self._db.execute("UPDATE spaces SET practice = ?, practice_seal = ?, approvals = ?, approvals_seal = ? WHERE id = ? AND closed = 0",
                              (answer, seal, approvals, approvals_seal, sid))
 
     def practice(self, sid: str) -> tuple:
@@ -151,14 +170,13 @@ class Store:
     def erase(self, sid: str) -> None:
         """Deletes the answers and the practice company at once. The counts and the AI cost stay, so starting again does not reset a limit."""
         with self._lock:
-            self._db.execute("UPDATE spaces SET answers = NULL, stamp = NULL WHERE id = ?", (sid,))
-            self.keep_practice(sid)
+            self._db.execute(f"UPDATE spaces SET {EMPTY} WHERE id = ?", (sid,))
 
     def close_space(self, sid: str) -> None:
-        """`erase`, and no cookie opens the space any more. The row stays until it is purged: its AI cost still counts for its address."""
+        """`erase`, and no cookie opens the space any more and nothing is saved in it. The row stays until it is purged: its AI
+        cost still counts for its address."""
         with self._lock:
-            self.erase(sid)
-            self._db.execute("UPDATE spaces SET token = ? WHERE id = ?", (self._hash(secrets.token_urlsafe(32)), sid))
+            self._db.execute(f"UPDATE spaces SET {EMPTY}, closed = 1, token = ? WHERE id = ?", (self._hash(secrets.token_urlsafe(32)), sid))
 
     def count(self) -> int:
         with self._lock:
@@ -180,24 +198,30 @@ class Store:
 
     def hold(self, sid: str, worst: int) -> int:
         """Charges the most one call can cost before it is sent, so calls at the same time, or a crash, cannot pass a
-        limit. `settle` corrects it afterwards; a hold that is never settled stays charged."""
+        limit. `settle` corrects it afterwards; a hold that is never settled stays charged. SpendRefused means no call, also
+        for a space without a row, a full disk and any other database error; so does whatever else is raised here."""
         if type(worst) is not int or worst <= 0:
             raise SpendRefused()
         today = self._now() // DAY
-        with self._lock:
-            source = self._db.execute(
-                "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "
-                "(SELECT source FROM spaces WHERE id = ?))", (sid,)).fetchone()[0]
-            space, day, total = self._db.execute(
-                "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
-                "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
-                (sid, today)).fetchone()
-            lim = self.limits
-            for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
-                                     ("source", source, lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
-                if used + worst > most:
-                    raise SpendRefused(name)
-            return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
+        try:
+            with self._lock:
+                if self._db.execute("SELECT 1 FROM spaces WHERE id = ?", (sid,)).fetchone() is None:
+                    raise SpendRefused()
+                source = self._db.execute(
+                    "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "
+                    "(SELECT source FROM spaces WHERE id = ?))", (sid,)).fetchone()[0]
+                space, day, total = self._db.execute(
+                    "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
+                    "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
+                    (sid, today)).fetchone()
+                lim = self.limits
+                for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
+                                         ("source", source, lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
+                    if used + worst > most:
+                        raise SpendRefused(name)
+                return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
+        except sqlite3.Error as exc:
+            raise SpendRefused("store") from exc
 
     # ----- alerts ------------------------------------------------------------------------------------------------
     def claim_alert(self, kind: str, tries: int) -> bool:
@@ -213,5 +237,10 @@ class Store:
             self._db.execute("UPDATE alerts SET sent = 1 WHERE day = ? AND kind = ?", (self._now() // DAY, kind))
 
     def settle(self, hold: int, cost: int) -> None:
+        """Puts the real cost in the place of an open hold, once. A cost above its hold counts in full, because it is spent: the
+        next hold meets it. ValueError for any other amount or hold, and what was held stays charged."""
+        if type(hold) is not int or type(cost) is not int or cost < 0:
+            raise ValueError("a hold and its cost are whole numbers, the cost zero or more")
         with self._lock:
-            self._db.execute("UPDATE spend SET micro_usd = ? WHERE id = ?", (cost, hold))
+            if self._db.execute("UPDATE spend SET micro_usd = ?, settled = 1 WHERE id = ? AND settled = 0", (cost, hold)).rowcount != 1:
+                raise ValueError("no open hold with this number")

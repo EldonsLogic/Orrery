@@ -36,6 +36,11 @@
   padding-block-end: var(--space-3);
 }
 
+/* What takes the focus scrolls clear of the docked message box (ChatScreen.tsx measures its height). */
+.column :is(a, button, summary) {
+  scroll-margin-block-end: var(--dock-block, 0rem);
+}
+
 .log {
   display: flex;
   flex-direction: column;

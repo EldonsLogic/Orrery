@@ -79,7 +79,7 @@
     "payslip": {
       "title": "Payslip",
       "view": "View",
-      "open": "Open the payslip of {name}",
+      "open": "View the payslip of {name}",
       "back": "Back to the {period} run",
       "language": "Payslip language",
       "languages": {
@@ -1962,8 +1962,7 @@
       "unknown": "Something went wrong. Try again."
     },
     "sources": {
-      "label": "Sources",
-      "open": "Open {record}"
+      "label": "Sources"
     },
     "tools": {
       "list": "List {entity}",
@@ -2088,6 +2087,63 @@
       "reset-password": "Reset password",
       "projects": "Projects",
       "inbox": "Inbox"
+    }
+  },
+  "planOrigins": {
+    "title": "Where each line came from",
+    "intro": "Beside each answer from our interview are your own words from the chat. What you did not talk about is marked as assumed. The rest of the plan is our usual setup for a trading company.",
+    "correct": "To change or confirm a line, say it in the chat.",
+    "approving": "Check the assumed lines before you approve the plan.",
+    "unavailable": "The list of where each line came from could not be loaded. Reload this page before you decide.",
+    "quote": "You said: <q>“{words}”</q>",
+    "noWords": "You told us this in the chat.",
+    "assumed": "Assumed, please confirm",
+    "held": "A person needs to add this. The plan does not show it yet.",
+    "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
+    "missing": "Not given yet",
+    "inPlan": "In the plan now: <v>{value}</v>",
+    "countryUsual": "The usual setting for your country",
+    "group": {
+      "said": "From your words",
+      "held": "For a person to add",
+      "assumed": "Assumed, please confirm",
+      "missing": "Not given yet"
+    },
+    "line": {
+      "q_company_name": "Company name",
+      "q_country": "Country",
+      "q_languages": "Languages",
+      "q_currency": "Currency",
+      "q_cr_number": "Commercial registration number",
+      "q_size_band": "Number of staff",
+      "q_branches": "Number of branches",
+      "q_warehouses": "Warehouses",
+      "q_finance_department": "Separate finance department",
+      "q_roles": "Roles in the company",
+      "q_branch_manager_scope": "Branch run by the branch sales manager",
+      "q_sales_order_threshold": "Sales orders need approval above",
+      "q_discount_threshold": "Discounts need approval above",
+      "q_po_threshold": "Purchase orders need approval above",
+      "q_sales_approver": "Who approves large sales orders",
+      "q_quotes": "Quotes before sales orders",
+      "q_delivery_notes": "Delivery notes",
+      "q_credit_notes": "Credit notes for returns",
+      "q_customer_terms": "Days customers have to pay",
+      "q_credit_limits": "Credit limit for each customer",
+      "q_purchase_orders": "Purchase orders to suppliers",
+      "q_goods_receipts": "Goods received before the supplier invoice",
+      "q_supplier_terms": "Days you have to pay suppliers",
+      "q_stock_tracking": "Stock tracked by warehouse",
+      "q_default_unit": "Usual unit for items",
+      "q_reorder_levels": "Reorder level for each item",
+      "q_stock_transfers": "Stock moved between warehouses",
+      "q_price_lists": "Different price lists for customers",
+      "q_prices_include_vat": "Prices include VAT",
+      "q_vat_registered": "Registered for VAT",
+      "q_vat_number": "VAT number",
+      "q_vat_filing": "VAT return",
+      "q_einvoice_environment": "E-invoicing mode",
+      "q_hijri_display": "Hijri date beside the Gregorian date"
     }
   },
   "ownerApproval": {
@@ -2880,6 +2936,7 @@
       "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
       "passcode": "Passcode",
       "passcodeHint": "It came with the link.",
+      "agree": "If you open the demo, you agree to this.",
       "submit": "Open the demo",
       "submitting": "Opening the demo",
       "errorTitle": "The demo did not open",
@@ -2892,7 +2949,7 @@
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company, with phone numbers and emails hidden, and delete them 30 days after your last visit. Start again deletes them now. Backups are gone after 7 days.",
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep a copy of what it receives. It is kept in the United States for up to 30 days, longer in some cases, such as up to 2 years when its safety checks flag it. Start again and Sign out do not delete that copy.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
@@ -2910,6 +2967,10 @@
       "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
       "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
       "hidden": "[hidden]",
+      "error": {
+        "signed_out": "You are signed out. <link>Open the sign-in page</link> to start again.",
+        "daily_limit": "You have reached today's limit in this demo. Try again tomorrow."
+      },
       "placeholder": "Write your message",
       "next": {
         "label": "What you can do next",

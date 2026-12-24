@@ -43,6 +43,7 @@
     "hijridate": {"licence": "MIT", "versions": ["2.6.0"]},
     "pydantic": {"licence": "MIT", "versions": []},
     "pymysql": {"licence": "MIT", "versions": []},
+    "anthropic": {"licence": "Apache-2.0", "versions": ["2.23.0"]},
     "asyncpg": {"licence": "Apache-2.0", "versions": ["0.32.0"]},
     "flit_core": {"licence": "BSD-3-Clause", "versions": ["3.12.0"]},
     "werkzeug": {"licence": "BSD-3-Clause", "versions": ["3.1.3"]},

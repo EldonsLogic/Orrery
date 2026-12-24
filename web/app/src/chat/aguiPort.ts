@@ -19,6 +19,9 @@ export type AguiPortOptions = {
   url: string;
   /** Left out only for the online demo (ADR-0141): same origin, the session cookie says who asks. */
   getToken?: () => string | Promise<string>;
+  /** Online demo only: the latest reply when the page opened. Then `threadId` names the latest reply this page has shown
+   * whole, and the service takes a message as an answer only when that is its latest one: never from a tab left behind. */
+  lastShown?: () => string | undefined;
   locale?: () => string;
   fetch?: typeof fetch;
   newId?: () => string;
@@ -36,6 +39,14 @@ const waitOf = (res: Response): number | undefined => {
   return h !== null && /^\d{1,20}$/.test(h) && Number(h) > 0 ? Math.min(Number(h), MAX_WAIT) : undefined;
 };
 
+/** Why the online demo, which sends no token, refused a message: the session has ended, or the day's messages are used up. */
+async function demoRefusal(res: Response): Promise<string | undefined> {
+  if (res.status === 401) return 'signed_out';
+  if (res.status !== 429) return undefined;
+  const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } | null } | null;
+  return body?.error?.code === 'daily_limit' ? 'daily_limit' : undefined;
+}
+
 const defaultId = (): string => `c${globalThis.crypto.randomUUID()}`;
 
 export function createAguiPort(opts: AguiPortOptions): ChatPort {
@@ -48,9 +59,11 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
   const listeners = new Set<(e: ChatEvent) => void>();
   let current: { abort: AbortController; gen: number } | null = null;
   let gen = 0;
+  let shown: string | undefined;
 
   const emit = (g: number, e: ChatEvent) => {
     if (!current || current.gen !== g) return; // a stale run never reaches the screen
+    if (e.type === 'text_end') shown = e.messageId;
     [...listeners].forEach((l) => l(e));
   };
 
@@ -73,7 +86,7 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
     };
     try {
       const body = JSON.stringify({
-        threadId,
+        threadId: (opts.lastShown && (shown ?? opts.lastShown())) || threadId,
         runId,
         messages: [{ id: newId(), role: 'user', content: req.text }],
         tools: [],
@@ -105,7 +118,9 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
         if (abort.signal.aborted) throw new DOMException('aborted', 'AbortError');
       }
       if (!res.ok) {
+        const reason = opts.getToken ? undefined : await demoRefusal(res);
         await res.body?.cancel().catch(() => undefined);
+        if (reason) return finish({ type: 'run_error', code: reason });
         const retryAfter = waitOf(res);
         return finish({ type: 'run_error', code: STATUS_CODE[res.status] ?? 'unavailable', ...(retryAfter ? { retryAfter } : {}) });
       }

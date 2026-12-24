@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, Optional
 
 from connectors.detect import instruction_hits
@@ -18,7 +19,8 @@ YES = {"yes", "y", "yeah", "yep", "sure", "correct", "true", "ok", "okay", "نع
        "صح", "طبعا", "بلي", "اكيد", "تمام"}
 NO = {"no", "n", "nope", "false", "لا", "كلا", "لأ", "لاء", "مو", "مش"}
 UNKNOWN = ("i dont know", "i do not know", "not sure", "no idea", "dont know", "skip", "later",
-           "لا اعرف", "ما اعرف", "مش عارف", "مو متاكد", "لست متاكد", "ما ادري", "لا ادري", "تخطي", "لاحقا", "مدري")
+           "لا اعرف", "ما اعرف", "مش عارف", "مو متاكد", "لست متاكد", "ما ادري", "لا ادري", "تخطي", "لاحقا", "مدري",
+           "مش متاكد", "مو عارف", "لا اعلم", "no clue", "لا اذكر", "مش فاكر", "لا فكرة", "no opinion")
 _NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
 
 
@@ -42,14 +44,75 @@ def _norm(text: str) -> str:
     return " ".join(_WORD.findall(comparison_copy(text).replace("'", "").replace("\u2019", "")))
 
 
-def is_unknown(text: str) -> bool:
+_OPENS = re.compile(r"(?:(?:is|are) (?:it|that|this|there|you|we|they)"
+                    r"|(?:do|does|can|could|will|would|should|may) (?:you|i|we|they)"
+                    r"|(?:what|which|who|when|where|why|how) (?:is|are|do|does|did|can|should|much|many|long)"
+                    r"|هل|ماذا|لماذا|ما (?:هو|هي)) ")
+
+
+def question_mark(text: str) -> bool:
+    """The text holds a question mark, Latin (any width) or Arabic."""
+    marks = comparison_copy(text)
+    return "?" in marks or "\u061f" in marks
+
+
+def asks(text: str) -> bool:
+    """The message is a question: it holds a question mark, or opens like one ("is that right", "do you ..."). "is" opens
+    a question, but for a name typed "IS Trading"."""
     n = _norm(text)
-    return any(p in n for p in UNKNOWN)
+    return (question_mark(text) or bool(_OPENS.match(n))
+            or n.split()[:1] == ["is"] and not text.lstrip().startswith("IS "))
+
+
+_FOLLOWS = {"is": ("it", "that", "all"), "you": ("thank",)}  # "that is right" is a statement; "yes, is that right" asks
+_FILLER = {"thats", "that", "is", "it", "all", "please", "thanks", "thank", "you", "هذا", "كله", "شكرا"}
+
+
+def plain_yes_no(text: str) -> Optional[bool]:
+    """True or False when the whole message is a yes ("yes, that's right") or a no; None for anything more, so
+    "no, 3 branches" is a correction and not a refusal, and "is that right?" is a question and not a yes."""
+    if asks(text):
+        return None
+    said = _norm(text).split()
+    if any(t in _FOLLOWS and before not in _FOLLOWS[t] for before, t in zip(["", *said], said)):
+        return None
+    toks = [t for t in said if t not in _FILLER]
+    if toks and all(t in YES or t in ("right", "صحيح", "مضبوط") for t in toks):
+        return True
+    if said and all(t in NO for t in said):  # only no words: "no, that's all" may mean that nothing has to change
+        return False
+    return None
+
+
+# A phrase counts from the start of a word ("مش عارفة"), a single word only whole ("Skipper" and "التخطيط" are names), and
+# either one also after the Arabic "and" or "so" that is joined to it. "أي" after it is "any", and not the "yes" of `YES`.
+_UNKNOWN = re.compile(r"(?:^| )[\u0648\u0641]?(?:(?:" + "|".join(p for p in UNKNOWN if " " in p) + r")[^\W_]*"
+                      r"|(?:" + "|".join(p for p in UNKNOWN if " " not in p)
+                      + r"|skipp(?:ed|ing)|(?:ا|ن|سا|لن)?تخطي(?:ه|ها)?)(?= |$))(?: اي(?= ))?")
+
+
+def is_unknown(text: str) -> bool:
+    """The text says "I don't know", "skip" or "later", alone or beside something else (`answers_too`)."""
+    return bool(_UNKNOWN.search(_norm(text)))
+
+
+_OVER = re.compile(r"\+|\b(?:over|above|exceed\w*|(?:more|greater|higher) than|or more)\b|اكثر|اكبر|فوق|تجاوز|يزيد|تزيد"
+                   r"|\b(?:plus|زا[يئ]د|بلس)\b(?! \d)")  # "100 plus", but not "100 people plus 3 branches"
+
+
+def over(text: str) -> bool:
+    """The text says "more than" a number: "100+", "over 100", "100 or more". The bare number is not that."""
+    return bool(_OVER.search(comparison_copy(text)))
+
+
+def number_copy(text: str) -> str:
+    """`comparison_copy` with the Arabic thousands and decimal marks as "," and "."."""
+    return comparison_copy(text).replace("\u066c", ",").replace("\u066b", ".")
 
 
 def numbers(text: str) -> list:
     out = []
-    for m in _NUM.findall(comparison_copy(text)):
+    for m in _NUM.findall(number_copy(text)):
         try:
             out.append(float(m.replace(",", "")))
         except ValueError:
@@ -57,24 +120,104 @@ def numbers(text: str) -> list:
     return out
 
 
+# Everyday names of a country, beside the full label and the code of the question list.
+_ALSO = {"sa": ("saudi", "ksa", "السعودية"), "ae": ("uae", "emirates", "الإمارات")}
+
+
+@lru_cache(maxsize=256)
+def _name_in(label: str) -> re.Pattern:
+    """Finds a normalised label as whole words ("wholesaler" does not name "sa"); an English plural and the Arabic
+    prefixes for and, in, by, for, as and the are allowed."""
+    return re.compile(rf"(?:^| )[\u0648\u0641\u0628\u0644\u0643]{{0,2}}(?:\u0627\u0644)?{re.escape(label)}s?(?= |$)")
+
+
+def _option_names(q: Question, value: Any) -> set:
+    """Every name of one option, normalised: its value, its labels and its everyday names."""
+    labels = next(names for v, names in q.options if v == value)
+    return {n for x in (value, labels.get("ar", ""), labels.get("en", ""), *_ALSO.get(value, ())) if (n := _norm(str(x)))}
+
+
+# Short messages that hold a yes or a no word and answer neither.
+_NO_ANSWER = re.compile(r"(?:^| )(?:dunno|maybe|perhaps|probably|no (?:comment|problem|worries|doubt|question|matter|preference)|not (?:no|false)"
+                        r"|ربما|يمكن|ممكن|لا علم|لا شك|مش دلوقتي|(?:ليه|ليش|لم|لما) لا"
+                        r"|(?:لا (?:نعرف|افهم|يهم|باس|مشكل)|(?:مش|مو) (?:فاهم|صحيح|مضبوط|مظبوط|بالضبط|اوي|قوي|كتير|كثير|دا[يئ]م|مهم"
+                        r"|مشكل|فارق))[^\W_]*)(?= |$)")
+_PART = re.compile(r"[^,;:.!?\n،؛؟]+[?؟]?")
+_NOT = re.compile(r"(?:^| )(?:not|never|cannot|no longer|(?:is|are|do|does|did|was|were|ca|wo)nt|مش|مو|ليس|ليست|لسنا"
+                  r"|غير(?! الي )|لا [نيت][^\W_]+)(?= |$)|^(?:(?:احنا|نحن) )?ما [نيت]")
+_ONLY = re.compile(r"(?:^| )(?:only|just|outside|فقط|بس|الا|سوي|خارج)(?= |$)")  # "we don't sell outside Egypt" is Egypt
+
+
+def _says(text: str, name: str) -> bool:
+    """The text states the option `name`: not in a question ("Do you support Egypt?") and not beside a "not" ("not the
+    owner", "the owner does not"). "Not only Egypt" and "Egypt, not Dubai" state it."""
+    asked, parts = asks(text), []
+    for part in _PART.findall(text):
+        n = _norm(part)
+        if m := _name_in(name).search(n):
+            rest = n[m.end():]
+            n = n[:m.end()] + ("" if rest.startswith((" not ", " مش ", " مو ")) else rest)
+            parts.append(not (asked and asks(part)) and not (_NOT.search(n) and not _ONLY.search(n)))
+    return any(parts) or not parts and bool(_name_in(name).search(_norm(text)))
+
+
 def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     """A {key: value} dict when a simple rule decides the answer unambiguously, else None (ask the model)."""
     n = _norm(text)
     toks = n.split()
-    if q.type == "boolean" and 0 < len(toks) <= 3:
+    if q.type == "boolean" and (whole := plain_yes_no(text)) is not None:
+        return {q.keys[0]: whole}
+    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n):
         yes, no = any(t in YES for t in toks), any(t in NO for t in toks)
-        if yes != no:
+        if yes != no and not (yes and _NOT.search(n.replace("why not", ""))):  # "not correct", "yes, not really"
             return {q.keys[0]: yes}
     elif q.type == "choice":
-        hits = [v for v, labels in q.options
-                if any(_norm(str(x)) and _norm(str(x)) in n for x in (v, labels.get("ar", ""), labels.get("en", "")))]
-        if len(hits) == 1:
+        hits = ([v for v, _ in q.options if n in _option_names(q, v)]  # "50-100" is not also "100+"
+                or [v for v, _ in q.options if any(_name_in(x).search(n) for x in _option_names(q, v))])
+        if (len(hits) == 1 and (not str(hits[0]).endswith("+") or over(text))  # "100" does not say "100+"
+                and any(_says(text, x) for x in _option_names(q, hits[0]))):
             return {q.keys[0]: hits[0]}
     elif q.type in ("integer", "number"):
         nums = numbers(text)
         if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
+
+
+# Words that add nothing beside "I don't know": "sorry, I really don't know yet". One that is missing here only means that
+# the question is asked again.
+_FILLERS = set("i we really just honestly sorry please this that it question now yet today maybe me ask well ill will tell"
+               " ok okay thanks thank you and or then the to at moment next answer about inshallah still hmm lets dunno"
+               " احنا يعني طيب ممكن خلينا لسه لسا بعد للحين"
+               " هذا هذه السؤال الان الحين دلوقتي حاليا اليوم والله ان شاء الله بس انا نحن او يمكن ربما شكرا من فضلك لو سمحت اسف عفوا"
+               " معلش تمام صراحه صراحة بصراحه بصراحة شيء شي عن".split())
+
+
+# "I'm not sure", "I have no idea", "no idea at all", "for now": words that only open or close the phrase. Read before the
+# punctuation goes, so "I am, not sure" stays a yes beside a doubt.
+_BESIDE = re.compile(r"\b(?:(?:i['\u2019]?m|i am) +(?=(?:really +|still +)?not sure)|i have +(?=(?:really +)?no idea)|for +(?=now\b))"
+                     r"|(?<=no idea) +at all\b", re.I)
+
+
+def answers_too(text: str) -> bool:
+    """Beside "I don't know" the text says something more: "yes, not sure when", "registered, number later". The usual
+    setting could then be the opposite of what the owner said, so every word that is not a mere filler counts."""
+    rest = _UNKNOWN.sub(" ", _norm(_BESIDE.sub("", text))).split()
+    # "this one" and "that one" name the question; "one" by itself is a number
+    return any(t not in _FILLERS and not (t == "one" and before in ("this", "that")) for before, t in zip(["", *rest], rest))
+
+
+_LEAD = {"in", "the", "we", "are", "it", "is", "its", "our", "a", "by", "في", "نحن", "هي", "هو"}
+
+
+def plain_choice(q: Question, text: str) -> bool:
+    """The message is only the name of the one option it names ("in Egypt"); "not in Egypt" and "leaving Egypt" are more."""
+    rest, read = _norm(text), parse_deterministic(q, text) if q.type == "choice" else None
+    if read is None:
+        return False
+    for x in sorted(_option_names(q, read[q.keys[0]]), key=len, reverse=True):  # "saudi arabia" before "saudi"
+        rest = _name_in(x).sub(" ", rest)
+    return set(rest.split()) <= _LEAD
 
 
 def grounded(q: Question, values: dict, text: str) -> bool:

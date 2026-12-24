@@ -13,6 +13,7 @@ The next slice of SEC-009, stacked on #1005: the choice of Valkey for the shared
 - `services/operate/runtime/sharedlimit.py`: `StoreFault`, so that an adapter can give the log one fixed word, and "busy" keeps its meaning.
 - `services/operate/tests/runtime/test_valkeystore.py`, `measure_limit_store.py` (new).
 - `.github/workflows/limit-store.yml` (new): a job of its own, only for changes that can touch the store.
+- `.github/dependabot.yml`: the new dependency file is watched.
 - `docs/decisions/ADR-0156-valkey-for-the-shared-chat-limits.md` and its index row; `docs/security/chat-rate-limits.md` section 7; `docs/open-questions.md` (Q-562); `docs/PLAN.md` (row text); `services/operate/README.md`.
 - Licences: `scripts/licence_policy.json`, `docs/legal/licence-register.md`, `NOTICE.md`.
 
@@ -22,10 +23,14 @@ The next slice of SEC-009, stacked on #1005: the choice of Valkey for the shared
 - The row stays `doing`: host wiring, number of servers, secret, alert and the load test on a host are left.
 
 ## Lanes
-`services/operate/`, `docs/` and `scripts/` paths touched here are Eldon's or shared. Shared paths (`scripts/licence_policy.json`, `.github/workflows/limit-store.yml`, `docs/legal/`, `docs/decisions/`) need the partner's review, as `scripts/lanes.json` says.
+`services/operate/`, `docs/` and `scripts/` paths touched here are Eldon's or shared. Shared paths (`scripts/licence_policy.json`, `.github/workflows/limit-store.yml`, `.github/dependabot.yml`, `docs/legal/`, `docs/decisions/`) need the partner's review, as `scripts/lanes.json` says.
 
 ## Course of the work
 - Two defaults of the client library had to be turned round: over TLS it does not compare the server's name with the certificate, and its errors name the address. Both have a test.
+- First run on GitHub (deb148bc0): 29 tests passed against two real Valkey 9.1.5 servers. `repo-hygiene` was red: the new dependency file was not on the update list. `/services/operate` is on it now; the audit reads the file by its name. #1015 (INF-006) changes other lines of the same files; a trial merge is clean.
+- A check that takes one rule out at a time, on GitHub from a throwaway branch: 28 rules, 25 turned a test red. The other three (a small step back of the server's clock, an owed hit sent twice, the time limit on a connection opened with a longer one) were gaps in the tests. Each has a test now, and the repeat turned all three red.
+- One tenant's burst confirms finding F1 of #1005: with 20 ms more on the way to the store, 250 turns are admitted where 200 are allowed, still less than two limits. The numbers are in the pull request.
+- No Docker and no Valkey on the founder's machine: everything that needs a server ran on GitHub.
 
 ## Tokens or cost
 Unknown.

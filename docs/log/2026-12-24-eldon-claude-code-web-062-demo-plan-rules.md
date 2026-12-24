@@ -42,3 +42,29 @@ Unknown.
 
 ## Next step
 WEB-062: review by another model, Eldon's line-by-line review (limits are Tier 3), the partner's review. After `web-062-phone-approval-plan`: the points listed in the pull request for the three approval files.
+
+## Second round, after the read by Claude Sonnet 5.6 at 45678a27b
+That read recalculated 166,089 answers of "Try your plan" (0 wrong) and gave RULES 42 PASS. It named three medium and eight low points; all are in this round.
+
+- **A typed number is never guessed.** "7,5" was read as 75 and "1000,50" as 100,050 (`extract.py`; so on `main` until now). Commas now stand only between whole groups of three, a dot before the decimals. Any other form gives no number: the chat says how to write it and the question comes back, with the AI, with the AI down and without it. A number glued to letters ("1,000SAR", which was read as 1) and a dot before exactly three digits ("50.000") are asked again too.
+- **A limit with a fraction becomes the whole number below it** (1,000 for 1,000.50; 7 for 7.5; 0 for 0.5), so the plan is never looser than what the owner said. The line stays open for a person; the chat, the list of sources and Try your plan name both numbers. Before, the plan kept the usual 50,000.
+- **The sealed quote and the page say the same.** The quote said "No VAT applies" in all four countries, was marked incomplete, and listed six reports to be priced by hand. The six reports are components on `main` (BPL-073); the gap report now reads them, so they are part of the plan and of its price. What another kind of business misses has no price, in the quote and on the page.
+- Low points: a limit is named only where one number is the whole truth; the field is locked while the host answers; the sources come with the answer; only a wrong number is an error of the field; Persian digits, the Arabic comma and "at most two decimals"; the example line stands in every state of the page; the link to the rules lands on them (`LandOnPart.tsx`; before, the page stayed at the top); tests for the rules that had none.
+
+### Decision
+Eldon, 24 December 2026, typed in the coordinator chat and passed on by the coordinator, on the price line: "Yes, before VAT". The page reads "AED 2,000 a month, planned, before VAT", in all four countries, and the quote says that VAT is not included and has not been worked out. The price itself stays provisional.
+
+The question about fractions in the first part of this log is settled for this pull request by the rule above. The exact figure goes into the plan as typed money in the next pull request, as soon as #978 is on `main`.
+
+### Files of this round
+`services/discovery/interview/{extract,free_text,apply_answers}.py`, `services/studio/{_paths,apphost,decide,origins,review,try_plan}.py`, `apphost_labels.json`, `README.md`, `web/app/src/approval/{LandOnPart.tsx,TryPlan.tsx,TryPlanPage.tsx,tryOrder.ts}`, `web/app/src/app/(app)/approval/page.tsx`, `web/app/src/components/origins/NotCovered.tsx`, both message files, tests beside each part.
+
+### Checks of this round
+- Python: the studio host tests, `test_try_plan.py`, `test_practice.py` and all interview tests, 2,578 in all, pass. The first run had 205 failures in `test_practice.py`: a limit handed over as text stopped the plan. Only a number with a fraction is changed now; that file and `test_apply_answers.py` were run again.
+- Web: 349 tests pass (`approval`, `components/origins`, `components/approval`); `tsc`, eslint, token, right-to-left and variable checks.
+- The number readers before and after, on 789 recorded owner messages: 6 differ, all codes or file numbers ("3000.1234.5600.003", "file 12.345").
+- Each rule taken out in a scratch copy: 33 on the server and 32 in the web app. Two had no test that noticed (a number inside a company name with the AI; no "say so in the chat" where the chat takes no corrections); both have one now and were tried again. One has no effect of its own: without the check that a step is an object, the broken answer still ends in "That did not work".
+- The real host with made-up answers in a browser, Arabic 375 and English 1280. The link to the rules lands 85 px from the top with the focus, from the link and after a reload.
+
+### Next step
+Another model reads this round (RULES 42 for the new head), then the line-by-line review by Eldon and the partner's review. After #978: the exact figure as typed money, and the points for the three approval files in the pull request.

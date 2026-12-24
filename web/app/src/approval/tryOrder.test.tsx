@@ -369,7 +369,7 @@ describe('Try your plan', () => {
       await ask('120000');
       const said = host.querySelector('[role="status"]')!.textContent!;
       expect(said).toContain(`${lines.q_po_threshold}: AED 100,000`);
-      expect(said).not.toContain(messages.en.ownerApproval.try.change);
+      expect(said).not.toContain('say so in the chat');
     });
   });
 

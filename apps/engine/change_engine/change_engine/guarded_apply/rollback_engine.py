@@ -19,6 +19,7 @@ except ImportError:
     frappe = None
 
 from .property_setter_engine import _refuse_options_on_virtual_field
+from .report_engine import report_fingerprint
 from .safety_guardrails import TIER_1_GOVERNANCE_ROLES
 from .schema_reconciler import (
     acquire_scoped_locks,
@@ -45,7 +46,7 @@ REVERTIBLE_STATUSES = frozenset({"APPLIED"})
 
 # What the revert reads from the record, kept in its hold so the held row still says what it was (CE-SEC-016).
 _REVERT_CONTEXT_KEYS = ("deployment_type", "fieldname", "property_name", "property_type", "baseline_value",
-                        "baseline_snapshot", "report_name", "workflow_name")
+                        "baseline_snapshot", "report_name", "workflow_name", "written_report")
 
 _HELD_REASONS = {
     "revert_in_progress": "A revert of this deployment started and did not finish; it is held for recovery.",
@@ -101,6 +102,42 @@ def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
     return {**prior, **kept, "status": "RECOVERY_REQUIRED", "success": False, "stage": "REVERT", "disposition": "REVERT_HELD",
             "reason_code": reason_code, "reason": _HELD_REASONS[reason_code],
             "held_from_status": record.get("status")}
+
+
+def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str, doctype: str,
+                            start_time: float) -> Optional[Dict[str, Any]]:
+    """BPL-033 slice 5 A: before the hold of a revert that puts back an older report, the report must still be the row
+    this deployment wrote (`written_report`, `report_fingerprint`). A report a person changed since, or that went away,
+    is refused and left as it is (`report_changed`); a deployment recorded without what it wrote cannot be checked
+    (`report_unverifiable`). Nothing is written and no hold is left. A failed read raises (the caller answers
+    `engine_unavailable`). ``None`` when the revert may go on, also for a new report (disabled on the way back)."""
+    baseline = record.get("baseline_snapshot") or {}
+    if not (baseline.get("had_existing_report") and baseline.get("previous_report_data")):
+        return None
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    written = record.get("written_report") or outcome.get("written_report")
+    name = record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
+    if not isinstance(written, dict):
+        code, disposition = "report_unverifiable", "REPORT_NOT_VERIFIABLE"
+        reason = "The deployment did not record the report it wrote, so a change since cannot be ruled out; nothing was reverted."
+    else:
+        current = db.get_report(name)
+        if current is not None and report_fingerprint(current) == written:
+            return None
+        code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
+        reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
+    return {
+        "deployment_id": deployment_id,
+        "status": "REJECTED",
+        "success": False,
+        "stage": "INSPECT",
+        "disposition": disposition,
+        "reason_code": code,
+        "reason": reason,
+        "doctype": doctype,
+        "report_name": name,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
 
 
 def _read_record(db: Any, deployment_id: str) -> Optional[Dict[str, Any]]:
@@ -358,6 +395,11 @@ def execute_rollback(
                 "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
             }
 
+        if is_report:
+            refused = _report_restore_refusal(db, record, deployment_id, doctype, start_time)
+            if refused is not None:
+                return refused
+
         # CE-SEC-016: the hold is committed BEFORE the first revert write, under the lock, like a deployment's
         # intent. A revert that fails part way (also when a lost lock discards the session, and nothing more can be
         # written) leaves it, so the deployment stays held; only a finished revert replaces it.
@@ -384,8 +426,11 @@ def execute_rollback(
             previous_report_data = baseline_snapshot.get("previous_report_data")
 
             if had_previous and previous_report_data:
-                # 1. Restore previous baseline report
-                db.apply_report(deployed_report_name, previous_report_data)
+                # 1. Restore previous baseline report. BPL-033 slice 5 A: only over the row this deployment wrote, as
+                # checked above; the write checks it again under a row lock. A change that lands between the hold and
+                # that lock raises here and the deployment stays held (only a finished revert replaces the hold).
+                written = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+                db.apply_report(deployed_report_name, previous_report_data, expected=written)
                 disposition = "PREVIOUS_REPORT_RESTORED"
                 restored_report = deployed_report_name
             else:

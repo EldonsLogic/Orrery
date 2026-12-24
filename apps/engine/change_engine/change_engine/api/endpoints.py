@@ -3,6 +3,7 @@ Change engine Whitelisted API Endpoints & Document Lifecycle Hooks
 Implements supported Frappe REST and Desk RPC interfaces for the AI Control Plane.
 """
 
+import copy
 import hashlib
 import hmac
 import logging
@@ -90,6 +91,9 @@ from change_engine.guarded_apply.report_engine import (
     get_report_preview_data,
     execute_report_deployment,
     AUTHORIZED_REPORT_ROLES,
+    ReportChangedSinceCheck,
+    report_fingerprint,
+    restorable_report,
 )
 from change_engine.guarded_apply.cross_doc_policy import (
     CrossDocPolicy,
@@ -2179,33 +2183,52 @@ class FrappeDeploymentAdapter:
                 self._commit_durable()
 
     def get_report(self, report_name: str) -> Optional[Dict[str, Any]]:
+        """The report row, or ``None`` only when the engine says there is no such report. BPL-033 slice 5 A: a failed
+        read raises; it is never answered as "no report" (the revert's check and the report engine's baseline read it)."""
         if self.in_memory:
             rep = self.reports.get(report_name)
-            return dict(rep) if rep else None
-        if hasattr(self._frappe, "db") and hasattr(self._frappe, "get_doc"):
-            try:
-                if self._frappe.db.exists("Report", report_name):
-                    return self._frappe.get_doc("Report", report_name).as_dict()
-            except Exception:
-                return None
+            return copy.deepcopy(rep) if rep else None
+        if self._frappe.db.exists("Report", report_name):
+            return self._frappe.get_doc("Report", report_name).as_dict()
         return None
 
-    def apply_report(self, report_name: str, report_doc: Dict[str, Any]) -> None:
+    def apply_report(self, report_name: str, report_doc: Dict[str, Any],
+                     expected: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """Write the report and return the row as written (read again in the same transaction, before the commit).
+        BPL-033 slice 5 A: the row's times and the child rows' own names are never written (`restorable_report`), so
+        putting back an older row is neither refused as stale nor loses readers. With ``expected`` (the revert) the report
+        must still be the row the caller checked (`report_fingerprint`), read with a row lock that holds until the
+        commit; a changed or missing report raises `ReportChangedSinceCheck` before any write, and is never inserted."""
         self._require_guarded_write()
         self.apply_called = True
+        doc = restorable_report(report_doc)
         if self.in_memory:
-            self.reports[report_name] = dict(report_doc)
+            held = self.reports.get(report_name)
+            if expected is not None and (held is None or report_fingerprint(held) != expected):
+                raise ReportChangedSinceCheck(report_name)
+            self.reports[report_name] = doc
+            return copy.deepcopy(doc)
+        if expected is not None:
+            if not self._frappe.db.exists("Report", report_name):
+                raise ReportChangedSinceCheck(report_name)
+            r_doc = self._frappe.get_doc("Report", report_name, for_update=True)
+            if report_fingerprint(r_doc.as_dict()) != expected:
+                raise ReportChangedSinceCheck(report_name)
+            r_doc.update(doc)
+            r_doc.save(ignore_permissions=True)
+        elif self._frappe.db.exists("Report", report_name):
+            r_doc = self._frappe.get_doc("Report", report_name)
+            r_doc.update(doc)
+            r_doc.save(ignore_permissions=True)
         else:
-            if hasattr(self._frappe, "get_doc"):
-                if self._frappe.db.exists("Report", report_name):
-                    r_doc = self._frappe.get_doc("Report", report_name)
-                    r_doc.update(report_doc)
-                    r_doc.save(ignore_permissions=True)
-                else:
-                    r_doc = self._frappe.get_doc(report_doc)
-                    r_doc.insert(ignore_permissions=True)
-                self._require_guarded_write()
-                self._commit_durable()
+            r_doc = self._frappe.get_doc(doc)
+            r_doc.insert(ignore_permissions=True)
+        # Read again from the database in the same transaction, as the revert will read it (`get_report`): the saved
+        # document can hold a field unset that the database stores with its default.
+        written = self._frappe.get_doc("Report", report_name).as_dict()
+        self._require_guarded_write()
+        self._commit_durable()
+        return written
 
     def set_report_disabled(self, report_name: str, disabled: int = 1) -> None:
         self._require_guarded_write()

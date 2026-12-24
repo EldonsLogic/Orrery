@@ -377,10 +377,15 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
     wrote: bool = False
 
     def get_report(self, report_name: str) -> dict[str, Any] | None:
-        row = super().get_report(report_name)
+        try:
+            # slice 5 A: the base read raises on a failed read (None only when the engine says there is no report); it is
+            # read before any intent or write, so it is a side-effect-free `engine_unavailable` here, never a raw error
+            row = super().get_report(report_name)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
         if row is None:
-            # slice 4 fix round 1: the base read swallows a failed read as "no report", which would skip the check below and
-            # make the re-read before the write see a hand change that never happened. None only when the engine says so.
+            # slice 4 fix round 1, kept: None only when the engine says so (a read that answers None for a report it holds
+            # would skip the check below and make the re-read before the write see a hand change that never happened)
             try:
                 held = self._frappe.db.exists("Report", report_name)
             except Exception as exc:

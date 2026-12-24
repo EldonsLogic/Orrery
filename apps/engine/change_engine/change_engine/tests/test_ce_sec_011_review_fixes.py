@@ -51,7 +51,8 @@ def _record_writes(bench):
         label = args.get("doctype") if isinstance(args, dict) else args
         return SimpleNamespace(insert=lambda **kw: writes.append(("insert", label)),
                                save=lambda **kw: writes.append(("save", label)),
-                               update=lambda *a, **k: None, name=getattr(doc, "name", None))
+                               update=lambda *a, **k: None, name=getattr(doc, "name", None),
+                               as_dict=dict)  # BPL-033 slice 5 A: the report is read back after its write
 
     bench.module.get_doc = get_doc
     bench.module.make_property_setter = lambda *a, **k: writes.append(("property_setter", a or k))
@@ -130,7 +131,7 @@ def _rewire(bench, sink):
         label = args.get("doctype") if isinstance(args, dict) else args
         return SimpleNamespace(insert=lambda **kw: sink.append(("insert", label)),
                                save=lambda **kw: sink.append(("save", label)),
-                               update=lambda *a, **k: None, name=None)
+                               update=lambda *a, **k: None, name=None, as_dict=dict)  # slice 5 A: read back
 
     bench.module.get_doc = get_doc
     bench.module.make_property_setter = lambda *a, **k: sink.append(("property_setter", a or k))

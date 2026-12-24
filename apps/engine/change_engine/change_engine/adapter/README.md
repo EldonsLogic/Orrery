@@ -123,6 +123,18 @@ and on its undo, so a hand change to that report made before the step starts is 
 The fix's rollback is refused at plan, because it would deploy a report with no entity again. A report that has an entity can
 never drop it. Which entity `stock_on_hand` should name, and its metric binding, wait for the stock report row.
 
+**Taking back one report deployment through the revert endpoint** (slice 5 A; `revert_configuration_change`, the report
+branch of `execute_rollback`). Each report deployment stores the row as it wrote it, read again from the engine in the same
+transaction (`written_report`, compared without the engine's times, names and row order: `report_fingerprint`). The revert of a
+deployment that replaced an existing report first reads the report: a report a person changed since that write, or one that
+went away, is refused (`report_changed`) and left as it is, with no hold; a deployment recorded before this slice has no stamp and
+is refused (`report_unverifiable`). The old row is then written without its times and without its reader rows' own names (the
+engine refuses an older `modified` as stale, and updates a reader row by name, doing nothing when that row is gone), under a row
+lock that checks the stamp again. A change that lands between the hold and that lock leaves the deployment held. Two
+deployments of one report go back newest first; the older one first is refused. The revert of a new report still disables it,
+unchecked. The endpoint does not update this adapter's own record of the site: after it, the adapter's rollback of the same
+revision brings the record back (it writes the same report again).
+
 **The way on for the owner** (fix round 1; these go into the owner sentences of S4b, in English and Arabic):
 - The rollback of a revision that holds the fix is refused: to undo its other steps, make a new forward change that
   undoes them; the report keeps its entity.

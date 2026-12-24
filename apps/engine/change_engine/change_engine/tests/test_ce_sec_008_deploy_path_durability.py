@@ -293,7 +293,9 @@ class _Bench:
         self.statements = [STMT] if statements is None else statements
         self.module = types.SimpleNamespace(db=self.db, clear_cache=lambda **kw: None, get_doc=self._get_doc)
 
-    def _get_doc(self, args):
+    def _get_doc(self, args, *rest, **kwargs):
+        if not isinstance(args, dict):  # BPL-033 slice 5 A: a report read back after its write (no fields emulated)
+            return types.SimpleNamespace(as_dict=lambda: {"doctype": args, "name": rest[0] if rest else None})
         if args.get("doctype") != "Custom Field":  # workflow, report and similar documents: nothing to emulate
             return types.SimpleNamespace(insert=lambda **kw: None, save=lambda **kw: None, name=args.get("name"))
         field = args["fieldname"]

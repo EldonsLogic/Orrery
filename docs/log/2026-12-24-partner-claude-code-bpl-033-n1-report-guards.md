@@ -48,3 +48,37 @@ Unknown.
 
 ## Next step
 BPL-033: M2, then M1 as its own small slice (CE-SEC-016 rule change), then the field order slice (c261 Medium).
+
+## Fix round 1 (#1042 round 1 review, coordinator 266)
+Author model: Claude Opus 5.5 (builder); committed by the coordinator. Goal of this round, as given: "nobody can change,
+move or undo a report through the direct endpoints past a hold or past the adapter's own record, and an operator can read
+what to do after each refusal."
+- Medium 1: the direct report endpoint refuses our report unless its stored `ref_doctype` equals both the call's `doctype`
+  and the definition's `ref_doctype`, under the locks and before any intent (`report_other_record_type`; the report is ours,
+  so not `report_not_ours`). The reviewer's probe (a hold on Sales Invoice, a call with Customer for both) is a test.
+- Medium 2: real-bench test_15b in `test_bpl_027_fixture_real_adapter.py`: the direct endpoint with the site-mapped adapter
+  makes, changes and reverts its own report (`written_report`, row lock), the revert refuses a report a person changed
+  (`report_changed`), and the direct endpoint refuses a hand-made report in our module (`report_not_ours`, the ownership
+  SQL on the real audit table) and a call naming another type (`report_other_record_type`). Bench result below.
+- Low 3: the four direct endpoints refuse an adapter-shaped id (`dep_cf|ps|wf|rep|fo_` + 32 hex or 8 digits) and any
+  `dep_fo_` id before any work (`invalid_deployment_id`).
+- Low 4: an unreadable audit row is passed over when a readable one proves ownership; it raises only when none does.
+- Low 5: tests for the exact-name compare, the `is True` (answers 1, "yes" and None) and the `.strip()`.
+- Low 6: the runbook says what to do after `adapter_rollback_only` on a report, `report_not_ours`, `REPORT_CHANGED` on the
+  direct endpoint, `report_other_record_type` and the new id refusal; "revert the later deployment first" now names only
+  direct-made reports.
+- Low 7: correction to "Decisions" above: the first round showed each part red with five mutations, not four (the PR text
+  was right).
+- Red without it: 11 one-line mutations in one scratch copy (each Medium 1 half, both Low 3 halves, Low 4 both ways, the
+  three Low 5 points), each red, then the copy deleted. Medium 2 is a coverage gap (no red state).
+- Question 1: no Proposed ADR covers who may change or undo reports through the direct endpoints (ADR-0070 is the journal
+  and locked recovery); a new ADR should record the rule. Question 2 (the direct endpoint also refusing adapter-made reports)
+  is not built: open, recommended for the next slice.
+- Still open: a new report can still be made with `doctype` different from `ref_doctype` (#979 M2); the bench runner's
+  minimum count (`BPL027_MINIMUM_TESTS = 27`, `infra/`, not this PR's file) is not raised to 28.
+- Bench result (once, locally, own Compose project, the fixture class only): 28 run, 0 skipped, all passed in 229 s;
+  test_15b took 1.7 s; stack and image removed. This supersedes "the bench tests 13 to 15 were not run; the endpoint's
+  revert of a report is now proven offline only" under "Still open" above.
+- The infra guard `test_erp_031_real_bench_valuation.py` (minimum count equals the live class) now fails: 27 != 28. The fix
+  is one line in `infra/dev/docker/run_real_bench_ci.py` (`BPL027_MINIMUM_TESTS = 28`), outside this round's paths: left
+  to the coordinator.

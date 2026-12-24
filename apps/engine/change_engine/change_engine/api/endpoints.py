@@ -71,6 +71,7 @@ from change_engine.guarded_apply.policy_enforcer import (
 from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
 from change_engine.guarded_apply.rollback_engine import (
     AUTHORIZED_ROLLBACK_ROLES,
+    adapter_made,
     execute_rollback,
     inspection_failed as rollback_inspection_failed,
 )
@@ -2308,12 +2309,14 @@ class FrappeDeploymentAdapter:
         made (`REPORT_DISABLED`) while the report is still disabled. A report put back to its earlier version
         (`PREVIOUS_REPORT_RESTORED`) is not counted. A non-standard Report Builder report in the Change Engine module is
         required too (refusing more, never less). Any id counts; only rows with no field name are read. A failed read
-        or an unreadable outcome raises."""
+        raises; an unreadable row (#1042 round 1, Low 4) is passed over when a readable row proves ownership, and raises
+        when none does (never "not ours" or "ours" from it)."""
         name = row.get("name")
         if (not isinstance(name, str) or not name or row.get("report_type") != "Report Builder"
                 or row.get("is_standard") != "No" or row.get("module") != "Change Engine"):
             return False
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        unreadable: Optional[DurableEvidenceError] = None
         if self.in_memory:
             found = [(rec.get("status"), rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {})
                      for rec in self.audit_journal.values() if rec.get("site_id") in read_ids]
@@ -2326,9 +2329,12 @@ class FrappeDeploymentAdapter:
             """, tuple(read_ids))
             found = []
             for r in rows or ():
-                if not isinstance(r, (tuple, list)) or len(r) < 2:
-                    raise DurableEvidenceError("an audit row has an unexpected shape")
-                found.append((r[0], self._parse_outcome(r[1])))
+                try:
+                    if not isinstance(r, (tuple, list)) or len(r) < 2:
+                        raise DurableEvidenceError("an audit row has an unexpected shape")
+                    found.append((r[0], self._parse_outcome(r[1])))
+                except DurableEvidenceError as exc:
+                    unreadable = unreadable or exc
         for status, outcome in found:
             if outcome.get("report_name") != name:
                 continue
@@ -2337,6 +2343,8 @@ class FrappeDeploymentAdapter:
             if (status == "ROLLED_BACK" and outcome.get("disposition") == "REPORT_DISABLED"
                     and int(row.get("disabled") or 0) == 1):
                 return True
+        if unreadable is not None:
+            raise unreadable
         return False
 
     def report_changed(self, report_name: str, base: Optional[Dict[str, Any]]) -> bool:
@@ -2469,6 +2477,11 @@ def _unexpected_failure(exc: BaseException, label: str, deployment_id: Any, star
 def _reject_invalid_deployment_id(deployment_id: Any, start_time: float, **extra: Any) -> Optional[Dict[str, Any]]:
     """RPC boundary check: ids that could name or collide with an evidence row are refused before any work."""
     problem = caller_id_problem(deployment_id)
+    if not problem and (adapter_made(deployment_id) or deployment_id.lower().startswith("dep_fo_")):
+        # #1042 round 1 (Low 3): the adapter's own id shapes (`_next_id`, every prefix) and any `dep_fo_` id are the
+        # ones the revert endpoint refuses (`adapter_rollback_only`); a direct change under one could never be taken
+        # back there. The adapter never calls these endpoints, so it is refused here, before any work.
+        problem = "has the shape of an id the adapter gives its own changes"
     if not problem:
         return None
     return {

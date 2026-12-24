@@ -82,9 +82,9 @@ MUTATOR_MISSING: Dict[str, Any] = {
 
 
 # #979 M3: the ids the adapter gives its deployments (`FrappeRuntimeBackend._next_id`): `<prefix>_<32 hex>` since
-# 049c349cc, `<prefix>_<8 digits>` before. The direct endpoints' own default is 12 hex, so it never matches; a caller who
-# picks an id of the adapter's shape only gets its own revert refused (fail closed). Case-insensitive: the audit table's
-# lookup by id may be too.
+# 049c349cc, `<prefix>_<8 digits>` before. The direct endpoints' own default is 12 hex, so it never matches, and they refuse
+# a caller-picked id of this shape before any work (#1042 round 1, Low 3). Case-insensitive: the audit table's lookup by
+# id may be too.
 _ADAPTER_ID = re.compile(r"dep_(?:cf|ps|wf|rep|fo)_(?:[0-9a-f]{32}|[0-9]{8})", re.IGNORECASE)
 
 

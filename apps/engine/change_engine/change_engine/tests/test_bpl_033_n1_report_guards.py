@@ -25,8 +25,8 @@ NAME = "receivables_aging"
 HEX32 = "0123456789abcdef0123456789abcdef"
 
 
-def definition(roles=("Accounts User",), name=NAME) -> dict:
-    return {"report_name": name, "ref_doctype": "Sales Invoice", "columns": [{"fieldname": "name"}], "roles": list(roles)}
+def definition(roles=("Accounts User",), name=NAME, ref_doctype="Sales Invoice") -> dict:
+    return {"report_name": name, "ref_doctype": ref_doctype, "columns": [{"fieldname": "name"}], "roles": list(roles)}
 
 
 def hand_report(**over) -> dict:
@@ -117,6 +117,105 @@ class TestDirectEndpointRefusesAReportItDidNotMake(_Memory):
     def test_a_new_report_needs_no_record(self) -> None:
         self.assertEqual(endpoint(self.adapter, "dep_rep_n1l")["status"], "APPLIED")
 
+    def test_the_exact_name_counts_not_another_letter_case(self) -> None:
+        """#1042 round 1 (Low 5): the engine finds a report under any letter case; the row it gives back must carry
+        exactly the requested name, even when the ownership lookup would say "ours"."""
+        self.assertEqual(endpoint(self.adapter, "dep_rep_n1m")["status"], "APPLIED")
+        stored = dict(self.adapter.get_report(NAME))
+        self.adapter.get_report = lambda name: dict(stored) if name.lower() == NAME else None
+        self.adapter.report_owned_here = lambda *_a: True
+        out = apply_report_change(doctype="Sales Invoice", deployment_id="dep_rep_n1n",
+                                  report_def=definition(name=NAME.upper()), adapter=self.adapter, user_roles=ADMIN,
+                                  site_id="site_a")
+        self.assert_not_ours(out)
+
+    def test_only_a_lookup_answering_exactly_true_counts_as_ours(self) -> None:
+        """#1042 round 1 (Low 5): a truthy answer that is not `True` (or `None`) is not "ours"."""
+        self.assertEqual(endpoint(self.adapter, "dep_rep_n1o")["status"], "APPLIED")
+        for answer in (1, "yes", None):
+            with self.subTest(answer=answer):
+                self.adapter.report_owned_here = lambda *_a, _x=answer: _x
+                self.assert_not_ours(endpoint(self.adapter, "dep_rep_n1p", roles=("Auditor",)))
+
+
+class TestOurReportStaysOnItsRecordType(_Memory):
+    """#1042 round 1 (Medium 1): the locks and the hold check cover the requested `doctype` only, so the direct endpoint
+    refuses, under the locks and before any intent, our report whose stored record type is not both the requested
+    `doctype` and the definition's `ref_doctype` (`report_other_record_type`; the report is ours, so not
+    `report_not_ours`)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.assertEqual(endpoint(self.adapter, "dep_rep_m1a")["status"], "APPLIED")
+
+    def assert_refused(self, doctype: str, ref_doctype: str) -> None:
+        reports, journal = json.dumps(self.adapter.reports, sort_keys=True), sorted(self.adapter.audit_journal)
+        out = apply_report_change(doctype=doctype, deployment_id="dep_rep_m1b", report_def=definition(
+            roles=("Auditor",), ref_doctype=ref_doctype), adapter=self.adapter, user_roles=ADMIN, site_id="site_a")
+        self.assertEqual((out["status"], out.get("reason_code"), out.get("disposition")),
+                         ("REJECTED", "report_other_record_type", "REPORT_OTHER_RECORD_TYPE"), out)
+        self.assertNotIn("Sales Invoice", out["reason"], "the text does not name the stored type")
+        self.assertEqual(json.dumps(self.adapter.reports, sort_keys=True), reports, "the report moved")
+        self.assertEqual(sorted(self.adapter.audit_journal), journal, "an intent was written")
+
+    def test_a_held_type_is_not_bypassed_by_a_call_naming_another_type(self) -> None:
+        # the reviewer's probe: a held deployment on Sales Invoice, then a direct call with Customer for both
+        self.adapter.audit_journal["dep_held"] = {"deployment_id": "dep_held", "site_id": "site_a",
+                                                  "doctype": "Sales Invoice", "status": "RECOVERY_REQUIRED"}
+        self.assert_refused("Customer", "Customer")
+
+    def test_only_the_doctype_differs(self) -> None:
+        self.assert_refused("Customer", "Sales Invoice")
+
+    def test_only_the_ref_doctype_differs(self) -> None:
+        self.assert_refused("Sales Invoice", "Customer")
+
+    def test_a_stored_row_without_a_record_type_is_refused(self) -> None:
+        del self.adapter.reports[NAME]["ref_doctype"]
+        self.assert_refused("Sales Invoice", "Sales Invoice")
+
+    def test_the_same_type_still_applies(self) -> None:
+        out = endpoint(self.adapter, "dep_rep_m1c", roles=("Auditor",))
+        self.assertEqual(out["status"], "APPLIED", out)
+
+
+class TestDirectEndpointsRefuseTheAdapterIdShapes(unittest.TestCase):
+    """#1042 round 1 (Low 3): an id of the adapter's shape (or any `dep_fo_` id) would be refused by the revert endpoint
+    (`adapter_rollback_only`), so a direct change under it could never go back there; the four direct endpoints refuse it
+    before any work. Their own default ids still pass."""
+
+    def test_every_prefix_and_both_suffix_shapes_are_refused_before_any_write(self) -> None:
+        from change_engine.api import endpoints
+
+        calls = {
+            "field": lambda dep, a: endpoints.apply_configuration_change(
+                doctype="Item", deployment_id=dep, field_def={"fieldname": "custom_n1", "fieldtype": "Data",
+                                                              "label": "N1"}, adapter=a, user_roles=ADMIN, site_id="site_a"),
+            "property": lambda dep, a: endpoints.apply_property_setter_change(
+                doctype="Item", deployment_id=dep, fieldname="item_name", property_name="bold", value="1",
+                property_type="Check", adapter=a, user_roles=ADMIN, site_id="site_a"),
+            "workflow": lambda dep, a: endpoints.apply_workflow_change(
+                doctype="Sales Order", deployment_id=dep, workflow_def={"workflow_name": "n1"}, adapter=a,
+                user_roles=ADMIN, site_id="site_a"),
+            "report": lambda dep, a: endpoint(a, dep),
+        }
+        ids = [f"dep_{p}_{s}" for p in ("cf", "ps", "wf", "rep", "fo") for s in (HEX32, "20261224")]
+        ids += ["dep_fo_abc", "DEP_FO_abc", f"DEP_REP_{HEX32.upper()}"]
+        for kind, call in calls.items():
+            for dep in ids:
+                with self.subTest(kind=kind, dep=dep):
+                    adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+                    out = call(dep, adapter)
+                    self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "invalid_deployment_id"), out)
+                    self.assertEqual((adapter.audit_journal, adapter.reports), ({}, {}), "something was written")
+
+    def test_the_endpoints_own_default_ids_still_pass(self) -> None:
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        out = apply_report_change(doctype="Sales Invoice", report_def=definition(), adapter=adapter, user_roles=ADMIN,
+                                  site_id="site_a")
+        self.assertEqual(out["status"], "APPLIED", out)
+        self.assertRegex(out["deployment_id"], r"^dep_rep_[0-9a-f]{12}$")
+
 
 class TestOwnershipReadOnTheAuditTable(unittest.TestCase):
     """`report_owned_here` on the live path: the SQL reads only APPLIED and ROLLED_BACK main rows of this site; an
@@ -158,6 +257,21 @@ class TestOwnershipReadOnTheAuditTable(unittest.TestCase):
         adapter, _ = self.adapter([("APPLIED", "{not json")])
         with self.assertRaises(Exception):
             adapter.report_owned_here("site_a", self.row())
+
+    def test_an_unreadable_row_is_passed_over_when_a_readable_one_proves_ownership(self) -> None:
+        """#1042 round 1 (Low 4): one unreadable row no longer blocks every update; it still raises when no readable row
+        proves ownership."""
+        good = ("APPLIED", json.dumps({"status": "APPLIED", "report_name": NAME}))
+        other = ("APPLIED", json.dumps({"status": "APPLIED", "report_name": "another_report"}))
+        for bad in (("APPLIED", None), ("APPLIED", "{not json"), ("APPLIED", json.dumps({"report_name": NAME})),
+                    ("APPLIED",)):
+            with self.subTest(bad=bad):
+                for rows in ([bad, good], [good, bad]):
+                    adapter, _ = self.adapter(rows)
+                    self.assertTrue(adapter.report_owned_here("site_a", self.row()))
+                adapter, _ = self.adapter([bad, other])
+                with self.assertRaises(Exception):
+                    adapter.report_owned_here("site_a", self.row())
 
 
 class _InterleavedAdapter(FrappeDeploymentAdapter):
@@ -239,6 +353,7 @@ class TestRevertEndpointRefusesWhatTheAdapterMade(_Memory):
         for dep in (f"dep_cf_{HEX32}", f"dep_ps_{HEX32}", f"dep_wf_{HEX32}", f"dep_rep_{HEX32}", f"dep_fo_{HEX32}",
                     "dep_rep_00000007", f"DEP_REP_{HEX32.upper()}"):
             self.assertTrue(adapter_made(dep), dep)
+        self.assertTrue(adapter_made(f" dep_rep_{HEX32} "), "surrounding spaces are read past (#1042 round 1, Low 5)")
         for dep in ("dep_rep_0123456789ab", "dep_rep_012345678901", "dep_rep_v2", "dep_1", f"dep_xx_{HEX32}",
                     f"dep_rep_{HEX32}0", None):
             self.assertFalse(adapter_made(dep), dep)

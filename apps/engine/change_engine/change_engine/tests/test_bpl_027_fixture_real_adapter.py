@@ -16,6 +16,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1472,8 +1473,8 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         """#979 M3 (Eldon, 2026-12-24, option 1): a report change the adapter made is taken back only by the adapter's own
         rollback, which asks for approval. The revert endpoint refuses it before any hold (`adapter_rollback_only`): the
         engine keeps every row and the deployment stays APPLIED. The adapter's rollback then brings the report back to v1.
-        (Until this slice the endpoint took it back; its revert of a report is now proven offline only,
-        test_bpl_033_slice5a_report_revert.py.)"""
+        (Until this slice the endpoint took back this adapter's change; its revert of a report the direct endpoint made
+        is run by test_15b, #1042 round 1.)"""
         self.need("applied")
         before, v1 = engine_rows(), self._report_row()
         fwd, dep = self._forward_report(next_revision(self.bp), self.bp, ["auditor"], "idemp_bpl033_c252_sa_one")
@@ -1522,6 +1523,97 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             f.db.commit()
         self._rollback(fwd, "idemp_bpl033_c252_sa_hand_back")
         self.assertEqual(engine_rows(), before)
+
+    # #1042 round 1 (Medium 2): the direct report endpoint on the real engine, with the site-mapped adapter. Its own report
+    # on Sales Invoice (later tests use Customer); both reports are deleted at the end.
+    DIRECT, HAND = "n1_direct_report", "n1_hand_report"
+
+    @staticmethod
+    def _direct_status(dep_id: str) -> str | None:
+        with site_db() as f:
+            rows = f.db.sql("select status from `tabChange Engine Audit` where deployment_id = %s", (dep_id,))
+        return rows[0][0] if rows else None
+
+    @staticmethod
+    def _direct_row(rid: str) -> tuple:
+        with site_db() as f:
+            rep = f.get_doc("Report", rid)
+            return rep.ref_doctype, json.loads(rep.json), sorted(r.role for r in rep.roles), int(rep.disabled)
+
+    @staticmethod
+    def _direct(call: str, **kw) -> dict:
+        """`apply_report_change` or `revert_configuration_change` as a desk caller runs them on the site (Administrator),
+        with the adapter the runtime backend builds: mapped to this tenant id (`site_resolver`)."""
+        from change_engine.api import endpoints
+
+        with site_db() as f:
+            f.set_user("Administrator")
+            adapter = endpoints.FrappeDeploymentAdapter(site_resolver=FrappeSiteResolver(site_map={TENANT: BENCH_SITE}))
+            if call == "revert":
+                return endpoints.revert_configuration_change(kw.pop("dep"), adapter=adapter, **kw)
+            return endpoints.apply_report_change(adapter=adapter, site_id=TENANT, **kw)
+
+    def _direct_apply(self, roles: list[str], rid: str | None = None, doctype: str = "Sales Invoice") -> dict:
+        return self._direct("apply", doctype=doctype, report_def={
+            "report_name": rid or self.DIRECT, "ref_doctype": doctype, "columns": [{"fieldname": "name"}], "roles": roles})
+
+    def test_15b_the_direct_endpoint_changes_and_reverts_its_own_report_and_refuses_what_it_did_not_make(self) -> None:
+        """Its report is made, changed (the ownership read runs its SQL on the real audit table, and the locked re-read
+        runs before the write) and the change reverted (`written_report`, under a row lock): the first version reads
+        back. A change a person made after our write is refused by the revert (`report_changed`), the report kept as it
+        is and the deployment left APPLIED. A report a person made in our module is refused (`report_not_ours`), and a
+        call naming another record type for our report too (`report_other_record_type`); neither writes anything."""
+        self.need("applied")
+        started = time.perf_counter()
+        try:
+            first = self._direct_apply(["Accounts User"])
+            self.assertEqual(first["status"], "APPLIED", first)
+            v1 = self._direct_row(self.DIRECT)
+            second = self._direct_apply(["Accounts User", "Accounts Manager"])
+            self.assertEqual(second["status"], "APPLIED", second)
+            self.assertEqual(self._direct_row(self.DIRECT)[2], ["Accounts Manager", "Accounts User"])
+            rb = self._direct("revert", dep=second["deployment_id"])
+            self.assertEqual((rb["status"], rb.get("disposition")), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), rb)
+            self.assertEqual((self._direct_row(self.DIRECT), self._direct_status(second["deployment_id"])),
+                             (v1, "ROLLED_BACK"))
+
+            third = self._direct_apply(["Accounts User", "Sales Manager"])
+            self.assertEqual(third["status"], "APPLIED", third)
+            with site_db() as f:
+                rep = f.get_doc("Report", self.DIRECT)
+                rep.append("roles", {"role": "Sales User"})
+                rep.save(ignore_permissions=True)
+                f.db.commit()
+                held = f.get_doc("Report", self.DIRECT).as_dict()
+            rows = engine_rows()
+            refused = self._direct("revert", dep=third["deployment_id"])
+            self.assertEqual((refused["status"], refused.get("reason_code")), ("REJECTED", "report_changed"), refused)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", self.DIRECT).as_dict(), held)
+            self.assertEqual((engine_rows(), self._direct_status(third["deployment_id"])), (rows, "APPLIED"))
+
+            other = self._direct_apply(["Accounts User"], doctype="Customer")
+            self.assertEqual((other["status"], other.get("reason_code")), ("REJECTED", "report_other_record_type"), other)
+            self.assertEqual((engine_rows(), self._direct_status(other["deployment_id"])), (rows, None))
+            with site_db() as f:
+                f.get_doc({"doctype": "Report", "report_name": self.HAND, "ref_doctype": "Sales Invoice",
+                           "report_type": "Report Builder", "is_standard": "No", "module": "Change Engine",
+                           "roles": [{"role": "Accounts User"}]}).insert(ignore_permissions=True)
+                f.db.commit()
+                hand = f.get_doc("Report", self.HAND).as_dict()
+            rows = engine_rows()
+            not_ours = self._direct_apply(["Accounts Manager"], rid=self.HAND)
+            self.assertEqual((not_ours["status"], not_ours.get("reason_code")), ("REJECTED", "report_not_ours"), not_ours)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", self.HAND).as_dict(), hand)
+            self.assertEqual((engine_rows(), self._direct_status(not_ours["deployment_id"])), (rows, None))
+        finally:
+            with site_db() as f:
+                for rid in (self.DIRECT, self.HAND):
+                    if f.db.exists("Report", rid):
+                        f.delete_doc("Report", rid, force=True, ignore_permissions=True)
+                f.db.commit()
+            print(f"BPL-033 n1 test_15b took {time.perf_counter() - started:.1f} s")
 
     # ------------------------------------------------------------------ BPL-033 slice 5 B: the owner adds a field
     # A compiled field add is a `field.add` and the derived `field.reorder` of the entity's list (contract 9.4), schema

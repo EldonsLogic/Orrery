@@ -587,8 +587,9 @@ def execute_report_deployment(
         # #979 M4: the direct report endpoint (`apply_report_change`, which alone sets `refuse_unowned_report`) never writes
         # over a report a person made or one that is not a Report Builder report. Under the locks, on the Step 5 read,
         # before any intent: the report must be one a report deployment of this site made (`report_owned_here`, decided
-        # from the deployment records) under exactly the requested name. One fixed code and text, nothing of the report's
-        # content; a missing or failed ownership read refuses too (`engine_unavailable`).
+        # from the deployment records) under exactly the requested name, and on exactly the requested record type. Fixed
+        # codes and texts, nothing of the report's content; a missing or failed ownership read refuses too
+        # (`engine_unavailable`).
         if kwargs.get("refuse_unowned_report") is True and prev_report:
             owned = getattr(db, "report_owned_here", None)
             try:
@@ -612,6 +613,26 @@ def execute_report_deployment(
                     "reason_code": "report_not_ours",
                     "reason": ("A report of this name exists that no report deployment here made, or that is not a "
                                "Report Builder report; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+            # #1042 round 1 (Medium 1): the locks and the hold check above cover `doctype` only, so our report must
+            # already be on exactly the requested type: its stored record type equals both `doctype` and the
+            # definition's `ref_doctype`. Otherwise a call naming another type would move it past a hold on its own.
+            stored_type = prev_report.get("ref_doctype")
+            if stored_type != doctype or stored_type != rd.ref_doctype:
+                logger.warning("report deployment %s refused before any write: report_other_record_type (%s)",
+                               deployment_id, doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "REPORT_OTHER_RECORD_TYPE",
+                    "reason_code": "report_other_record_type",
+                    "reason": ("The report of this name is on another record type than the one requested; nothing "
+                               "was written."),
                     "doctype": doctype,
                     "report_name": rd.report_name,
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),

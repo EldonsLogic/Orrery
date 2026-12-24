@@ -174,7 +174,8 @@ class Space(DiscoveryRuntime):
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self._lock = lock
         self.busy = threading.Lock()  # one message, decision or restart at a time
-        self.closed = False  # dropped: a request that still holds this object must not save its answers back
+        self.closed = False  # dropped: a request that still holds this object must not save anything back
+        self._writing = threading.Lock()  # so nothing is written between `close` and what deletes the space
         self._token = secrets.token_urlsafe(32)  # between this object and the stream handler only
         self.deps = Dependencies(verifier=self, runtime=self, approvals=_Approvals(), auditor=Auditor([], self),
                                  resolve_tenant=lambda _host: self.tenant)
@@ -283,6 +284,15 @@ class Space(DiscoveryRuntime):
                 if qid not in REGISTRATION:
                     values.update({k: mask(v)[:MAX_TEXT] for k, v in values.items() if isinstance(v, str)})
 
+    def close(self) -> None:
+        with self._writing:
+            self.closed = True
+
+    def _write(self, save, *what) -> None:
+        with self._writing:
+            if not self.closed:
+                save(self.sid, *what)
+
     def _save(self) -> None:
         session, thread = self._sessions.get((self.tenant, SUBJECT), (None, None))
         if session is not None and not self.closed:
@@ -292,9 +302,9 @@ class Space(DiscoveryRuntime):
                 _mask_words(words)
             for f in data["flags"]:
                 f["detail"] = mask(f["detail"])
-            self.store.save(self.sid, {"session": data, "thread": thread, **self.talked,
-                                       "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None,
-                                       **self.sent_back}, self._stamps.get(session.id))
+            self._write(self.store.save, {"session": data, "thread": thread, **self.talked,
+                                          "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None,
+                                          **self.sent_back}, self._stamps.get(session.id))
 
     def _seen(self, blueprint: dict, state: str = "approved") -> str:
         """What the owner read and decided on, sealed with the host's secret for this space: a value written into the
@@ -343,8 +353,7 @@ class Space(DiscoveryRuntime):
 
     def _keep_practice(self, plan: dict, answer: str, approved: list) -> dict:
         ids = json.dumps(approved)
-        if not self.closed:
-            self.store.keep_practice(self.sid, answer, self._practice_seal(plan, answer), ids, self._approvals_seal(plan, ids))
+        self._write(self.store.keep_practice, answer, self._practice_seal(plan, answer), ids, self._approvals_seal(plan, ids))
         return json.loads(answer)
 
     def make_practice(self, plan: dict) -> tuple:
@@ -449,7 +458,7 @@ class Spaces:
         with self._lock:
             space = self._open.pop(sid, None)
             if space is not None:
-                space.closed = True
+                space.close()
             if also:
                 also(sid)
 
@@ -488,9 +497,15 @@ REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: 
            503: "Service Unavailable"}
 
 
+def in_background(job) -> None:
+    threading.Thread(target=job, daemon=True).start()
+
+
 class App(Answers):
+    """`later` gets work that nobody waits for (`_ahead`); without it that work is not done."""
+
     def __init__(self, *, origin: str, passcode: str, secret: str, store: Store, static: Path, send=None, ip_header: str = "",
-                 clock=time.time, alert=None):
+                 clock=time.time, alert=None, later=lambda job: None):
         url = urlsplit(origin)
         local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
         if not (url.scheme == "https" or local) or not url.netloc or origin != f"{url.scheme}://{url.netloc}":
@@ -516,7 +531,8 @@ class App(Answers):
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp, self._pages = page_policy(), demo_pages()
-        self._line, self.pace, self._log = online_practice.Line(), Pace(), log
+        self._line, self._reads = online_practice.Line(), online_practice.Line()  # what makes a company; what only reads one
+        self.pace, self._log, self._later, self._ahead_one = Pace(), log, later, threading.Lock()
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
     def __call__(self, env, start_response):
@@ -573,16 +589,19 @@ class App(Answers):
         if env.get("HTTP_ORIGIN", self.origin if method == "GET" else None) != self.origin \
                 or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin":
             raise Refused(403, "forbidden")
-        if path in ("/v1/demo/sign-in", "/v1/demo/session"):  # no space is opened and no plan is made
+        if path in ("/v1/demo/sign-in", "/v1/demo/session", "/v1/demo/sign-out"):  # no space is opened and no plan is made
             return route(env)
         sid = self._sid(env)
         if sid is None:
             raise Refused(401, "signed_out")
         try:
             with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI):
-                return route(env)
+                said = route(env)
         except Busy:
             raise Refused(429, "busy", 2) from None
+        if self._sid(env) != sid:  # signed out while this was worked out: nobody gets the answer
+            raise Refused(401, "signed_out")
+        return said
 
     def _purge(self) -> None:
         now = self._clock()
@@ -635,7 +654,11 @@ class App(Answers):
         sid = self._sid(env)
         if sid is None:
             raise Refused(401, "signed_out")
-        return self.spaces.get(sid)
+        space = self.spaces.get(sid)
+        if self._sid(env) != sid:  # signed out since the line above: the space must not live on, and nothing be written to it
+            self.spaces.drop(sid)
+            raise Refused(401, "signed_out")
+        return space
 
     def _source(self, env) -> str:
         """The visitor's address: the last entry of the host's header (the one its proxy added; a visitor can invent the
@@ -754,6 +777,8 @@ class App(Answers):
             finally:
                 space.busy.release()
             log("decision", space=space.sid[:8], status=status)
+            if status == 200 and body.get("decision") == "approve":
+                self._later(partial(self._ahead, space))
             return status, payload
         return self._json(*self._fresh(env, decide))
 
@@ -769,10 +794,10 @@ class App(Answers):
         return plan
 
     @contextmanager
-    def _turn(self, space: Space):
-        """One calculation at a time for all judges, one place in the line for one judge, and no Start again under it."""
+    def _turn(self, space: Space, line=None):
+        """One calculation at a time for all judges, and one place in the line for one judge."""
         try:
-            with self._line.place() as turn:
+            with (line or self._line).place() as turn:
                 self._hold(space)
                 try:
                     with turn:
@@ -792,6 +817,24 @@ class App(Answers):
                 plan = self._approved_plan(space)  # read again: this request may have waited behind a decision
                 made = self._build(space, plan)
         return self._json(409, made) if made.get("ok") is False else self._json(200, made[part])
+
+    def _ahead(self, space: Space) -> None:
+        """Makes the practice company while the judge reads that the plan is approved, so a room that opens it at one moment
+        finds it made. It takes no place in the line, and one at a time waits for its turn, so a visitor who is there waits
+        behind one of these at most. If anything is in the way, the first visit makes it."""
+        try:
+            with self._ahead_one, self._line.turn:
+                self._hold(space)
+                try:
+                    plan = self._approved_plan(space)
+                    if space.kept_practice(plan) is None:
+                        self._build(space, plan)
+                finally:
+                    space.busy.release()
+        except Refused as exc:
+            log("practice_ahead_skipped", space=space.sid[:8], why=exc.code)
+        except Exception as exc:  # noqa: BLE001 - nobody waits for this answer
+            log("practice_ahead_failed", space=space.sid[:8], type=type(exc).__name__)
 
     def _build(self, space: Space, plan: dict) -> dict:
         self._count(space)  # so nobody can keep the service building all day
@@ -835,25 +878,21 @@ class App(Answers):
             raise Refused(429, "daily_limit", 300) from None
 
     def _restart(self, env) -> tuple:
+        """Works at once, also while a message or a question waits for the AI: what comes back later is not kept."""
         space = self._space(env)
-        self._hold(space)
-        try:
-            self.spaces.drop(space.sid, self.store.erase)
-        finally:
-            space.busy.release()
+        self.spaces.drop(space.sid, self.store.erase)
         log("restarted", space=space.sid[:8])
         return self._json(200, {"ok": True})
 
     def _sign_out(self, env) -> tuple:
         """Ends the session for good, so the next person at this computer finds nothing: no cookie opens the space again, and
-        what was made in it is deleted, since nobody could reach it any more."""
-        space = self._space(env)
-        self._hold(space)
-        try:
-            self.spaces.drop(space.sid, self.store.close_space)
-        finally:
-            space.busy.release()
-        log("signed_out", space=space.sid[:8])
+        what was made in it is deleted, since nobody could reach it any more. No limit and no running request holds it up; what
+        such a request brings back is neither sent (`_route`) nor kept (`Space._write`)."""
+        sid = self._sid(env)
+        if sid is None:
+            raise Refused(401, "signed_out")
+        self.spaces.drop(sid, self.store.close_space)
+        log("signed_out", space=sid[:8])
         return self._json(200, {"signedIn": False}, [("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")])
 
     # ----- the screens -------------------------------------------------------------------------------------------
@@ -928,7 +967,7 @@ def create_app() -> App:
         send = transport(client, anthropic)
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], store=Store(env["DEMO_DB"], Limits()),
               static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
-              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None)
+              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background)
     log("started", ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
         spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

@@ -323,13 +323,125 @@ def test_one_judge_holds_one_place_in_the_line(make, monkeypatch):
     assert slow.inside.acquire(timeout=10)
     for _ in range(10):
         assert refused(b.call("GET", PATH), 429, "busy")
-    assert b.call("POST", "/v1/demo/restart", {}).status == 429  # the space is not emptied under the build
     more, theirs = ask_together([other])
     until(lambda: app.spaces.get(sid(other)).busy.locked())
     slow.go.set()
     for t in (*threads, *more):
         t.join(20)
     assert got[0].status == theirs[0].status == 200
+
+
+@pytest.mark.parametrize("path", ["/v1/demo/restart", "/v1/demo/sign-out"])
+def test_what_is_made_for_a_visit_that_ended_is_not_kept(make, monkeypatch, path):
+    b = approved(make(Provider()))
+    was, space = b.cookie, sid(b)
+    slow = Slow(monkeypatch)
+    threads, got = ask_together([b])
+    assert slow.inside.acquire(timeout=10)
+    began = time.monotonic()
+    assert b.call("POST", path, {}).status == 200 and time.monotonic() - began < 2
+    slow.go.set()
+    threads[0].join(20)
+    assert b.app.store.practice(space) == (None,) * 4 and b.app.store.load(space) == (None, None)
+    b.cookie = was
+    assert b.call("GET", PATH).status == (409 if path.endswith("restart") else 401)
+    assert path.endswith("restart") or got[0].status == 401  # nobody gets what was made
+
+
+# ---- made ahead, once the plan is approved
+@pytest.fixture()
+def jobs(make):
+    """(a judge whose plan is approved, the work the service put off)."""
+    app, put_off = make(Provider()), []
+    app._later = put_off.append
+    b = Browser(app).sign_in()
+    b.to_plan()
+    assert b.approve(code="000000").status != 200 and not put_off  # nothing for a decision that did not count
+    assert b.approve().status == 200 and len(put_off) == 1
+    return b, put_off[0]
+
+
+def test_the_company_is_made_once_after_the_approval_and_the_first_visit_finds_it(jobs, built):
+    b, ahead = jobs
+    assert built == []  # the answer to the approval waited for nothing
+    ahead()
+    assert len(built) == 1 and [b.call("GET", path).json["n"] for path in PATHS] == [1, 1, 1]
+    ahead()
+    assert len(built) == 1
+
+
+def test_only_an_approval_makes_a_company(make, built):
+    app, put_off = make(Provider()), []
+    app._later = put_off.append
+    b = Browser(app).sign_in()
+    b.to_plan()
+    assert b.approve(decision="reject").status == 200 and put_off == []
+
+
+def test_work_that_was_put_off_does_nothing_for_a_visit_that_ended_or_a_plan_that_changed(jobs, built):
+    b, ahead = jobs
+    space, was = b.app.spaces.get(sid(b)), stored(b)
+    with space.busy:  # the judge is writing a message
+        ahead()
+    assert built == [] and stored(b) == was
+    b.answers()["q_branches"]["values"] = {"branches": 3}
+    assert refused(b.call("GET", PATH), 409, "not_approved")
+    ahead()
+    assert built == [] and stored(b) == was
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200
+    ahead()
+    assert built == [] and stored(b) == was
+
+
+def test_a_failure_nobody_waits_for_is_one_line_in_the_log_and_the_visit_tries_again(jobs, monkeypatch, capfd):
+    b, ahead = jobs
+    monkeypatch.setattr(online_practice, "make", lambda *a: 1 / 0)
+    ahead()
+    said = capfd.readouterr().err.splitlines()[-1]
+    assert '"practice_ahead_failed"' in said and '"ZeroDivisionError"' in said and "Al Noor" not in said
+    monkeypatch.undo()
+    assert b.call("GET", PATH).status == 200
+
+
+def test_judges_who_are_there_keep_their_places_while_companies_are_made_ahead(jobs, built):
+    b, ahead = jobs
+    with b.app._line.turn:  # another company is being made
+        t = threading.Thread(target=ahead)
+        t.start()
+        time.sleep(0.05)
+        places = [b.app._line.place() for _ in range(1 + online_practice.WAITING)]
+        for place in places:
+            place.__enter__()  # all of them are free
+        for place in places:
+            place.__exit__(None, None, None)
+        assert b.say("hello")  # and this judge can go on
+    t.join(10)
+    assert not t.is_alive()
+
+
+def test_a_visitor_waits_behind_one_company_that_is_made_ahead_at_most(make, monkeypatch):
+    app, put_off = make(Provider()), []
+    app._later = put_off.append
+    judges = [approved(app, ip=f"203.0.113.{i + 1}") for i in range(4)]
+    slow = Slow(monkeypatch)
+    ahead = [threading.Thread(target=job) for job in put_off[:3]]
+    for t in ahead:
+        t.start()
+    assert slow.inside.acquire(timeout=10)
+    threads, got = ask_together(judges[3:])
+    until(lambda: app.spaces.get(sid(judges[3])).busy.locked())
+    assert app._line.turn.locked() and app._ahead_one.locked() and sum(app.spaces.get(sid(j)).busy.locked() for j in judges[:3]) == 1
+    slow.go.set()
+    for t in (*ahead, *threads):
+        t.join(20)
+    assert got[0].status == 200 and slow.most == 1
+
+
+def test_the_running_service_puts_the_work_in_a_thread_of_its_own():
+    here, seen = threading.get_ident(), []
+    done = threading.Event()
+    online.in_background(lambda: (seen.append(threading.get_ident()), done.set()))
+    assert done.wait(5) and seen != [here]
 
 
 def test_builds_count_as_messages_of_the_day(make, monkeypatch):

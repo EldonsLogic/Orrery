@@ -9,7 +9,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .build import STAND_IN, PracticeError, checked_output
+from .build import STAND_IN, PracticeError, checked_output, content_digest
 from .records import company_records
 
 LABEL = {"en": "Draft. Nothing is sent.", "ar": "مسودة. لا يُرسل أي شيء."}
@@ -57,12 +57,23 @@ def _due(invoice: dict, customer: dict, plan: dict):
     return None if days is None else date.fromisoformat(invoice["date"]) + timedelta(days=int(days))
 
 
-def reminders(plan: dict, month: dict, released=(), on=None, *, approved_digest: str) -> dict:
+def made_of(made: dict, plan: dict, released, approved_digest: str) -> dict:
+    """`made`, the parts online_practice.make worked out before, when they are of exactly this plan with exactly these approvals.
+    Raises PracticeError for any other."""
+    digests = {approved_digest, content_digest(plan), made["practice"]["planDigest"], made["records"]["planDigest"]}
+    if len(digests) != 1 or made["practice"]["approved"] != list(released):
+        raise PracticeError("PRACTICE-PLAN", "made: of another plan")
+    return made
+
+
+def reminders(plan: dict, month: dict, released=(), on=None, *, approved_digest: str, made=None) -> dict:
     """`month` is the sample month of the plan, `released` the ids a person approved so far and `approved_digest` the digest of the
     plan the owner approved, as for `release`. `on` is a day after the month's last
     day, as "YYYY-MM-DD" and at most AHEAD_DAYS later: the drafts of that day, if nobody paid until then. Without `on`, when nothing
-    is late yet, `ahead` names such a day, if one has drafts. Raises PracticeError."""
-    records = company_records(plan, month, list(released), approved_digest=approved_digest)   # checks all four
+    is late yet, `ahead` names such a day, if one has drafts. `made` are the same records worked out before (see `made_of`). Raises
+    PracticeError."""
+    records = made_of(made, plan, released, approved_digest)["records"] if made else \
+        company_records(plan, month, list(released), approved_digest=approved_digest)   # checks all four
     last = date.fromisoformat(records["period"][1])
     day = last if on is None else _look_day(on, last)
     customers = {c["id"]: c for c in month["customers"]}

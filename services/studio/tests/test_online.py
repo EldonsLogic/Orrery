@@ -331,7 +331,7 @@ def test_one_judges_slow_message_does_not_hold_up_another(make):
     t.start()
     assert slow.inside.wait(10)
     assert "in your own words" in b.say("hello")
-    assert a.send("again").status == 429 and a.call("POST", "/v1/demo/restart", {}).status == 429
+    assert a.send("again").status == 429
     slow.gate.set()
     t.join(10)
     assert "Al Noor Trading" in got[0]

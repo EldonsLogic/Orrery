@@ -1,15 +1,15 @@
 """Ask your practice company (WEB-062, ADR-0141 item 7): a typed question gets a figure of the practice month, how it was worked
 out and the page that shows it. Code works out every answer, with the functions Home, Reports and the records use, and finds the
 question in the visitor's words. Only when code is unsure may the caller's `choose` name one id of the fixed list `IDS`; anything
-else it says counts as none. It gets the visitor's masked words, without names or numbers of our records, and never a figure. The
-visitor's words are never part of an answer, and no sentence holds a number: figures stand beside the text."""
+else it says counts as none. It gets the visitor's masked words, without digits, document numbers and the names of the month's
+customers, suppliers and items, and never a figure. A name typed another way, or of anyone else, stays in the words. The visitor's
+words are never part of an answer, and no sentence holds a number: figures stand beside the text."""
 from __future__ import annotations
 
 import copy
 import json
 import re
 import unicodedata
-from functools import lru_cache
 from typing import Any, NamedTuple, Optional
 
 from services.operate.privacy.mask import mask
@@ -19,7 +19,7 @@ from .build import STAND_IN, checked_output
 from .figures import _Books, _home, _state, _values
 from .month import ID, KIND_LABELS, ORDERS, _limit, check_month, minor_to_str
 from .records import company_records
-from .reminders import MONTHS, reminders
+from .reminders import MONTHS, made_of, reminders
 
 IDS = ("sales_month", "waiting", "receivables", "best_customer", "largest_order", "who_approves", "payables", "best_item", "vat_month",
        "sales_waiting", "purchases_month", "overdue", "customer_orders", "record_state")
@@ -106,6 +106,7 @@ def _stems(word: str) -> list:
 
 
 SAID = {w: concept for concept, words in LEXICON.items() for w in _plain(words)}
+LONG = tuple((w, concept) for w, concept in SAID.items() if len(w) >= 5)
 
 
 def _apart(a: str, b: str) -> int:
@@ -121,7 +122,6 @@ def _apart(a: str, b: str) -> int:
     return row[-1]
 
 
-@lru_cache(maxsize=4096)
 def _concept(word: str) -> Optional[str]:
     """What the word is about; a misspelt word of five letters or more counts when one meaning alone is that close."""
     stems = _stems(word)
@@ -129,28 +129,28 @@ def _concept(word: str) -> Optional[str]:
     if exact or word in COMMON or len(word) > 20 or any(c.isdigit() for c in word):
         return exact
     for s in stems:
-        allowed = 0 if len(s) < 5 else 1 if len(s) < 9 else 2
+        allowed, letters = 0 if len(s) < 5 else 1 if len(s) < 9 else 2, set(s)
         close: dict = {}
-        for known, concept in SAID.items():
-            if allowed and len(known) >= 5 and abs(len(known) - len(s)) <= allowed and (d := _apart(s, known)) <= allowed:
+        for known, concept in LONG if allowed else ():
+            if abs(len(known) - len(s)) <= allowed and len(letters.difference(known)) <= allowed and (d := _apart(s, known)) <= allowed:
                 close.setdefault(d, set()).add(concept)
         if close and len(close[min(close)]) == 1:
             return close[min(close)].pop()
     return None
 
 
-def _phrases(customers: list) -> dict:
-    """What a customer may be called -> their id: the whole name without the legal form, or its first words when no other customer
-    starts so (two words; one is enough when it is an Arabic name with "the")."""
+def _phrases(records: list) -> dict:
+    """What a customer, a supplier or an item may be called -> its id: the whole name without the legal form, or its first words when
+    no other of these starts so (two words; one is enough when it is an Arabic name with "the")."""
     names = []
-    for c in customers:
+    for c in records:
         for text in (c["name"]["en"], c["name"]["ar"]):
             words = _plain(text)
             words = words[1:] if words[:1] == ["شركه"] and len(words) > 1 else words
             while len(words) > 1 and words[-1] in LEGAL:
                 words.pop()
             names.append((tuple(words), c["id"]))
-    out = {tuple(_plain(c["id"])): c["id"] for c in customers}
+    out = {tuple(_plain(r["id"])): r["id"] for r in records}
     for words, ident in names:
         for n in range(1, len(words) + 1):
             start = words[:n]
@@ -159,18 +159,40 @@ def _phrases(customers: list) -> dict:
     return out
 
 
+def _first(word: str) -> list:
+    """The word as a name may start with it: as typed, and an Arabic one without "for" or "and" before "the"."""
+    return [word] + (["ال" + word[2:]] if word.startswith("لل") else []) + ([word[1:]] if word[1:3] == "ال" else [])
+
+
+def _named(words: list, i: int, phrases: dict, starts) -> tuple:
+    """(how many words from `i` on are the longest name in `phrases`, its id), or (0, None)."""
+    for n in range(min(max(map(len, phrases), default=0), len(words) - i), 0, -1):
+        for start in starts:
+            if (start, *words[i + 1:i + n]) in phrases:
+                return n, phrases[(start, *words[i + 1:i + n])]
+    return 0, None
+
+
+def _without(words: list, records: list, word: str) -> list:
+    """The words with `word` in the place of each of these records' names, also of one after an Arabic "and", "for" or "by"."""
+    phrases, out, i = _phrases(records), [], 0
+    while i < len(words):
+        n, _ = _named(words, i, phrases, [*_first(words[i]), *_stems(words[i])])
+        out.append(word if n else words[i])
+        i += n or 1
+    return out
+
+
 def _take_names(words: list, month: dict) -> tuple:
     """(the other words, customers named, documents named, whether a document number is unknown). Exact matches only."""
-    phrases, longest = _phrases(month["customers"]), 0
-    longest = max(map(len, phrases), default=0)
+    phrases = _phrases(month["customers"])
     documents = {(m[1].lower(), int(m[2])): d["id"] for ds in month["documents"].values() for d in ds if (m := re.fullmatch(r"([A-Za-z]+)-(\d+)", d["id"]))}
     known = {prefix for prefix, _ in documents}
     rest, people, papers, missing, i = [], [], [], False, 0
     while i < len(words):
-        first = [words[i]] + (["ال" + words[i][2:]] if words[i].startswith("لل") else []) + ([words[i][1:]] if words[i][1:3] == "ال" else [])
-        n = next((n for n in range(min(longest, len(words) - i), 0, -1) if any((f, *words[i + 1:i + n]) in phrases for f in first)), 0)
+        n, customer = _named(words, i, phrases, _first(words[i]))
         if n:
-            people += [phrases[(f, *words[i + 1:i + n])] for f in first if (f, *words[i + 1:i + n]) in phrases][:1]
+            people.append(customer)
             rest.append("customer")
             i += n
             continue
@@ -270,7 +292,7 @@ def find(text: str, month: dict) -> Found:
     for concept, shape in SHAPES:
         line, found = re.subn(shape, " ", line) if not concept else (line, re.search(shape, line))
         c |= {concept} if concept and found else set()
-    c |= {concept for w in line.split() if w != "document" and (concept := _concept(w))}
+    c |= {concept for w in set(line.split()) if w != "document" and (concept := _concept(w))}
     if _other_month(words, month):
         c.add("other_time")
     person = people[0] if len(people) == 1 else None
@@ -281,6 +303,8 @@ def find(text: str, month: dict) -> Found:
         person = None
     # The mask reads the text as typed, so it comes first; then the names and numbers of our records go too, every other digit and every sign.
     masked, *_ = _take_names(_plain(re.sub(r"\[pd:\w+\]", " hidden ", mask(text))), month)
+    for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
+        masked = _without(masked, month[part], word)
     readable = re.sub(r"\d+", "number", " ".join(masked)) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, _nearest(c, person), readable, missing)
 
@@ -402,8 +426,9 @@ WORDS = {
 class _Company:
     """One practice company after a release, for one answer."""
 
-    def __init__(self, plan: dict, month: dict, released, lang: str, approved_digest: str):
-        result = release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
+    def __init__(self, plan: dict, month: dict, released, lang: str, approved_digest: str, made=None):
+        self.made = made_of(made, plan, released, approved_digest) if made else None
+        result = made["practice"] if made else release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
         self.plan, self.digest, self.month, self.released, self.lang, self.words = plan, result["planDigest"], month, list(released), lang, WORDS[lang]
         self.books = _Books(self.plan, month, result)   # the sums of Home, Reports and Departments
         self.home = {k["id"]: k for k in _home(self.books)["kpis"]}
@@ -547,7 +572,7 @@ def _purchases_month(k, _about):
 
 
 def _overdue(k, _about):
-    made = reminders(k.plan, k.month, k.released, approved_digest=k.digest)
+    made = reminders(k.plan, k.month, k.released, approved_digest=k.digest, made=k.made)
     rows = [k.row(d["invoice"], {"amount": d["amount"], "currency": d["currency"]}, due=d["dueDate"]) for d in made["drafts"]]
     reason = made["empty"]["reason"] if made["empty"] else "some"
     return k.said("overdue", {"count": len(rows)}, f"overdue.{reason}" + (" overdue.ahead" if "ahead" in made else ""), rows, page="reminders")
@@ -584,7 +609,7 @@ def _record_state(k, about):
     if about not in k.books.docs:
         some = [*k.held, *(i for i in k.books.docs if i not in k.held)]
         return {"kind": "which", "text": k.words["record_state.which"], "options": [{"about": i, "label": i} for i in some[:NEAREST]]}
-    records = company_records(k.plan, k.month, k.released, approved_digest=k.digest)
+    records = k.made["records"] if k.made else company_records(k.plan, k.month, k.released, approved_digest=k.digest)
     row = k.row(about, note=k.why(about) if about in k.held else "", date=k.books.docs[about]["date"])
     state = next(r["state"] for r in records["rows"][row["type"]] if r["id"] == about)
     label = next(s["labels"][k.lang] for f in records["workflows"] if f["entity"] == row["type"] for s in f["states"] if s["id"] == state)
@@ -606,15 +631,15 @@ def _near(found: Found, month: dict, lang: str, but: str = "") -> list:
             for q in [q for q in found.near if q != but][:NEAREST]]
 
 
-def answer(question_id: str, plan: dict, month: dict, released, lang: str, about: Optional[str] = None, *, approved_digest: str) -> dict:
+def answer(question_id: str, plan: dict, month: dict, released, lang: str, about: Optional[str] = None, *, approved_digest: str, made=None) -> dict:
     """The answer to one question of `IDS`. `month` is the plan's sample month, `released` the ids a person approved so far, `about`
-    a customer or document of the month, `approved_digest` the digest of the plan the owner approved. Raises PracticeError for a plan,
-    month or approval that doesn't fit."""
+    a customer or document of the month, `approved_digest` the digest of the plan the owner approved, `made` the same company worked
+    out before (reminders.made_of): with it an answer takes a tenth of the time. Raises PracticeError for a plan, month or approval
+    that doesn't fit."""
     if not isinstance(question_id, str) or question_id not in IDS or lang not in ("en", "ar"):
         raise ValueError("a question or language outside the list")
-    k = _Company(plan, month, released, lang, approved_digest)
-    made = ANSWERS[question_id](k, about)
-    return _out(month, {"kind": "answer", "by": "code", "planDigest": k.digest, "question": question_id, **made})
+    k = _Company(plan, month, released, lang, approved_digest, made)
+    return _out(month, {"kind": "answer", "by": "code", "planDigest": k.digest, "question": question_id, **ANSWERS[question_id](k, about)})
 
 
 def open_words(text: str, month: dict) -> str:
@@ -623,7 +648,7 @@ def open_words(text: str, month: dict) -> str:
     return "" if found.topic or found.question else found.words
 
 
-def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *, approved_digest: str) -> dict:
+def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *, approved_digest: str, made=None) -> dict:
     """The answer to typed words, or what the month can't answer, or the three nearest questions. `choose(words, ids)` is asked only
     when the code is unsure; whatever it does, its one power is to name an id of `IDS`."""
     if lang not in ("en", "ar"):
@@ -632,7 +657,7 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
     if found.topic:
         return _out(month, {"kind": "cannot", "question": None, "text": WORDS[lang][f"cannot.{found.topic}"], "near": _near(found, month, lang)})
     if found.question:
-        out = answer(found.question, plan, month, released, lang, found.about, approved_digest=approved_digest)
+        out = answer(found.question, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)
         return {**out, "text": WORDS[lang]["record_state.missing"]} if found.missing and out["kind"] == "which" else out
     chosen: Any = None
     if choose is not None and found.words:
@@ -641,7 +666,7 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
         except Exception:  # noqa: BLE001 - no AI, a limit or a broken reply: the visitor chooses
             chosen = None
     if isinstance(chosen, str) and chosen in IDS:
-        return {**answer(chosen, plan, month, released, lang, approved_digest=approved_digest), "by": "ai", "near": _near(found, month, lang, chosen)}
+        return {**answer(chosen, plan, month, released, lang, approved_digest=approved_digest, made=made), "by": "ai", "near": _near(found, month, lang, chosen)}
     return _out(month, {"kind": "unsure", "question": None, "near": _near(found, month, lang)})
 
 

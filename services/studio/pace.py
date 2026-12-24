@@ -18,6 +18,8 @@ ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice co
 ALL_AT_ONCE = 12  # of the 48 threads (Dockerfile), counting those that wait
 MESSAGES_AT_ONCE = 24  # chat messages and questions, one per space; the other 12 threads are for `/healthz`, the pages and signing in
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
+# Questions and lists of reminders: (at one moment, then this many a second). 19 judges at one address asked 153 times in a minute.
+WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
 KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
 
 
@@ -40,6 +42,12 @@ class Pace:
         while len(self._left) > KNOWN:
             self._left.popitem(last=False)
         return left >= 1
+
+    def work(self, space: str, address: str) -> None:
+        """Counts one question or one list of reminders, or raises `Busy`."""
+        with self._room:
+            if not self._take(("work", space), *WORK_SPACE) or not self._take(("work of", address), *WORK_ADDRESS):
+                raise Busy()
 
     @staticmethod
     def _add(counts: Counter, n: int, *keys) -> None:

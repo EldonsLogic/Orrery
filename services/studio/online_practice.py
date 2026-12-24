@@ -48,14 +48,14 @@ class Line:
     """One build at a time: Python runs one calculation at a time, so side by side they would all end later."""
 
     def __init__(self):
-        self._places, self._turn = threading.BoundedSemaphore(1 + WAITING), threading.Lock()
+        self._places, self.turn = threading.BoundedSemaphore(1 + WAITING), threading.Lock()
 
     @contextmanager
     def place(self):
         if not self._places.acquire(blocking=False):
             raise Full()
         try:
-            yield self._turn
+            yield self.turn
         finally:
             self._places.release()
 

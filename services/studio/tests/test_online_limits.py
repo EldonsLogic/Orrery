@@ -66,7 +66,7 @@ def test_one_space_has_sixty_requests_at_once_and_two_a_second_after_that(make):
     assert busy(a.call("GET", "/v1/demo/next"))
     for path in READS:  # one count for all of them
         assert busy(a.call("GET", path)), path
-    for path in POSTS:
+    for path in POSTS[:-1]:  # signing out always works (test_online_answers.py)
         assert busy(a.call("POST", path, {})), path
     assert a.call("GET", "/v1/demo/session").json == {"signedIn": True} and a.call("GET", "/chat/").status == 200
     assert b.call("GET", "/v1/demo/next").status == 200  # the judge beside them
@@ -332,7 +332,7 @@ def test_an_outage_of_the_provider_does_not_take_the_demo_down(host, capsys, err
 
 def test_the_start_says_how_many_spaces_the_database_holds(host, capsys):
     app = online.create_app()
-    assert events(capsys)[-1]["spaces"] == 0
+    assert events(capsys)[-1]["spaces"] == 0 and app._later is online.in_background
     for _ in range(2):
         app.store.open_space("s")
     app.store.close()

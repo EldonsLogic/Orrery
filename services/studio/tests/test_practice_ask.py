@@ -16,10 +16,10 @@ from test_practice import digest_of, release
 from test_practice_figures import figures, totals
 from test_practice_records import PLANS, company_records, sample_month
 from test_practice_reminders import reminders
-from services.studio import practice
+from services.studio import online_practice, practice
 from services.studio.practice import PracticeError, build
 from services.studio.practice import ask as A
-from services.studio.practice import figures as figures_module, records as records_module
+from services.studio.practice import figures as figures_module, records as records_module, reminders as reminders_module
 from services.studio.practice.month import minor_to_str
 from services.studio.server import ENGINE_NAME
 
@@ -204,6 +204,53 @@ def test_the_ai_gets_masked_words_and_the_ids_only():
         assert never not in sent
 
 
+@pytest.mark.parametrize("part,word", [("customers", "customer"), ("suppliers", "supplier"), ("items", "item")])
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_names_of_our_records_are_taken_out_of_the_words_for_the_ai(part, word, lang):
+    for r in MONTH[part]:
+        name = r["name"][lang]
+        for text in ((f"is it good with {name} now", f"{name}!") if lang == "en" else (f"هل الوضع جيد مع {name} الآن", f"هل الوضع جيد و{name}")):
+            words = A.find(text, MONTH).words
+            assert word in words.split() and not DIGITS.search(words), (text, words)
+            assert " ".join(w for w in A._plain(name) if w not in A.LEGAL and not w.isdigit()) not in words
+    assert A.find("is Mona Haddad good for us", MONTH).words == "is mona haddad good for us"   # another name goes as it was typed
+
+
+def test_no_word_of_a_question_is_kept_for_the_next_one():
+    A.find("zebrawood forr goodd", MONTH)
+    assert not [name for name, x in vars(A).items() if hasattr(x, "cache_info")]
+    assert not [name for name, x in vars(A).items() if isinstance(x, (dict, set, list, tuple)) and "zebrawood" in repr(x)]
+
+
+def test_the_quick_search_for_misspelt_words_misses_none():
+    pick, letters = random.Random(11), "abcdefghijklmnopqrstuvwxyzابتثجحخدذرزسشصضطظعغفقكلمنهوي"
+
+    def slowly(word):
+        for s in A._stems(word):
+            allowed, close = 0 if len(s) < 5 else 1 if len(s) < 9 else 2, {}
+            for known, concept in A.SAID.items():
+                if allowed and len(known) >= 5 and (d := A._apart(s, known)) <= allowed:
+                    close.setdefault(d, set()).add(concept)
+            if close and len(close[min(close)]) == 1:
+                return close[min(close)].pop()
+        return None
+    for known in list(A.SAID)[::3]:
+        x = list(known)
+        for _ in range(pick.choice((1, 1, 2))):
+            k, how = pick.randrange(len(x)), pick.random()
+            if how < 0.3 and len(x) > 2:
+                x.pop(k)
+            elif how < 0.6:
+                x.insert(k, pick.choice(letters))
+            elif how < 0.8 or k + 1 == len(x):
+                x[k] = pick.choice(letters)
+            else:
+                x[k], x[k + 1] = x[k + 1], x[k]
+        word = "".join(x)
+        if not any(s in A.SAID for s in A._stems(word)) and word not in A.COMMON and len(word) <= 20:
+            assert A._concept(word) == slowly(word), word
+
+
 def test_random_words_never_break_the_reader():
     pick = random.Random(7)
     words = [w for ws in A.LEXICON.values() for w in ws.split()] + ["INV-0003", "Khaima", "<b>", "\u202e", "9" * 30, "\u0663", "\ud800", "\u0640" * 20, "'s", "\x00", "a@b.example", "+971501234567"]
@@ -283,6 +330,33 @@ def test_an_id_that_does_not_wait_is_refused():
     with pytest.raises(PracticeError) as stopped:
         answer("sales_month", PLAN, MONTH, ["INV-9999"], "en")
     assert stopped.value.code == "PRACTICE-RELEASE"
+
+
+# ----- the company that is already made -----------------------------------------------------------------------------
+@pytest.mark.parametrize("name", list(PLANS))
+def test_the_company_that_is_already_made_gives_the_same_answers(name):
+    plan, month = PLANS[name], sample_month(PLANS[name])
+    held = [h["id"] for h in release(plan, month, [])["held"]]
+    for approved in ([], held):
+        made = json.loads(online_practice.make(plan, digest_of(plan), approved)[0])
+        given = {"approved_digest": digest_of(plan), "made": made}
+        assert reminders_module.reminders(plan, month, approved, **given) == reminders(plan, month, approved)
+        for question in A.IDS:
+            for about in (None, "CUST-001", held[0]):
+                assert A.answer(question, plan, month, approved, "ar", about, **given) == answer(question, plan, month, approved, "ar", about), (question, about)
+
+
+def test_a_company_of_another_plan_or_other_approvals_is_refused():
+    other, digest = PLANS["low limits"], digest_of(PLAN)
+    held = [h["id"] for h in release(PLAN, MONTH, [])["held"]]
+    made, theirs = (json.loads(online_practice.make(p, digest_of(p), [])[0]) for p in (PLAN, other))
+    mixed = {**made, "records": theirs["records"]}
+    for plan, approved, given, company in ((PLAN, [], digest, theirs), (other, [], digest_of(other), made), (other, [], digest, made), (PLAN, [], "", made),
+                                           (PLAN, [], None, made), (PLAN, held, digest, made), (PLAN, [], digest, mixed)):
+        for call in (lambda **k: A.answer("overdue", plan, MONTH, approved, "en", **k), lambda **k: A.ask("sales", plan, MONTH, approved, "en", **k),
+                     lambda **k: reminders_module.reminders(plan, MONTH, approved, **k)):
+            with pytest.raises(PracticeError, match="PRACTICE-PLAN"):
+                call(approved_digest=given, made=company)
 
 
 @pytest.mark.parametrize("approved", [digest_of(PLANS["low limits"]), None, ""], ids=["another plan", "none", "empty"])

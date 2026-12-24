@@ -10,13 +10,14 @@ import pytest
 
 from services.datasets.plan_month import sample_month
 from services.gateway.router import ProviderResponse
-from services.studio import online, online_answers, online_practice
+from services.studio import online, online_answers, online_practice, pace
 from services.studio.demo_ai import MODEL
 from services.studio.online_store import Limits
 from services.studio.practice import ask as practice_ask
 from services.studio.practice.reminders import reminders
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
 from test_online_approvals import kept, release, waiting
+from test_online_limits import still
 from test_online_practice import PATH, RECORDS, approved, refused, sid
 
 REMINDERS, ASK = "/v1/demo/reminders", "/v1/demo/ask"
@@ -103,13 +104,15 @@ def test_the_ai_only_names_a_question_and_reads_no_name_or_figure_of_the_company
     b = approved(make(ai := Chooser()))
     was, spent = count(b), b.app.store.spent(sid(b))
     b.call("GET", PATH)
-    out = asks(b, f"{OPEN} for Al Khaima, call 0501234567?").json
+    month = sample_month(plan_of(b))
+    ours = [r["name"]["en"].split(" LLC")[0] for r in (month["suppliers"][0], month["items"][1])]
+    out = asks(b, f"{OPEN} for Al Khaima, {ours[0]} and {ours[1]}, call 0501234567?").json
     assert out["by"] == "ai" and out["question"] == "sales_month" and out["figure"]["amount"] == "0.00"
     assert count(b) == was + 2 and b.app.store.spent(sid(b)) > spent  # the company, and this one
     request, = ai.picked
     assert set(json.loads(request.payload["user"])) == {"question", "ids"} and request.max_output_tokens == 1000
     sent = json.dumps(request.payload, ensure_ascii=False)
-    assert not any(x in sent for x in ("Khaima", "0501234567", "Al Noor", "0.00"))
+    assert not any(x.casefold() in sent.casefold() for x in ("Khaima", "0501234567", "Al Noor", "0.00", *ours))
 
 
 @pytest.mark.parametrize("says", ['{"id": "none"}', '{"id": "delete_everything"}', "not json", '{"id": "sales_month", "x": 1}', None, RuntimeError("down")])
@@ -219,20 +222,170 @@ def test_a_question_for_the_ai_waits_beside_the_chat_messages_and_keeps_nobody_f
     t = threading.Thread(target=lambda: out.append(asks(b, OPEN).status))
     t.start()
     assert ai.inside.wait(60)
-    assert b.app.pace._inside["messages"] == 1 and not b.app.pace._inside["all"] and not b.app._line._turn.locked()
+    assert b.app.pace._inside["messages"] == 1 and not b.app.pace._inside["all"] and not b.app._line.turn.locked()
     assert b.call("GET", PATH).status == b.call("GET", "/v1/discovery/draft").status == 200  # this judge's pages open too
-    assert refused(asks(b, OPEN), 429, "busy") and refused(b.send("hello"), 429, "busy") and b.call("POST", "/v1/demo/restart", {}).status == 429
+    assert refused(asks(b, OPEN), 429, "busy") and refused(b.send("hello"), 429, "busy")
     ai.gate.set()
     t.join(60)
     assert out == [200] and not b.app.pace._inside
 
 
+def test_no_question_goes_to_the_ai_while_something_else_of_this_judge_is_worked_out(make):
+    b = approved(make(ai := Chooser()))
+    assert b.call("GET", PATH).status == 200
+    before = count(b)
+    with b.app.spaces.get(sid(b)).busy:
+        assert refused(asks(b, OPEN), 429, "busy")
+    assert ai.picked == [] and count(b) == before
+    assert asks(b, OPEN).status == 200 and len(ai.picked) == 1
+
+
 def test_both_are_worked_out_one_at_a_time_and_say_so_when_the_line_is_full(make, monkeypatch):
     b = approved(make(Provider()))
     assert b.call("GET", PATH).status == 200
-    with b.app._line.place(), b.app._line.place(), b.app._line.place(), b.app._line.place():
+    with b.app._reads.place(), b.app._reads.place(), b.app._reads.place(), b.app._reads.place():
         assert all(refused(r, 429, "busy") for r in both(b))
     assert [r.status for r in both(b)] == [200, 200]
+
+
+def full(line):
+    """All places of a line, taken until the returned `done` is called."""
+    places = [line.place() for _ in range(1 + online_practice.WAITING)]
+    for place in places:
+        place.__enter__()
+    return lambda: [place.__exit__(None, None, None) for place in places]
+
+
+def test_questions_and_reminders_never_stand_in_the_line_of_approvals(make):
+    b, new = approved(app := make(Provider())), approved(app, ip="203.0.113.10")
+    assert b.call("GET", PATH).status == 200
+    done = full(app._reads)  # a crowd of questions
+    assert release(b, waiting(b)[0]).status == new.call("GET", PATH).status == 200
+    done()
+    done = full(app._line)  # a crowd of new companies
+    assert [r.status for r in both(b)] == [200, 200]
+    done()
+
+
+def test_a_question_before_the_company_is_made_makes_it_in_the_line_of_companies(make):
+    b = approved(app := make(Provider()))
+    done = full(app._line)
+    assert all(refused(r, 429, "busy") for r in both(b))
+    done()
+    done = full(app._reads)
+    assert asks(b, "sales this month").status == 200 and kept(b)[0]
+    done()
+
+
+def test_four_visitors_who_never_stop_asking_keep_no_other_judge_from_approving(make):
+    app = make(Provider())
+    crowd, judge = [approved(app, ip="203.0.113.66") for _ in range(4)], approved(app)
+    for b in (*crowd, judge):
+        assert b.call("GET", PATH).status == 200
+    stop, asked = threading.Event(), []
+
+    def go_on(b):
+        while not stop.is_set():
+            asked.append(asks(b, question="best_item").status)
+    threads = [threading.Thread(target=go_on, args=(b,)) for b in crowd]
+    for t in threads:
+        t.start()
+    try:
+        assert [release(judge, i).status for i in [i for i in waiting(judge) if i.startswith("INV-")][:3]] == [200] * 3
+    finally:
+        stop.set()
+        for t in threads:
+            t.join(60)
+    assert asked.count(200) >= 1 and set(asked) <= {200, 429}
+
+
+def test_one_visitor_and_one_address_have_a_measured_share_of_questions(make, monkeypatch):
+    app = still(make(Provider()))
+    a, b = approved(app), approved(app)  # at one address
+    app.now += 1000
+    monkeypatch.setattr(online_answers.Answers, "_worked_out", lambda self, space, make: (200, {"kind": "answer"}))
+    most, each = pace.WORK_SPACE[0], 1 / pace.WORK_SPACE[1]
+    assert [r.status for _ in range(most // 2) for r in both(a)] == [200] * most  # both count
+    assert all(refused(r, 429, "busy") for r in both(a)) and a.call("GET", PATH).status == 200
+    assert [r.status for r in both(b)] == [200, 200]  # the judge beside them
+    app.now += each
+    assert [r.status for r in both(a)] == [200, 429]
+    monkeypatch.setattr(pace, "WORK_ADDRESS", (3, 0.0))
+    app.pace = pace.Pace(lambda: app.now)
+    c = approved(app, ip="203.0.113.10")
+    assert [r.status for judge in (a, b) for r in both(judge)] == [200, 200, 200, 429] and [r.status for r in both(c)] == [200, 200]
+
+
+# ---- signing out and starting again, while a question or a message waits for the AI
+@pytest.mark.parametrize("path", ["/v1/demo/sign-out", "/v1/demo/restart"])
+@pytest.mark.parametrize("waits", ["question", "message"])
+def test_leaving_works_at_once_and_what_the_ai_says_later_is_thrown_away(make, path, waits):
+    app = make(ai := Chooser())
+    b = approved(app)
+    assert b.call("GET", PATH).status == 200
+    was, space = b.cookie, sid(b)
+    ai.inside.clear()
+    ai.gate, out = threading.Event(), []
+    t = threading.Thread(target=lambda: out.append(asks(b, f"{OPEN} zebra") if waits == "question" else b.send("We sell zebra shoes in Dubai")))
+    t.start()
+    assert ai.inside.wait(60)
+    began = time.monotonic()
+    r = b.call("POST", path, {})
+    assert r.status == 200 and time.monotonic() - began < 2 and app.store.practice(space) == (None,) * 4
+    b.cookie = was
+    signed_in = path.endswith("restart")
+    assert b.call("GET", "/v1/demo/session").json == {"signedIn": signed_in} and b.call("GET", "/v1/demo/conversation").status == (200 if signed_in else 401)
+    ai.gate.set()
+    t.join(60)
+    assert app.store.load(space) == (None, None) and app.store.practice(space) == (None,) * 4
+    assert "zebra" not in "\n".join(app.store._db.iterdump()) and not app.pace._inside
+    if signed_in:
+        assert b.conversation()["turns"] == [] and b.say("hello")
+    else:
+        assert out[0].status == (401 if waits == "message" else 429) and b"zebra" not in out[0].raw  # a 429 asks again, and hears 401
+
+
+def test_no_limit_holds_up_signing_out(make, monkeypatch):
+    app = still(make())
+    b = Browser(app).sign_in()
+    while b.call("GET", "/v1/demo/next").status == 200:
+        pass
+    assert b.call("POST", "/v1/demo/restart", {}).status == 429
+    assert b.call("POST", "/v1/demo/sign-out", {}).status == 200 and b.call("GET", "/v1/demo/session").json == {"signedIn": False}
+
+
+def test_a_request_that_was_let_in_just_before_signing_out_opens_no_new_space(make, monkeypatch):
+    app = make(Provider())
+    b = Browser(app).sign_in()
+    b.say("hello")
+    space, get, was = sid(b), app.spaces.get, b.cookie
+
+    def late(ident):  # the visitor signs out between the check of the cookie and this line
+        monkeypatch.setattr(app.spaces, "get", get)
+        assert Browser.call(b, "POST", "/v1/demo/sign-out", {}).status == 200
+        b.cookie = was
+        return get(ident)
+    monkeypatch.setattr(app.spaces, "get", late)
+    assert b.send("We are Zebra Trading").status == 401
+    assert app.store.load(space) == (None, None) and space not in app.spaces._open
+
+
+def test_nothing_is_written_between_the_end_of_a_visit_and_its_deletion(make, monkeypatch):
+    app = make(Provider())
+    b = Browser(app).sign_in()
+    b.say("hello")
+    space, save, left = sid(b), app.store.save, []
+
+    def slow(*a):  # the visitor leaves while the answers are being written
+        t = threading.Thread(target=lambda: left.append(b.call("POST", "/v1/demo/sign-out", {}).status))
+        t.start()
+        time.sleep(0.1)
+        save(*a)
+        left.append(t)
+    monkeypatch.setattr(app.store, "save", slow)
+    b.send("We are Zebra Trading")
+    next(x for x in left if isinstance(x, threading.Thread)).join(10)
+    assert 200 in left and app.store.load(space) == (None, None)
 
 
 def test_a_company_that_cannot_be_made_says_why(make, monkeypatch):

@@ -24,6 +24,15 @@ The online demo now has every page in one menu, questions and payment reminders 
 - A typed question whose day limit or money limit is reached still gets an answer by buttons: the three nearest questions.
 - ADR-0141 stays Proposed. The new texts of its items 7 and 8 need the partner's yes with the rest.
 
+## Second round, same day: load runs, security reads 3 and 4, the walk
+- `online.py`: the practice company is made in the background right after the approval. Sign out and Start again work at once, also while the AI is answering or a company is being made; what comes back later is neither kept nor, after Sign out, sent.
+- `online_answers.py`, `pace.py`: questions and reminders read the stored company in a line of their own, with a share per company and per address. The numbers come from a load run with 19 judges at one address.
+- `practice/ask.py`, `practice/reminders.py`: a few milliseconds from the stored company instead of a fifth of a second; no shared store of words; names of suppliers and items are taken out of the words for the AI too.
+- `DemoArea.tsx`: the Back button and other tabs show nothing of a visit that ended.
+- `MonthSection.tsx`, `PracticeScreen.tsx`, `PackDetail.tsx`, `Builder.tsx`, `OnboardingFlow.tsx`: each says what is true in the demo.
+- `AppShell.tsx`, `MenuBelow.tsx`, `SideNav.tsx`: the menu scrolls in a box of its own and says when pages are below; the open page is always in view.
+- Decision: Start again does not wait for a running question either; its result is thrown away.
+
 ## Tokens or cost
 Unknown. No real AI call was made.
 

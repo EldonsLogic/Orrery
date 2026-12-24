@@ -3198,7 +3198,7 @@
         "text": "Write to <mail>hello@seshna.com</mail>."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep what it receives for up to 30 days, or longer if its safety checks flag it. Start again and Sign out do not delete that copy.",
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep what it receives for up to 30 days, or longer in some cases, for example if its safety checks flag it. Start again and Sign out do not delete that copy.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",

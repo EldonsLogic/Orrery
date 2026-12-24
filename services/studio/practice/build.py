@@ -54,6 +54,8 @@ OTHER_STEPS = {"en": "Other settings", "ar": "إعدادات أخرى"}
 ERRORS = {
     "PRACTICE-PLAN": {"en": "This plan can't be built in the demo. Go back to the chat, check your answers and approve the plan again.",
                       "ar": "لا يمكن بناء هذه الخطة في العرض. ارجع إلى المحادثة وراجع إجاباتك ثم اعتمد الخطة من جديد."},
+    "PRACTICE-SIZE": {"en": "This company is too large for the online demo. Go back to the chat, give a smaller number of branches and approve the plan again.",
+                      "ar": "هذه الشركة أكبر من أن يتسع لها العرض التجريبي. ارجع إلى المحادثة واكتب عددًا أقل من الفروع ثم اعتمد الخطة من جديد."},
     "PRACTICE-MONTH": {"en": "The sample month doesn't fit this plan, so the test month was not run.",
                        "ar": "الشهر التجريبي لا يناسب هذه الخطة، لذلك لم يُشغَّل."},
     "PRACTICE-RELEASE": {"en": "One of the chosen items is not waiting for a decision. Nothing was entered in the books. Reload the list and choose again.",
@@ -111,7 +113,7 @@ def check_plan(blueprint) -> tuple:
     try:
         plan = plain(blueprint)
         if len(json.dumps(plan, ensure_ascii=False)) > MAX_PLAN_CHARS:
-            raise PracticeError("PRACTICE-PLAN", "plan: size")
+            raise PracticeError("PRACTICE-SIZE", "plan: size")
         digest = content_digest(plan)
     except BuildStateError as exc:
         raise PracticeError("PRACTICE-PLAN", f"plan: {exc}") from None

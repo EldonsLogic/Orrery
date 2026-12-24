@@ -91,7 +91,7 @@ def make(plan: dict, digest: str, approved=(), before=None) -> tuple:
             raise RuntimeError("the practice company of another plan")
         text = json.dumps(made, ensure_ascii=True, allow_nan=False)
         if len(text) > MOST:
-            raise PracticeError("PRACTICE-PLAN", "size")
+            raise PracticeError("PRACTICE-SIZE")
         return text, ""
     except PracticeError as exc:
         refused = exc

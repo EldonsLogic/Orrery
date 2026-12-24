@@ -767,7 +767,7 @@ def test_the_size_of_a_plan_has_its_own_limit():
     bp["notes"] = ["x" * 19_000] * 14
     with pytest.raises(PracticeError) as e:
         practise(bp, small_month())
-    assert e.value.where == "plan: size"
+    assert (e.value.code, e.value.where) == ("PRACTICE-SIZE", "plan: size")
 
 
 def test_the_largest_plan_of_the_interview_is_accepted():

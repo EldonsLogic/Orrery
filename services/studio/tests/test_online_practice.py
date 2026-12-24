@@ -506,10 +506,13 @@ def test_the_engine_name_never_leaves(make, monkeypatch):
     assert r.status == 500 and b"ERPNext" not in r.raw
 
 
-def test_an_answer_over_the_size_is_neither_sent_nor_stored(make, monkeypatch):
+def test_an_answer_over_the_size_is_neither_sent_nor_stored_and_says_what_can_be_changed(make, monkeypatch):
     b = approved(make(Provider()))
     monkeypatch.setattr(online_practice, "practise", lambda plan, month, approved_digest: answer(plan, x="y" * online_practice.MOST))
-    assert refused(b.call("GET", PATH), 409, "PRACTICE-PLAN") and len(stored(b)[0]) < 1000
+    r = b.call("GET", PATH)
+    assert refused(r, 409, "PRACTICE-SIZE") and len(stored(b)[0]) < 1000
+    said = r.json["error"]["message"]
+    assert "too large" in said["en"] and "branches" in said["en"] and "أكبر من" in said["ar"] and "الفروع" in said["ar"]
 
 
 def test_the_largest_plan_fits_well_within_the_size(make):

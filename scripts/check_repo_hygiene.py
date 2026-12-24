@@ -8,6 +8,7 @@ Checks (tracked files plus untracked files that are not git-ignored):
   4. Every Markdown file starts with a level-1 heading.
   5. The engine's name does not appear on customer-visible paths (web/, locale, template, fixture,
      print-format and public-asset folders, docs/brand). ADR-0016.
+  6. File names are plain ASCII, without quotes or backslashes.
 
 Run before finishing any session: python3 scripts/check_repo_hygiene.py
 """
@@ -40,6 +41,9 @@ BAD_EXT = {
     ".bak", ".orig", ".swp", ".log", ".zip", ".tar", ".gz", ".tgz", ".7z", ".rar",
     ".pdf", ".pptx", ".ppt", ".docx", ".doc", ".xlsx", ".xls", ".key", ".pages", ".numbers", ".mov", ".mp4",
 }
+# git writes these names in quotes, so a check that reads file lists line by line (lane guard, log gate, test selection)
+# would not recognise the path.
+QUOTED_NAME = re.compile(r'[^ -~]|["\\]')
 MAX_BYTES = 1_000_000
 TEXT_EXT = {
     ".md", ".py", ".json", ".yml", ".yaml", ".toml", ".txt", ".js", ".ts", ".tsx", ".css", ".html",
@@ -70,10 +74,10 @@ VISIBLE_EXEMPT = re.compile(r"(^|/)README\.md$|^apps/engine/[^/]+/(PROVENANCE|RE
 def repo_files():
     try:
         out = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         ).stdout
-        files = [f for f in out.splitlines() if f and os.path.exists(os.path.join(ROOT, f))]
+        files = [f for f in out.split("\0") if f and os.path.exists(os.path.join(ROOT, f))]
         return sorted(set(files))
     except Exception:
         found = []
@@ -106,6 +110,8 @@ def main():
             errors.append(f"{f}: junk or dependency folder must not be in the repo")
         if BAD_NAME.search(f):
             errors.append(f"{f}: scratch/temp/backup/duplicate-looking name")
+        if QUOTED_NAME.search(f):
+            errors.append(f"{f!a}: file names are plain ASCII, without quotes or backslashes")
         if ext in BAD_EXT:
             errors.append(f"{f}: file type not allowed in the repo ({ext}); external documents live outside the repo")
         full = os.path.join(ROOT, f)

@@ -772,6 +772,9 @@ def _posted(**changes) -> SimpleNamespace:
 # The company's VAT output account on the synthetic site, found by the number the (test-only signed)
 # account file names; its name carries the company's abbreviation, as the engine names accounts.
 VAT_ACCOUNT = "2210 - Output VAT - SC"
+# The synthetic company's accounts by type, for a typed tax row (Eldon's item 3 on #1027). "VAT 5% - SC"
+# is a tax account without the number, as the engine's own UAE set-up makes one.
+CHART = {VAT_ACCOUNT: "Tax", "VAT 5% - SC": "Tax", "Freight - SC": "Chargeable", "Fees - SC": "Chargeable"}
 
 
 def _vat_row(rate=5.0, amount=10.0, **fields) -> SimpleNamespace:
@@ -801,6 +804,10 @@ class _Site:
                 return row_rounding
             return "Asia/Dubai"
         def accounts(doctype, filters, fields):
+            if doctype == "Account" and set(filters) == {"name", "company"}:  # an account's type
+                kind = CHART.get(filters["name"])
+                return [] if kind is None or filters["company"] != "Synthetic Co" else [
+                    {"name": filters["name"], "company": "Synthetic Co", "account_type": kind}]
             return [{"name": VAT_ACCOUNT, "company": "Synthetic Co", "account_number": "2210",
                      "account_type": "Tax", "root_type": "Liability", "is_group": 0}
                     ] if (doctype, filters) == ("Account", {"company": "Synthetic Co",

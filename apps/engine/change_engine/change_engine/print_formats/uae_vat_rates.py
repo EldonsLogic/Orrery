@@ -17,7 +17,8 @@ the file records for a date, and the callers only compare the posted rate with i
   differ from the pin gives no rate, so a sign-off (which changes the file) must change the pin in
   the same reviewed PR. The pin does not make a draft usable. Its third value says whether the
   pinned file is signed: from then on posting refuses a taxed invoice whose rate cannot be used
-  (``uae_invoice_facts.rate_refusals``, Eldon's Medium 1 on #982). It must equal the file's status.
+  (``uae_invoice_facts.rate_refusals``, Eldon's Medium 1 on #982). It must equal the file's status:
+  a reviewed file whose pin says unsigned gives no rate either (Eldon's item 1 on #1027).
 
 Standard library only: the engine app is installed without the rest of the repository, and this
 module must not import the router or the facts module (both import it).
@@ -242,16 +243,16 @@ def pinned_signed(country: str = "AE") -> bool:
 def standard_rate(ref: Any, supply: date, country: str = "AE",
                   roots: Iterable[Path] | None = None) -> tuple[Decimal | None, str | None]:
     """``(rate, None)`` with the usable standard rate valid on the date of supply, otherwise
-    ``(None, code)``: ``UNAVAILABLE`` when the file is missing, unreadable, draft or its rate is not
-    verified, ``NOT_IN_FORCE`` when no rate is recorded for that date. A date of supply that is not a
-    ``date`` (a ``datetime``, a text) gives ``UNAVAILABLE``."""
+    ``(None, code)``: ``UNAVAILABLE`` when the file is missing, unreadable, draft, its pin does not
+    say signed, or its rate is not verified, ``NOT_IN_FORCE`` when no rate is recorded for that
+    date. A date of supply that is not a ``date`` (a ``datetime``, a text) gives ``UNAVAILABLE``."""
     if type(supply) is not date:
         return None, UNAVAILABLE
     try:
         content = read_vat_file(ref, country, search_roots() if roots is None else roots)
     except (VatFileRefused, OSError):
         return None, UNAVAILABLE
-    if not content["reviewed"]:
+    if not content["reviewed"] or not pinned_signed(country):  # Eldon's item 1 on #1027
         return None, UNAVAILABLE
     for start, end, rate, verified in content["standard"]:
         if start <= supply and (end is None or supply <= end):

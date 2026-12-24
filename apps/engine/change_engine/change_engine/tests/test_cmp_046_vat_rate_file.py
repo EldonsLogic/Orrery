@@ -400,6 +400,15 @@ class TestASignOffIsCheckedNotTrusted(unittest.TestCase):
         self.assertFalse(content["reviewed"])
         self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[REPO]), (None, vat.UNAVAILABLE))
 
+    def test_a_signed_file_whose_pin_says_unsigned_gives_no_rate(self):
+        # Eldon's item 1 on #1027: otherwise posting would open again once the file breaks.
+        path = signed_vat_copy(self.root)
+        trust(self, path)
+        self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]), (Decimal("0.05"), None))
+        trust(self, path, signed=False)
+        self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]), (None, vat.UNAVAILABLE))
+        self.assertTrue(vat.read_vat_file(REF, "AE", [self.root], today=TODAY)["reviewed"])
+
     def test_a_date_of_supply_that_is_not_a_date_gives_the_code(self):
         trust(self, signed_vat_copy(self.root))
         self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]), (Decimal("0.05"), None))
@@ -428,7 +437,7 @@ class TestASignOffIsCheckedNotTrusted(unittest.TestCase):
 
 
 class TestTheVatAccountFile(unittest.TestCase):
-    """The accountant names the VAT output account in a small file, signed and pinned (R = A)."""
+    """The accountant names the VAT output account in a small file, signed and pinned ("R. A")."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -447,7 +456,7 @@ class TestTheVatAccountFile(unittest.TestCase):
         self.assertIsNone(acct.named_account([REPO]))
 
     def test_the_vat_file_is_not_reviewed_before_the_account_file(self):
-        # The partner's answer (R = A): the account is named before the VAT file is signed.
+        # The partner's answer ("R. A"): the account is named before the VAT file is signed.
         vat_file = vat.parse_vat_file(REAL.read_text(encoding="utf-8"), "AE", today=TODAY)
         account = acct.parse_account_file((REPO / acct.ACCOUNT_FILE).read_text(encoding="utf-8"))
         self.assertTrue(account["reviewed"] or not vat_file["reviewed"])
@@ -497,6 +506,12 @@ class TestTheVatAccountFile(unittest.TestCase):
         for other in (("0.1.1", pin[1], True), (pin[0], pin[1], False), pin[:2]):
             with self.subTest(pin=other), mock.patch.object(acct, "PINNED_ACCOUNT_FILE", other):
                 self.assertIsNone(acct.named_account([self.root]))
+
+    def test_a_draft_under_a_pin_that_says_signed_names_no_account(self):
+        # Eldon's item 7 on #1027 (uae_vat_account.py, the reviewed test): the pin alone is not enough.
+        pin = acct.PINNED_ACCOUNT_FILE
+        with mock.patch.object(acct, "PINNED_ACCOUNT_FILE", (pin[0], pin[1], True)):
+            self.assertIsNone(acct.named_account([REPO]))
 
     def test_a_signed_pinned_file_outside_the_folder_names_no_account(self):
         # The folder guard: a link to a signed, pinned copy elsewhere is not read.

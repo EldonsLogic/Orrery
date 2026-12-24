@@ -60,3 +60,14 @@ Unknown.
 - Bench case still needed: a real UAE invoice on the dev bench with a VAT row "On Net Total" at 5% and one at "Actual", with both test files signed, posting and printing.
 - One line in `bilingual_tax_invoice.py` (`_refuse_unreadable_uae_rates`), outside this slice's paths, gives the print the new unreadable code.
 - Medium 3 after Eldon's "R". CMP-046.
+
+## Fix round 1 on #1027 (Eldon's side's read, 19 items; coordinator 263)
+Builder Claude Opus 5.5, at the merge 1c099550. Not committed by the builder (no git writes).
+- **Item 3 (Medium).** `uae_vat_account.typed_on_tax_account`: a tax row with a typed amount (type "Actual", blank or unknown) on an account of type Tax, or on an account that cannot be read in the invoice's company, refuses at posting once the rate pin says signed (`uae_vat_row_not_percentage`), also beside a correct VAT row and whatever the account file's state. Freight and fee accounts ("Chargeable") still post ("V: B"). Tests: the books lack the number, the engine set-up's "VAT 5%" account, the account file alone unsigned, changed, missing, another tax account alone and beside 5 %, the lookup failing, empty, of another company, of an unreadable type, a blank type; freight and fees still post; unsigned pins change nothing.
+- **Item 1.** `standard_rate` gives no rate when the pin says unsigned; "no rate in force" now needs a signed pin.
+- **Item 9.** The draft warning reads `included_in_print_rate` as the engine stores it (True, False, "1", "0", 1, 0, None) and never raises; an unreadable value gives the general warning.
+- **Items 7, 8, 17:** tests for `reviewed`, `tax_amount`, an unreadable amount and an unreadable rate.
+- **Wording (6, 14, 15, 17, 19), L3:** ADR-0148 (still Proposed) records Eldon's side's "C, C and refuse" with the partner's answer pending, none built, and the debit note, the account changed after posting and excise as open before a signature; uae-tax-invoice.md; module and test comments; the two dead calls of the unreadable check in the router and in `rate_refusals` removed.
+- **L1:** `bilingual_tax_invoice.py` (path allowed by the coordinator afterwards) gives the installed print `uae_vat_rate_unreadable`; its label exists in both languages. Item 5 waits for the partner.
+- Known limit kept: a typed amount on an account with a blank type posts ("V: B"); tested. The engine's own "VAT 5%" is type Tax (`taxes_setup.py` line 235, 15.129.2). The delivery refusal was already built in slice 3d; only its message (item 5) waits.
+- Tests: rate print and file, facts, invoice and labels, reserved fields, AE/SA packs and country packs: all OK. 15 one-change breaks of the new rules (L1 included): all caught. `check_docs` 0 errors, hygiene, secrets, engine imports OK. Advisor calls: 2.

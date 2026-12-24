@@ -25,13 +25,15 @@ document. Nothing here computes an amount (ADR-0031). The page reads the stored 
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 import re
 from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import NUMBERED, UNREADABLE, carries_rate, item_tax_map, line_rates, named_number
-from .uae_vat_rates import NOT_IN_FORCE, UNAVAILABLE, pinned_signed, standard_rate
+from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, carries_rate, item_tax_map, line_rates, named_number,
+                              typed_on_tax_account)
+from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
 BUYER_REGISTERED_FIELD = "custom_uae_buyer_vat_registered"
@@ -255,6 +257,20 @@ def _keep_stored_source(doc: Any) -> None:
         _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
 
 
+def _ticked(value: Any) -> bool:
+    """A tick box as the engine stores it (1 or 0; a direct call may send ``True``, ``False``,
+    ``"1"``, ``"0"`` or nothing, ``document.py`` lines 431-432, 15.131.0). Any other value counts as
+    ticked: at print that refuses (fail closed)."""
+    if value in (None, "", False, "0"):  # False == 0, True == 1
+        return False
+    if value in (True, "1"):
+        return True
+    try:
+        return Decimal(str(value).strip()) != 0
+    except (ArithmeticError, ValueError):
+        return True
+
+
 def print_blockers(doc: Any) -> list[str]:
     """Catalogue codes of what the UAE print refuses although posting allows it: one date of supply
     cannot state an advance and the balance (Executive Regulation Art. 19) or several deliveries
@@ -263,7 +279,7 @@ def print_blockers(doc: Any) -> list[str]:
     from .uae_invoice_routing import _nonzero  # the router imports this module
 
     codes = []
-    if any(_nonzero(row, "included_in_print_rate") for row in _get_attr_or_key(doc, "taxes") or []):
+    if any(_ticked(_get_attr_or_key(row, "included_in_print_rate")) for row in _get_attr_or_key(doc, "taxes") or []):
         codes.append("uae_tax_inclusive_prices_unsupported")
     if any(_nonzero(row, "allocated_amount") for row in _get_attr_or_key(doc, "advances") or []):
         codes.append("uae_advance_allocated_unsupported")
@@ -277,12 +293,15 @@ def print_blockers(doc: Any) -> list[str]:
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting)."""
-    codes = print_blockers(doc)
-    if codes and hasattr(fm, "msgprint"):
+    try:
+        codes: list[str] | None = print_blockers(doc)
+    except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
+        codes = None  # warned without a reason
+    if codes != [] and hasattr(fm, "msgprint"):
         from .document_labels import DOCUMENT_LABELS
 
         fm.msgprint(" ".join([DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
-                              *(DOCUMENT_LABELS[code][1] for code in codes)]))
+                              *(DOCUMENT_LABELS[code][1] for code in codes or [])]))
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -393,14 +412,20 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     (``uae_vat_account``); nothing is computed or corrected (ADR-0031).
 
     * While the pinned VAT file is unsigned and gives no rate, posting is not refused here (the
-      partner's answer "Q: A", 2026-12-24; Eldon's "Q" is open): the print refuses such an invoice.
+      partner's answer "Q: A", 2026-12-24; Eldon's side recommends "C", not built, ADR-0148): the
+      print refuses such an invoice. A file whose pin says unsigned gives no rate (Eldon's item 1 on
+      #1027), so "no rate in force" can only come from a signed pin.
     * Once the pin says signed (Eldon's Medium 1 on #982), an invoice that carries a VAT rate is
       refused when the rate cannot be used: the file missing, changed or unverified, a sign-off after
-      the server's clock, the AE pack unreadable (``uae_standard_rate_unavailable``). No rate in
-      force on the date of supply refuses in every state (``uae_standard_rate_not_in_force``).
+      the server's clock, the AE pack unreadable (``uae_standard_rate_unavailable``), or no rate in
+      force on the date of supply (``uae_standard_rate_not_in_force``). So is VAT typed as an
+      amount on an account of type Tax, or on an account that cannot be read (Eldon's item 3 on
+      #1027, ``typed_on_tax_account``).
     * With a rate, an invoice that carries a VAT rate is refused when the account file is not signed
       (out of the order of the partner's "R. A", fail closed), when the company's books lack the
-      account, no row is on it, two are, or the row is not a percentage of the net amount.
+      account, no row is on it, two are, or the row is not a percentage of the net amount; and any
+      invoice with a tax amount typed on an account of type Tax, or on one that cannot be read
+      (``uae_vat_row_not_percentage``, item 3), also beside a correct VAT row.
 
     Only the account, the VAT row and the line rates are checked here; the line treatments, the VAT
     row's amount against the total tax and the lines against that total are checked at print only.
@@ -415,15 +440,16 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     except (OSError, ValueError, KeyError, TypeError, re.error):
         standard, missing = None, UNAVAILABLE
     if standard is None:
-        if not (pinned_signed() or missing == NOT_IN_FORCE):
+        if not pinned_signed():
             return []
-        # A VAT rate, or VAT typed as an amount on the VAT account (found only when it resolves).
-        return [missing] if carries_rate(doc) or line_rates(doc, fm)[1] else []
-    if unreadable_line_rates(doc):
-        return [UNREADABLE]
-    rates, code, _ = line_rates(doc, fm)
+        # A VAT rate, or VAT typed as an amount on the VAT account or on any account of type Tax.
+        return [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or typed_on_tax_account(doc, fm) \
+            else []
+    rates, code, _ = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
     if code:
         return [code]
+    if typed_on_tax_account(doc, fm):
+        return [NOT_PERCENTAGE]
     return ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
 
 

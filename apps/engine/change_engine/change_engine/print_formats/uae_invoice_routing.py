@@ -49,7 +49,6 @@ from .uae_invoice_facts import (
     FLAG_FIELDS,
     SUPPLY_DATE_FIELD,
     print_blockers,
-    unreadable_line_rates,
 )
 from .uae_tax_invoice import (
     KIND,
@@ -59,7 +58,7 @@ from .uae_tax_invoice import (
     _refuse_unbuilt_cases,
     render_branded_uae_tax_invoice_html,
 )
-from .uae_vat_account import NUMBERED, UNREADABLE, line_rates, named_number
+from .uae_vat_account import NUMBERED, line_rates, named_number
 from .uae_vat_rates import standard_rate
 
 _ZERO = Decimal(0)
@@ -318,8 +317,7 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_rounded_total_unsupported")
     if _rounds_tax_per_row(fm):
         codes.append("uae_row_tax_rounding_unsupported")
-    if unreadable_line_rates(doc):  # also with no tax row, where the adapter would read 0
-        codes.append(UNREADABLE)
+    # An unreadable line rate comes as ``account_code`` (``line_rates``), also with no tax row.
     if account_code:  # no named and signed VAT account, none in the books, no VAT row, or two
         codes.append(account_code)
     elif vat_row is not None:

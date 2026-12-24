@@ -610,3 +610,17 @@ def test_live_is_refused_before_anything_is_claimed_or_counted():
     refused("EML-016", s, confirm(s, send), provider=provider)
     assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
     assert s.unsubscribe_tokens == []
+
+
+@pytest.mark.parametrize("environment", [
+    "Sandbox", "SANDBOX", " sandbox", "sandbox ", "sandbox\n", "sandbox\u200b",
+    "\u0455andbox", "sandb\u043ex", "\uff53andbox", "",  # Cyrillic dze and o, full-width s
+])
+def test_only_the_exact_word_sandbox_passes(environment):
+    s, provider = make_store(), LiveProvider()
+    provider.environment = environment  # provider and connection agree, so only the exact-word check is left
+    s.capabilities[(T, "con_main")]["environment"] = environment
+    send = base()
+    del send["sandbox"], send["testAllowlistRef"]
+    refused("EML-016", s, confirm(s, send), provider=provider)
+    assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}

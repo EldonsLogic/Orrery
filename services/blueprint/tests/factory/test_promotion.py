@@ -458,6 +458,15 @@ def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
     assert P.person("re​́mi") == P.person("rémi") == P.person("RÉMI")
 
 
+def test_an_approver_who_is_no_founder_any_more_stops_the_promotion(made, tmp_path):
+    d, review, promoter = made
+    p, audit = promoter()
+    p.source._founders = lambda: ["founder-a"]                                  # founder-b left after the draft was made
+    out = p.promote(review, LATER)
+    assert (out.code, out.reason) == (P.NO_APPROVAL, "founder_approval_needed") and nothing_promoted(tmp_path)
+    assert [r["status"] for r in audit] == ["refused"]
+
+
 @pytest.mark.parametrize("actor", ["founder-b", "reviewer-c", "Reviewer-C ", "ｆounder-b"])
 def test_who_approved_the_request_cannot_promote_its_draft(made, tmp_path, actor):
     """Two approvers and a third person who reviews (Q-420, Eldon 2026-12-24)."""

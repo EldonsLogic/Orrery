@@ -84,6 +84,7 @@ REJECT_REASONS = ("not_generalisable", "duplicate", "out_of_scope", "quality", "
 REOPEN_REJECT_REASONS = {"quality", "other"}
 DEFAULT_REVIEWER_ROLES = frozenset({"component_reviewer", "platform_admin"})
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
+# always `fullmatch`: with `match`, `$` lets a line break at the end through, and one person would have two ids
 _CLOCK = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _KEY = re.compile(r"^[0-9a-f]{16}$")
 _NEED_REF = re.compile(r"^[a-z][a-z0-9_.]{0,59}$")
@@ -132,7 +133,7 @@ def labels_for(code: str) -> dict:
 
 
 def _parse(now: Any) -> datetime:
-    if not isinstance(now, str) or not _CLOCK.match(now):
+    if not isinstance(now, str) or not _CLOCK.fullmatch(now):
         raise RequestError(codes.BAD_CLOCK, "now must be a UTC string like 2026-11-20T10:00:00Z")
     try:
         return datetime.strptime(now, _FMT)
@@ -141,7 +142,7 @@ def _parse(now: Any) -> datetime:
 
 
 def _check_actor(a: Any) -> Actor:
-    if not isinstance(a, Actor) or a.kind not in ("human", "agent") or not isinstance(a.id, str) or not _ACTOR_ID.match(a.id):
+    if not isinstance(a, Actor) or a.kind not in ("human", "agent") or not isinstance(a.id, str) or not _ACTOR_ID.fullmatch(a.id):
         raise RequestError(codes.NOT_HUMAN, "actor is malformed")
     return a
 
@@ -149,8 +150,8 @@ def _check_actor(a: Any) -> Actor:
 def _principal(p: Any) -> tuple[str, str, str]:
     """(subject, session_id, tenant_id) of a Principal-like object (services/operate/agui/ports.py Principal)."""
     vals = [getattr(p, k, None) for k in ("subject", "session_id", "tenant_id")]
-    if not isinstance(p, Principal) or not all(isinstance(v, str) for v in vals) or not _ACTOR_ID.match(vals[0]) or not vals[1] or len(vals[1]) > 120 \
-            or not _TENANT.match(vals[2]):
+    if not isinstance(p, Principal) or not all(isinstance(v, str) for v in vals) or not _ACTOR_ID.fullmatch(vals[0]) or not vals[1] or len(vals[1]) > 120 \
+            or not _TENANT.fullmatch(vals[2]):
         raise RequestError(codes.MALFORMED_INTAKE, "intake needs a verified principal with subject, session and tenant")
     return vals[0], vals[1], vals[2]
 
@@ -190,8 +191,8 @@ class ComponentRequests:
     approved record fail closed (CRQ-022). A key that is not bytes of 32 or more, an empty or non-text key id, an empty
     `integrity_keys` and a `key_id` that names no key are a ValueError here, so a badly configured host does not start.
     `host_now`, when given, returns the host's UTC time and bounds every `now`.
-    `founders` returns the ids of the people who are founders now (identity `founder_ids`). It is asked at every approval;
-    without it, or when it fails or names nobody, nothing can be approved (CRQ-026).
+    `founders` returns the ids of the people who are founders now (identity `founder_ids`). It is asked at every approval,
+    draft and promotion; without it, or when it fails or names nobody, nothing can be approved (CRQ-026).
     """
 
     def __init__(self, drafter: DraftingPort, library: Any, *, owner_github: str, reviewer_roles=DEFAULT_REVIEWER_ROLES,
@@ -377,7 +378,7 @@ class ComponentRequests:
         if not isinstance(g, dict) or not need <= set(g) \
                 or not all(isinstance(g[k], str) for k in ("request_key", "requirement_id", "kind", "ref", "kind_hint")) \
                 or g["kind"] not in KINDS or g["kind_hint"] not in ("rigid", "configurable") or not isinstance(g["evidence"], list) \
-                or len(g["evidence"]) > 50 or len(g["ref"]) > 200 or not _KEY.match(g["request_key"]):
+                or len(g["evidence"]) > 50 or len(g["ref"]) > 200 or not _KEY.fullmatch(g["request_key"]):
             raise RequestError(codes.MALFORMED_INTAKE, "not a gap analysis component_request")
         # the stable key is bound to the need: it must be the gap analysis hash of "kind:ref" (M1)
         if g["requirement_id"] != f"{g['kind']}:{g['ref']}" \
@@ -388,12 +389,12 @@ class ComponentRequests:
         if ref_raw != g["ref"] or injection(g["ref"]) or personal_data(g["ref"]):
             flags.append(codes.UNTRUSTED_TEXT)
         # only an opaque id reaches the model and the record: a plain id pattern, else a name made from the key (M3)
-        need_ref = g["ref"] if _NEED_REF.match(g["ref"]) and not flags else "need_" + g["request_key"][:8]
+        need_ref = g["ref"] if _NEED_REF.fullmatch(g["ref"]) and not flags else "need_" + g["request_key"][:8]
         ev = []
         for e in g["evidence"]:
             kind = e.get("kind") if isinstance(e, dict) else None
             i = e.get("id") if isinstance(e, dict) else None
-            ok = isinstance(i, str) and ((kind == "blueprint" and _POINTER.match(i)) or (kind == "provenance" and _PROVENANCE.match(i)))
+            ok = isinstance(i, str) and ((kind == "blueprint" and _POINTER.fullmatch(i)) or (kind == "provenance" and _PROVENANCE.fullmatch(i)))
             if not ok:
                 flags.append(codes.UNTRUSTED_TEXT)
             elif {"kind": kind, "id": i} not in ev:
@@ -549,11 +550,11 @@ class ComponentRequests:
         if reviewer.id.lower() in {a["by"].lower() for a in rec["approvals"]}:
             raise RequestError(codes.SAME_APPROVER, "this person has approved it already: the second approval needs another person")
         self._verify(rec)
-        founder = reviewer.id.lower() in self._founder_ids()
-        if rec["approvals"] and not founder and not any(a["founder"] is True for a in rec["approvals"]):
+        founders = self.founder_ids()                           # the list of now, for both approvers
+        if rec["approvals"] and not founders & {reviewer.id.lower(), *(a["by"].lower() for a in rec["approvals"])}:
             raise RequestError(codes.FOUNDER_NEEDED, "one of the two approvers must be a founder")
         covers = {"draft_digest": rec["draft_digest"], "need": dict(rec["need"])}
-        rec["approvals"].append({"by": reviewer.id, "at": now, "founder": founder, **covers})
+        rec["approvals"].append({"by": reviewer.id, "at": now, **covers})
         if len(rec["approvals"]) < APPROVERS:
             self._event(rec, now, reviewer, "approval_recorded")
             return self._out(rec)
@@ -561,7 +562,9 @@ class ComponentRequests:
         rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "approved", **copy.deepcopy(covers)}
         return self._out(rec)
 
-    def _founder_ids(self) -> set:
+    def founder_ids(self) -> set:
+        """Who is a founder now, in lower case, or RequestError. Asked at every approval, draft and promotion: that an
+        approver was a founder earlier is not stored and does not count."""
         try:
             ids = self._founders()
             ok = isinstance(ids, (list, tuple, set, frozenset)) and ids and all(isinstance(i, str) for i in ids)

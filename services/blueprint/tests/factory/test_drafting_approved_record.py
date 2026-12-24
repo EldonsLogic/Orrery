@@ -550,12 +550,34 @@ def _event(r, **kw):
     (lambda r: r["approvals"][1].update(by="reviewer-e"), "two_approvers_needed"),          # nor is this one
     (lambda r: r["approvals"].insert(0, dict(r["approvals"][0])), "two_approvers_needed"),  # one approval, listed twice
     (lambda r: r["approvals"][0].update(draft_digest="0" * 64), "decision_not_for_this_draft"),
-    (lambda r: r["approvals"][0]["need"].update(ref="other"), "decision_not_for_this_draft"),
-    (lambda r: r["approvals"][1].update(founder=False), "founder_approval_needed"),
-    (lambda r: r["approvals"][1].update(founder="yes"), "founder_approval_needed")])
+    (lambda r: r["approvals"][0]["need"].update(ref="other"), "decision_not_for_this_draft")])
 def test_two_approvals_are_checked_again_here_even_when_the_seal_is_right(env, tmp_path, fn, reason):
     s = store()
     T.approve(s)
     CR.forge(s, RID, fn, reseal=True)
     e = env(source=s)
     refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, reason, tmp_path)
+
+
+@pytest.mark.parametrize("founders,reason", [
+    (lambda: ["founder-a"], "founder_approval_needed"),                                     # the approver stopped being one
+    (None, "founder_list_unreadable"), (lambda: [], "founder_list_unreadable"), (lambda: 1 / 0, "founder_list_unreadable")])
+def test_the_founder_is_looked_up_in_the_list_of_today(env, tmp_path, founders, reason):
+    s = store()
+    T.approve(s)
+    CR.forge(s, RID, lambda r: r["approvals"][1].update(founder=True), reseal=True)         # a stored word does not count
+    s._founders = founders
+    e = env(source=s)
+    refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, reason, tmp_path)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda r: r["draft"]["manifest"].update(id="field.visit_checklist\n"),
+    lambda r: [n.update(ref="visit_checklist\n") for n in (r["need"], r["decision"]["need"], *(a["need"] for a in r["approvals"]))]])
+def test_an_id_with_a_line_break_at_its_end_is_refused_before_the_model_call(env, tmp_path, edit):
+    s = store()
+    T.approve(s)
+    T.forge(s, edit)
+    e = env(source=s)
+    out = e[0].draft(RID, NOW)
+    assert (out.status, out.code, out.reason) == ("refused", D.INVALID, "schema") and e[2] == [] and T.empty(tmp_path)

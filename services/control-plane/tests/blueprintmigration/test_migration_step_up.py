@@ -141,6 +141,21 @@ def test_a_right_lost_while_identity_answered_issues_nothing(w, change, want):
     assert w.audit.read(TENANT)[-1].payload()["code"] == want
 
 
+@pytest.mark.parametrize("change", [lambda w: w.store(buildState="live"), lambda w: w.store(ownerNote="changed since"),
+                                    lambda w: w.documents._docs.clear()], ids=["live", "content", "gone"])
+def test_a_revision_that_changed_while_identity_answered_gets_no_grant(w, change):
+    staff, gid = ready(w)
+    b = w.binding(gid)
+    t, redeem = w.ticket(staff, b), w.svc._step_up
+
+    def slow(*a):
+        redeem(*a)
+        change(w)
+    w.svc._step_up = slow
+    refused(w, lambda: issue(w, staff, gid, t), "MGV-005")
+    assert spent(w, staff, t, b)
+
+
 @pytest.mark.parametrize("field, value", [("issued_at", 2_000_000_000), ("step_up_ref", "0" * 16)])
 def test_a_grant_record_with_another_time_or_ticket_is_refused(w, field, value):
     """Both are in the sealed request event, so a record that was made younger does not run."""

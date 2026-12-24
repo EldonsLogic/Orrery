@@ -153,7 +153,8 @@ def test_a_ticket_approves_one_request_only(s):
 
 
 @pytest.mark.parametrize("field, value", [("action", "unlink"), ("staff_a", "s-3"), ("staff_b", "s-1"), ("flag", True),
-                                          ("requested_by", "s-admin3"), ("requested_at", 5), ("expires_at", 5)])
+                                          ("requested_by", "s-admin3"), ("requested_at", 5), ("expires_at", 5),
+                                          ("requester_session", 9)])
 def test_the_approver_signs_every_field_that_was_shown(s, field, value):
     cid = asked(s)
     shown = s.repo.get_change(cid)
@@ -262,6 +263,85 @@ def test_a_request_that_ran_out_while_identity_answered_is_not_applied(s):
     assert status(s, cid) is StaffChangeStatus.PENDING and not linked(s)
 
 
+# --- the person who asked must still count (review of #1002, M1) ----------------------------------------------
+GONE = [lambda w: w.idn.staff_roles.table.pop("s-admin"), lambda w: row(w, "s-admin", active=False),
+        lambda w: w.repo.bump_staff_session("s-admin"), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
+
+
+@pytest.mark.parametrize("what", ["link", "founder"])
+@pytest.mark.parametrize("when", ["before", "while identity answered"])
+@pytest.mark.parametrize("gone", GONE, ids=["role", "account", "sessions", "no person"])
+def test_a_request_dies_with_the_right_of_the_person_who_asked(s, gone, when, what):
+    c = s.staff_claims("s-admin")
+    if what == "link":
+        cid = asked(s)
+    else:
+        cid = s.idn.request_founder_change(c, "s-2", True, mint(
+            s, c, STAFF_REQUEST_ACTION, "s-2", staff_request_digest("founder", "s-2", "", True)))
+    c = s.staff_claims("s-admin2")
+    b = approval(s, cid)
+    t = mint(s, c, *b)
+    gone(s) if when == "before" else meanwhile(s, lambda: gone(s))
+    assert code(lambda: s.idn.approve_staff_change(c, cid, t)) == "IDN-073"
+    assert "requester_no_longer_counts" in s.audit.events()[-1].detail
+    assert not linked(s) and not s.repo.get_staff("s-2").founder and status(s, cid) is StaffChangeStatus.PENDING
+    assert spent(s, c, t, b) is (when != "before")
+
+
+@pytest.mark.parametrize("gone", GONE[1:], ids=["account", "sessions", "no person"])
+def test_the_store_asks_for_the_requester_inside_the_write(s, gone):
+    """After every check of the service, between the store's own read and its write."""
+    cid = asked(s)
+    write = s.repo._cas_apply
+
+    def late(*a):
+        s.repo._cas_apply = write
+        gone(s)
+        return write(*a)
+    s.repo._cas_apply = late
+    c = s.staff_claims("s-admin2")
+    t = mint(s, c, *approval(s, cid))
+    assert code(lambda: s.idn.approve_staff_change(c, cid, t)) == "IDN-073"
+    assert not linked(s) and status(s, cid) is StaffChangeStatus.PENDING
+
+
+def test_another_change_to_the_requesters_row_does_not_stop_the_apply(s):
+    cid = asked(s)
+    write = s.repo._cas_apply
+
+    def late(*a):
+        s.repo._cas_apply = write
+        row(s, "s-admin", display_name="New Name")
+        return write(*a)
+    s.repo._cas_apply = late
+    c = s.staff_claims("s-admin2")
+    s.idn.approve_staff_change(c, cid, mint(s, c, *approval(s, cid)))
+    assert linked(s) and s.repo.get_staff("s-admin").display_name == "New Name"
+
+
+def test_a_requester_who_is_a_party_keeps_the_link(s):
+    c = s.staff_claims("s-admin")
+    cid = s.idn.request_staff_link(c, "s-admin", "s-3", mint(
+        s, c, STAFF_REQUEST_ACTION, "s-admin", staff_request_digest("link", "s-admin", "s-3", False)))
+    c = s.staff_claims("s-admin2")
+    s.idn.approve_staff_change(c, cid, mint(s, c, *approval(s, cid)))
+    assert s.repo.get_staff("s-admin").linked_staff_ids == frozenset({"s-3"})
+
+
+def test_an_applied_change_is_still_announced_after_the_requester_left(s):
+    cid = asked(s)
+    c = s.staff_claims("s-admin2")
+
+    def down(notice):
+        raise RuntimeError("mail down")
+    s.idn.notifier = down
+    assert code(lambda: s.idn.approve_staff_change(c, cid, mint(s, c, *approval(s, cid)))) == "IDN-074"
+    GONE[0](s)
+    s.idn.notifier = None
+    assert code(lambda: s.idn.approve_staff_change(c, cid, mint(s, c, *approval(s, cid)))) == "IDN-076"
+    assert s.repo.get_change(cid).notice_pending is False
+
+
 def test_two_approvers_paying_at_once_make_the_change_once(s):
     cid = asked(s)
     b = approval(s, cid)
@@ -328,11 +408,12 @@ def test_finishing_the_notice_of_an_applied_change_costs_a_ticket_too(s):
 
 # --- the exact encoding, for the clients that compute it ------------------------------------------------------
 def test_the_digests_are_pinned():
-    change = StaffChange("chg-1", "founder", "s-2", "", True, "s-admin", 1_900_000_000, 1_900_086_400)
+    change = StaffChange("chg-1", "founder", "s-2", "", True, "s-admin", 1_900_000_000, 1_900_086_400,
+                         requester_session=4)
     for got, shown in (
             (staff_request_digest("link", "s-2", "s-é", False), ["staff.change.request/v1", "link", "s-2", "s-é", False]),
             (staff_change_digest(change), ["staff.change.approve/v1", "chg-1", "founder", "s-2", "", True, "s-admin",
-                                           1_900_000_000, 1_900_086_400])):
+                                           1_900_000_000, 1_900_086_400, 4])):
         raw = json.dumps(shown, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         assert got == hashlib.sha256(raw).hexdigest()
     assert (STAFF_REQUEST_ACTION, STAFF_APPROVE_ACTION) == ("staff.change.request", "staff.change.approve")

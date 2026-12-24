@@ -23,6 +23,12 @@ The Lows of both reads of #935 are closed, and asking for a staff change, approv
 ## Test runs
 - First GitHub run (b0a21efd2): red. 220 of the 226 failures were a test helper whose name hid a method of the service; six were real. One was in the code: an approver who confirmed while another approval was being written was told to send a new request; now that approver waits for it and hears "already applied". Five tests still described the old order (a void request is now refused before the code is spent) or the old sign-in window.
 
+## Review round (Claude Sonnet 5.6 at 48babdb42: PASS, 1 Medium, 2 Low; main merged first)
+- Medium, closed: a staff change applied after the person who asked had lost the role, the account or the sessions. The request now holds their session version, the approval asks for all three, and the store asks for account and sessions again inside the write. The role store is outside that transaction: a role taken away between the last question and the write is not covered.
+- Low, closed: the migration reads the stored revision again after the payment and issues nothing if it changed.
+- Low, closed: the list of what still uses the 300 s window names the pack `sign_off`, and the rollout `hold` as a kept choice.
+- Local, on a copy: the new tests were red on the code before this round; each of the 9 new guards taken out once turned a test red, as did the 22 of the first version.
+
 ## Tokens or cost
 Unknown.
 

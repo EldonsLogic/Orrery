@@ -65,16 +65,19 @@ ITEM_FIELDS = ("content_id", "trust", "role", "turn", "text", "data_class", "sou
                "content_hash")
 
 # Arabic-Indic (U+0660..9) and extended Arabic-Indic (U+06F0..9) digits; NFKC does not fold them to ASCII.
-# The Arabic comma, thousands and decimal signs become the separators they stand for.
+# The Arabic comma, thousands and decimal signs become the separators they stand for; the tatweel only stretches a line.
 _FOLD = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)},
-         0x060C: ",", 0x066C: ",", 0x066B: "."}
+         0x060C: ",", 0x066C: ",", 0x066B: ".", 0x0640: None}
+# Letters and symbols that show nothing: Hangul fillers (NFKC folds U+3164 and U+FFA0 to U+1160), the Braille blank, the
+# hieroglyph blanks, the null notehead. Every other character that shows nothing is of category C, M or Z.
+_BLANKS = frozenset("\u115f\u1160\u2800\U00013441\U00013442\U0001d159")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
-_SEP = re.compile(r"(?<=\d)[\s\-.()/_,\u00a0\u2010-\u2015](?=[\s\-.()/_,\u00a0\u2010-\u2015]*\d)")
+_SEP = re.compile(r"(?<=\d)[\s\-.()/_,\u00a0\u2010-\u2015]+(?=\d)")      # also several in a row: `055 - 123 - 4567`
 _LONG_DIGITS = re.compile(r"\d{8,}")          # covers phones (8 digits in Qatar), Iqama, national ids, Emirates id, cards
 _PHONE = re.compile(r"\+\d{8,}")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_FLAG = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # `aud_` + uuid4 hex, as toolapi/calls.py makes it: random, no person. The shape does not prove who made the value.
 _AUDIT_ID = re.compile(r"(?<![A-Za-z0-9_])aud_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}(?![A-Za-z0-9_])")
 PROFILE_SOURCE_RE = re.compile(r"(?:^| )redact:([a-z0-9_.]{1,64})$")
@@ -91,8 +94,10 @@ class RedactionRefused(Exception):
 
 
 def _fold(s: str) -> str:
+    """The copy that is scanned (the text itself is never changed): one form per digit, and no character that shows
+    nothing or only marks another one (controls, format, private and unassigned characters, all marks, blanks)."""
     s = unicodedata.normalize("NFKC", s).translate(_FOLD)
-    return "".join(c for c in s if unicodedata.category(c) != "Cf")      # invisible: zero-width and direction marks
+    return "".join(c for c in s if unicodedata.category(c)[0] not in "CM" and c not in _BLANKS)
 
 
 def find_identifiers(s: str) -> list[str]:
@@ -117,6 +122,16 @@ def _scan_source(source: str) -> None:
     """`source` is copied to the cleared item, so it must hold no identifier. A random audit id often looks like one."""
     if find_identifiers(_AUDIT_ID.sub("", source, count=1)):
         raise RedactionRefused("residual_identifier")
+
+
+def _check_labels(item: dict, flags: list) -> None:
+    """The other labels copied to the cleared item are the closed types of the contract and hold no number. `parents`
+    are not scanned: they are ids the host makes, and a random id often looks like a number."""
+    turn = item["turn"]
+    if (item["role"] not in ("user", "assistant", "tool") or item["data_class"] not in ("C0", "C1", "C2", "C3")
+            or type(turn) is not int or not 0 <= turn <= 1023
+            or any(not _FLAG.fullmatch(f) or find_identifiers(f) for f in flags)):
+        raise RedactionRefused("bad_item")
 
 
 def _no_dupes(pairs):
@@ -246,6 +261,7 @@ def redact_item(item: dict, profile_id: str, new_content_id: str) -> dict:
     flags = [f for f in old_flags if f not in ("pd", "pd_none")] + ["pd_none"]
     if len(parents) > MAX_PARENTS or len(flags) > MAX_FLAGS:
         raise RedactionRefused("lineage_full")
+    _check_labels(item, flags)
     text = redact_json(item["text"], profile_id)
     source = PROFILE_SOURCE_RE.sub("", old_source).strip()
     _scan_source(source)
@@ -291,6 +307,7 @@ def verify_redacted(item: dict) -> bool:
         if profile is None or _canon(_parse(text)) != text:
             return False
         _conforms(_parse(text), profile)
+        _check_labels(item, flags)
         _scan_source(item["source"])
         return True
     except (RedactionRefused, AttributeError, KeyError, TypeError):

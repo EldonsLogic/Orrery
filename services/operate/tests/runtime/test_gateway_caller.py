@@ -66,12 +66,26 @@ def test_only_a_verified_human_becomes_a_user(kind):
         gateway_model_for(None)(replace(ALICE, kind=kind), "run_1")
 
 
-def test_the_token_id_the_session_and_the_kind_come_from_the_verified_claims():
+@pytest.mark.parametrize("session_id", ["", None])
+def test_a_principal_without_a_session_gets_no_model_call(session_id):
+    """Without it the session budget would count per run id, and the client chooses that one."""
+    with pytest.raises(ValueError):
+        gateway_model_for(None)(replace(ALICE, session_id=session_id), "run_1")
+
+
+def _kinds():
+    """The kinds as identity itself spells them."""
     models = (ROOT / "services/control-plane/identity/models.py").read_text("utf-8")
-    human = SimpleNamespace(value=re.search(r'^    HUMAN = "(\w+)"$', models, re.M)[1])  # as identity itself spells it
+    return dict(re.findall(r'^    (HUMAN|SERVICE|AGENT) = "(\w+)"$', models, re.M))
+
+
+@pytest.mark.parametrize("name, value", [("HUMAN", "human"), ("SERVICE", "service"), ("AGENT", "agent")])
+def test_the_token_id_the_session_and_the_kind_come_from_the_verified_claims(name, value):
+    assert _kinds()[name] == value
 
     class Claims:
-        tenant, subject, token_id, session_id, kind = "t_acme", "u_1", "tok_7", "sess_7", human
+        tenant, subject, token_id, session_id = "t_acme", "u_1", "tok_7", "sess_7"
+        kind = SimpleNamespace(value=value)
 
     class Identity:
         def verify_customer_token(self, token, tenant_id):
@@ -80,4 +94,4 @@ def test_the_token_id_the_session_and_the_kind_come_from_the_verified_claims():
         def caller_roles(self, claims, tenant_id):
             return ("sales",)
     assert IdentityAdapter(Identity()).verify("raw", "t_acme") == Principal("t_acme", "u_1", ("sales",), "sess_7",
-                                                                            "tok_7", "human")
+                                                                            "tok_7", value)

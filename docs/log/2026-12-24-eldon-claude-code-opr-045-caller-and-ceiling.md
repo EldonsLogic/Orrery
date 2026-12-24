@@ -26,8 +26,14 @@ Operate names its verified caller on every model call (Q-905), a run token with 
 
 ## Review round (claude-sonnet-5-6 on fe1fe85f7: RULES 42 PASS, 1 Medium, 5 Low; all closed here)
 - M1: the actor kind now comes from the verified claims instead of a fixed `user`; the memberRef gap is recorded in ADR-0054 item 11, Q-905 and the row (closes with SEC-024).
-- L1, L3: the audit-id exemption covers one value in the version 4 UUID shape; the scan drops invisible characters and reads Arabic separators (the decimal sign too).
+- L1, L3: the audit-id exemption covers one value in the version 4 UUID shape; the scan drops format characters (Unicode Cf) and reads Arabic separators (the decimal sign too).
 - L2, L4, L5: contract, ADR-0088, docstrings and the architecture page say exactly what is counted, where the ids come from, and that a total of 1,000,000 or more beside a line count stays personal data.
+
+## Round 1 of the partner's side (claude-sonnet-5-5 on 26a063835: approved, RULES 42 PASS, 1 Medium, 6 Low)
+- Medium 1: the scan now leaves out every character that shows nothing or only marks another one, tested over all of Unicode. Found while testing: several separators in a row (`055 - 123 - 4567`) passed too, on main as well; closed.
+- Low 2: ADR-0088 decision 7 says the 7 + 2 digits are to be accepted at the line-by-line review. Low 3: an empty session id gets no model call. Low 4: thread, run and interrupt ids with a newline at the end are refused.
+- Low 5: all three kinds of identity are tested; `RUN_CODES` is gone, no code read it. `test_no_colours_or_markup_fields` failed by chance: the sealed cursor is random text, and 0.19 percent of 200,000 cursors hold `rgb` or `color`; the test now looks at the text without cursors.
+- Low 7: `role`, `turn`, `data_class` and `flags` are checked; `parents` are named in row OPR-004. Low 6 stays with OPR-005 and the partner.
 
 ## Tokens or cost
 Unknown.

@@ -56,7 +56,7 @@ def test_two_tenants_interleaved_meter_and_budget_on_their_own_tenant():
 def test_port_bound_to_another_tenant_fails_closed():
     meter, seen = GatewayMeter(), []
     port = gateway_model_for(_router(meter, seen))(
-        Principal("t_beta", "u_b", ("sales",), kind="human"), "r")
+        Principal("t_beta", "u_b", ("sales",), "s_b", "tok_b", "human"), "r")
     loop = AgentLoop(model=port, tools=FakeTools(), allow=resolve_allowlist(DEFS, ("sales",)), limits=Limits(),
                      clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
     r = loop.run(caller=CALLER, run_id="r", user_text="x")

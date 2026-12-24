@@ -2,6 +2,9 @@
 Fixtures are synthetic. Every doubt must leave the item PD."""
 import copy
 import json
+import re
+import sys
+import unicodedata
 import uuid
 from types import MappingProxyType
 
@@ -290,6 +293,49 @@ def test_the_platform_s_own_audit_id_in_the_source_is_not_an_identifier():
     assert uuid.UUID(AUDIT[4:]).version == 4 and find_identifiers(AUDIT)
     out = redact_item(item('{"status":"paid"}', source=f"tool:sales_order.get audit:{AUDIT}"), P, "d_r")
     assert AUDIT in out["source"] and verify_redacted(out)
+
+
+def _shows_nothing(ch):
+    """By property, over all of Unicode: marks (M), controls, format, private and unassigned (C), spaces (Z), and the
+    letters and symbols that Unicode itself names a filler, a blank or a null (two of those names are visible signs)."""
+    cat, name = unicodedata.category(ch), unicodedata.name(ch, "")
+    return cat[0] in "MCZ" or (cat in ("Lo", "So") and re.search(r"\b(FILLER|BLANK|NULL)\b", name)
+                               and name not in ("SYMBOL FOR NULL", "BLANK SYMBOL"))
+
+
+def test_no_character_that_shows_nothing_can_hide_a_number():
+    hidden = [ch for ch in map(chr, range(sys.maxunicode + 1)) if _shows_nothing(ch)]
+    single = [ch for ch in hidden if unicodedata.category(ch) not in ("Cn", "Co", "Cs")]
+    assert len(single) > 2000 and not [ascii(ch) for ch in single if not find_identifiers(f"0551{ch}234567")]
+    rest = [ch for ch in hidden if unicodedata.category(ch) in ("Cn", "Co", "Cs")]      # 900,000: in runs of 1,000
+    assert all(find_identifiers("0551" + "".join(rest[i:i + 1000]) + "234567") for i in range(0, len(rest), 1000))
+    assert find_identifiers("0551x234567") == []                         # a letter that shows still separates
+
+
+@pytest.mark.parametrize("who", ["055 - 123 - 4567", "0551  234567", "0551 (234) 567", "0551\u0640234567",
+                                 "0\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e31234567"])
+def test_several_separators_in_a_row_and_the_tatweel_do_not_hide_a_number(who):
+    assert find_identifiers(who) == ["digits"]
+    assert not verify_redacted(dict(good(), source=f"tool:mail.get from:{who} redact:{P}"))
+
+
+@pytest.mark.parametrize("name", ["connector:\u0645\u064f\u062d\u064e\u0627\u0633\u064e\u0628\u064e\u0629",
+                                  "tool:\u0641\u0627\u062a\u0640\u0640\u0648\u0631\u0629 12", "tool:cafe\u0301.list"])
+def test_text_with_marks_and_no_long_number_passes_unchanged(name):
+    out = redact_item(item('{"status":"paid"}', source=name), P, "d_r")
+    assert out["source"] == f"{name} redact:{P}" and verify_redacted(out)
+
+
+@pytest.mark.parametrize("label", [{"role": "0501234567"}, {"turn": 501234567}, {"turn": True}, {"turn": "1"},
+                                   {"data_class": "0501234567"}, {"flags": ["pd", "0501234567"]},
+                                   {"flags": ["pd", "p0501234567"]}, {"flags": ["pd", "Sara Ali"]}])
+def test_a_label_outside_the_contract_or_with_a_number_in_it_is_refused(label):
+    with pytest.raises(RedactionRefused) as ei:
+        redact_item(item('{"status":"paid"}', **label), P, "d_r")
+    assert ei.value.reason == "bad_item"
+    forged = {**good(), **label}
+    forged["flags"] = [f for f in forged["flags"] if f != "pd"] + ["pd_none"]
+    assert not verify_redacted(forged)
 
 
 def test_an_unknown_refusal_reason_is_an_error_even_without_asserts():

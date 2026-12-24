@@ -73,11 +73,12 @@ class GatewayModelPort:
 
 
 def gateway_context(principal, run_id: str):
-    """GatewayContext from the verified principal for one run; the correlation id is the run id."""
+    """GatewayContext from the verified principal for one run; the correlation id is the run id. A principal with no
+    session id is refused here: its session budget would count per run id, which the client chooses."""
     from gateway import GatewayContext
     return GatewayContext(tenant_id=principal.tenant_id, actor_kind=ACTOR_KINDS.get(principal.kind, ""),
                           actor_id=principal.subject, correlation_id=run_id, role_ids=tuple(principal.role_ids),
-                          session_id=principal.session_id or None, token_id=principal.token_id or None)
+                          session_id=principal.session_id or "", token_id=principal.token_id or None)
 
 
 def gateway_model_for(router, **port_kw):

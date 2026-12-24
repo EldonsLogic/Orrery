@@ -61,9 +61,7 @@ jobs:
       - name: Audit the web libraries that reach users
         working-directory: web
         run: pnpm audit --prod
-      # Reported only: five known advisories in build and test tools wait for a lockfile update (INF-006).
-      # When they are gone, drop the `||` part so that this step fails the job too.
-      - name: Audit the web build and test tools (reported, does not fail)
+      - name: Audit the web build and test tools
         if: ${{ !cancelled() }}
         working-directory: web
-        run: pnpm audit --dev || echo "::warning title=Web build and test tools::pnpm audit reports known vulnerabilities or could not run; see this step's log"
+        run: pnpm audit --dev

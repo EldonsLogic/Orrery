@@ -188,6 +188,17 @@ def test_only_a_suspended_tenant_with_a_known_status_before_is_lifted(s):
         assert code(lambda: ask(s, False)) == "IDN-084"
 
 
+@pytest.mark.parametrize("now", [TenantStatus.DELETED, TenantStatus.EXPORTED, TenantStatus.ACTIVE])
+def test_a_tenant_closed_while_suspended_is_not_lifted(s, now):
+    """Its row still names the status from before the suspension."""
+    approve(s, ask(s))
+    lift = ask(s, False)
+    tenant(s, status=now)
+    assert s.repo.get_tenant("t-a").suspended_from is TenantStatus.ACTIVE
+    assert code(lambda: ask(s, False)) == "IDN-084" and code(lambda: approve(s, lift)) == "IDN-084"
+    assert s.repo.get_tenant("t-a").status is now
+
+
 def test_a_request_expires_and_works_once(s):
     cid = ask(s)
     s.clock.advance(TENANT_CHANGE_TTL)

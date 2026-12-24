@@ -81,6 +81,18 @@ def test_own_sessions_end_also_when_the_role_store_is_down(s):
     assert s.repo.get_membership("p-clerk", "t-a").session_version == c.session_version + 1
 
 
+def test_only_a_live_session_of_this_tenant_ends_its_own_sessions(s):
+    dead, live = s.claims("p-clerk", mfa=False), s.claims("p-acct")
+    s.idn.revoke_sessions(dead, "p-clerk", "t-a", "logout")
+    before = members(s)
+    for caller, tenant, want in ((dead, "t-a", "IDN-009"), (live, "t-b", "IDN-006"),
+                                 (s.staff_claims(), "t-a", "IDN-006")):
+        assert code(lambda: s.idn.revoke_sessions(caller, caller.subject, tenant, "logout")) == want
+    s.clock.advance(3600)
+    assert code(lambda: s.idn.revoke_sessions(live, "p-acct", "t-a", "logout")) == "IDN-004"
+    assert members(s) == before
+
+
 def test_sign_out_everywhere_ends_the_sessions_in_every_tenant(s):
     a, b = s.login("p-acct"), s.claims("p-acct", "t-b")
     s.idn.end_own_sessions(b)

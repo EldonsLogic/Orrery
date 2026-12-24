@@ -20,6 +20,10 @@ The identity core checks its own callers before it ends sessions, suspends or re
 ## Decisions
 - No founder decision. Built as ADR-0118 and Eldon's four answers in it say. What they leave open stays refused (listed in the ADR and the PR).
 
+## Test runs
+- GitHub at a61a88dca: 2269 control-plane tests pass, all checks green.
+- Local, on a copy: each of 56 guards of this PR and #1002 taken out once. 54 turned a test red at once. One was covered by a neighbouring guard (a tenant closed while it is suspended) and one had no test (a dead session that ends its own sessions); both tests are added.
+
 ## Tokens or cost
 Unknown.
 

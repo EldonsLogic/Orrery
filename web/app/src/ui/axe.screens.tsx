@@ -30,6 +30,7 @@ import { fixturePort as packPort } from '../packpublish/port';
 import { placeholderPort, type SupportGrantPort } from '../console/port';
 import type { ConsoleProviderProps } from '../components/console/ConsoleProvider';
 import { fixtureSession, type SessionState } from '../lib/session';
+import { messages } from '../i18n';
 import type { Screen } from './axe.test';
 
 type Helpers = {
@@ -89,13 +90,13 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     crm('lead without activity', '#crm-activities ~ p', { view: 'lead', id: 'lead-2' }),
     crm('opportunity', 'dl dd', { view: 'opportunity', id: 'opp-6' }),
     crm('not found', alert, { view: 'lead', id: 'nope' }),
-    plain('crm pipeline empty', 'h1', <Pipeline allowed rows={[]} />),
+    plain('crm pipeline empty', 'h1', <Pipeline allowed rows={[]} />, { says: (l) => messages[l].crm.pipeline.empty }),
     plain('crm leads empty', 'table td[colspan]', <LeadList allowed rows={[]} />),
     denied('crm', <CrmScreen view="pipeline" />),
 
     plain('inbox list', 'ul li a', <InboxScreen />),
-    plain('inbox no match', 'input[type="search"]', <InboxScreen />, { steps: () => fill('input[type="search"]', 'zzzz') }),
-    plain('inbox empty', 'input[type="search"]', <ConversationList allowed rows={[]} />),
+    plain('inbox no match', 'input[type="search"]', <InboxScreen />, { steps: () => fill('input[type="search"]', 'zzzz'), says: (l) => messages[l].inbox.noMatch }),
+    plain('inbox empty', 'input[type="search"]', <ConversationList allowed rows={[]} />, { says: (l) => messages[l].inbox.empty }),
     plain('inbox thread', 'ol li', <InboxScreen id="conv_0001" />),
     plain('inbox blocked thread', 'ol li', <InboxScreen id="conv_0003" />),
     plain('inbox not found', alert, <InboxScreen id="nope" />),
@@ -145,10 +146,8 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
 
     pay('runs', 'table tbody tr a', { view: 'runs' }),
     pay('run', 'table tbody tr', { view: 'run', id: 'qa-2026-12' }),
-    pay('run approve step', 'button', { view: 'run', id: 'qa-2026-12' }, async () => {
-      const buttons = [...document.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-      await act(async () => buttons[buttons.length - 1]!.click());
-    }),
+    { ...pay('run approve step', 'section button', { view: 'run', id: 'qa-2026-12' }, nth('section button:not(:disabled)', 0)), says: (l) => messages[l].payroll.approval.confirmApprove },
+    pay('run send back step', 'section input', { view: 'run', id: 'qa-2026-12' }, nth('section button:not(:disabled)', 1)),
     pay('payslip', 'article dl', { view: 'payslip', id: 'qa-2026-12', employeeId: 'e1' }),
     { ...pay('payslip other language', 'article[lang]', { view: 'payslip', id: 'qa-2026-12', employeeId: 'e1' },
       async () => click(`button[lang="${document.documentElement.lang === 'ar' ? 'en' : 'ar'}"]`)), bilingual: true },

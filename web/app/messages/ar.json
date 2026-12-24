@@ -1919,8 +1919,7 @@
       "unknown": "حدث خطأ. حاول مرة أخرى."
     },
     "sources": {
-      "label": "المصادر",
-      "open": "افتح {record}"
+      "label": "المصادر"
     },
     "tools": {
       "list": "عرض {entity}",

@@ -297,8 +297,7 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       if (focused) expect(document.activeElement?.matches(focused), `focus on ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
       if (strict) expect(document.querySelectorAll('h1').length).toBeLessThanOrEqual(1);
       // jsdom has no canvas, so axe cannot finish label-content-name-mismatch: the same rule (2.5.3) is checked here.
-      const unfinished = res.incomplete.filter((r) => strict && r.id === 'label-content-name-mismatch').flatMap((r) => r.nodes);
-      for (const el of unfinished.map((n) => find(n.target.join(' ')))) {
+      for (const el of strict ? document.querySelectorAll('a[aria-label], button[aria-label]') : []) {
         expect(el.getAttribute('aria-label')?.toLowerCase()).toContain(el.textContent!.trim().toLowerCase());
       }
       if (strict || name.startsWith('console ')) expect(res.incomplete.map((r) => r.id).filter((id) => id !== 'label-content-name-mismatch')).toEqual([]);

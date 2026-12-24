@@ -62,8 +62,10 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
     const from = used.current;
     if (pending || !from) return;
     used.current = null;
-    (from.isConnected && !from.disabled ? from : heading.current)?.focus();
-  }, [pending]);
+    if (document.activeElement !== document.body) return;
+    const done = outcome?.kind === 'signed' || outcome?.kind === 'published';
+    (!done && from.isConnected && !from.disabled ? from : heading.current)?.focus();
+  }, [pending, outcome]);
 
   const slotCard = (s: Slot) => {
     const id = `why-${draft.id}-${s.role}`;

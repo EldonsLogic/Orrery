@@ -108,8 +108,15 @@
 }
 
 /* Heading levels sit under the page title; the sizes stay as designed. */
-.recordTitle {
-  font-size: 2em;
+.block .recordTitle {
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .block .recordTitle {
+  line-height: var(--text-h2-line-ar);
 }
 
 .block h3 {

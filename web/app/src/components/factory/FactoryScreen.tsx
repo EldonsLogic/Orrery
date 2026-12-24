@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Select } from '../../ui';
 import { useConsole } from '../console/ConsoleProvider';
@@ -30,6 +30,15 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
   const [load, setLoad] = useState<'loading' | ListResult>('loading');
   const [status, setStatus] = useState<RequestStatus | ''>('');
   const [selected, setSelected] = useState<string | null>(null);
+  // On a phone the open item replaces the list, so "Back" puts focus on the row it was opened from, or on the title if the row is gone.
+  const opened = useRef<HTMLButtonElement | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const row = opened.current;
+    if (selected !== null || !row) return;
+    opened.current = null;
+    (row.isConnected ? row : title.current)?.focus();
+  }, [selected]);
 
   const reload = useCallback(() => {
     let live = true;
@@ -87,7 +96,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
             <ul className={styles.list} aria-label={t('list.caption')}>
               {rows.map((r) => (
                 <li key={r.id}>
-                  <button type="button" className={styles.item} aria-current={r.id === selected ? 'true' : undefined} onClick={() => setSelected(r.id)}>
+                  <button type="button" className={styles.item} aria-current={r.id === selected ? 'true' : undefined} onClick={(e) => { opened.current = e.currentTarget; setSelected(r.id); }}>
                     <span className={styles.itemTop}>
                       <bdi dir="ltr">{plainText(r.id, 40)}</bdi>
                       <Badge tone={statusTone(r.status)}>{t.has(`status.${r.status}`) ? t(`status.${r.status}`) : plainText(r.status, 40)}</Badge>
@@ -103,7 +112,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
         <div className={styles.detailPane}>
           {open ? (
             <>
-              <Button variant="ghost" className={styles.back} onClick={() => setSelected(null)}>
+              <Button autoFocus variant="ghost" className={styles.back} onClick={() => setSelected(null)}>
                 {t('detail.back')}
               </Button>
               <RequestDetail record={open} reviewer={{ staffId: session.staffId, roles: session.roles }} minTenants={load.minTenants} port={port} locale={locale} onDone={() => reload()} />
@@ -118,7 +127,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
 
   return (
     <section className={styles.screen} aria-labelledby="factory-h">
-      <h1 id="factory-h">{t('title')}</h1>
+      <h1 id="factory-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
       <Alert tone="info">{t('serverNote')}</Alert>
       {body()}

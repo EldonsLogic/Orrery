@@ -47,8 +47,9 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
     const from = used.current;
     if (pending || !from) return;
     used.current = null;
-    (from.disabled ? heading.current : from)?.focus();
-  }, [pending]);
+    if (document.activeElement !== document.body) return;
+    (outcome === 'done' || from.disabled ? heading.current : from)?.focus();
+  }, [pending, outcome]);
 
   const state = (a: ReviewAction): ActionState => actionState(record, reviewer, a, minTenants, a === 'attest_risk_class' ? riskClass : undefined);
   const ask = (action: ReviewAction) => {

@@ -45,7 +45,7 @@ The same file also mounts these screens in the browser DOM, in Arabic and Englis
 | Reports | table report, dashboard, no visible reports, refused run |
 | Console (inside the staff shell) | denied session; tenants (list, no matches, view audit pending and failed, entry refused, entered with grant banner, banner low and critical); grants (list, empty, without the request right, form errors, pending cap, request not sent, view audit pending and failed); audit (list, empty, view audit pending and failed) |
 
-The console rows cover the screens in `components/console/`; the component request and pack publishing pages linked from the console navigation are built elsewhere and are not in this run.
+The console rows cover the screens in `components/console/`; the component request and pack publishing pages linked from the console navigation are built elsewhere and are covered by the screens added on 2026-12-24 (below).
 
 Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results fail the console cases and the screens added on 2026-12-24, and are dropped without a check elsewhere. The console navigation is tested without a current page. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.
 
@@ -60,7 +60,7 @@ Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; 
 | Manufacturing | work orders, work order (with and without lines), BOMs, BOM, not found, empty lists, denied |
 | Marketing | campaigns, campaign (with and without messages), segments, consent, not found, three empty states, denied |
 | Email builder | library (and empty), builder, one block of each type selected, send step, send requested, not found, denied |
-| Payroll | runs (and empty), run, approval step, payslip (both document languages), exports, Qatar WPS, Egypt forms, not found, denied |
+| Payroll | runs (and empty), run, approval step, send back step, payslip (both document languages), exports, Qatar WPS, Egypt forms, not found, denied |
 | Settings | branding (loaded, colour refused, load failed, denied), document templates (loaded, buyer check failed, load failed, denied) |
 | Onboarding | every step, focus after the last Next and after Back to the first step |
 | Component requests (staff) | list, three request details, empty, failed, denied, view audit pending and failed, confirm prompt and cancel (focus) |
@@ -69,11 +69,14 @@ Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
 |---|---|---|---|---|---|
 | A-14 | 2.5.3 | `payroll/PayrollViews.tsx` payslip link | Medium | Visible text "View"; accessible name "Open the payslip of {name}" did not contain it, so voice control could not target the link by what is on screen. | Fixed: `payroll.payslip.open` starts with the visible word in both languages. |
-| A-15 | 1.3.1, 2.4.6 | `factory/RequestDetail.tsx` | Medium | A second `h1` on the component requests page for the open request (found by the added one-`h1` check). | Fixed: the record is `h2`, its sections `h3` and `h4`; sizes are kept in `Factory.module.css`. |
-| A-16 | 2.4.3 | `factory/ReviewActions.tsx`, `packpublish/PackDetail.tsx` | Medium | Asking for a decision turned the used button off and left focus behind the confirm prompt; Cancel removed the focused button, so focus fell to `<body>`. | Fixed: focus goes to the confirm button and returns to the button used, or to the heading if that button is off or gone. |
+| A-15 | 1.3.1, 2.4.6 | `factory/RequestDetail.tsx` | Medium | A second `h1` on the component requests page for the open request (found by the added one-`h1` check). | Fixed: the record is `h2`, its sections `h3` and `h4`; `Factory.module.css` gives the record title the same style it had. |
+| A-16 | 2.4.3 | `factory/ReviewActions.tsx`, `packpublish/PackDetail.tsx` | Medium | Asking for a decision turned the used button off and left focus behind the confirm prompt; Cancel removed the focused button, so focus fell to `<body>`. | Fixed: focus goes to the confirm button. After Cancel or a refusal it returns to the button used; after an accepted decision, or if that button is off or gone, it goes to the heading. If the person has moved focus meanwhile, it stays where they put it. |
 | A-17 | 2.4.3 | `onboarding/OnboardingFlow.tsx` | Low | Next on the step before last and Back to the first step removed the focused control, so focus fell to `<body>`. | Fixed: focus moves to the step title. |
+| A-18 | 2.5.3 | `chat/Messages.tsx` source link | Medium | Visible text "Sales order SO-00001"; accessible name "Open SO-00001" did not contain it. | Fixed: the link is named by its visible text. |
+| A-19 | 2.5.3 | `shell/UserMenu.tsx` | Low | The button shows the initials; its accessible name did not contain them. | Fixed: the name starts with the initials. |
+| A-20 | 2.4.3 | `factory/FactoryScreen.tsx`, `packpublish/PackPublishScreen.tsx` | Low | On a phone, opening an item hid the list and Back removed itself, so focus fell to `<body>` both ways. | Fixed: focus goes to Back, and from Back to the row, or to the page title if the row has left the list. |
 
 Not shown by this run:
-- axe cannot finish `label-content-name-mismatch` on a named link in jsdom (no canvas). The test compares the visible text with `aria-label` itself for those elements on the added screens.
-- The same comparison is not applied to the earlier screens. It fails there for the chat source link ("Open SO-00001" named "Sales order SO-00001") and on one shell screen; chat and shell files were outside this change (open).
-- Colour contrast in light and dark (token pairs only, `web/scripts/check-contrast.mjs`), layout, reflow, target size, the phone list/detail switch on staff screens (CSS hides the list, so focus there is unchecked), drag and drop in the email builder (the up and down buttons are the keyboard way), and what a screen reader says.
+- axe cannot finish `label-content-name-mismatch` on a named link in jsdom (no canvas). The test compares the visible text with `aria-label` itself for every named link and button on the added screens.
+- The same comparison is not applied to the earlier screens. It fails there on all seven shell cases, on the workspace switcher (`shell/WorkspaceSwitcher.tsx`), where the decorative letter is glued to the workspace name. The visible name is in the accessible name, so this is not treated as a fault; axe in a real browser still lists it.
+- Colour contrast in light and dark (token pairs only, `web/scripts/check-contrast.mjs`), layout, reflow, target size, drag and drop in the email builder (the up and down buttons are the keyboard way), and what a screen reader says.

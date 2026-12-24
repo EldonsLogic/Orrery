@@ -27,7 +27,7 @@ ENGINE_PKG = Path(__file__).resolve().parents[1]
 INVOICE = {"print_format_attachment": 1, "doctype": "Sales Invoice", "name": "SINV-1",
            "print_format": "Bilingual Tax Invoice", "lang": "ar", "print_letterhead": True}
 ALL_CODES = ("invoice_mail_no_sender", "invoice_mail_sender_not_active", "invoice_mail_format_not_supported",
-             "invoice_mail_ready_print", "invoice_mail_sender_cannot_read")
+             "invoice_mail_ready_print", "invoice_mail_sender_cannot_read", "invoice_mail_engine_changed")
 
 
 class _Dict(dict):
@@ -41,7 +41,9 @@ def _stubs(state):
     frappe = types.ModuleType("frappe")
     local = types.SimpleNamespace(
         session=_Dict(user=state["job_user"], sid="job-sid", data=_Dict(keep=1)),
-        form_dict=_Dict(keep=1), flags=_Dict(ignore_print_permissions=False, in_test=True), lang="en",
+        form_dict=_Dict(keep=1), lang="en",
+        flags=_Dict(ignore_print_permissions=False, in_test=state.get("in_test", True),
+                    testing_email=state.get("testing_email")),
         jenv_restricted="jr", jenv_unrestricted="ju", job=state.get("job"), message_log=[])
     frappe.local, frappe.session, frappe.flags, frappe._dict = local, local.session, local.flags, _Dict
 
@@ -54,7 +56,7 @@ def _stubs(state):
     def get_value(doctype, name, field):
         return state["tables"].get(doctype, {}).get(name, {}).get(field)
 
-    def get_print(doctype, name, **kwargs):
+    def render(name, kwargs):
         user = local.session.user
         state["renders"].append((user, name, kwargs, local.flags.ignore_print_permissions, local.session.sid))
         if user in state["refuse"]:
@@ -63,8 +65,18 @@ def _stubs(state):
             try:  # the real print view re-raises a template error as its own print error (pdf_body_html)
                 raise state["refuse"][user]
             except Exception as exc:
+                local.message_log.append(f"Error in print format on line 1: {exc}")  # frappe.throw shows it
                 raise RuntimeError(f"Error in print format on line 1: {exc}")  # noqa: B904 (upstream keeps the context)
         return f"<html>{name} as {user}</html>"
+
+    def get_print(doctype, name, **kwargs):  # the print view page: logs the print and commits (M1)
+        html = render(name, kwargs)
+        state["print_view_commits"].append(name)
+        return html
+
+    def get_html_and_style(doc, name=None, **kwargs):  # printview: same template, no log line, no commit
+        html = render(name, kwargs)
+        return {"html": None if state.get("no_template") else html, "style": ""}
 
     def attach_print(doctype, name, lang=None, **kwargs):  # upstream: no restore when the render raises
         local.flags.ignore_print_permissions = True
@@ -107,13 +119,20 @@ def _stubs(state):
     frappe.set_user, frappe.get_print, frappe.get_cached_value, frappe.attach_print = (
         set_user, get_print, get_cached_value, attach_print)
     frappe.get_doc, frappe.has_permission, frappe.new_doc, frappe.logger = get_doc, has_permission, new_doc, logger
-    frappe.get_meta = lambda doctype: types.SimpleNamespace(fields=[], get_table_fields=lambda: [])
+    frappe.get_meta = lambda doctype: types.SimpleNamespace(fields=[], get_table_fields=lambda: [],
+                                                            default_print_format=state.get("default_format"))
+    frappe.QueryTimeoutError = type("QueryTimeoutError", (Exception,), {})
+    frappe.QueryDeadlockError = type("QueryDeadlockError", (Exception,), {})
     frappe.get_system_settings = lambda key: state.get("store", 0)
 
     class _Db(types.SimpleNamespace):
         OperationalError = type("OperationalError", (Exception,), {})
+        InternalError = type("InternalError", (Exception,), {})
 
-    frappe.db = _Db(get_value=get_value, exists=lambda doctype, filters: False,
+    def exists(doctype, filters):
+        return doctype == "File" and any(dict(f) == dict(filters) for f, _ in state["files"])
+
+    frappe.db = _Db(get_value=get_value, exists=exists,
                     savepoint=lambda name: state["db"].append(("savepoint", name)),
                     rollback=lambda save_point=None: state["db"].append(("rollback", save_point)),
                     commit=lambda: state["db"].append(("commit",)))
@@ -121,9 +140,16 @@ def _stubs(state):
     user_module = types.ModuleType("frappe.utils.user")
     user_module.get_system_managers = lambda only_name=False: ["sm@x.invalid"]
 
+    def sendmail(from_addr, to_addrs, msg):
+        if state.get("smtp_fails"):
+            state["smtp_fails"] -= 1
+            raise ConnectionError("smtp down")
+        state["smtp"].append((from_addr, to_addrs, msg))
+
     class SendMailContext:  # upstream order: lines 252-300 and 448-475
         def __init__(self, queue_doc, smtp_server_instance=None):
             self.queue_doc, self.email_account_doc = queue_doc, None
+            self.smtp_server = types.SimpleNamespace(session=types.SimpleNamespace(sendmail=sendmail))
 
         def __enter__(self):
             self.queue_doc.update_status("Sending")
@@ -136,7 +162,9 @@ def _stubs(state):
                 self.queue_doc.update_status("Sent")
 
         def fetch_smtp_server(self):
-            self.email_account_doc = types.SimpleNamespace(append_emails_to_sent_folder=0)
+            self.email_account_doc = types.SimpleNamespace(
+                append_emails_to_sent_folder=state.get("sent_folder", 0),
+                append_email_to_sent_folder=lambda message: state["sent_folder_copies"].append(message))
 
         @cached_property
         def attachments(self):
@@ -151,10 +179,11 @@ def _stubs(state):
 
         def build_message(self, recipient):
             state["sent"].append(self.attachments)
-            return b"message"
+            return f"message to {recipient}".encode()
 
         def update_recipient_status_to_sent(self, recipient):
             recipient.sent = True
+            state["marked_sent"].append(recipient.recipient)
 
     class EmailQueue:
         def __init__(self, **fields):
@@ -183,18 +212,25 @@ def _stubs(state):
                     ctx.build_message(recipient.recipient)
 
     upstream = types.ModuleType("frappe.email.doctype.email_queue.email_queue")
-    upstream.EmailQueue, upstream.SendMailContext, upstream.get_hook_method = EmailQueue, SendMailContext, lambda h: None
+    upstream.EmailQueue, upstream.SendMailContext = EmailQueue, SendMailContext
+    upstream.get_hook_method = lambda hook: state.get("hooks", {}).get(hook)
     for name in state.get("upstream_missing", ()):
         delattr(SendMailContext, name)
+    if state.get("rename_send"):  # upstream renames EmailQueue.send: our override is never called
+        EmailQueue.send_v2 = EmailQueue.send
+        del EmailQueue.send
+    printview = types.ModuleType("frappe.www.printview")
+    printview.get_html_and_style = get_html_and_style
     modules = {"frappe": frappe, "frappe.utils": types.ModuleType("frappe.utils"), "frappe.utils.user": user_module,
-               "frappe.email.doctype.email_queue.email_queue": upstream}
-    for parent in ("frappe.email", "frappe.email.doctype", "frappe.email.doctype.email_queue"):
+               "frappe.email.doctype.email_queue.email_queue": upstream, "frappe.www.printview": printview}
+    for parent in ("frappe.email", "frappe.email.doctype", "frappe.email.doctype.email_queue", "frappe.www"):
         modules[parent] = types.ModuleType(parent)
     return modules
 
 
 class _Recipient:
-    recipient, sent = "to@x.invalid", False
+    def __init__(self, recipient="to@x.invalid", sent=False):
+        self.recipient, self.sent = recipient, sent
 
     def is_mail_sent(self):
         return self.sent
@@ -204,6 +240,7 @@ class _Recipient:
 def _engine(**overrides):
     state = {"job_user": "Administrator", "renders": [], "made": [], "sent": [], "reads": [], "statuses": [],
              "switches": [], "refuse": {}, "formats": {}, "notices": [], "files": [], "db": [], "logged": [],
+             "print_view_commits": [], "smtp": [], "marked_sent": [], "sent_folder_copies": [],
              "tables": {"User": {"alice@x.invalid": {"enabled": 1}, "bob@x.invalid": {"enabled": 1},
                                  "off@x.invalid": {"enabled": 0}, "Guest": {"enabled": 1}}}}
     state.update(overrides)
@@ -391,6 +428,9 @@ class TestStoredCopyAndNotice(unittest.TestCase):
             self.assertEqual(len(state["logged"]), 1)
 
     def test_the_notice_text_comes_from_the_catalogue_english_only_where_arabic_is_unreviewed_in_production(self):
+        from change_engine.i18n import document_label_catalogue as catalogue
+
+        self.assertLessEqual(set(ALL_CODES), set(catalogue.labels("documents")))  # each refusal has its own text
         with _engine() as (module, state):
             for env, arabic in (("test", True), ("", False), ("production", False)):
                 with self.subTest(env=env), mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": env}):
@@ -444,6 +484,204 @@ class TestQueueingChecksAPersonAtOnce(unittest.TestCase):
         with _engine(job_user="Guest") as (module, state):
             _row(module, "Guest", {"fid": "F-1"}).before_insert()
             self.assertEqual(state["renders"], [])
+
+
+class TestQueueingSavesNothing(unittest.TestCase):
+    """Review M1: the check when queueing renders the print's HTML without the print view's log line and commit."""
+
+    def test_queueing_renders_without_the_print_view_and_commits_nothing(self):
+        with _engine(job_user="alice@x.invalid") as (module, state):
+            _row(module, "alice@x.invalid", INVOICE).before_insert()
+            self.assertEqual(state["print_view_commits"], [])  # frappe.get_print would log and commit
+            self.assertEqual(state["db"], [])
+            self.assertEqual(state["made"], [])  # no PDF when queueing (L5)
+            self.assertEqual(state["renders"][0][:2], ("alice@x.invalid", "SINV-1"))
+            self.assertEqual(state["renders"][0][2], {"print_format": "Bilingual Tax Invoice", "no_letterhead": False})
+
+    def test_the_format_comes_from_the_attachment_or_the_invoice_never_from_the_request(self):
+        no_format = {**INVOICE, "print_format": None}
+        for default, expected in ((None, "Standard"), ("Bilingual Tax Invoice", "Bilingual Tax Invoice")):
+            with self.subTest(default=default), _engine(job_user="alice@x.invalid", default_format=default) as (
+                    module, state):
+                sys.modules["frappe"].local.form_dict.format = "Request Format"  # a live request's own key
+                _row(module, "alice@x.invalid", no_format).before_insert()
+                self.assertEqual(state["renders"][0][2]["print_format"], expected)
+
+    def test_a_default_format_the_engine_renders_another_way_is_refused_too(self):
+        no_format = {**INVOICE, "print_format": None}
+        with _engine(default_format="Builder Format", formats={"Builder Format": (1, None)}) as (module, state):
+            row = _row(module, "alice@x.invalid", no_format)
+            row.send()
+            self.assertEqual((row.status, row.error, state["renders"]), ("Error", "invoice_mail_format_not_supported", []))
+
+    def test_a_missing_template_is_refused_when_queueing_never_passed(self):
+        with _engine(job_user="alice@x.invalid", no_template=True) as (module, state):
+            with self.assertRaises(module.SenderMailRefused) as caught:
+                _row(module, "alice@x.invalid", INVOICE).before_insert()
+            self.assertEqual(caught.exception.code, "invoice_mail_format_not_supported")
+
+    def test_a_short_fault_when_queueing_reaches_the_sender_without_the_print_error_text(self):
+        """c251 N3: the print view wraps a template error as "Error in print format ...: <its text>"."""
+        with _engine(job_user="alice@x.invalid", wrap=True) as (module, state):
+            frappe = sys.modules["frappe"]
+            lost = frappe.db.OperationalError(2013, "Lost connection to server at 'db-internal'")
+            state["refuse"]["alice@x.invalid"] = lost
+            frappe.local.message_log.append("earlier message")
+            with self.assertRaises(frappe.db.OperationalError) as caught:
+                _row(module, "alice@x.invalid", INVOICE).before_insert()
+            self.assertIs(caught.exception, lost)
+            self.assertEqual(frappe.local.message_log, ["earlier message"])
+        with _engine(job_user="bob@x.invalid", wrap=True) as (module, state):  # a refusal: same, its text dropped
+            state["refuse"]["bob@x.invalid"] = InvoiceReadRefused("invoice_not_available", "hidden")
+            with self.assertRaises(InvoiceReadRefused):
+                _row(module, "bob@x.invalid", INVOICE).before_insert()
+            self.assertEqual(sys.modules["frappe"].local.message_log, [])
+
+
+class TestTheCopiedSendingLoop(unittest.TestCase):
+    """Review M2: test mode off, a stand-in mail server, two people, one already served."""
+
+    def _two(self, module, **fields):
+        return _row(module, "alice@x.invalid", INVOICE, sender="Shop <shop@x.invalid>",
+                    recipients=[_Recipient("served@x.invalid", sent=True), _Recipient("new@x.invalid")], **fields)
+
+    def test_exactly_one_mail_from_the_sender_to_the_one_not_yet_served_and_a_second_run_sends_none(self):
+        with _engine(in_test=False) as (module, state):
+            row = self._two(module)
+            row.send()
+            self.assertEqual(state["smtp"], [("Shop <shop@x.invalid>", "new@x.invalid", b"message to new@x.invalid")])
+            self.assertEqual(state["marked_sent"], ["new@x.invalid"])
+            self.assertEqual(state["statuses"][-1], ("Sent", None))
+            self.assertEqual(state["sent_folder_copies"], [])  # the account keeps no copy unless asked
+            for force in (False, True):  # force passes can_send_now: the per-person rule alone holds
+                with self.subTest(force=force):
+                    row.send(force_send=force)
+                    self.assertEqual(len(state["smtp"]), 1)
+                    self.assertEqual(state["marked_sent"], ["new@x.invalid"])
+
+    def test_the_account_keeps_a_copy_of_the_last_message_when_asked(self):
+        with _engine(in_test=False, sent_folder=1) as (module, state):
+            self._two(module).send()
+            self.assertEqual(state["sent_folder_copies"], [b"message to new@x.invalid"])
+
+    def test_a_send_hook_replaces_the_mail_server(self):
+        calls = []
+        hook = lambda row, sender, recipient, message: calls.append((sender, recipient, message))  # noqa: E731
+        with _engine(in_test=False, hooks={"override_email_send": hook}) as (module, state):
+            self._two(module).send()
+            self.assertEqual(calls, [("Shop <shop@x.invalid>", "new@x.invalid", b"message to new@x.invalid")])
+            self.assertEqual((state["smtp"], state["marked_sent"]), ([], ["new@x.invalid"]))
+
+    def test_test_mode_never_reaches_the_mail_server_unless_mail_is_under_test(self):
+        with _engine() as (module, state):
+            self._two(module).send()
+            self.assertEqual(state["smtp"], [])
+            self.assertEqual(sys.modules["frappe"].flags.sent_mail, b"message to new@x.invalid")
+            self.assertEqual(state["marked_sent"], ["new@x.invalid"])
+        with _engine(testing_email=True, sent_folder=1) as (module, state):
+            self._two(module).send()
+            self.assertEqual([to for _, to, _ in state["smtp"]], ["new@x.invalid"])
+            self.assertEqual(len(state["sent_folder_copies"]), 1)
+
+    def test_a_failed_server_retries_and_the_stored_copy_is_kept_once(self):
+        """L5: the retry makes the invoice again but finds the stored copy (``_store_invoice_copy``)."""
+        with _engine(in_test=False, store=1, smtp_fails=1) as (module, state):
+            row = self._two(module)
+            with self.assertRaises(ConnectionError):
+                row.send()
+            self.assertEqual((row.status, row.retry, state["smtp"]), ("Not Sent", 1, []))
+            row.send()
+            self.assertEqual([to for _, to, _ in state["smtp"]], ["new@x.invalid"])
+            self.assertEqual(len(state["made"]), 2)
+            self.assertEqual(len(state["files"]), 1)
+
+
+class TestAChangedUpstreamRefusesInvoiceMail(unittest.TestCase):
+    """Review L3 (c251 N2): while upstream's send code no longer fits, invoice mail is refused, other mail goes on."""
+
+    def test_invoice_mail_is_refused_and_other_mail_goes_on(self):
+        with _engine() as (module, state), mock.patch.object(module, "upstream_gaps",
+                                                              return_value=["SendMailContext.attachments"]):
+            row = _row(module, "alice@x.invalid", INVOICE, communication="COMM-1")
+            row.send()
+            self.assertEqual((row.status, row.error, state["renders"], state["sent"]),
+                             ("Error", "invoice_mail_engine_changed", [], []))
+            self.assertEqual([n["for_user"] for n in state["notices"]], ["alice@x.invalid"])
+            self.assertTrue(state["notices"][0]["subject"].endswith("(invoice_mail_engine_changed)"))
+            other = _row(module, "alice@x.invalid", {"fid": "F-1"})
+            other.send()
+            self.assertEqual(other.status, "Sent")
+            sys.modules["frappe"].session.user = "alice@x.invalid"
+            with self.assertRaises(module.SenderMailRefused) as caught:
+                _row(module, "alice@x.invalid", INVOICE).before_insert()
+            self.assertEqual(caught.exception.code, "invoice_mail_engine_changed")
+
+    def test_a_module_loaded_in_production_with_a_gap_refuses_before_the_mail_context_opens(self):
+        state = {"job_user": "Administrator", "upstream_missing": ("build_message",), "logged": [], "renders": [],
+                 "statuses": [], "notices": [], "db": [], "made": [], "sent": [], "files": [], "switches": [],
+                 "print_view_commits": [], "refuse": {}, "formats": {},
+                 "tables": {"User": {"alice@x.invalid": {"enabled": 1}}}}
+        with mock.patch.dict(sys.modules, _stubs(state)), mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": ""}):
+            sys.modules["frappe"].local.flags.in_test = False
+            sys.modules.pop(MODULE, None)
+            module = importlib.import_module(MODULE)
+            row = _row(module, "alice@x.invalid", INVOICE)
+            row.send()
+            self.assertEqual((row.status, row.error, state["renders"]), ("Error", "invoice_mail_engine_changed", []))
+            self.assertNotIn(("Sending", None), state["statuses"])
+        sys.modules.pop(MODULE, None)
+
+
+    def test_a_renamed_upstream_send_still_cannot_make_an_invoice_as_the_job(self):
+        """The renamed method runs upstream's own mail context, which reads ``attachments_list``."""
+        state = {"job_user": "Administrator", "rename_send": True, "logged": [], "renders": [], "statuses": [],
+                 "notices": [], "db": [], "made": [], "sent": [], "files": [], "switches": [], "refuse": {},
+                 "print_view_commits": [], "formats": {}, "job": {"job_id": "1"},
+                 "tables": {"User": {"alice@x.invalid": {"enabled": 1}}}}
+        with mock.patch.dict(sys.modules, _stubs(state)), mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": ""}):
+            sys.modules["frappe"].local.flags.in_test = False
+            sys.modules.pop(MODULE, None)
+            module = importlib.import_module(MODULE)
+            self.assertIn("EmailQueue.send", module.upstream_gaps())
+            row = _row(module, "alice@x.invalid", INVOICE)
+            row.before_insert()  # queued by a job: left to the send
+            with self.assertRaises(module.SenderMailRefused):
+                row.send_v2()
+            self.assertEqual((row.status, state["renders"], state["made"], state["sent"]), ("Not Sent", [], [], []))
+            other = _row(module, "alice@x.invalid", {"fid": "F-1"})
+            other.send_v2()
+            self.assertEqual(other.status, "Sent")
+        sys.modules.pop(MODULE, None)
+
+
+class TestShortFaults(unittest.TestCase):
+    """Review L1: each of the six short faults is retried, never a final refusal; any other error is one."""
+
+    def test_each_of_the_six_kinds_is_raised_again_and_another_error_is_a_refusal(self):
+        fake = {"pymysql": types.ModuleType("pymysql"), "pymysql.err": types.ModuleType("pymysql.err"),
+                "rq": types.ModuleType("rq"), "rq.timeouts": types.ModuleType("rq.timeouts")}
+        fake["pymysql.err"].InterfaceError = type("InterfaceError", (Exception,), {})
+        fake["rq.timeouts"].JobTimeoutException = type("JobTimeoutException", (Exception,), {})
+        with _engine() as (module, state), mock.patch.dict(sys.modules, fake):
+            frappe = sys.modules["frappe"]
+            kinds = (frappe.db.OperationalError, frappe.db.InternalError, frappe.QueryTimeoutError,
+                     frappe.QueryDeadlockError, fake["pymysql.err"].InterfaceError,
+                     fake["rq.timeouts"].JobTimeoutException)
+            self.assertEqual(len({k.__mro__[1] for k in kinds}), 1)  # unrelated: none caught through another
+            for kind in kinds:
+                for where in ("read", "load"):
+                    with self.subTest(kind=kind.__name__, where=where):
+                        state.update({"read_error": None, "missing": (), "statuses": [], "notices": []})
+                        state.update({"read_error": kind("short")} if where == "read" else
+                                     {"missing": ("SINV-1",), "missing_error": kind("short")})
+                        row = _row(module, "alice@x.invalid", INVOICE)
+                        with self.assertRaises(kind):
+                            row.send()
+                        self.assertEqual((row.status, row.retry, state["notices"]), ("Not Sent", 1, []))
+            state.update({"read_error": LookupError("cache down"), "missing": ()})
+            row = _row(module, "alice@x.invalid", INVOICE)
+            row.send()
+            self.assertEqual((row.status, row.error), ("Error", "invoice_not_available"))
 
 
 class TestRegistrationAndUpstream(unittest.TestCase):

@@ -64,3 +64,26 @@ describe('a busy service', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a call that is no longer wanted', () => {
+  it('goes out already stopped when its signal was aborted before it', async () => {
+    const seen: boolean[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_: string, init: RequestInit) => {
+      seen.push(init.signal!.aborted);
+      throw new Error('aborted');
+    }));
+    const gone = new AbortController();
+    gone.abort();
+    expect(await readCompany('tools', () => true, gone.signal)).toEqual({ kind: 'error' });
+    expect(seen).toEqual([true]);
+  });
+  it('leaves no listener on the caller signal when it has its answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
+    const signal = new AbortController().signal;
+    const added = vi.spyOn(signal, 'addEventListener');
+    const removed = vi.spyOn(signal, 'removeEventListener');
+    await readCompany('tools', () => true, signal);
+    expect(added).toHaveBeenCalledOnce();
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1]);
+  });
+});

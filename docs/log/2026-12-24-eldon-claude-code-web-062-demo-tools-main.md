@@ -52,3 +52,8 @@ Line-by-line review by the founder (Tier 3), then the partner's review (WEB-062)
 ## Fourth push: the last one before the partner's read (claude-sonnet-5-6; reads by claude-opus-5-6 and a Sonnet RULES 42 pass)
 - The note for lost scripts is once in the root layout, outside the demo's sign-in check, only with the demo switch and gone as soon as scripts run; it sits in a `role="status"` box.
 - main merged again (with #958 and #959). The accountant's numbering sentence names the practice records' CUST-001 and INV-0001; the comment on the 20 s limit in `demo/api.ts` says what each caller does.
+
+## Fifth push: the findings of the partner's model read (claude-sonnet-5-6; read by claude-sonnet-5-5)
+- M1 search refuses records not marked as a stand-in. M2 the tool list says which actions the assistant's own check would run without the plan's yes (24 on the UAE sample), with the count. M3 ADR-0141 item 7 names the search words; partner pending.
+- L1 to L7: plain refusal for records of a wrong shape; names shown without hidden controls; one `approved_plan`; two guards pinned; "007" refused and Arabic digits read; the abort listener removed and an aborted signal honoured; old results cleared on a language change.
+- Checks: red first (Python 36, web 5), then 343 Python and 449 web tests, lint, typecheck, demo build with `check-export-csp`.

@@ -230,6 +230,14 @@ describe('search as one role', () => {
     expect(host.querySelector('input')!.value).toBe('Blue Window');
     expect(sent()).toEqual({ role: 'purchasing', text: 'Blue Window' });
   });
+  it('drops the old results at once when the language changes the words searched', async () => {
+    serve(ok(fixture.search.owner));
+    await mount(<SearchPage />, 'ar');
+    expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><SearchPage /></NextIntlClientProvider>));
+    expect(host.querySelectorAll('li')).toHaveLength(0);
+  });
   it('drops the results of the old role at once when the role changes', async () => {
     serve(ok(fixture.search.owner));
     await mount(<SearchPage />);
@@ -409,6 +417,19 @@ describe('each of the three pages', () => {
     serve(ok(fixture.search.owner));
     await mount(<SearchPage />, locale);
     expect(messages[locale].demoSearch.intro).toMatch({ en: /made-up/, ar: /التجريبية/ }[locale]);
+  });
+  it.each(['en', 'ar'] as const)('says which actions the assistant would not yet ask a yes for, and how many, in %s', async (locale) => {
+    const all = fixture.tools.types.flatMap((t) => t.actions);
+    const unasked = all.filter((a) => a.notAsked).length;
+    expect(unasked).toBeGreaterThan(0);
+    serve(ok(fixture.tools));
+    await mount(<ToolsPage />, locale);
+    const words = messages[locale].demoTools;
+    expect(host.textContent).toContain(words.notAsked.replace('{count}', String(unasked)));
+    await choose('all');
+    for (const d of host.querySelectorAll('details')) d.open = true;
+    expect(host.textContent!.split(words.says.asksNotAsked)).toHaveLength(unasked + 1);
+    expect(host.textContent!.split(words.says.asks)).toHaveLength(all.filter((a) => a.assistant === 'asks' && !a.notAsked).length + 1);
   });
   it('has the rule for the accountant, not a fact about one', async () => {
     serve(ok(fixture.accountant));

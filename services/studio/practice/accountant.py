@@ -7,7 +7,8 @@ from decimal import Decimal
 from services.discovery.accountant_view import AccountantViewError, build_review, labels
 
 from .build import STAND_IN, PracticeError, checked_output
-from .tool_list import approved_plan, company_name
+from . import approved_plan
+from .tool_list import company_name
 
 WORDS = {lang: labels(lang) for lang in ("en", "ar")}
 ORDER = ("approval_thresholds", "tax_vat", "e_invoicing", "numbering", "posting_rules", "chart_of_accounts")   # what the owner decided first
@@ -91,7 +92,7 @@ def _vat_open(plan: dict) -> bool:
 
 def accountant_rows(blueprint: dict, *, approved_digest: str) -> dict:
     """Six parts, each with a title and what the plan sets: `rows`, `rules` or a `text`. Raises PracticeError."""
-    plan = approved_plan(blueprint, approved_digest)
+    plan, _ = approved_plan(blueprint, approved_digest)
     try:
         mode = plan["compliance"]["eInvoicing"]["mode"]
         texts = {**TEXTS, "e_invoicing": None if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),

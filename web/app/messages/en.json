@@ -3736,6 +3736,7 @@
       "reads": "The assistant may read this for a person whose role allows it.",
       "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
       "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
+      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document.",
       "never": "Only a person may do this. The assistant can't."
     },
     "roles": "Who may use it",
@@ -3744,7 +3745,8 @@
     "conditional": "when one of your approval rules applies",
     "moves": "Its steps",
     "person": "only a person",
-    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time."
+    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time.",
+    "notAsked": "Of these, the assistant's own check does not ask for that yes for {count}: connected as it is today, it would do them without it, unless it had first read a record or a document."
   },
   "demoSearch": {
     "title": "Search",

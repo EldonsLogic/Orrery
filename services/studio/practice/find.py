@@ -8,11 +8,13 @@ import sys
 from types import SimpleNamespace
 
 from .. import _paths as P
+from . import approved_plan, closed
 from .build import STAND_IN, PracticeError, checked_output, make_tools
-from .tool_list import approved_plan, company_name
+from .tool_list import company_name
 
 if str(P.REPO / "services" / "operate") not in sys.path:   # as apphost.py does: the search service imports its neighbours from there
     sys.path.append(str(P.REPO / "services" / "operate"))
+from search import normalise  # noqa: E402
 from search.memory import InMemoryBackend  # noqa: E402
 from search.service import SearchError, SearchService  # noqa: E402
 
@@ -56,9 +58,16 @@ def _names_only(tools: list) -> list:
 
 def find(blueprint: dict, records: dict, *, role: str, text: str, approved_digest: str) -> dict:
     """`records` is what `company_records` gave for this plan. Raises PracticeError."""
-    plan = approved_plan(blueprint, approved_digest)
+    plan, _ = approved_plan(blueprint, approved_digest)
+    with closed():   # records of a wrong shape leave as a plain refusal
+        return _search(plan, records, role, text, approved_digest)
+
+
+def _search(plan: dict, records: dict, role: str, text: str, approved_digest: str) -> dict:
     if records.get("planDigest") != approved_digest:
         raise PracticeError("PRACTICE-PLAN", "records: of another plan")
+    if records.get("standIn") is not True or records.get("realSystemBuilt") is not False:   # made-up data only: the visitor picks the role
+        raise PracticeError("PRACTICE-PLAN", "records: not a stand-in")
     labels = {r["id"]: r["labels"] for r in plan["roles"]}
     offered = {word: labels[i] for word, i in ROLES.items() if i in labels}
     if not isinstance(role, str) or role not in offered:
@@ -80,5 +89,5 @@ def find(blueprint: dict, records: dict, *, role: str, text: str, approved_diges
     return checked_output({
         **STAND_IN, "company": company_name(plan), "role": role, "roles": [{"role": w, "label": label} for w, label in offered.items()],
         "sees": [entities[kind]["pluralLabels"] for kind in seen[0]["sources"]],
-        "hits": [{"kind": h.source, "type": entities[h.source]["labels"], "id": h.id, "name": named[h.source, h.id],
+        "hits": [{"kind": h.source, "type": entities[h.source]["labels"], "id": h.id, "name": normalise.clean(named[h.source, h.id]),
                   "matched": [fields[h.source, m] for m in h.matched]} for h in hits if f"{h.source}_name" in h.fields]})

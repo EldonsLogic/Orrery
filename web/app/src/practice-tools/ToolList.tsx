@@ -22,7 +22,7 @@ function ActionRow({ action, roles }: { action: Action; roles: string[] }) {
       </summary>
       <div className={styles.inside}>
         <p className={practice.quiet}>{t(`level.${action.level}`)}</p>
-        <p>{t(`says.${action.assistant}`)}</p>
+        <p>{t(action.notAsked ? 'says.asksNotAsked' : `says.${action.assistant}`)}</p>
         <dl className={practice.facts}>
           <dt>{t(action.moves.length ? 'someRoles' : 'roles')}</dt>
           <dd>{people(action.roles)}</dd>
@@ -59,6 +59,7 @@ function Tools({ data }: { data: ToolRows }) {
   const people = data.total - data.assistant;
   const roles = data.roles.map((r) => inLocale(r, locale));
   const asks = data.types.reduce((n, type) => n + type.actions.filter((a) => a.assistant === 'asks').length, 0);
+  const unasked = data.types.reduce((n, type) => n + type.actions.filter((a) => a.notAsked).length, 0);
   const shown = data.types
     .map((type) => ({ ...type, actions: type.actions.filter((a) => (show === 'people' ? a.assistant === 'never' : show === 'all' || a.level === Number(show))) }))
     .filter((type) => type.actions.length);
@@ -73,6 +74,7 @@ function Tools({ data }: { data: ToolRows }) {
         ))}
       </dl>
       <p className={practice.quiet}>{t('needYes', { count: asks })}</p>
+      {unasked ? <p className={practice.quiet}>{t('notAsked', { count: unasked })}</p> : null}
       <p className={practice.note}>{t('list')}</p>
       <section className={practice.section} aria-labelledby="tool-levels">
         <h2 id="tool-levels" className={practice.heading}>{t('levels')}</h2>

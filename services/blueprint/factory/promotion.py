@@ -40,8 +40,9 @@ from component_request import ComponentRequests
 
 from .approval import (CLOCK_RE, DELEGATION_KEYS, REPO, STAFF_REALM, Refused, _raise, _safe, approved_record, check_now,
                        person, record_version)
-from .drafting import _sha
+from .drafting import COMPONENT, TESTS, _sha
 from .errors import FacError
+from .labels import labels_for
 from .scan import copy_component
 from .vet import _no_duplicates
 
@@ -63,6 +64,11 @@ class Outcome:
     reason: str | None
     record: dict
     candidate_dir: Path | None = None
+
+    @property
+    def labels(self) -> dict:
+        """What to show: {"en": ..., "ar": ...}, the problem and the way out."""
+        return labels_for(self.status, self.code, self.reason)
 
 
 def manifest_sha(component: Path) -> str:
@@ -154,7 +160,7 @@ class Promoter:
 
     def promote(self, review, now: str) -> Outcome:
         p = self.principal if isinstance(self.principal, dict) else {}
-        rec = {"type": "factory.promotion", "at": _safe(now, CLOCK_RE), "draft": None, "record_id": None, "approved_record": None,
+        rec = {"type": "factory.promotion", "at": _safe(now, CLOCK_RE), "draft": None, "part": None, "record_id": None, "approved_record": None,
                "request_id": None, "component_id": None,
                "requester": None, "reviewer": None, "reviewer_role": None, "reviewer_tenant_id": None, "manifest_sha256": None,
                "files_sha256": None, "candidate_dir": None, "promoted": False, "level": "draft", "hits": []}
@@ -179,11 +185,12 @@ class Promoter:
             d = self.drafted(name)
             if not isinstance(d, dict) or d.get("type") != "factory.draft" or d.get("status") != "draft" \
                     or d.get("outcome") != "drafted" or not isinstance(d.get("draft_dir"), str) \
+                    or d.get("part") not in (COMPONENT.name, TESTS.name) \
                     or Path(d["draft_dir"]).name != name or not person(d.get("requester")) \
                     or not all(isinstance(d.get(k), str) for k in ("manifest_sha256", "files_sha256", "record_id")) \
                     or not isinstance(d.get("approved_record"), dict) or d["approved_record"].get("id") != d["record_id"]:
                 raise Refused(NOT_FOUND, "no_drafted_record")
-            rec.update(record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
+            rec.update(part=d["part"], record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
                        request_id=d.get("request_id"), component_id=d.get("component_id"), requester=d["requester"],
                        manifest_sha256=d["manifest_sha256"], files_sha256=d["files_sha256"])
             check_now(now, d["at"], INVALID)

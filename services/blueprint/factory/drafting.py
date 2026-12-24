@@ -11,6 +11,8 @@ first, then the approved record is read again, then the rename, then the final `
 draft without an audit record.
 Candidate code is never run in this slice (no OS sandbox before INF-014). Nothing is promoted: promotion needs a
 named reviewer who is not the requester (ADR-0034). Every outcome, including an internal error, is one audit record.
+AI drafts two parts: a component (`draft`), and the tests and translations of an approved one (`draft_tests`, `codegen/`).
+Both take the one path `_run`: the same staff check, approval, call, checks, audit and second read (ADR-0065).
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from jsonschema import Draft202012Validator
 
@@ -34,17 +37,18 @@ from component_request.text import fold, injection, per_client, personal_data
 from registry.admission import admit
 from registry.store import RawManifest
 
+from . import codegen, prompts
 from .approval import (CHECK_FAILED, CID_RE, CLOCK_RE, DELEGATION_KEYS, ID_RE, INJECTION, INTERNAL, INVALID, MALFORMED,
                        MANIFEST, MODEL_REFUSED, NO_RECORD, NOT_APPROVED, NOT_STAFF, OUTSIDE, PER_CLIENT, PERSONAL, RECORD_RE,
                        REPO, RESERVED_ID, RIGID, SANDBOX, SEAL_INVALID, STAFF_REALM, SUPERSEDED, UNPROVEN, UNREADABLE, Refused,
                        _safe, approved_record, check_now, existing_names, person, record_version)  # noqa: F401
 from .errors import FacError
+from .labels import labels_for
 from .runner import check
 from .scan import check_relpath
 from .vet import _FORMAT_CHARS, ENGINE_NAMED, _deny, _layout, _no_duplicates, _no_engine, _strings, rigid_hits  # noqa: F401
 
 REQUEST_SCHEMA = Draft202012Validator(json.loads(Path(__file__).with_name("request.schema.json").read_text("utf-8")))
-PROMPT_VERSION, PROMPT_BLOCK = "factory.drafter.v1", "p_factory_drafter"
 TIER, PURPOSE, MAX_OUT, MIN_OUT = "mid", "build", 8000, 2000
 MAX_FILES, MAX_BYTES = 20, 200_000
 MODEL_KEYS = {"version", "name", "description", "provides", "parameters", "tests", "engineCompatibility", "i18n"}
@@ -72,6 +76,16 @@ class Outcome:
     reason: str | None
     record: dict
     draft_dir: Path | None = None
+
+    @property
+    def requires_human_review(self) -> bool:
+        """Always true (Eldon, PR #480): a draft is unread model output until a named third person promotes it."""
+        return True
+
+    @property
+    def labels(self) -> dict:
+        """What to show: {"en": ..., "ar": ...}, the problem and the way out."""
+        return labels_for(self.status, self.code, self.reason)
 
 
 def _sha(doc) -> str:
@@ -214,6 +228,25 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
     return manifest, out
 
 
+def _request_block(record: dict, req: dict) -> dict:
+    return {"content_id": "request", "trust": "untrusted", "role": "user", "turn": 0, "data_class": "C1",
+            "source": f"factory_request:{req['request_id']}", "text": json.dumps(req, sort_keys=True, ensure_ascii=False)}
+
+
+@dataclass(frozen=True)
+class Part:
+    """What differs between the parts of a component AI drafts. Everything else is one path (`Drafter._run`)."""
+    name: str                   # in the audit record, the folder and the call key: two parts never share one
+    prompt: tuple               # a key of `prompts.PLATFORM`
+    block: Callable             # (record, request) -> the one untrusted block, or Refused before the model is asked
+    vet: Callable               # (record, request, reply text, owner) -> (manifest, files), or Refused
+
+
+COMPONENT = Part("component", prompts.DRAFTER, _request_block, lambda record, req, text, owner: check_draft(req, text, owner))
+TESTS = Part("tests", prompts.CODEGEN, lambda record, req: codegen.block(record),
+             lambda record, req, text, owner: codegen.vet(record, text))
+
+
 @dataclass
 class Drafter:
     """`port` implements contracts/model-call.md (`complete(request) -> reply`, raises on refusal). `principal` is the
@@ -232,9 +265,17 @@ class Drafter:
     source: ComponentRequests
 
     def draft(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
-        """Draft from the approved record `record_id`. A higher `attempt` asks the model again after a refused reply (the
-        port replays a stored one for 24 h); one sandbox root never holds two drafts of one approved version."""
-        rec = {"type": "factory.draft", "at": _safe(now, CLOCK_RE), "record_id": None, "approved_record": None, "attempt": None,
+        """Draft the component of the approved record `record_id`. A higher `attempt` asks the model again after a refused
+        reply (the port replays a stored one for 24 h); one sandbox root never holds two drafts of one approved version."""
+        return self._run(COMPONENT, record_id, now, attempt)
+
+    def draft_tests(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
+        """Draft the tests and translations of the approved draft in `record_id`; its manifest is kept as approved. Same
+        gate, same rules for `attempt`, and a folder of its own."""
+        return self._run(TESTS, record_id, now, attempt)
+
+    def _run(self, part: Part, record_id: str, now: str, attempt: int) -> Outcome:
+        rec = {"type": "factory.draft", "part": part.name, "at": _safe(now, CLOCK_RE), "record_id": None, "approved_record": None, "attempt": None,
                "request_sha256": None, "request_id": None, "component_id": None,
                "tenant_id": None, "requester": None, "owner": self.owner, "call_id": None, "model": None,
                "manifest_sha256": None, "files_sha256": None, "sandbox": None, "hits": [], "draft_dir": None,
@@ -256,16 +297,17 @@ class Drafter:
             rec["attempt"] = attempt
             record = approved_record(self.source, record_id)
             version, req = record_version(record), request_of(record)
-            rec.update(approved_record=version, request_sha256=_sha([req, version["draft_digest"]]),
+            rec.update(approved_record=version, request_sha256=_sha([part.name, req, version["draft_digest"]]),
                        request_id=_safe(req["request_id"], ID_RE), component_id=_safe(req["component_id"], CID_RE))
             check_now(now, version["approved_at"], INVALID)
             check_request(req)
+            block = part.block(record, req)
             root = self._root()
             final = root / f"{req['request_id']}-{rec['request_sha256'][:8]}"
             if os.path.lexists(final):                 # before the model call: no spend on a duplicate
                 raise Refused(SANDBOX, "draft_exists")
-            reply = self._call(req, rec)
-            manifest, files = check_draft(req, reply["text"], self.owner)
+            reply = self._call(part, block, req, rec)
+            manifest, files = part.vet(record, req, reply["text"], self.owner)
             rec.update(manifest_sha256=_sha(manifest), files_sha256=_sha(sorted(
                 [r, hashlib.sha256(c.encode("utf-8")).hexdigest()] for r, c in files)))
             tmp = self._write(root, final.name, manifest, files)
@@ -318,19 +360,17 @@ class Drafter:
                 shutil.rmtree(d, ignore_errors=True)
         return r
 
-    def _call(self, req: dict, rec: dict) -> dict:
+    def _call(self, part: Part, block: dict, req: dict, rec: dict) -> dict:
         p, key = self.principal, f"factory:{req['request_id']}:{rec['request_sha256'][:16]}:{rec['attempt']}"
         rec["call_id"] = key
         caller = {k: p[k] for k in ("tenant_id", "actor_kind", "actor_id", "session_id", "on_behalf_of", "agent_id",
                                     "run_id", "thread_id", "token_id") if p.get(k) is not None}
         body = {"kind": "request", "contract_version": "0.3.0", "call_id": key, "idempotency_key": key,
                 "caller": dict(caller, correlation_id=req["request_id"], role_ids=list(p.get("role_ids", []))),
-                "tier": TIER, "purpose": PURPOSE, "prompt_version": PROMPT_VERSION,
-                "blocks": [{"content_id": PROMPT_BLOCK, "trust": "platform", "data_class": "C0"},
-                           {"content_id": "request", "trust": "untrusted", "role": "user", "turn": 0, "data_class": "C1",
-                            "source": f"factory_request:{req['request_id']}", "text": json.dumps(req, sort_keys=True, ensure_ascii=False)}],
+                "tier": TIER, "purpose": PURPOSE, "prompt_version": part.prompt[0],
+                "blocks": [prompts.reference(part.prompt), block],
                 "max_output_tokens": MAX_OUT, "min_output_tokens": MIN_OUT, "accepts_untrusted": True,
-                "thread_tainted": True, "locale": req["locale"], "metadata": {"feature": "factory.draft"}}
+                "thread_tainted": True, "locale": req["locale"], "metadata": {"feature": "factory.draft", "step": part.name}}
         try:
             reply = self.port.complete(body)
         except Exception as exc:                    # any port failure is a refusal: fail closed
@@ -339,9 +379,10 @@ class Drafter:
         if not isinstance(reply, dict):
             raise Refused(MALFORMED, "incomplete_reply")
         rec["replayed"] = reply.get("replayed") is True    # a stored reply (24 h) is replayed, not a new call (L2)
-        rec["model"] = {"tier": reply.get("tier"), "prompt_version": PROMPT_VERSION, "call_id": key,
+        rec["model"] = {"tier": reply.get("tier"), "prompt_version": part.prompt[0], "call_id": key,
                         "meter_event_id": reply.get("meter_event_id")}   # model id: in the meter event, by design
-        if reply.get("kind") != "reply" or reply.get("stop_reason") != "end" or not isinstance(reply.get("text"), str):
+        if reply.get("kind") != "reply" or reply.get("stop_reason") != "end" or not isinstance(reply.get("text"), str) \
+                or reply.get("call_id") != key or reply.get("tool_calls"):       # an answer to this call, and only text
             raise Refused(MALFORMED, "incomplete_reply")
         if reply.get("tier") != TIER or not isinstance(reply.get("meter_event_id"), str) or not reply["meter_event_id"]:
             raise Refused(MALFORMED, "untraceable_reply")

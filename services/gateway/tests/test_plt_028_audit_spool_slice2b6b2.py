@@ -338,9 +338,10 @@ class LateRowsTests(Case):
 
 class FileGoneTests(Case):
     def test_no_rows_come_out_of_a_file_that_is_gone_or_empty(self) -> None:
-        """Round 2 of #892. The call fails, and the writer, which keeps the file it opened, goes on without a marker.
-        The WAL may hold the only copy of a record: SQLite deletes it when it opens a main file of 0 or 1 byte, also
-        read-only. One byte under a page is refused too."""
+        """Round 2 of #892. The call fails, and the writer, which keeps the file it opened, goes on without a marker
+        after a read; the truncation is a write and stops it (Eldon's item 29 on #934). The WAL may hold the only copy
+        of a record: SQLite deletes it when it opens a main file of 0 or 1 byte, also read-only. One byte under a page
+        is refused too."""
         def move() -> None:
             os.rename(self.db, self.db + ".away")
 

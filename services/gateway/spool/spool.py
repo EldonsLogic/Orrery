@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import fcntl
 import os
 import sqlite3
+import stat
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -24,7 +25,8 @@ import uuid
 
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
-    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, OPEN_ROW_RESERVED_UNITS, OPEN_ROW_UNITS,
+    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_SYMLINK, OPEN_ROW_RESERVED_UNITS,
+    OPEN_ROW_UNITS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART, UNRECORDED_PAGE_NS,
@@ -66,6 +68,15 @@ def _present(path: str) -> bool:
     except OSError:
         return True
     return True
+
+
+def _is_link(path: str) -> bool:
+    """Review L1: a symbolic link at the file's path, live or dangling. One that cannot be looked at is left to the
+    open, which then fails as before."""
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
 def _under_one_page(path: str) -> bool:
@@ -112,6 +123,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._main_file_size = 0  # Q-927 (5): the largest size seen of the file opened at start; writer lock
         self._wal_id = (0, 0)  # Q-927 (5): device and inode of the `-wal` that the writer's connection holds
         self._main_file_paged = False  # under `_read_lock`
+        self._main_file_unseen_paged = False  # review L3: a look that cannot `stat` pages once; writer lock
         self._store: AuditStore | None = None
         self._created = False  # this run made the file
         self._compared = False  # step 5 passed; set under the mutex
@@ -218,6 +230,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
             return
         self._read_stop_markers()
+        if _is_link(self.path):  # review L1: SQLite would put the `-wal` next to the target; refused, no marker
+            self._stop_writer(STATE_CORRUPT, MAIN_FILE_SYMLINK)
+            return
         if self._late_file_present():
             # The late file is slice 2; its presence means the last run failed closed (4.4 step 2, 7.4).
             self._fail_closed("late_file_present")
@@ -338,7 +353,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             (epoch,) = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
             self._call_hook("tx0.before_commit")
             conn.execute("COMMIT")
-            self._check_main_file("tx0")  # and after it, as in `_transaction`
+            self._check_main_file("tx0")  # and after it, as in `_transaction` (review T1)
         except SpoolNotServing:  # the check of every write stopped it, and paged
             return
         except sqlite3.DatabaseError as exc:
@@ -644,13 +659,22 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 if is_full(exc):  # #789 L22: 7.2 says rolled back, 503, keep serving; 7.4 has no FULL trigger
                     raise SpoolFull(f"{name}: COMMIT SQLITE_FULL") from exc
                 raise SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
-            self._ledger.committed()
-            try:  # a change between the check and `BEGIN`: the call fails, though it committed in the file opened first
+            # Review M1: the look after COMMIT runs before the ledger settles. A change between the check and `BEGIN`
+            # stops the writer and the call fails, though it committed in the file opened first: the steps after COMMIT
+            # then never run, so `_stop_writer` finds the TX9 batch still buffered (held, or counted as
+            # `preauth_unrecorded`) and `close()` finds TX4's counts still unwritten (`refusal_counts_lost`); and
+            # `Ledger.__exit__` undoes the raises of a transaction that did commit (ids back to `issued`, units back).
+            # Harmless only because the writer is stopped: no later write runs, and the next run issues new ids.
+            # Settled only if the file still serves after the look, so no other error can undo a commit that stands.
+            try:
                 self._check_main_file(name)
             except SpoolNotServing:
                 raise
-            except SpoolError:  # not to be looked at: the next write refuses
+            except SpoolError:  # not to be looked at: paged once (L3); the commit stands, the next write refuses
                 pass
+            finally:
+                if self.state == allow and self._conn is conn:
+                    self._ledger.committed()
             self._call_hook(f"{name}.after_commit")
             return result
 
@@ -837,8 +861,18 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """Q-927 (5), the partner's answer of 2026-12-23 ("Security log file: A"): before `BEGIN` of every write, with
         the writer lock held, and again after its `COMMIT`. A file that is not the one opened at start stops this
         writer at once, before anything is written: `fenced` if replaced, `corrupt` if gone or cut, and so if its
-        `-wal` is gone or replaced. It pages once, naming what was found, and no later write runs."""
-        how = self._main_file_now()
+        `-wal` is gone or replaced. It pages once, naming what was found, and no later write runs.
+
+        Review L3: a path that cannot be looked at (EACCES, EIO, ESTALE: anything but "not found") refuses the write
+        with `SpoolError`, the file still serving, and pages `main_file_unseen` once, until a look passes again."""
+        try:
+            how = self._main_file_now()
+        except SpoolError as exc:
+            if not self._main_file_unseen_paged:
+                self._main_file_unseen_paged = True
+                self._page("main_file_unseen", f"{self.stream}: {name}: {exc}")
+            raise
+        self._main_file_unseen_paged = False
         if how is not None:
             self._stop_for(how)
             raise (EpochFenced if how == "replaced" else SpoolCorrupt)(
@@ -847,7 +881,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     def _stop_for(self, how: str) -> None:
         """A gone or cut file leaves `<name>.corrupt`, so the next start does not serve what is at the path then.
         Coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm; Eldon's answer asked.
-        A replaced one stops as `fenced` without a marker, as before: a fenced file is never marked (Q-927 (5))."""
+        Written only while the lock file at the path is the one this writer holds (round-1 review, trap (i)): else the
+        file at the path may be a live writer's, and the marker would stop it (`_write_marker`). A replaced one stops as
+        `fenced` without a marker, as before: whether it gets one is open (Eldon's item 54)."""
         if how == "replaced":
             self._stop_writer(STATE_FENCED, "main_file_replaced")
         else:

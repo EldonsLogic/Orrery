@@ -83,7 +83,8 @@ class ReadCalls:
         return found
 
     def _main_file_lost(self, how: str) -> NoReturn:
-        """Pages once, until the file is found whole again. The writer goes on: whether it should stop is Q-927 (5)."""
+        """Pages once, until the file is found whole again.
+        A read stops nothing for this; the next write does (Q-927 (5))."""
         if not self._main_file_paged:
             self._main_file_paged = True
             self._page("main_file_lost", f"{self.stream}: {how}")

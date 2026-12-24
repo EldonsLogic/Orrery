@@ -28,3 +28,14 @@ Unknown.
 
 ## Next step
 PLT-028: Eldon's answer on Q-927 (5) and the marker of a replaced file; README 19 waits for SEC-008.
+
+## Push answering both reviews of #934 (builder of coordinator 233, Claude Opus 5.5)
+The round-1 review (Claude Sonnet 5.5, same vendor) and Eldon's line-by-line of 27b20be4.
+- `spool.py`: the look after `COMMIT` runs before the in-memory state settles, and settles only if the file still serves (M1); a symbolic link at the path is refused at start as `corrupt`, `main_file_symlink`, no marker (L1); a `stat` that fails with anything but "not found" pages `main_file_unseen` once (L3, also at TX0).
+- `stops.py`, `constants.py`: the `.corrupt` marker of a gone or cut file is written only while the lock file at the path is the one this writer holds (trap (i)); else withheld and paged.
+- `prune.py`: `_count` bounded below 2**63 (Eldon's item 9, L2). `reads.py`: his item 29.
+- Spec 1, 3 and 4.4 step 2 (his item 3), README 12, 18, 20 (his items 6, 7, 8), Q-927 (his item 2).
+- Tests: `test_plt_028_audit_spool_slice2b6d_fix1.py` (new): M1 for TX9 tenant and preauth, TX4 and the id given back by the undo; L1; L3; T1; T2; item 40 (= T3); item 9; trap (i). The trace guard clears its flag after `COMMIT` and checkpoints (L5).
+- Not in this push, by the coordinator's change of brief: the marker of a replaced file (option (a)); it waits for Eldon's item 54 and is parked as a patch outside the repo.
+- Tests at the final state (both locks): `test_plt_028_*` (15 files) 415 OK; `test_edge_gateway` 45 OK. Mutations in one scratch copy, with a baseline that passes: 14 of 14 caught. check_docs, scan_secrets, check_repo_hygiene, check_plan_independence: clean.
+- Next slice (Eldon's list): his items 5, 14, 16 and 20, the other three tests of his item 40, and his item 54 with the parked marker of a replaced file.

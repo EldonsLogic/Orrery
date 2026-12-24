@@ -26,7 +26,8 @@ class AckReceipt:
 
 
 def _count(value: Any) -> bool:
-    return type(value) is int and value >= 0
+    """A whole number that SQLite INTEGER holds (Eldon's item 9, review L2: 2**70 ended in a raw `OverflowError`)."""
+    return type(value) is int and 0 <= value < 2**63
 
 
 class Pruning:
@@ -59,7 +60,7 @@ class Pruning:
         if stream != self.stream:
             raise RecordRefused(f"apply_ack for {stream!r} on the {self.stream} file")
         if not all(_count(v) for v in (through_seq, wm_seq, receipt_version)):
-            raise RecordRefused("through_seq, wm_seq and receipt_version must be integers of 0 or more")
+            raise RecordRefused("through_seq, wm_seq and receipt_version must be integers from 0 to 2**63 - 1")
         if through_seq > wm_seq:
             raise RecordRefused("through_seq is above the store's watermark")
         if not isinstance(receipts, (list, tuple)) or not all(

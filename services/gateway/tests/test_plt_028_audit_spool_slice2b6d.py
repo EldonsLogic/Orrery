@@ -406,20 +406,26 @@ class TraceTests(Case):
         path skips it."""
         case = self
         s = case.lost()
-        checked, bad, in_tx = [False], [], [False]
+        checked, bad, in_tx, after = [False], [], [False], [False]
         real = SpoolFile._main_file_now
 
         def look(self_):
-            checked[0] = True
+            if after[0]:  # review L5: the look after a COMMIT or checkpoint is no check for the next write
+                after[0] = False
+            else:
+                checked[0] = True
             return real(self_)
 
         def trace(sql: str) -> None:
             head = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
             if head in ("COMMIT", "ROLLBACK"):
                 checked[0] = in_tx[0] = False
+                after[0] = head == "COMMIT"
             elif (head in ("BEGIN", "INSERT", "UPDATE", "DELETE", "REPLACE") or "wal_checkpoint" in sql) \
                     and not checked[0]:
                 bad.append(sql[:40])
+            if "wal_checkpoint" in sql:
+                checked[0], after[0] = False, True
             if head == "BEGIN":
                 in_tx[0] = True
             elif head in ("INSERT", "UPDATE", "DELETE", "REPLACE") and not in_tx[0]:  # autocommit: no BEGIN at all

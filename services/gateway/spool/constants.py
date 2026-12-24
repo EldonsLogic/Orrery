@@ -19,6 +19,10 @@ FAILED_MARKER_SUFFIX = ".failed"
 # (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
 CORRUPT_MARKER_SUFFIX = ".corrupt"
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
+# Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the
+# path is the one this writer holds (round-1 review of #934, trap (i)). A replaced file has no marker (open, item 54).
+FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "wal_gone", "wal_replaced")
+MAIN_FILE_SYMLINK = "main_file_symlink"  # review L1: refused at start, without a marker
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
 MARKER_RETRY_SECONDS = 5.0  # 6.5

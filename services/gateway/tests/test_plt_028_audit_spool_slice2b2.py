@@ -394,9 +394,9 @@ class PathRTests(Case):
             s = make(base.FakeKeys(unloadable=("k1",)))
             self.assertEqual(s.state, "key_missing")
             self.counted(s, "key_missing")
-            s.start_flusher()  # ends by itself
-            self.join(s._flusher)
+            s.start_flusher()
             s.close()
+            self.assertFalse(s._flusher.is_alive())  # it lived until then: a marker may still need its retry (6.5)
             s = make()
             s._fail_closed("test")
             if s.stream == "tenant":

@@ -113,6 +113,7 @@ from .document_reconciliation import (
     snapshot_document,
 )
 from .document_text import MAX_TEXT, DocumentTextError, check_party, clean_text
+from .payment_receipt import _breakable
 
 _KIND = "customer_statement"
 DR, CR = "debit_in_account_currency", "credit_in_account_currency"
@@ -363,7 +364,8 @@ def _entry_row(entry: Mapping[str, Any], checked: tuple[date, Decimal, Decimal, 
         f'<td class="num-col">{_ltr(posted.isoformat())}</td>'
         f'<td class="desc-col"><span class="bi-ar">{_esc(ar)}</span> '
         f'<span class="bi-en">{_esc(en)}</span></td>'
-        f'<td class="code-col">{_ltr(str(entry["voucher_no"]).strip())}</td>'
+        f'<td class="code-col"><bdi dir="ltr">{_breakable(str(entry["voucher_no"]).strip())}'
+        "</bdi></td>"
         f"{_num(debit, places)}{_num(credit, places)}</tr>"
     )
 

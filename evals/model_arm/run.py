@@ -108,11 +108,14 @@ def committed_head(set_name: str, root: str = ROOT) -> str:
     try:
         tracked = git("ls-files", "--error-unmatch", "--", f"{folder}/cases.jsonl", f"{folder}/thresholds.json",
                       PROMPT_FILE)
-        changed = git("status", "--porcelain", "--untracked-files=all", "--", folder, PROMPT_FILE)
+        # `--ignored`: the set loader reads every *.jsonl in the folder, also one that a personal rule hides from git
+        changed = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", folder, PROMPT_FILE)
         head = git("rev-parse", "HEAD")
     except (OSError, subprocess.SubprocessError):
         raise ModelRunError("Cannot run git to check that only committed text is sent. Run from a git checkout.") from None
-    if tracked.returncode or changed.returncode or head.returncode or changed.stdout.strip():
+    extra = [line for line in changed.stdout.splitlines()  # an ignored dot file (.DS_Store) is never read
+             if not (line.startswith("!!") and os.path.basename(line[3:]).startswith("."))]
+    if tracked.returncode or changed.returncode or head.returncode or extra:
         raise ModelRunError(f"Only committed text is sent. Commit or undo your changes in {folder} and {PROMPT_FILE}.")
     return head.stdout.strip()
 

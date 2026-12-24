@@ -147,6 +147,14 @@ def test_only_committed_text_is_sent(tmp_path):
         (tmp_path / p).unlink() if before is None else (tmp_path / p).write_text(before, encoding="utf-8")
 
 
+    (tmp_path / ".git" / "info" / "exclude").write_text("mine.jsonl\n.DS_Store\n", encoding="utf-8")
+    (tmp_path / "evals/sets/arabic_core/.DS_Store").write_text("x", encoding="utf-8")
+    assert run.committed_head("arabic_core", str(tmp_path))  # an ignored dot file is never read
+    (tmp_path / "evals/sets/arabic_core/mine.jsonl").write_text("a real message\n", encoding="utf-8")
+    with pytest.raises(run.ModelRunError, match="committed"):
+        run.committed_head("arabic_core", str(tmp_path))
+
+
 def test_a_refused_commit_check_stops_before_sign_in(tmp_path, wire, monkeypatch):
     wire(Fake())
 

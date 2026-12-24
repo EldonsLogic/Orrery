@@ -232,6 +232,12 @@ describe('staff console', () => {
       expect(host.textContent).toBe(messages[locale].shell.group.notice.team);
     }
   });
+  it('says nothing of a build or of a live system in the menu: this company runs nowhere', async () => {
+    await mount(layout);
+    const menu = host.querySelector('#app-nav')!.textContent!;
+    expect(menu).toContain(messages.en.shell.group.heading.practice);
+    for (const words of [messages.en.marks.progress.title, messages.en.marks.progress.stage.live]) expect(menu).not.toContain(words);
+  });
   it('says once that the demo is busy, while a page asks it again', async () => {
     await mount(layout);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

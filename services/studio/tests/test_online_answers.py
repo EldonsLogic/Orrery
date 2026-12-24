@@ -21,7 +21,8 @@ from test_online_limits import still
 from test_online_practice import PATH, RECORDS, approved, refused, sid
 
 REMINDERS, ASK = "/v1/demo/reminders", "/v1/demo/ask"
-OPEN = "is business good"  # words the code can't place, so the AI may choose
+OPEN = "how much money do we make"  # the code has each of these words and still finds no question, so the AI may choose
+MORE = ("now", "currently", "altogether", "overall", "monthly", "please")  # words that change nothing, for questions that are not the same
 
 
 class Chooser(Provider):
@@ -107,7 +108,7 @@ def test_the_ai_only_names_a_question_and_reads_no_name_or_figure_of_the_company
     month = sample_month(plan_of(b))
     ours = [r["name"]["en"].split(" LLC")[0] for r in (month["suppliers"][0], month["items"][1])]
     out = asks(b, f"{OPEN} INV-0003x, call 0501234567 or write to ahmed.saleh@example.com, IBAN AE070331234567890123456?").json
-    assert out["by"] == "ai" and out["question"] == "sales_month" and out["figure"]["amount"] == "0.00"
+    assert out["kind"] == "unsure" and "figure" not in out and out["near"][0] == {"question": "sales_month"}  # words that nobody has: the pick is the first button
     assert asks(b, f"{OPEN} for Al Khaima?").json["title"] == practice_ask.WORDS["en"]["cannot.one"]  # one customer: no figure of the company
     assert asks(b, f"{OPEN} for {ours[0]} and {ours[1]}").json["kind"] == "cannot"  # a supplier, an item: the AI isn't asked
     assert count(b) == was + 1 and count(b, "picks") == 2 and b.app.store.spent(sid(b)) > spent  # the company; the two questions the AI read
@@ -167,7 +168,7 @@ def test_a_question_sent_again_after_busy_is_read_by_the_ai_once(make, says):
     assert [refused(asks(b, OPEN), 429, "busy") for _ in range(4)] == [True] * 4
     done()
     out = asks(b, OPEN).json
-    assert len(ai.picked) == 1 and count(b, "picks") == 1 and out["kind"] == ("answer" if "sales" in str(says) else "unsure")
+    assert len(ai.picked) == 1 and count(b, "picks") == 1 and (out["kind"], out.get("by")) == (("answer", "ai") if "sales" in str(says) else ("unsure", None))
     asks(b, f"{OPEN} today or what")  # other words are another question
     assert len(ai.picked) == 2 and count(b, "picks") == 2
 
@@ -187,8 +188,8 @@ def test_a_pick_is_remembered_for_a_short_time_by_one_judge_and_without_the_word
 def test_after_the_days_picks_the_ready_questions_go_on_and_the_answer_says_so(make):
     b = approved(make(ai := Chooser(), Limits(picks_per_day=2)))
     assert b.call("GET", PATH).status == 200
-    assert [asks(b, f"{OPEN} {w}").json["kind"] for w in ("one", "two")] == ["answer"] * 2
-    out = asks(b, f"{OPEN} three").json
+    assert [asks(b, f"{OPEN} {w}").json["kind"] for w in MORE[:2]] == ["answer"] * 2
+    out = asks(b, f"{OPEN} {MORE[2]}").json
     assert out["kind"] == "unsure" and out["aiLimit"] is True and len(out["near"]) == 3 and len(ai.picked) == 2
     assert "aiLimit" not in asks(b, question="sales_month").json and asks(b, "sales this month").json["kind"] == "answer"
     assert b.call("POST", "/v1/demo/restart", {}).status == 200 and count(b, "picks") == 2  # starting again gives no new ones
@@ -198,7 +199,7 @@ def test_questions_never_take_the_days_room_of_an_approval(make):
     """Eight messages a day: three went to the plan and one to the company, so four approvals are left whatever is asked."""
     b = approved(make(ai := Chooser(), Limits(messages_per_day=8)))
     assert b.call("GET", PATH).status == 200 and count(b) == 4
-    kinds = [asks(b, f"{OPEN} {w}").json["kind"] for w in ("one", "two", "three", "four", "five", "six")]
+    kinds = [asks(b, f"{OPEN} {w}").json["kind"] for w in MORE]
     assert kinds == ["answer"] * 4 + ["unsure"] * 2 and len(ai.picked) == 4  # messages and picks stay under the day's messages together
     assert refused(b.send("hello"), 429, "daily_limit")  # the chat shares them
     ids = waiting(b)

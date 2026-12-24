@@ -138,3 +138,7 @@ The paid AI run: 55,752 tokens in, 4,683 out, USD 0.3167. The tokens of the sess
 
 ## Next step
 WEB-062: security review and line-by-line review of the new addresses, then the last heads of the reports branches (#959, #958).
+
+## P9 after its first review, and main (evening)
+- Ask: a question with a word the code does not know (a name, a place, a day, a condition) shows three buttons and no figure. An AI's pick is then the first button. It gives the answer itself only when the code has every word and still finds no question.
+- The fixes stand in #1036 (server) and #1038 (pages); this branch holds both, and main with #958 and #959.

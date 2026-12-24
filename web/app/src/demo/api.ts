@@ -19,12 +19,13 @@ const call = async (path: string, { signal, ...init }: RequestInit = {}): Promis
 };
 const post = (path: string, body: unknown) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-export type DemoSession = { signedIn: boolean };
+export type DemoSession = { signedIn: boolean; ended?: true };
 
 /** Null when the service could not be reached. */
 export async function demoSession(signal?: AbortSignal): Promise<DemoSession | null> {
   try {
     const { status, body } = await call('session', { signal });
+    if (status === 401 && (body?.error as { code?: unknown } | undefined)?.code === 'ended') return { signedIn: false, ended: true };
     if (status !== 200 || typeof body?.signedIn !== 'boolean') return null;
     return { signedIn: body.signedIn };
   } catch {
@@ -63,7 +64,7 @@ export async function demoNext(signal?: AbortSignal): Promise<ReadonlyArray<stri
   }
 }
 
-export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable'] as const;
+export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable', 'ended'] as const;
 export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'generic';
 
 /** Null when signed in, otherwise why not. */

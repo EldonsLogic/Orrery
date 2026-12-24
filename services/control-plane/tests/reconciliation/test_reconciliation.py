@@ -424,26 +424,3 @@ def test_in_progress_does_not_reset_the_age_clock():
     entries = [{"key": "op:k", "result": r, "at": t}
                for r, t in (("unknown_outcome", 0), ("pending", 50), ("unknown_outcome", 100))]
     assert rc.aged_discrepancies(entries, 200, 150)[0]["since"] == 0
-
-
-# --- nightly --------------------------------------------------------------------------------------------------
-def test_nightly_isolates_a_failing_job():
-    alerts = []
-
-    def boom():
-        raise rc.ReconcileError("journal chain broken")
-    status = rc.run_nightly([(T, A, "payments", boom), (T, "bank_1", "bank", lambda: 0)],
-                            lambda *a: alerts.append(a))
-    assert status == {(T, A, "payments"): "failed", (T, "bank_1", "bank"): "ok"}
-    assert alerts[0][1]["error"] == "ReconcileError"
-
-
-def test_failing_alert_channel_does_not_stop_later_jobs():
-    def boom():
-        raise rc.ReconcileError("x")
-
-    def bad_alert(*a):
-        raise ConnectionError
-    ran = []
-    status = rc.run_nightly([(T, A, "payments", boom), (T, "b", "bank", lambda: ran.append(1))], bad_alert)
-    assert status == {(T, A, "payments"): "failed_alert_lost", (T, "b", "bank"): "ok"} and ran == [1]

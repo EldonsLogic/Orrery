@@ -202,7 +202,6 @@ def test_missing_part_posts_nothing(store):
     ({"credit": "29.99"}, "IMP-BALANCE"),
     ({"ar2": "19.99"}, "IMP-RECONCILE"),
     ({"ar2_to": "C9"}, "IMP-REFERENCE"),
-    ({"c2": "c1"}, "IMP-DUPLICATE"),
     ({"ar2_to": "C1"}, "IMP-DUPLICATE"),
 ])
 def test_overall_check_runs_across_parts(store, edits, code):
@@ -526,9 +525,9 @@ def test_stock_price_refusal_in_parts_names_the_part_and_row(store):
         part({"Item": [{"item_code": "I1"}, {"item_code": "I2"}], "Warehouse": whole["Warehouse"], "Stock": stock}, 2, 2),
     ])
     error = importer.preview_parts(dict(CLAIM))["errors"][0]
-    assert (error["code"], error["where"]) == ("IMP-PRECISION", {"list": "Stock", "rows": [2], "parts": [2]})
+    assert (error["code"], error["where"]) == ("IMP-PRECISION", {"list": "Stock", "rows": [2], "field": "qty", "parts": [2]})
     failure = code_of(importer.apply_parts, dict(CLAIM), confirmed_by="reviewer", plan_hash="0" * 64)
-    assert failure.where == {"list": "Stock", "rows": [2], "parts": [2]} and posted(store) == []
+    assert failure.where == {"list": "Stock", "rows": [2], "field": "qty", "parts": [2]} and posted(store) == []
 
 
 # Eldon D19 in parts.

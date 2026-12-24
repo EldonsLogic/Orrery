@@ -50,6 +50,9 @@ Source for the United States: `docs/security/data-residency-map.md` section 3.2 
 
 Looked at in Chromium on development servers, with and without the switch, made-up answers: the sign-in page in English and Arabic, 375 and 1280 px, light and dark, a wrong passcode, and /chat/ signed out. The link in the help line had the browser's own blue, unreadable in dark; it has a colour token now. Not looked at: a static build, Safari, Firefox, a real phone, a screen reader.
 
+## The notice in four points (claude-sonnet-5-6)
+main (be2886c90, with #943) is merged in. Tests first, 8 red with the old code, then 60 of 60 in `demo.test.tsx`; `tsc` and `pnpm lint` clean. The notice is a list of four labelled points (`demo/DemoNotice.tsx`) and names the scrambled internet address the service keeps (`services/studio/online_store.py` on `web-062-online-service` at 29abb7a1); the Arabic has not been read by a native reader. The last refusal leaves the page while the next try runs, and after the end day the page says that the demo has ended. Looked at in Chrome on a development server: English and Arabic, 375 and 1280 px, light, and Arabic dark at 375 px. This push has not been read by a second model.
+
 ## Decisions
 - None new. ADR-0141 comes with the storage pull request.
 

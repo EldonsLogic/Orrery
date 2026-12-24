@@ -2522,10 +2522,11 @@
       "lint_failed": "The message did not pass the content check and was not sent.",
       "template_unavailable": "The message text could not be loaded, so nothing was sent.",
       "adapter_failed": "The message could not be delivered.",
-      "store_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "store_unavailable": "Messages are paused while we recover. Nothing was sent this time.",
       "audit_unavailable": "Messages are paused while we recover. Nothing was sent.",
       "invalid_notification": "The notification was not valid and was not sent.",
-      "duplicate": "This notification was already sent on this channel."
+      "duplicate": "This notification was already handled on this channel, so it was not sent again.",
+      "outcome_unknown": "We could not confirm that this message was sent. It may have gone out, so we will not send it again."
     },
     "templates": {
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
@@ -2946,10 +2947,27 @@
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "ended": "This demo has ended. Write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep a copy of what it receives. It is kept in the United States for up to 30 days, longer in some cases, such as up to 2 years when its safety checks flag it. Start again and Sign out do not delete that copy.",
+    "notice": {
+      "type": {
+        "label": "You type",
+        "text": "Made-up details only. An AI service reads your messages."
+      },
+      "keep": {
+        "label": "We keep",
+        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days."
+      },
+      "ai": {
+        "label": "AI copy",
+        "text": "The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
+      },
+      "yes": {
+        "label": "Your yes"
+      }
+    },
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",

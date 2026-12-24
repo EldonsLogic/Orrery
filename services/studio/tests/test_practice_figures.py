@@ -1,0 +1,236 @@
+"""WEB-062: the figures of the practice company agree with its month. Expected totals are worked out here from the month's
+own lines, not with the code under test."""
+from __future__ import annotations
+
+import json
+import sys
+from decimal import ROUND_HALF_UP, Decimal
+from functools import lru_cache
+
+import pytest
+
+from studio_testlib import REPO
+
+for _sub in ("services/discovery", "services/discovery/templates"):
+    if str(REPO / _sub) not in sys.path:
+        sys.path.append(str(REPO / _sub))
+
+from jsonschema import Draft202012Validator  # noqa: E402
+
+from services.datasets.plan_month import sample_month  # noqa: E402
+from services.studio.practice import PracticeError, figures as figures_mod  # noqa: E402
+from test_practice import digest_of, plan as any_plan, practise, release  # noqa: E402
+from services.studio.server import ENGINE_NAME  # noqa: E402
+from instantiate import instantiate  # noqa: E402
+from interview.apply_answers import apply_answers  # noqa: E402
+
+TEMPLATE = REPO / "services/discovery/templates/trading-distribution/blueprint.template.json"
+SCHEMA = json.loads((REPO / "contracts/report-routes.schema.json").read_text(encoding="utf-8"))
+COMPANIES = [("ae", "AED", False), ("ae", "AED", True), ("sa", "SAR", False), ("sa", "SAR", True),
+             ("eg", "EGP", False), ("eg", "EGP", True), ("qa", "QAR", False)]   # VAT in Qatar is not modelled
+
+
+@lru_cache(maxsize=None)
+def _made(country, currency, vat, answers=()):
+    company = {"name_en": "Al Noor Trading", "name_ar": "النور للتجارة", "country": country, "currency": currency,
+               "branches": 2, "vat_registered": vat}
+    if country == "sa" and vat:
+        company["vat_number"] = "300000000000003"
+    done = apply_answers(instantiate(TEMPLATE, company, now="2026-12-24T00:00:00Z"),
+                         {"q_sales_order_threshold": "75000", "q_sales_approver": "owner", **dict(answers)})
+    return json.dumps(done.blueprint), json.dumps(sample_month(done.blueprint))
+
+
+def made(*args):
+    plan, month = _made(*args)
+    return json.loads(plan), json.loads(month)
+
+
+def cents(value) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def totals(month, kind) -> dict:
+    """id -> (net, vat) of one kind of invoice, from its lines."""
+    rate, included = Decimal(month["tax"]["rate"]), month["prices_include_vat"]
+    out = {}
+    for doc in month["documents"][kind]:
+        total = sum(Decimal(ln["quantity"]) * Decimal(ln["unit_price"]) for ln in doc["lines"])
+        tax = cents(total - total / (1 + rate)) if included else cents(total * rate)
+        out[doc["id"]] = (total - tax, tax) if included else (total, tax)
+    return out
+
+
+def expected(month, waiting: set) -> dict:
+    sales, bills = totals(month, "sales_invoice"), totals(month, "purchase_invoice")
+    entered = {i: t for i, t in sales.items() if i not in waiting}
+    paid = sum((Decimal(p["amount"]) for p in month["documents"]["payment"]
+                if p["id"] not in waiting and p["against"] in entered), Decimal(0))
+    return {"sales": sum((n for n, _ in entered.values()), Decimal(0)),
+            "sales_waiting": sum((n for i, (n, _) in sales.items() if i in waiting), Decimal(0)),
+            "sales_all": sum(n for n, _ in sales.values()),
+            "output_vat": sum((v for _, v in entered.values()), Decimal(0)),
+            "receivables": sum((n + v for n, v in entered.values()), Decimal(0)) - paid,
+            "purchases": sum((n for i, (n, _) in bills.items() if i not in waiting), Decimal(0)),
+            "purchases_all": sum(n for n, _ in bills.values()),
+            "payables": sum((n + v for i, (n, v) in bills.items() if i not in waiting), Decimal(0))}
+
+
+def figures(plan, month, released=()):
+    return figures_mod.figures(plan, month, released, approved_digest=digest_of(plan))
+
+
+def by_metric(rows) -> dict:
+    return {r["metric_id"]: r["value"] for r in rows}
+
+
+def check_agreement(plan, month, released):
+    out = figures(plan, month, released)
+    shown = practise(plan, month) if not released else release(plan, month, list(released))
+    rows = {r["metric"]: r for r in shown["month"]["rows"]}
+    waiting = {h["id"] for h in shown["held"]}
+    want = expected(month, waiting)
+    homes = out["departments"]["homes"]
+    sales, purchasing, accounting = (by_metric(homes[d]["figures"]) for d in ("sales", "purchasing", "accounting"))
+    metric = "sales.revenue_net" if out["vatRegistered"] else "sales.revenue"
+    kpis = {k["id"]: k["value"] for k in out["home"]["kpis"]}
+
+    assert out["waiting"] == len(shown["held"]) == kpis["awaiting_approval"]["count"] == len(out["home"]["approvals"])
+    assert sum(a["count"] for h in homes.values() for a in h["attention"]) == len(shown["held"])
+    # sales: Home = sales department = report = entered invoices; with the waiting ones it is the month's row
+    assert Decimal(kpis["sales_month"]["amount"]) == want["sales"] == Decimal(sales[metric])
+    assert Decimal(sales.get("sales.waiting", "0")) == want["sales_waiting"]
+    home_waiting = next(k for k in out["home"]["kpis"] if k["id"] == "sales_month").get("waiting", {"amount": "0"})
+    assert Decimal(home_waiting["amount"]) == want["sales_waiting"]
+    assert Decimal(kpis["sales_month"]["amount"]) + Decimal(home_waiting["amount"]) == Decimal(rows["sales_net"]["expected"])
+    for home in homes.values():   # an order is never "entered"
+        for record in home["recent"]:
+            order = record["entity"] in ("sales_order", "purchase_order")
+            assert record["state"] in ({"waiting", "approved", "no_approval"} if order else {"waiting", "entered"})
+            assert (record["state"] == "approved") is (order and record["id"] in released)
+    assert want["sales"] + want["sales_waiting"] == want["sales_all"] == Decimal(rows["sales_net"]["expected"])
+    overview = by_metric(out["reports"]["results"]["sales_overview"]["rows"])
+    assert overview[metric] == sales[metric] and overview["sales.order_count"] == sales["sales.order_count"]
+    # what customers owe = invoices less payments
+    assert Decimal(kpis["receivables"]["amount"]) == want["receivables"] == Decimal(accounting["finance.receivables_outstanding"])
+    aging = by_metric(out["reports"]["results"]["receivables_aging"]["rows"])
+    assert aging["finance.receivables_total"] == accounting["finance.receivables_outstanding"]
+    # purchases and what is owed to suppliers
+    assert Decimal(purchasing["purchasing.spend"]) == want["purchases"]
+    assert want["purchases"] + Decimal(purchasing.get("purchasing.waiting", "0")) == want["purchases_all"]
+    assert want["purchases_all"] == Decimal(rows["purchases_net"]["expected"])
+    assert purchasing["finance.payables_outstanding"] == accounting["finance.payables_outstanding"]
+    assert Decimal(accounting["finance.payables_outstanding"]) == want["payables"]
+    if out["vatRegistered"]:
+        assert Decimal(accounting["vat.output_vat"]) == want["output_vat"]
+    # once nothing of a kind waits, the entered figure is the month's own "actual"
+    kinds = {h["kind"] for h in shown["held"]}
+    if "sales_invoice" not in kinds:
+        assert Decimal(rows["sales_net"]["actual"]) == want["sales"]
+    if not kinds & {"sales_invoice", "payment_in"}:
+        assert Decimal(rows["receivables"]["actual"]) == want["receivables"]
+    if not kinds & {"purchase_invoice", "payment_out"}:
+        assert Decimal(rows["payables"]["actual"]) == want["payables"]
+    if out["vatRegistered"] and "sales_invoice" not in kinds:
+        assert Decimal(rows["vat_output"]["actual"]) == want["output_vat"]
+    return out, shown
+
+
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_figures_agree_with_the_month_before_and_after_release(country, currency, vat):
+    plan, month = made(country, currency, vat)
+    out, shown = check_agreement(plan, month, [])
+    assert out["currency"] == currency and out["vatRegistered"] is vat
+    held = [h["id"] for h in shown["held"]]
+    check_agreement(plan, month, [h["id"] for h in shown["held"] if h["kind"] in ("sales_invoice", "purchase_invoice")][:3])
+    after, _ = check_agreement(plan, month, held)
+    assert after["waiting"] == 0 and after["home"]["approvals"] == []
+    assert not any(h["attention"] for h in after["departments"]["homes"].values())
+
+
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_shapes_are_those_of_the_read_routes(country, currency, vat):
+    out = figures(*made(country, currency, vat))
+
+    def valid(name, value):
+        Draft202012Validator({"$ref": f"#/$defs/{name}", "$defs": SCHEMA["$defs"]}).validate(value)
+
+    valid("reportsList", {"reports": out["reports"]["reports"]})
+    for result in out["reports"]["results"].values():
+        valid("runResult", result)
+    valid("departmentsList", {"departments": out["departments"]["departments"]})
+    for home in out["departments"]["homes"].values():
+        valid("departmentHome", home)
+    assert ("vat_summary" in out["reports"]["results"]) is vat
+    assert any(k.startswith("vat.") for k in by_metric(out["departments"]["homes"]["accounting"]["figures"])) is vat
+    assert out["standIn"] is True and out["realSystemBuilt"] is False
+
+
+def test_vat_in_the_price_is_taken_out_of_sales():
+    plan, month = made("ae", "AED", True, (("q_prices_include_vat", True),))
+    assert month["prices_include_vat"] is True
+    check_agreement(plan, month, [h["id"] for h in practise(plan, month)["held"]])
+
+
+@pytest.mark.parametrize("answer", ["q_quotes", "q_purchase_orders", "q_track_stock", "q_delivery_notes", "q_credit_notes"])
+def test_a_no_answer_in_the_interview_still_gives_figures(answer):
+    plan, month = made("ae", "AED", False, ((answer, False),))
+    out = figures(plan, month, [h["id"] for h in release(plan, month, [])["held"]])
+    ids = {e["id"] for e in plan["entities"]}
+    metrics = {r["metric_id"] for h in out["departments"]["homes"].values() for r in h["figures"]}
+    assert ("sales.order_count" in metrics) is ("sales_order" in ids)
+    assert ("purchasing.order_count" in metrics) is ("purchase_order" in ids)
+
+
+@pytest.mark.parametrize("gone,absent", [
+    (("sales_order",), "sales.order_count"), (("purchase_order",), "purchasing.order_count"),
+    (("purchase_invoice",), "purchasing.spend"), (("payment",), "finance.money_received")])
+def test_a_part_the_plan_leaves_out_is_absent_never_zero(gone, absent):
+    """The module's own parts, on a plan cut by hand: `release` is not asked, so the cut needs no consistent plan."""
+    from services.studio.practice import figures as module
+
+    plan, month = made("ae", "AED", False)
+    plan["entities"] = [e for e in plan["entities"] if e["id"] not in gone]
+    books = module._Books(*[made("ae", "AED", False)[0], month, {"held": []}])
+    books.has = {e["id"] for e in plan["entities"]}
+    metrics = {r["metric_id"] for found in module._department_figures(books).values() for r in found}
+    assert absent not in metrics
+    assert all(r["metric_id"] != absent for report in module._reports(books, plan)["results"].values() for r in report["rows"])
+
+
+def test_no_stock_part_without_stock_and_no_figure_the_month_cannot_give():
+    plan, month = made("ae", "AED", False, (("q_track_stock", False),))
+    out = figures(plan, month)
+    text = json.dumps(out)
+    for never in ("cash", "stock_value", "low_stock", "trend", "change", "overdue", "revenue_by", "order_list", "on_hand"):
+        assert never not in text
+
+
+def test_the_same_input_gives_the_same_answer_and_changes_nothing():
+    plan, month = made("sa", "SAR", True)
+    before = json.dumps([plan, month])
+    assert figures(plan, month) == figures(plan, month)
+    assert json.dumps([plan, month]) == before
+
+
+def test_an_id_that_does_not_wait_is_refused():
+    plan, month = made("ae", "AED", False)
+    with pytest.raises(PracticeError) as stopped:
+        figures(plan, month, ["INV-9999"])
+    assert stopped.value.code == "PRACTICE-RELEASE"
+
+
+def test_no_engine_name_and_amounts_are_text():
+    out = figures(*made("eg", "EGP", True))
+    assert not ENGINE_NAME.search(json.dumps(out, ensure_ascii=False))
+    for kpi in out["home"]["kpis"]:
+        assert "count" in kpi["value"] or isinstance(kpi["value"]["amount"], str)
+
+
+def test_figures_of_a_plan_that_is_not_the_approved_one_are_refused():
+    plan, month = made("ae", "AED", False)
+    for digest in (digest_of(any_plan()), None, ""):
+        with pytest.raises(PracticeError, match="PRACTICE-PLAN"):
+            figures_mod.figures(plan, month, approved_digest=digest)
+    with pytest.raises(TypeError):
+        figures_mod.figures(plan, month)

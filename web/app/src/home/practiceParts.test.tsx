@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 // WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
-// The fixtures are real answers of `figures()` of services/studio/practice at commit 82708ceb1 (branch
-// web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `after` (all
-// approved), `novat`, `one` and `fifty` branches, and `late` (payment terms of 7 days). The service is a fake.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// The fixtures are real answers of `figures()` of services/studio/practice at commit 9afc09bc1 (branch
+// web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only
+// the waiting purchase order PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late`
+// (payment terms of 7 days). The service is a fake.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -16,6 +19,7 @@ import { SessionProvider } from '../components/shell/SessionProvider';
 import type { DepartmentId } from '../departments/types';
 import { PHONE_QUERY } from '../lib/useMedia';
 import { dayText } from '../reports/format';
+import { reportMessages } from '../reports/messages';
 import answers from './practiceParts.fixture.json';
 
 type Answer = (typeof answers)['after'];
@@ -39,6 +43,7 @@ const session = { status: 'ready' as const, displayName: '', claims, memberships
 let root: Root | null = null;
 let host: HTMLElement;
 let fetched: ReturnType<typeof vi.fn>;
+let moved: Mock<(to: string | null, how: unknown) => void>; // the element the page moved to, and how
 
 // A copy of an answer that a test cuts or spoils on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -74,6 +79,7 @@ async function report(id: string, from: Answer, locale: Locale = 'en') {
 }
 const tables = () => [...host.querySelectorAll('table')];
 const titles = () => tables().map((t) => t.querySelector('caption')!.textContent);
+const rowsOf = (from: Answer) => from.reports.tables.stock_on_hand.find((t) => t.id === 'by_warehouse')!.rows;
 const table = (title: string) => tables().find((t) => t.querySelector('caption')!.textContent === title)!;
 const rows = (title: string) => [...table(title).querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
 /** The tables of the new parts: every one but the report's own figures. */
@@ -88,6 +94,8 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal('scrollTo', () => undefined);
+  moved = vi.fn<(to: string | null, how: unknown) => void>();
+  Element.prototype.scrollIntoView = function (this: Element, how) { moved(this.textContent, how); };
   fetched = vi.fn(async () => answer(data.after));
   vi.stubGlobal('fetch', fetched);
 });
@@ -112,6 +120,70 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
       // every control and every table that can scroll takes the keyboard
       for (const el of host.querySelectorAll<HTMLElement>('a[href], button, [role="region"]')) expect(el.tabIndex).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it.each(PAGES)('%s says once that the figures are made up, and has no box when nothing waits', async (_, page) => {
+    for (const from of [data.before, data.after]) {
+      serve(from);
+      const out = await mount(page(), locale);
+      expect(out.split(p.line)).toHaveLength(2);
+      const line = [...host.querySelectorAll('p')].find((el) => el.textContent!.includes(p.line))!;
+      expect(line.closest('[role="status"], [hidden], details')).toBeNull(); // plain text in sight, no box
+      expect([...host.querySelectorAll('a')].filter((a) => a.textContent === p.call.go)).toHaveLength(from.waiting ? 1 : 0);
+    }
+  });
+
+  it('home: the three figures stand under each other on a phone, each one whole', async () => {
+    await mount(<HomeView />, locale);
+    const list = host.querySelector('ul[aria-labelledby="kpi-title"]')!;
+    expect(list.children).toHaveLength(3);
+    expect(list.className).toMatch(/stacked/);
+    expect(list.hasAttribute('tabindex')).toBe(false); // nothing to scroll, so no stop for the keyboard
+    const sheet = readFileSync(join(__dirname, '../components/home/Home.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const phone = sheet.split('@container (max-width: 31.99rem) {')[1]!.split('@container')[0]!;
+    expect(phone).toMatch(/\.tiles:not\(\.stacked\) \{[^}]*overflow-x: auto/); // only the other Home has a row to push
+    expect(phone).not.toMatch(/\.stacked \{/);
+  });
+
+  describe('a report that is chosen', () => {
+    const named = (id: string) => data.after.reports.reports.find((d) => d.id === id)!.labels[locale];
+    const heading = () => host.querySelector<HTMLElement>('h2[tabindex="-1"]')!;
+
+    it('is moved to and named, and its heading has the focus; nothing moves before a choice or on Refresh', async () => {
+      await mount(<ReportsPage />, locale);
+      expect(moved).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+      await report('stock_on_hand', data.after, locale);
+      expect(heading().textContent).toContain(named('stock_on_hand'));
+      expect(document.activeElement).toBe(heading());
+      expect(moved.mock.calls).toEqual([[heading().textContent, { block: 'start', behavior: 'smooth' }]]);
+      await report('stock_on_hand', data.after, locale); // the marked one again: it is still below the list
+      expect(moved).toHaveBeenCalledTimes(2);
+      await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === reportMessages[locale].controls.refresh)!.click());
+      await settle();
+      expect(moved).toHaveBeenCalledTimes(2);
+      expect(await axeClean()).toEqual([]);
+    });
+
+    it('is there at once, without a ride, for a person who asked for less motion', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener: () => undefined, removeEventListener: () => undefined }));
+      await mount(<ReportsPage />, locale);
+      await report('stock_on_hand', data.after, locale);
+      expect(document.activeElement).toBe(heading());
+      expect(moved.mock.calls).toEqual([[heading().textContent, { block: 'start', behavior: 'auto' }]]);
+    });
+
+    it('moves nothing where it stands beside the list', async () => {
+      const wide = document.head.appendChild(document.createElement('style'));
+      wide.textContent = 'h2[tabindex="-1"] { display: none; }'; // what the stylesheet does from 48rem of width
+      await mount(<ReportsPage />, locale);
+      await report('stock_on_hand', data.after, locale);
+      expect(moved).not.toHaveBeenCalled();
+      expect(document.activeElement).not.toBe(heading());
+      wide.remove();
+      const sheet = readFileSync(join(__dirname, '../components/practice/PracticeParts.module.css'), 'utf8');
+      expect(sheet).toMatch(/@container \(min-width: 48rem\) \{\s*\.chosen \{\s*display: none;/);
+    });
   });
 
   it('home shows the bank and the cash box, what waits, and then the new balance', async () => {
@@ -168,7 +240,7 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
     const found = rows(p.tables.by_warehouse);
     expect(found[0]!.slice(0, 2)).toEqual([names[warehouse!]![locale], names[item!]![locale]]);
     expect(found).toHaveLength(26);
-    if (locale === 'en') expect(found[0]!.slice(2)).toEqual(['90', '0', '900.00']);
+    if (locale === 'en') expect(found[0]!.slice(2)).toEqual(['90', '0', '0', '900.00']);
     expect(text).toContain(p.metrics.inventory.stock_value);
   });
 
@@ -231,7 +303,7 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
     await mount(<ReportsPage />, locale);
     await report('stock_on_hand', data.after, locale);
     const named = [...table(p.tables.by_warehouse).querySelectorAll('thead th')].map((th) => /named/.test(th.className));
-    expect(named).toEqual([true, true, false, false, false]);
+    expect(named).toEqual([true, true, false, false, false, false]);
   });
 
   it('a row is named after what it is about', async () => {
@@ -315,17 +387,66 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
 describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale) => {
   const p = messages[locale].practiceHome;
   const say = {
-    en: { low: 'Items at or below their reorder level, once the goods still to deliver are taken off', overdue: '6 overdue', before: 'Before VAT', made: 'Made up', reminders: 'Payment reminders' },
-    ar: { low: 'أصناف تبلغ حد إعادة الطلب أو أقل بعد خصم المتبقي للتسليم', overdue: '6 متأخرة', before: 'قبل الضريبة', made: 'تجريبي', reminders: 'تذكيرات السداد' },
+    en: { low: 'Items low in stock', overdue: '6 overdue', before: 'Before VAT', made: 'Made up', reminders: 'Payment reminders' },
+    ar: { low: 'أصناف مخزونها منخفض', overdue: '6 متأخرة', before: 'قبل الضريبة', made: 'تجريبي', reminders: 'تذكيرات السداد' },
   }[locale];
   /** The card of a department or report figure, or the row of its table, by the figure's own name. */
   const figure = (name: string) =>
     [...host.querySelectorAll('li, tbody tr')].find((el) => el.querySelector('h3, th')?.firstChild?.textContent === name)!.textContent!;
   const phone = () => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === PHONE_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined }));
 
-  it('low stock is counted once the goods still to deliver are taken off', async () => {
-    await mount(dept('inventory'), locale);
+  const names = data.before.names as Record<string, Record<Locale, string>>;
+  const low = ['ITEM-008', 'ITEM-010', 'ITEM-012'].map((id) => names[id]![locale]);
+  /** The items the stock table marks as low, by the words of the mark. */
+  const marked = () => [...table(p.tables.by_warehouse).querySelectorAll('tbody th')].filter((th) => th.textContent!.includes(p.lowMark));
+
+  it('low stock on the stock report: named with its numbers, said in one sentence, marked in words; gone once the order is approved', async () => {
+    serve(data.before);
+    await mount(<ReportsPage />, locale);
+    let text = await report('stock_on_hand', data.before, locale);
+    expect(mine()).toEqual([p.tables.low_stock, p.tables.by_warehouse]); // the few low items first
+    expect(rows(p.tables.low_stock).map((cells) => cells[0])).toEqual(low);
+    if (locale === 'en') expect(rows(p.tables.low_stock)[2]).toEqual(['Copy paper pallet', '91', '91', '61', '41', '71']); // 61 - 41 + 71
+    expect(text).toContain(p.lowStock);
+    expect(text).toContain(p.arriving);
+    expect(text.split(p.toDeliver)).toHaveLength(2); // both tables have the column, and it is explained once
+    expect(marked().map((th) => th.textContent)).toEqual([...low, ...low].map((name) => `${name}${p.lowMark}`)); // in both warehouses
+    expect(marked().every((th) => th.querySelector('svg'))).toBe(true);
+    expect(text.split(p.line)).toHaveLength(2);
+    expect(await axeClean()).toEqual([]);
+
+    serve(data.ordered);
+    await mount(<ReportsPage />, locale);
+    text = await report('stock_on_hand', data.ordered, locale);
+    expect(mine()).toEqual([p.tables.by_warehouse]);
+    expect(marked()).toEqual([]);
+    expect(text).not.toContain(p.lowStock);
+    expect(text.split(p.line)).toHaveLength(2); // the page's own line, once, also on the stock report
+    const arriving = (from: Answer) => rowsOf(from).reduce((sum, row) => sum + (row[4] as number), 0);
+    expect(arriving(data.ordered)).toBeGreaterThan(arriving(data.before)); // what was approved is ordered now
+  });
+
+  it('low stock on Inventory: how many, which ones, and the way to the approval that waits', async () => {
+    serve(data.before);
+    const text = await mount(dept('inventory'), locale);
     expect(figure(say.low)).toContain('3');
+    expect(figure(say.low)).toContain(p.lowShort);
+    expect(figure(p.metrics.inventory.items_in_stock)).not.toContain(p.lowShort);
+    expect(rows(p.tables.low_stock).map((cells) => cells[0])).toEqual(low);
+    expect(text).toContain(p.lowStock);
+    expect(links()).toContain('/approvals/');
+    serve(data.ordered);
+    await mount(dept('inventory'), locale);
+    expect(figure(say.low)).toContain('0');
+    expect(titles()).not.toContain(p.tables.low_stock);
+  });
+
+  it('more promised than there is and is ordered shows as less than nothing left', async () => {
+    const copy = structuredClone(data.before) as Loose;
+    copy.departments.tables.inventory[0].rows[0][1] = -920;
+    serve(copy);
+    await mount(dept('inventory'), locale);
+    expect(rows(p.tables.low_stock)[0]![1]).toMatch(/-920$/);
   });
 
   it('the made-up stock and cash are called so in one word', () => {
@@ -512,13 +633,13 @@ describe('a part that is broken', () => {
     expect(host.textContent).toContain(messages.en.practiceHome.partFailed);
     expect(await axeClean()).toEqual([]);
   };
-  const stock = (a: Loose) => a.reports.tables.stock_on_hand[0];
+  const stock = (a: Loose) => a.reports.tables.stock_on_hand.find((t: Loose) => t.id === 'by_warehouse');
 
   it.each<[string, (a: Loose) => void]>([
-    ['a float for money', (a) => (stock(a).rows[3][4] = 12.5)],
+    ['a float for money', (a) => (stock(a).rows[3][5] = 12.5)],
     ['a short row', (a) => stock(a).rows[3].pop()],
     ['an unknown column', (a) => (stock(a).columns[0].id = 'colour')],
-    ['another unit', (a) => (stock(a).columns[4].unit = 'count')],
+    ['another unit', (a) => (stock(a).columns[5].unit = 'count')],
     ['an id with no name', (a) => (stock(a).rows[0][0] = 'wh_nowhere')],
     ['no names at all', (a) => delete a.names],
     ['a negative quantity', (a) => (stock(a).rows[3][2] = -1)],

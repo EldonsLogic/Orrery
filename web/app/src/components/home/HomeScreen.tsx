@@ -10,8 +10,7 @@ import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
 import { PracticeState } from '../../home/PracticeState';
-import { BrokenPart, GoTo } from '../practice/PracticeParts';
-import { WaitingCall } from '../practice/WaitingCall';
+import { BrokenPart, GoTo, PracticeNotice } from '../practice/PracticeParts';
 import type { Cash } from '../../home/practiceParts';
 import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
@@ -304,7 +303,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       {practice && practice.state !== 'ready' ? (
         <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message, again: practice.again } : { kind: practice.state }} retry={() => window.location.reload()} />
       ) : null}
-      {mine ? <WaitingCall count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
+      {mine ? <PracticeNotice count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
 
       {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
@@ -327,7 +326,8 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             </h2>
             {data.simulated && !mine ? <span className={styles.caption}>{t('kpis.simulated')}</span> : null}
           </div>
-          <ul role="list" className={styles.tiles} tabIndex={0} aria-labelledby="kpi-title">
+          {/* The practice company's three stand under each other on a phone, so nothing scrolls and nothing takes the keyboard. */}
+          <ul role="list" className={cx(styles.tiles, mine && styles.stacked)} tabIndex={mine ? undefined : 0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
               <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && mine.waiting > 0} />
             ))}

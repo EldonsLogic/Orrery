@@ -27,6 +27,44 @@
   line-height: var(--text-caption-line-ar);
 }
 
+/* Above the figures: that they are made up, in plain text. */
+.line {
+  margin: 0;
+  max-inline-size: var(--measure);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .line {
+  line-height: var(--text-small-line-ar);
+}
+
+/* The chosen report by name, where the list stands above it: the page moves here after a choice. Beside the list it is not needed. */
+.chosen {
+  margin: 0;
+  scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-2));
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .chosen {
+  line-height: var(--text-h3-line-ar);
+}
+
+.chosen:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+@container (min-width: 48rem) {
+  .chosen {
+    display: none;
+  }
+}
+
 .beside {
   display: grid;
   gap: var(--space-0_5);
@@ -44,6 +82,18 @@
 
 .wait {
   color: var(--color-text);
+}
+
+/* A long heading takes a second line, so that six columns fit beside the list of reports. */
+.table thead th {
+  white-space: normal;
+}
+
+/* Under the name of a low item. */
+.table .low {
+  display: flex;
+  inline-size: fit-content;
+  margin-block-start: var(--space-0_5);
 }
 
 /* On a phone two columns of names leave room for a figure beside them. */

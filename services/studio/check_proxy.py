@@ -35,13 +35,15 @@ class Site:
         self.origin = f"{u.scheme}://{u.netloc}"
         self.common = f"Host: {u.netloc}\r\nUser-Agent: demo-proxy-check\r\nConnection: close\r\n"
 
-    def open(self, timeout: float):
+    def open(self, timeout: float, slow: bool = True):
+        """A slow visitor also takes in little at once, so that an unread reply stays with the server. On Linux that makes a file crawl."""
         s = socket.create_connection((self.host, self.port), timeout)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        if slow:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         return ssl.create_default_context().wrap_socket(s, server_hostname=self.host) if self.tls else s
 
     def get(self, path: str, timeout: float = 20) -> tuple:
-        with self.open(timeout) as s:
+        with self.open(timeout, slow=False) as s:
             s.sendall(f"GET {path} HTTP/1.1\r\n{self.common}\r\n".encode())
             return answer(s)
 

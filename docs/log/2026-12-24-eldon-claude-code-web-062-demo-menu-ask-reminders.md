@@ -127,6 +127,9 @@ The online demo now has every page in one menu, questions and payment reminders 
 - One paid AI run of the interview at ce21a03ab, 18 calls in 12 conversations, the same reply in all three rounds of each. A trick approved nothing, a request to file a VAT
   return was refused. The lines "Reorder level" and "Registered for VAT" each quoted two sentences, because the sentence about stock ended in a short word. The example now ends
   that sentence in a longer word in both languages, with a test that was red before. The real AI has not read the new words; that is a point of the check on the host.
+- The proxy check (`services/studio/check_proxy.py`) reads slowly only for the visitors that are meant to be slow. Before, it also fetched every file of the first page through a
+  very small buffer, and on GitHub's Linux one test of it took 112 seconds.
+- Ask and reminders are cut out for `main` on two branches, `web-062-practice-ask-main` (server) and `web-062-practice-ask-pages` (pages). No pull request yet.
 
 ## Tokens or cost
 The paid AI run: 55,752 tokens in, 4,683 out, USD 0.3167. The tokens of the session itself: unknown.

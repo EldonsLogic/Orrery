@@ -32,7 +32,8 @@ _ENTITY_PHASE = {"entity.set_property": 6, "entity.quarantine": 16}
 
 def _plan_rule_only():
     """BPL-033 slice 2: the engine backend refuses the properties it does not write with the same code as the allow-list
-    rule these tests pin. The controls switch the backend's own refusal off, so they still see only this rule."""
+    rule these tests pin. The controls, and (fix round 1) the refusal checks on fields and relations, switch the
+    backend's own refusal off, so on the engine adapter too they see only this rule: breaking it turns them red."""
     return mock.patch("change_engine.adapter.frappe_backend.unbuilt_definition_reason", return_value=None)
 
 
@@ -89,7 +90,8 @@ class _Base(_AdapterPlanBase):
         for name, adapter in self._adapters():
             rev = self._seed_with_fields(adapter, f"idemp_f7_{tag}_{name}")
             for i, step in enumerate(steps):
-                with self.subTest(adapter=name, kind=step["kind"], pointer=step["pointer"], prop=step["params"].get("property")):
+                with self.subTest(adapter=name, kind=step["kind"], pointer=step["pointer"], prop=step["params"].get("property")), \
+                        _plan_rule_only():
                     self._assert_refused(adapter, name, rev, step, f"{tag}{i}", apply=apply)
 
     def _assert_refused(self, adapter, name: str, rev: dict, step: dict, tag: str, *, apply: bool = False) -> None:
@@ -351,7 +353,7 @@ class TestPropertyMustBeAPointer(_Base):
             self._seed_with_relation(adapter, f"idemp_f7_ptr_{name}")
             site = adapter._need_site(adapter.store.get_site(TENANT))
             for step in cases:
-                with self.subTest(adapter=name, kind=step["kind"], prop=step["params"]["property"]):
+                with self.subTest(adapter=name, kind=step["kind"], prop=step["params"]["property"]), _plan_rule_only():
                     self.assertEqual(adapter._judge(site, step, {"customer"})[:2], ("blocked", "unsupported_value_type"))
 
     def test_nested_options_and_target_refused_on_relations(self) -> None:
@@ -362,7 +364,7 @@ class TestPropertyMustBeAPointer(_Base):
             with _plan_rule_only():
                 self.assertNotEqual(adapter._judge(site, _rel_step("/labels/en"), {"customer"})[1], "unsupported_value_type")
             for prop in ("/options/0", "/options/x/y", "/target/x"):
-                with self.subTest(adapter=name, prop=prop):
+                with self.subTest(adapter=name, prop=prop), _plan_rule_only():
                     self.assertEqual(adapter._judge(site, _rel_step(prop), {"customer"})[:2], ("blocked", "unsupported_value_type"))
 
 
@@ -391,7 +393,7 @@ class TestSettablePropertiesAllowList(_Base):
             with _plan_rule_only():
                 self.assertNotEqual(adapter._judge(site, _rel_step("/labels/en"), {"customer"})[1], "unsupported_value_type")
             for step in steps + [_rel_step(p) for p in relation]:
-                with self.subTest(adapter=name, kind=step["kind"], prop=step["params"]["property"]):
+                with self.subTest(adapter=name, kind=step["kind"], prop=step["params"]["property"]), _plan_rule_only():
                     self.assertEqual(adapter._judge(site, step, {"customer"})[:2], ("blocked", "unsupported_value_type"))
 
     def test_allow_lists_match_the_blueprint_schema(self) -> None:

@@ -36,7 +36,11 @@ would lock it (F2, F5 on #917).
   `/target`, `/onDelete`, `/id`, `/labels/ar` (the engine holds one label, the English one). `/labels` writes `en`.
 - A set from nothing, or an unset, of a property the engine cannot unset is refused (its undo would fail and lock).
 - "Placed by the adapter" read on the engine: own type's DocField, entity-field journal `created`, or an `APPLIED`
-  audit row of a `dep_cf_` deployment for this site (covers sites built before this slice).
+  audit row of a `dep_cf_` deployment for this site (covers sites built before this slice). Fix round 1 replaced this:
+  see below.
+- Correction (fix round 1): `/indexed`, `/hidden`, `/description` and `/label` are not Blueprint field properties, so
+  the SEC-022 allow-list refuses them at plan before the backend is asked; "held only" applies to `/unique` alone. The
+  unset was delete then write, and the delete was not the guarded writer; fix round 1 made it one write or one delete.
 
 ## Tests
 - BPL-033 (5 files), BPL-027, BPL-008 and the set_property suites; then the whole engine test folder without the bench
@@ -50,3 +54,20 @@ Unknown.
 ## Next step
 - BPL-033 slice 3: in-place fix of an old `stock_on_hand` binding; #402 undo cases after a clean refusal; Lows 5 and 7
   (not examined in this slice).
+
+## Fix round 1 of #938 (coordinator 234, review by Claude Sonnet 5.5; builder Claude Opus 5.5)
+- M1: "placed" counts only for the Custom Field the engine holds now: an `APPLIED` `dep_cf_` audit row of this site
+  (or its older host-name alias) finalized no earlier than that field's `creation`; no readable creation time is
+  refused. The entity-field journal is no proof of its own any more (no time column; its fields come through the same
+  guarded writer, so they keep passing on the audit row; since 88fd78aee a journal row is written only for a field
+  the same step then creates through it). Both times are taken to UTC: `creation` from the site's zone (System
+  Settings), `NOW(6)` by the database offset read now; unknown is not placed. Bench: the real reads.
+- M3: the audit read is one narrow `SELECT` (no `LIKE`); prefix, status, site, type and field are checked again in
+  Python with exact case. A test runs the statement on sqlite3 with case-blind columns, case by case.
+- M2: the SEC-022 field and relation refusal checks switch the backend's own refusal off on the engine adapter too.
+- M4 (the coordinator's choice under the partner's delegation; Eldon confirms in his line-by-line read): a refused
+  `/type` passes and writes nothing when the engine field already holds the target type (read at plan, readiness and
+  execute); its undo during compensation puts back the record alone (also a held `/unique`). An older site rolls back
+  a recorded `/type` string to text whole; the attachment site's rollback now also applies (the engine holds Data).
+- Lows: an unset is one write or one delete, never both; a test for the `entity.quarantine` line in `execute_step`;
+  README and this log corrected (see Decisions).

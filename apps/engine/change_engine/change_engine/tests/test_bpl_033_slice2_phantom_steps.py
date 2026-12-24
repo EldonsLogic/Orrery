@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import copy
 import json
+import sqlite3
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -329,10 +331,54 @@ class TestFieldNotPlacedByTheAdapter(UndoSite):
                                                                         target=self.revision))})
         self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]], [("blocked", "protected_subject")])
 
+    def type_change(self, field_id: str, before: str, after: str) -> dict:
+        def step(b: str, a: str) -> dict:
+            out = full_step(1, "field.set_property", f"/entities/customer/fields/{field_id}", {}, 6, parent="customer",
+                            impact="data_shape", ddl="semantic")
+            out["params"] = {"property": "/type", "before": b, "after": a}
+            return out
+        return artifact([step(before, after)], base=revision(self.revision), target=self.revision + 1,
+                        inverse=artifact([step(after, before)], kind="inverse", base=revision(self.revision + 1),
+                                         target=self.revision))
+
+    def test_a_type_the_engine_already_holds_on_a_hand_field_is_still_refused_everywhere(self) -> None:
+        """Fix round 1: the held-type pass (M4) never reopens D2: a hand field (Data) asked to be `email` (also Data)."""
+        art = self.type_change("hand", "string", "email")
+        before = engine_view(self.eng)
+        plan = self.call("plan", {"artifact": art})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]], [("blocked", "protected_subject")])
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, art["steps"]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, art["steps"][0])):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual(err.exception.details.get("reasonCode"), "protected_subject")
+        self.assertEqual(engine_view(self.eng), before)
+
+    def test_a_forward_type_change_between_two_types_the_engine_holds_alike_writes_nothing(self) -> None:
+        """Disclosed in the PR (For Eldon): `string` and `email` are both a Data field with no options on the engine, so
+        a forward `/type` between them passes (gated), writes nothing and the record follows."""
+        before = engine_view(self.eng)
+        out = self.run_artifact(self.type_change("vat_number", "string", "email"), "idemp_bpl033_s2_email")
+        self.assertEqual(out["status"], "applied", out)
+        self.assertEqual(engine_view(self.eng), before)
+        self.assertEqual(record_field(self, "customer", "vat_number")["type"], "email")
+
     def test_a_missing_field_is_refused(self) -> None:
         with self.assertRaises(FrappeBackendError) as err:
             self.backend.check_ready(bpl027.TENANT, [default_step("nowhere", "today")])
         self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+
+
+def rollback(case: UndoSite, art: dict, key: str) -> dict:
+    """Roll `art` back with both approvals (a `/type` step is gated)."""
+    return case.call("rollback", {"idempotencyKey": key, "forwardArtifact": art, "reason": "owner_request",
+                                  "approvals": {"rollbackApproved": "01J00000000000000000000060",
+                                                "gateApproved": "01J00000000000000000000061"}})
+
+
+def record_field(case: UndoSite, entity_id: str, field_id: str) -> dict:
+    config = case.adapter.store.get_site(bpl027.TENANT).config
+    return next(f for e in config["entities"] if e["id"] == entity_id for f in e["fields"] if f["id"] == field_id)
 
 
 def type_step(after, seq: int = 1, before="string") -> dict:
@@ -364,8 +410,12 @@ class TestOlderSiteWithAnAttachmentType(UndoSite):
         self.built.append(art)
         self.revision += 1
 
-    def test_setting_the_type_back_is_refused_at_plan(self) -> None:
-        self.assert_refused_at_plan(self.forward(type_step("string", before="attachment"), type_step("attachment", 2)))
+    def test_setting_the_type_back_the_engine_holds_writes_nothing_and_compensates(self) -> None:
+        """Fix round 1 (M4): the engine field (Data) holds `string`, so setting the type back passes and writes nothing;
+        when a later step fails, its undo puts back the record alone and the site ends compensated (was: refused)."""
+        self.assert_compensated(self.forward(type_step("string", before="attachment"), type_step("attachment", 2)),
+                                engine_view(self.eng))
+        self.assertEqual(record_field(self, "customer", "vat_number")["type"], "attachment")
 
     def test_removing_the_field_is_refused_at_plan(self) -> None:
         removal = full_step(1, "field.quarantine", "/entities/customer/fields/vat_number", ATTACHMENT_FIELD, 15,
@@ -384,8 +434,25 @@ class TestOlderSiteWithAnAttachmentType(UndoSite):
         removal = full_step(1, "entity.quarantine", "/entities/customer", held, 16, impact="destructive")
         self.assert_refused_at_plan(self.forward(removal, entity_add(held, seq=2)))
 
-    def test_its_rollback_is_refused(self) -> None:
-        self.assert_refused_at_plan(self.built[-1], operation="rollback")
+    def test_its_rollback_puts_the_record_back_on_what_the_engine_holds(self) -> None:
+        """Fix round 1 (M4): the rollback sets `/type` back to `string`, which the engine field (Data) still holds, so it
+        writes nothing and the record follows the engine. On main this rollback also applied with nothing written."""
+        before = engine_view(self.eng)
+        out = rollback(self, self.built[-1], "idemp_bpl033_s2_attachment_rb")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self.assertEqual(record_field(self, "customer", "vat_number")["type"], "string")
+        self.assertEqual(engine_view(self.eng), before)
+
+    def test_removing_its_entity_is_refused_on_execute_before_any_write(self) -> None:
+        """The second line in `execute_step` (the plan refuses first): nothing written, the refusal is clean."""
+        held = {**entity("customer"), "fields": [ATTACHMENT_FIELD]}
+        removal = full_step(1, "entity.quarantine", "/entities/customer", held, 16, impact="destructive")
+        before = engine_view(self.eng)
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, removal)
+        self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertTrue(err.exception.side_effect_free)
+        self.assertEqual(engine_view(self.eng), before)
 
 
 class TestOwnType(UndoSite):
@@ -457,6 +524,352 @@ class TestCompensationPutsBackTheRecord(UndoSite):
         self.adapter.fault("execute", step_seq=2)
         out = self.run_artifact(self.forward(label("vat_number", "y"), label("y", "z", 2)), "idemp_bpl033_s2_hash")
         self.assertEqual((out["status"], out["site"]["state"]), ("recovery_required", "recovery_required"), out)
+
+
+# --- Fix round 1 of #938 -------------------------------------------------------------------------------------------
+
+AUDIT = "tabChange Engine Audit"
+FIELD = ("Customer", "custom_vat_number")
+
+
+class _PlacedSite(UndoSite):
+    """`vat_number` placed by `entity.add` on the existing Customer type (an entity-field journal row and the guarded
+    writer's audit row)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add({**entity("customer", ("vat_number", "string"))})]], old_code=False)
+        self.alias = self.backend.site_resolver.resolve(bpl027.TENANT)
+
+    def placed(self) -> bool:
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            return self.backend._adapter_placed(f, bpl027.TENANT, *FIELD)
+
+    def site_rows(self, table: str) -> dict:
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            return f.current_site_db().rows[table]
+
+    def audit_rows(self) -> list[dict]:
+        return [r for r in self.site_rows(AUDIT).values() if (r.get("doctype"), r.get("fieldname")) == FIELD]
+
+    def make_again_by_hand(self) -> None:
+        rows = self.site_rows("tabCustom Field")
+        del rows[next(k for k, r in rows.items() if (r["dt"], r["fieldname"]) == FIELD)]
+        place_by_hand(self.backend, FIELD[1])
+
+    def assert_refused_everywhere(self, code: str = "protected_subject") -> None:
+        step = default_step("vat_number", "today", before=None)
+        inverse = artifact([default_step("vat_number", None, before="today")], kind="inverse",
+                           base=revision(self.revision + 1), target=self.revision)
+        before = engine_view(self.eng)
+        plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision), target=self.revision + 1,
+                                                       inverse=inverse)})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]], [("blocked", code)])
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual(err.exception.details.get("reasonCode"), code)
+        self.assertEqual(engine_view(self.eng), before)
+
+
+class TestPlacedMeansTheFieldOnTheEngineNow(_PlacedSite):
+    """M1 and M3: "placed by the adapter" counts only for the Custom Field the engine holds now, created no later than an
+    `APPLIED` `dep_cf_` audit row of this site was finalized."""
+
+    def test_a_field_the_adapter_placed_through_the_journal_passes(self) -> None:
+        journal = self.site_rows("tabChange Engine Entity Field")
+        self.assertIn(("Customer", "custom_vat_number", "created"),
+                      {(r.get("doctype"), r.get("fieldname"), r.get("status")) for r in journal.values()})
+        self.assertTrue(self.placed())
+
+    def test_a_field_deleted_and_made_again_by_hand_is_refused_everywhere(self) -> None:
+        self.make_again_by_hand()
+        self.assertEqual(len([r for r in self.audit_rows() if r["status"] == "APPLIED"]), 1, "the old row is still there")
+        self.assertFalse(self.placed())
+        self.assert_refused_everywhere()
+
+    def test_a_field_with_no_readable_creation_time_is_refused(self) -> None:
+        for value in (None, "", "not a time"):
+            with self.subTest(creation=value):
+                row = next(r for r in self.site_rows("tabCustom Field").values() if (r["dt"], r["fieldname"]) == FIELD)
+                row["creation"] = value
+                self.assertFalse(self.placed())
+
+    def applied_row(self) -> dict:
+        return next(r for r in self.audit_rows() if r["status"] == "APPLIED")
+
+    def test_the_older_host_name_alias_still_counts_and_another_site_does_not(self) -> None:
+        row = self.applied_row()
+        row["site_id"] = self.alias
+        self.assertTrue(self.placed(), "a row written before CE-SEC-008 under the site's host name")
+        row["site_id"] = "other-tenant.localhost"
+        self.assertFalse(self.placed())
+
+    def test_only_an_applied_field_deployment_counts(self) -> None:
+        row = self.applied_row()
+        for key, value in (("status", "PREPARED"), ("status", "applied"), ("deployment_id", "dep_ps_1"),
+                           ("deployment_id", "DEP_CF_1"), ("deployment_id", "xdep_cf_1")):
+            with self.subTest(**{key: value}):
+                saved = row[key]
+                row[key] = value
+                self.assertFalse(self.placed())
+                row[key] = saved
+        self.assertTrue(self.placed())
+
+    def site_db(self):
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            return f.current_site_db()
+
+    def field_row(self) -> dict:
+        return next(r for r in self.site_rows("tabCustom Field").values() if (r["dt"], r["fieldname"]) == FIELD)
+
+    def test_a_site_ahead_of_the_database_still_places_its_own_field(self) -> None:
+        """The engine stamps `creation` in the site's time zone (Asia/Riyadh, UTC+3), the audit row's `NOW(6)` is in the
+        database's (UTC): both are taken to UTC, so the field is still ours, and one made again by hand is not."""
+        self.assertEqual(self.site_db().singles["System Settings"]["time_zone"], "Asia/Riyadh")  # the `sa` country pack
+        self.assertGreater(self.field_row()["creation"], self.applied_row()["updated_at"], "as written, not in UTC")
+        self.assertTrue(self.placed())
+        self.make_again_by_hand()
+        self.assertFalse(self.placed())
+
+    def test_a_database_session_ahead_of_utc_still_places_the_field(self) -> None:
+        site = self.site_db()
+        site.db_utc_offset_seconds = 3 * 3600
+        for row in self.audit_rows():
+            row["updated_at"] += timedelta(hours=3)
+        self.assertTrue(self.placed())
+        self.make_again_by_hand()
+        self.assertFalse(self.placed())
+
+    def test_an_unknown_time_zone_or_offset_is_refused(self) -> None:
+        site = self.site_db()
+        zone_now = site.singles["System Settings"]["time_zone"]
+        for zone in ("", None, "Mars/Base"):
+            with self.subTest(zone=zone):
+                site.singles["System Settings"]["time_zone"] = zone
+                self.assertFalse(self.placed())
+        site.singles["System Settings"]["time_zone"] = zone_now
+        for offset in (None, "0", True):
+            with self.subTest(offset=offset):
+                site.db_utc_offset_seconds = offset
+                self.assertFalse(self.placed())
+        site.db_utc_offset_seconds = 0
+        self.assertTrue(self.placed())
+
+    def test_a_journal_row_alone_is_no_proof(self) -> None:
+        """The journal holds no time, so a field journaled `created` whose audit row is gone is not shown to be ours."""
+        rows = self.site_rows(AUDIT)
+        for key in [k for k, r in rows.items() if (r.get("doctype"), r.get("fieldname")) == FIELD]:
+            del rows[key]
+        self.assertFalse(self.placed())
+        self.assert_refused_everywhere()
+
+    def test_a_hand_field_with_only_a_property_setter_row_is_refused(self) -> None:
+        """An older adapter changed a hand field (a `dep_ps_` row, finalized after the field was made): not placed."""
+        place_by_hand(self.backend, "custom_hand")
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            later = f.current_site_db().now()
+        self.site_rows(AUDIT)["dep_ps_hand"] = {
+            "name": "dep_ps_hand", "deployment_id": "dep_ps_hand", "site_id": bpl027.TENANT, "doctype": "Customer",
+            "fieldname": "custom_hand", "status": "APPLIED", "created_at": later, "updated_at": later}
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            self.assertFalse(self.backend._adapter_placed(f, bpl027.TENANT, "Customer", "custom_hand"))
+
+
+class TestPlacedSqlRunsOnSqlite(_PlacedSite):
+    """M3: the audit statement `_adapter_placed` sends, run as written on sqlite3 (`%s` as `?`), on a table with the
+    audit table's columns whose text columns ignore case (`COLLATE NOCASE`, as a MariaDB `_ci` collation would). What only
+    MariaDB can prove: its real collation and DATETIME(6) comparison, and that the Custom Field `creation` (the engine's
+    Python clock, in the site's time zone) and the audit row's `NOW(6)` (the database session's time zone) are on one
+    clock (UNVERIFIED; a site ahead of the database refuses its own fields, one behind lets a field made again by hand
+    within the offset pass)."""
+
+    COLUMNS = ("name", "deployment_id", "site_id", "doctype", "fieldname", "status", "created_at", "updated_at")
+
+    def run_on_sqlite(self, rows: list[tuple], read_ids: tuple) -> tuple[bool, list]:
+        con = sqlite3.connect(":memory:")
+        con.execute(f"CREATE TABLE `{AUDIT}` (" + ", ".join(f"{c} TEXT COLLATE NOCASE" for c in self.COLUMNS) + ")")
+        con.executemany(f"INSERT INTO `{AUDIT}` VALUES ({', '.join('?' * len(self.COLUMNS))})", rows)
+        seen: list = []
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            real = f.db.sql
+
+            def sql(query, params=None, *a, **k):
+                if query.startswith("SELECT deployment_id"):
+                    seen.append((query, params))
+                    return con.execute(query.replace("%s", "?"), params).fetchall()
+                return real(query, params, *a, **k)
+
+            with mock.patch.object(f.db, "sql", sql), \
+                    mock.patch("change_engine.adapter.frappe_backend._read_site_ids", return_value=read_ids):
+                placed = self.backend._adapter_placed(f, bpl027.TENANT, *FIELD)
+        con.close()
+        return placed, seen
+
+    def test_each_part_of_the_statement(self) -> None:
+        late, early = "2030-01-01 00:00:00", "2020-01-01 00:00:00"
+        good = ("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "APPLIED", early, late)
+        cases = {
+            "this site": (good, (bpl027.TENANT,), True),
+            "the alias": (("r1", "dep_cf_1", self.alias, *FIELD, "APPLIED", early, late), (bpl027.TENANT, self.alias), True),
+            "the alias not read": (("r1", "dep_cf_1", self.alias, *FIELD, "APPLIED", early, late), (bpl027.TENANT,), False),
+            "another site": (("r1", "dep_cf_1", "t_b", *FIELD, "APPLIED", early, late), (bpl027.TENANT,), False),
+            "the site in other case": (("r1", "dep_cf_1", bpl027.TENANT.upper(), *FIELD, "APPLIED", early, late),
+                                       (bpl027.TENANT,), False),
+            "the type in other case": (("r1", "dep_cf_1", bpl027.TENANT, "CUSTOMER", FIELD[1], "APPLIED", early, late),
+                                       (bpl027.TENANT,), False),
+            "another field": (("r1", "dep_cf_1", bpl027.TENANT, FIELD[0], "custom_x", "APPLIED", early, late),
+                              (bpl027.TENANT,), False),
+            "prepared": (("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "PREPARED", early, late), (bpl027.TENANT,), False),
+            "evidence": (("r1#b", "dep_cf_1#baseline", bpl027.TENANT, *FIELD, "EVIDENCE_BASELINE", early, late),
+                         (bpl027.TENANT,), False),
+            "a property setter": (("r1", "dep_ps_1", bpl027.TENANT, *FIELD, "APPLIED", early, late), (bpl027.TENANT,), False),
+            "the prefix in other case": (("r1", "DEP_CF_1", bpl027.TENANT, *FIELD, "APPLIED", early, late),
+                                         (bpl027.TENANT,), False),
+            "an underscore wildcard": (("r1", "depxcfx1", bpl027.TENANT, *FIELD, "APPLIED", early, late),
+                                       (bpl027.TENANT,), False),
+            "finalized before the field": (("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "APPLIED", early, early),
+                                           (bpl027.TENANT,), False),
+            "never finalized": (("r1", "dep_cf_1", bpl027.TENANT, *FIELD, "APPLIED", early, None), (bpl027.TENANT,), False),
+        }
+        for name, (row, read_ids, expected) in cases.items():
+            with self.subTest(case=name):
+                placed, seen = self.run_on_sqlite([row], read_ids)
+                self.assertEqual(placed, expected)
+                self.assertEqual(seen[0][1], (*read_ids, *FIELD), "the site ids, the type and the field, as parameters")
+                self.assertNotIn("LIKE", seen[0][0].upper())
+
+
+def type_and_label(type_after: str, label_after: str, type_before: str = "string", label_before: str = "x") -> list:
+    kind = full_step(1, "field.set_property", "/entities/customer/fields/vat_number", {}, 6, parent="customer",
+                     impact="data_shape", ddl="semantic")
+    kind["params"] = {"property": "/type", "before": type_before, "after": type_after}
+    label = full_step(2, "field.set_property", "/entities/customer/fields/vat_number", {}, 6, parent="customer")
+    label["params"] = {"property": "/labels/en", "before": label_before, "after": label_after}
+    return [kind, label]
+
+
+def older_engine_takes_type():
+    """How an older site took `/type`: answered applied and wrote nothing (every other step as today)."""
+    real = FrappeRuntimeBackend.execute_step
+
+    def execute_step(self, tenant_id, step):
+        if (step.get("params") or {}).get("property") != "/type":
+            real(self, tenant_id, step)
+    return mock.patch.object(FrappeRuntimeBackend, "execute_step", execute_step)
+
+
+class TestOlderSiteRollsBackATypeTheEngineHolds(UndoSite):
+    """M4 (the coordinator's choice under the partner's delegation, for Eldon's line-by-line read): an older site recorded
+    `/type` string to text and wrote nothing. Its rollback sets the type the engine still holds, so it passes, writes
+    nothing for that step and the record follows the engine; the label step of the same artifact is written back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add({**entity("customer", ("vat_number", "string"))})]], old_code=False)
+        back = type_and_label("string", "x", type_before="text", label_before="y")
+        self.old = artifact(type_and_label("text", "y"), base=revision(self.revision), target=self.revision + 1,
+                            inverse=artifact(back, kind="inverse", base=revision(self.revision + 1), target=self.revision))
+        with OLD_CODE, older_engine_takes_type():
+            self.assertEqual(self.run_artifact(self.old, "idemp_bpl033_s2_old_type")["status"], "applied")
+        self.revision += 1
+        self.assertEqual(record_field(self, "customer", "vat_number")["type"], "text")
+        self.assertEqual(self.eng.get_meta(FIELD[0]).get_field(FIELD[1]).fieldtype, "Data")
+
+    def test_it_rolls_back_whole(self) -> None:
+        out = rollback(self, self.old, "idemp_bpl033_s2_old_type_rb")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        held = self.eng.get_meta(FIELD[0]).get_field(FIELD[1])
+        self.assertEqual((held.fieldtype, held.label), ("Data", "x"))
+        self.assertEqual((record_field(self, "customer", "vat_number")["type"],
+                          record_field(self, "customer", "vat_number")["labels"]["en"]), ("string", "x"))
+
+    def test_a_later_failing_step_compensates_without_writing_the_type(self) -> None:
+        """The held step wrote nothing, so its undo puts back the record alone; the site ends compensated and ready."""
+        before, record = engine_view(self.eng), copy.deepcopy(self.adapter.store.get_site(bpl027.TENANT).config)
+        self.adapter.fault("execute", step_seq=2)
+        out = rollback(self, self.old, "idemp_bpl033_s2_old_type_comp")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(engine_view(self.eng), before)
+        self.assertEqual(self.adapter.store.get_site(bpl027.TENANT).config, record)
+
+    def test_an_engine_holding_another_type_is_refused(self) -> None:
+        row = next(r for r in self.site_rows_custom_field() if (r["dt"], r["fieldname"]) == FIELD)
+        row["fieldtype"] = "Int"
+        self.assert_rollback_refused()
+
+    def test_a_field_the_engine_no_longer_holds_is_refused(self) -> None:
+        rows = self.site_rows_custom_field(as_dict=True)
+        del rows[next(k for k, r in rows.items() if (r["dt"], r["fieldname"]) == FIELD)]
+        self.assert_rollback_refused()
+
+    def test_a_type_with_options_on_the_engine_is_refused(self) -> None:
+        row = next(r for r in self.site_rows_custom_field() if (r["dt"], r["fieldname"]) == FIELD)
+        row["options"] = "Email"
+        self.assert_rollback_refused()
+
+    def site_rows_custom_field(self, as_dict: bool = False):
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            rows = f.current_site_db().rows["tabCustom Field"]
+        return rows if as_dict else list(rows.values())
+
+    def assert_rollback_refused(self) -> None:
+        before = engine_view(self.eng)
+        out = rollback(self, self.old, "idemp_bpl033_s2_old_type_refused")
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", "unsupported_value_type"),
+                         out)
+        self.assertEqual(engine_view(self.eng), before)
+        self.assertEqual(record_field(self, "customer", "vat_number")["type"], "text")
+        step = copy.deepcopy(type_and_label("string", "x", type_before="text")[0])
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+
+
+class TestAnUnsetIsOneWriteOrOneDelete(UndoSite):
+    """Low: an unset of a property the field was created with (default "d") writes the unset value over the setter; it
+    never deletes the setter first, so a failing write leaves the engine as it was."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add(CUSTOMER)]], old_code=False)
+        out = self.run_artifact(artifact([default_step("vat_number", "e", before="d")], base=revision(self.revision),
+                                         target=self.revision + 1,
+                                         inverse=artifact([default_step("vat_number", "d", before="e")], kind="inverse",
+                                                          base=revision(self.revision + 1), target=self.revision)),
+                                "idemp_bpl033_s2_unset_seed")
+        self.assertEqual(out["status"], "applied", out)
+
+    def test_a_failing_unset_leaves_the_setter(self) -> None:
+        before = engine_view(self.eng)
+        boom = FrappeBackendError("engine_unavailable", stage="execute")
+        with mock.patch.object(FrappeRuntimeBackend, "_apply_property_setter", side_effect=boom), \
+                mock.patch.object(FrappeRuntimeBackend, "_delete_property_setter") as delete:
+            with self.assertRaises(FrappeBackendError):
+                self.backend.execute_step(bpl027.TENANT, default_step("vat_number", None, before="e"))
+        delete.assert_not_called()
+        self.assertEqual(engine_view(self.eng), before)
+        self.assertEqual(self.eng.get_meta(FIELD[0]).get_field(FIELD[1]).default, "e")
+
+    def test_an_unset_whose_created_value_cannot_be_read_is_refused_before_any_write(self) -> None:
+        """A second line behind the placed check (a placed field has a readable row): no row, no write, no delete."""
+        before = engine_view(self.eng)
+        with mock.patch.object(FrappeRuntimeBackend, "_created_value", return_value=(False, None)), \
+                mock.patch.object(FrappeRuntimeBackend, "_apply_property_setter") as write, \
+                mock.patch.object(FrappeRuntimeBackend, "_delete_property_setter") as delete:
+            with self.assertRaises(FrappeBackendError) as err:
+                self.backend.execute_step(bpl027.TENANT, default_step("vat_number", None, before="e"))
+        self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        write.assert_not_called()
+        delete.assert_not_called()
+        self.assertEqual(engine_view(self.eng), before)
+
+    def test_the_unset_writes_the_unset_value(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, default_step("vat_number", None, before="e"))
+        self.assertEqual(self.eng.get_meta(FIELD[0]).get_field(FIELD[1]).default, "")
 
 
 if __name__ == "__main__":

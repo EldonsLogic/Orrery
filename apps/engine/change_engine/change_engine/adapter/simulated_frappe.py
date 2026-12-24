@@ -14,6 +14,8 @@ import copy
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from typing import Any
 
@@ -244,7 +246,22 @@ class SimulatedSiteDB:
         self.auth_table: dict[str, str] = {}
         self.email_queue: list[dict[str, Any]] = []
         self.cleared_caches: list[str] = []
+        self._ticks = 0
+        self.db_utc_offset_seconds = 0  # the database session's time zone offset (`NOW()` minus `UTC_TIMESTAMP()`)
         self._init_core_tables()
+
+    def now(self) -> datetime:
+        """The database's `NOW(6)`: one clock in UTC, strictly increasing, one second a reading, shown in the database
+        session's time zone (`db_utc_offset_seconds`). BPL-033 fix round 1."""
+        self._ticks += 1
+        return datetime(2026, 1, 1) + timedelta(seconds=self._ticks + int(self.db_utc_offset_seconds or 0))
+
+    def site_now(self) -> datetime:
+        """The engine's own clock for `creation`: the same reading shown in the site's time zone (System Settings), as
+        the engine stamps it."""
+        utc = self.now() - timedelta(seconds=int(self.db_utc_offset_seconds or 0))
+        zone = ZoneInfo(self.singles["System Settings"].get("time_zone") or "UTC")
+        return utc.replace(tzinfo=timezone.utc).astimezone(zone).replace(tzinfo=None)
 
     def _init_core_tables(self) -> None:
         for dt, spec in self.doctype_meta.items():
@@ -323,6 +340,8 @@ class SimulatedSiteDB:
         self.table_columns.setdefault(tbl, _std_columns())
 
         if dt == "Custom Field":
+            prev = self.rows[tbl].get(name)
+            doc["creation"] = prev.get("creation") if prev is not None else self.site_now()
             target_dt = doc["dt"]
             target_tbl = f"tab{target_dt}"
             fname = doc["fieldname"]
@@ -516,10 +535,14 @@ class SimulatedFrappeDB:
                 return [copy.deepcopy(row)]
             return [(row["name"], row.get("fieldtype"))]
 
+        if q_upper.startswith("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())"):
+            return [(site.db_utc_offset_seconds,)]  # BPL-033 fix round 1: the database session's offset from UTC
+
         if "FROM `TABDOCFIELD`" in q_upper:  # BPL-048: one row per field a type's own definition declares
             parent, fn = p[0], p[1]
             fields = site.doctype_meta.get(parent, {}).get("fields", [])
-            return [(f["fieldname"],) for f in fields if f.get("fieldname") == fn]
+            col = re.match(r"SELECT `(\w+)` FROM", query)  # BPL-033 fix round 1: one column of the row, as declared
+            return [((f.get(col.group(1)) if col else f["fieldname"]),) for f in fields if f.get("fieldname") == fn]
 
         if q_upper.startswith("DELETE FROM `TABPROPERTY SETTER`"):
             rows = site.rows["tabProperty Setter"]
@@ -562,7 +585,9 @@ class SimulatedFrappeDB:
                     "ddl_plan_statements": p[8],
                     "status": p[9],
                     "outcome_json": None,
+                    "created_at": site.now() if "NOW(6)" in q_upper else None,
                 }
+                rec["updated_at"] = rec["created_at"]
                 tbl[dep_id] = rec
                 return ()
             if q_upper.startswith("UPDATE"):
@@ -570,14 +595,16 @@ class SimulatedFrappeDB:
                 if dep_id in tbl:
                     tbl[dep_id]["status"] = status
                     tbl[dep_id]["outcome_json"] = outcome_json
+                    if "UPDATED_AT = NOW(6)" in q_upper:
+                        tbl[dep_id]["updated_at"] = site.now()
                 return ()
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, UPDATED_AT"):
+                # BPL-033 fix round 1: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
+                *site_ids, dt, fn = p
+                cols = ("deployment_id", "status", "updated_at", "site_id", "doctype", "fieldname")
+                return [tuple(r.get(c) for c in cols) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("doctype") == dt and r.get("fieldname") == fn]
             if "SELECT COUNT(*)" in q_upper:
-                if "DEPLOYMENT_ID LIKE %S" in q_upper:  # BPL-033 slice 2: a field this site's guarded writer created
-                    *site_ids, dt, fn, pattern = p
-                    prefix = pattern.replace("\\", "").rstrip("%")
-                    return [(sum(1 for r in tbl.values() if r.get("site_id") in site_ids
-                                 and (r.get("doctype"), r.get("fieldname"), r.get("status")) == (dt, fn, "APPLIED")
-                                 and str(r.get("deployment_id")).startswith(prefix)),)]
                 if "IN ('RECOVERY_REQUIRED', 'PREPARED')" in q_upper:
                     cnt = sum(1 for r in tbl.values() if r.get("status") in ("RECOVERY_REQUIRED", "PREPARED"))
                 elif len(p) == 2:

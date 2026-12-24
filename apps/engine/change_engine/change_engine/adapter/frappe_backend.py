@@ -16,9 +16,11 @@ import json
 import os
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from change_engine.adapter.mapping import (
     ADAPTER_DOCTYPE_MODULE,
@@ -160,6 +162,18 @@ def _step_entity_id(step: dict[str, Any]) -> str:
     subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
     segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
     return str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
+
+
+def _as_datetime(value: Any) -> datetime | None:
+    """A DATETIME read from the engine (a datetime, or its text form), else None: a time that cannot be read proves nothing."""
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
 
 
 def _engine_field_type_known(fld: Any) -> bool:
@@ -935,7 +949,48 @@ class FrappeRuntimeBackend:
                 return
         elif kind == "report.upsert" and self._restorable_report(f, step):
             return
+        elif kind == "field.set_property" and self._holds_refused_value(f, step):
+            return
         raise self._refuse("unsupported_value_type")
+
+    # The Blueprint types whose engine field `_to_frappe_field_def` makes from the type alone (no options to compare).
+    _HELD_TYPE_CHECK = frozenset(BLUEPRINT_TO_FRAPPE_FIELDTYPE) - {"select", "link"}
+
+    def _holds_refused_value(self, f: Any, step: dict[str, Any]) -> bool:
+        """BPL-033 fix round 1 (M4; the coordinator's choice under the partner's delegation, for Eldon's line-by-line
+        read): a `field.set_property` of a property this backend does not write passes, writing nothing, when the engine
+        field already holds exactly what the step sets. Only `/type` is compared: the field's type is
+        the one this backend makes for the target type, with no options (an older site answered applied to `/type` and
+        wrote nothing, so its rollback asks for the type the engine still holds). A missing field, another type, a type
+        with options, a Select or Link target, an unset, or any other property is False: `/precision`, `/maxLength` and
+        `/target` have an engine value too but are not extended here."""
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        after = params.get("after")
+        if step.get("kind") != "field.set_property" or params.get("property") != "/type":
+            return False
+        if not isinstance(after, str) or after not in self._HELD_TYPE_CHECK:
+            return False
+        doctype, fieldname = self._step_field(step)
+        if not self._doctype_exists(f, doctype):
+            return False
+        held = f.get_meta(doctype).get_field(fieldname)
+        return (held is not None and getattr(held, "fieldtype", None) == BLUEPRINT_TO_FRAPPE_FIELDTYPE[after]
+                and not getattr(held, "options", None))
+
+    @staticmethod
+    def writes_nothing(step: dict[str, Any]) -> bool:
+        """True for a field or relation `set_property` this backend never writes: a `/unique` or `/indexed` it lets
+        through only when the engine already holds the value, or a refused property it lets through only when the engine
+        already holds the target (`_holds_refused_value`). When such a step ran, it wrote nothing, so its undo during
+        compensation writes nothing either (the record alone goes back)."""
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        written = WRITTEN_PROPERTIES.get(str(step.get("kind")))
+        return written is not None and params.get("property") not in written
+
+    def engine_holds_value(self, tenant_id: str, step: dict[str, Any]) -> bool:
+        """The plan's read of `_holds_refused_value`, on the engine. Read-only."""
+        with self._site_session(tenant_id) as (f, _):
+            return self._holds_refused_value(f, step)
 
     # A report with no entity was deployed on this type before BPL-033 (`_deploy_report`'s default).
     _NO_ENTITY_REPORT_TYPE = "sales_order"
@@ -983,27 +1038,66 @@ class FrappeRuntimeBackend:
         return entity_to_doctype(entity_id), _sanitize_custom_fieldname(str(subject.get("id") or (segs[-1] if segs else "")))
 
     _AUDIT_TABLE = "Change Engine Audit"
+    # The guarded field writer's deployment ids (`_apply_or_restore_custom_field`).
+    _FIELD_DEPLOYMENT_PREFIX = "dep_cf_"
+    # Read by `_adapter_placed`. The SQL only narrows; every condition is checked again in Python with exact case (the
+    # prefix, the status, the site, the type and the field), so neither a `LIKE` escape nor a column collation that
+    # ignores case decides whether a row counts.
+    _PLACED_AUDIT_SQL = ("SELECT deployment_id, status, updated_at, site_id, doctype, fieldname FROM `tab{table}` "
+                         "WHERE site_id IN ({ids}) AND doctype = %s AND fieldname = %s")
 
     def _adapter_placed(self, f: Any, tenant_id: str, doctype: str, fieldname: str) -> bool:
-        """BPL-033 slice 2 (D2 of #916): did this adapter place the field? Read on the engine, never from the step: a field
-        of a type the adapter made (its own definition), a field an `entity.add` created (the entity-field journal), or
-        one the guarded field writer created for this site (its audit row). A field placed by hand or shipped with the
-        engine is none of these. Read-only (no table is created here); a failed read raises."""
+        """BPL-033 slice 2 (D2 of #916): did this adapter place the field the engine holds NOW? Read on the engine, never
+        from the step: a field of a type the adapter made (its own definition), or a custom field the guarded field
+        writer created for this site: an `APPLIED` audit row of a `dep_cf_` deployment, read under the site's identity
+        and the older host-name alias, finalized no earlier than the creation of the Custom Field record on the engine
+        now (both taken to UTC, `_utc_clocks`). A field deleted and made again by hand is created after every such row, so
+        it is not ours (fix round 1, M1); a Custom Field with no readable creation time is not either. An `entity.add` on an existing type creates its
+        fields through the same writer (its entity-field journal rows follow an `APPLIED` row), so the journal is no
+        proof of its own: it holds no time. A field placed by hand or shipped with the engine is none of these.
+        Read-only (no table is created here); a failed read raises."""
         if self._adapter_owns_doctype(f, doctype) and f.db.sql(
             "SELECT name FROM `tabDocField` WHERE parent = %s AND fieldname = %s", (doctype, fieldname)
         ):
             return True
-        if fieldname in self._journaled_fields(f, doctype):
-            return True
         if not f.db.table_exists(self._AUDIT_TABLE):
             return False
+        created = _as_datetime(f.db.get_value("Custom Field", {"dt": doctype, "fieldname": fieldname}, "creation"))
+        clocks = self._utc_clocks(f)
+        if created is None or clocks is None:
+            return False
+        site_zone, db_offset = clocks
+        created = created.replace(tzinfo=site_zone).astimezone(timezone.utc).replace(tzinfo=None)
         read_ids = _read_site_ids(tenant_id, f, self.site_resolver)  # and the host name rows written before CE-SEC-008 use
         rows = f.db.sql(
-            f"SELECT COUNT(*) FROM `tab{self._AUDIT_TABLE}` WHERE site_id IN ({', '.join(['%s'] * len(read_ids))}) "
-            "AND doctype = %s AND fieldname = %s AND status = 'APPLIED' AND deployment_id LIKE %s",
-            (*read_ids, doctype, fieldname, "dep\\_cf\\_%"),
+            self._PLACED_AUDIT_SQL.format(table=self._AUDIT_TABLE, ids=", ".join(["%s"] * len(read_ids))),
+            (*read_ids, doctype, fieldname),
         )
-        return bool(rows and int(rows[0][0] or 0))
+        for deployment_id, status, updated_at, site_id, row_doctype, row_fieldname in rows or []:
+            finalized = _as_datetime(updated_at)
+            finalized = finalized - db_offset if finalized is not None else None
+            if (isinstance(deployment_id, str) and deployment_id.startswith(self._FIELD_DEPLOYMENT_PREFIX)
+                    and status == "APPLIED" and site_id in read_ids and (row_doctype, row_fieldname) == (doctype, fieldname)
+                    and finalized is not None and created <= finalized):
+                return True
+        return False
+
+    @staticmethod
+    def _utc_clocks(f: Any) -> tuple[ZoneInfo, timedelta] | None:
+        """The two clocks `_adapter_placed` compares, both read on the engine, so each time can be taken to UTC: the
+        engine stamps a Custom Field's `creation` in the site's time zone (System Settings), the audit table's `NOW(6)`
+        is in the database session's zone (its offset from UTC now). An unknown zone or an unreadable offset: None (not
+        placed). Limit: the offset is read now, so a row finalized under another daylight-saving offset is off by it."""
+        zone_name = f.db.get_value("System Settings", None, "time_zone")
+        try:
+            zone = ZoneInfo(zone_name) if isinstance(zone_name, str) and zone_name else None
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = None
+        rows = f.db.sql("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())")
+        offset = rows[0][0] if rows and rows[0] else None
+        if zone is None or isinstance(offset, bool) or not isinstance(offset, int):
+            return None
+        return zone, timedelta(seconds=offset)
 
     _FIELD_WRITE_KINDS = frozenset({*WRITTEN_PROPERTIES, "field.quarantine", "relation.quarantine"})
 
@@ -1125,7 +1219,9 @@ class FrappeRuntimeBackend:
                     if prop_ptr in HELD_ONLY_PROPERTIES:
                         pass  # Q-603: the engine field already holds exactly the requested value; nothing to write
                     elif mapped is None:
-                        raise self._refuse("unsupported_value_type")  # second line behind `_refuse_unbuilt`
+                        if not self._holds_refused_value(f, step):  # second line behind `_refuse_unbuilt`
+                            raise self._refuse("unsupported_value_type")
+                        # fix round 1 (M4): the engine already holds the value the step sets; nothing to write
                     else:
                         frappe_prop, frappe_ptype = mapped
                         if params.get("after") is None:
@@ -1859,14 +1955,36 @@ class FrappeRuntimeBackend:
 
     def _unset_property(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, doctype: str, fieldname: str,
                         property_name: str, property_type: str) -> None:
-        """BPL-033 slice 2: a step with no `after`. Removing the property setter puts back what the field was created with;
-        when that is not the unset value (`UNSET_VALUES`: a field created mandatory, or with a default), the unset value
-        is written as a setter, so the engine holds what the step asks for, read back by the guarded writer."""
-        self._delete_property_setter(dep, doctype, fieldname, property_name)
+        """BPL-033 slice 2: a step with no `after`. Fix round 1: one write or one delete, never both, so no failure can
+        leave the setter gone and another value showing. The value the field was created with is read from its own row
+        (the Custom Field, or the DocField of a type this adapter made; the meta would show the setter instead):
+        - it is the unset value (`UNSET_VALUES`): the property setter is removed, and the field shows that value again;
+        - it is another one (a field created mandatory, or with a default): the unset value is written as the property
+          setter, through the guarded writer, which reads it back;
+        - it cannot be read: refused before any write."""
+        found, base = self._created_value(f, doctype, fieldname, property_name)
+        if not found:
+            raise self._refuse("unsupported_value_type")
         unset = UNSET_VALUES[property_name]
-        held = getattr(f.get_meta(doctype).get_field(fieldname), property_name, None)
-        if (int(held or 0) if property_type == "Check" else (held or "")) != unset:
+        if (int(base or 0) if property_type == "Check" else (base or "")) == unset:
+            self._delete_property_setter(dep, doctype, fieldname, property_name)
+        else:
             self._apply_property_setter(dep, tenant_id, doctype, fieldname, property_name, unset, property_type)
+
+    def _created_value(self, f: Any, doctype: str, fieldname: str, property_name: str) -> tuple[bool, Any]:
+        """(found, value): the property as the field's own row holds it, without property setters. `property_name` is
+        one of `UNSET_VALUES` (a fixed column name). A failed read raises."""
+        if property_name not in UNSET_VALUES:
+            return False, None
+        filters = {"dt": doctype, "fieldname": fieldname}
+        if f.db.exists("Custom Field", filters):
+            return True, f.db.get_value("Custom Field", filters, property_name)
+        if self._adapter_owns_doctype(f, doctype):
+            rows = f.db.sql(f"SELECT `{property_name}` FROM `tabDocField` WHERE parent = %s AND fieldname = %s",
+                            (doctype, fieldname))
+            if rows:
+                return True, rows[0][0]
+        return False, None
 
     def _apply_property_setter(
         self,

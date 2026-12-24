@@ -298,8 +298,9 @@ SETTABLE_PROPERTIES = {
         "type", "required", "unique", "maxLength", "precision", "min", "max", "options", "target", "computed",
         "readOnly", "labels", "default", "visibleToRoles",
     }),
-    # `options` on a relation is not a Blueprint property: it is the engine link target, which `frappe_backend` maps and
-    # the `/options` target checks in `_judge` guard (SEC-022 follow-up 4), so it stays settable.
+    # `options` on a relation is not a Blueprint property: it is the engine link target. This rule lets it through to the
+    # `/options` target checks in `_judge` (SEC-022 follow-up 4); the engine backend writes no relation `/options` and
+    # refuses it at plan (BPL-033 slice 2, `frappe_backend.WRITTEN_PROPERTIES`).
     "relation.set_property": frozenset({"labels", "target", "kind", "cardinality", "onDelete", "required", "options"}),
 }
 # The kinds that carry `params.property` (contract: a pointer below the subject, pattern `^(/[^/]+)+$`). `_segs` drops
@@ -1547,7 +1548,7 @@ class ChangeEngineAdapter:
             return "blocked", "subject_missing", ddl
         if kind.endswith("set_property"):
             unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: a property the engine backend does not write
-            if unbuilt_code:
+            if unbuilt_code and not self._engine_holds_value(site, step):  # fix round 1 (M4): unless already held
                 return "blocked", unbuilt_code, ddl
 
         engine_reason = self._engine_field_reason(site, step) if kind.endswith(("set_property", "quarantine")) else None
@@ -1567,6 +1568,17 @@ class ChangeEngineAdapter:
         if not callable(inspect) or not kind.startswith(("field.", "relation.")):
             return None
         return inspect(site.tenant_id, step) if kind.endswith((".add", "set_property", "quarantine")) else None
+
+    def _engine_holds_value(self, site: SiteRecord, step: dict[str, Any]) -> bool:
+        """BPL-033 fix round 1 (M4): the engine backend's read of whether the engine field already holds the value a
+        refused `set_property` sets (`engine_holds_value`); execute then writes nothing. False with no such backend."""
+        holds = getattr(self.frappe_backend, "engine_holds_value", None) if self.frappe_backend is not None else None
+        return bool(callable(holds) and holds(site.tenant_id, step))
+
+    def _writes_nothing(self, step: dict[str, Any]) -> bool:
+        """A step the engine backend ran without writing (`writes_nothing`): its undo puts back the record alone."""
+        nothing = getattr(self.frappe_backend, "writes_nothing", None) if self.frappe_backend is not None else None
+        return bool(callable(nothing) and nothing(step))
 
     def _unbuilt_code(self, step: dict[str, Any], element: Any = None) -> str | None:
         """BPL-033: the engine backend's reason for a step it would build only in part (`unbuilt_reason`), or None."""
@@ -2120,6 +2132,7 @@ class ChangeEngineAdapter:
                     comp_fault = err_code == "recovery_required"
                 break
             entry_j["executed"] = True
+            entry_j["wroteNothing"] = self._writes_nothing(step)  # BPL-033 fix round 1 (M4): its undo writes nothing
             entry["status"] = "applied"
             # BPL-033: the durable journal lists a step only once it took effect (contract 15.1: a step that failed
             # before taking effect is not listed). The in-memory journal above already counts the step as executed, so
@@ -2245,7 +2258,10 @@ class ChangeEngineAdapter:
                         # alone never reaches the site, so the two can differ). Every execute check runs on it.
                         undo = {**undo, "params": {**(undo.get("params") or {}),
                                                    "definition": copy.deepcopy(retained["definition"])}}
-                    self._exec(site, undo, persist_storage=True, guard=guard)
+                    # BPL-033 fix round 1 (M4): a step that wrote nothing on the engine (it already held the value) is
+                    # undone on the record alone; the export-hash compare below still checks the record came back.
+                    record_only = bool(entry.get("wroteNothing")) and undo["kind"] == entry["step"]["kind"]
+                    self._exec(site, undo, persist_storage=not record_only, guard=guard)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"

@@ -37,6 +37,28 @@ def _exec(name: str, path: Path) -> ModuleType:
     return mod
 
 
+_icon_generator: Optional[ModuleType] = None
+
+
+def load_icon_generator() -> ModuleType:
+    """The pinned build_tenant_icons.py (BRD-008), which imports its two sibling tools by name."""
+    global _icon_generator
+    if _icon_generator is not None:
+        return _icon_generator
+    saved = {n: sys.modules.get(n) for n in ("themelib", "build_icons")}
+    try:
+        for name in saved:
+            sys.modules[name] = _exec(name, TOOLS_DIR / f"{name}.py")
+        _icon_generator = _exec("build_tenant_icons", TOOLS_DIR / "build_tenant_icons.py")
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+    return _icon_generator
+
+
 def load() -> Tuple[ModuleType, ModuleType]:
     """Return (themelib, derive_tenant_theme), loading them on first use."""
     global _loaded

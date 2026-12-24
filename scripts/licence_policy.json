@@ -18,7 +18,8 @@
     {"package": "typing_extensions", "licence": "PSF-2.0", "register": "typing-extensions", "why": "PSF licence, permissive; transitive dependency of pydantic, library only."},
     {"package": "caniuse-lite", "licence": "CC-BY-4.0", "register": "caniuse-lite", "why": "Browser-support data used at build time; attribution only, not shipped."},
     {"package": "@csstools/color-helpers", "licence": "MIT-0", "register": "csstools-color-helpers", "why": "MIT with the attribution condition removed (more permissive than MIT); transitive dependency of jsdom, dev and test tooling only, not shipped."},
-    {"package": "cffi", "licence": "MIT-0", "register": "cffi", "why": "MIT with the attribution condition removed (more permissive than MIT); transitive dependency of cryptography (CMP-042), unmodified. Allowed for cffi only by the partner, 2026-12-19."}
+    {"package": "cffi", "licence": "MIT-0", "register": "cffi", "why": "MIT with the attribution condition removed (more permissive than MIT); transitive dependency of cryptography (CMP-042), unmodified. Allowed for cffi only by the partner, 2026-12-19."},
+    {"package": "pillow", "licence": "MIT-CMU", "register": "pillow", "why": "Permissive notice licence (HPND family), no copyleft; picture library of the tenant icon adapter (BRD-008), unmodified."}
   ],
   "platformPackages": [
     {"package": "@img/sharp-libvips-*", "licence": "LGPL-3.0-or-later"},
@@ -45,6 +46,7 @@
     "pymysql": {"licence": "MIT", "versions": []},
     "anthropic": {"licence": "Apache-2.0", "versions": ["2.23.0"]},
     "asyncpg": {"licence": "Apache-2.0", "versions": ["0.32.0"]},
+    "pillow": {"licence": "MIT-CMU", "versions": ["13.0.0"]},
     "flit_core": {"licence": "BSD-3-Clause", "versions": ["3.12.0"]},
     "pypdf": {"licence": "BSD-3-Clause", "versions": ["7.3.1"]},
     "werkzeug": {"licence": "BSD-3-Clause", "versions": ["3.1.3"]},

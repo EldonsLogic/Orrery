@@ -175,3 +175,14 @@ reconcile(path, removals, tenant, revision)    # removals: list of element point
 ### Run
 
 `python3 -m exceptions append|summary|reconcile REGISTER ...` from this folder, or `PYTHONPATH=services/blueprint` from the repo root (flags in `exceptions/__main__.py`). Exit 0 ok, 1 findings (reconcile mismatch, corrupt or unusable register path), 2 refusal (row or input). Tests: `tests/exceptions/`.
+
+## Tenant icons from the uploaded logo (BRD-008)
+
+`tokens.icons.build_icon_set(tenant_id=..., display_name=..., primary=..., logo=bytes|None, scanner=...)` returns the favicon and app icon set (`favicon.ico` 16/32/48, apple-touch 180, 192, 512, maskable 512, 1024) for one tenant, or raises `IconRefused` with a code. Each code has an English and Arabic message under `branding.favicon.refused` (`tokens.icons.MESSAGE_KEYS`).
+
+- **PNG and JPEG:** drawn from the picture itself (transparent margins trimmed, shape kept) on a white tile; a dark tile when a transparent logo is near white. The primary colour is not used.
+- **SVG:** the generator's flat-shape subset (`rect` and `path` with M, L, A, Z), recoloured on the primary colour. Anything else, including what the generator would skip silently, is refused.
+- **Letter icon:** only when there is no logo or the owner chose it (`monogram_chosen`). It needs `SESHNA_FONT_CAIRO` and `fontTools`, as before.
+- **Limits** (`tokens.icons.Limits`, SEC-018 proposals): 2 MB PNG or JPEG, 200 KB SVG, each side 128 to 4096 px, at most 8:1; drawing runs in a child process with 20 s wall time, 15 s CPU and 512 MB address space (the memory cap is enforced on Linux, not on macOS). The type is read from the content; the file name and declared type are not taken. Data after the end of a PNG or JPEG, animation and broken files are refused.
+
+**Still off until SEC-006 and PLT-017:** nothing in the product calls this function. There is no upload route, no scanner and no asset storage, the scan port has no implementation (without one every logo is refused), and no tenant's browser tab shows its own icon yet. SEC-006 also owns the upload sanitiser and re-encoding, the sandboxed worker without network or filesystem access, type and name mismatch rejection, audit, rate and per-tenant concurrency limits; the child process here only bounds time, CPU and memory.

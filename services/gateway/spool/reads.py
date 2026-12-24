@@ -22,7 +22,7 @@ from .constants import (
     WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS,
 )
 from .crypto import key_id_ok
-from .errors import EpochFenced, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
+from .errors import EpochFenced, MainFileUnseen, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
 from .recovery import _Fail, _check_record_binding, strict_text
 from .store import read_snapshot
 
@@ -76,7 +76,7 @@ class ReadCalls:
         except FileNotFoundError:
             self._main_file_lost("gone")
         except OSError as exc:
-            raise SpoolError(f"the database file: {type(exc).__name__}") from exc
+            raise MainFileUnseen(f"the database file: {type(exc).__name__}") from exc
         if found.st_size < self._page_bytes:
             self._main_file_lost(f"only {found.st_size} bytes long")
         self._main_file_paged = False

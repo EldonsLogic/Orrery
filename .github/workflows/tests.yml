@@ -111,6 +111,7 @@ jobs:
           # Refuse changed Python tests outside the suites wired below. Selecting
           # ALL alone cannot run a new suite that has no test command yet.
           while IFS= read -r path; do
+            [ -e "$path" ] || continue  # moved or deleted: a moved test is listed at its new path too
             case "$path" in
               */test_*.py|*/tests.py|*/tests/*_test.py)
                 case "$path" in

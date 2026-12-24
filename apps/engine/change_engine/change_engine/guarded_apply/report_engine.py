@@ -641,6 +641,46 @@ def execute_report_deployment(
             "roles": [{"role": r} for r in rd.roles if r],
         }
 
+        # BPL-033 slice 4 (#953 fix round 1, residual 1): the locks are advisory, so a desk save could land between the
+        # Step 5 read and this write. Ask the db adapter, where it offers it (`report_changed`), to read the report again
+        # just before the write, as a locking read, and refuse when it is no longer the Step 5 row (`REPORT_CHANGED`).
+        # Fix round 1 (M2): a re-read that fails, times out, deadlocks or reads a time it cannot compare saw no change, so
+        # it has its own disposition (`REPORT_REREAD_FAILED`) and the owner is never told of a hand change. The session is
+        # settled first (a deadlock rolls the transaction back); nothing was written, so the outcome is clean, and it is
+        # still finalized, so the intent leaves no hold. A session that cannot be relied on is held, never finalized.
+        report_changed = getattr(db, "report_changed", None)
+        if callable(report_changed):
+            try:
+                disposition = "REPORT_CHANGED" if report_changed(rd.report_name, prev_report if isinstance(prev_report, dict)
+                                                                 else None) else None
+            except Exception:
+                logger.exception("the report %s could not be read again before the write", deployment_id)
+                disposition = "REPORT_REREAD_FAILED"
+                if not settle_apply(db, failed=True):
+                    return engine_refusal(session_discarded_response(), deployment_id, "SESSION_DISCARDED", start_time,
+                                          doctype=doctype)
+            if disposition:
+                changed = disposition == "REPORT_CHANGED"
+                outcome = {
+                    "deployment_id": deployment_id,
+                    "status": "FAILED_CLEAN",
+                    "success": False,
+                    "stage": "APPLY",
+                    "disposition": disposition,
+                    "reason_code": "report_changed" if changed else "report_reread_failed",
+                    "reason": ("The report changed after it was read; nothing was written." if changed
+                               else "The report could not be read again before the write; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+                try:
+                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": outcome})
+                except Exception:
+                    logger.exception("finalization of %s failed after a refused write", deployment_id)
+                    outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+                return outcome
+
         # Step 7: Create or update Report document
         apply_error = None
         try:

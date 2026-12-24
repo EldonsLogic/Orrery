@@ -70,7 +70,7 @@ Two more rules, read on the engine at plan, at the readiness check and on execut
   readable creation is not ours either. A crash, or a `creation` that cannot be read, after the engine created the
   field but before the row was marked `APPLIED` leaves a field with no `APPLIED` row: a retry and `field.quarantine`
   both meet `protected_subject` for good; only deleting the field by hand on the engine (or a backup restore) clears
-  it, and the runbook `adapter-recovery-required.md` does not cover that case yet. An `entity.add` on an existing type creates its fields through the same writer,
+  it (runbook `adapter-recovery-required.md`, slice 4). An `entity.add` on an existing type creates its fields through the same writer,
   so its entity-field journal is no proof of its own. A `field.add` or `relation.add` whose field the engine already
   holds is a restore, so it needs the same. A field placed by hand or shipped with the engine is never changed. Known
   gap, as before this PR: the undo that removes a property setter matches the type, the field and the property only, so
@@ -107,16 +107,23 @@ report read, the one written and the one an undo puts back are the same. If a la
 compensation puts the report back from what the run kept, whatever the stored inverse holds: the record gets the
 definition it held, the engine gets the report back on Sales Order as it was (the compare proved it is what that
 definition rebuilds). Before it writes, compensation compares the engine row with what the fix wrote, readers included,
-before its first write and again under the report engine's locks (fix round 2): a report a person changed since the fix
-holds the run (`recovery_required`) and stays as the person left it. Known gaps: the report engine's lock is advisory, so
-a person saving that report on the engine between the report engine's read and its write is not excluded (closing it
-needs a change in `guarded_apply/report_engine.py`), on the fix and on its undo alike: what remains is that short moment
-between the compare and the write. A `report.upsert` of a report that already has an entity is not compared with the
-engine row, on the change and on its undo, so a hand change to that report is overwritten.
+before its first write and again under the report engine's locks (slice 3, fix round 2): a report a person changed since the
+fix holds the run (`recovery_required`) and stays as the person left it. Slice 4: the report engine reads the report again
+just before its write, as a locking read of its name and `modified`, and refuses (`protected_subject`, nothing written, the
+intent finalized) when it is no longer the row it read under its locks. The two `modified` values are compared as times,
+never as text (fix round 1). A re-read that fails, times out or deadlocks, or a time that cannot be read, is no hand change:
+the step ends `engine_unavailable` (`REPORT_REREAD_FAILED`), side-effect free unless the same step made the report's type
+first, so earlier steps are compensated. A failed read at the report engine's own first read of the report (Step 5, under its
+locks) is never taken for "no report" (it is the same refusal).
+Shown on the real bench (BPL-027 bench run, 2026-12-24): the row read and the locking read give `modified` as equal
+datetimes, and the locking read gives nothing for a missing report. Known gaps: the report engine's lock is
+advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike. A
+`report.upsert` of a report that already has an entity is not compared with the definition the site should hold, on the change
+and on its undo, so a hand change to that report made before the step starts is overwritten.
 The fix's rollback is refused at plan, because it would deploy a report with no entity again. A report that has an entity can
 never drop it. Which entity `stock_on_hand` should name, and its metric binding, wait for the stock report row.
 
-**The way on for the owner** (fix round 1; these go into the owner sentences of the next slice, in English and Arabic):
+**The way on for the owner** (fix round 1; these go into the owner sentences of S4b, in English and Arabic):
 - The rollback of a revision that holds the fix is refused: to undo its other steps, make a new forward change that
   undoes them; the report keeps its entity.
 - A half-done fix (the report already moved on the engine while the record still holds the old definition): the plan
@@ -125,9 +132,47 @@ never drop it. Which entity `stock_on_hand` should name, and its metric binding,
 - A report a person changed (`protected_subject`): undo the hand change on the engine, or leave the report as it is and
   take the fix out of the change.
 
-**Still answered "applied" and not written** (Eldon 2, 45 and D3 on #938; the next slice): `min`, `max`, `computed`,
-`visibleToRoles` and the Arabic label in a `field.add` or `entity.add` definition; `onDelete` in a `relation.add`;
-`/options` when only the labels of the choices change; branch and department locations. Gaps also remain in
-`entity.quarantine` (it does not ask the "only ours" rule before it hides a journaled field) and in the option steps,
-which run in dev and test only and do not yet ask the "only ours" rule (they no longer remove the choice that is the
-default).
+**A clean no from the engine puts the steps back** (slice 4, Eldon's list on #938, the family of item 18). When the
+engine refuses a property setter or a report at the write and the guarded writer reads the target back as it was
+(`FAILED_CLEAN` with its apply-failed disposition), the step is side-effect free: compensation undoes the earlier
+steps, the apply ends `compensated` and the site stays `ready`. The usual cause the plan cannot see: a field made by
+hand on the same type with a default the engine refuses (the engine checks every field of the type on each save). A
+step that already wrote (a quarantine refused at its second setter, a restore after its first, a type made first) is
+not side-effect free, nor is any other refusal (no read-back), a workflow (the engine may add its state field, a
+schema change that commits, before it refuses) or a raw write (warehouse, settings, role): those still end
+`recovery_required`. A new type the engine refuses is side-effect free only when, after a rollback, neither its DocType
+row nor its table exists (read past the engine's table cache).
+
+**Only ours** (slice 4). A `report.upsert` of a report the engine already holds is refused (`protected_subject`) unless
+the adapter made it: in its module, not standard, and an `APPLIED` report deployment of this site names exactly that
+name (so a report left disabled by a compensation applies again). Not proven: one of ours deleted and made again by hand
+in the adapter's module under the same name. `entity.quarantine` hides journaled fields only when every one is a field
+the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps (dev and test only) change
+only a select field the adapter placed, and never remove the default choice. Report, workflow, role and location ids
+must be Blueprint ids (`[a-z][a-z0-9_]{1,63}`, so no id the engine's name rules fold onto another), a location's
+definition must name its pointer id (it is written and undone by that id), a field or relation step names one field (its
+pointer, its one parent, `subject.id`, an add's definition, the parent and field ids Blueprint ids) on execute, and the
+stored inverse is held to the same one-id rule at plan (`definition_conflict`). Readiness keeps its shape-only rule for
+field steps (BPL-041): it asks `named_subject_conflict` only, not the field rule. A single reference whose `onDelete` is
+`cascade` or `set_null` is refused (`unsupported_value_type`): the engine's link only restricts a delete. A new report
+id the engine holds by hand is refused at the write, not yet at plan or readiness (S4b), so earlier steps are compensated.
+"Only ours" covers `report.upsert` only: `report.disable` and the enable of a no-entity report (`_restorable_report`) are
+raw writes that do not ask it. A report of ours with no `APPLIED` row (made by code older than this rule, or a crash
+before finalization) is refused for good, like a field with no `APPLIED` row (runbook `adapter-recovery-required.md`).
+`entity.quarantine` now also refuses on an older site whose journaled field has no stored creation, so the rollback of
+that `entity.add` is blocked there too.
+
+**Still answered "applied" and not written** (Eldon 2, 45 and D3 on #938; fix round 1 of #966 lists every part this
+backend reads past, for field, relation, entity, report and location definitions; workflow and role definitions were
+not compared; waits on Eldon, because refusing the field parts blocks the trading template):
+- a field in a `field.add` or `entity.add`: `min`, `max`, `computed`, `visibleToRoles`, the Arabic label (only the English
+  label is written, the Arabic one only when no English one is given), and the labels of a new select field's choices (only
+  the values are kept); `/options` when only the labels of the choices change; the same Arabic label for a relation;
+- an `entity.add`: inline `relations` on a mapped built-in type (still open, slice 2), and `kind`, `labels`,
+  `pluralLabels`, `numbering`, `components` and `workflow` (none is written; a workflow is written by its own steps);
+- a `report.upsert`: `labels`, `filters` (always written empty), `schedule`, and of each metric only `groupBy` (its `ref`
+  and `display` are not written; a report with no `groupBy` gets only the ID column);
+- a location: branch and department (no engine record), and a warehouse's `labels`, `city` and `parent`;
+- `provenance` (an entity's or a report's) is metadata and is written nowhere.
+In the template, `item.cost_price` is still kept from the three roles outside its `visibleToRoles` by their own hidden
+fields (role steps).

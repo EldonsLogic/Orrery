@@ -1229,6 +1229,14 @@ class ChangeEngineAdapter:
 
             found = option_lists_without_reorder(inverse.get("steps"))
             unrollable = found if found is not None else {""}
+            from change_engine.adapter.frappe_backend import field_subject_conflict, named_subject_conflict
+
+            # slice 4 (#953 fix check, item 1): the stored inverse is held to the forward's one-id rule, so a rollback or
+            # a compensation never acts on another report, workflow, role, location or entity than its step names
+            inv_steps = inverse.get("steps")
+            if not isinstance(inv_steps, list) or any(
+                    not isinstance(s, dict) or named_subject_conflict(s) or field_subject_conflict(s) for s in inv_steps):
+                unrollable = {""}
         unrollable_marked = False
         trial: SiteRecord | None = copy.deepcopy(site)  # the site as each reorder finds it (9.4 item 6)
         # BPL-033 fix round 2 (Eldon 18, 25 on #938): a default the engine would refuse, judged on each field as the

@@ -178,7 +178,7 @@ describe('after the choice', () => {
   it('what opens under a name or under the choice is tall enough for a finger, and keeps its arrow', () => {
     const css = readFileSync(join(__dirname, 'Approval.module.css'), 'utf8');
     const rule = /\.fold > summary \{([^}]*)\}/.exec(css)![1]!;
-    expect(rule).toContain('min-block-size: var(--touch-target)');
+    for (const line of ['box-sizing: border-box', 'min-block-size: var(--touch-target)']) expect(rule).toContain(line);
     expect(rule).not.toContain('display');
   });
 
@@ -258,10 +258,11 @@ describe('one line per report', () => {
   });
 
   it.each(LOCALES)('a covered report counts once too, like the lines, also when nothing is open (%s)', (l) => {
-    const [a, b] = reports;
+    const [a, b, c] = reports;
     const partly = { ...b!, status: 'partial', statusKey: 'oa.gap.status.partial' }; // its module is covered: two parts that stand differently
-    mount(withGaps([modules.find((x) => x.ref === `reports.${a!.ref}`)!, ...rest, a!, partly], true), l);
-    for (const at of ['#oa-gaps', '#oa-glance']) expect(text(at), at).toContain(counts(l, 1 + rest.length, 43 - (reports.length - 2), 1));
+    const alone = row('component', `reports.${c!.ref}`); // here the report is covered and its module is not
+    mount(withGaps([modules.find((x) => x.ref === `reports.${a!.ref}`)!, alone, ...rest, a!, partly], true), l);
+    for (const at of ['#oa-gaps', '#oa-glance']) expect(text(at), at).toContain(counts(l, 2 + rest.length, 43 - (reports.length - 3), 1));
     act(() => root!.unmount());
     host.remove();
     mount(withGaps([], true), l);

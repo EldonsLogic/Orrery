@@ -251,12 +251,16 @@ def test_approve_ticket_is_bound_to_one_proposal(w):
     assert w.admin.approve(c, q.proposal_id, w.ticket(c, approve_binding(q))).new == 500
 
 
-@pytest.mark.parametrize("change", [
-    dict(kind="global"), dict(flag_key=MONEY), dict(tenant_id="t-b"), dict(user_id="u-1"), dict(value=9999),
-    dict(reason="other words"), dict(proposer="s-3"), dict(expires_at=2_000_000_000),
+PERCENT, PILOT = dict(kind="percent", key=R, value=500), dict(kind="user", key=R, tenant_id="t-a", user_id="u-1")
+
+
+@pytest.mark.parametrize("shown, change", [  # each changed row is a valid proposal: only the ticket can refuse it
+    (dict(kind="global", key=MONEY), dict(kind="release_kill_flag")), (PERCENT, dict(flag_key=MONEY)),
+    (PILOT, dict(tenant_id="t-b")), (PILOT, dict(user_id="u-2")), (PERCENT, dict(value=9999)),
+    (PERCENT, dict(reason="other words")), (PERCENT, dict(proposer="s-3")), (PERCENT, dict(expires_at=2_000_000_000)),
 ])
-def test_approve_ticket_is_bound_to_what_the_approver_was_shown(w, change):
-    p = w.admin.propose(w.fresh("s-1"), "percent", "ramp up", key=R, value=500)
+def test_approve_ticket_is_bound_to_what_the_approver_was_shown(w, shown, change):
+    p = w.admin.propose(w.fresh("s-1"), reason="ramp up", **shown)
     c = w.fresh("s-2")
     t = w.ticket(c, approve_binding(p))
     w.store._proposals[p.proposal_id] = dataclasses.replace(p, **change)  # the stored row was changed

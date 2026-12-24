@@ -375,13 +375,15 @@ class InMemoryFlagStore:
         succeeds, so an approval can never be replayed. An expired proposal is removed
         and is None for every caller. `same_human(proposal)` (PLT-047) is required and
         asked before removal: True raises FLG-012 (`same_person`); an error, a bad
-        value or a missing check raises FLG-012 (`link_lookup`). Either way the
-        proposal stays live, so an account of the proposer's own person can neither
-        approve nor burn it. `pay(proposal)` (SEC-026) then spends the approver's step-up
-        ticket for it, last before removal: if it raises, the error goes out unchanged and
-        the proposal stays live. This in-memory store asks both under its lock; a real store
-        reads the proposal, asks outside any transaction, then removes it with a
-        compare-and-set on the row it read."""
+        value or a missing check raises FLG-012 (`link_lookup`); a `FlagError` goes out
+        unchanged. Either way the proposal stays live, so an account of the proposer's own
+        person can neither approve nor burn it. `pay(proposal)` (SEC-026) then spends the
+        approver's step-up ticket for it, last before removal: if it raises, the error goes
+        out unchanged and the proposal stays live. Both are asked without the lock, so a slow
+        identity service never delays a kill. The proposal is then removed only if the row is
+        still the one read; otherwise this is None and the ticket stays spent (fail closed).
+        A real store does the same: no transaction is open while it asks, and the removal is
+        a compare-and-set on the whole row it read, `bound` included."""
         with self._lock:
             self._check()
             p = self._proposals.get(proposal_id) if isinstance(proposal_id, str) else None
@@ -390,14 +392,20 @@ class InMemoryFlagStore:
             if p.expires_at <= now:
                 del self._proposals[proposal_id]
                 return None
-            try:
-                same = same_human(p) if callable(same_human) else None
-            except Exception:
-                same = None
-            if same is not False:
-                raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
-            if pay is not None:
-                pay(p)
+        try:
+            same = same_human(p) if callable(same_human) else None
+        except FlagError:
+            raise
+        except Exception:
+            same = None
+        if same is not False:
+            raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
+        if pay is not None:
+            pay(p)
+        with self._lock:
+            self._check()
+            if self._proposals.get(proposal_id) is not p:
+                return None
             del self._proposals[proposal_id]
             return p
 

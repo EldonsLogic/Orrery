@@ -15,19 +15,31 @@ Restricted feature-flag acts (`propose`, `approve`, one-person `release_kill`) s
 - services/control-plane/featureflags/model.py: `AuditRecord.step_ups`, `Proposal.step_up` (log references only).
 - services/control-plane/tests/featureflags/: test_flags_sec026_stepup.py new; the shared world has a real MfaService and a client that mints tickets; four old-window tests rewritten.
 - services/control-plane/README.md: feature flags section, exact fields of each ticket.
+- Review round: admin.py (`_noted`, ids per kind, disabled proposer), store.py (`take_proposal` asks identity without its lock), test_flags_sec026_review.py new, control-plane README and ADR-0047 F2 "as built" (status Proposed on main, so edited in place).
 
 ## Decisions
 - No new decision; ADR-0047 F2, Q-155 and Q-455 ask for this.
 - Propose and release tickets name the kill epoch shown, as `clear_hold` names the head seq: a ticket from one incident cannot serve the next.
 - A refused ticket leaves the proposal open; before, a refused step-up used the proposal up.
 
+## Review round (security review of e7f6beccc by Claude Sonnet 5.6: PASS, 1 Medium, 5 Low, 5 Info)
+- Medium, closed: a `global` or `percent` proposal with a tenant or user id, and a `tenant` one with a user id, is `FLG-003` before the ticket. An open proposal of that shape is refused at approval too, before the ticket; it never applies and expires after 15 minutes.
+- Low 1, closed: no lock is held while identity answers (same person, ticket). The row, its expiry, the flag's rules and the kill epoch are checked again afterwards; a change in between applies nothing and the ticket stays spent (fail closed). Two approvers paying at once: one applies, the other loses a code.
+- Low 2, closed: every refusal or error from the payment on is noted once with the ticket's short hash and `step_up_paid`.
+- Low 3, known limit in the README: any staff human can hold releases back by engaging kills; binding a release to its own target is a design change (docs/security/money-kill-release.md section 2).
+- Low 4, closed with the existing staff lookup: the proposal of a disabled person is `FLG-015`, before the ticket.
+- Low 5, closed: README identity section and ADR-0047 name what is wired now.
+- Info: whole-row compare-and-set (store docstring), matching the two logs and `FlagError.reason` (README) written down. Left as is: a full quota is found after the spend (now with a trace); the red engine-image scan is not from this branch.
+
 ## Checks
 - Control-plane suite 1774 passed; each rule removed once on a copy turns a test red. The rule check found one weak test (two proposals that also differed in expiry); it now uses two proposals that differ only in their id.
+- Review round: control-plane suite 1822 passed. Tests first: 45 new cases against the old code gave 44 failed, 1 passed (`propose` never asked identity under the lock); 3 cases for a clock that breaks after the payment came later. Each rule removed once on a copy: 34 of 34 turned a test red.
+- Three cases of `test_approve_ticket_is_bound_to_what_the_approver_was_shown` changed a row into a shape that is now refused before the ticket; they start from other proposals now, so that only the ticket can refuse them.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
 - SEC-026: review-queue `claim`, staff-change approval and blueprint migration still use the 300 s window.
-- Outside this slice's paths and now out of date: `services/control-plane/README.md` identity section and ADR-0047 F2 "as built" still list feature flags as on the window.
-- The approver's screen needs a read of an open proposal to show it and mint its ticket; none exists yet.
+- The approver's screen needs a read of an open proposal to show it and mint its ticket; none exists yet (written in the README as a condition for any route).
+- The proposer's role is not asked again at approval, only whether the account is active.

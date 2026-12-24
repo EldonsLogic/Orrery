@@ -14,6 +14,8 @@ Checks of the evidence: the named PRs are merged on main; contracts, ADRs, valid
 
 #940 merged during the session (main 647040174); main was merged into the branch and OPR-046 set to done.
 
+Follow-up, same day. Eldon on #998, told the plan has 625 rows, 629 with the four new ones, against a limit of 616: "if we don't add new plan rows that would be ideal, but if it's a must and would expedite things so be it, important things itthat we get those 73 in porgress closed hermano". Every `todo` row of Eldon's was checked as a home for BPL-090, PLT-056, DSC-034 and OPR-047. None fits, so all four stay; the reasons are in the PR.
+
 ## Files touched
 - docs/PLAN.md: DSC-021, DSC-024, BPL-060, BPL-062, PLT-034, WEB-006, WEB-025, OPR-046 done; new BPL-090, DSC-034, OPR-047, PLT-056; leftover text on DSC-023, BPL-047
 - docs/open-questions.md: pointers on Q-855, Q-898, Q-936

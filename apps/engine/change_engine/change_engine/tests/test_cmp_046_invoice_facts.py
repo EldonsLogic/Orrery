@@ -253,6 +253,18 @@ class TestDefaults(unittest.TestCase):
             self.assertEqual(self.engine.messages, [])
         facts.check_before_posting(_Invoice(items=two, advances=advance, **ANSWERED), frappe_module=self.engine)
 
+    def test_a_price_with_vat_inside_warns_the_draft_and_never_refuses(self):
+        # Eldon's Low 12 on #982: it posts and its UAE print is refused for good.
+        inside = [SimpleNamespace(included_in_print_rate=1)]
+        self._fill(_Invoice(taxes=inside))
+        self.assertEqual(self.engine.messages, [" ".join([
+            DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
+            DOCUMENT_LABELS["uae_tax_inclusive_prices_unsupported"][1]])])
+        self.engine.messages.clear()
+        self._fill(_Invoice(taxes=[SimpleNamespace(included_in_print_rate=0)]))
+        self.assertEqual(self.engine.messages, [])
+        facts.check_before_posting(_Invoice(taxes=inside, **ANSWERED), frappe_module=self.engine)
+
     def test_an_invoice_more_than_14_days_after_the_supply_is_warned_not_refused(self):
         self._fill(_Invoice(**{SUPPLY: "2026-12-06"}))
         self.assertEqual(self.engine.messages, [])

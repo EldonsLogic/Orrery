@@ -15,7 +15,9 @@ the file records for a date, and the callers only compare the posted rate with i
   treatment marked ``reviewed``, and no sign-off or ``accessed`` date after today.
 * The file's version and SHA-256 are pinned below (``PINNED_FILES``). A file whose bytes or version
   differ from the pin gives no rate, so a sign-off (which changes the file) must change the pin in
-  the same reviewed PR. The pin does not make a draft usable.
+  the same reviewed PR. The pin does not make a draft usable. Its third value says whether the
+  pinned file is signed: from then on posting refuses a taxed invoice whose rate cannot be used
+  (``uae_invoice_facts.rate_refusals``, Eldon's Medium 1 on #982). It must equal the file's status.
 
 Standard library only: the engine app is installed without the rest of the repository, and this
 module must not import the router or the facts module (both import it).
@@ -35,8 +37,9 @@ from typing import Any, Iterable
 # The closed list: the pack's reference, per country, and the only file it may name.
 ALLOWED_FILES = {"AE": "apps/engine/compliance/uae/vat_treatments.json"}
 # The pin: the version and the SHA-256 of the exact bytes of the file the reviewers saw. Changing the
-# file without changing this line in the same PR gives no rate. A hash, not a rate or a date.
-PINNED_FILES = {"AE": ("0.1.0", "db08742678cb11a3682d89967ce7b1c0e52dd594c99583a48548264f68a35d22")}
+# file without changing this line in the same PR gives no rate. A hash, not a rate or a date. The
+# last value: the pinned file is signed (a test keeps it equal to the file's status).
+PINNED_FILES = {"AE": ("0.1.0", "db08742678cb11a3682d89967ce7b1c0e52dd594c99583a48548264f68a35d22", False)}
 UNAVAILABLE = "uae_standard_rate_unavailable"
 NOT_IN_FORCE = "uae_standard_rate_not_in_force"
 _COMPONENTS_ROOT_VAR = "PLATFORM_COMPONENTS_ROOT"  # as in the router and change_engine.compliance
@@ -230,6 +233,12 @@ def read_vat_file(ref: Any, country: str, roots: Iterable[Path],
     raise VatFileRefused("the file is not installed")
 
 
+def pinned_signed(country: str = "AE") -> bool:
+    """True once the pinned VAT file is a signed one: a rate that cannot be used then refuses."""
+    pin = PINNED_FILES.get(country)
+    return bool(pin and len(pin) > 2 and pin[2] is True)
+
+
 def standard_rate(ref: Any, supply: date, country: str = "AE",
                   roots: Iterable[Path] | None = None) -> tuple[Decimal | None, str | None]:
     """``(rate, None)`` with the usable standard rate valid on the date of supply, otherwise
@@ -251,4 +260,4 @@ def standard_rate(ref: Any, supply: date, country: str = "AE",
 
 
 __all__ = ["ALLOWED_FILES", "NOT_IN_FORCE", "PINNED_FILES", "UNAVAILABLE", "VatFileRefused", "parse_vat_file",
-           "read_vat_file", "search_roots", "standard_rate"]
+           "pinned_signed", "read_vat_file", "search_roots", "standard_rate"]

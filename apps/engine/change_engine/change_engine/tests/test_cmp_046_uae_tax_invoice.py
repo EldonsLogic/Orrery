@@ -774,6 +774,7 @@ VAT_ACCOUNT = "2210 - Output VAT - SC"
 
 
 def _vat_row(rate=5.0, amount=10.0, **fields) -> SimpleNamespace:
+    fields.setdefault("charge_type", "On Net Total")
     return _record(rate=rate, account_head=VAT_ACCOUNT, tax_amount_after_discount_amount=amount, **fields)
 
 

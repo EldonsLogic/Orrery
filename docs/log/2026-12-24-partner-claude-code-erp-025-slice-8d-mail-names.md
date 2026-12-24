@@ -47,3 +47,33 @@ Unknown.
 ERP-025: the PDF link above; prints of other DocTypes made from parameters and caller-rendered files (payment
 request, workflow action) still go out as the mail job; mass-mail unsubscribe needs a gateway route; stock and
 custom invoice layouts.
+
+## Fix round 1 (coordinator 266): review of #1041
+Author of this round: Claude Opus 5.5 (Claude Code). Goal of the brief, quoted: "no mail this PR says it covers
+names the engine, the patch never touches a file a customer sent us, and the PR text says exactly what is still
+open."
+- M2: the patch touches only copies on an email record we sent, tied to no field; an untied copy is detached only
+  when the mail job made it; anything else named like the invoice is left and named. Every File moved, detached or
+  left is printed by id with its record (no file name, no address). L6: a fixed number of queries per 500 records.
+- M1: our `welcome_email` hook (company, else the product name from `app_publisher`); `otp_issuer_name` set to the
+  product name while empty or the engine's default "Frappe Framework" (the review said it had no default; it has),
+  never over a person's name. Workflow, login-by-link, invitation, data-request and newsletter links stay open,
+  listed with file and line in ADR-0147 and the PR text; no plan row opened (needs the partner's word).
+- L1 ready prints refused first at send, for every row; L2 policy step 11 wording; L4 a busy database is raised
+  again inside an Auto Repeat (the savepoint rollback can no longer hide it); L5 label reworded, pins recomputed;
+  L7 the eight unbroken mutations now each fail a test (21 breaks, all caught).
+- L3 not built: a stored message is quoted-printable MIME after the engine inlines its styles, and the unsubscribe
+  words are translated; an exact strip cannot be shown safe without the real stored bytes. Named in the PR text.
+- Found: CI python-tests fails at the round-0 head on three tests outside this PR's paths that pin the old hook
+  lists (test_sec_004_live_helpers line 172, test_erp_013_live_adapter line 255, test_erp_013_uae_opening line 91).
+- Eldon's review (REQUEST_CHANGES at 067fde62), same round: the three hook pins now list the new entries
+  (coordinator's leave for those three files, lists only); Newsletter and Email Campaign rows refused at send
+  (`mail_no_way_out`, notice), Email Digest open; the patch also leaves a File the mail itself sent (`fid`); L4
+  narrowed to deadlock and lock wait; decision 9 names the `send_notification` rename limit; the PDF link claim
+  corrected: shown only without the engine's stylesheet, UNVERIFIED with it (this corrects round 0's finding above).
+- Bench, one run (erp025c266, down -v, image deleted): 27 ran, 25 OK; test_06 (SMTP: no test flag) and test_18
+  (non-PDF bytes, before the patch ran) failed in their new setup, fixed, not re-run: the rewritten patch has not
+  run on a real database; CI's real-bench job must pass them. 27 one-line breaks, all caught offline.
+- Newsletter queues one row per reader: the refusal writes one notice per mailing. The newsletter
+  subscription-confirm mail carries no reference and is not refused (open). 28 one-line breaks, all caught.
+  Advisor calls this round: 3.

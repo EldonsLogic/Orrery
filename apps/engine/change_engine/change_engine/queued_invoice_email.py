@@ -131,6 +131,19 @@ def short_fault_in(exc):
     return None
 
 
+def _deadlock_or_lock_wait(exc) -> bool:
+    """Only these two along the chain of causes (review of #1041, L4); any other error is logged as before."""
+    kinds = tuple(k for k in (getattr(frappe, "QueryDeadlockError", None), getattr(frappe, "QueryTimeoutError", None))
+                  if isinstance(k, type))
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if kinds and isinstance(exc, kinds):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def check_sender(user) -> None:
     """Refuse a sender who is no person (Administrator, Guest, none) or no longer an enabled user."""
     if user == "Administrator":
@@ -243,8 +256,10 @@ def notify_refusal(row, code: str) -> None:
 
 def write_notice(row, code: str, *, commit: bool) -> None:
     """A Notification Log for the row's owner, or for every enabled System Manager when the owner is no
-    active person. Never raises and never undoes the refusal: it runs under its own savepoint, and commits
-    only when asked (an Auto Repeat's run commits itself, after its schedule is saved)."""
+    active person. Never undoes the refusal: it runs under its own savepoint, and commits only when asked (an
+    Auto Repeat's run commits itself). Never raises, except, with ``commit=False``, a deadlock or a lock wait:
+    the Auto Repeat's run then fails loudly (upstream logs it, switches the repeat off and tells its owner)
+    instead of losing a rolled-back invoice without a word (review of #1041, L4)."""
     try:
         try:
             check_sender(row.owner)
@@ -261,11 +276,14 @@ def write_notice(row, code: str, *, commit: bool) -> None:
                                 "subject": subject, "document_type": row.doctype,
                                 "document_name": row.name}).insert(ignore_permissions=True)
         except Exception:
-            frappe.db.rollback(save_point="erp025_refusal_notice")
+            with contextlib.suppress(Exception):  # after a deadlock the savepoint is gone: keep the first error
+                frappe.db.rollback(save_point="erp025_refusal_notice")
             raise
         if commit:
             frappe.db.commit()
-    except Exception:
+    except Exception as exc:
+        if not commit and _deadlock_or_lock_wait(exc):
+            raise
         frappe.logger("change_engine").error("ERP-025: refusal notice not written for %s", row.name, exc_info=True)
 
 
@@ -322,13 +340,13 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
         parent = getattr(super(), "before_insert", None)
         if parent:
             parent()
-        from change_engine.outgoing_mail import READY_PRINT_ANY, ready_prints
+        from change_engine.outgoing_mail import ready_prints
 
         positions = invoice_prints(self._items())
         if getattr(frappe.local, "job", None) or _automated(self.communication):
             return
         if ready_prints(self._items()):  # any DocType: the caller's HTML is never mailed (slice 8d, open path 2)
-            raise SenderMailRefused(READY_PRINT if positions else READY_PRINT_ANY, "a ready-made print cannot be mailed")
+            raise SenderMailRefused(_ready_print_code(self._items()), "a ready-made print cannot be mailed")
         if not positions:
             return
         log = getattr(frappe.local, "message_log", None)
@@ -347,13 +365,18 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
         from change_engine import outgoing_mail
 
         outgoing_mail.neutral_row(self)  # every mail: no engine header, pixel or one-document unsubscribe link
-        if not invoice_prints(self._items()):
-            if not outgoing_mail.ready_prints(self._items()):
-                return super().send(smtp_server_instance=smtp_server_instance, force_send=force_send)
-            if self.can_send_now() or force_send:  # ready-made print of another DocType: refused, never sent
-                self.update_status(status="Error", error=outgoing_mail.READY_PRINT_ANY, commit=True)
-                notify_refusal(self, outgoing_mail.READY_PRINT_ANY)
+        code = outgoing_mail.NO_WAY_OUT_CODE if getattr(self, "reference_doctype", None) in outgoing_mail.NO_WAY_OUT else \
+            _ready_print_code(self._items()) if outgoing_mail.ready_prints(self._items()) else None
+        if code:  # first, every row (ADR-0147 decision 8; review of #1041, item 2): never sent
+            if self.can_send_now() or force_send:
+                self.update_status(status="Error", error=code, commit=True)
+                if code != outgoing_mail.NO_WAY_OUT_CODE or not frappe.db.exists("Email Queue", {
+                        "reference_doctype": self.reference_doctype, "reference_name": self.reference_name,
+                        "error": code, "name": ["!=", self.name]}):  # one notice per mailing, not per reader
+                    notify_refusal(self, code)
             return
+        if not invoice_prints(self._items()):
+            return super().send(smtp_server_instance=smtp_server_instance, force_send=force_send)
         if not self.can_send_now() and not force_send:
             return
         try:
@@ -389,6 +412,13 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
                 return
             if ctx.email_account_doc.append_emails_to_sent_folder:
                 ctx.email_account_doc.append_email_to_sent_folder(message)
+
+
+def _ready_print_code(items) -> str:
+    """The invoice's code when a ready-made print is the invoice itself, else the code of any DocType."""
+    from change_engine.outgoing_mail import READY_PRINT_ANY, ready_prints
+
+    return READY_PRINT if set(ready_prints(items)) & set(invoice_prints(items)) else READY_PRINT_ANY
 
 
 def _automated(communication) -> bool:

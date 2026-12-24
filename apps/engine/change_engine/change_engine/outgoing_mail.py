@@ -14,17 +14,26 @@ Where the pinned engine (frappe 15.131.0, erpnext 15.129.2) puts its name into a
   (route guard), so nothing that works today is lost.
 - Unsubscribe link ``/api/method/frappe.email.queue.unsubscribe`` (``queue.py`` line 17): for mail about one
   document ("Leave this conversation" of the email account, and auto replies) the account setting is switched
-  off and kept off, and at send the engine's link is left out of any row that is not mass mail. Mass mail
-  (``MASS_MAIL``) keeps its way out, engine path included, until the gateway serves a neutral one: the law and
-  the mail providers may require it, and nothing is refused silently.
+  off and kept off, and at send the engine's link is left out of any row that is not mass mail. Newsletter and
+  Email Campaign rows are refused at send (``mail_no_way_out``, with a notice): their unsubscribe paths
+  (``/unsubscribe``, the engine's method) are refused by our route guard, so a reader could not leave the list
+  (review of #1041, item 2). Email Digest (to the tenant's own users) keeps the engine's link, which the guard
+  also refuses: open until the gateway serves a neutral route.
 - "View this in your browser" link (System Settings ``attach_view_link``, ``templates/emails/print_link.html``):
   a key that opens the document's print without any rights. Switched off and kept off.
 - An ``.html`` print attachment (Print Settings ``send_print_as_pdf`` off) carries the engine's asset paths: the
   setting is kept on, as the footer.
+- Welcome mail "Welcome to ERPNext" without a default company (erpnext ``setup/utils.py`` lines 290-293, hook
+  ``welcome_email``): our own hook, read last (``user.py`` line 424), names the company or the product.
+- Login-code and two-factor mails name ``otp_issuer_name`` (``twofactor.py`` lines 257, 442), whose default is
+  "Frappe Framework" (``system_settings.json`` line 372): set to the product name while it is empty or that
+  default; a name a person set is kept.
 - Not closed here: a site-config mail account (``mail_server``) is named "Frappe" unless ``email_sender_name`` is
-  set (``email_account.py`` line 468); tenant provisioning must set it. No site of ours uses one today. And every
-  print-view PDF keeps the page's hidden "Get PDF" link to ``/api/method/frappe.utils.print_format.download_pdf``
-  (``www/printview.html`` line 21), a mailed one included (bench test_20 of the queued mail class).
+  set (``email_account.py`` line 468); tenant provisioning must set it. No site of ours uses one today. And a
+  print-view PDF made without the engine's stylesheet keeps the page's "Get PDF" link to
+  ``/api/method/frappe.utils.print_format.download_pdf`` (``www/printview.html`` line 21; bench test_20, which
+  serves an empty stylesheet). With the real one, ``.print-hide`` hides that bar: whether the link then leaves
+  the PDF is UNVERIFIED.
 - Message-Id (``email_body.py`` line 530) and Reply-To carry the site name and the account's address, never the
   engine's name.
 """
@@ -44,8 +53,27 @@ ENGINE_HEADER = "X-Frappe-Site"
 PIXEL_MARKS = ("<!--email_open_check_text-->", "<!--email_open_check-->")  # text mark first: the other is its prefix
 ENGINE_UNSUBSCRIBE = "/api/method/frappe.email.queue.unsubscribe"  # upstream queue.UNSUBSCRIBE_METHOD (bench-pinned)
 MASS_MAIL = ("Newsletter", "Email Campaign", "Email Digest")  # their own unsubscribe text and a legal way out
+NO_WAY_OUT = ("Newsletter", "Email Campaign")  # mail to people outside the tenant whose way out is not served
+NO_WAY_OUT_CODE = "mail_no_way_out"
 READY_PRINT_ANY = "mail_ready_print"
 INVOICE_DOCTYPE = "Sales Invoice"
+ENGINE_OTP_ISSUER = "Frappe Framework"  # upstream default of System Settings otp_issuer_name (bench-pinned)
+
+
+def _product() -> str:
+    from change_engine.hooks import app_publisher  # the product name the app already carries
+
+    return app_publisher
+
+
+def welcome_email() -> str:
+    """``welcome_email`` hook: the welcome mail's subject and header name the company, else the product."""
+    company = frappe.db.get_single_value("Global Defaults", "default_company")
+    return frappe._("Welcome to {0}").format(company or _product())
+
+
+def _engine_issuer(value) -> bool:
+    return (value or "").strip() in ("", ENGINE_OTP_ISSUER)
 
 
 def drop_engine_header(mail) -> None:
@@ -94,6 +122,8 @@ def keep_settings_neutral(doc, method=None) -> None:
     """System Settings ``validate``: its ``on_update`` copies the footer switch into the default upstream reads."""
     doc.disable_standard_email_footer = 1
     doc.attach_view_link = 0
+    if _engine_issuer(getattr(doc, "otp_issuer_name", None)):  # never a name a person set
+        doc.otp_issuer_name = _product()
 
 
 def keep_print_as_pdf(doc, method=None) -> None:
@@ -113,6 +143,8 @@ def enforce_settings() -> None:
     frappe.db.set_single_value("System Settings", {"disable_standard_email_footer": 1, "attach_view_link": 0})
     frappe.db.set_default("disable_standard_email_footer", 1)
     frappe.db.set_single_value("Print Settings", "send_print_as_pdf", 1)
+    if _engine_issuer(frappe.db.get_single_value("System Settings", "otp_issuer_name")):
+        frappe.db.set_single_value("System Settings", "otp_issuer_name", _product())
     for name in frappe.get_all("Email Account", filters={"send_unsubscribe_message": 1}, pluck="name") + \
             frappe.get_all("Email Account", filters={"track_email_status": 1}, pluck="name"):
         frappe.db.set_value("Email Account", name, {"send_unsubscribe_message": 0, "track_email_status": 0},
@@ -122,8 +154,10 @@ def enforce_settings() -> None:
 def refuse_invoice_auto_repeat(auto_repeat, new_doc) -> bool:
     """True when the Auto Repeat's mail is refused: a tax invoice mailed with no person behind it (ADR-0147;
     the founders' answer: keep refusing; automatic mail is a later design with a named person). The new
-    invoice stays made; nothing is rendered, stored or queued; the owner gets a notice. Never raises and
-    never commits: the Auto Repeat's own run commits, so its schedule is not stopped."""
+    invoice stays made; nothing is rendered, stored or queued; the owner gets a notice. Never commits: the
+    Auto Repeat's own run commits. Raises only a deadlock or a lock wait (``write_notice``): upstream
+    ``create_documents`` then logs it, switches the Auto Repeat off and tells its owner, but still moves the
+    schedule date on; after a deadlock the new invoice is rolled back too and must be made by hand."""
     if new_doc.doctype != INVOICE_DOCTYPE:
         return False
     from change_engine.queued_invoice_email import NO_PERSON, write_notice

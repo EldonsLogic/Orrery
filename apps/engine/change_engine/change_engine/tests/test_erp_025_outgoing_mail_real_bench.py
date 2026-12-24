@@ -177,8 +177,8 @@ class TestErp025OutgoingMailRealBench(_sec005_bench.RealBenchTestCase):
         self.assertEqual(engine_names(raw), [])
         message = email.message_from_bytes(raw, policy=policy.default)
         self.assertEqual([p.get_filename() for p in message.walk() if p.get_filename()], [f"{self._todo}.pdf"])
-        # Known, open (not this slice's paths): every print-view PDF keeps the page's hidden "Get PDF" link to the
-        # engine's download method (frappe www/printview.html line 21). Pinned so that its fix shows here.
+        # Known, open: made without the engine's stylesheet (as here), a print-view PDF keeps the page's "Get PDF"
+        # link (frappe www/printview.html line 21); with it, .print-hide hides the bar (link: UNVERIFIED).
         in_pdf = pdf_engine_names(raw)
         self.assertEqual([n for n in in_pdf if "print_format.download_pdf" not in n], [])
         self.assertTrue(in_pdf)
@@ -226,3 +226,38 @@ class TestErp025OutgoingMailRealBench(_sec005_bench.RealBenchTestCase):
         frappe.flags.in_test = True
         repeat.send_notification(frappe.get_doc("ToDo", self._todo))  # control: upstream mail, print attached
         self.assertEqual(frappe.db.count("Email Queue", {"reference_name": self._todo}), before + 1)
+
+    def test_06_the_welcome_mail_and_the_login_code_issuer_name_no_engine(self):
+        """Review of #1041, M1 (a) and (c): no default company, and an issuer nobody set."""
+        from change_engine import outgoing_mail
+
+        self.assertEqual(frappe.get_hooks("welcome_email")[-1], "change_engine.outgoing_mail.welcome_email")
+        self.assertEqual(frappe.get_meta("System Settings").get_field("otp_issuer_name").default,
+                         outgoing_mail.ENGINE_OTP_ISSUER)
+        were = (frappe.db.get_single_value("System Settings", "otp_issuer_name"),
+                frappe.db.get_single_value("Global Defaults", "default_company"))  # the send commits: put back below
+        for stored, kept in (("", "Seshna"), (outgoing_mail.ENGINE_OTP_ISSUER, "Seshna"), ("Tenant Co", "Tenant Co")):
+            frappe.db.set_single_value("System Settings", "otp_issuer_name", stored)
+            outgoing_mail.enforce_settings()
+            self.assertEqual(frappe.db.get_single_value("System Settings", "otp_issuer_name"), kept)
+        frappe.db.set_single_value("Global Defaults", "default_company", None)
+        address = f"erp025.welcome.{uuid.uuid4().hex[:6]}@example.invalid"
+        user = frappe.get_doc({"doctype": "User", "email": address, "first_name": "Welcome",
+                               "send_welcome_email": 0}).insert(ignore_permissions=True)
+        try:
+            frappe.flags.in_test, frappe.flags.sent_mail = True, None  # no SMTP server here
+            user.send_welcome_mail_to_user()  # sent at once in this bench, else queued
+            raw = frappe.flags.sent_mail or self._raw(frappe.get_last_doc("Email Queue",
+                                                                          {"message": ["like", f"%{address}%"]}))
+            self.assertEqual(engine_names(raw), [])
+            self.assertEqual(email.message_from_bytes(raw, policy=policy.default)["Subject"], "Welcome to Seshna")
+        finally:
+            frappe.db.rollback()
+            frappe.db.set_single_value("System Settings", "otp_issuer_name", were[0])
+            frappe.db.set_single_value("Global Defaults", "default_company", were[1])
+            for name in frappe.get_all("Email Queue", {"message": ["like", f"%{address}%"]}, pluck="name"):
+                frappe.db.delete("Email Queue Recipient", {"parent": name})
+                frappe.db.delete("Email Queue", {"name": name})
+            if frappe.db.exists("User", address):
+                frappe.delete_doc("User", address, ignore_permissions=True, force=True)
+            frappe.db.commit()

@@ -61,6 +61,8 @@ after_migrate = ["change_engine.importer.live_schema.ensure_tables",
 
 # ERP-025 slice 8d (ADR-0016): the engine's site header is taken off every new mail.
 make_email_body_message = ["change_engine.outgoing_mail.drop_engine_header"]
+# The welcome mail names the company or the product, never the engine (upstream reads the last app's hook).
+welcome_email = "change_engine.outgoing_mail.welcome_email"
 
 # ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. These always stop it.
 # Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.

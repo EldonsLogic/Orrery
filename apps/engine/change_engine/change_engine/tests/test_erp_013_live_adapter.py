@@ -252,7 +252,7 @@ def test_record_failure_runs_in_its_own_transaction(backend):
 
 def test_tables_are_made_at_install_and_migrate_only():
     assert "change_engine.importer.live_schema.ensure_tables" in hooks.after_install
-    assert hooks.after_migrate == ["change_engine.importer.live_schema.ensure_tables"]
+    assert hooks.after_migrate == ["change_engine.importer.live_schema.ensure_tables", "change_engine.outgoing_mail.enforce_settings"]
     assert callable(ensure_tables)
 
 

@@ -706,8 +706,24 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
                 copies.append((row.name, stored[0]))
             frappe.db.delete("Email Queue Recipient", {"parent": copies[1][0]})
             frappe.db.delete("Email Queue", {"name": copies[1][0]})  # cleared by the old-log cleanup: cannot be tied
-            self.assertEqual(move_stored_invoice_copies(), {"moved": 1, "detached": 1})
-            self.assertEqual(move_stored_invoice_copies(), {"moved": 0, "detached": 0})
+            reply = frappe.get_doc({"doctype": "Communication", "communication_type": "Communication",  # review M2
+                                    "sent_or_received": "Received", "subject": "Re: invoice", "content": "attached",
+                                    "reference_doctype": "Sales Invoice", "reference_name": self._invoice,
+                                    "sender": RECIPIENT}).insert(ignore_permissions=True)
+            theirs = frappe.get_doc({"doctype": "File", "file_name": f"{self._invoice}.pdf", "is_private": 1,
+                                     "attached_to_doctype": "Communication", "attached_to_name": reply.name,
+                                     "content": frappe.get_doc("File", copies[1][1]).get_content()  # a real PDF
+                                     }).insert(ignore_permissions=True)
+            could_read = frappe.has_permission("File", "read", doc=theirs.name, user=NO_CUSTOMER)
+            done = move_stored_invoice_copies()
+            self.assertEqual([(m[0], m[2]) for m in done["moved"]], [(copies[0][1], copies[0][0])])
+            self.assertEqual([d[0] for d in done["detached"]], [copies[1][1]])
+            self.assertIn((theirs.name, reply.name), done["left"])
+            self.assertEqual(frappe.db.get_value("File", theirs.name, ["attached_to_doctype", "attached_to_name"]),
+                             ("Communication", reply.name))
+            self.assertEqual(frappe.has_permission("File", "read", doc=theirs.name, user=NO_CUSTOMER), could_read)
+            again = move_stored_invoice_copies()
+            self.assertEqual((again["moved"], again["detached"]), ([], []))
             moved, detached = (frappe.get_doc("File", name) for _, name in copies)
             self.assertEqual((moved.attached_to_doctype, moved.attached_to_name), ("Email Queue", copies[0][0]))
             self.assertEqual((detached.attached_to_doctype, detached.attached_to_name), (None, None))
@@ -751,8 +767,8 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
 
 
     def test_20_the_mailed_invoice_pdf_names_the_engine_only_in_the_print_views_hidden_link(self):
-        """ADR-0016 covers PDFs. The one engine name left in a mailed invoice PDF is the print view page's hidden
-        "Get PDF" link (open, outside slice 8d); this pins that nothing else is there."""
+        """ADR-0016 covers PDFs. Made without the engine's stylesheet (as here), the one engine name left in a
+        mailed invoice PDF is the print view page's "Get PDF" link (open; with the stylesheet, UNVERIFIED)."""
         from change_engine.tests.test_erp_025_outgoing_mail_real_bench import pdf_engine_names
 
         row, sent = self._flush(self._mail(PERMITTED, now=False))

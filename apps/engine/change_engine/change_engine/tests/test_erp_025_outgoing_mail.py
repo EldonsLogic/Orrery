@@ -10,6 +10,7 @@ import ast
 import contextlib
 import email
 import importlib
+import io
 import json
 import sys
 import types
@@ -88,10 +89,13 @@ class TestNoEngineNameInTheMessage(unittest.TestCase):
 
     def test_settings_are_switched_and_kept_neutral(self):
         with _mail_module() as (mail, _, _):
-            settings = types.SimpleNamespace(disable_standard_email_footer=0, attach_view_link=1)
+            settings = types.SimpleNamespace(disable_standard_email_footer=0, attach_view_link=1,
+                                             otp_issuer_name="Frappe Framework")
+            named = types.SimpleNamespace(otp_issuer_name="Tenant Co")  # a name a person set stays
             account = types.SimpleNamespace(send_unsubscribe_message=1, track_email_status=1)
             printing = types.SimpleNamespace(send_print_as_pdf=0)
             mail.keep_settings_neutral(settings)
+            mail.keep_settings_neutral(named)
             mail.keep_account_neutral(account)
             mail.keep_print_as_pdf(printing)
             calls = []
@@ -99,17 +103,31 @@ class TestNoEngineNameInTheMessage(unittest.TestCase):
             frappe.db.set_single_value = lambda *a: calls.append(("single", a))
             frappe.db.set_default = lambda *a: calls.append(("default", a))
             frappe.db.set_value = lambda *a, **k: calls.append(("value", a, k))
-            frappe.get_all = lambda doctype, filters, pluck: ["Acc"] if "send_unsubscribe_message" in filters else []
+            frappe.get_all = lambda doctype, filters, pluck: ["Acc"] if "send_unsubscribe_message" in filters else ["Acc2"]
+            frappe.db.get_single_value = lambda doctype, field: None
             mail.enforce_settings()
+            for stored in ("Frappe Framework", "Tenant Co"):
+                frappe.db.get_single_value = lambda doctype, field, stored=stored: stored
+                mail.enforce_settings()
         self.assertEqual((settings.disable_standard_email_footer, settings.attach_view_link), (1, 0))
         self.assertEqual((account.send_unsubscribe_message, account.track_email_status, printing.send_print_as_pdf),
                          (0, 0, 1))
-        self.assertEqual(calls, [
-            ("single", ("System Settings", {"disable_standard_email_footer": 1, "attach_view_link": 0})),
-            ("default", ("disable_standard_email_footer", 1)),
-            ("single", ("Print Settings", "send_print_as_pdf", 1)),
-            ("value", ("Email Account", "Acc", {"send_unsubscribe_message": 0, "track_email_status": 0}),
-             {"update_modified": False})])
+        self.assertEqual((settings.otp_issuer_name, named.otp_issuer_name), ("Seshna", "Tenant Co"))
+        neutral = {"send_unsubscribe_message": 0, "track_email_status": 0}
+        run = [("single", ("System Settings", {"disable_standard_email_footer": 1, "attach_view_link": 0})),
+               ("default", ("disable_standard_email_footer", 1)), ("single", ("Print Settings", "send_print_as_pdf", 1))]
+        accounts = [("value", ("Email Account", "Acc", neutral), {"update_modified": False}),
+                    ("value", ("Email Account", "Acc2", neutral), {"update_modified": False})]
+        issuer = [("single", ("System Settings", "otp_issuer_name", "Seshna"))]
+        self.assertEqual(calls, (run + issuer + accounts) * 2 + run + accounts)  # empty, engine default, a person's
+
+    def test_the_welcome_mail_names_the_company_or_the_product(self):
+        with _mail_module() as (mail, _, _):
+            frappe = sys.modules["frappe"]
+            frappe._ = lambda text: text
+            for company, subject in ((None, "Welcome to Seshna"), ("Tenant Co", "Welcome to Tenant Co")):
+                frappe.db.get_single_value = lambda doctype, field, company=company: company
+                self.assertEqual(mail.welcome_email(), subject)
 
 
 class TestAMovedAutoRepeatNeverStopsMail(unittest.TestCase):
@@ -151,8 +169,42 @@ class TestReadyPrintsOfEveryDocType(unittest.TestCase):
             with self.assertRaises(queue_module.SenderMailRefused) as caught:
                 qie._row(queue_module, "alice@x.invalid", {**qie.INVOICE, "html": "<b>x</b>"}).before_insert()
             self.assertEqual(caught.exception.code, "invoice_mail_ready_print")
+            with self.assertRaises(queue_module.SenderMailRefused) as caught:
+                qie._row(queue_module, "alice@x.invalid", qie.INVOICE, self.ORDER).before_insert()
+            self.assertEqual(caught.exception.code, "mail_ready_print")
         with _mail_module(job_user="alice@x.invalid", job={"job_id": "1"}) as (_, queue_module, _):
             qie._row(queue_module, "alice@x.invalid", self.ORDER).before_insert()  # no raise
+
+    def test_a_ready_print_is_refused_first_also_beside_an_invoice_print_and_only_a_print_counts(self):
+        """Review of #1041, L1 and answer 8: a job's row with an invoice print and another DocType's ready HTML."""
+        with _mail_module() as (mail, queue_module, state):
+            row = qie._row(queue_module, "alice@x.invalid", qie.INVOICE, self.ORDER)
+            row.send()
+            self.assertEqual((row.status, row.error, state["sent"], state["made"], state["renders"]),
+                             ("Error", "mail_ready_print", [], [], []))
+            self.assertEqual(state["status_commits"], [True])  # the refusal is committed before the notice
+            invoice = qie._row(queue_module, "alice@x.invalid", {**qie.INVOICE, "html": "<b>x</b>"})
+            invoice.send()
+            self.assertEqual(invoice.error, "invoice_mail_ready_print")
+            self.assertEqual(mail.ready_prints([{"html": "<b>x</b>", "doctype": "Sales Order"}]), [])  # no print
+
+    def test_newsletter_and_campaign_mail_are_refused_at_send_and_a_digest_still_goes(self):
+        """Review of #1041, item 2: their way out is refused by the route guard, so they are not sent."""
+        with _mail_module() as (_, queue_module, state):
+            refused = []
+            exists = sys.modules["frappe"].db.exists
+            sys.modules["frappe"].db.exists = lambda doctype, filters: any(  # the engine's rows, one per reader
+                r.reference_name == filters["reference_name"] and r.name != filters["name"][1] for r in refused) \
+                if doctype == "Email Queue" else exists(doctype, filters)
+            for i, (doctype, mailing) in enumerate((("Newsletter", "NL-1"), ("Newsletter", "NL-1"), ("Email Campaign", "EC-1"))):
+                row = qie._row(queue_module, "alice@x.invalid", reference_doctype=doctype, reference_name=mailing, name=f"Q{i}")
+                row.send()
+                refused.append(row)
+                self.assertEqual((row.status, row.error), ("Error", "mail_no_way_out"))
+            self.assertEqual([n["document_name"] for n in state["notices"]], ["Q0", "Q2"])  # one per mailing
+            digest = qie._row(queue_module, "alice@x.invalid", reference_doctype="Email Digest")
+            digest.send()
+            self.assertEqual((digest.status, state["status_commits"][:2]), ("Sent", [True, True]))
 
     def test_the_new_code_has_its_own_label_in_both_languages(self):
         from change_engine.i18n import document_label_catalogue as catalogue
@@ -193,46 +245,90 @@ class TestAutoRepeatMailsNoInvoice(unittest.TestCase):
             self.assertEqual(state["auto_repeat_mails"], ["SO-2"])  # other DocTypes keep upstream mail
 
 
+class TestABusyDatabaseIsNeverSwallowedInsideAnAutoRepeat(unittest.TestCase):
+    def test_a_deadlock_is_raised_again_without_commit_and_logged_with_it(self):
+        """Review of #1041, L4: the savepoint is gone after a deadlock; its rollback error must not hide it."""
+        with _mail_module() as (mail, queue_module, state):
+            frappe = sys.modules["frappe"]
+            frappe.db.rollback = mock.Mock(side_effect=frappe.db.OperationalError("SAVEPOINT does not exist"))
+            row = types.SimpleNamespace(doctype="Auto Repeat", name="AR-1", owner="alice@x.invalid")
+            state["notice_breaks"] = frappe.QueryDeadlockError("deadlock")
+            with self.assertRaises(frappe.QueryDeadlockError):
+                queue_module.write_notice(row, "invoice_mail_no_sender", commit=False)
+            queue_module.write_notice(row, "invoice_mail_no_sender", commit=True)  # a sent mail's notice: logged
+            state["notice_breaks"] = frappe.QueryTimeoutError("lock wait")
+            with self.assertRaises(frappe.QueryTimeoutError):
+                queue_module.write_notice(row, "invoice_mail_no_sender", commit=False)
+            for other in (True, frappe.db.OperationalError("gone"), frappe.db.InternalError("x")):
+                state["notice_breaks"] = other
+                queue_module.write_notice(row, "invoice_mail_no_sender", commit=False)  # any other error: logged
+            self.assertEqual(len(state["logged"]), 4)
+
+
 class TestOldStoredCopiesLeaveTheEmailRecord(unittest.TestCase):
     def _run(self, files, queues, comms):
         frappe = types.ModuleType("frappe")
         writes = []
 
+        def fits(item, filters):
+            return all(item.get(k) in v[1] if isinstance(v, list) else item.get(k) == v for k, v in filters.items())
+
         def get_all(doctype, filters, fields, order_by=None):
-            if doctype == "File":
-                return [types.SimpleNamespace(**f) for f in files
-                        if f["attached_to_doctype"] == "Communication" and f["is_private"]]
-            return [types.SimpleNamespace(**q) for q in queues if q["communication"] == filters["communication"]]
+            items = {"File": files, "Communication": comms, "Email Queue": queues}[doctype]
+            found = [types.SimpleNamespace(**{f: i.get(f) for f in fields}) for i in items if fits(i, filters)]
+            return sorted(found, key=lambda r: next(q["creation"] for q in queues if q["name"] == r.name)) \
+                if order_by == "creation asc" else found
 
         def set_value(doctype, name, values, update_modified=True):
             writes.append((name, values, update_modified))
             next(f for f in files if f["name"] == name).update(values)
 
-        frappe.get_all, frappe.db = get_all, types.SimpleNamespace(
-            set_value=set_value, get_value=lambda d, n, f, as_dict: types.SimpleNamespace(**comms[n]) if n in comms else None)
+        frappe.get_all, frappe.db = get_all, types.SimpleNamespace(set_value=set_value)
         with mock.patch.dict(sys.modules, {"frappe": frappe}):
             sys.modules.pop("change_engine.patches.erp_025_move_stored_invoice_copies", None)
             patch = importlib.import_module("change_engine.patches.erp_025_move_stored_invoice_copies")
-            return patch.move_stored_invoice_copies(), patch.move_stored_invoice_copies(), writes
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                patch.execute()
+            return out.getvalue(), patch.move_stored_invoice_copies(), writes
 
-    def test_tied_copies_move_to_their_row_untied_ones_are_detached_and_a_second_run_changes_nothing(self):
+    def test_only_copies_provably_ours_move_or_detach_and_a_customers_reply_keeps_its_file(self):
+        """Review of #1041, M2, L6 and answer 8 (name matcher, .html, is_private, order_by, invoice DocType)."""
         inv = {"print_format_attachment": 1, "doctype": "Sales Invoice", "name": "ACC/SINV 1"}
-        files = [dict(name="F1", file_name="ACC-SINV1.pdf", attached_to_doctype="Communication", attached_to_name="C1", is_private=1),
-                 dict(name="F2", file_name="ACC-SINV1a1b2c3.pdf", attached_to_doctype="Communication", attached_to_name="C1", is_private=1),
-                 dict(name="F3", file_name="SINV-9.pdf", attached_to_doctype="Communication", attached_to_name="C2", is_private=1),
-                 dict(name="F4", file_name="notes.pdf", attached_to_doctype="Communication", attached_to_name="C2", is_private=1),
-                 dict(name="F5", file_name="SO-1.pdf", attached_to_doctype="Communication", attached_to_name="C3", is_private=1)]
-        queues = [dict(name="EQ1", communication="C1", attachments=json.dumps([{"fid": "x"}, inv]))]
-        comms = {"C1": dict(reference_doctype="Sales Invoice", reference_name="ACC/SINV 1"),
-                 "C2": dict(reference_doctype="Sales Invoice", reference_name="SINV-9"),
-                 "C3": dict(reference_doctype="Sales Order", reference_name="SO-1")}
-        first, second, writes = self._run(files, queues, comms)
-        self.assertEqual(first, {"moved": 2, "detached": 1})
-        self.assertEqual(second, {"moved": 0, "detached": 0})
+
+        def file(name, file_name, record, owner="Administrator", **extra):
+            return {"name": name, "file_name": file_name, "attached_to_doctype": "Communication", "is_private": 1,
+                    "attached_to_name": record, "owner": owner, "attached_to_field": None, **extra}
+
+        files = [file("F1", "ACC-SINV1.pdf", "C1", owner="alice@x.invalid"), file("F2", "ACC-SINV1a1b2c3.pdf", "C1"),
+                 file("F3", "SINV-9.html", "C2"), file("F4", "notes.pdf", "C2"), file("F5", "SO-1.pdf", "C3"),
+                 file("F6", "SINV-9.pdf", "C4"),  # a customer's reply on SINV-9 with their own "SINV-9.pdf"
+                 file("F7", "SINV-10.pdf", "C5"), file("F8", "SINV-1.pdf", "C5", is_private=0),
+                 file("F9", "SINV-1.pdf", "C5", owner="alice@x.invalid"), file("F10", "SINV-1.pdf", "C5", attached_to_field="x"),
+                 file("F11", "SINV-5.pdf", "C6", owner="alice@x.invalid"),
+                 file("F12", "SINV-7.pdf", "C7", owner="alice@x.invalid")]  # sent by the person as their own file
+        queues = [dict(name="EQ2", communication="C1", creation=2, attachments=json.dumps([inv])),
+                  dict(name="EQ1", communication="C1", creation=1, attachments=json.dumps([{"fid": "x"}, inv])),
+                  dict(name="EQ6", communication="C6", creation=3, attachments=json.dumps(
+                      [{"print_format_attachment": 1, "doctype": "Sales Order", "name": "SINV-5"}])),
+                  dict(name="EQ7", communication="C7", creation=4, attachments=json.dumps(
+                      [{"fid": "F12"}, {**inv, "name": "SINV-7"}]))]
+        comms = [dict(name=n, sent_or_received=d, reference_doctype=t, reference_name=r) for n, d, t, r in (
+            ("C1", "Sent", "Sales Invoice", "ACC/SINV 1"), ("C2", "Sent", "Sales Invoice", "SINV-9"),
+            ("C3", "Sent", "Sales Order", "SO-1"), ("C4", "Received", "Sales Invoice", "SINV-9"),
+            ("C5", "Sent", "Sales Invoice", "SINV-1"), ("C6", "Sent", "Sales Invoice", "SINV-5"),
+            ("C7", "Sent", "Sales Invoice", "SINV-7"))]
+        printed, second, writes = self._run(files, queues, comms)
         self.assertEqual([(w[0], w[1].get("attached_to_name"), w[2]) for w in writes],
-                         [("F1", "EQ1", False), ("F2", "EQ1", False), ("F3", None, False)])
+                         [("F1", "EQ1", False), ("F2", "EQ1", False), ("F3", None, False)])  # the oldest row ties
         self.assertEqual([f["attached_to_doctype"] for f in files],
-                         ["Email Queue", "Email Queue", None, "Communication", "Communication"])
+                         ["Email Queue", "Email Queue", None] + ["Communication"] * 9)
+        self.assertEqual(second, {"moved": [], "detached": [], "left": [("F6", "C4"), ("F9", "C5"), ("F10", "C5"),
+                                                                       ("F11", "C6"), ("F12", "C7")]})
+        self.assertIn("File F1 moved from Communication C1 to Email Queue EQ1", printed)
+        self.assertIn("File F3 detached from Communication C2", printed)
+        self.assertIn("File F6 left on Communication C4", printed)
+        self.assertNotIn(".pdf", printed)  # File ids and records only, never a file name
 
 
 class TestRegistration(unittest.TestCase):
@@ -244,6 +340,7 @@ class TestRegistration(unittest.TestCase):
                 with contextlib.suppress(ValueError):
                     hooks[node.targets[0].id] = ast.literal_eval(node.value)
         self.assertIn("change_engine.outgoing_mail.drop_engine_header", hooks["make_email_body_message"])
+        self.assertEqual(hooks["welcome_email"], "change_engine.outgoing_mail.welcome_email")
         self.assertIn("change_engine.outgoing_mail.enforce_settings", hooks["after_migrate"])
         self.assertIn("change_engine.outgoing_mail.enforce_settings", hooks["after_install"])
         self.assertEqual(hooks["override_doctype_class"]["Auto Repeat"], "change_engine.outgoing_mail.NoInvoiceMailAutoRepeat")

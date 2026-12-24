@@ -45,10 +45,16 @@ fallback to any administrator, system or guest-with-rights role".
    sent again by hand (the engine upgrade steps, `docs/architecture/engine-version-policy.md`, step 11).
 8. A ready-made print attachment of any DocType is refused (`mail_ready_print`; for an invoice
    `invoice_mail_ready_print`): no caller in our code or the engine sends one (the engine's mail form passes
-   none; a notification queues parameters).
+   none; a notification queues parameters). At send it is checked first, for every row, also when the row
+   carries an invoice print as well; the invoice's code is used only when the ready print is the invoice.
 9. An Auto Repeat never mails a tax invoice: no person sends that mail. The new invoice is still made; nothing
    is rendered or queued, and the Auto Repeat's owner gets the `invoice_mail_no_sender` notice. Automatic invoice
    mail comes later, with a named person whose rights are checked at each send (Eldon's answer, 2026-12-24).
+   This rests on the engine's method name `send_notification`: if an engine upgrade renames it, our override
+   is no longer called and the invoice is mailed as before; only the source pin of the bench test (`test_01b`)
+   shows it, as for decision 7. A deadlock or lock wait while writing the owner's notice makes the Auto
+   Repeat's run fail: the engine logs it, switches the repeat off and tells its owner, but still moves the
+   schedule date on, so a person re-enables it (after a deadlock the new invoice is rolled back too).
 
 ## Alternatives rejected
 - Allow mail owned by Administrator: anyone who can configure an automated message could mail any invoice
@@ -61,14 +67,31 @@ fallback to any administrator, system or guest-with-rights role".
 - Mail that no person sent, carrying a tax invoice (for example a date-triggered notification or an Auto
   Repeat), stays refused. Both founders answered "keep refusing"; mail as Administrator is not coming later.
   Automatic mail is a later design of its own (run as a named owner, as ADR-0064 does for scheduled agents).
-- Stored copies made before slice 8b are moved by a patch to their queue row, or, when no row ties them,
-  detached (then readable by Administrator and the File's owner only). The File's owner keeps reading a copy;
-  such copies were made before the slice 8a checks.
+- Stored copies made before slice 8b are moved by a patch to their queue row, or, when no row ties them and the
+  mail job made them, detached (then readable by Administrator and the File's owner only). Only copies on an
+  email record we sent are touched; a customer's reply keeps its files, a file the mail itself sent as an
+  attachment stays, and any other file named like the invoice stays where it is and is named in the patch
+  output, with every file moved or detached. A file Administrator attached by hand under the print's name to
+  a mail we sent cannot be told apart and is detached too (the output names it). The File's
+  owner keeps reading a copy; such copies were made before the slice 8a checks.
 - Still open in ERP-025 (not closed here): prints of other DocTypes made from parameters keep upstream
   behaviour (made as the mail job), and so do files a caller renders itself before queueing (for example a
   payment request attaching its invoice's print, or a workflow action); stock and custom invoice layouts get
-  only the "may read the invoice" check (decision 5). Outside this ADR but found with it (ADR-0016): every
-  print-view PDF, a mailed invoice included, keeps a hidden link to the engine's own download method.
+  only the "may read the invoice" check (decision 5). Outside this ADR but found with it (ADR-0016): a
+  print-view PDF made without the engine's stylesheet (as in the bench test) keeps a link to the engine's own
+  download method; with the real stylesheet the bar holding it is hidden, and whether the link then leaves the
+  PDF is UNVERIFIED.
+- Engine paths still in mail (ADR-0016), each needing a neutral gateway route, not built here (frappe 15.131.0):
+  workflow action buttons (`workflow/doctype/workflow_action/workflow_action.py` lines 419, 435), login by
+  email link (`www/login.py` line 190; its subject "Login To Frappe", lines 159-163, from System Settings
+  `app_name`), user invitation (`core/doctype/user_invitation/user_invitation.py` line 106; its subject names
+  the app title "Frappe Framework", lines 111, 156), personal data deletion and download requests
+  (`website/doctype/personal_data_deletion_request/personal_data_deletion_request.py` line 73,
+  `personal_data_download_request.py` line 72), newsletter read pixel and subscription link
+  (`email/doctype/newsletter/newsletter.py` lines 233, 329) and Email Digest's unsubscribe (`email/queue.py`
+  line 17; refused by our route guard). Newsletter and Email Campaign mail is refused at send
+  (`mail_no_way_out`, one notice per mailing) because its way out is not served; the newsletter
+  subscription-confirm mail carries no reference and still names the engine's path (`newsletter.py` line 329). Rows queued before slice 8d keep their stored footer and an "Unsubscribe" line whose link is empty.
 - The stored invoice copy now sits on the queue row: it no longer shows on the invoice's email record, and
   when old queue rows are cleared by a raw delete the file stays. While the queue row exists the file is
   readable by System Managers and by its owner (for a mail sent at once that is the sender, who may open

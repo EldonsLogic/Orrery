@@ -99,7 +99,8 @@ def _stubs(state):
 
     def _notice(doc):
         if state.get("notice_breaks"):
-            raise RuntimeError("notification table locked")
+            breaks = state["notice_breaks"]
+            raise breaks if isinstance(breaks, Exception) else RuntimeError("notification table locked")
         state["notices"].append(doc)
 
     def has_permission(doctype, ptype, doc=None, throw=False):
@@ -202,6 +203,7 @@ def _stubs(state):
             self.status = status
             self.__dict__.update(fields)
             state["statuses"].append((status, fields.get("error")))
+            state.setdefault("status_commits", []).append(commit)
 
         def send(self, smtp_server_instance=None, force_send=False):
             if not self.can_send_now() and not force_send:

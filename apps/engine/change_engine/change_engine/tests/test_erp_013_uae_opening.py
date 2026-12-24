@@ -88,8 +88,8 @@ def _resolve(path):
 
 def test_after_install_runs_the_uae_invoice_facts_and_the_importer_tables_in_that_order(monkeypatch):
     """Both entries stay; the fields are checked before the importer's hook commits, and both run for real."""
-    assert hooks.after_install[-2:] == [f"{patch_module.PATCH}.execute", SCHEMA_HOOK]
-    assert hooks.after_migrate == [SCHEMA_HOOK]
+    assert hooks.after_install[-3:] == [f"{patch_module.PATCH}.execute", SCHEMA_HOOK, "change_engine.outgoing_mail.enforce_settings"]
+    assert hooks.after_migrate == [SCHEMA_HOOK, "change_engine.outgoing_mail.enforce_settings"]
     log = _install_engine(monkeypatch)
     ran = []
     for path in hooks.after_install:

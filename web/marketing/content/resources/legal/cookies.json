@@ -6,18 +6,23 @@
   "contact": "docs/brand/brand.json"
  },
  "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
   "metaTitle": "Cookie policy",
-  "metaDescription": "This website sets no cookies. It keeps your light or dark choice in your browser.",
+  "metaDescription": "Today this website sets no cookies. It keeps your light or dark choice in your browser.",
   "h1": "Cookie policy",
-  "answer": "This website sets no cookies and runs no analytics or advertising trackers.",
-  "reviewed": "2026-12-24",
+  "answer": "Today this website sets no cookies and runs no analytics or advertising trackers.",
   "sections": [
    {
     "id": "cookies",
     "heading": "Cookies",
     "body": [
-     "None. That is why the site shows no cookie banner."
+     "There are none today, so the site shows no cookie banner today."
     ]
+   },
+   {
+    "id": "analytics",
+    "heading": "Analytics and consent",
+    "gap": "Before launch (WEB-044): the analytics tool, the consent banner and every item they store"
    },
    {
     "id": "storage",
@@ -48,18 +53,23 @@
   ]
  },
  "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
   "metaTitle": "سياسة ملفات الارتباط",
-  "metaDescription": "لا يضع هذا الموقع ملفات ارتباط. ويحفظ اختيارك للمظهر الفاتح أو الداكن في متصفحك.",
+  "metaDescription": "لا يضع هذا الموقع اليوم ملفات ارتباط. ويحفظ اختيارك للمظهر الفاتح أو الداكن في متصفحك.",
   "h1": "سياسة ملفات الارتباط",
-  "answer": "لا يضع هذا الموقع ملفات ارتباط ولا يشغّل أدوات تحليل أو تتبع إعلاني.",
-  "reviewed": "2026-12-24",
+  "answer": "لا يضع هذا الموقع اليوم ملفات ارتباط ولا يشغّل أدوات تحليل أو تتبع إعلاني.",
   "sections": [
    {
     "id": "cookies",
     "heading": "ملفات الارتباط",
     "body": [
-     "لا يوجد أي منها، ولهذا لا يعرض الموقع شريط موافقة."
+     "لا يوجد أي منها اليوم، ولهذا لا يعرض الموقع اليوم شريط موافقة."
     ]
+   },
+   {
+    "id": "analytics",
+    "heading": "أدوات التحليل والموافقة",
+    "gap": "Before launch (WEB-044): the analytics tool, the consent banner and every item they store"
    },
    {
     "id": "storage",

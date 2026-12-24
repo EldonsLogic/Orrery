@@ -11,11 +11,11 @@
   "contact": "docs/brand/brand.json"
  },
  "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
   "metaTitle": "Data processing summary",
   "metaDescription": "A plain summary of the planned data processing agreement between a customer and Seshna.",
   "h1": "Data processing summary",
   "answer": "A summary of how we plan to handle a customer’s data. The signed agreement, not this summary, will set the duties.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "status",
@@ -37,6 +37,16 @@
     "body": [
      "Instructions are the contract, your settings and the actions of the people you authorise. A draft by {assistant} is not an instruction until an authorised person approves it."
     ]
+   },
+   {
+    "id": "patterns",
+    "heading": "Anonymised setup patterns",
+    "gap": "What we may keep from a company setup after anonymising it, and how to refuse (LEG-013 anonymised-reuse clause)"
+   },
+   {
+    "id": "ai",
+    "heading": "How AI models process your data",
+    "gap": "Which model providers receive what, where, and their terms on keeping and training"
    },
    {
     "id": "security",
@@ -79,7 +89,7 @@
     "id": "end",
     "heading": "When the service ends",
     "body": [
-     "A full export and a verified deletion of your company’s data are planned before the first paying customer, with records the law requires us to keep as the exception."
+     "A full export and a verified deletion of your company’s data are planned before the first paying customer. Records the law requires us to keep are the exception, and backup copies remain until they expire."
     ]
    },
    {
@@ -107,11 +117,11 @@
   ]
  },
  "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
   "metaTitle": "ملخص معالجة البيانات",
   "metaDescription": "ملخص مبسّط لاتفاقية معالجة البيانات المزمعة بين العميل وSeshna.",
   "h1": "ملخص معالجة البيانات",
   "answer": "ملخص لكيفية تعاملنا المزمع مع بيانات العميل. والاتفاقية الموقعة، لا هذا الملخص، هي التي تحدد الالتزامات.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "status",
@@ -124,7 +134,7 @@
     "id": "roles",
     "heading": "من المسؤول عن ماذا",
     "body": [
-     "في البيانات التي تضعها الشركة في <bdi>Seshna</bdi> تكون الشركة هي المتحكم، وتعالجها <bdi>Seshna</bdi> نيابة عنها. أما هذا الموقع فانظر سياسة الخصوصية."
+     "في البيانات التي تضعها الشركة في <bdi>Seshna</bdi> تكون الشركة هي المتحكم، وتعالجها <bdi>Seshna</bdi> نيابة عنها. أما هذا الموقع فتسري عليه سياسة الخصوصية."
     ]
    },
    {
@@ -133,6 +143,16 @@
     "body": [
      "التعليمات هي العقد وإعداداتك وأفعال من تخوّلهم. ومسودة <bdi>{assistant}</bdi> ليست تعليمة حتى يعتمدها شخص مخوّل."
     ]
+   },
+   {
+    "id": "patterns",
+    "heading": "أنماط الإعداد مجهولة المصدر",
+    "gap": "What we may keep from a company setup after anonymising it, and how to refuse (LEG-013 anonymised-reuse clause)"
+   },
+   {
+    "id": "ai",
+    "heading": "كيف تعالج نماذج الذكاء الاصطناعي بياناتك",
+    "gap": "Which model providers receive what, where, and their terms on keeping and training"
    },
    {
     "id": "security",
@@ -168,14 +188,14 @@
     "id": "breach",
     "heading": "إذا وقع حادث",
     "body": [
-     "إذا مسّ اختراق بياناتك أبلغناك بما حدث والبيانات المتأثرة وما نقوم به."
+     "إذا مسّ خرق بياناتك أبلغناك بما حدث والبيانات المتأثرة وما نقوم به."
     ]
    },
    {
     "id": "end",
     "heading": "عند انتهاء الخدمة",
     "body": [
-     "من المزمع قبل أول عميل يدفع توفير تصدير كامل لبيانات شركتك وحذف متحقق منه، ويُستثنى من الحذف ما يوجب القانون حفظه."
+     "من المزمع قبل أول عميل يدفع توفير تصدير كامل لبيانات شركتك وحذف متحقق منه. ويُستثنى من الحذف ما يوجب القانون حفظه، وتبقى النسخ الاحتياطية حتى تنتهي مدتها."
     ]
    },
    {

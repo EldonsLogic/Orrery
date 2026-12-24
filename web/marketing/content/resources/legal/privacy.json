@@ -9,11 +9,11 @@
   "contact": "docs/brand/brand.json"
  },
  "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
   "metaTitle": "Privacy policy",
   "metaDescription": "What this website and our email address receive about you, and what we use it for.",
   "h1": "Privacy policy",
   "answer": "This website does not collect or store what you type into it. If you email us, we use what you send to reply.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "scope",
@@ -26,8 +26,13 @@
     "id": "form",
     "heading": "The demo request form",
     "body": [
-     "The form opens your own email app with your answers filled in. The website does not send or store them. We receive them only if you send that email: your name, email address, company, company size, country, preferred language and message."
+     "The form opens your own email app with your answers filled in. Today the website does not send or store them. We receive them only if you send that email: your name, email address, company, company size, country, preferred language and message."
     ]
+   },
+   {
+    "id": "endpoint",
+    "heading": "When the form sends through us",
+    "gap": "Before launch (WEB-044): the form provider, the consent record and how long requests are kept"
    },
    {
     "id": "use",
@@ -40,7 +45,7 @@
     "id": "device",
     "heading": "What stays in your browser",
     "body": [
-     "This website sets no cookies and runs no analytics or advertising trackers. The cookie page explains the one item it keeps in your browser."
+     "Today this website sets no cookies and runs no analytics or advertising trackers. The cookie page explains the one item it keeps in your browser."
     ]
    },
    {
@@ -87,11 +92,11 @@
   ]
  },
  "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
   "metaTitle": "سياسة الخصوصية",
   "metaDescription": "ما الذي يصل إلى هذا الموقع وإلى بريدنا عنك، وفيمَ نستخدمه.",
   "h1": "سياسة الخصوصية",
   "answer": "لا يجمع هذا الموقع ما تكتبه فيه ولا يخزنه. وإذا راسلتنا استخدمنا ما ترسله للرد عليك.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "scope",
@@ -104,8 +109,13 @@
     "id": "form",
     "heading": "نموذج طلب العرض التوضيحي",
     "body": [
-     "يفتح النموذج تطبيق البريد لديك وقد عُبّئت فيه إجاباتك. ولا يرسلها الموقع ولا يخزنها. ولا تصلنا إلا إذا أرسلت تلك الرسالة: اسمك وبريدك وشركتك وحجمها ودولتك ولغتك المفضلة ورسالتك."
+     "يفتح النموذج تطبيق البريد لديك وقد عُبّئت فيه إجاباتك. والموقع اليوم لا يرسلها ولا يخزنها. ولا تصلنا إلا إذا أرسلت تلك الرسالة: اسمك وبريدك وشركتك وحجمها ودولتك ولغتك المفضلة ورسالتك."
     ]
+   },
+   {
+    "id": "endpoint",
+    "heading": "حين يرسل النموذج عبرنا",
+    "gap": "Before launch (WEB-044): the form provider, the consent record and how long requests are kept"
    },
    {
     "id": "use",
@@ -118,7 +128,7 @@
     "id": "device",
     "heading": "ما يبقى في متصفحك",
     "body": [
-     "لا يضع هذا الموقع ملفات ارتباط ولا يشغّل أدوات تحليل أو تتبع إعلاني. وتشرح صفحة ملفات الارتباط العنصر الوحيد الذي يحفظه في متصفحك."
+     "لا يضع هذا الموقع اليوم ملفات ارتباط ولا يشغّل أدوات تحليل أو تتبع إعلاني. وتشرح صفحة ملفات الارتباط العنصر الوحيد الذي يحفظه في متصفحك."
     ]
    },
    {

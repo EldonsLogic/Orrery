@@ -1,19 +1,19 @@
 {
  "sources": {
-  "own": "web/marketing/content/resources/trust.json",
+  "own": "new rule, for counsel",
   "access": "web/marketing/content/resources/trust.json",
-  "harm": "SECURITY.md",
-  "messages": "docs/legal/dpa-outline-for-counsel.md",
-  "records": "web/marketing/content/pages/accountants.json",
-  "testing": "web/marketing/content/resources/trust.json",
+  "harm": "new rule, for counsel",
+  "messages": "new rule, for counsel",
+  "records": "new rule, for counsel",
+  "testing": "new rule, for counsel",
   "contact": "docs/brand/brand.json"
  },
  "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
   "metaTitle": "Acceptable use",
   "metaDescription": "What you may and may not do with the Seshna website and service.",
   "h1": "Acceptable use",
   "answer": "Use Seshna for your own lawful business, and leave other people’s data and accounts alone.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "own",
@@ -75,11 +75,11 @@
   ]
  },
  "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
   "metaTitle": "الاستخدام المقبول",
   "metaDescription": "ما يجوز وما لا يجوز عند استخدام موقع Seshna وخدمتها.",
   "h1": "الاستخدام المقبول",
   "answer": "استخدم <bdi>Seshna</bdi> لأعمالك المشروعة، ولا تقترب من بيانات الآخرين وحساباتهم.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "own",

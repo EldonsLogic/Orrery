@@ -357,15 +357,15 @@
     },
     "legal-terms": {
       "title": "Terms of service",
-      "description": "The terms for using the service."
+      "description": "The terms for this website, and how the service is designed to work."
     },
     "legal-privacy": {
       "title": "Privacy policy",
-      "description": "What data we collect and why."
+      "description": "What this website and our email address receive about you."
     },
     "legal-cookies": {
       "title": "Cookie policy",
-      "description": "The cookies this site uses."
+      "description": "What this website keeps in your browser."
     },
     "legal-dpa": {
       "title": "Data processing summary",

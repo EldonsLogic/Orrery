@@ -5,11 +5,11 @@
   "contact": "docs/brand/brand.json"
  },
  "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
   "metaTitle": "Sub-processors",
   "metaDescription": "The companies that process data on our behalf.",
   "h1": "Sub-processors",
   "answer": "Seshna is not open to customers, so no provider processes customer data for the service today.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "site",
@@ -28,7 +28,7 @@
    {
     "id": "providers",
     "heading": "Providers of the service",
-    "gap": "Named providers with purpose, data and country: every provider that touches company data"
+    "gap": "Named providers with purpose, data and country: every provider that touches company data, AI model providers included"
    },
    {
     "id": "mail",
@@ -45,11 +45,11 @@
   ]
  },
  "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
   "metaTitle": "المعالجون الفرعيون",
   "metaDescription": "الشركات التي تعالج البيانات نيابة عنا.",
   "h1": "المعالجون الفرعيون",
-  "answer": "<bdi>Seshna</bdi> غير متاحة للعملاء، فلا يعالج أي مزوّد بيانات عملاء لأجل الخدمة اليوم.",
-  "reviewed": "2026-12-24",
+  "answer": "<bdi>Seshna</bdi> غير متاحة للعملاء، فلا يوجد اليوم مزوّد يعالج بيانات العملاء لصالح الخدمة.",
   "sections": [
    {
     "id": "site",
@@ -68,7 +68,7 @@
    {
     "id": "providers",
     "heading": "مزوّدو الخدمة",
-    "gap": "Named providers with purpose, data and country: every provider that touches company data"
+    "gap": "Named providers with purpose, data and country: every provider that touches company data, AI model providers included"
    },
    {
     "id": "mail",

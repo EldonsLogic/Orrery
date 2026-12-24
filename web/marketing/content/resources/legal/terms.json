@@ -9,11 +9,11 @@
   "contact": "docs/brand/brand.json"
  },
  "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
   "metaTitle": "Terms of service",
   "metaDescription": "The terms for using the Seshna website, and how the service is designed to work.",
   "h1": "Terms of service",
   "answer": "These terms cover this website. Seshna is pre-launch and not open for sign-up.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "site",
@@ -91,11 +91,11 @@
   ]
  },
  "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
   "metaTitle": "شروط الخدمة",
   "metaDescription": "شروط استخدام موقع Seshna، وكيف صُمِّمت الخدمة لتعمل.",
   "h1": "شروط الخدمة",
   "answer": "تشمل هذه الشروط هذا الموقع. و<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق والتسجيل غير متاح.",
-  "reviewed": "2026-12-24",
   "sections": [
    {
     "id": "site",

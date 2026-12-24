@@ -43,12 +43,14 @@ function Section({ locale, s }: { locale: Locale; s: DocSection }) {
 
 /** A plain reading page: about, partners, press and the legal pages. Sections that name a gap are left out. */
 export function DocView({ locale, page, copy }: { locale: Locale; page: SitePage; copy: DocCopy }) {
+  const draft = copy.draft && !liveLegalSlugs().some((s) => page.path === `legal/${s}`) ? copy.draft : undefined;
   return (
     <main id="main" className="s-main">
       <JsonLd data={breadcrumbLd(locale, page)} />
       <ResHero locale={locale} page={page} h1={copy.h1} answer={copy.answer} reviewed={copy.reviewed} />
       <div className="s-section">
         <div className="s-container s-res-col s-doc">
+          {draft && <p className="s-note" role="note"><strong>{draft}</strong></p>}
           {copy.sections.filter((s) => !s.gap).map((s) => <Section key={s.id} locale={locale} s={s} />)}
         </div>
       </div>

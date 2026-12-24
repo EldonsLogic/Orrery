@@ -5,8 +5,8 @@
   "contact": "docs/brand/brand.json"
  },
  "en": {
-  "metaTitle": "Partners: accountants, integrators and technology partners",
-  "metaDescription": "How an accountant works with a Seshna client, and how to reach us about partnering.",
+  "metaTitle": "Partners: how accountants work with Seshna",
+  "metaDescription": "How an accountant works with a Seshna client, and how to write to us about partnering.",
   "h1": "How can your firm work with Seshna?",
   "answer": "An accountant is part of every Seshna Blueprint: the owner builds it, you review the finance parts. Seshna is pre-launch.",
   "reviewed": "2026-12-24",
@@ -59,10 +59,10 @@
   ]
  },
  "ar": {
-  "metaTitle": "الشركاء: المحاسبون والمنفّذون وشركاء التقنية",
-  "metaDescription": "كيف يعمل المحاسب مع عميل يستخدم Seshna، وكيف تتواصل معنا بشأن الشراكة.",
+  "metaTitle": "الشركاء: كيف يعمل المحاسبون مع Seshna",
+  "metaDescription": "كيف يعمل المحاسب مع عميل يستخدم Seshna، وكيف تراسلنا بشأن الشراكة.",
   "h1": "كيف تعمل شركتك مع <bdi>Seshna</bdi>؟",
-  "answer": "المحاسب جزء من كل مخطط في <bdi>Seshna</bdi>: يبنيه صاحب العمل وتراجع أنت الأجزاء المالية. و<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+  "answer": "المحاسب جزء من كل مخطط في <bdi>Seshna</bdi>: يبنيه المالك وتراجع أنت الأجزاء المالية. و<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
   "reviewed": "2026-12-24",
   "sections": [
    {
@@ -70,7 +70,7 @@
     "heading": "المحاسبون",
     "list": [
      "تراجع الإعداد المالي ثم تعتمد القسم أو تطلب تعديلات مع ملاحظة.",
-     "يُجري صاحب العمل التعديلات، ولا تعدّل أنت المخطط أبدا.",
+     "يُجري المالك التعديلات، ولا تعدّل أنت المخطط أبدا.",
      "إذا تغيّر المخطط سقطت الاعتمادات السابقة.",
      "من يعمل مع عدة شركات يستخدم تسجيل دخول واحدا، وله دور مستقل في كل شركة."
     ],

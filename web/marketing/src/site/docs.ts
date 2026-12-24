@@ -10,7 +10,10 @@ export interface DocSection {
   /** file: a brand file served under /brand/. */ downloads?: { file: string; label: string }[];
   gap?: string;
 }
-export interface DocCopy { metaTitle: string; metaDescription: string; h1: string; answer: string; reviewed: string; sections: DocSection[] }
+export interface DocCopy {
+  /** Legal pages only: the draft mark shown until the page is live. They carry no review date. */ draft?: string;
+  metaTitle: string; metaDescription: string; h1: string; answer: string; reviewed?: string; sections: DocSection[];
+}
 
 export const COMPANY_SLUGS = ['about', 'partners', 'press'] as const;
 export const companyCopy = (slug: string, l: Locale) => readResource<DocCopy>(`company/${slug}`)?.[l];

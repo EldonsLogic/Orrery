@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -7,7 +8,9 @@ import legalState from '../../content/legal-state.json';
 import { DocView } from '../components/site/resource/DocView';
 import { ContactPage } from '../components/site/ContactPage';
 import { COMPANY_SLUGS, companyCopy, legalCopy, type DocCopy } from '../site/docs';
-import { CHECKED, DRAFT, isLive, LEGAL_SLUGS } from '../site/legal-state';
+import { checkExport } from '../../scripts/check-export-legal.mjs';
+import { CHECKED, digest, DRAFT, isLive, LEGAL_SLUGS as GATE_SLUGS, liveSlugs, ROOT } from '../../scripts/legal-gate.mjs';
+import { LEGAL_SLUGS } from '../site/legal-state';
 import { pageById, ROUTED_PAGES } from '../site/pages';
 import { readResource } from '../site/resources';
 import { sitemapXml } from '../site/seo';
@@ -20,7 +23,21 @@ const pageOf = (f: string) => ({ id: f.replace('company/', '').replace('/', '-')
 const html = (f: string, l: 'en' | 'ar') => renderToStaticMarkup(createElement(DocView, { locale: l, page: pageOf(f), copy: copyOf(f, l) }));
 const words = (c: DocCopy) => JSON.stringify(c);
 
-afterEach(() => { vi.doUnmock('../../content/legal-state.json'); vi.resetModules(); });
+const temps: string[] = [];
+const temp = () => { const d = mkdtempSync(path.join(tmpdir(), 'legal-')); temps.push(d); return d; };
+afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+/** A page file with no gap, and the entry a lawyer and a founder would write for it. */
+const full = (body = 'A sentence of the privacy draft that stands nowhere else.') =>
+  JSON.stringify({ en: { sections: [{ id: 'a', heading: 'A', body: [body] }] }, ar: { sections: [{ id: 'a', heading: 'أ', body: ['ب'] }] } });
+const entry = (text: string) => ({ status: CHECKED, published: true, checked: { by: 'A. Lawyer', date: '2027-01-01', sha256: digest(text) } });
+/** A copy of this site's content, to switch pages on without touching the real files. */
+function site(edit: (root: string) => void) {
+  const root = temp();
+  for (const d of ['content', 'messages']) cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
+  edit(root);
+  return root;
+}
 
 describe('company pages and legal drafts: copy', () => {
   it('exists in English and Arabic with the same sections and gaps', () => {
@@ -36,7 +53,7 @@ describe('company pages and legal drafts: copy', () => {
       const file = readResource<DocCopy>(f) as unknown as { en: DocCopy; sources: Record<string, string> };
       for (const s of file.en.sections) {
         if (s.gap) expect([s.body, s.list, s.links, s.downloads], `${f}#${s.id}`).toEqual([undefined, undefined, undefined, undefined]);
-        else expect(existsSync(path.join(REPO, file.sources[s.id] ?? 'missing')), `${f}#${s.id}`).toBe(true);
+        else if (file.sources[s.id] !== 'new rule, for counsel') expect(existsSync(path.join(REPO, file.sources[s.id] ?? 'missing')), `${f}#${s.id}`).toBe(true);
       }
     }
   });
@@ -74,17 +91,48 @@ describe('rendered pages', () => {
   });
 });
 
+describe('draft marks', () => {
+  it('stand on every legal file in its language, shown on the page, with no review date', () => {
+    for (const slug of LEGAL_SLUGS) {
+      expect(legalCopy(slug, 'en')!.draft).toBe('Draft. Not reviewed by a lawyer.');
+      expect(legalCopy(slug, 'ar')!.draft).toBe('مسودة. لم يراجعها محامٍ.');
+      for (const l of LOCALES) {
+        expect(legalCopy(slug, l)!.reviewed, slug).toBeUndefined();
+        expect(html(`legal/${slug}`, l)).toContain(legalCopy(slug, l)!.draft);
+      }
+    }
+  });
+});
+
 describe('legal publishing switch', () => {
-  it('needs both the founder switch and the lawyer mark', () => {
-    expect(isLive({ status: CHECKED, published: true })).toBe(true);
-    expect(isLive({ status: DRAFT, published: true })).toBe(false);
-    expect(isLive({ status: CHECKED, published: false })).toBe(false);
-    expect(isLive(undefined)).toBe(false);
+  it('needs the founder switch, the lawyer mark, the digest of this very text and no open gap', () => {
+    const text = full();
+    const ok = entry(text);
+    expect(isLive(ok, text)).toBe(true);
+    expect(isLive({ ...ok, published: false }, text)).toBe(false);
+    expect(isLive({ ...ok, status: DRAFT }, text)).toBe(false);
+    expect(isLive({ ...ok, checked: undefined }, text)).toBe(false);
+    expect(isLive({ ...ok, checked: { ...ok.checked, by: ' ' } }, text)).toBe(false);
+    expect(isLive({ ...ok, checked: { ...ok.checked, date: '' } }, text)).toBe(false);
+    expect(isLive(ok, full('Edited after the check, so the lawyer never read it.'))).toBe(false);
+    const gapped = JSON.stringify({ ...JSON.parse(text), ar: { sections: [{ id: 'a', heading: 'أ', gap: 'open' }] } });
+    expect(isLive(entry(gapped), gapped)).toBe(false);
+    expect(isLive(undefined, text)).toBe(false);
+  });
+
+  it('keeps a page with open gaps off the site even when both marks are set', () => {
+    const root = site((r) => {
+      const text = readFileSync(path.join(r, 'content/resources/legal/privacy.json'), 'utf8');
+      writeFileSync(path.join(r, 'content/legal-state.json'), JSON.stringify({ privacy: entry(text) }));
+    });
+    expect(liveSlugs(root)).toEqual([]);
   });
 
   it('today holds six unpublished drafts: no route, no sitemap entry, no hub', () => {
-    expect(Object.keys(legalState).sort()).toEqual([...LEGAL_SLUGS].sort());
+    expect(GATE_SLUGS).toEqual([...LEGAL_SLUGS]);
+    expect(Object.keys(legalState)).toEqual([...LEGAL_SLUGS]);
     for (const s of Object.values(legalState)) expect(s).toEqual({ status: DRAFT, published: false });
+    expect(liveSlugs()).toEqual([]);
     expect(ROUTED_PAGES.filter((p) => p.group === 'legal')).toEqual([]);
     for (const l of LOCALES) expect(sitemapXml(l)).not.toContain('/legal/');
   });
@@ -93,12 +141,40 @@ describe('legal publishing switch', () => {
     for (const l of LOCALES) expect(renderToStaticMarkup(createElement(ContactPage, { locale: l, page: pageById('contact')! }))).not.toContain('legal/privacy');
   });
 
-  it('routes a checked and switched-on draft, with its hub, and only that one', async () => {
-    vi.doMock('../../content/legal-state.json', () => ({ default: { ...legalState, privacy: { status: CHECKED, published: true }, terms: { status: DRAFT, published: true } } }));
+  it('routes a live page, with its hub and the privacy link, and only that one', async () => {
+    vi.stubEnv('LIVE_LEGAL', 'privacy');
     vi.resetModules();
     const { ROUTED_PAGES: routed } = await import('../site/pages');
     expect(routed.filter((p) => p.group === 'legal').map((p) => p.path)).toEqual(['legal', 'legal/privacy']);
     const { ContactPage: Contact } = await import('../components/site/ContactPage');
     expect(renderToStaticMarkup(createElement(Contact, { locale: 'en', page: routed.find((p) => p.id === 'contact')! }))).toMatch(/href="\/en\/legal\/privacy\/?"/);
+  });
+});
+
+describe('the check on the built export', () => {
+  const output = (files: Record<string, string>) => {
+    const out = temp();
+    for (const [f, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); writeFileSync(path.join(out, f), text); }
+    return out;
+  };
+  const sentence = (l: 'en' | 'ar') => legalCopy('cookies', l)!.sections.find((s) => s.id === 'storage')!.body![0];
+
+  it('passes an export without the drafts', () => {
+    expect(checkExport(output({ 'en/about/index.html': `<p>${legalCopy('privacy', 'en')!.sections.find((s) => s.id === 'use')!.body![0]}</p>` }))).toEqual([]);
+  });
+
+  it('turns red on a draft page, its address, its text in either language or a status string', () => {
+    for (const files of [
+      { 'ar/legal/terms/index.html': '' },
+      { 'en/legal/index.html': '' },
+      { 'sitemap-en.xml': '<loc>https://seshna.com/en/legal/dpa/</loc>' },
+      { 'en/contact/index.html': `<p>${sentence('en').replaceAll('\u2019', '&#x27;')}</p>` },
+      { '_next/static/a.js': `x=${JSON.stringify(sentence('ar')).replace(/[\u0600-\u06FF]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}` },
+      { '_next/static/b.js': `s="${DRAFT}"` },
+    ] as Record<string, string>[]) expect(checkExport(output(files)), Object.keys(files)[0]).not.toEqual([]);
+  });
+
+  it('is part of the build', () => {
+    expect(JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts.build).toContain('node scripts/check-export-legal.mjs out');
   });
 });

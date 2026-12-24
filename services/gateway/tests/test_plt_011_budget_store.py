@@ -275,7 +275,7 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
             fail = True
 
             def commit(self, hold_id, **kw):
-                if self.fail:
+                if self.fail and kw["tenant_id"] == "t_a":
                     raise ConnectionError("write lost")
                 return super().commit(hold_id, **kw)
 
@@ -284,23 +284,26 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
         store = CommitFails()
         meter = _regional_meter(events)
         router = _regional(meter, store, _transport(5, 5, calls))
-        other_router = _regional(meter, store, _transport(5, 5, calls))  # M2: the latch is per store
+        other_router = _regional(meter, store, _transport(5, 5, calls))  # the latch is the store's, per tenant
         with self.assertRaises(BudgetRefusedError) as err:
             router.execute(_ctx(), _req(5, 5), call_id="call_1")
         self.assertEqual(err.exception.reason, "meter_unavailable")
         self.assertFalse(err.exception.reservation_released)
-        self.assertEqual(events, [])
+        self.assertEqual(len(events), 1)  # slice B: the cost is real, so its event is written at once
         for r in (router, other_router):
-            with self.assertRaises(BudgetRefusedError):
+            with self.assertRaises(BudgetRefusedError):  # the replay at reservation fails too: still refused
                 r.execute(_ctx(), _req(5, 5))
         self.assertEqual(len(calls), 1)  # neither later call reached the transport
-        (unsettled,) = other_router.unsettled_charges(store)
+        self.assertEqual(other_router.execute(_ctx("t_b"), _req(5, 5)).output, "ok:t_b")  # another tenant goes on
+        (unsettled,) = other_router.unsettled_charges(store, "t_a")
         self.assertEqual((unsettled.stage, unsettled.tenant_id, unsettled.cost_micro_usd, unsettled.tokens,
-                          unsettled.call_id), ("commit", "t_a", 10, 10, "call_1"))
-        self.assertTrue(unsettled.hold_id)
+                          unsettled.call_id, unsettled.event_due), ("commit", "t_a", 10, 10, "call_1", False))
+        self.assertTrue(unsettled.hold_id and unsettled.charge_id.startswith("op_"))
+        self.assertEqual(other_router.unsettled_charges(store, "t_b"), ())
         store.fail = False
-        self.assertEqual(router.clear_store_failure(store), (unsettled,))
-        self.assertEqual(other_router.execute(_ctx(), _req(5, 5)).output, "ok:t_a")
+        self.assertEqual(other_router.execute(_ctx(), _req(5, 5)).output, "ok:t_a")  # settled once, then served
+        self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [20, 20])
+        self.assertEqual(len(events), 3)
 
     def test_missing_region_store_refuses(self) -> None:
         calls: list = []
@@ -711,10 +714,14 @@ class FixRound1RouterTests(StoreHooks, unittest.TestCase):
             with self.assertRaises(BudgetRefusedError):
                 router.execute(_ctx(), _req(5, 5))
         self.assertEqual(len(calls), 1)
-        (unsettled,) = router.unsettled_charges(store)
+        (unsettled,) = router.unsettled_charges(store, "t_a")
         self.assertEqual((unsettled.stage, unsettled.cost_micro_usd, unsettled.call_id), ("meter", 10, "call_m"))
-        self.assertEqual(unsettled.usage.input_tokens, 5)
-        router.clear_store_failure(store)
+        # The owed event is kept whole, so it can be sent unchanged from any process (slice B).
+        self.assertEqual((unsettled.event["type"], unsettled.event["data"]["input_tokens"],
+                          unsettled.event["data"]["cost_micro_usd"]), ("meter.ai_usage", 5, 10))
+        self.assertFalse(router.event_written(store, "t_b", unsettled))  # not another tenant's to lift
+        self.assertTrue(router.event_written(store, "t_a", unsettled))  # after the operator wrote the event once
+        self.assertEqual(router.unsettled_charges(store, "t_a"), ())
 
     def test_alerts_are_never_lost_and_never_turn_a_paid_reply_into_an_error(self) -> None:
         def sink_down(alert):
@@ -798,8 +805,8 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
         ids.add(store.charge_unreserved("t_a", (), cost_micro_usd=1, tokens=0, attribution=Attribution()).hold_id)
         self.assertEqual(len(ids), 51)
         for hold_id in ids:
-            self.assertRegex(hold_id, r"^hold_[A-Za-z0-9_-]{20,}$")
-            self.assertNotRegex(hold_id, r"^hold_\d+$")
+            self.assertRegex(hold_id, r"^(hold|op)_[A-Za-z0-9_-]{20,}$")  # a charge's hold id is its operation id
+            self.assertNotRegex(hold_id, r"^(hold|op)_\d+$")
 
     def test_swept_holds_are_pruned_by_count_and_by_age(self) -> None:
         clock = FakeClock()
@@ -849,7 +856,7 @@ class EldonReviewRound1Tests(StoreHooks, unittest.TestCase):
         self.assertEqual([(a.kind, a.late, a.overrun_cost_micro_usd) for a in alerts], [("overrun", True, 0)])
         self.assertEqual(len(events), 1)
         self.assertEqual(self.totals(store, ("tenant", "t_a", "t_a"))[0], [10, 10])
-        self.assertFalse(router.unsettled_charges(store))
+        self.assertFalse(router.unsettled_charges(store, "t_a"))
         other = _regional(meter, store, _transport(1, 1))
         self.assertEqual(other.execute(_ctx("t_b"), _req(1, 1)).output, "ok:t_b")  # no latch for other tenants
 

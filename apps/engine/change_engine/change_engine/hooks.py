@@ -50,7 +50,12 @@ after_install = [
     "change_engine.patches.erp_009_create_event_outbox.execute",
     "change_engine.patches.erp_030_net_total_discount.execute",
     "change_engine.patches.cmp_046_uae_invoice_facts.execute",
+    "change_engine.importer.live_schema.ensure_tables",
 ]
+
+# ERP-013 slice B: the opening importer's state tables (CREATE TABLE IF NOT EXISTS), made at migrate time,
+# never inside an import transaction. The live importer itself stays switched off (importer/live.py).
+after_migrate = ["change_engine.importer.live_schema.ensure_tables"]
 
 # ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. These always stop it.
 # Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.
@@ -81,6 +86,7 @@ override_doctype_class = {
     "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
     "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",
     "RQ Worker": "change_engine.rq_worker_controller.SiteScopedRQWorker",
+    "Email Queue": "change_engine.queued_invoice_email.SenderRightsEmailQueue",  # ERP-025 slice 8b
 }
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",

@@ -8,11 +8,11 @@ from __future__ import annotations
 import json
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from .errors import MetricError
-from .registry import _DIM_VALUE, MINOR_UNITS, parse_window, quantize
+from .registry import _DIM_VALUE, MINOR_UNITS, EventList, parse_window, quantize
 
 MAX_CACHE_PER_TENANT = 64  # proposed (ADR-0126 item 16 (b)); least recently used evicted, for every caller
 
@@ -26,9 +26,14 @@ class Principal:
 
 @dataclass(frozen=True)
 class EventSnapshot:
-    """One tenant-checked load of a tenant's events (ADR-0126 item 16 (c)): a request computes every metric from it."""
+    """One tenant-checked load of a tenant's events (ADR-0126 item 16 (c)): a request computes every metric from it.
+    What was read and computed from it stays on it, so it ends with the request."""
     tenant_id: str
     events: tuple
+    # Filled by the service only; `init=False` also keeps `dataclasses.replace` from copying them.
+    # times: the dates read so far, shared by its metrics. figures: (id, params) -> (definition, result).
+    times: dict = field(default_factory=dict, init=False, compare=False, repr=False)
+    figures: dict = field(default_factory=dict, init=False, compare=False, repr=False)
 
 
 class MetricService:
@@ -80,24 +85,32 @@ class MetricService:
         else:
             raise MetricError("MET-004")
 
-        events, seen = [], set()
-        for e in source:
+        snap, key = events, (m.id, json.dumps(params, sort_keys=True))
+        # a report may name one metric many times: an uncached figure is computed once per snapshot
+        made = snap.figures.get(key) if snap is not None and not cache else None
+        known = made[1] if made and made[0] is m else None  # only this very definition's own figure
+
+        events, seen = EventList({} if snap is None else snap.times), set()
+        for e in source if known is None else ():
             if e.get("event_id") in seen or e.get("type") not in m.sources:
                 continue
+            if not e.get("event_id"):  # a second one without an id would pass for a repeat and be left out
+                raise MetricError("MET-006")
             seen.add(e.get("event_id"))
             events.append(e)
         try:
-            watermark = max((e["sequence"] for e in events), default=0)
+            watermark = known["watermark"] if known else max((e["sequence"] for e in events), default=0)
         except (KeyError, TypeError):
             raise MetricError("MET-006") from None
 
-        key = (m.id, json.dumps(params, sort_keys=True))
         with self._lock:
             tenant_cache = self._cache.get(p.tenant_id)
             hit = tenant_cache.get(key) if tenant_cache is not None else None
             if hit and hit[0] == watermark:
                 tenant_cache.move_to_end(key)
                 return dict(hit[1], cached=True)
+        if known:
+            return dict(known, params=params)
 
         filters = {k: params[k] for k in m.dimensions if k in params}
         raw = m.formula(events, window, params.get("currency"), filters)
@@ -112,6 +125,8 @@ class MetricService:
                 tenant_cache.move_to_end(key)
                 while len(tenant_cache) > MAX_CACHE_PER_TENANT:
                     tenant_cache.popitem(last=False)
+        elif snap is not None:
+            snap.figures[key] = (m, dict(result))
         return result
 
     @staticmethod

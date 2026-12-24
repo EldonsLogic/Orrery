@@ -783,7 +783,7 @@
       },
       "warning": {
         "monogramFallback": "No logo is set, so the icon uses the first letter of your workspace name.",
-        "logoPendingScan": "Your logo is waiting for the security check. Until it passes, the icon uses the letter.",
+        "logoPendingScan": "Your PNG or JPEG logo is waiting for the security check. Until it passes, the icon uses the letter.",
         "markUnreadable": "No icon has been made from your logo yet, so the icon uses the letter.",
         "fineDetailSmall": "Your logo has fine detail that may be hard to see at the smallest icon size.",
         "labelLowContrast": "The letter does not reach the contrast minimum on your primary colour. Choose a darker or lighter shade."

@@ -10,7 +10,10 @@ import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
 import { PracticeState } from '../../home/PracticeState';
+import { BrokenPart, GoTo } from '../practice/PracticeParts';
 import { WaitingCall } from '../practice/WaitingCall';
+import type { Cash } from '../../home/practiceParts';
+import parts from '../practice/PracticeParts.module.css';
 import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
@@ -26,6 +29,7 @@ const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
 const FIRST = 5; // of what waits in the practice company; the approvals page lists all of it
+const GO = [['/approvals/', 'approvals'], ['/notifications/', 'notifications'], ['/records/customer/', 'records'], ['/ask/', 'ask']] as const;
 
 /** The exact amount: text as given, a number with the decimals its currency has. */
 const exact = ({ amount, currency }: Money) =>
@@ -101,6 +105,35 @@ function KpiTile({ kpi, locale, ns, label, entered = false }: { kpi: Kpi; locale
         ) : null}
         {kpi.oldestDays ? <span className={styles.caption}>{t('oldest', { days: kpi.oldestDays, n: formatNumber(locale, kpi.oldestDays, ns) })}</span> : null}
       </div>
+    </li>
+  );
+}
+
+/** WEB-062: the money of the practice company: bank and cash together and apart, and what payments that wait would move. */
+function CashTile({ cash, locale, ns }: { cash: Cash; locale: Locale; ns: NumberingSystem }) {
+  const t = useTranslations('practiceHome');
+  return (
+    <li className={styles.tile}>
+      <span className={styles.tileLabel}>{t('cash.title')}</span>
+      <div className={styles.tileValue}>
+        <Amount value={cash.value} locale={locale} ns={ns} className={styles.kpiValue} />
+      </div>
+      {(['bank', 'cash'] as const).map((k) => (
+        <span key={k} className={cx(styles.caption, parts.cashLine)}>
+          {t(`cash.${k}`)} <Amount value={cash[k]} locale={locale} ns={ns} />
+        </span>
+      ))}
+      {(['in', 'out'] as const).map((side) =>
+        cash.waiting?.[side] ? (
+          <span key={side} className={cx(styles.caption, parts.cashLine)}>
+            <span>
+              <Icon name="statusWaiting" /> {t(`cash.${side}`)}
+            </span>{' '}
+            <Amount value={cash.waiting[side]} locale={locale} ns={ns} />
+          </span>
+        ) : null,
+      )}
+      {cash.madeUp ? <span className={styles.caption}>{t('cashMadeUp')}</span> : null}
     </li>
   );
 }
@@ -298,9 +331,13 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             {data.kpis.map((k) => (
               <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && mine.waiting > 0} />
             ))}
+            {data.cash && data.cash !== 'broken' ? <CashTile cash={data.cash} locale={locale} ns={ns} /> : null}
           </ul>
+          {data.cash === 'broken' ? <BrokenPart /> : null}
         </section>
       ) : null}
+
+      {mine && data && data.kpis.length > 0 ? <GoTo to={GO} /> : null}
 
       {data && (data.kpis.length > 0 || data.activity.length > 0) ? (
         <div className={styles.columns}>

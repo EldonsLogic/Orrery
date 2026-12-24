@@ -200,7 +200,7 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.states.no_approval);
     expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
-    expect(host.querySelector('a[href^="/records"]')).toBeNull();
+    expect(host.querySelector('section[aria-labelledby$="-attention"] a, table a')).toBeNull(); // only the quick links lead to lists
     onlyFigures();
     expect(await axeClean()).toEqual([]);
     const buying = await mount(<DepartmentPage dept="purchasing" />, locale);

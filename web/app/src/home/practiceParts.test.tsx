@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+// WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
+// The fixtures are real answers of `figures()` of services/studio/practice at commit 1ef14b357 (branch
+// web-062-practice-splits), for the sample plan of the United Arab Emirates: `before` (nothing approved), `after` (all
+// approved), `novat`, `one` and `fifty` branches, and `late` (payment terms of 7 days). The service is a fake.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
+import { messages, type Locale } from '../i18n';
+import ReportsPage from '../app/(app)/reports/page';
+import { DepartmentPage } from '../components/departments/DepartmentPage';
+import { HomeView } from '../components/shell/HomeView';
+import { SessionProvider } from '../components/shell/SessionProvider';
+import type { DepartmentId } from '../departments/types';
+import answers from './practiceParts.fixture.json';
+
+type Answer = (typeof answers)['after'];
+// The answers differ in which names they carry; the pages read each as one shape.
+const data = answers as unknown as Record<keyof typeof answers, Answer>;
+const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[] }));
+vi.mock('../lib/demoPages', async (original) => {
+  const real = await original<typeof import('../lib/demoPages')>();
+  const mine = /^\/(home|reports|departments)\//;
+  return {
+    ...real,
+    demoPageOf: (path: string) =>
+      mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
+  };
+});
+vi.mock('next/navigation', () => ({ usePathname: () => '/home/' }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const claims = { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 };
+const session = { status: 'ready' as const, displayName: '', claims, memberships: [{ tenantId: 'demo', name: '', status: 'active' as const }] };
+let root: Root | null = null;
+let host: HTMLElement;
+let fetched: ReturnType<typeof vi.fn>;
+
+// A copy of an answer that a test cuts or spoils on purpose.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any;
+const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+const serve = (body: unknown) => fetched.mockImplementation(async () => answer(body));
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
+async function mount(node: ReactNode, locale: Locale = 'en') {
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+        <SessionProvider initial={session}>{node}</SessionProvider>
+      </NextIntlClientProvider>,
+    ),
+  );
+  await settle();
+  return host.textContent!;
+}
+const axeClean = async () =>
+  (await axe.run(document.body, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } })).violations.map((v) => v.id);
+
+/** Opens a report of the list by its own name, and returns what stands beside the list. */
+async function report(id: string, from: Answer, locale: Locale = 'en') {
+  const name = from.reports.reports.find((r) => r.id === id)!.labels[locale];
+  const pick = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((b) => b.textContent!.includes(name))!;
+  await act(async () => void pick.click());
+  await settle();
+  return host.textContent!;
+}
+const tables = () => [...host.querySelectorAll('table')];
+const titles = () => tables().map((t) => t.querySelector('caption')!.textContent);
+const table = (title: string) => tables().find((t) => t.querySelector('caption')!.textContent === title)!;
+const rows = (title: string) => [...table(title).querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
+/** The tables of the new parts: every one but the report's own figures. */
+const mine = () => titles().filter((t) => (Object.values(messages.en.practiceHome.tables) as string[]).concat(Object.values(messages.ar.practiceHome.tables)).includes(t!));
+const links = () => [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'));
+const dept = (d: DepartmentId) => <DepartmentPage dept={d} />;
+const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], ['reports', () => <ReportsPage />], ['inventory', () => dept('inventory')], ['accounting', () => dept('accounting')], ['sales', () => dept('sales')], ['purchasing', () => dept('purchasing')]];
+
+beforeEach(() => {
+  pages.group = 'practice';
+  pages.extra = [];
+  vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  vi.stubGlobal('scrollTo', () => undefined);
+  fetched = vi.fn(async () => answer(data.after));
+  vi.stubGlobal('fetch', fetched);
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
+  const p = messages[locale].practiceHome;
+
+  it.each(PAGES)('%s: waiting and approved, accessible, reachable by keyboard', async (_, page) => {
+    for (const from of [data.before, data.after]) {
+      serve(from);
+      const out = await mount(page(), locale);
+      expect(out).not.toMatch(/NaN|undefined|null|\bpracticeHome\.|metrics\./);
+      expect(out).not.toContain(p.partFailed);
+      expect(await axeClean()).toEqual([]);
+      // every control and every table that can scroll takes the keyboard
+      for (const el of host.querySelectorAll<HTMLElement>('a[href], button, [role="region"]')) expect(el.tabIndex).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('home shows the bank and the cash box, what waits, and then the new balance', async () => {
+    serve(data.before);
+    const before = await mount(<HomeView />, locale);
+    for (const words of [p.cash.title, p.cash.bank, p.cash.cash, p.cash.in, p.cash.out, p.cashMadeUp]) expect(before).toContain(words);
+    if (locale === 'en') for (const amount of ['123,000.00', '120,000.00', '3,000.00', '6,722.02', '2,988.09']) expect(before).toContain(amount);
+    serve(data.after);
+    const after = await mount(<HomeView />, locale);
+    expect(after).not.toContain(p.cash.in);
+    expect(after).not.toContain(p.cash.out);
+    if (locale === 'en') expect(after).toContain('126,733.93');
+  });
+
+  it('home leads to the other pages, and to notifications only when the build has that page', async () => {
+    await mount(<HomeView />, locale);
+    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/customer/']));
+    expect(links()).not.toContain('/notifications/');
+    pages.extra = ['/notifications/', '/ask/'];
+    await mount(<HomeView />, locale);
+    expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
+    expect(host.textContent).toContain(p.go.notifications);
+    expect(links()).toContain('/ask/');
+  });
+
+  it('every one of the plan’s six reports is there, with its tables', async () => {
+    const out = await mount(<ReportsPage />, locale);
+    expect(host.querySelectorAll('nav button')).toHaveLength(6);
+    expect(out).toContain(p.allReports);
+    expect(out).not.toContain(p.everyReport);
+    const has: Record<string, string[]> = {
+      sales_overview: [p.tables.by_customer, p.tables.by_branch],
+      receivables_aging: [p.tables.owedByCustomer, p.tables.by_invoice],
+      payables_aging: [p.tables.by_supplier, p.tables.by_invoice],
+      stock_on_hand: [p.tables.by_warehouse],
+      vat_summary: [],
+      my_orders: [p.tables.orders],
+    };
+    for (const [id, expected] of Object.entries(has)) {
+      const text = await report(id, data.after, locale);
+      expect(mine(), id).toEqual(expected);
+      expect(text).not.toContain(p.aging);
+      expect(await axeClean()).toEqual([]);
+    }
+  });
+
+  it('stock names the branch and the item, its value, and says what is made up', async () => {
+    await mount(<ReportsPage />, locale);
+    const text = await report('stock_on_hand', data.after, locale);
+    expect(text).toContain(`${p.stockMadeUp} ${p.goodsAlone} ${p.invoiceCounts}`);
+    const [warehouse, item] = data.after.reports.tables.stock_on_hand[0]!.rows[0]! as string[];
+    const names = data.after.names as Record<string, Record<Locale, string>>;
+    const found = rows(p.tables.by_warehouse);
+    expect(found[0]!.slice(0, 2)).toEqual([names[warehouse!]![locale], names[item!]![locale]]);
+    expect(found).toHaveLength(26);
+    if (locale === 'en') expect(found[0]!.slice(2)).toEqual(['90', '0', '900.00']);
+    expect(text).toContain(p.metrics.inventory.stock_value);
+  });
+
+  it('who owes how long: days left, and days late with the late part', async () => {
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.after, locale);
+    const heads = () => [...host.querySelectorAll('thead th')].map((th) => th.textContent);
+    expect(heads()).toContain(p.columns.days_left);
+    expect(heads()).not.toContain(p.columns.days_late);
+    expect(host.textContent).toContain(p.withVat);
+    serve(data.late);
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.late, locale);
+    expect(heads()).toContain(p.columns.days_late);
+    expect(heads().join()).toContain(p.columns.late);
+  });
+
+  it('a waiting amount stands beside the entered one, and leaves once approved', async () => {
+    serve(data.before);
+    await mount(<ReportsPage />, locale);
+    let text = await report('receivables_aging', data.before, locale);
+    expect(text).toContain(p.nothingOwed.customers);
+    expect(text).toContain(p.kpis.waiting);
+    if (locale === 'en') expect(text).toContain('AED 10,084.92');
+    text = await mount(dept('accounting'), locale);
+    expect(text).toContain(p.kpis.waiting);
+    if (locale === 'en') expect(text).toContain('AED 322.21');
+    serve(data.after);
+    expect(await mount(dept('accounting'), locale)).not.toContain(p.kpis.waiting);
+  });
+
+  it('a report with waiting sales shows them in the tables', async () => {
+    serve(data.before);
+    await mount(<ReportsPage />, locale);
+    await report('sales_overview', data.before, locale);
+    expect([...table(p.tables.by_customer).querySelectorAll('thead th')].map((t) => t.textContent)).toEqual([p.columns.customer, `${p.columns.waiting} (AED)`]);
+  });
+
+  it('accounting lists the money in and out, and inventory shows its figures', async () => {
+    const out = await mount(dept('accounting'), locale);
+    expect(titles()).toContain(p.tables.money_moves);
+    expect(out).toContain(p.cashMadeUp);
+    expect(out).toContain(p.metrics.finance.cash_position);
+    expect(rows(p.tables.money_moves)).toHaveLength(data.after.departments.tables.accounting[0]!.rows.length);
+    expect(links()).toEqual(expect.arrayContaining(['/reports/']));
+    const stock = await mount(dept('inventory'), locale);
+    expect(stock).toContain(p.metrics.inventory.items_in_stock);
+    expect(stock).not.toContain(p.stock);
+    if (locale === 'en') expect(stock).toContain('224,534.13');
+  });
+
+  it('the departments lead to their lists, and to reminders only when the build has that page', async () => {
+    await mount(dept('sales'), locale);
+    expect(links()).toEqual(expect.arrayContaining(['/records/customer/', '/records/sales_invoice/']));
+    expect(links()).not.toContain('/reminders/');
+    pages.extra = ['/reminders/'];
+    await mount(dept('sales'), locale);
+    expect(links()).toContain('/reminders/');
+    await mount(dept('purchasing'), locale);
+    expect(links()).toEqual(expect.arrayContaining(['/records/supplier/', '/records/purchase_invoice/']));
+  });
+});
+
+describe('other companies', () => {
+  it('without VAT no page names it', async () => {
+    serve(data.novat);
+    // the only mention left is the name of the report this company does not have
+    for (const [, page] of PAGES) expect((await mount(page())).replace('VAT summary', '')).not.toContain('VAT');
+    await mount(<ReportsPage />);
+    for (const id of ['sales_overview', 'receivables_aging', 'my_orders']) expect((await report(id, data.novat)).replace('VAT summary', '')).not.toContain('VAT');
+    expect(host.textContent).toContain('5 of your plan');
+  });
+
+  it.each([['one', 13, 1], ['fifty', 52, 7]] as const)('%s branch(es): every row of stock and every branch with sales', async (key, stock, branches) => {
+    serve(data[key]);
+    await mount(<ReportsPage />);
+    await report('stock_on_hand', data[key]);
+    expect(rows(messages.en.practiceHome.tables.by_warehouse)).toHaveLength(stock);
+    await report('sales_overview', data[key]);
+    expect(rows(messages.en.practiceHome.tables.by_branch)).toHaveLength(branches);
+    expect(await axeClean()).toEqual([]);
+  });
+});
+
+describe('a part that is missing', () => {
+  const without = (cut: (a: Loose) => void) => {
+    const copy = structuredClone(data.after) as Loose;
+    cut(copy);
+    serve(copy);
+  };
+
+  it('an older answer has none of the new parts, and the pages draw as before', async () => {
+    without((a) => {
+      delete a.names;
+      delete a.home.cash;
+      for (const k of ['tables', 'without', 'waiting']) delete a.reports[k];
+      for (const k of ['tables', 'waiting']) delete a.departments[k];
+      a.departments.homes.inventory.figures = [];
+    });
+    const p = messages.en.practiceHome;
+    const home = await mount(<HomeView />);
+    expect(home).not.toContain(p.cash.title);
+    expect(home).not.toContain(p.partFailed);
+    const reports = await mount(<ReportsPage />);
+    expect(reports).toContain(p.everyReport);
+    expect(mine()).toEqual([]);
+    expect(await mount(dept('accounting'))).not.toContain(p.tables.money_moves);
+    expect(await mount(dept('inventory'))).toContain(p.stock);
+  });
+
+  it('a plan with no payments has no cash tile and no zero in its place', async () => {
+    without((a) => {
+      delete a.home.cash;
+      delete a.departments.tables.accounting;
+    });
+    const out = await mount(<HomeView />);
+    expect(out).not.toContain(messages.en.practiceHome.cash.title);
+    expect(out).not.toContain(messages.en.practiceHome.partFailed);
+    await mount(dept('accounting'));
+    expect(titles()).not.toContain(messages.en.practiceHome.tables.money_moves);
+  });
+
+  it('overdue invoices show on Home when the service counts them', async () => {
+    without((a) => {
+      a.home.kpis.find((k: { id: string }) => k.id === 'receivables').overdue = 3;
+    });
+    expect(await mount(<HomeView />)).toContain('3 overdue');
+  });
+});
+
+describe('a part that is broken', () => {
+  const broken = async (break_: (a: Loose) => void, page: ReactNode, open?: string) => {
+    const copy = structuredClone(data.before) as Loose;
+    break_(copy);
+    serve(copy);
+    await mount(page);
+    if (open) await report(open, data.before);
+    expect(host.textContent).toContain(messages.en.practiceHome.partFailed);
+    expect(await axeClean()).toEqual([]);
+  };
+  const stock = (a: Loose) => a.reports.tables.stock_on_hand[0];
+
+  it.each<[string, (a: Loose) => void]>([
+    ['a float for money', (a) => (stock(a).rows[3][4] = 12.5)],
+    ['a short row', (a) => stock(a).rows[3].pop()],
+    ['an unknown column', (a) => (stock(a).columns[0].id = 'colour')],
+    ['another unit', (a) => (stock(a).columns[4].unit = 'count')],
+    ['an id with no name', (a) => (stock(a).rows[0][0] = 'wh_nowhere')],
+    ['no names at all', (a) => delete a.names],
+    ['not a list', (a) => (a.reports.tables.stock_on_hand = {})],
+  ])('a table with %s draws an error and no table', async (_, break_) => {
+    await broken(break_, <ReportsPage />, 'stock_on_hand');
+    expect(mine()).toEqual([]);
+    expect(tables()).toHaveLength(1); // the report's own figures stay
+  });
+
+  it('the cash, the waiting amounts and the reports left out', async () => {
+    await broken((a) => (a.home.cash.bank.amount = null), <HomeView />);
+    expect(host.textContent).not.toContain(messages.en.practiceHome.cash.title);
+    await broken((a) => (a.reports.without = 'My orders'), <ReportsPage />);
+    expect(host.textContent).not.toContain(messages.en.practiceHome.allReports);
+    await broken((a) => (a.reports.waiting.receivables_aging = 7), <ReportsPage />, 'receivables_aging');
+    await broken((a) => (a.departments.waiting.accounting = { 'vat.input_vat': 'many' }), dept('accounting'));
+    await broken((a) => (a.departments.tables.accounting[0].rows[0][6] = ''), dept('accounting'));
+    expect(titles()).not.toContain(messages.en.practiceHome.tables.money_moves);
+  });
+});
+
+describe('everywhere else', () => {
+  it.each([['the switch is off', '', 'practice'], ['the page is a sample', '1', 'more']])('nothing of this shows when %s', async (_, online, group) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', online);
+    pages.group = group;
+    const p = messages.en.practiceHome;
+    for (const [, page] of PAGES) {
+      const out = await mount(page());
+      for (const words of [p.cash.title, p.go.title, p.allReports, p.tables.money_moves, p.metrics.inventory.stock_value]) expect(out).not.toContain(words);
+    }
+    expect(fetched.mock.calls.filter((c) => c[0] === '/v1/demo/figures')).toEqual([]);
+  });
+});

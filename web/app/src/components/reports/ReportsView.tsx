@@ -26,7 +26,7 @@ export function ReportsMessages({ children }: { children: ReactNode }) {
 }
 
 /** One computed result: key-figure tiles for dashboards and non-table displays, a table for the rest. */
-export function ResultView({ result: res, kind }: { result: ReportResult; kind: ReportDefinition['kind'] }) {
+export function ResultView({ result: res, kind, beside }: { result: ReportResult; kind: ReportDefinition['kind']; /** WEB-062: said under a figure. */ beside?: (row: ResultRow) => ReactNode }) {
   const t = useTranslations('reports');
   const locale = useLocale();
   const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
@@ -51,6 +51,7 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
                 <Card className={styles.tile}>
                   <h3 className={styles.tileLabel}>{label(r)}</h3>
                   <p className={styles.figure}>{money(r)}</p>
+                  {beside?.(r)}
                   <p className={styles.muted}>{basis(r)}</p>
                 </Card>
               </li>
@@ -63,7 +64,7 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
           caption={t('table.caption', { name: name(res.labels) })}
           columns={[
             { key: 'metric', header: t('table.metric'), rowHeader: true, wrap: true, render: (r: ResultRow) => <>{label(r)}<span className={styles.rowBasis}>{basis(r)}</span></> },
-            { key: 'value', header: t('table.value'), numeric: true, render: (r: ResultRow) => money(r) },
+            { key: 'value', header: t('table.value'), numeric: true, render: (r: ResultRow) => <>{money(r)}{beside?.(r)}</> },
             { key: 'basis', header: t('table.basis'), className: styles.basisColumn, render: (r: ResultRow) => basis(r) },
           ]}
           rows={tableRows as unknown as Array<ResultRow & Record<string, unknown>>}
@@ -92,8 +93,8 @@ type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { k
  * the result as given (money is a string) and only formatted for display. Report labels come from a model, so they are
  * plain text children. Line, bar and pie metrics have a single value in v0 (no dimensions), so they show as key figures.
  */
-export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: ReactNode; after?: (result: ReportResult) => ReactNode }) {
-  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice, after } = props;
+export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: ReactNode; after?: (result: ReportResult) => ReactNode; beside?: (result: ReportResult, row: ResultRow) => ReactNode }) {
+  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice, after, beside } = props;
   const t = useTranslations('reports');
   const locale = useLocale();
   const [defs, setDefs] = useState<ReadonlyArray<ReportDefinition> | null>(null);
@@ -153,7 +154,8 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
         </Alert>
       );
     }
-    return <ResultView result={state.result} kind={defs?.find((d) => d.id === state.result.report_id)?.kind ?? 'report'} />;
+    const { result } = state;
+    return <ResultView result={result} kind={defs?.find((d) => d.id === result.report_id)?.kind ?? 'report'} beside={beside && ((r) => beside(result, r))} />;
   };
 
   return (

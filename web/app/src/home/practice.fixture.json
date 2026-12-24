@@ -1,0 +1,711 @@
+{
+ "standIn": true,
+ "realSystemBuilt": false,
+ "planDigest": "be1980674f3aab19d3fa0131f397fe8e35d46a0dad2fd206874054ee8b746904",
+ "currency": "AED",
+ "vatRegistered": true,
+ "period": {
+  "period": "2026-10",
+  "as_of": "2026-10-31"
+ },
+ "waiting": 7,
+ "home": {
+  "asOf": "2026-10-31",
+  "kpis": [
+   {
+    "id": "sales_month",
+    "value": {
+     "amount": "9594.58",
+     "currency": "AED"
+    },
+    "waiting": {
+     "amount": "10.10",
+     "currency": "AED"
+    }
+   },
+   {
+    "id": "receivables",
+    "value": {
+     "amount": "10074.31",
+     "currency": "AED"
+    }
+   },
+   {
+    "id": "awaiting_approval",
+    "value": {
+     "count": 7
+    }
+   }
+  ],
+  "approvals": [
+   {
+    "id": "PAY-0001",
+    "kind": "payment_in",
+    "ref": "PAY-0001",
+    "party": {
+     "en": "Al Sahab Office Supplies LLC",
+     "ar": "السحاب للمستلزمات المكتبية ذ.م.م"
+    },
+    "amount": {
+     "amount": "1606.00",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "The plan keeps this posting for a person.",
+     "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    }
+   },
+   {
+    "id": "BILL-0003",
+    "kind": "purchase_invoice",
+    "ref": "BILL-0003",
+    "party": {
+     "en": "Al Nada Packaging LLC",
+     "ar": "الندى للتغليف ذ.م.م"
+    },
+    "amount": {
+     "amount": "958.86",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "The plan keeps this posting for a person.",
+     "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    }
+   },
+   {
+    "id": "INV-0007",
+    "kind": "sales_invoice",
+    "ref": "INV-0007",
+    "party": {
+     "en": "Al Sahab Office Supplies LLC",
+     "ar": "السحاب للمستلزمات المكتبية ذ.م.م"
+    },
+    "amount": {
+     "amount": "10.61",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "The plan keeps this posting for a person.",
+     "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    }
+   },
+   {
+    "id": "PAY-0002",
+    "kind": "payment_in",
+    "ref": "PAY-0002",
+    "party": {
+     "en": "Al Yanabee Distribution LLC",
+     "ar": "الينابيع للتوزيع ذ.م.م"
+    },
+    "amount": {
+     "amount": "5116.02",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "The plan keeps this posting for a person.",
+     "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    }
+   },
+   {
+    "id": "SO-0012",
+    "kind": "sales_order",
+    "ref": "SO-0012",
+    "party": {
+     "en": "Al Khaima General Trading LLC",
+     "ar": "الخيمة للتجارة العامة ذ.م.م"
+    },
+    "amount": {
+     "amount": "75003.78",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "Large sales order approval",
+     "ar": "اعتماد أوامر البيع الكبيرة"
+    }
+   },
+   {
+    "id": "PO-0001",
+    "kind": "purchase_order",
+    "ref": "PO-0001",
+    "party": {
+     "en": "Al Mina Imports LLC",
+     "ar": "الميناء للاستيراد ذ.م.م"
+    },
+    "amount": {
+     "amount": "100002.84",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "Large purchase order approval",
+     "ar": "اعتماد أوامر الشراء الكبيرة"
+    }
+   },
+   {
+    "id": "SO-0014",
+    "kind": "sales_order",
+    "ref": "SO-0014",
+    "party": {
+     "en": "Al Khaima General Trading LLC",
+     "ar": "الخيمة للتجارة العامة ذ.م.م"
+    },
+    "amount": {
+     "amount": "440.15",
+     "currency": "AED"
+    },
+    "reason": {
+     "en": "Discount approval",
+     "ar": "اعتماد الخصم"
+    }
+   }
+  ]
+ },
+ "reports": {
+  "reports": [
+   {
+    "id": "sales_overview",
+    "kind": "dashboard",
+    "labels": {
+     "ar": "نظرة عامة على المبيعات",
+     "en": "Sales overview"
+    },
+    "metrics": [
+     {
+      "ref": "sales.revenue_net",
+      "display": "kpi"
+     },
+     {
+      "ref": "sales.waiting",
+      "display": "kpi"
+     },
+     {
+      "ref": "sales.order_count",
+      "display": "kpi"
+     }
+    ],
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "branch_sales_manager",
+     "auditor"
+    ]
+   },
+   {
+    "id": "receivables_aging",
+    "kind": "report",
+    "labels": {
+     "ar": "أعمار الذمم المدينة",
+     "en": "Receivables aging"
+    },
+    "metrics": [
+     {
+      "ref": "finance.receivables_total",
+      "display": "table"
+     }
+    ],
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "accountant",
+     "auditor"
+    ]
+   },
+   {
+    "id": "payables_aging",
+    "kind": "report",
+    "labels": {
+     "ar": "أعمار الذمم الدائنة",
+     "en": "Payables aging"
+    },
+    "metrics": [
+     {
+      "ref": "finance.payables_total",
+      "display": "table"
+     }
+    ],
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "accountant",
+     "purchasing_officer",
+     "auditor"
+    ]
+   },
+   {
+    "id": "vat_summary",
+    "kind": "report",
+    "labels": {
+     "ar": "ملخص ضريبة القيمة المضافة",
+     "en": "VAT summary"
+    },
+    "metrics": [
+     {
+      "ref": "vat.output_vat",
+      "display": "table"
+     },
+     {
+      "ref": "vat.input_vat",
+      "display": "table"
+     },
+     {
+      "ref": "vat.net_payable",
+      "display": "table"
+     }
+    ],
+    "visibleToRoles": [
+     "accountant"
+    ]
+   }
+  ],
+  "results": {
+   "sales_overview": {
+    "report_id": "sales_overview",
+    "labels": {
+     "ar": "نظرة عامة على المبيعات",
+     "en": "Sales overview"
+    },
+    "rows": [
+     {
+      "metric_id": "sales.revenue_net",
+      "label_key": "metrics.sales.revenue_net",
+      "unit": "money",
+      "currency": "AED",
+      "value": "9594.58",
+      "display": "kpi",
+      "params": {
+       "period": "2026-10",
+       "currency": "AED"
+      },
+      "watermark": 0
+     },
+     {
+      "metric_id": "sales.waiting",
+      "label_key": "metrics.sales.waiting",
+      "unit": "money",
+      "currency": "AED",
+      "value": "10.10",
+      "display": "kpi",
+      "params": {
+       "period": "2026-10",
+       "currency": "AED"
+      },
+      "watermark": 0
+     },
+     {
+      "metric_id": "sales.order_count",
+      "label_key": "metrics.sales.order_count",
+      "unit": "count",
+      "currency": null,
+      "value": 12,
+      "display": "kpi",
+      "params": {
+       "period": "2026-10"
+      },
+      "watermark": 0
+     }
+    ]
+   },
+   "receivables_aging": {
+    "report_id": "receivables_aging",
+    "labels": {
+     "ar": "أعمار الذمم المدينة",
+     "en": "Receivables aging"
+    },
+    "rows": [
+     {
+      "metric_id": "finance.receivables_total",
+      "label_key": "metrics.finance.receivables_total",
+      "unit": "money",
+      "currency": "AED",
+      "value": "10074.31",
+      "display": "table",
+      "params": {
+       "as_of": "2026-10-31",
+       "currency": "AED"
+      },
+      "watermark": 0
+     }
+    ]
+   },
+   "payables_aging": {
+    "report_id": "payables_aging",
+    "labels": {
+     "ar": "أعمار الذمم الدائنة",
+     "en": "Payables aging"
+    },
+    "rows": [
+     {
+      "metric_id": "finance.payables_total",
+      "label_key": "metrics.finance.payables_total",
+      "unit": "money",
+      "currency": "AED",
+      "value": "5807.63",
+      "display": "table",
+      "params": {
+       "as_of": "2026-10-31",
+       "currency": "AED"
+      },
+      "watermark": 0
+     }
+    ]
+   },
+   "vat_summary": {
+    "report_id": "vat_summary",
+    "labels": {
+     "ar": "ملخص ضريبة القيمة المضافة",
+     "en": "VAT summary"
+    },
+    "rows": [
+     {
+      "metric_id": "vat.output_vat",
+      "label_key": "metrics.vat.output_vat",
+      "unit": "money",
+      "currency": "AED",
+      "value": "479.73",
+      "display": "table",
+      "params": {
+       "period": "2026-10",
+       "currency": "AED"
+      },
+      "watermark": 0
+     },
+     {
+      "metric_id": "vat.input_vat",
+      "label_key": "metrics.vat.input_vat",
+      "unit": "money",
+      "currency": "AED",
+      "value": "276.55",
+      "display": "table",
+      "params": {
+       "period": "2026-10",
+       "currency": "AED"
+      },
+      "watermark": 0
+     },
+     {
+      "metric_id": "vat.net_payable",
+      "label_key": "metrics.vat.net_payable",
+      "unit": "money",
+      "currency": "AED",
+      "value": "203.18",
+      "display": "table",
+      "params": {
+       "period": "2026-10",
+       "currency": "AED"
+      },
+      "watermark": 0
+     }
+    ]
+   }
+  }
+ },
+ "departments": {
+  "departments": [
+   "sales",
+   "purchasing",
+   "inventory",
+   "accounting"
+  ],
+  "homes": {
+   "sales": {
+    "id": "sales",
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "branch_sales_manager",
+     "sales_rep",
+     "accountant"
+    ],
+    "figures": [
+     {
+      "metric_id": "sales.revenue_net",
+      "label_key": "metrics.sales.revenue_net",
+      "unit": "money",
+      "currency": "AED",
+      "value": "9594.58",
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "sales.waiting",
+      "label_key": "metrics.sales.waiting",
+      "unit": "money",
+      "currency": "AED",
+      "value": "10.10",
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "sales.invoice_count",
+      "label_key": "metrics.sales.invoice_count",
+      "unit": "count",
+      "currency": null,
+      "value": 6,
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "sales.order_count",
+      "label_key": "metrics.sales.order_count",
+      "unit": "count",
+      "currency": null,
+      "value": 12,
+      "basis": {
+       "period": "2026-10"
+      }
+     }
+    ],
+    "attention": [
+     {
+      "key": "orders_to_approve",
+      "entity": "sales_order",
+      "count": 2
+     },
+     {
+      "key": "sales_invoices_waiting",
+      "entity": "sales_invoice",
+      "count": 1
+     }
+    ],
+    "quick": [],
+    "recent": [
+     {
+      "entity": "sales_order",
+      "id": "SO-0014",
+      "title": "SO-0014",
+      "state": "waiting",
+      "state_key": "waiting"
+     },
+     {
+      "entity": "sales_order",
+      "id": "SO-0013",
+      "title": "SO-0013",
+      "state": "no_approval",
+      "state_key": "no_approval"
+     },
+     {
+      "entity": "sales_order",
+      "id": "SO-0012",
+      "title": "SO-0012",
+      "state": "waiting",
+      "state_key": "waiting"
+     },
+     {
+      "entity": "sales_order",
+      "id": "SO-0011",
+      "title": "SO-0011",
+      "state": "no_approval",
+      "state_key": "no_approval"
+     },
+     {
+      "entity": "sales_order",
+      "id": "SO-0010",
+      "title": "SO-0010",
+      "state": "no_approval",
+      "state_key": "no_approval"
+     }
+    ]
+   },
+   "purchasing": {
+    "id": "purchasing",
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "purchasing_officer",
+     "accountant"
+    ],
+    "figures": [
+     {
+      "metric_id": "purchasing.spend",
+      "label_key": "metrics.purchasing.spend",
+      "unit": "money",
+      "currency": "AED",
+      "value": "5531.08",
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "purchasing.waiting",
+      "label_key": "metrics.purchasing.waiting",
+      "unit": "money",
+      "currency": "AED",
+      "value": "913.20",
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "finance.payables_outstanding",
+      "label_key": "metrics.finance.payables_outstanding",
+      "unit": "money",
+      "currency": "AED",
+      "value": "5807.63",
+      "basis": {
+       "as_of": "2026-10-31"
+      }
+     },
+     {
+      "metric_id": "purchasing.order_count",
+      "label_key": "metrics.purchasing.order_count",
+      "unit": "count",
+      "currency": null,
+      "value": 1,
+      "basis": {
+       "period": "2026-10"
+      }
+     }
+    ],
+    "attention": [
+     {
+      "key": "pos_to_approve",
+      "entity": "purchase_order",
+      "count": 1
+     },
+     {
+      "key": "bills_waiting",
+      "entity": "purchase_invoice",
+      "count": 1
+     }
+    ],
+    "quick": [],
+    "recent": [
+     {
+      "entity": "purchase_order",
+      "id": "PO-0002",
+      "title": "PO-0002",
+      "state": "no_approval",
+      "state_key": "no_approval"
+     },
+     {
+      "entity": "purchase_order",
+      "id": "PO-0001",
+      "title": "PO-0001",
+      "state": "waiting",
+      "state_key": "waiting"
+     },
+     {
+      "entity": "purchase_invoice",
+      "id": "BILL-0003",
+      "title": "BILL-0003",
+      "state": "waiting",
+      "state_key": "waiting"
+     },
+     {
+      "entity": "purchase_invoice",
+      "id": "BILL-0002",
+      "title": "BILL-0002",
+      "state": "entered",
+      "state_key": "entered"
+     },
+     {
+      "entity": "purchase_invoice",
+      "id": "BILL-0001",
+      "title": "BILL-0001",
+      "state": "entered",
+      "state_key": "entered"
+     }
+    ]
+   },
+   "inventory": {
+    "id": "inventory",
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "warehouse_keeper",
+     "purchasing_officer"
+    ],
+    "figures": [],
+    "attention": [],
+    "quick": [],
+    "recent": []
+   },
+   "accounting": {
+    "id": "accounting",
+    "visibleToRoles": [
+     "owner",
+     "general_manager",
+     "accountant"
+    ],
+    "figures": [
+     {
+      "metric_id": "finance.receivables_outstanding",
+      "label_key": "metrics.finance.receivables_outstanding",
+      "unit": "money",
+      "currency": "AED",
+      "value": "10074.31",
+      "basis": {
+       "as_of": "2026-10-31"
+      }
+     },
+     {
+      "metric_id": "finance.payables_outstanding",
+      "label_key": "metrics.finance.payables_outstanding",
+      "unit": "money",
+      "currency": "AED",
+      "value": "5807.63",
+      "basis": {
+       "as_of": "2026-10-31"
+      }
+     },
+     {
+      "metric_id": "finance.money_received",
+      "label_key": "metrics.finance.money_received",
+      "unit": "money",
+      "currency": "AED",
+      "value": "0.00",
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "vat.output_vat",
+      "label_key": "metrics.vat.output_vat",
+      "unit": "money",
+      "currency": "AED",
+      "value": "479.73",
+      "basis": {
+       "period": "2026-10"
+      }
+     },
+     {
+      "metric_id": "vat.input_vat",
+      "label_key": "metrics.vat.input_vat",
+      "unit": "money",
+      "currency": "AED",
+      "value": "276.55",
+      "basis": {
+       "period": "2026-10"
+      }
+     }
+    ],
+    "attention": [
+     {
+      "key": "receipts_waiting",
+      "entity": "payment",
+      "count": 2
+     }
+    ],
+    "quick": [],
+    "recent": [
+     {
+      "entity": "payment",
+      "id": "PAY-0002",
+      "title": "PAY-0002",
+      "state": "waiting",
+      "state_key": "waiting"
+     },
+     {
+      "entity": "payment",
+      "id": "PAY-0001",
+      "title": "PAY-0001",
+      "state": "waiting",
+      "state_key": "waiting"
+     }
+    ]
+   }
+  }
+ }
+}

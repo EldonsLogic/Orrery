@@ -1,0 +1,214 @@
+"""The figures of the practice company (WEB-062): what Home, Reports and Departments show for an approved plan.
+
+Code only, from the same month and the same release as the practice page. A document counts once it is entered in the books
+(an order: once it no longer waits); what waits for a person is given separately. Amounts are exact decimals as text, in the
+plan's currency. The report and department parts have the shapes of contracts/report-routes.md, the home part those of the
+web home port. A part the plan leaves out is absent. The only words here come from the plan and the month; the rest are keys
+the web app translates."""
+from __future__ import annotations
+
+from . import release
+from .build import STAND_IN, check_plan, checked_output
+from .month import ORDERS, check_month
+from simulator.money import minor_to_str  # type: ignore  # noqa: E402
+
+DEPARTMENT_ROLES = {"sales": ("owner", "general_manager", "branch_sales_manager", "sales_rep", "accountant"),
+                    "purchasing": ("owner", "general_manager", "purchasing_officer", "accountant"),
+                    "inventory": ("owner", "general_manager", "warehouse_keeper", "purchasing_officer"),
+                    "accounting": ("owner", "general_manager", "accountant")}
+DEPARTMENT_OF = {"sales_order": "sales", "sales_invoice": "sales", "purchase_order": "purchasing",
+                 "purchase_invoice": "purchasing", "payment_in": "accounting", "payment_out": "accounting"}
+QUEUE = {"sales_order": "orders_to_approve", "sales_invoice": "sales_invoices_waiting", "purchase_order": "pos_to_approve",
+         "purchase_invoice": "bills_waiting", "payment_in": "receipts_waiting", "payment_out": "payments_waiting"}
+STOCK_ENTITIES = ("stock_transfer", "delivery_note", "purchase_receipt")   # any of them: the plan keeps stock
+RECENT = 5
+
+
+class _Books:
+    """One month after a release: every document with whether it is entered."""
+
+    def __init__(self, plan: dict, month: dict, result: dict):
+        sample = check_month(month, plan)
+        self.docs, self.currency, self.period = sample.docs, sample.currency, sample.period
+        self.held = result["held"]
+        waiting = {h["id"] for h in self.held}
+        self.entered = {i for i in self.docs if i not in waiting}
+        self.has = {e["id"] for e in plan["entities"]}
+        self.vat = plan["compliance"]["vat"]["registered"] is True
+
+    def text(self, minor: int) -> str:
+        return minor_to_str(minor, self.currency)
+
+    def of(self, kind: str, entered: bool = True) -> list:
+        return [(i, d) for i, d in self.docs.items() if d["kind"] == kind and (i in self.entered) == entered]
+
+    def net(self, kind: str, entered: bool = True) -> int:
+        return sum(d["total"] - d["vat"] for _, d in self.of(kind, entered))
+
+    def tax(self, kind: str) -> int:
+        return sum(d["vat"] for _, d in self.of(kind))
+
+    def owed(self, invoice_kind: str, payment_kind: str) -> int:
+        """Entered invoices less the entered payments against them: a payment against a waiting invoice counts for nothing yet."""
+        invoices = {i: d["total"] for i, d in self.of(invoice_kind)}
+        paid = sum(d["total"] for _, d in self.of(payment_kind) if d["against"] in invoices)
+        return sum(invoices.values()) - paid
+
+
+def _money(books: _Books, metric: str, minor: int, month_figure: bool = True) -> dict:
+    basis = {"period": books.period[1][:7]} if month_figure else {"as_of": books.period[1]}
+    return {"metric_id": metric, "label_key": "metrics." + metric, "unit": "money", "currency": books.currency,
+            "value": books.text(minor), "basis": basis}
+
+
+def _count(books: _Books, metric: str, number: int) -> dict:
+    return {"metric_id": metric, "label_key": "metrics." + metric, "unit": "count", "currency": None, "value": number,
+            "basis": {"period": books.period[1][:7]}}
+
+
+def _sales_metric(books: _Books) -> str:
+    """Sales are before VAT, as in the month's own row; without VAT the plain name says the same figure."""
+    return "sales.revenue_net" if books.vat else "sales.revenue"
+
+
+def _department_figures(books: _Books) -> dict:
+    """Department id -> its figures, only for the parts the plan has."""
+    out: dict = {}
+    has = books.has
+    if "sales_invoice" in has:
+        figures = [_money(books, _sales_metric(books), books.net("sales_invoice"))]
+        if books.of("sales_invoice", False):
+            figures.append(_money(books, "sales.waiting", books.net("sales_invoice", False)))
+        figures.append(_count(books, "sales.invoice_count", len(books.of("sales_invoice"))))
+        if "sales_order" in has:
+            figures.append(_count(books, "sales.order_count", len(books.of("sales_order"))))
+        out["sales"] = figures
+    if "purchase_invoice" in has or "purchase_order" in has:
+        figures = []
+        if "purchase_invoice" in has:
+            figures.append(_money(books, "purchasing.spend", books.net("purchase_invoice")))
+            if books.of("purchase_invoice", False):
+                figures.append(_money(books, "purchasing.waiting", books.net("purchase_invoice", False)))
+            figures.append(_money(books, "finance.payables_outstanding", books.owed("purchase_invoice", "payment_out"), False))
+        if "purchase_order" in has:
+            figures.append(_count(books, "purchasing.order_count", len(books.of("purchase_order"))))
+        out["purchasing"] = figures
+    if "item" in has and has.intersection(STOCK_ENTITIES):
+        out["inventory"] = []   # the month moves no stock and counts none: the page says so
+    if "sales_invoice" in has or "purchase_invoice" in has:
+        figures = []
+        if "sales_invoice" in has:
+            figures.append(_money(books, "finance.receivables_outstanding", books.owed("sales_invoice", "payment_in"), False))
+        if "purchase_invoice" in has:
+            figures.append(_money(books, "finance.payables_outstanding", books.owed("purchase_invoice", "payment_out"), False))
+        if "payment" in has:
+            figures.append(_money(books, "finance.money_received", sum(d["total"] for _, d in books.of("payment_in"))))
+        if books.vat:
+            figures.append(_money(books, "vat.output_vat", books.tax("sales_invoice")))
+            if "purchase_invoice" in has:
+                figures.append(_money(books, "vat.input_vat", books.tax("purchase_invoice")))
+        out["accounting"] = figures
+    return out
+
+
+def _state(document: str, kind: str, waiting: set, released: set) -> str:
+    """An order is never entered in the books: a person approved it, or the plan asks no one."""
+    if document in waiting:
+        return "waiting"
+    if kind in ORDERS:
+        return "approved" if document in released else "no_approval"
+    return "entered"
+
+
+def _departments(books: _Books, plan: dict, released: set) -> dict:
+    roles = {r["id"] for r in plan["roles"]}
+    figures = _department_figures(books)
+    waiting = {h["id"] for h in books.held}
+    homes = {}
+    for dept in DEPARTMENT_ROLES:
+        if dept not in figures:
+            continue
+        mine = [(i, d) for i, d in books.docs.items() if DEPARTMENT_OF[d["kind"]] == dept]
+        attention = []
+        for kind, key in QUEUE.items():
+            count = sum(1 for h in books.held if h["kind"] == kind)
+            if count and DEPARTMENT_OF[kind] == dept:
+                attention.append({"key": key, "entity": "payment" if kind.startswith("payment") else kind, "count": count})
+        recent = []
+        for i, d in sorted(mine, key=lambda pair: (pair[1]["date"], pair[0]), reverse=True)[:RECENT]:
+            state = _state(i, d["kind"], waiting, released)
+            entity = "payment" if d["kind"].startswith("payment") else d["kind"]
+            recent.append({"entity": entity, "id": i, "title": i, "state": state, "state_key": state})
+        homes[dept] = {"id": dept, "visibleToRoles": [r for r in DEPARTMENT_ROLES[dept] if r in roles],
+                       "figures": figures[dept], "attention": attention, "quick": [], "recent": recent}
+    return {"departments": list(homes), "homes": homes}
+
+
+def _values(books: _Books, ref: str) -> list:
+    """The figures that answer one metric of the plan's report; none when the month can't give it."""
+    has = books.has
+    if ref == "sales.revenue" and "sales_invoice" in has:
+        rows = [_money(books, _sales_metric(books), books.net("sales_invoice"))]
+        if books.of("sales_invoice", False):
+            rows.append(_money(books, "sales.waiting", books.net("sales_invoice", False)))
+        return rows
+    if ref == "sales.order_count" and "sales_order" in has:
+        return [_count(books, ref, len(books.of("sales_order")))]
+    if ref == "finance.receivables_aging" and "sales_invoice" in has:   # one total: the month has no ages
+        return [_money(books, "finance.receivables_total", books.owed("sales_invoice", "payment_in"), False)]
+    if ref == "finance.payables_aging" and "purchase_invoice" in has:
+        return [_money(books, "finance.payables_total", books.owed("purchase_invoice", "payment_out"), False)]
+    if books.vat and "sales_invoice" in has and "purchase_invoice" in has:
+        out, inp = books.tax("sales_invoice"), books.tax("purchase_invoice")
+        values = {"vat.output_vat": out, "vat.input_vat": inp, "vat.net_payable": out - inp}
+        if ref in values:
+            return [_money(books, ref, values[ref])]
+    return []
+
+
+def _reports(books: _Books, plan: dict) -> dict:
+    """The plan's own reports, with the metrics the month can answer; a report with none is left out. The demo's one visitor
+    looks at the whole company, so none is hidden by role; each keeps the roles the plan gives it."""
+    definitions, results = [], {}
+    for report in plan["reports"]:
+        metrics, rows = [], []
+        for metric in report["metrics"]:
+            for figure in _values(books, metric["ref"]):
+                display = "table" if report["kind"] == "report" else "kpi"
+                params = dict(figure["basis"], **({"currency": figure["currency"]} if figure["currency"] else {}))
+                metrics.append({"ref": figure["metric_id"], "display": display})
+                rows.append({**{k: figure[k] for k in ("metric_id", "label_key", "unit", "currency", "value")},
+                             "display": display, "params": params, "watermark": 0})
+        if rows:
+            labels = {k: report["labels"][k][:200] for k in ("ar", "en")}
+            definitions.append({"id": report["id"], "kind": report["kind"], "labels": labels, "metrics": metrics,
+                                "visibleToRoles": list(report["visibleToRoles"])})
+            results[report["id"]] = {"report_id": report["id"], "labels": labels, "rows": rows}
+    return {"reports": definitions, "results": results}
+
+
+def _home(books: _Books) -> dict:
+    def money(minor):
+        return {"amount": books.text(minor), "currency": books.currency}
+
+    kpis = []
+    if "sales_invoice" in books.has:
+        kpis = [{"id": "sales_month", "value": money(books.net("sales_invoice"))},
+                {"id": "receivables", "value": money(books.owed("sales_invoice", "payment_in"))}]
+        if books.of("sales_invoice", False):   # beside what is entered, so that a first visit does not read as no sales
+            kpis[0]["waiting"] = money(books.net("sales_invoice", False))
+    kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
+    return {"asOf": books.period[1], "kpis": kpis,
+            "approvals": [{"id": h["id"], "kind": h["kind"], "ref": h["id"], "party": h["partyName"],
+                           "amount": {"amount": h["amount"], "currency": h["currency"]}, "reason": h["reason"]} for h in books.held]}
+
+
+def figures(plan: dict, month: dict, released=()) -> dict:
+    """`month` is the sample month of the plan, `released` the ids a person has approved so far. Raises PracticeError."""
+    result = release(plan, month, list(released))   # checks the plan, the month and the ids; says what still waits
+    checked, digest = check_plan(plan)
+    books = _Books(checked, month, result)
+    return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,
+                           "period": {"period": books.period[1][:7], "as_of": books.period[1]}, "waiting": len(books.held),
+                           "home": _home(books), "reports": _reports(books, checked),
+                           "departments": _departments(books, checked, set(released))})

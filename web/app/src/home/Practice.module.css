@@ -1,0 +1,9 @@
+/* WEB-062: a department of the practice company shows no heading over an empty list (no quick starts, no stock figures). */
+.departments section:has(> ul:empty) {
+  display: none;
+}
+
+/* Stock is not counted: the sentence above says so, and no queue or record list claims there is nothing. */
+.stock section section {
+  display: none;
+}

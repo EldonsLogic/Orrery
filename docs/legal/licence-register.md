@@ -121,6 +121,7 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 | **typing-extensions** | Dependency of pydantic, anthropic (WEB-062, ADR-0141) | PSF-2.0 | Library in the online judge demo's container only, unmodified, pinned 4.16.0 in `services/studio/requirements-online.txt`. Licence read in the installed package metadata 2026-12-23. |
 | **typing-inspection** | Dependency of pydantic (WEB-062, ADR-0141) | MIT | Library in the online judge demo's container only, unmodified, pinned 0.4.5 in `services/studio/requirements-online.txt`. Licence read in the installed package metadata 2026-12-23. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |
+| **pypdf** | PDF reading and writing by Frappe in the engine image (INF-006) | BSD-3-Clause | Pinned 7.3.1 by wheel hash in `infra/dev/docker/Dockerfile`, over Frappe's own pin of 6.21.4, for GHSA-vxwm-8m4v-3m2w; `License-Expression` of the installed release, read 2026-12-23. |
 | **werkzeug** | Engine guard tests (ERP-020) | BSD-3-Clause | Pinned 3.1.3. |
 | **fastapi** | HTTP routes of the Operate service and their tests (OPR-027) | MIT | Library; `License-Expression` of release 0.165.2, read 2026-12-06. Unpinned in CI, so the per-name licence applies. |
 | **httpx** | Test client for the Operate routes (OPR-027) | BSD-3-Clause | Test only; `License-Expression` of release 0.29.0, read 2026-12-06. |

@@ -201,7 +201,12 @@ def test_the_items_of_a_waiting_purchase_order_are_low_until_it_is_approved(coun
 
     # the level is a value of the item like any other: its record shows the one the rule uses
     records = {r["id"]: int(r["reorder_level"]) for r in company_records(bp, month, approved_digest=digest_of(bp))["rows"]["item"]}
-    assert all(records[i] == r["reorder_level"] == r["left"] for i, r in before.items()) and set(records.values()) >= {20}
+    assert all(records[i] == r["reorder_level"] >= r["left"] for i, r in before.items()) and set(records.values()) >= {20}
+    if not limits:   # a round number just above what is left, as a person would choose it; what is left itself where all approvals add 5 pieces or less
+        for item, r in before.items():
+            on_hand, promised, coming = pieces_of(item, *by_hand(month, []), on_the_way(month, []))
+            more, above = on_hand - promised + coming - r["left"], r["reorder_level"] - r["left"]
+            assert r["reorder_level"] % 5 == 0 and 0 < above <= max(5, r["left"] // 10) or above == 0 and more <= 5, item
 
 
 def test_an_item_promised_far_beyond_what_is_there_and_ordered_stays_low():
@@ -272,7 +277,7 @@ def test_the_sample_company_of_the_emirates():
     out = figures(bp, sample_month(bp))
     assert by_metric(out["departments"]["homes"]["inventory"]["figures"]) == {
         "inventory.stock_value": "224534.13", "inventory.items_in_stock": 13, "inventory.low_stock_items": 3}   # ITEM-008, 010 and 012: PO-0001 waits
-    assert low_rows(out)["ITEM-012"] == {"left": 91, "reorder_level": 91, "on_hand": 61, "to_deliver": 41, "arriving": 71}   # 61 - 41 + 71
+    assert low_rows(out)["ITEM-012"] == {"left": 91, "reorder_level": 95, "on_hand": 61, "to_deliver": 41, "arriving": 71}   # 61 - 41 + 71
     found, rows = table(out)
     assert [c["id"] + ":" + c["unit"] for c in found["columns"]] == ["warehouse:name", "item:name", "on_hand:count", "to_deliver:count", "arriving:count", "value:money"]
     assert len(rows) == 26 and found["alone"] == {"delivery": True, "receipt": True} and found["madeUp"] is True
@@ -289,7 +294,22 @@ def test_the_records_show_the_same_stock():
     assert {r["id"]: int(r["total_stock"]) for r in rows["item"]} == {i["id"]: sum(n for (_, x), n in pieces.items() if x == i["id"]) for i in month["items"]}
     orders, notes = {r["id"]: r for r in rows["sales_order"]}, rows["delivery_note"]
     assert len(notes) == 7 and all(n["lines"] and n["warehouse"] == orders[n["sales_order"]]["warehouse"] for n in notes)
-    assert all(orders[n["sales_order"]]["delivery_date"] == n["delivery_date"] and orders[n["sales_order"]]["customer"] == n["customer"] for n in notes)
+    assert all(orders[n["sales_order"]]["customer"] == n["customer"] for n in notes)
+
+
+@pytest.mark.parametrize("without_note", [False, True])   # without delivery notes the goods move with the approved invoice
+def test_an_order_has_a_delivery_date_once_its_goods_have_moved(without_note):
+    bp = changed({"q_sales_order_threshold": "2000", "q_po_threshold": "900"}, "ae", "AED", branches=2, **VAT)   # SO-0003 waits
+    bp = cut(bp, "delivery_note") if without_note else bp
+    month = sample_month(bp)
+    waiting = held(bp, month)
+    sent = {m["order"]: (m["date"], m["invoice"]) for m in month["stock"]["moves"] if m["kind"] == "delivery"}
+    for released in ([], ["SO-0003", "INV-0003"], waiting):
+        still = set(waiting) - set(released)
+        orders = {r["id"]: r for r in company_records(bp, month, released, approved_digest=digest_of(bp))["rows"]["sales_order"]}
+        moved = {i: day for i, (day, invoice) in sent.items() if (invoice if without_note else i) not in still}
+        assert {i: r["delivery_date"] for i, r in orders.items() if "delivery_date" in r} == moved
+        assert ("SO-0003" in moved) is bool(released)
 
 
 @pytest.mark.parametrize("gone,alone", [("delivery_note", {"delivery_alone": False}), ("purchase_receipt", {"receipt_alone": False})])
@@ -395,3 +415,16 @@ def test_a_stock_that_cannot_be_is_refused_not_shown(change, where):
         with pytest.raises(PracticeError) as stopped:
             read(bp, month)
         assert (stopped.value.code, stopped.value.where) == ("PRACTICE-MONTH", "month: " + where)
+
+
+def pages_fixture_text() -> str:
+    """To write web/app/src/home/practiceParts.fixture.json again: one line for each company, or each step of its approvals."""
+    def out(bp, released=None):
+        month = sample_month(bp)
+        return figures(bp, month, held(bp, month) if released is None else released)
+
+    two = plan(branches=2, **VAT)
+    parts = {"before": out(two, []), "ordered": out(two, ["PO-0001"]), "after": out(two), "novat": out(plan(branches=2)),
+             "one": out(plan(branches=1, **VAT)), "fifty": out(plan(branches=50, **VAT)),
+             "late": out(made("ae", "AED", True, (("q_customer_terms", 7), ("q_supplier_terms", 7)))[0])}   # 7 days to pay: late at the month's end
+    return "{\n" + ",\n".join(f"{json.dumps(name)}: {json.dumps(part, ensure_ascii=False, separators=(',', ':'))}" for name, part in parts.items()) + "\n}\n"

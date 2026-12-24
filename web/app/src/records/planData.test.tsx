@@ -244,6 +244,30 @@ describe('the pages', () => {
       expect((await show('', l, <RecordPageScreen entityId="customer" page={page} />)).textContent, page).not.toContain(says);
     }
   });
+  it.each([['en', 'sales'], ['ar', 'sales'], ['en', 'purchase'], ['ar', 'purchase']] as const)('says beside an invoice that its order still waits, entered or not (%s, %s)', async (l, side) => {
+    const [order, invoice] = [`${side}_order`, `${side}_invoice`];
+    const as = (from: string, to: string) => plan.entities.filter((e) => e.id === from).map((e) => ({ ...e, id: to, workflow: undefined }));
+    const tools = plan.tools.filter((x) => x.entity === 'customer').flatMap((x) => [order, invoice].map((e) => ({ ...x, entity: e, name: x.name.replace('customer', e) })));
+    const waiting = { reason: both('An approval', 'اعتماد'), approvers: [both('Owner', 'المالك')] };
+    answer = json(200, {
+      ...plan,
+      entities: [...plan.entities.filter((e) => ![order, invoice].includes(e.id)), ...as('sales_order', order), ...as('sales_invoice', invoice)],
+      tools: [...plan.tools.filter((x) => ![order, invoice].includes(x.entity)), ...tools],
+      rows: { ...plan.rows, [order]: [{ id: 'O-1', waiting }, { id: 'O-2' }], [invoice]: [{ id: 'I-1', [order]: 'O-1' }, { id: 'I-2', [order]: 'O-1', waiting }, { id: 'I-3', [order]: 'O-2' }, { id: 'I-4', [order]: 'O-2', waiting }, { id: 'I-5' }] },
+    });
+    const says = l === 'ar' ? 'الأمر المرتبط بهذه الفاتورة، O-1، ما زال ينتظر موافقة شخص.' : 'The order behind this invoice, O-1, still waits for a person to approve it.';
+    for (const [id, waits] of [['I-1', true], ['I-2', true], ['I-3', false], ['I-4', false], ['I-5', false]] as const) {
+      const out = (await show(`type=${invoice}&id=${id}`, l)).textContent!;
+      expect(out.split(says).length - 1, id).toBe(waits ? 1 : 0);
+      expect(out.includes(says.split('O-1')[0]!), id).toBe(waits); // nor about another order
+      expect(out.includes(messages[l].records.plan.held.title), id).toBe(id === 'I-2' || id === 'I-4'); // what the page said before stays
+      if (id === 'I-1') expect(host.querySelector('p > span > bdi[dir="ltr"]')!.textContent).toBe('O-1');
+    }
+    expect((await show(`type=${order}&id=O-1`, l)).textContent).not.toContain(says);
+    await show(`type=${invoice}&id=I-1`, l);
+    const found = await axe.run(host, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } });
+    expect(found.violations.map((v) => v.id)).toEqual([]);
+  });
   it('has no accessibility findings', async () => {
     for (const q of ['', 'type=sales_order', 'type=sales_order&id=SO-0012', 'type=customer&id=new', 'type=customer&id=import', 'type=customer&id=export', 'type=sales_quote']) {
       await show(q, 'ar');

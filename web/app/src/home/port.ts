@@ -1,7 +1,7 @@
 import type { SessionClaims } from '../lib/session';
 import { liveHome, simulatingHome } from './fixture';
 import { practiceOn, readFigures } from './practice';
-import { cashOf } from './practiceParts';
+import { cashOf, overdueOf } from './practiceParts';
 import type { HomeOverview } from './types';
 
 /**
@@ -27,7 +27,7 @@ export async function practiceOverview(): Promise<HomeOverview> {
   return {
     ...base,
     asOf: data.home.asOf,
-    kpis: data.home.kpis,
+    kpis: data.home.kpis.map((k) => ({ ...k, overdue: overdueOf(k.overdue) })),
     cash: cashOf(data.home.cash),
     approvals: data.home.approvals,
     practice: { state: 'ready', period: data.period.period, vat: data.vatRegistered, waiting: data.waiting },

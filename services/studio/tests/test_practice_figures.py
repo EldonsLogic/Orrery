@@ -217,14 +217,14 @@ def test_vat_in_the_price_is_taken_out_of_sales():
     check_agreement(plan, month, [h["id"] for h in practise(plan, month)["held"]])
 
 
-@pytest.mark.parametrize("answer", ["q_quotes", "q_purchase_orders", "q_track_stock", "q_delivery_notes", "q_credit_notes"])
-def test_a_no_answer_in_the_interview_still_gives_figures(answer):
-    plan, month = made("ae", "AED", False, ((answer, False),))
-    out = figures(plan, month, [h["id"] for h in release(plan, month, [])["held"]])
-    ids = {e["id"] for e in plan["entities"]}
-    metrics = {r["metric_id"] for h in out["departments"]["homes"].values() for r in h["figures"]}
-    assert ("sales.order_count" in metrics) is ("sales_order" in ids)
-    assert ("purchasing.order_count" in metrics) is ("purchase_order" in ids)
+def test_a_company_without_quotes_has_the_same_figures():
+    """The one "no" of the interview that leaves a type of record out of this plan. Plans without the others are cut by hand."""
+    def released(*answers):
+        plan, month = made("ae", "AED", False, answers)
+        out = figures(plan, month, [h["id"] for h in release(plan, month, [])["held"]])
+        return {e["id"] for e in plan["entities"]}, {k: out[k] for k in ("home", "reports", "departments")}
+    (every, before), (fewer, after) = released(), released(("q_quotes", False))
+    assert every - fewer == {"sales_quote", "sales_quote_line"} and before == after
 
 
 @pytest.mark.parametrize("gone,absent", [

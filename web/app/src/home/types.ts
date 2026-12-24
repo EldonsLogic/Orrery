@@ -15,7 +15,7 @@ export type Kpi = {
   /** Signed percent against last month; the word (up, down) comes from i18n, never colour alone. */
   change?: number;
   /** Items that need attention, shown with the warning icon and a word. */
-  overdue?: number;
+  overdue?: Read<number>;
   /** Days the oldest item has waited. */
   oldestDays?: number;
   /** Month-end values for the last six months, oldest first; drawn as a sparkline only where a trend earns its place. */

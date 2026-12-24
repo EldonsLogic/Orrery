@@ -27,6 +27,7 @@ STACKS = {
     "headless": ("docker-compose.headless.yml",),
     "isolation": ("docker-compose.dev.yml", "isolation/docker-compose.isolation.yml"),
     "bpl027": ("docker-compose.dev.yml", "docker-compose.bpl027-test.yml"),
+    "local": ("docker-compose.headless.yml", "docker-compose.local.yml"),  # INF-019
 }
 REDIS_SERVICES = {"redis-cache", "redis-queue"}
 # Services that run engine code and must talk to Redis (socketio and scheduler included for later stacks).

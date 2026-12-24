@@ -17,6 +17,8 @@ The partner's review of #954 answered (M1, M2, L1 to L4), with the UAE tax invoi
 ## Decisions
 - Partner on #954: show the Saudi invoice and the receipt with the band; hold the UAE invoice until CMP-046.
 - Founder's rule for the demo: the page lists only what it shows, so it says nothing about the UAE invoice.
+- Partner's M3: the band sits at the top of the document's page and again under the QR code, or under the total.
+- The Notifications page leaves the line about the sample records to the frame above every page (the demo branch).
 
 ## Tokens or cost
 Unknown.

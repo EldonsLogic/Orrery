@@ -14,7 +14,7 @@ from factory.codegen import parse
 # A changed text is a new version: add the new pair here, never change the hash of a version that exists (PI-012).
 PINNED = {
     prompts.DRAFTER: "sha256:33a89ea5ec9550638629004a0fd30b437122399277346f32261c095bb8a2cc6e",
-    prompts.CODEGEN: "sha256:8fec1dd71847599b2671bf5dd9b204402b0668d4ed8acf9e91f91218c73f4a48",
+    prompts.CODEGEN: "sha256:34a519ea7c1ba304db27b0e5c5d19bf7c785fe5105925ca2fc08c4d320a55af4",
 }
 
 

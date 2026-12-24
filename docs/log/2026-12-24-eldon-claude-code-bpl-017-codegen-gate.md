@@ -6,16 +6,41 @@ Tool and model: claude-code / claude-opus-5-6
 Plan IDs: BPL-017
 
 ## Summary
-One sentence on what this session achieved.
+AI drafts the tests and translations of a component through the same gate as a component: one path with two approvers, one model call and a third person who promotes. Before this, `factory/codegen` had a weaker gate of its own and nothing was allowed to call it. The two platform prompts, the texts of every code in English and Arabic and 36 evaluation cases are in the repo now. Tier 3: needs a review by a different model and the line-by-line human review. Stacked on the branch `bpl-016-two-approvers`.
 
 ## Files touched
-- path: what changed
+- `services/blueprint/factory/approval.py`, `vet.py`: new files, moved out of `drafting.py` without a change (its own commit).
+- `services/blueprint/factory/drafting.py`: `draft` and `draft_tests` are one method `_run` with another `Part`; the audit record names the part; a reply to another call or with tool calls is refused; `Outcome.requires_human_review` and `Outcome.labels`.
+- `services/blueprint/factory/codegen/`: two pure functions, `block` and `vet`. `generate.py` and `brief.py` are gone. Codes FGN-004, 005, 010, 012 and 013 are retired.
+- `services/blueprint/factory/prompts.py`: the two prompts, one text per version, sent by id and hash.
+- `services/blueprint/factory/labels.json`, `labels.py`: FDR, FGN and PRM texts.
+- `services/blueprint/factory/promotion.py`: only a draft of a known part is promoted; the part is in its audit record.
+- `evals/harness/factory_drafting.py`, `evals/sets/factory_drafting/`, `evals/tests/test_factory_drafting.py`.
+- `.github/workflows/tests.yml`: the guard step runs `test_codegen_wired_behind_gate.py` (was `test_codegen_not_wired.py`).
+- READMEs of `factory`, `factory/codegen`, `services/blueprint` and `evals`; ADR-0065 (Proposed).
+
+## What `codegen` refused before and refuses now
+- New: anyone but platform staff as themselves, one approval, no founder, a need the library covers, a record that changed during the call, a subclass of the store, a draft that a person only attested as plain, money and access words, the name of the engine, a key written twice, and hidden or forbidden text written as an escape in the translations.
+- The model no longer sees roles and actions.
+
+## Security self-review
+- **Ways around the gate.** `test_codegen_gate.py` runs every approval test of `draft` again on `draft_tests`; two tests about what a component holds are left out by name. The guard test reads the source: one loader, one user, one place that asks a model.
+- **`pd_none`** on the facts block is a claim to the gateway. It holds only as long as `check_identifiers` runs first; removing that check fails tests.
+- **Prompt.** A weak control. The evaluation shows that a reply that ignores it is refused, not how often a real model writes one.
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- None new. Eldon's answers on PR #921 (item 55) and on PR #480 (`requires_human_review` is always true) are applied.
+
+## Open
+- The live run through the gateway: the partner's live transport, a key, and the prompts loaded into the release of the `factory` service.
+- Running drafted tests (INF-014). The host that wires the drafter; real staff sign-ins carry no tenant.
+- PR #921 items 56 and 60 under BPL-016.
+- The evaluation set in the release gate: the baseline names the other founder as reviewer.
+- For the founders: keep refusing a need that a person attested as plain (recommended); may the person who asked for a component promote its draft (allowed today).
+- The Arabic texts were not read by a native speaker.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
 
 ## Next step
-What the next session should pick up, with plan IDs.
+BPL-017: review, line-by-line read, then the live run when the gateway transport exists.

@@ -84,6 +84,7 @@ def field(**kw):
     (field(name="vat_amount", type="money"), codes.FORBIDDEN_SCOPE),
     (field(type="money"), codes.NOT_PLAIN), (field(type="integer"), codes.NOT_PLAIN),
     (put(*M, value={"kind": "core"}), codes.BAD_DRAFT),
+    (lambda rec: rec["draft"]["spec"].pop("i18n_keys"), codes.BAD_DRAFT),
     (put(*M, value={"hooks": {"on_submit": "x"}}), codes.BAD_DRAFT),
     (put(*M, "dataHandling", value={"sendsDataToModels": True}), codes.BAD_DRAFT),
     (put(*M, "certification", value={"touchesLedgerOrTax": True}), codes.FORBIDDEN_SCOPE),
@@ -208,7 +209,8 @@ def test_dangerous_code_is_stopped_by_the_static_check(env, tmp_path, body):
 
 @pytest.mark.parametrize("reply", [
     "not json", "[]", "{}", '{"files": []}', '{"files": [{"path": "tests/test_core.py"}]}', '{"files": "x"}',
-    '{"files": [], "extra": 1}', "NaN", "x" * 130_000, '{"files": [], "files": []}',
+    '{"files": [], "extra": 1}', "NaN", reply_of(GOOD) + " " * 120_000, reply_of({**GOOD, "loader.py": "#" * 20_001}),
+    reply_of(GOOD).replace('{"files"', '{"files": [], "files"'),
 ])
 def test_malformed_replies_are_refused_never_repaired(env, tmp_path, reply):
     out = go(env(reply=reply)[0])

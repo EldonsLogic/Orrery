@@ -42,20 +42,18 @@ def facts(draft: dict) -> dict:
 def check_identifiers(draft: dict) -> None:
     """Every string that `facts` sends to the model must be a plain identifier (test paths: a safe relative path). Free
     text, spaces, quotes or control characters refuse with FGN-014 before any model call."""
-    def walk(node: Any, key: str = "", depth: int = 0) -> None:
-        if depth > 6:
-            raise Refused(codes.BAD_IDENTIFIER, "nested_too_deep")
+    def walk(node: Any, key: str = "") -> None:
         if isinstance(node, str):
             ok = (SAFE_PATH.fullmatch(node) and node.startswith("tests/")) if key == "path" else _IDENT.fullmatch(node)
             if not ok or personal_data(node):
                 raise Refused(codes.BAD_IDENTIFIER, "not_a_plain_identifier")
         elif isinstance(node, dict):
             for k, v in node.items():
-                walk(k, "", depth + 1)
-                walk(v, k, depth + 1)
+                walk(k)
+                walk(v, k)
         elif isinstance(node, list):
             for v in node:
-                walk(v, key, depth + 1)
+                walk(v, key)
         elif not isinstance(node, (bool, type(None))):     # numbers are not identifiers (a digit run can be personal data)
             raise Refused(codes.BAD_IDENTIFIER, "not_a_plain_identifier")
     walk(facts(draft))

@@ -1,26 +1,29 @@
 # factory/codegen (BPL-017)
 
-AI drafts component **tests and translations** from a sealed, human-approved component request (BPL-016). Agents draft, humans approve ([ADR-0048](../../../../docs/decisions/ADR-0048-agent-authority-propose-not-act.md)). Tier 3: the output is generated code from untrusted input.
+What AI may write as the **tests and translations** of an approved component. Agents draft, humans approve ([ADR-0048](../../../../docs/decisions/ADR-0048-agent-authority-propose-not-act.md)). Tier 3: the output is generated code from untrusted input.
 
+There is one way in, and it is the gate of [factory/drafting.py](../README.md):
 ```python
-from factory.codegen import generate
-res = generate(requests, request_id, model_port, caller, out_dir, log)   # Result: status drafted | refused, code FGN-xxx
+from factory.drafting import Drafter
+out = Drafter(port, principal, sandbox_root, owner, audit, source).draft_tests(record_id, now, attempt=1)
 ```
+`draft_tests` is the same call as `draft` with another `Part`: platform staff only, two approvals with one founder, the seal, the library, one model call, the static check, the audit records, the second read of the record, a new folder, and a third person who promotes. This folder adds two pure functions. It asks no model, reads no store and writes no file. `../../tests/factory_codegen/test_codegen_wired_behind_gate.py` fails when anything but `drafting.py` loads it.
 
-## Rules
-- **Gate first, model second.** `source` must be the real `ComponentRequests` store (a look-alike object is refused, `FGN-001`) and `requests.get()` must return an approved record (seal and digest checked there; this module never recomputes them); the gate re-checks status, the human decision, the draft digest, configurable kind, allow-listed artifacts and permissions, proven-plain class (or a human attestation, never for a money field) and scope words, that the manifest holds only the drafted and fixed keys with certification exactly `{"level": "draft", "touchesLedgerOrTax": false}`, and that every identifier sent to the model is a plain identifier, never a number or personal data, with test paths under `tests/` (`FGN-014`). Any failure refuses with no model call.
-- **Never ledger, tax, e-invoicing, payroll or audit.** Refused at the gate (stored draft) and again on the generated text (`FGN-002`, `FGN-009`).
-- **Model only through the contract.** `model_port.complete(request)` speaks `contracts/model-call.md` 0.3.0 (tier `mid`, purpose `build`). No provider SDK, key or model name here. Tests use the PLT-026 fake (`services/operate/runtime/model_call_fake.py`). A refusal, a crash, a reply with tool calls or a wrong `call_id` is a refused result (`FGN-004`, `FGN-005`).
-- **Prompt-injection defence.** Instructions are a platform block by reference. The only request-derived content is one `untrusted` block, flagged `pd_none` because the gate has checked it holds identifiers only, of identifiers (capability ids, field names, i18n keys, test ids and paths, role ids): no names, descriptions or summaries. The reply is untrusted: closed JSON `{"files": [{path, content}]}`, never repaired; `translations.json` must hold exactly `ar` and `en`, each with exactly the declared i18n keys; paths on an allow-list (`tests/<declared>.py`, `translations.json`, `loader.py`, `__init__.py`, `tests/__init__.py`); control and bidi characters, injection phrases, personal data and secrets refused (`FGN-008`).
-- **The model never writes the manifest.** `manifest.json` is copied from the approved draft (level `draft`).
-- **Static analysis before anything is kept** (SEC-010 `analyse_component`); a HIGH issue removes the folder (`FGN-010`). Output goes to a new folder only; a folder that appears during the model call is refused (`FGN-013`) and never removed.
-- **Nothing generated is run here.** Level stays `draft`. Running its tests is `factory.check(..., run_tests=True, trusted_source=True)` (logical sandbox; OS sandbox INF-014 and a named reviewer, ADR-0034, for anything higher).
-- **Review is still owed.** `Result.requires_human_review` is always true for a drafted candidate: it means a named reviewer (ADR-0034) must read every file before anything is run or trusted. It never records that a review happened. (`factory.check(..., trusted_source=True)` is a bare boolean the caller sets; it is the caller's statement that this review happened.)
-- **Logged and traceable.** One record per outcome to `log`: request id, call id, meter event id, code, file-set hash. Never prompt or generated text. Metering is the gateway's (`meter.ai_usage`).
+## `block(record)`: before the model is asked (`gate.py`)
+- **Closed shape.** Only drafted and fixed manifest keys, kind `configurable`, certification exactly `{"level": "draft", "touchesLedgerOrTax": false}`, no data to models (`FGN-001`, `FGN-002`).
+- **Plain scope.** No ledger, tax, e-invoicing, payroll, audit, money or access word anywhere in the approved draft (`FGN-002`), no name of the engine (`FDR-003`), allow-listed artifact kinds and permission actions, no platform role. Every artifact and field is proven plain, when it was drafted and again by today's lists. A person's attestation is not enough (`FGN-003`), as for `draft` (`FDR-004`).
+- **Identifiers only.** The model sees capability ids, entity and field names, i18n keys, test ids and paths, in one `untrusted` block. No names, descriptions, summaries, roles or actions. Free text, numbers and personal data are refused (`FGN-014`), which is what makes the block's `pd_none` flag true.
 
-## Limits (be blunt)
-The text scans are a backstop, not a proof: a determined model can write unsafe code the analyser misses (see `../analysis/README.md`). The control is the human reviewer plus the OS sandbox. `injection()` also refuses benign code that contains words such as `execute` or a URL; a refused draft can be retried (`attempt=2`).
+## `vet(record, text)`: before anything is kept (`parse.py`)
+- **Closed reply.** `{"files": [{path, content}]}`, no key twice, never repaired (`FGN-006`). Paths: the declared tests, `translations.json`, and at most `loader.py`, `__init__.py` and `tests/__init__.py` (`FGN-007`). Every declared test and the translations must be there (`FGN-011`).
+- **Translations.** Exactly `ar` and `en`, each with exactly the approved keys and a text for each.
+- **Hostile text** (`FGN-008`): control, bidi and other invisible characters, injection phrases, personal data, web addresses, secrets. **Forbidden text** (`FGN-009`): the same words as above. Both also read the translations as decoded text, so an escape hides nothing.
+- **The manifest is the approved one.** The model never writes it.
 
-Codes `FGN-001..014` in `codes.py` (stable, never renumber).
+Then `drafting.py` runs the static analysis (`FDR-013`). Nothing generated is run: that waits for INF-014.
 
-Run: `cd services && uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest blueprint/tests/factory_codegen -q -p no:cacheprovider`
+## Limits
+The text checks are a backstop, not a proof: a determined model can write unsafe code the analyser misses (see `../analysis/README.md`). The control is the person who reads every file at promotion, plus the OS sandbox later. The checks also refuse ordinary code: a test with a variable called `user`, `role` or `price`, the word `execute`, or a web address. Ask again with a higher `attempt`, or write that test by hand.
+
+Codes `FGN-001` to `FGN-014` in `codes.py`; five are retired and stay unused. Texts in `../labels.json`.
+Tests: `../../tests/factory_codegen/`, run as in the [factory README](../README.md).

@@ -93,7 +93,7 @@ Write these files and no others:
 - one file for every entry in `tests`, at exactly its `path`
 - translations.json
 - only if a test needs it: loader.py, __init__.py, tests/__init__.py
-The manifest exists already. Do not write manifest.json. At most 12 files, each at most 20000 characters.
+The manifest exists already. Do not write manifest.json. A file has at most 20000 characters.
 
 translations.json is one object with exactly the two keys `ar` and `en`. Each holds exactly the keys in `i18n_keys`, once,
 with the text a person reads on the screen: short, plain, and written as a native speaker would say it.

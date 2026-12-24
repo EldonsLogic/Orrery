@@ -10,11 +10,11 @@ from typing import Any
 from component_request.text import injection, personal_data
 
 from ..approval import Refused
-from ..vet import _deny, _layout, _no_duplicates, _no_engine, _strings
+from ..vet import _deny, _no_duplicates, _no_engine, _strings
 from . import codes
 from .gate import SAFE_PATH, check_approved
 
-MAX_FILES, MAX_FILE_CHARS, MAX_REPLY_CHARS = 12, 20_000, 120_000
+MAX_FILE_CHARS, MAX_REPLY_CHARS = 20_000, 120_000
 TRANSLATIONS = "translations.json"
 OPTIONAL_FILES = ("loader.py", "__init__.py", "tests/__init__.py")
 _BAD = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
@@ -49,11 +49,11 @@ def _translations(content: str, keys: set) -> dict:
 
 def parse_files(text: str, tests: set, i18n_keys: set) -> dict:
     """-> {path: content}: every declared test, the translations and at most the optional files."""
-    if not text or len(text) > MAX_REPLY_CHARS:
+    if len(text) > MAX_REPLY_CHARS:
         raise Refused(codes.MALFORMED_OUTPUT, "size")
     doc = _json(text, "not_json")
     items = doc.get("files") if isinstance(doc, dict) and set(doc) == {"files"} else None
-    if not isinstance(items, list) or not 1 <= len(items) <= MAX_FILES:
+    if not isinstance(items, list) or not items:
         raise Refused(codes.MALFORMED_OUTPUT, "shape")
     allowed, out = {*tests, TRANSLATIONS, *OPTIONAL_FILES}, {}
     for it in items:
@@ -66,7 +66,6 @@ def parse_files(text: str, tests: set, i18n_keys: set) -> dict:
         out[p] = it["content"]
     if not {*tests, TRANSLATIONS} <= set(out):
         raise Refused(codes.INCOMPLETE, "file_missing")
-    _layout(list(out.items()))
     # Translations are scanned as decoded text too: an escape (\\u202e, Arabic as \\u0636...) cannot hide a word or a mark.
     texts = [*out, *out.values(), *_strings(_translations(out[TRANSLATIONS], i18n_keys))]
     if any(_hostile(t) for t in texts):          # hostile text first; the engine's name and scope second

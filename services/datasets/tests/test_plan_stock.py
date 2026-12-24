@@ -73,17 +73,39 @@ def test_every_move_follows_its_document(country):
     for m in month["stock"]["moves"]:
         invoice = docs[m["invoice"]]
         assert [(ln["item"], ln["quantity"]) for ln in m["lines"]] == [(ln["item"], ln["quantity"]) for ln in invoice["lines"]]
-        assert docs[m.get("order", m["invoice"])]["date"] <= m["date"] <= invoice["date"]
-    assert all(m["warehouse"] == docs[m["order"]]["warehouse"] for m in deliveries)
-    assert [m["invoice"] for m in month["stock"]["moves"] if m["kind"] == "receipt"] == ["BILL-0001", "BILL-0002", "BILL-0003"]
+        assert docs[m["order"]]["date"] <= m["date"] <= invoice["date"] and m["order"] == invoice["against"]
+        assert m["warehouse"] == docs[m["order"]]["warehouse"]
+    assert [(m["id"], m["invoice"]) for m in month["stock"]["moves"] if m["kind"] == "receipt"] == [(f"GR-{n:04d}", f"BILL-{n:04d}") for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("country", COUNTRIES)
+def test_one_made_up_purchase_order_stands_behind_each_supplier_invoice(country):
+    month = sample_month(plan(country, country != "QA", branches=2))
+    orders = month["documents"]["purchase_order"]
+    made = [o for o in orders if o.get("made_up")]
+    assert [o["id"] for o in orders] == [f"PO-{n:04d}" for n in range(1, len(orders) + 1)] and orders[-3:] == made   # the ids there were stay
+    for bill, order in zip(month["documents"]["purchase_invoice"], made):
+        assert (bill["against"], bill["party"], bill["lines"]) == (order["id"], order["party"], order["lines"]) and order["date"] <= bill["date"]
+
+
+@pytest.mark.parametrize("branches,lists", [(1, 2), (10, 2), (11, 1), (50, 1)])
+def test_the_records_beside_the_months_documents(branches, lists):
+    month = sample_month(plan("AE", branches=branches))
+    beside = month["records"]
+    assert {k: len(v) for k, v in beside.items()} == {"price_list": lists, "sales_quote": 2, "credit_note": 1, **({"stock_transfer": 1} if branches > 1 else {})}
+    assert all(r["made_up"] is True for found in beside.values() for r in found) and beside["price_list"][0]["is_default"] is True
+    first = json.dumps(month)
+    beside["stock_transfer" if branches > 1 else "credit_note"][0]["lines"][0]["quantity"] = "999"
+    assert json.dumps(sample_month(plan("AE", branches=branches))) == first   # each call has its own copy
 
 
 def test_the_documents_are_only_read(monkeypatch):
     now = sample_month(plan("AE", branches=3))
     monkeypatch.setattr(plan_month, "sample_stock", lambda *a: None)
+    monkeypatch.setattr(plan_month, "sample_records", lambda *a: None)
     before = sample_month(plan("AE", branches=3))
     assert "stock" not in before
-    assert json.dumps({k: v for k, v in now.items() if k != "stock"}) == json.dumps(before)
+    assert json.dumps({k: v for k, v in now.items() if k not in ("stock", "records")}) == json.dumps(before)
 
 
 def test_a_plan_that_keeps_no_stock_has_none():
@@ -97,5 +119,5 @@ def test_a_plan_that_keeps_no_stock_has_none():
 def test_a_plan_without_orders_or_supplier_invoices_still_has_its_other_moves():
     month = sample_month(without(plan("AE", branches=2), "sales_order"))
     assert [m["warehouse"] for m in month["stock"]["moves"] if m["kind"] == "delivery"] == ["wh_main", "wh_2"] * 3 + ["wh_main"]
-    assert not any("order" in m for m in month["stock"]["moves"])
+    assert not any("order" in m for m in month["stock"]["moves"] if m["kind"] == "delivery") and "sales_quote" not in month["records"]
     assert not moved(sample_month(without(plan("AE"), "purchase_invoice")), "receipt")

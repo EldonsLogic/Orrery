@@ -17,7 +17,8 @@ from services.studio.server import ENGINE_NAME
 COUNTRIES = [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP"), ("qa", "QAR")]
 VAT = {"not registered": {}, "registered": {"vat_registered": True}, "prices include VAT": {"vat_registered": True, "inside": True}}
 PARTS_OFF = {"q_quotes": "sales_quote", "q_price_lists": "price_list", "q_stock_transfers": "stock_transfer"}
-FULL = {"sales_order", "delivery_note", "sales_invoice", "purchase_order", "purchase_invoice", "payment", *MASTERS}   # what the month has records of
+FULL = {"sales_order", "delivery_note", "sales_invoice", "purchase_order", "purchase_receipt", "purchase_invoice", "payment", "price_list",
+        "sales_quote", "credit_note", "stock_transfer", *MASTERS}   # what the month has records of
 
 
 def company_records(bp, month, released=()):
@@ -92,7 +93,8 @@ def test_every_record_fits_the_plan_and_adds_up(name):
     assert [(e["id"], e["labels"], [f["id"] for f in e["fields"]]) for e in out["entities"]] \
         == [(e["id"], e["labels"], [f["id"] for f in e["fields"]]) for e in bp["entities"]]
     assert {k for k, e in entities.items() if e["kind"] != "child"} == set(out["rows"])
-    assert {k for k, rows in out["rows"].items() if rows} == FULL   # an empty type stays empty
+    one_place = len(next(f for f in entities["sales_order"]["fields"] if f["id"] == "warehouse")["options"]) == 1
+    assert {k for k, rows in out["rows"].items() if rows} == FULL & set(out["rows"]) - ({"stock_transfer"} if one_place else set())
     for kind, rows in out["rows"].items():
         fields = {f["id"]: f for f in entities[kind]["fields"]}
         flow = next((w for w in out["workflows"] if w["entity"] == kind and w["id"] == entities[kind].get("workflow")), None)
@@ -275,4 +277,4 @@ def test_an_id_that_does_not_wait_and_the_engines_name_are_refused():
 
 def test_the_largest_plan_stays_within_the_size_the_route_may_send():
     sizes = {n: len(json.dumps(company_records(bp, sample_month(bp)))) for n, bp in (("two", plan(branches=2)), ("fifty", plan(branches=50)))}
-    assert sizes["two"] < 130_000 and sizes["fifty"] < 200_000, sizes
+    assert sizes["two"] < 140_000 and sizes["fifty"] < 200_000, sizes

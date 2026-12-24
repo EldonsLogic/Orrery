@@ -6,15 +6,19 @@ Tool and model: claude-code (claude-opus-5-6)
 Plan IDs: WEB-062
 
 ## Summary
-The practice company of the online judge demo answers all six reports of the plan (server part; the pages follow in their own change). Built on `web-062-practice-stock`.
+The practice company of the online judge demo answers all six reports of the plan and has records of every type (server part; the pages follow in their own change). Built on `web-062-practice-stock`.
 
 ## Files touched
 - services/studio/practice/splits.py: sales by customer and by branch, the list of sales orders, who owes how much and until when, by customer or supplier and by invoice
 - services/studio/practice/figures.py: calls it, and gives what is still owed for each invoice
+- services/datasets/plan_stock.py, plan_month.py (two calls): one made-up purchase order behind each supplier invoice; price lists, two quotes that became orders, a credit note and a stock transfer as drafts, as `month["records"]`
+- services/studio/practice/records.py: goods received, the types above, the links from orders to quote and price list and from supplier invoice to purchase order. Records no one is asked about have no history and no step "Waiting for a person"
 - tests beside each of them
 
 ## Decisions
 - None that needs an ADR. "My orders" lists the orders of the whole company, because the sample month names no sales rep.
+
+- The stored answer has a limit, so a plan with more than 10 branches gets the default price list only.
 
 ## Tokens or cost
 Unknown.

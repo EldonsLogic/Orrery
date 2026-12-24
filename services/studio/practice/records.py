@@ -12,8 +12,8 @@ from decimal import Decimal
 from ...datasets.loader import load_market
 from . import approved_plan, closed
 from .build import NOTICES, STAND_IN, checked_output, make_tools
-from .month import (INVOICES, MAX_TEXT, MONEY, ORDERS, PERCENT, QUANTITY, UNSEEN, _date, _need, _number, check_month, minor_to_str, run_month,
-                    to_minor)
+from .month import (ID, INVOICES, MAX_TEXT, MONEY, ORDERS, PERCENT, QUANTITY, UNSEEN, _date, _names, _need, _number, check_month, minor_to_str,
+                    run_month, to_minor)
 from .stock import count_stock
 
 MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
@@ -23,7 +23,11 @@ TAKEN = {"customer": ("customer_code", "customer_type", "customer_group", "vat_n
          "supplier": ("supplier_code", "supplier_type", "vat_number", "phone", "email", "city", "payment_terms_days", "disabled"),
          "item": ("item_code", "item_group", "unit", "barcode", "cost_price", "selling_price", "vat_rate", "reorder_level", "disabled"),
          "sales_order": ("branch", "warehouse"), "purchase_order": ("warehouse",), "sales_invoice": ("branch", "due_date"),
-         "purchase_invoice": ("supplier_invoice_number", "due_date"), "payment": ("method", "bank_reference")}
+         "purchase_invoice": ("supplier_invoice_number", "due_date"), "payment": ("method", "bank_reference"),
+         "price_list": ("customer_group", "is_default"), "sales_quote": ("branch", "valid_until"), "credit_note": ("branch", "reason"),
+         "stock_transfer": ("source_warehouse", "destination_warehouse")}
+ASKED = (*ORDERS, *INVOICES, "payment")   # the types a person may be asked about
+MOVED = {"delivery": ("delivery_note", "customer", "delivery_date"), "receipt": ("purchase_receipt", "supplier", "receipt_date")}
 ORDER_OF = dict(zip(INVOICES, ORDERS))
 VERBS = ("list", "get", "create", "update", "export")   # moving a record on belongs to the approvals, not to these screens
 SAMPLE = {"en": "The sample month", "ar": "الشهر التجريبي"}
@@ -69,16 +73,18 @@ def _tool(t: dict) -> dict:
 
 def _steps(plan: dict, tools: list, entity: dict) -> tuple:
     """(the steps of a type the month has documents of, the step of a document that waits, the step it goes to). The steps are the
-    plan's own. A posting that waits gets one step more, and a type without steps gets three, so that its list can say it too."""
+    plan's own. A posting that waits gets one step more, and a type without steps gets three (two when no one is asked about it), so
+    that its list can say it too."""
     own = next((w for w in plan["workflows"] if w["id"] == entity.get("workflow")), None)
+    more = [WAITING] if entity["id"] in ASKED else []
     if own is None:
         entity["workflow"] = entity["id"] + "_practice"
-        return {"id": entity["workflow"], "entity": entity["id"], "states": [DRAFT, WAITING, RECORDED]}, WAITING["id"], RECORDED["id"]
+        return {"id": entity["workflow"], "entity": entity["id"], "states": [DRAFT, *more, RECORDED]}, WAITING["id"], RECORDED["id"]
     kinds = {t["id"]: t["kind"] for x in tools if x["entity"] == entity["id"] for t in x.get("transitions", [])}
     first = next(s["id"] for s in own["states"] if s["kind"] == "initial")
     gate = next((t["from"] for t in own["transitions"] if t.get("approval") and entity["id"] in ORDERS), WAITING["id"])
     after = next((t["to"] for t in own["transitions"] if t["from"] == first and t["to"] != gate and kinds.get(t["id"]) == "advance"), first)
-    states = [_keep(s, "id", "kind", "locksEditing", "labels") for s in own["states"]] + ([WAITING] if gate == WAITING["id"] else [])
+    states = [_keep(s, "id", "kind", "locksEditing", "labels") for s in own["states"]] + (more if gate == WAITING["id"] else [])
     return {"id": own["id"], "entity": entity["id"], "states": states}, gate, after
 
 
@@ -104,6 +110,10 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
              for w in plan["workflows"]}
     opened = {"at": sample.period[0], "by": SAMPLE, "event": "created"}
     arrives = {m["order"]: m["date"] for m, _ in stock.moves if m["kind"] == "delivery"} if stock else {}
+    beside = month.get("records") or {}   # what enters no books: price lists, quotes, a credit note, a stock transfer
+    lists = _names(beside.get("price_list", []), "price lists")
+    rates = {p["id"]: {r["item"]: r["rate"] for r in p["lines"]} for p in beside.get("price_list", []) if p.get("is_default")}
+    quoted = {q["order"]: q["id"] for q in beside.get("sales_quote", [])}
 
     def minor(units: int) -> dict:
         return {"value": minor_to_str(units, sample.currency), "currency": sample.currency}
@@ -120,6 +130,17 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
         said = {f["id"]: (f["type"], _fits(f, source[f["id"]], f"{kind} {source['id']} {f['id']}")) for f in entities[kind]["fields"]
                 if f["id"] in TAKEN[kind] and source.get(f["id"]) is not None}
         return {k: money(v) if t == "money" else v for k, (t, v) in said.items()}
+
+    def listed(lines: list):
+        """The default price list, when it has the price of every line."""
+        return next((i for i, known in rates.items() if all(known.get(n["item"]) == n["unit_price"] for n in lines)), None)
+
+    def amounts(doc: dict) -> dict:
+        return {"subtotal": minor(doc["total"] - doc["vat"]), "vat_amount": minor(doc["vat"]), "total_amount": minor(doc["total"])}
+
+    def priced(lines: list, price: str = "unit_price") -> list:
+        return [{"item": n["item"], "quantity": n["quantity"], price: money(n["unit_price"]),
+                 "line_total": money(Decimal(n["quantity"]) * Decimal(n["unit_price"]))} for n in lines]
 
     def steps(kind: str) -> tuple:
         flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
@@ -154,8 +175,9 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
                 values.update({"payment_type": "receive" if party == "customer" else "pay", "amount": minor(doc["total"]),
                                sample.docs[doc["against"]]["kind"]: doc["against"]})
             else:
-                values.update(subtotal=minor(doc["total"] - doc["vat"]), vat_amount=minor(doc["vat"]), total_amount=minor(doc["total"]),
-                              discount_percent=d.get("discount_percent", "0"))
+                values.update(amounts(doc), discount_percent=d.get("discount_percent", "0"))
+            if kind == "sales_order":
+                values.update(sales_quote=quoted.get(d["id"]), price_list=listed(d["lines"]))
             settled = []
             if kind in INVOICES:
                 if d.get("against") is not None:
@@ -173,8 +195,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
                         settled = [{"at": last_day, "by": YOU if last in released else SAMPLE, "event": "state", "to": PAID}]
             row = fitting(kind, d["id"], values)
             if table and d["lines"]:
-                row[table["id"]] = [{"item": n["item"], "quantity": n["quantity"], price: money(n["unit_price"]),
-                                     "line_total": money(Decimal(n["quantity"]) * Decimal(n["unit_price"]))} for n in d["lines"]]
+                row[table["id"]] = priced(d["lines"], price)
             held_first = d["id"] in waits or d["id"] in released
             row["state"] = waiting if d["id"] in waits else PAID if settled else after
             row["history"] = [*settled, *([{"at": day, "by": YOU, "event": "state", "to": after}] if d["id"] in released else []),   # latest first
@@ -184,17 +205,43 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
                 row["waiting"] = waits[d["id"]]
             rows[kind].append(row)
 
-    def unasked(kind: str, ident: str, day: str, values: dict, lines: list, done: bool) -> None:
-        """A record no one is asked about: it is recorded, or still a draft."""
-        (flow, _, after), table = steps(kind), lines_of(kind)
-        rows[kind].append({**fitting(kind, ident, values), **({table["id"]: lines} if table else {}),
-                           "state": after if done else next(s["id"] for s in flow["states"] if s["kind"] == "initial"),
-                           "history": [{"at": day, "by": SAMPLE, "event": "created"}]})
+    def unasked(kind: str, ident: str, values: dict, lines: list, done=None) -> None:
+        """A record no one is asked about: it is recorded, or still a draft (`done`), or of a type without steps. It has no history: its
+        own fields say its day, and the answer is stored whole, with a limit on its size."""
+        table, state = lines_of(kind), {}
+        if done is not None:
+            flow, _, after = steps(kind)
+            state = {"state": after if done else next(s["id"] for s in flow["states"] if s["kind"] == "initial")}
+        rows[kind].append({**fitting(kind, ident, values), **({table["id"]: lines} if table else {}), **state})
 
     for move, counts in stock.moves if stock else []:
-        if move["kind"] == "delivery" and "delivery_note" in rows:   # a draft while its order waits
-            unasked("delivery_note", move["id"], move["date"], {**move, "sales_order": move["order"], "delivery_date": move["date"],
-                                                                "customer": sample.docs[move["invoice"]]["party"]}, move["lines"], counts)
+        kind, party, day = MOVED[move["kind"]]
+        if kind in rows and move["order"]:   # a draft while its order waits
+            unasked(kind, move["id"], {**move, sample.docs[move["order"]]["kind"]: move["order"], day: move["date"],
+                                       party: sample.docs[move["invoice"]]["party"]}, move["lines"], counts)
+
+    known = {i["id"] for i in month["items"]}
+    for p in beside.get("price_list", []):
+        _need(all(r["item"] in known for r in p["lines"]), "price lists")
+        unasked("price_list", p["id"], {**taken("price_list", p), "price_list_name": lists[p["id"]]},
+                [{"item": r["item"], "rate": money(_number(r["rate"], MONEY, "price lists"))} for r in p["lines"]])
+
+    papers = beside.get("sales_quote", []) + beside.get("credit_note", [])   # worked out and checked like the month's own invoices
+    docs = check_month({**month, "documents": {"sales_invoice": papers}}, plan).docs if papers else {}
+    for kind, day, link, target, done in (("sales_quote", "quote_date", "order", "sales_order", None),
+                                          ("credit_note", "credit_date", "against", "sales_invoice", False)):
+        for d in beside.get(kind, []):
+            to = sample.docs.get(d[link], {})
+            _need((to.get("kind"), to.get("party")) == (target, d["party"]), f"{kind} {d['id']} {link}")
+            unasked(kind, d["id"], {**taken(kind, d), "customer": d["party"], day: d["date"], target: d[link],
+                                    "price_list": listed(d["lines"]), **amounts(docs[d["id"]])}, priced(d["lines"]), done)
+
+    for d in beside.get("stock_transfer", []):
+        _need(isinstance(d["id"], str) and ID.fullmatch(d["id"]) and d["source_warehouse"] != d["destination_warehouse"]
+              and all(n["item"] in known for n in d["lines"]), "stock transfer")
+        _date(d["date"], "stock transfer")
+        unasked("stock_transfer", d["id"], {**taken("stock_transfer", d), "transfer_date": d["date"]},
+                [{"item": n["item"], "quantity": _number(n["quantity"], QUANTITY, "stock transfer")} for n in d["lines"]], False)
 
     return checked_output({**STAND_IN, "notices": {"company": NOTICES["company"]}, "planDigest": digest, "period": list(sample.period),
                            "currency": sample.currency, "entities": list(entities.values()), "workflows": list(flows.values()),

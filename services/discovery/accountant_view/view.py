@@ -97,6 +97,7 @@ def _einv(bp):
 
 COUNTRY_CURRENCY = {"SA": "SAR", "AE": "AED", "EG": "EGP", "QA": "QAR", "BH": "BHD", "KW": "KWD", "OM": "OMR"}
 _SCALARS = (str, int, bool)
+_PERCENT_TEXT = re.compile(r"[0-9]{1,3}(\.[0-9]{1,2})?")
 
 
 def _field_type(bp, entity, path):
@@ -124,6 +125,8 @@ def _cond_value(ftype, v, currency):
     if ftype == "money":
         return "money", money(to_minor(v, currency), currency)
     if ftype == "percent":
+        if isinstance(v, str) and _PERCENT_TEXT.fullmatch(v):   # the interview keeps a typed percent as text
+            v = float(v)
         return "percent_bp", percent_basis_points(v)
     if isinstance(v, float) or not isinstance(v, _SCALARS):
         raise AccountantViewError("ACV-BP-004", "condition value")

@@ -2012,7 +2012,10 @@
      "en": "E-invoicing",
      "ar": "الفوترة الإلكترونية"
     },
-    "text": null,
+    "text": {
+     "en": "Your plan sets this. Seshna does not send invoices to a tax authority yet. “Sandbox” means the plan is set for testing, not for live invoices.",
+     "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."
+    },
     "rows": [
      {
       "label": {
@@ -2198,8 +2201,8 @@
      "ar": "دليل الحسابات"
     },
     "text": {
-     "en": "The list of accounts comes with the settings of your country, outside this plan.",
-     "ar": "يأتي دليل الحسابات مع إعدادات بلدك، خارج هذه الخطة."
+     "en": "The list of accounts is not in this plan. Seshna has one for Saudi Arabia; the one for your country is not ready yet.",
+     "ar": "دليل الحسابات ليس ضمن هذه الخطة. لدى Seshna دليل للسعودية، أما دليل بلدك فليس جاهزًا بعد."
     },
     "rows": [],
     "rules": []

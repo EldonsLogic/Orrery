@@ -11,6 +11,7 @@ const ASSISTANT = ['reads', 'does', 'asks', 'never'] as const;
 const KINDS = ['customer', 'supplier', 'item'] as const;
 const ROLES = ['owner', 'accountant', 'purchasing'] as const; // ROLES in find.py
 export type RoleWord = (typeof ROLES)[number];
+export const MOST = 20; // MOST in find.py: the search stops there
 
 /** Roles are positions in `roles`; `conditional`: the approvers decide only when one of the plan's rules applies. */
 export type Action = {
@@ -54,7 +55,7 @@ const isHit = (v: unknown): v is Hit =>
   isObject(v) && isOneOf(v.kind, KINDS) && isLocal(v.type) && isMatch(v.id, /^[A-Za-z0-9][A-Za-z0-9_./-]{0,63}$/) && isLocal(v.name) && listOf(v.matched, isLocal);
 const isRole = (v: unknown): v is Found['roles'][number] => isObject(v) && isOneOf(v.role, ROLES) && isLocal(v.label);
 const isFound = (role: RoleWord) => (v: unknown): v is Found =>
-  isObject(v) && isStandIn(v) && v.role === role && listOf(v.roles, isRole) && listOf(v.sees, isLocal) && listOf(v.hits, isHit, 20);
+  isObject(v) && isStandIn(v) && v.role === role && listOf(v.roles, isRole) && listOf(v.sees, isLocal) && listOf(v.hits, isHit, MOST);
 
 const isStep = (v: unknown): v is Rule['steps'][number] =>
   isObject(v) && isLocal(v.role) && isLocal(v.mode) && (v.then === null ? v.hours === null : isLocal(v.then) && isCount(v.hours));

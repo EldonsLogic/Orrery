@@ -2,7 +2,6 @@
 what the plan sets. No accountant has read it, so no state of a sign-off is in the answer."""
 from __future__ import annotations
 
-import copy
 from decimal import Decimal
 
 from services.discovery.accountant_view import AccountantViewError, build_review, labels
@@ -15,9 +14,21 @@ ORDER = ("approval_thresholds", "tax_vat", "e_invoicing", "numbering", "posting_
 TEXTS = {
     "posting_rules": {"en": "What a document writes to the books follows fixed rules of Seshna, outside this plan.",
                       "ar": "ما يُقيَّد في الدفاتر عن كل مستند يتبع قواعد ثابتة في Seshna، خارج هذه الخطة."},
-    "chart_of_accounts": {"en": "The list of accounts comes with the settings of your country, outside this plan.",
-                          "ar": "يأتي دليل الحسابات مع إعدادات بلدك، خارج هذه الخطة."},
     "numbering": {"en": "The first number of each record type.", "ar": "الرقم الأول لكل نوع من السجلات."},
+}
+CHART = {   # the one list of accounts that exists is the Saudi one (CMP-006)
+    "SA": {"en": "The list of accounts comes with the Saudi settings of Seshna, outside this plan.",
+           "ar": "يأتي دليل الحسابات مع إعدادات السعودية في Seshna، خارج هذه الخطة."},
+    "other": {"en": "The list of accounts is not in this plan. Seshna has one for Saudi Arabia; the one for your country is not ready yet.",
+              "ar": "دليل الحسابات ليس ضمن هذه الخطة. لدى Seshna دليل للسعودية، أما دليل بلدك فليس جاهزًا بعد."},
+}
+EINVOICING = {   # what the plan sets is not what runs: no invoice reaches a tax authority yet (CMP-004, CMP-011)
+    "zatca_phase2": {"en": "Your plan sets phase 2. Seshna does not do phase 2 yet and sends no invoice to a tax authority. Today it has only the phase 1 "
+                           "QR code, not yet checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.",
+                     "ar": "تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية بعد، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
+                           "الأولى فقط، ولم يُختبر بعد بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
+    "other": {"en": "Your plan sets this. Seshna does not send invoices to a tax authority yet. “Sandbox” means the plan is set for testing, not for live invoices.",
+              "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
 }
 NOT_GIVEN = {"en": "Not given", "ar": "غير مذكور"}
 
@@ -59,23 +70,15 @@ def _rule(rule: dict, plan: dict) -> dict:
     return {"label": rule["labels"], "applies": {lang: f"{entity['labels'][lang]}: {action[lang]}" for lang in WORDS}, "when": when, "steps": steps}
 
 
-def _readable(plan: dict) -> dict:
-    """The interview writes a typed percent as text ("12.5"), which the review refuses. The same number, as a number."""
-    plan = copy.deepcopy(plan)
-    percents = {(e["id"], f["id"]) for e in plan["entities"] for f in e["fields"] if f["type"] == "percent"}
-    for rule in plan["approvals"]:
-        for c in rule.get("conditions", []):
-            if (rule["appliesTo"]["entity"], c["field"]) in percents and isinstance(c.get("value"), str):
-                c["value"] = float(c["value"])
-    return plan
-
-
 def accountant_rows(blueprint: dict, *, approved_digest: str) -> dict:
     """Six parts, each with a title and what the plan sets: `rows`, `rules` or a `text`. Raises PracticeError."""
     plan = approved_plan(blueprint, approved_digest)
     try:
-        parts = {s["id"]: s for s in build_review(_readable(plan), tenant_id="practice")["sections"]}
-        sections = [{"title": _say(parts[i]["labelKey"]), "text": TEXTS.get(i), "rows": _facts(parts[i]["items"]) if "items" in parts[i] else [
+        mode = plan["compliance"]["eInvoicing"]["mode"]
+        texts = {**TEXTS, "e_invoicing": None if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),
+                 "chart_of_accounts": CHART["SA" if plan["company"]["country"] == "SA" else "other"]}
+        parts = {s["id"]: s for s in build_review(plan, tenant_id="practice")["sections"]}
+        sections = [{"title": _say(parts[i]["labelKey"]), "text": texts.get(i), "rows": _facts(parts[i]["items"]) if "items" in parts[i] else [
                         {"label": n["labels"], "value": _both(n["example"]) if n["configured"] else _say("acv.numbering.not_configured")}
                         for n in parts[i].get("entities", [])],
                      "rules": [_rule(r, plan) for r in parts[i].get("rules", [])]} for i in ORDER]

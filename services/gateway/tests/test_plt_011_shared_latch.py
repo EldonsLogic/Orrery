@@ -68,13 +68,13 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
             self.reserve(store)
         self.reserve(store, "t_b")  # another tenant is never stopped by it
         self.assertEqual(store.settle_unsettled("t_b"), ())  # nor can it see it
-        self.assertFalse(store.mark_event_written("t_b", c.charge_id))  # nor lift it
+        self.assertFalse(store.mark_event_written("t_b", c.charge_id, "e_hand"))  # nor lift it
         (seen,) = store.settle_unsettled("t_a")
         self.assertEqual((seen.charge_id, seen.stage, seen.cost_micro_usd), (c.charge_id, "meter", 50))
         with self.assertRaises(TenantLatched):
             self.reserve(store)
-        self.assertTrue(store.mark_event_written("t_a", c.charge_id))
-        self.assertFalse(store.mark_event_written("t_a", c.charge_id))
+        self.assertTrue(store.mark_event_written("t_a", c.charge_id, "e_hand"))
+        self.assertFalse(store.mark_event_written("t_a", c.charge_id, "e_hand"))
         self.reserve(store)
         self.assertEqual(self.totals(store, TENANT)[0], [0, 0])  # an owed event never charges anything
 
@@ -163,7 +163,7 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
         store.record_unsettled(owes)
         left = {c.charge_id: c.event for c in store.settle_unsettled("t_a")}
         self.assertEqual(left, {paid.charge_id: None, owes.charge_id: event})
-        self.assertTrue(store.mark_event_written("t_a", owes.charge_id))
+        self.assertTrue(store.mark_event_written("t_a", owes.charge_id, "e_hand"))
         store.record_unsettled(owes)  # a late repeat of the first record: no error, no new latch reason
         self.assertEqual(sorted((c.charge_id, c.event, c.event_due) for c in store.settle_unsettled("t_a")),
                          sorted([(paid.charge_id, None, False), (owes.charge_id, None, False)]))
@@ -180,7 +180,7 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
         self.assertEqual([line.rsplit("reason=", 1)[1] for line in logs.output], ["recorded", "meter"])
         self.assertTrue(all(f"tenant=t_a charge={c.charge_id}" in line for line in logs.output))
         self.assertNotIn("987654", "".join(logs.output))
-        store.mark_event_written("t_a", c.charge_id)
+        store.mark_event_written("t_a", c.charge_id, "e_hand")
         self.reserve(store)
         self.assertNotIn("t_a", store._latch_log._told)  # cleared once a reservation goes through
         with self.assertLogs("gateway", "ERROR") as logs:
@@ -188,6 +188,9 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
             with self.assertRaises(TenantLatched):
                 self.reserve(store)
         self.assertEqual(len(logs.output), 2)
+        owes = owed(charge_due=False, event_due=True, event={"event_id": "e_1", "tenant_id": "t_a"})
+        with self.assertNoLogs("gateway", "ERROR"):  # an event owed in the store stops nobody: no latch line
+            store.record_unsettled(owes)
 
 
 class UnsettledRouterTests(StoreHooks, unittest.TestCase):
@@ -265,7 +268,7 @@ class UnsettledRouterTests(StoreHooks, unittest.TestCase):
                 with self.assertRaises(BudgetRefusedError):
                     router.execute(_ctx(), _req(5, 5))
                 left_over = router.unsettled_charges(store, "t_a")
-                self.assertEqual(left_over, ())  # slice C1: an owed event no longer latches; the store owes it
+                self.assertEqual(left_over, ())  # slice C1: the store owes the event; it stops nobody
                 self.assertEqual([i.kind for i in store.owed("t_a")], ["event"] if meter_fails else [])
                 self.assertEqual(self.totals(store, TENANT)[0], [10, 10])  # the cost landed once either way
 
@@ -285,6 +288,14 @@ class RecordCallLatchTests(unittest.TestCase):
         meter.budget_store.settle_unsettled = lambda tenant_id: (_ for _ in ()).throw(BudgetStoreUnavailable("x"))
         with self.assertRaises(BudgetRefusedError):  # a store that cannot tell refuses too
             meter.record_call(_ctx("t_b"), usage)
+
+    def test_an_enforced_code_call_of_a_tenant_with_an_owed_event_goes_on(self) -> None:
+        # Fix round 1 of #988, Eldon's answer A: an event owed in the store (migration 0004) stops nobody.
+        meter = _regional_meter([])
+        usage = CallUsage(model_id="synthetic-code", tier="code", purpose="build", input_tokens=3, output_tokens=0)
+        meter.budget_store.record_unsettled(owed(charge_due=False, event_due=True,
+                                                 event={"event_id": "e_1", "tenant_id": "t_a"}))
+        meter.record_call(_ctx(), usage)
 
     def test_a_failed_unenforced_charge_keeps_its_layers_for_the_replay(self) -> None:
         # L2: `record_call` without a hold writes the layers into the record, so the replay charges each one.

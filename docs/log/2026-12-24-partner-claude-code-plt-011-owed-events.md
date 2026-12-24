@@ -32,3 +32,10 @@ Unknown.
 
 ## Next step
 PLT-011 slice C1b (crash charge event and alert, estimate marker), then C2 (durable retry of a failed release; pruning finished unsettled rows), then D (wiring with no cloud).
+
+## Fix round 1 of #988 (2026-12-25)
+Tool and model: claude-code / claude-opus-5-5 (code), committed by the coordinator (claude-opus-5-6).
+- Decision: Eldon's answer on the PR (2026-12-24 18:42Z, "Yes, they get it"): when a paid call's usage event cannot be sent but is stored with its cost, the call returns its answer and the event stays owed, sent later; when no event could be built or stored, the stop stays. The partner's card CC took the recommended option A, as one of "the rest" in the partner's 22:47Z message of 2026-12-24: "the rest accept whats most recommended for its practice in similar situations".
+- Correction of line 21: the sentence there ("an owed event that was built no longer latches its tenant") holds under the final rule. The first half of this round had made it wrong (an undelivered event stopped its tenant in every process); this commit takes that stop out again (`event_undelivered`, the `undelivered` answer of `reserve_unless_latched` and the in-process check are gone; 0003's `reserve_unless_latched` stands).
+- Code: findings 1 to 9 of the first half kept (claim order, per-item acknowledgement, alerts acknowledged only by a sink, region-safe `charge_owing`, `release_owed`, `event_written` with the event id); the router sends a call's own event outside the meter's lock, frees it at once when the sink fails and answers; a call whose event failed sends no backlog; usage events are sent before alerts on a call, and the pass for any kind always runs (0.5 s in all); a regional router needs a meter with an event sink; one log line per failed send and per failed delivery run; a row the store cannot read whole is logged and skipped (Eldon's Low 6).
+- Tests: as in the PR text (all test_plt_011*.py with PostgreSQL, whole gateway suite, 20 one-line breaks all caught).

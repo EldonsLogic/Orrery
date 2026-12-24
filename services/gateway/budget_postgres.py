@@ -76,7 +76,8 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
         OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'gateway_budget'::regnamespace
             AND has_function_privilege(p.oid, 'EXECUTE') AND p.proname NOT IN ('reserve_unless_latched',
                 'commit_owing', 'charge_owing', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
-                'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'owed_of'))"""
+                'record_unsettled', 'settle_due', 'event_written', 'claim_owed', 'ack_owed', 'release_owed',
+                'owed_of'))"""
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
 # Refused for what was sent (a data or integrity error, or a value the driver cannot encode), never for an outage.
 _CONTENT_STATES = ("22", "23")
@@ -396,7 +397,11 @@ class PostgresBudgetStore(BudgetStore):
             return
         with self._pending_lock:
             self._pending.pop(charge.charge_id, None)
-        if due:
+        # A usage event of this tenant alone is moved into `owed` by 0004's trigger and stops nobody (fix round 1 of
+        # #988), though 0003's function answers `due` for every new row: no latch line for it.
+        owed_only = not charge.charge_due and isinstance(charge.event, Mapping) and (
+            charge.event.get("tenant_id") == charge.tenant_id)
+        if due and not owed_only:
             self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
 
     def _write(self, c: UnsettledCharge, deadline_s: float) -> bool:
@@ -466,20 +471,24 @@ class PostgresBudgetStore(BudgetStore):
                 return own
             raise
 
-    def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
+    def mark_event_written(self, tenant_id: str, charge_id: str, event_id: str) -> bool:
         self._check_tenant(tenant_id)
-        row = self._one("event", "SELECT * FROM gateway_budget.event_written($1, $2, $3)", (tenant_id, charge_id),
-                        self._deadline_s)
+        if not isinstance(event_id, str) or not event_id:
+            raise ValueError("the event id that was written is required")
+        row = self._one("event", "SELECT * FROM gateway_budget.event_written($1, $2, $3, $4)",
+                        (tenant_id, charge_id, event_id), self._deadline_s)
         if not isinstance(row["done"], bool):
             raise _odd("event")
         return row["done"]
 
-    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100) -> tuple[OwedItem, ...]:
+    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100,
+                   events_only: bool = False) -> tuple[OwedItem, ...]:
         if tenant_id is not None:
             self._check_tenant(tenant_id)
-        rows = self._db.call("claim", "SELECT * FROM gateway_budget.claim_owed($1, $2, $3, $4, $5)",
-                             (self.region, tenant_id, claim, self._lease, limit), self._deadline_s)
-        if len(rows) > limit or any(r["claim"] != claim for r in rows):
+        rows = self._db.call("claim", "SELECT * FROM gateway_budget.claim_owed($1, $2, $3, $4, $5, $6)",
+                             (self.region, tenant_id, claim, self._lease, limit, bool(events_only)),
+                             self._deadline_s)
+        if len(rows) > limit or any(r["claim"] != claim or (events_only and r["kind"] != "event") for r in rows):
             raise _odd("claim")
         return tuple(_owed_item(r, tenant_id) for r in rows)
 
@@ -487,6 +496,11 @@ class PostgresBudgetStore(BudgetStore):
         row = self._one("ack", "SELECT * FROM gateway_budget.ack_owed($1, $2, $3, $4::text[], $5::text[])",
                         (tenant_id, claim, [k[0] for k in keys], [k[1] for k in keys]), self._deadline_s)
         return _count("ack", row["acked"])
+
+    def release_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
+        row = self._one("release", "SELECT * FROM gateway_budget.release_owed($1, $2, $3, $4::text[], $5::text[])",
+                        (tenant_id, claim, [k[0] for k in keys], [k[1] for k in keys]), self._deadline_s)
+        return _count("release", row["released"])
 
     def owed(self, tenant_id: str) -> tuple[OwedItem, ...]:
         self._check_tenant(tenant_id)
@@ -518,20 +532,36 @@ def _event(event: Mapping[str, Any] | None) -> str | None:
 
 
 def _owed_item(row: Any, tenant_id: str | None) -> OwedItem:
-    """An owed row as the port's item; one of another tenant than asked for, or one that is not whole, is odd."""
+    """An owed row as the port's item. One of another tenant than asked for is odd (fails closed). One that is not
+    whole is logged and comes back with no event or alert, so it is never sent and the run goes past it (Eldon's Low 6
+    on #988: one bad row no longer fails the batch of every tenant)."""
     kind, tenant = row["kind"], row["tenant_id"]
     if (tenant_id is not None and tenant != tenant_id) or not isinstance(tenant, str) or not tenant:
         raise _odd("owed")
+    tries = row["tries"]
+    tries = tries if isinstance(tries, int) and not isinstance(tries, bool) and tries >= 0 else 0
+    try:
+        return _owed_whole(row, kind, tenant, tries)
+    except Exception:
+        _log.error("budget store gave an unexpected answer: op=owed tenant=%s owed_id=%s", tenant, row["owed_id"])
+        return OwedItem(str(row["owed_id"]), str(kind), tenant, tries=tries)
+
+
+def _owed_whole(row: Any, kind: str, tenant: str, tries: int) -> OwedItem:
+    def n(value: object) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("not a count")
+        return value
+    n(row["tries"])
     if kind == "event":
         event = json.loads(row["event"]) if isinstance(row["event"], str) else None
         if not isinstance(event, dict) or event.get("tenant_id") != tenant:
-            raise _odd("owed")
-        return OwedItem(row["owed_id"], kind, tenant, event=event, tries=_count("owed", row["tries"]))
+            raise ValueError("not this tenant's event")
+        return OwedItem(row["owed_id"], kind, tenant, event=event, tries=tries)
     if kind not in ("overrun", "platform_over_cap") or not isinstance(row["late"], bool):
-        raise _odd("owed")
-    alert = OverrunAlert(kind, tenant, row["owed_id"], _count("owed", row["over_cost"]),
-                         _count("owed", row["over_tokens"]), row["late"])
-    return OwedItem(row["owed_id"], kind, tenant, alert=alert, tries=_count("owed", row["tries"]))
+        raise ValueError("not an alert")
+    alert = OverrunAlert(kind, tenant, row["owed_id"], n(row["over_cost"]), n(row["over_tokens"]), row["late"])
+    return OwedItem(row["owed_id"], kind, tenant, alert=alert, tries=tries)
 
 
 def _odd(op: str) -> BudgetStoreUnavailable:

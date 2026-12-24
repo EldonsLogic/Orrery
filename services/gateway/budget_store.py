@@ -164,18 +164,25 @@ class BudgetStore(ABC):
         to repeat and to run in several processes at once. `reserve` calls it first when the tenant is latched."""
 
     @abstractmethod
-    def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
-        """The operator wrote this charge's usage event (README). False for another tenant's or an unknown charge."""
+    def mark_event_written(self, tenant_id: str, charge_id: str, event_id: str) -> bool:
+        """The operator wrote this charge's usage event with this `event_id` (README); the time and the id are kept with
+        the charge. False for another tenant's or an unknown charge."""
 
     @abstractmethod
-    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100) -> tuple["OwedItem", ...]:
-        """Claim up to `limit` owed events and alerts that no process holds, oldest first, for one tenant (or, with
-        None, the whole store: the scheduled delivery). A claim is a lease: one killed before `ack_owed` is replaced
-        once it ends. Two claimers at once never get the same item."""
+    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100,
+                   events_only: bool = False) -> tuple["OwedItem", ...]:
+        """Claim up to `limit` owed events and alerts (usage events only with `events_only`) that no process holds,
+        never tried first, then the longest since its last try, for one tenant (or, with None, the whole store: the
+        scheduled delivery). A claim is a lease: one killed before `ack_owed` is replaced once it ends. Two claimers
+        at once never get the same item."""
 
     @abstractmethod
     def ack_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
         """Delivered: clear these (owed_id, kind) items of this tenant still held by `claim`. Returns how many."""
+
+    @abstractmethod
+    def release_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
+        """Not delivered: free these items of this tenant still held by `claim` at once (kept, never cleared)."""
 
     @abstractmethod
     def owed(self, tenant_id: str) -> tuple["OwedItem", ...]:
@@ -404,15 +411,17 @@ class LocalBudgetStore(BudgetStore):
         backlog = any(i.tenant_id == tenant_id and (u is None or u <= now) for i, _, u in self._owed.values())
         return replace(outcome, owed_backlog=backlog)
 
-    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100) -> tuple[OwedItem, ...]:
+    def claim_owed(self, tenant_id: str | None, *, claim: str, limit: int = 100,
+                   events_only: bool = False) -> tuple[OwedItem, ...]:
         if not claim or not 1 <= limit <= 1000:
             raise ValueError("a claim needs a token and a limit from 1 to 1000")
         with self._lock:
             now, got = self._clock(), []
-            for entry in self._owed.values():  # insertion order: oldest first
+            # Never tried first, then the longest since its last try; insertion order (oldest) breaks ties.
+            for entry in sorted(self._owed.values(), key=lambda e: (e[2] is not None, e[2] or 0.0)):
                 item, _, until = entry
                 if len(got) < limit and (tenant_id is None or item.tenant_id == tenant_id) and (
-                        until is None or until <= now):
+                        until is None or until <= now) and (not events_only or item.kind == "event"):
                     entry[0] = item = replace(item, tries=item.tries + 1)
                     entry[1:] = [claim, now + self._owed_lease_s]
                     got.append(item)
@@ -423,6 +432,13 @@ class LocalBudgetStore(BudgetStore):
             done = [k for k in set(keys) if (e := self._owed.get(k)) and e[0].tenant_id == tenant_id and e[1] == claim]
             for k in done:
                 del self._owed[k]
+            return len(done)
+
+    def release_owed(self, tenant_id: str, claim: str, keys: tuple[tuple[str, str], ...]) -> int:
+        with self._lock:
+            done = [e for k in set(keys) if (e := self._owed.get(k)) and e[0].tenant_id == tenant_id and e[1] == claim]
+            for e in done:
+                e[1:] = [None, self._clock()]
             return len(done)
 
     def owed(self, tenant_id: str) -> tuple[OwedItem, ...]:
@@ -494,11 +510,15 @@ class LocalBudgetStore(BudgetStore):
             if new and charge.event_due and isinstance(charge.event, Mapping) and (
                     charge.event.get("tenant_id") == charge.tenant_id):  # owed and sent automatically (0004)
                 key = (charge.hold_id or charge.charge_id, "event")
-                self._owed.setdefault(key, [OwedItem(*key, charge.tenant_id, event=dict(charge.event)), None, None])
+                entry = self._owed.get(key)
+                if entry is None:  # failed once: any process may send it
+                    self._owed[key] = [OwedItem(*key, charge.tenant_id, event=dict(charge.event), tries=1), None, None]
+                elif entry[0].tenant_id == charge.tenant_id:  # held by the call that failed to send it: given up
+                    entry[:] = [replace(entry[0], tries=max(entry[0].tries, 1)), None, self._clock()]
                 charge = replace(charge, event_due=False)
             # The event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
             self._unsettled.setdefault(charge.charge_id, charge if charge.event_due else replace(charge, event=None))
-        if new and (charge.charge_due or charge.event_due):
+        if new and (charge.charge_due or charge.event_due):  # an owed event stops nobody (fix round 1 of #988)
             self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
 
     def _due(self, tenant_id: str) -> bool:
@@ -535,8 +555,10 @@ class LocalBudgetStore(BudgetStore):
             self._latch_log.tell(tenant_id, left)
             return left
 
-    def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
-        with self._lock:
+    def mark_event_written(self, tenant_id: str, charge_id: str, event_id: str) -> bool:
+        if not isinstance(event_id, str) or not event_id:
+            raise ValueError("the event id that was written is required")
+        with self._lock:  # in-process: nothing outlives the process, so the record ends with the entry
             c = self._unsettled.get(charge_id)
             if c is None or c.tenant_id != tenant_id or not c.event_due:
                 return False

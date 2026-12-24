@@ -524,6 +524,10 @@ class GatewayMeter:
                                  cached_tokens=usage.cached_tokens)
         return build_ai_usage_event(ctx, usage, cost, event_id=event_id, occurred_at=occurred_at)
 
+    @property
+    def has_event_sink(self) -> bool:
+        return self._event_sink is not None
+
     def send_event(self, event: Mapping[str, Any]) -> None:
         """Send an owed `meter.ai_usage` event (PLT-011 slice C) to the event sink unchanged, with its own `event_id`,
         so a copy that did arrive is a repeat. Raises without a sink: the event then stays owed."""
@@ -794,6 +798,7 @@ class GatewayMeter:
         occurred_at: datetime | None = None,
         enforce_budget: bool = True,
         charge_store: bool = True,
+        emit_event: bool = True,
     ) -> MeteredCallRecord:
         """Compute cost, enforce tenant/session budgets, emit `meter.ai_usage`, and store record.
 
@@ -809,6 +814,9 @@ class GatewayMeter:
         missing layer stays off the store. With `enforce_budget` all of these refuse before anything is recorded (a
         tenant with an unsettled charge too), except a failed store write after the event, which is written down and
         refuses.
+
+        With `emit_event=False` the record is kept but the event is not given to the sink: the router sends it itself,
+        outside the meter's lock, because the store already owes it (migration 0004).
         """
         rate = self._price_book.resolve(usage.model_id, usage.tier)
         cost = compute_call_cost(
@@ -854,7 +862,7 @@ class GatewayMeter:
                 raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
                                          tenant_id=ctx.tenant_id) from exc
         try:
-            record = self._record_locked(ctx, usage, cost, rate, eid, cid, event, enforce_budget)
+            record = self._record_locked(ctx, usage, cost, rate, eid, cid, event, enforce_budget, emit_event)
         except BaseException:
             if hold is not None:
                 store.release(hold.hold_id, tenant_id=ctx.tenant_id)
@@ -882,7 +890,8 @@ class GatewayMeter:
         return record
 
     def _record_locked(self, ctx: GatewayContext, usage: CallUsage, cost: CostBreakdown, rate: Any, eid: str,
-                       cid: str, event: dict[str, Any], enforce_budget: bool) -> MeteredCallRecord:
+                       cid: str, event: dict[str, Any], enforce_budget: bool,
+                       emit_event: bool = True) -> MeteredCallRecord:
         sid = ctx.effective_session_id
         record = MeteredCallRecord(
             call_id=cid,
@@ -930,7 +939,7 @@ class GatewayMeter:
                     add_tokens=cost.total_tokens,
                 )
 
-            if self._event_sink is not None:
+            if emit_event and self._event_sink is not None:
                 self._event_sink(copy.deepcopy(event))
 
             ledger.aggregate.add(cost, usage)
@@ -1029,6 +1038,7 @@ class GatewayMeter:
             return tuple(c for c in ledger.calls if c.session_id == sid)
 
     def events_for_tenant(self, tenant_id: str) -> list[dict[str, Any]]:
+        """Every event this meter recorded for the tenant; one a router recorded may still be owed, not yet sent."""
         tid = validate_tenant_id(tenant_id)
         with self._lock:
             ledger = self._ledgers.get(tid)

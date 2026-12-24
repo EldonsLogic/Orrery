@@ -22,6 +22,8 @@ from gateway.budget_store import UnsettledCharge, new_op_id  # noqa: E402
 from gateway import budget_postgres  # noqa: E402
 
 A = [("tenant", "t_a", 100)]
+B = [("tenant", "t_b", 100)]
+B_LAYERS = (pg.layer("tenant", "t_b", cost=100),)
 
 
 def setUpModule() -> None:
@@ -60,6 +62,32 @@ class OwedProcessTests(base.PgCase):
     def acked(self, w) -> str:
         self.go(w)
         return w.stdout.readline().strip()
+
+    def answer(self, job: str, tenant: str = "t_a") -> str:
+        (w,) = self.start([dict(job=job, tenant=tenant, layers=A if tenant == "t_a" else B)])
+        self.go(w)
+        return w.stdout.readline().strip()
+
+    def test_an_owed_event_stops_its_tenant_in_no_process_and_is_delivered_once(self) -> None:
+        # Fix round 1 of #988, Eldon's answer A: the event is stored with its cost, so no process refuses the tenant,
+        # neither while a dead process holds it, nor once its claim ended, nor after a failed meter write.
+        hold_id = self.committed_by_a_killed_process()
+        self.assertEqual(self.answer("reserve_once"), "held")
+        end_claims()
+        self.assertEqual(self.answer("reserve_once"), "held")
+        self.assertEqual(self.answer("reserve_once", "t_b"), "held")
+        w = self.deliverer()
+        self.assertEqual([k[:2] for k in self.sent(w)], [[hold_id, "event"], [hold_id, "overrun"]])
+        self.assertEqual(self.acked(w), "2")
+        store = self.open()  # a failed meter write in this process stops no other process either
+        hold = self.hold(store)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        event = {"event_id": "e_m", "tenant_id": "t_a", "type": "meter.ai_usage"}
+        store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=10, tokens=1, event=event, owed_by="op_m")
+        store.record_unsettled(UnsettledCharge("op_m", "t_a", hold.hold_id, 10, 1, charge_due=False, event_due=True,
+                                               event=event))
+        self.assertEqual(self.answer("reserve_once"), "held")
+        self.assertEqual([(i.owed_id, i.event["event_id"]) for i in store.owed("t_a")], [(hold.hold_id, "e_m")])
 
     def committed_by_a_killed_process(self) -> str:
         (w,) = self.start([dict(job="commit_owing", layers=A, event_id="e_k1")])
@@ -165,10 +193,42 @@ class OwedSqlTests(base.PgCase):
         with self.assertRaisesRegex(asyncpg.RaiseError, "not at version 3"):
             db().admin(texts[3], database=name, script=True)
         db().admin(texts[2], database=name, script=True)
+        # Finding 7 of #988: an event version 3 already stored moves to `owed`, so it is sent with its own event id.
+        db().admin("INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, cost, tokens, est_cost, est_tokens, "
+                   "late, charge_due, event_due, event) VALUES ('op_3', 't_a', 1, 1, 0, 0, false, false, true, "
+                   "'{\"event_id\": \"e_3\", \"tenant_id\": \"t_a\"}'), ('op_4', 't_a', 1, 1, 0, 0, false, "
+                   "false, true, '{\"event_id\": \"e_4\", \"tenant_id\": \"t_b\"}')", database=name)
         db().admin(texts[3], database=name, script=True)
+        self.assertEqual([tuple(r) for r in db().admin(
+            "SELECT owed_id, kind, event->>'event_id', tries FROM gateway_budget.owed", database=name)],
+            [("op_3", "event", "e_3", 1)])
+        self.assertEqual([tuple(r) for r in db().admin(
+            "SELECT charge_id, event_due, event IS NULL FROM gateway_budget.unsettled ORDER BY charge_id",
+            database=name)], [("op_3", False, True), ("op_4", True, False)])  # another tenant's: a person decides
         self.assertEqual(db().admin("SELECT version FROM gateway_budget.schema_version", database=name)[0][0], 4)
         with self.assertRaisesRegex(asyncpg.RaiseError, "not at version 3"):
             db().admin(texts[3], database=name, script=True)
+
+    def test_a_charge_never_locks_another_tenants_hold_record(self) -> None:
+        # Finding 8 of #988: charge_owing looks up the hold record of its charge id within its own tenant only, so
+        # another tenant's record with that id, locked elsewhere, is refused at once instead of waited for.
+        import asyncio
+        import asyncpg
+
+        theirs = self.hold(self.open(), B_LAYERS, tenant="t_b")
+
+        async def charge() -> None:
+            conn = await db().connect()
+            try:
+                await conn.execute("SET lock_timeout = '2s'")
+                await conn.fetch("SELECT gateway_budget.charge_owing('r1', $1, 't_a', ARRAY['tenant'], ARRAY['t_a'], "
+                                 "ARRAY[100]::bigint[], ARRAY[NULL]::bigint[], 1, 1, NULL, NULL, false, NULL, NULL, "
+                                 "interval '60 seconds')", theirs.hold_id)
+            finally:
+                await conn.close()
+        sql = f"SELECT FROM gateway_budget.hold WHERE hold_id = '{theirs.hold_id}' FOR UPDATE"
+        with pg.LayerLock(db(), "hold", sql), self.assertRaisesRegex(asyncpg.RaiseError, "charge id already used"):
+            asyncio.run(charge())
 
     def test_the_readme_query_lists_what_is_owed(self) -> None:
         store = self.open()
@@ -178,6 +238,21 @@ class OwedSqlTests(base.PgCase):
         rows = db().admin("SELECT tenant_id, owed_id, kind, owed_at, tries, leased_until FROM gateway_budget.owed "
                           "ORDER BY owed_at")
         self.assertEqual([(r["tenant_id"], r["owed_id"], r["kind"]) for r in rows], [("t_a", hold.hold_id, "overrun")])
+
+    def test_a_row_that_is_not_whole_is_logged_never_sent_and_does_not_fail_the_run(self) -> None:
+        # Eldon's Low 6 on #988: one bad row no longer fails the batch for every tenant of the run.
+        db().admin("INSERT INTO gateway_budget.owed (owed_id, kind, tenant_id, event) VALUES "
+                   "('bad_1', 'event', 't_a', '{\"event_id\": \"e_x\", \"tenant_id\": \"t_b\"}'), "
+                   "('good_1', 'event', 't_b', '{\"event_id\": \"e_g\", \"tenant_id\": \"t_b\"}')")
+        events: list = []
+        store = self.open()
+        router = base.port_tests._regional(base.port_tests._regional_meter(events), store,
+                                           base.port_tests._transport(5, 5))
+        with self.assertLogs("gateway", "ERROR") as logs:
+            self.assertEqual(router.deliver_owed(store), 1)
+        self.assertIn("op=owed tenant=t_a owed_id=bad_1", "".join(logs.output))
+        self.assertEqual([e["event_id"] for e in events], ["e_g"])  # never the other tenant's event in a t_a row
+        self.assertEqual(owed_keys(), [("bad_1", "event")])  # kept for a person, freed for the next run
 
     def test_an_integrity_or_encoding_refusal_is_not_an_outage_and_logs_its_code(self) -> None:
         # N3 of #971 (B03, B22) and N1: refused at once, never retried, logged with the driver's type and code only.

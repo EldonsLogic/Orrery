@@ -91,6 +91,11 @@ MAX_NESTING_DEPTH = 100
 MAX_OUTPUT_TOKENS = 32000
 MAX_ATTEMPTS = 3  # contract section 7
 _TIER_RANK = {"small": 0, "mid": 1, "frontier": 2}
+# After a call delivered its own usage event, up to 3 of the tenant's owed usage events, then up to 3 owed items of any
+# kind, are sent, each pass stopping at its first failure; no new item is taken after this long in all, so a call waits
+# at most this plus one send. A call whose own event failed sends no backlog (the path is out).
+_CALL_DELIVERY_S = 0.5
+_CALL_BACKLOG = 3
 _CALLER_IDS = ("tenant_id", "actor_kind", "actor_id", "token_id", "session_id", "on_behalf_of", "agent_id", "run_id",
                "thread_id")
 _CALLER_KEYS = frozenset(_CALLER_IDS + ("correlation_id", "role_ids"))
@@ -329,6 +334,8 @@ class MeteredGatewayRouter:
                 raise ValueError("a regional budget store needs hold_ttl_s and max_attempt_timeout_s (contract 6.3)")
             if alert_sink is None:
                 raise ValueError("a regional budget store needs an alert_sink for overrun alerts")
+            if not meter.has_event_sink:  # it would acknowledge a stored usage event that nobody sent
+                raise ValueError("a regional budget store needs a meter with an event sink")
             if not {"platform", "tenant"} <= meter.required_layers:
                 raise ValueError("a regional budget store needs the platform and tenant layers required")
             if input_framing_tokens is None:  # set per entry at admission; no value is chosen here
@@ -347,7 +354,8 @@ class MeteredGatewayRouter:
         # A regional router requires the body `caller` (contract section 2); a default router does not (fail-open).
         self._caller_required = budget_stores is not None
         self._alert_sink = alert_sink
-        self._undelivered: list[OverrunAlert] = []  # alerts with no sink, or whose sink failed
+        # Alerts with no sink, or whose sink failed, by (hold id, kind): one entry each, dropped once a sink takes it.
+        self._undelivered: dict[tuple[str, str], OverrunAlert] = {}
         self._undelivered_lock = threading.Lock()
 
     @staticmethod
@@ -356,46 +364,96 @@ class MeteredGatewayRouter:
         return store.settle_unsettled(tenant_id)
 
     @staticmethod
-    def event_written(store: BudgetStore, tenant_id: str, charge: UnsettledCharge) -> bool:
-        """Operator step for a charge whose usage event is owed: after the operator sent `charge.event` unchanged to the
-        event sink (its `event_id` makes a copy that did arrive a duplicate), this lifts that part of the tenant's
-        latch. A charge still due keeps it. Never `record_call` again: it would make a new event id."""
-        return store.mark_event_written(tenant_id, charge.charge_id)
+    def event_written(store: BudgetStore, tenant_id: str, charge: UnsettledCharge, event_id: str) -> bool:
+        """Operator step for a charge whose usage event could not be built (an event that was built is owed in the
+        store and sent by itself, `deliver_owed`): after the operator built and sent one by hand, this lifts that part
+        of the tenant's latch and keeps the time and `event_id` with the charge. A charge still due keeps it."""
+        return store.mark_event_written(tenant_id, charge.charge_id, event_id)
 
     def undelivered_alerts(self) -> tuple[OverrunAlert, ...]:
         with self._undelivered_lock:
-            return tuple(self._undelivered)
+            return tuple(self._undelivered.values())
 
     def _send_alert(self, alert: OverrunAlert) -> bool:
-        """Never raises. True when the alert went to the sink, or, on a router with no sink, to `undelivered_alerts`
-        (its only destination); False when the sink failed: the alert stays owed in the store and is sent again."""
+        """Never raises. True only when a sink took the alert; otherwise it is kept once in `undelivered_alerts` and
+        stays owed in the store, so a router that has a sink sends it."""
+        key = (alert.hold_id, alert.kind)
         try:
             if self._alert_sink is not None:
                 self._alert_sink(alert)
+                with self._undelivered_lock:
+                    self._undelivered.pop(key, None)
                 return True
         except Exception:
             pass
         with self._undelivered_lock:
-            self._undelivered.append(alert)
-        return self._alert_sink is None
+            self._undelivered[key] = alert
+        return False
 
-    def deliver_owed(self, store: BudgetStore, tenant_id: str | None = None, *, limit: int = 100) -> int:
-        """Send what the store owes (README, "Owed events and alerts"): claims up to `limit` items of one tenant, or
-        of every tenant of the store with None (to run on a schedule, slice D), sends each once and acknowledges the
-        sent ones. At least once: a process killed between the sink and the acknowledgement leaves the item to be
-        sent again when its claim ends, with the same event id, or the same hold id and kind for an alert."""
-        claim = new_op_id()
-        sent: dict[str, list[tuple[str, str]]] = {}
-        for item in store.claim_owed(tenant_id, claim=claim, limit=limit):
-            if item.kind == "event":
+    def deliver_owed(self, store: BudgetStore, tenant_id: str | None = None, *, limit: int = 100,
+                     events_only: bool = False, stop_at_failure: bool = False,
+                     deadline_s: float | None = None) -> int:
+        """Send what the store owes (README, "Owed events and alerts"), one item at a time: claims an item of one
+        tenant, or of any tenant of the store with None (to run on a schedule, slice D), sends it and acknowledges it,
+        up to `limit` items and, with `deadline_s`, no new item after that many seconds (a send that hangs is bounded
+        only by the sink's own timeout). A router with no alert sink claims usage events only. A usage event that fails is freed
+        at the end (`release_owed`), so the next call may try it at once; an alert that fails keeps its lease. At
+        least once: a process killed between the sink and the acknowledgement, or slower than its lease, leaves the
+        item to be sent again, with the same event id, or the same hold id and kind for an alert. Raises only when the
+        store cannot be asked."""
+        claim, acked, failed, alerts_failed = new_op_id(), 0, [], 0
+        events_only = events_only or self._alert_sink is None
+        end = None if deadline_s is None else time.monotonic() + deadline_s
+        try:
+            for _ in range(limit):
+                if end is not None and time.monotonic() >= end:
+                    break
+                items = store.claim_owed(tenant_id, claim=claim, limit=1, events_only=events_only)
+                if not items:
+                    break
+                item = items[0]
+                if item.kind == "event":
+                    try:
+                        if item.event is None:  # a row the store could not read whole (logged there): never sent
+                            raise LookupError("owed event not whole")
+                        self._meter.send_event(item.event)
+                        ok = True
+                    except Exception:
+                        ok = False
+                        failed.append(item)
+                else:
+                    ok = item.alert is not None and self._send_alert(item.alert)
+                    alerts_failed += not ok
+                if ok:
+                    try:
+                        acked += store.ack_owed(item.tenant_id, claim, (item.key,))
+                    except Exception:
+                        _log.warning("owed item not acknowledged: tenant=%s claim=%s", item.tenant_id, claim)
+                elif stop_at_failure:
+                    break
+        finally:
+            for item in failed:
                 try:
-                    self._meter.send_event(item.event)
+                    store.release_owed(item.tenant_id, claim, (item.key,))
                 except Exception:
-                    continue
-            elif item.alert is None or not self._send_alert(item.alert):
-                continue
-            sent.setdefault(item.tenant_id, []).append(item.key)
-        return sum(store.ack_owed(tenant, claim, tuple(keys)) for tenant, keys in sent.items())
+                    _log.warning("owed item not freed: tenant=%s claim=%s", item.tenant_id, claim)
+            if failed or alerts_failed:  # one line per run, ids and numbers only
+                _log.warning("owed items not delivered: tenant=%s sent=%d events_failed=%d alerts_failed=%d",
+                             tenant_id or "*", acked, len(failed), alerts_failed)
+        return acked
+
+    def _deliver_for_call(self, store: BudgetStore, tenant_id: str) -> None:
+        # On a customer's call: briefly, stopping at the first failure. Usage events first, so alerts that keep failing
+        # never hold them back, then the rest. Never raises.
+        try:
+            end = time.monotonic() + _CALL_DELIVERY_S
+            self.deliver_owed(store, tenant_id, limit=_CALL_BACKLOG, events_only=True, stop_at_failure=True,
+                              deadline_s=_CALL_DELIVERY_S)
+            # Always, within what is left of the time: an event the sink keeps rejecting never holds back alerts.
+            self.deliver_owed(store, tenant_id, limit=_CALL_BACKLOG, stop_at_failure=True,
+                              deadline_s=max(0.0, end - time.monotonic()))
+        except Exception:
+            _log.warning("owed items not delivered: tenant=%s", tenant_id)
 
     def _acknowledge(self, store: BudgetStore, ctx: GatewayContext, claim: str, keys: list[tuple[str, str]],
                      backlog: bool) -> None:
@@ -403,10 +461,10 @@ class MeteredGatewayRouter:
         try:
             if keys:
                 store.ack_owed(ctx.tenant_id, claim, tuple(keys))
-            if backlog:  # what other calls of this tenant left owed is sent by this one
-                self.deliver_owed(store, ctx.tenant_id)
         except Exception:
             _log.warning("owed events or alerts not acknowledged: tenant=%s claim=%s", ctx.tenant_id, claim)
+        if backlog:  # what other calls of this tenant left owed is sent by this one
+            self._deliver_for_call(store, ctx.tenant_id)
 
     def _settle(self, ctx: GatewayContext, store: BudgetStore, usage: CallUsage, call_id: str | None, *,
                 cost: int, tokens: int, hold: Hold | None = None,
@@ -419,8 +477,11 @@ class MeteredGatewayRouter:
 
         The commit keeps its usage event and alerts owed in the store in the same step, held by this call's operation
         id, and this call acknowledges what it delivered; a process killed in between leaves them owed, and any
-        process sends them once the claim ends (`deliver_owed`). A failed meter write leaves the event owed. A commit
-        that landed but lost its answer: the event is written at once and its owed copy acknowledged.
+        process sends them once the claim ends (`deliver_owed`). When the event sink fails, the event is stored with
+        its cost, so the answer is returned and the event stays owed, freed at once for a later call or `deliver_owed`
+        (fix round 1 of #988, Eldon: option A); this call then sends no backlog. An event that could not be built, or
+        a failed meter record, stops the tenant as before (`UnsettledCharge`). A commit that landed but lost its
+        answer: the event is written at once and its owed copy acknowledged.
         """
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
         op_id = new_op_id()
@@ -429,9 +490,9 @@ class MeteredGatewayRouter:
                                  Spend(hold.cost_micro_usd, hold.tokens) if hold else Spend(), () if hold else layers,
                                  attribution, False, call_id, ctx=ctx, usage=usage)
 
-        def meter() -> MeteredCallRecord:
+        def meter(emit: bool = True) -> MeteredCallRecord:
             return self._meter.record_call(ctx, usage, call_id=call_id, event_id=event_id, occurred_at=occurred_at,
-                                           enforce_budget=False, charge_store=False)
+                                           enforce_budget=False, charge_store=False, emit_event=emit)
 
         try:
             event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
@@ -471,13 +532,29 @@ class MeteredGatewayRouter:
                 self._acknowledge(store, ctx, op_id, [(charge.hold_id or charge.charge_id, "event")], False)
             raise _meter_unavailable(ctx, False) from exc
         sent = [(outcome.hold_id, a.kind) for a in outcome.alerts if self._send_alert(a)]
+        # The commit stored the event with its cost: it is sent here, outside the meter's lock, so a slow sink never
+        # holds up other tenants. Without an event (not built) or without a sink, the meter writes as before.
+        stored = event is not None and self._meter.has_event_sink
         try:
-            record = meter()
+            record = meter(emit=not stored)
         except Exception as exc:
-            if event is None:  # nothing owed in the store: written down for a person, and the tenant latched
-                store.record_unsettled(owed(charge_due=False, event_due=True))
+            # Written down: a usage event that could not be built latches the tenant (a person decides); one that was
+            # built stays owed and is sent later (migration 0004).
+            store.record_unsettled(owed(charge_due=False, event_due=True))
             self._acknowledge(store, ctx, op_id, sent, False)
             raise _meter_unavailable(ctx, False) from exc
+        if stored:
+            try:
+                self._meter.send_event(event)
+            except Exception:
+                # Stored with its cost, so the customer gets the answer; the event stays owed and is sent later.
+                _log.warning("usage event owed, not sent: tenant=%s owed_id=%s", ctx.tenant_id, outcome.hold_id)
+                self._acknowledge(store, ctx, op_id, sent, False)
+                try:
+                    store.release_owed(ctx.tenant_id, op_id, ((outcome.hold_id, "event"),))
+                except Exception:  # its lease ends by itself
+                    _log.warning("owed item not freed: tenant=%s claim=%s", ctx.tenant_id, op_id)
+                return outcome, record
         self._acknowledge(store, ctx, op_id, sent + [(outcome.hold_id, "event")] * (event is not None),
                           outcome.owed_backlog)
         return outcome, record

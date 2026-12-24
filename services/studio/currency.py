@@ -12,19 +12,30 @@ from quote.pricebook import MARKET_CURRENCY
 # The usual spellings of a currency: names, then codes and signs. A name may belong to two ("riyal").
 _NAMES = {"SAR": "riyal rial ريال", "QAR": "riyal rial ريال", "AED": "dirham درهم دراهم", "EGP": "pound جنيه", "USD": "dollar دولار",
           "EUR": "euro يورو", "GBP": "pound sterling جنيه استرليني"}
-_CODES = {"SAR": "sar sr ر.س", "QAR": "qar qr ر.ق", "AED": "aed dh dhs د.ا", "EGP": "egp le ج.م e£ £e", "USD": "usd us$ $ us", "EUR": "eur €",
+_CODES = {"SAR": "sar sr ر.س", "QAR": "qar qr ر.ق", "AED": "aed dh dhs د.ا", "EGP": "egp le ج.م جم e£ £e", "USD": "usd us$ $ us", "EUR": "eur €",
           "GBP": "gbp £"}
 _NATIONS = {"SAR": "saudi ksa سعودي", "QAR": "qatari قطري", "AED": "emirati uae اماراتي", "EGP": "egyptian مصري", "USD": "us american امريكي",
             "GBP": "british sterling بريطاني استرليني", "-": "omani عماني yemeni يمني iranian ايراني syrian سوري lebanese لبناني sudanese سوداني "
             "moroccan مغربي canadian كندي australian استرالي singapore turkish تركي"}
-# Names of more currencies, and the codes with a vowel: those without one ("pkr") are seen by their shape.
+# Names of more currencies, and codes. Beside the amount a code is also seen by its shape; elsewhere in the sentence only this list counts.
 _OTHER = set("""dinar دينار دنانير rupee روبيه lira ليره yuan يوان yen franc فرنك shekel شيكل rupiah baht ringgit peso krona krone rand
-    shilling birr naira cedi taka ruble rouble روبل usdt aud cny eur idr ils inr iqd irr isk jod omr sek uah ugx kes etb yer zar""".split())
-_ORDINARY = set("""ceo cfo coo gm md fm hod hr it vat cr crm po lpo pos so erp sku ok am pm eg ie mr mrs ms dr vs pls ltd all any and or not max min the for per
-    to of is if in by at on up we my me no yes its are has was must only need over who may can""".split())
+    shilling birr naira cedi taka ruble rouble روبل forint فورنت zloty koruna hryvnia tenge manat buck quid دك usdt
+    kwd bhd omr jod iqd syp lbp yer ils irr sdg lyd tnd dzd mad djf etb kes ugx tzs ngn ghs zar inr pkr bdt lkr npr afn
+    cny jpy hkd sgd myr thb php idr vnd krw twd aud nzd chf sek nok dkk isk pln czk huf uah rub kzt azn brl mxn""".split())
+# Short words that are no currency: titles, papers and forms of company, places and airports, units, time, then plain words in capitals.
+_ORDINARY = set("""ceo cfo coo cto cio cmo cso gm agm dgm md vp svp evp avp fm bm bdm pm am hod hr hrm it hq ho mr mrs ms dr vip pa
+    vat cr crm trn wht hs po lpo lc pr rfq rfp boq sop kpi nda mou dn grn pos erp sku sms pdf csv tv pc ac cctv cif fob exw eta b2b b2c
+    ltd llc llp plc wll fze fzco jsc psc bsc inc co corp dept mgr asst acct ق.م ض.ق.م س.ت ش.م.م ذ.م.م ش.ذ.م.م ص.ب
+    ksa uae gcc mena uk eu usa dxb auh shj rak ruh jed dmm med cai alx hbe doh kwi bah mct amm bey ist lhr
+    kg kgs gm gms mg mt ton lb lbs km cm mm sqm sqft cbm ltr ml pcs pc ctn ctns pkt pkts pkg qty nos no box bag
+    hrs min mins sec yr yrs mth mths wk wks qtr ytd jan feb mar apr may jun jul aug sep sept oct nov dec sun mon tue wed thu fri sat
+    etc eg ie vs pls plz thx fyi asap tbc tbd ok so all any and or not max the for per to of is if in by at on up we our you my me yes its
+    are has was must only need over who may can via new old big own ask""".split())
 _BETWEEN = r"\s\d\"'“”‘’«»()\[\]{},:*%٪~=<>+/\\|_…،\-‐-―"  # stands between an amount and the word beside it
 _WORD = re.compile(rf"[^{_BETWEEN};!?؛؟]+")
 _END = re.compile(r"[;!?؛؟]|(?:^|(?<=[^\W\d_]{4}))\.\s")  # a full stop after a short word may be "Rs."
+
+_APART = re.compile(r"(?<![^\W_])([^\W\d_]\.)\s(?=[^\W\d_](?![^\W_]))")  # "ر. س" is "ر.س"
 
 
 def _forms(word: str) -> set:
@@ -38,7 +49,7 @@ def _strange(word: str, loud: bool) -> bool:
     """Not an ordinary word by its shape: a currency sign, "L.E.", "PKR" (unless all is in capitals), "Rs"."""
     forms, letters = _forms(word), word.replace(".", "")
     return any(unicodedata.category(c) == "Sc" for c in word) or not forms & _ORDINARY and bool(
-        re.fullmatch(r"(?:[^\W\d_]\.)+[^\W\d_]?\.?", word) or re.fullmatch("[A-Z]{2,3}", letters) and not loud
+        re.fullmatch(r"[^\W\d_](?:\.[^\W\d_])+\.?", word) or re.fullmatch("[A-Z]{2,3}", letters) and not loud
         or re.fullmatch("[b-df-hj-np-tv-xz]{2,4}", letters.lower()))
 
 
@@ -47,7 +58,8 @@ def another(said: dict, own, value) -> bool:
     if not own or not said.get("quote"):
         return False
     before, after = said.get("around") or ("", "")
-    text, first = before + said["quote"] + after, len(before)
+    before, quote, after = (_APART.sub(r"\1", x) for x in (before, said["quote"], after))
+    text, first = before + quote + after, len(before)
     ours = {*(_NAMES.get(own, "") + " " + _CODES.get(own, "")).split(), own.lower()}
     names = {*" ".join(_NAMES.values()).split(), *_OTHER}
     others = {*names, *" ".join(v for k, v in _CODES.items() if k != "USD").split(), "usd", "$", "us$"} - ours
@@ -62,7 +74,7 @@ def another(said: dict, own, value) -> bool:
 
     found = False
     for a, b in _amounts(text, value):
-        if first <= a < first + len(said["quote"]):
+        if first <= a < first + len(quote):
             left, right = _WORD.findall(_END.split(text[:a])[-1])[-2:], _WORD.findall(_END.split(text[b:] + " ")[0])[:2]
             beside = [w for w in (*left[-1:], *right[:1], *(right[1:] if right and right[0].lower() == "in" else ())) if not _forms(w) & known]
             mine = any(_forms(w) & ours for w in (*left, *right))
@@ -73,8 +85,8 @@ def another(said: dict, own, value) -> bool:
 
 
 def _amounts(text: str, value) -> list:
-    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand"."""
-    tokens = sorted([*number_spans(text), *(m.span() for m in re.finditer(r"[^\W\d_]+", text))])
+    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand". The K of "K.S.A." is none."""
+    tokens = sorted([*number_spans(text), *(m.span() for m in re.finditer(r"(?![^\W\d_]\.[^\W\d_])[^\W\d_]+", text))])
     runs = []
     for a, b in tokens:
         if not (number_values(text[a:b]) or _forms(text[a:b]) & MULTIPLIERS.keys()):

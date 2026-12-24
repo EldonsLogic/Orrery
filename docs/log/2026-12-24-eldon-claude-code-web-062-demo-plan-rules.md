@@ -103,3 +103,15 @@ RULES 42 PASS, two medium and four low points, all on the owner's money limit.
 
 ### Next step
 Eldon's line-by-line review and the partner's review. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Fifth round, after the re-check by Claude Sonnet 5.6 at 2bba6ff4
+RULES 42 PASS, four low points. This round changes only the word lists of `currency.py` and one rule, the one on dotted abbreviations.
+
+- Short everyday words beside a limit are ordinary words now: titles (VP, BM, AGM), places and airports (HQ, KSA, DXB), units (kg, pcs), forms of company (LLC, «ش.م.م»), papers and time.
+- A dotted abbreviation needs two letters: "أ. سالم" is a name, "L.E." and «د.ك» are currencies, also with a space between the letters («ر. س»). The K of "K.S.A." is no thousand here.
+- Codes of the region and of trade partners (KWD, BHD, PKR, LBP and more) are noticed anywhere in the sentence, and so are «جم», «دك», "bucks", "quid" and "forint".
+- 33 everyday sentences, among them the ten triggers the reader named: 23 were asked about their currency before, 0 now. The sample company of the demo: 0. Of 2,619 currency phrases that were asked before, only "KGS" is no longer (it is kilograms); 343 more are asked.
+- Left as it is, and named in the PR text: with the AI, a currency that only another sentence names. Without the AI, a message with "K.S.A." is asked again as on `main`, because the K may be a thousand there.
+
+### Checks of this round
+- The new sentences fail first; 14 of the new words and rules taken out one at a time: each turns a test red. The 65 tests of the typed numbers pass; the full suites run on GitHub.

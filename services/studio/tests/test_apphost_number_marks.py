@@ -224,6 +224,14 @@ ORDINARY = ["50,000", "Any sales order above 50,000 needs my approval, I'm the o
             "above 50,000. ABC Trading is our supplier", "50,000/-", "(50,000)", "more than 50,000 by the owner", "من 50,000 وفوق", "الطلبات فوق 50,000 لازم توافق عليها الإدارة",
             "بين 50,000 و 100,000 المدير يوافق", "فوق 50,000 دا محتاج موافقتي", "orders above 50,000 need the Sr manager", "every deal won above 50,000",
             "above 50,000, scan the QR code", "it can't pass 50,000", "our Omani customers, above 50,000", "LPO above 50,000 FM signs"]
+EVERYDAY = [  # what an owner writes beside a limit, with the short words that look like a currency code
+    "The VP approves above 50,000", "Above 50,000 VP approval", "Above 50,000 HQ decides", "Orders over 50,000 BM signs first", "TV orders of 50,000 need me",
+    "Over 50,000 DXB branch asks me", "RUH 50,000 and above", "More than 50,000 kg needs me", "50,000 pcs and up", "Above 50,000 أ. سالم يوافق",
+    "فوق 50,000 ق.م يوافق المدير", "Above 50,000 the K.S.A. manager signs", "50,000 K.S.A. branches ask me", "Above 50,000 CTO and CFO", "Up to 50,000 AGM, then me",
+    "Above 50,000 LLC customers", "Above 50,000 HO approves", "Orders of 50,000 sqm", "By 5 PM, above 50,000 PM calls me", "Above 50,000 FYI only",
+    "فوق 50,000 ش.م.م فقط", "فوق 50,000 م. أحمد يوافق", "Above 50,000 Mr. Ali signs", "PR above 50,000 needs me", "Above 50,000 RFQ first",
+    "Above 50,000 B2B only", "Above 50,000 KSA team", "Above 50,000 GCC customers", "50,000 VIP orders", "Above 50,000 ASAP to me",
+    "LC above 50,000 needs the CEO", "Above 50,000 CIF", "أي أمر شراء فوق 50,000 يعتمده المدير العام"]
 SAMPLE = {  # the sample company of the demo, as its button types it
     "en": "We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people. Any sales order above 75,000 needs my approval, "
           "I'm the owner. Customers pay within 45 days. We keep a minimum stock for each item and want a warning when one runs short. "
@@ -239,6 +247,12 @@ def test_an_amount_is_taken_only_when_what_stands_beside_it_is_known(country, ow
     for text in ORDINARY + OWN[country.lower()]:
         assert not asked(text), text
     assert not [t for t in SAMPLE.values() if asked(t, 75000)]
+    assert len(EVERYDAY) == 33 and not [t for t in EVERYDAY if asked(t)]
+    for code in "KWD BHD OMR JOD PKR LBP SYP IQD YER SDG LYD TND DZD MAD INR BDT LKR CNY JPY HKD SGD MYR THB PHP KRW CHF SEK NOK DKK PLN CZK HUF ZAR NGN".split():
+        assert asked(f"Orders above 50,000 need me. Amounts are in {code}.") and asked(f"50,000 {code}"), code  # also away from the amount
+    for words in ("50,000 د. ك", "L. L. 50,000", *(["50,000 ر. س"] if own != "SAR" else []), "50,000 دك", "50,000 bucks", "50,000 quid", "50,000 forint", *(["50,000 جم"] if own != "EGP" else [])):
+        assert asked(words), words
+    assert not currency.another({"quote": "50,000 جم"}, "EGP", 50000) and not currency.another({"quote": "50,000 ر. س"}, "SAR", 50000)
     shared = ("50,000 ﷼", "50,000 بالريال") if own == "QAR" else ()  # a riyal without a country is the company's
     for text in UNKNOWN + [t for c, words in OWN.items() if c != country.lower() for t in words if t not in shared]:
         assert asked(text), text

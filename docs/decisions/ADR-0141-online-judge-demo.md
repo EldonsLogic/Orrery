@@ -47,8 +47,8 @@ requests of WEB-062.
    conversation, is deleted 30 days after its last visit; "Start again" deletes both at once. Host backups last 7 more days.
    The sealed approval log is in memory only. What is stored is a mark for each decision: a digest of this space, the kind of
    decision, the plan and the planned price, keyed with the host's secret. After a restart the screen shows exactly that plan
-   as approved, rejected or sent back for changes. A rejected plan can never be approved again, at any price, and a plan sent
-   back not at the price it was shown with, as in the product's flow. A changed answer makes another plan, which needs a decision of its
+   as approved, rejected or sent back for changes. A rejected plan can never be approved again, at any price (until Start again deletes the decisions with the interview), and a plan sent
+   back not at the price it was shown with (also only until then), as in the product's flow. A changed answer makes another plan, which needs a decision of its
    own, and a mark written into the database without the secret does not count. The mark shows how the product behaves; it
    is not evidence of who decided. Beside the latest approval stands the digest of the plan it was given on, covered by the
    same mark.
@@ -129,8 +129,8 @@ requests of WEB-062.
   header is checked, because the limits per visitor count by that address. The service refuses to start on a public address
   without that setting, and refuses every sign-in, with a message to a founder, when the header holds no usable visitor address.
   The last entry of the header counts: it is the one the host's own proxy added. IPv6 visitors count per /48 network.
-- When the event ends, Eldon deletes the host, its disk and its backups, the AI key and the passcode. Nothing on the host
-  does this by itself.
+- When the event ends, one founder (proposed: Eldon) deletes the host, its disk and its backups, the AI key and the
+  passcode; nothing switches off by itself.
 
 ## Supersedes
 none

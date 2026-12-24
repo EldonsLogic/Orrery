@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from channel_helpers import PASSED, Rig, by_channel, note
+from channel_helpers import PASSED, Rig, by_channel, note, wait_until
 
 import channels.service as service_mod
 from channels import ChannelFailure, SendResult, load_catalog, render
@@ -259,6 +259,7 @@ def test_parallel_sends_around_the_limit_each_get_exactly_one_true_outcome(monke
 def test_an_interrupt_while_waiting_still_records_the_unknown_outcome(monkeypatch):
     class Interrupted(threading.Event):
         def wait(self, timeout=None):
+            wait_until(lambda: r.calls)  # the send has begun; before that an exit cancels it
             raise KeyboardInterrupt
 
     r = hanging("push")
@@ -293,3 +294,32 @@ def test_unknown_never_renders_as_not_sent():
     texts = {locale: load_catalog()[locale]["errors"] for locale in ("en", "ar")}
     assert "could not confirm" in texts["en"]["outcome_unknown"] and texts["ar"]["outcome_unknown"]
     assert "already sent" not in texts["en"]["duplicate"]  # a first send may be unknown or may have failed
+
+
+def test_the_copy_of_the_stored_list_that_was_checked_is_the_one_used(monkeypatch):
+    real = service_mod._PUSH_HOST
+
+    class Swaps:
+        def fullmatch(self, host):  # the stored list changes under our feet while it is being checked
+            r.guards.hosts[:] = ["evil.example.test"]
+            return real.fullmatch(host)
+
+    r = Rig()
+    r.opt_in("push", address="https://evil.example.test/x")
+    r.guards.hosts = list(HOSTS)
+    monkeypatch.setattr(service_mod, "_PUSH_HOST", Swaps())
+    assert by_channel(r.svc.notify(note()))["push"].reason == "no_binding" and r.push.sent == []
+
+
+def test_a_host_longer_than_253_characters_is_refused_even_under_a_listed_suffix():
+    suffix = ".push.apple.com"
+    for length, ok in ((253, True), (254, False)):
+        head = ("a" * 63 + ".") * 3
+        host = head + "b" * (length - len(head) - len(suffix)) + suffix
+        assert len(host) == length
+        if ok:
+            assert check_address("push", f"https://{host}/x", {suffix}) == f"https://{host}/x"
+        else:
+            with pytest.raises(ChannelFailure) as e:
+                check_address("push", f"https://{host}/x", {suffix})
+            assert e.value.detail == "push_host"

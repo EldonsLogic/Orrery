@@ -1,0 +1,36 @@
+# ADR-0143: Outbound channel guards: adopt design section 13, and what is owed before the first real adapter
+
+Status: Proposed
+Owner: eldon
+Approved by: pending (Eldon: pending; partner sayegh9: pending)
+
+## Context
+The send guards of OPR-015 (PR #918) touch tenancy (places in flight per company) and compliance (the plain phone number reaches the adapter), so RULES 42 asks for an ADR. The partner's side asked for a short one in the round 1 review of PR #918.
+
+## Decision
+[Section 13 of opr-015-messaging-channel](../product/opr-015-messaging-channel.md) is adopted as it stands. It is the record of the hosts, redirects, address checks, unknown outcome and places per company.
+
+Before the first real adapter is connected, or `push_enabled` or `whatsapp_enabled` is switched on, the following is in place:
+
+| Owed | Who |
+|---|---|
+| A durable, shared `ClaimStore` with a parallel-send test; its `claim` raises only when nothing was written | Eldon (OPR-015) |
+| Per-host answer: the founders' decision on the two vendor suffixes, the reviewed list of push hosts and the store behind `SendGuards` | both founders decide, Eldon builds (OPR-015) |
+| Redirects: each adapter has a test against a redirecting server | Eldon (OPR-015) |
+| Address checks: each adapter refuses a host that resolves to a loopback, private or link-local address | Eldon (OPR-015) |
+| Unknown outcome: each adapter has timeouts shorter than the limit, passes the idempotency key on and raises every timeout and lost connection as `TimeoutError` | Eldon (OPR-015) |
+| Places per company: the event-stream wiring delivers a refused event again; the founders confirm or change 10 of 50 | Eldon (OPR-015), both founders |
+| Metering: which audit data it trusts, and how an unknown send is compared with the provider's bill | Eldon (OPR-015, PLT-039) |
+| Stores and alert are safe to call from the send thread, and take nothing from a `ContextVar` | Eldon (OPR-015) |
+
+The other items section 13 lists as owed (design approval, Arabic read by a native reader, the event contract) keep their own wording there.
+
+## Alternatives rejected
+- Section 13 alone in place of an ADR: RULES 42 asks for an ADR.
+- A longer ADR that repeats section 13: two texts would drift apart.
+
+## Consequences
+A real adapter or a switched-on flag waits for the table above and for this ADR to be Accepted.
+
+## Supersedes
+none.

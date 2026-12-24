@@ -2,7 +2,11 @@
 
 Every port call must return or raise within a bounded wall time (placeholder 2 seconds; an adapter has its own limit,
 below). The service does not enforce it: a store that hangs blocks `notify`, before the claim with nothing sent, and from
-the claim on it also holds a place in flight (`service.MAX_SENDS_IN_FLIGHT`)."""
+the claim on it also holds a place in flight (`service.MAX_SENDS_IN_FLIGHT`).
+
+A late answer is recorded from the send thread: `BudgetStore.charge`, the clock, `AuditSink` and `AuditAlert` must be
+safe to call from several threads. That thread does not carry the caller's `ContextVar`s, so none of them may read one
+(owed by the real stores)."""
 from __future__ import annotations
 
 from collections.abc import Collection
@@ -14,7 +18,9 @@ from .models import Binding, Consent, Outbound, SendResult
 class ChannelAdapter(Protocol):
     """`follows_redirects` must be the literal False, else the service refuses the adapter: a redirect would leave the
     checked host, so a 3xx answer is a failure. It is a declaration; each real adapter proves it with a test against a
-    redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS. HTTP libraries
+    redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS. The service
+    checks names, not what they resolve to: the first real adapter also refuses loopback, private and link-local
+    addresses (owed, ADR-0143). HTTP libraries
     have timeout errors of their own that are no `TimeoutError`; each real adapter proves with a test that every one of
     them, and a connection lost after the request went out, is raised as `TimeoutError`. Any other error means that the
     message is not out."""
@@ -52,7 +58,8 @@ class ConsentStore(Protocol):
 
 class BindingStore(Protocol):
     """`address` is the address itself, opened by the store when it is kept sealed (design section 5): an https push
-    endpoint, or a phone number in E.164. The service refuses any other form."""
+    endpoint, or a phone number in E.164. The service refuses any other form. The plain value is opened here, at `get`,
+    and passes through the service to the adapter; it is never written to an audit row or a log."""
 
     def get(self, tenant_id: str, user_id: str, channel: str) -> Binding | None: ...
 

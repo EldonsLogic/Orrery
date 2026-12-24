@@ -83,8 +83,12 @@ def test_two_hundred_parallel_hung_sends_of_one_company_take_its_share_and_anoth
 def test_two_hundred_parallel_hung_sends_of_many_companies_never_pass_the_places_of_the_process():
     tenants = tuple(f"t{i}" for i in range(1, 21))
     r = stuck(tenants)
-    flood(r, [(t, f"evt-{i}") for i in range(10) for t in tenants], PLACES,
-          lambda: details(r) == {"sends_in_flight"} or pytest.fail(repr(details(r))))
+
+    def check():
+        assert details(r) == {"sends_in_flight"}
+        assert send(r, "t1", "evt-push", "push").status == "sent"  # 50 stuck WhatsApp sends leave push open
+
+    flood(r, [(t, f"evt-{i}") for i in range(10) for t in tenants], PLACES, check)
 
 
 def test_overdue_sends_of_one_company_stop_that_company_only_and_before_claim_and_spend():
@@ -273,3 +277,16 @@ def test_a_push_reserves_nothing_and_its_unknown_row_says_so():
 def test_the_guard_port_is_part_of_the_package():
     from channels import SendGuards
     assert {"push_hosts", "send_seconds"} <= set(dir(SendGuards))
+
+
+def test_a_late_answer_gives_back_only_its_own_place():
+    r = stuck(seconds=PASSED, push=False)
+    gates = {}
+    r.wa.send = lambda m: gates.setdefault(m.idempotency_key, threading.Event()).wait(120) and SendResult("late-1", 1)
+    assert [send(r, event=f"evt-{i}").status for i in range(2)] == ["unknown"] * 2
+    assert wait_until(lambda: len(gates) == 2) and r.svc._in_flight == {("whatsapp", "t1"): 2}
+    first, second = gates.values()
+    first.set()
+    assert wait_until(lambda: len(sending()) == 1) and r.svc._in_flight == {("whatsapp", "t1"): 1}
+    second.set()
+    assert wait_until(lambda: not sending()) and not r.svc._in_flight

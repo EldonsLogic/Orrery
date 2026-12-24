@@ -9,8 +9,9 @@ message in time the result is always "sent" (a later acceptance leaves it "unkno
 as `spend_record_failed`, never turned into a refusal. A reservation is released when the attempt audit fails (nothing was sent); a unit reserved for a send that
 then fails at the provider stays spent (the cap errs low, never high). A claim is released when the channel refuses
 before the send (nothing went out, so a redelivery may try again) and kept once a send was attempted, so a redelivered
-event is sent at most once per user and channel. A row written after a send attempt (`sent`, `sent_late`,
-`outcome_unknown`, `adapter_failed`, `spend_record_failed`) is retried, then alerted through the required `AuditAlert` port, then logged at CRITICAL; it
+event is sent at most once per user and channel. Claim and reservation are also given back on an exit before the send,
+and when the send thread was stopped before it could call the adapter. A row written after a send attempt (`sent`,
+`sent_late`, `outcome_unknown`, `adapter_failed`, `spend_record_failed`) is retried, then alerted through the required `AuditAlert` port, then logged at CRITICAL; it
 never changes the result and never causes a second send. Each `Outbound` carries the attempt id as the provider
 idempotency key. Push has its own literal-true flag (`push_enabled`, default off) and a per-tenant switch (`TenantSettings.push_enabled`, literal True only). Push is always tried
 first and is not blocked by a WhatsApp refusal; whether WhatsApp should go only when push is refused is design
@@ -76,7 +77,7 @@ def check_address(channel: str, address, push_hosts) -> str:
             return address
         if channel == "push" and (m := _ENDPOINT.fullmatch(address)):
             host = m[1].lower().removesuffix(".")
-            if not (_PUSH_HOST.fullmatch(host) and (
+            if not (len(host) <= 253 and _PUSH_HOST.fullmatch(host) and (  # 253: the longest name DNS can carry
                     host in push_hosts or any(s in push_hosts and host.endswith(s) for s in _PUSH_SUFFIXES))):
                 raise ChannelFailure("no_binding", "push_host")
             return f"https://{host}{m[2]}"
@@ -171,14 +172,15 @@ class ChannelService:
         except BaseException as e:
             if entered:
                 self._leave(channel, n.tenant_id)
-            if not isinstance(e, Exception):  # e.g. cancellation
+            # Nothing was sent, so a redelivery may try again: give back the unit, and the claim if this call holds it.
+            _, again = self._give_back(n, channel, reserved, claimed)
+            if not isinstance(e, Exception):  # e.g. cancellation; it goes on, whatever the give-back met
                 raise
+            if again is not None:
+                raise again
             # Only our own refusals carry a detail: an attribute of a library's exception may hold an address.
             code, detail = (e.code, e.detail) if isinstance(e, ChannelFailure) else ("store_unavailable", None)
-            self._release(n.tenant_id, reserved)
-            if claimed:  # nothing was sent, so a redelivery may try again
-                self._unclaim(n, channel)
-            elif not entered and code in _SAYS_NOT_SENT:  # once entered, only the claim itself can have failed
+            if not claimed and not entered and code in _SAYS_NOT_SENT:  # once entered, only the claim can have failed
                 code, detail = self._if_claimed_before(n, channel, code, detail)
             if code != "audit_unavailable":
                 self._write_audit(n, channel, attempt_id, "", code, None, ctx.get("consent_id"), detail=detail)
@@ -216,7 +218,9 @@ class ChannelService:
         """Runs the adapter on its own thread and waits at most `limit` seconds. `lock` decides once, for both threads,
         whether the answer came in time: either the waiting side records it, or the send is recorded as unknown and the
         answer is late. The unknown row is written under the lock, so it always comes before a `sent_late` row. The
-        place in flight is given back once: by the thread, or here when the thread never sends."""
+        place in flight is given back once: by the thread, or here when the thread never sends. `cancelled` is set only
+        while the thread has not begun, under the lock it takes first, so the adapter is then never called and the claim
+        and the reserved unit are given back."""
         lock, done = Lock(), Event()
         answer, started, begun, late, cancelled = None, False, False, False, False
 
@@ -254,11 +258,13 @@ class ChannelService:
         except BaseException as e:  # e.g. cancellation: record what is known, then let it through
             interrupt = e
         with lock:
-            if answer is None:
-                late, cancelled = True, not (started or begun)
+            if answer is None:  # an exit also stops a thread that has not begun; a time limit does not
+                late, cancelled = True, not begun and (not started or interrupt is not None)
                 answer = ("adapter_failed" if cancelled else OUTCOME_UNKNOWN, None)
                 if cancelled:
                     self._leave(channel, n.tenant_id)
+                    reserved, again = self._give_back(n, channel, reserved, claimed=True)
+                    interrupt = interrupt or again
             outcome, result = answer
             if outcome != "sent":
                 self._write_durable(n, channel, attempt_id, msg.text, outcome, None, consent_id, held=reserved)
@@ -303,18 +309,26 @@ class ChannelService:
                                         cost=extra)
         return Delivery(channel, "sent", None, mid)
 
-    def _unclaim(self, n, channel) -> None:
-        try:
-            self._claims.release(n.tenant_id, n.event_id, n.user_id, channel)
-        except Exception:  # a claim that cannot be released keeps the event refused: errs towards no double send
-            pass
-
-    def _release(self, tenant_id: str, units: int) -> None:
+    def _give_back(self, n, channel, units: int, claimed: bool):
+        """Only where the adapter was never called. Returns `units`, or 0 once released, and an exit met on the way:
+        it does not raise, so one failed step neither stops the other nor hides what the caller is already raising."""
+        interrupt = None
         if units:
             try:
-                self._spend.release(tenant_id, units)
+                self._spend.release(n.tenant_id, units)
+                units = 0
             except Exception:  # a failed release keeps the unit spent: the cap errs low
                 pass
+            except BaseException as e:
+                interrupt = e
+        if claimed:  # only this call's own claim
+            try:
+                self._claims.release(n.tenant_id, n.event_id, n.user_id, channel)
+            except Exception:  # a claim that cannot be released keeps the event refused: errs towards no double send
+                pass
+            except BaseException as e:
+                interrupt = interrupt or e
+        return units, interrupt
 
     def _reserve(self, tenant_id: str, units: int):
         try:

@@ -46,3 +46,9 @@ Unknown.
 
 ## Next step
 OPR-015: the founders' answer on the two vendor suffixes, the store behind `SendGuards` with the reviewed push hosts, a durable `ClaimStore`, then the first real adapter with its redirect and timeout tests.
+
+## Line-by-line items and partner round 1 (fourth push)
+claude-sonnet-5-6, from Eldon's line-by-line draft (items 34, 29, 49, 75) and the partner's round 1 review of 3bda75dd (M1, L1 to L6). Tests first: 23 failed on 3bda75dd's code. The tests for 49, 75, L4 and the kept-claim cases hold there and fail on deliberately broken copies.
+- Never called means given back: a send thread that did not start, an exit before it began, or an exit during the attempt audit now returns the claim and the reserved unit. A started thread that has not begun when the time limit ends stays `unknown`.
+- A host over 253 characters refuses. ADR-0143 (Proposed) adopts design section 13 and lists what is owed; it takes the place of item 11's sentence. Design and port texts name DNS resolution, thread safety, `ContextVar` and where the plain number is opened.
+- 2,000 parallel calls with random faults, three seeds: nothing sent twice, nothing lost, every place back once. The same script on 3bda75dd: 259 channel sends lost as `duplicate`.

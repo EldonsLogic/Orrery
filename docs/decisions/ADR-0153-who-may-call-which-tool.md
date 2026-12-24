@@ -24,6 +24,7 @@ Plan ID: OPR-004.
 10. **Audit.** The record holds the roles that were loaded (none, if the check never got that far), what the request claimed as `claimed_role_ids`, the agent id and one closed word for the reason of a denial. That word never reaches the caller.
 11. **Shared list.** Whoever may read `item` reads all items, in `get` and `list` and when an item is named in a form (question 1). Changes and exports keep the scope. For a caller whose scope is narrower than the company the answer leaves out money other than the selling price, fields whose name speaks of a price or a cost, and rows (prices of one supplier or customer); they are no filter or order either.
 12. **One rule for places.** The live feed (#1013, `services/operate/agui/rights.py`) has a second rule: one place per kind, no step from a warehouse up to its branch. It must become this rule, with one record reader for both. The PR that merges second, #1011 or #1013, does it before it merges.
+13. **Contract.** Tool API 0.6.0 to 0.7.0, set format 0.2.0 to 0.3.0. While the major is 0 a minor may break (contracts README rule 1), and this one does: a set stored in the older format is refused and has to be generated and signed again. No code stores or loads a set yet, so there is nothing to convert.
 
 ## Open for the founders
 Answers so far are Eldon's side only. This record stays Proposed until the partner's yes is recorded with its link.

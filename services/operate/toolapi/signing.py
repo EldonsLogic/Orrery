@@ -11,7 +11,7 @@ same key for another purpose never verifies here.
 untrusted key, another tenant's record, a signature that does not verify or a key service error, a record that is
 not the tenant's live revision or live set digest (an older signed record put back), a digest or revision mismatch
 inside the record, text that cannot be encoded, and finally on anything `check_tool_api` finds (TAPI-SIG-001 to 007).
-The set format itself (0.2.0) is unchanged.
+The record keeps the set as it is; its format is `result.SET_VERSION`, and `check_tool_api` refuses any other.
 """
 from __future__ import annotations
 

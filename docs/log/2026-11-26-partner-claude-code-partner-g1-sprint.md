@@ -1800,3 +1800,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #954 (Eldon's demo sample documents): delta check by Opus 5.5, APPROVED at 1195ce48 (14:03Z): the example band is now on the page and at the QR code or total; a tight cut from the title to the QR code still has none (told to the founders); one Low.
 - #977 (BPL-027 spine tests on the real engine): round 1 by Sonnet 5.5 PASS, five Low, posted 14:03Z; the Lows go into the next BPL-033 slice.
 - BPL-033 slice 5a (undo of a change to one of our own reports): builder started 13:57Z, Opus 5.5, on the head of #977.
+- #971 (PLT-011 slice B, stop of a customer's AI calls while a cost is not written down): fix-check and RULES 42 PASS at f8b88f19 by Sonnet 5.5, three Low; the two contract sentences in the PR text made exact; Eldon asked 14:23Z.
+- #975 and #976 (CMP-046 slice 3): fix round 1 pushed at 1de8a76b and 7a90cc79; fix-check and RULES 42 PASS by Sonnet 5.5, posted 14:21Z; one new Medium (a missing test) and two Low go into slice 3c. Eldon asked for #975 at 14:23Z; #976 when its checks are green.
+- CMP-046 slice 3c (the accountant names the VAT account; the partner's answer "R. A"): builder started 14:22Z, Opus 5.5, on the head of #976.

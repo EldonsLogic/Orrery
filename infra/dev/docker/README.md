@@ -104,6 +104,22 @@ The verifier checks the selected project's running engine, site database and ins
 
 ### Known limits of this spike
 - HRMS is pinned to a commit, but its transitive Python dependencies are installed without a lock file or hashes, so a rebuild can pull newer versions of them.
-- Compose runs no worker, scheduler or socketio service, so background jobs, scheduled jobs and realtime updates never run. Anything that depends on them is untested on this bench.
+- The dev Compose file alone runs no worker, scheduler or socketio service, so background and scheduled jobs never run there. The local foundation (section 4) runs the worker and scheduler; realtime updates run nowhere.
 
 Stop only the selected project with `docker compose --env-file /dev/null -f infra/dev/docker/docker-compose.dev.yml stop`. Its synthetic volumes remain; removing volumes destroys their data.
+
+---
+
+## 4. Local foundation: one command (INF-019)
+
+`foundation.py` runs the headless shape (`docker-compose.headless.yml`, the shape hosted environments must use) plus `docker-compose.local.yml`, which adds one background worker and one scheduler. Synthetic data only, no cloud. Staging (INF-004) is meant to reuse this shape.
+```bash
+python3 infra/dev/docker/foundation.py start    # first run: builds, creates secrets and the site foundation.localhost
+python3 infra/dev/docker/foundation.py status   # one line per part, exit 0 only when all work
+python3 infra/dev/docker/foundation.py stop     # stops the containers, keeps the data
+```
+- **Project.** Compose project `seshna-foundation`; another name with `--project`. No service publishes a host port, so it runs beside other stacks. The worker and scheduler sit only on the internal `data` and `redis_internal` networks and get only the Redis password.
+- **Secrets.** On first start, a file `~/.config/seshna-foundation/<project>.json` (or `$XDG_CONFIG_HOME`, or `SESHNA_FOUNDATION_SECRETS_DIR`) is created with mode 600 in a 700 folder. It must be outside the repository. The values are never printed or put on a command line; Compose and the containers get them by environment, and the site is created in-process from that environment. If the data volumes exist but the file is gone, `start` stops: new secrets would not open the old database.
+- **What `status` checks.** Database answers; both Redis answer an authenticated PING from the engine; the engine site exists with its apps and answers the ping through the route guard; a test job is taken and finished by this stack's worker; the scheduler is enabled on the site and a scheduled job ran after the scheduler started (within 10 minutes). A down worker makes the scheduler line say the tick cannot be confirmed.
+- **Waiting.** `start` waits at most `--timeout` seconds (default 900) after the image build, then names the failing parts. The first start builds and creates the site; with the image already built it took about 10 minutes on the INF-019 run, a later start 93 seconds.
+- **Limits.** Health checks, restart `unless-stopped` and memory limits for the worker (1.5 GiB, idle 68 MiB, jobs fork from it) and the scheduler (512 MiB, idle 98 MiB). Backup and restore are not here yet (INF-019 slice 2). No command deletes a volume; removing the volumes destroys the synthetic data.

@@ -116,7 +116,9 @@ class PinManifestTests(unittest.TestCase):
         dev = "docker-compose.dev.yml"
         for files, built in (((dev,), {"engine"}), (("docker-compose.headless.yml",), {"engine"}),
                              ((dev, "docker-compose.bpl027-test.yml"), {"engine"}),
-                             ((dev, "isolation/docker-compose.isolation.yml"), {"engine", "worker"})):
+                             ((dev, "isolation/docker-compose.isolation.yml"), {"engine", "worker"}),
+                             (("docker-compose.headless.yml", "docker-compose.local.yml"),
+                              {"engine", "worker", "scheduler"})):
             with self.subTest(files=files):
                 flags = [part for name in files for part in ("-f", str(DOCKER_DIR / name))]
                 result = subprocess.run(

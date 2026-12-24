@@ -36,6 +36,14 @@ const waitOf = (res: Response): number | undefined => {
   return h !== null && /^\d{1,20}$/.test(h) && Number(h) > 0 ? Math.min(Number(h), MAX_WAIT) : undefined;
 };
 
+/** Why the online demo, which sends no token, refused a message: the session has ended, or the day's messages are used up. */
+async function demoRefusal(res: Response): Promise<string | undefined> {
+  if (res.status === 401) return 'signed_out';
+  if (res.status !== 429) return undefined;
+  const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } | null } | null;
+  return body?.error?.code === 'daily_limit' ? 'daily_limit' : undefined;
+}
+
 const defaultId = (): string => `c${globalThis.crypto.randomUUID()}`;
 
 export function createAguiPort(opts: AguiPortOptions): ChatPort {
@@ -105,7 +113,9 @@ export function createAguiPort(opts: AguiPortOptions): ChatPort {
         if (abort.signal.aborted) throw new DOMException('aborted', 'AbortError');
       }
       if (!res.ok) {
+        const reason = opts.getToken ? undefined : await demoRefusal(res);
         await res.body?.cancel().catch(() => undefined);
+        if (reason) return finish({ type: 'run_error', code: reason });
         const retryAfter = waitOf(res);
         return finish({ type: 'run_error', code: STATUS_CODE[res.status] ?? 'unavailable', ...(retryAfter ? { retryAfter } : {}) });
       }

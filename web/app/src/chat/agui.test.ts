@@ -259,6 +259,20 @@ describe('createAguiPort', () => {
     await busy.settled();
     expect(busy.got).toEqual([{ type: 'run_error', code: 'unavailable' }]);
   });
+  it('names two refusals of the online demo, which sends no token, and changes none elsewhere (WEB-062)', async () => {
+    const refused = async (status: number, code: string, extra = {}) => {
+      const { port, got, settled } = setup(async () => new Response(JSON.stringify({ error: { code } }), { status, headers: { 'retry-after': '300' } }), extra);
+      port.send({ text: 'x', mode: 'ask' });
+      await settled();
+      return got;
+    };
+    const online = { getToken: undefined };
+    expect(await refused(401, 'signed_out', online)).toEqual([{ type: 'run_error', code: 'signed_out' }]);
+    expect(await refused(429, 'daily_limit', online)).toEqual([{ type: 'run_error', code: 'daily_limit' }]); // no wait of minutes for a limit of a day
+    expect(await refused(429, 'busy', online)).toEqual([{ type: 'run_error', code: 'rate_limited', retryAfter: 300 }]);
+    expect(await refused(401, 'signed_out')).toEqual([{ type: 'run_error', code: 'forbidden' }]);
+    expect(await refused(429, 'daily_limit')).toEqual([{ type: 'run_error', code: 'rate_limited', retryAfter: 300 }]);
+  });
   it('does not replay after a network failure or a mid-stream drop', async () => {
     const net = setup(async () => {
       throw new TypeError('network');

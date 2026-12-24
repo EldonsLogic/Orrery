@@ -36,8 +36,7 @@ The online demo now has every page in one menu, questions and payment reminders 
 - `ApprovalsScreen.tsx`, `reports/page.tsx`: the links to the reminders have our link colour, found in the dark walk.
 - `ExportViews.tsx`, `InboxViews.tsx`: the salary files and the inbox say which countries and channels they are for.
 - `Crm.module.css`: the two large amounts of the sample sales page have room beside the menu on a tablet, found in the tablet walk.
-
-- Merges: `main` with the accessibility checks (PR 929) and the storage branch (PR 943). ADR-0141 item 8 now gives the pace of the questions and says that Sign out and Start again work at once.
+- Merges: `main` with the accessibility checks (PR 929), the storage branch (PR 943) and the sign-in and chat branch (PR 946), whose words win in the two message files. ADR-0141 item 8 now gives the pace of the questions and says that Sign out and Start again work at once.
 - One draft pull request runs the checks for the whole demo on GitHub. It is never merged.
 
 ## Tokens or cost

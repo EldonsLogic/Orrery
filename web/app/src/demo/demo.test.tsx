@@ -74,6 +74,16 @@ describe('answers of the service', () => {
     }
     await expect(demoLeave('restart')).resolves.toBe(false);
   });
+  it.each([
+    ['sign-out', 200, true],
+    ['sign-out', 401, true], // the session is already gone
+    ['sign-out', 500, false],
+    ['restart', 200, true],
+    ['restart', 401, false],
+  ] as const)('%s answered with %i: done is %s', async (how, status, done) => {
+    vi.stubGlobal('fetch', reply(status, {}));
+    await expect(demoLeave(how)).resolves.toBe(done);
+  });
   it('keeps only messages it knows, and the latest ones of too many', async () => {
     const f = reply(200, { turns: [{ role: 'owner', text: 'Hi' }, { role: 'system', text: 'x' }, { role: 'seshna', text: 5 }, null, 'x', { role: 'seshna', text: 'Hello' }], older: 'yes' });
     vi.stubGlobal('fetch', f);
@@ -104,6 +114,28 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     vi.stubGlobal('fetch', reply(503, { error: { code: 'unavailable' } }));
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(host.querySelector('[role=alert]')?.textContent).toContain(d.signIn.error.unavailable);
+  });
+
+  it('opens the chat in place of the sign-in page, so Back never shows the passcode again', async () => {
+    const [assign, replace] = [vi.fn(), vi.fn()];
+    vi.stubGlobal('location', { ...window.location, assign, replace });
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    vi.stubGlobal('fetch', reply(200, { signedIn: true }));
+    host.querySelector('input')!.value = 'right';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(replace.mock.calls).toEqual([['/chat/']]);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('says on the sign-in page how long backups last, and that the AI provider keeps a copy which no button deletes', async () => {
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    const said =
+      locale === 'ar'
+        ? ['وتُحذف النسخ الاحتياطية بعد 7 أيام.', 'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بما يصله مدة تصل إلى 30 يومًا', 'وهذان الزرّان لا يحذفان تلك النسخة.']
+        : ['Backups are gone after 7 days.', 'The AI provider may keep what it receives for up to 30 days', 'Start again and Sign out do not delete that copy.'];
+    for (const words of said) expect(host.textContent).toContain(words);
   });
 
   it('renders nothing on the sign-in page of any other build', async () => {
@@ -149,6 +181,25 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(host.textContent).not.toContain(d.chat.title);
   });
 
+  it.each([
+    [401, 'signed_out', { en: 'You are signed out. Open the sign-in page to start again.', ar: 'انتهت جلستك. افتح صفحة الدخول لتبدأ من جديد.' }, ['/demo']],
+    [429, 'daily_limit', { en: "You have reached today's limit in this demo. Try again tomorrow.", ar: 'بلغت الحد اليومي في هذا العرض التجريبي. حاول مرة أخرى غدًا.' }, []],
+  ] as const)('says why a message was refused and the way out, and holds nothing back: %i %s', async (status, code, words, ways) => {
+    const answers: Record<string, () => Response> = {
+      '/v1/demo/conversation': () => new Response(JSON.stringify({ turns: [{ role: 'seshna', text: asked }], older: false })),
+      '/v1/demo/next': () => new Response(JSON.stringify({ next: ['confirm'] })),
+      '/v1/agent/stream': () => new Response(JSON.stringify({ error: { code } }), { status, headers: { 'retry-after': '300' } }),
+    };
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url) => answers[String(url)]!()));
+    await mount(chatPage(), locale);
+    await act(async () => button(d.chat.next.confirm).click());
+    await vi.waitFor(() => expect(host.querySelector('[role=alert]')).not.toBeNull());
+    const alert = host.querySelector('[role=alert]')!;
+    expect(alert.textContent).toContain(words[locale]);
+    expect([...alert.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/$/, ''))).toEqual(ways);
+    expect(host.querySelector('#chat-send-status')!.textContent).toBe(''); // no wait is named, so the next message can go out
+  });
+
   it('puts new messages after the earlier ones and says when the oldest are gone', async () => {
     const sent: string[] = [];
     await mount(<ChatScreen port={port(sent)} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: true }} />, locale);
@@ -183,7 +234,7 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(box.getAttribute('dir')).toBe(dir);
   });
 
-  it.each([['sticky', '148px'], ['relative', '']])('keeps what takes the focus clear of the message box by its real height (%s)', async (position, padding) => {
+  it.each([['sticky', '148px'], ['relative', '']])('keeps what takes the focus clear of the message box by its real height (%s)', async (position, height) => {
     const fits: (() => void)[] = [];
     vi.stubGlobal('ResizeObserver', class { constructor(f: () => void) { fits.push(f); } observe() {} disconnect() {} });
     await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [], older: false }} />, locale);
@@ -191,9 +242,8 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     dock.style.position = position;
     Object.defineProperty(dock, 'offsetHeight', { value: 148 });
     act(() => fits.forEach((f) => f()));
-    expect(document.documentElement.style.scrollPaddingBlockEnd).toBe(padding);
-    act(() => root!.unmount());
-    expect(document.documentElement.style.scrollPaddingBlockEnd).toBe('');
+    expect(dock.closest('section')!.style.getPropertyValue('--dock-block')).toBe(height); // Chat.module.css reads it
+    expect(document.documentElement.style.scrollPaddingBlockEnd).toBeFalsy(); // on the whole page it moves the page with every typed letter
   });
 
   it('leads from the first yes to the decision with buttons and links alone', async () => {

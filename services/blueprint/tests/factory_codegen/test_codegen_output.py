@@ -218,12 +218,17 @@ def test_dangerous_code_is_stopped_by_the_static_check(env, tmp_path, body):
 
 @pytest.mark.parametrize("reply", [
     "not json", "[]", "{}", '{"files": []}', '{"files": [{"path": "tests/test_core.py"}]}', '{"files": "x"}',
-    '{"files": [], "extra": 1}', "NaN", reply_of(GOOD) + " " * 120_000, reply_of({**GOOD, "loader.py": "#" * 20_001}),
+    '{"files": [], "extra": 1}', "NaN", reply_of({**GOOD, "loader.py": "#" * 20_001}),
     reply_of(GOOD).replace('{"files"', '{"files": [], "files"'),
 ])
 def test_malformed_replies_are_refused_never_repaired(env, tmp_path, reply):
     out = go(env(reply=reply)[0])
     assert out.code == codes.MALFORMED_OUTPUT and T.empty(tmp_path)
+
+
+def test_a_reply_that_is_too_long_is_refused(env, tmp_path):
+    out = go(env(wrap=lambda r: dict(r, text=r["text"] + " " * 120_000))[0])
+    assert (out.code, out.reason) == (codes.MALFORMED_OUTPUT, "size") and T.empty(tmp_path)
 
 
 @pytest.mark.parametrize("path", ["../escape.py", "/abs.py", "tests/../x.py", "conftest.py", "tests/conftest.py", "setup.py",
@@ -273,17 +278,18 @@ def test_every_code_has_a_text_in_both_languages():
             assert not {"None", "FDR", "FGN", "BPL", "sandbox"} & set(text.replace("-", " ").split()), (lang, key)
 
 
-def test_an_outcome_says_what_is_wrong_and_what_to_do(env):
+def test_an_outcome_says_what_is_wrong_and_what_to_do(env, tmp_path):
     from factory.labels import LABELS, labels_for
+    (tmp_path / "second").mkdir()
     out = go(env()[0])
     assert out.labels == {x: LABELS[x]["status.drafted"] for x in ("en", "ar")}
-    out = go(env(reply="{}")[0])
+    out = go(env(reply="{}", root=tmp_path / "second")[0])
     assert out.labels == {x: LABELS[x]["reason.FGN-006"] for x in ("en", "ar")}
     s = T.store()
     T.approve(s)
     T.CR.forge(s, T.CR.RID, lambda r: r["approvals"][1].update(founder=False), reseal=True)
     assert "founder" in env(source=s)[0].draft(T.CR.RID, T.NOW).labels["en"]                     # the text of the reason
-    named = go(env(reply=reply_of({**GOOD, "loader.py": "# ERPNext\n"}))[0]).labels
+    named = go(env(reply=reply_of({**GOOD, "loader.py": "# ERPNext\n"}), root=tmp_path / "second")[0]).labels
     assert named["en"] == LABELS["en"]["reason.FDR-003.engine_named"] != LABELS["en"]["reason.FDR-003"]
     reasons = {k.split(".", 2)[2] for k in LABELS["en"] if k.count(".") == 2}
     source = "".join(p.read_text(encoding="utf-8") for p in S.T.ROOT.glob("services/blueprint/factory/*.py"))

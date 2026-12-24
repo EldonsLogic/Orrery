@@ -44,7 +44,7 @@ def test_the_component_example_passes_the_real_checks():
 
 def test_the_component_prompt_names_every_key_and_type_the_checks_take():
     text = prompts.PLATFORM[prompts.DRAFTER]["text"]
-    words = set(re.findall(r"[A-Za-z_]+", text))
+    words = set(re.findall(r"[A-Za-z0-9_]+", text))
     assert D.MODEL_KEYS | D.JSON_KEYS | D.policy.PLAIN_FIELD_TYPES | set(D.PARAM_TYPES) <= words
 
 

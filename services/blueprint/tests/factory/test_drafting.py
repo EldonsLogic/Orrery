@@ -104,6 +104,7 @@ def go(drafter, r=None, **kw):
 @pytest.fixture
 def env(tmp_path):
     def _env(reply=None, root=None, principal=None, sink=None, wrap=None, source=None, **port_kw):
+        port_kw.setdefault("budgets", {"tenant": 1_000_000, "session": 400_000, "run": 400_000})   # room for a second call
         port = FakeModelCallPort(principal=copy.deepcopy(PRINCIPAL), registry=REGISTRY,
                                  reply_text=reply or draft_doc(), **port_kw)
         sent, audit = [], []

@@ -501,7 +501,7 @@ def test_one_approved_version_has_one_draft_whatever_the_attempt(env, tmp_path):
 
 
 def test_a_retry_after_a_refused_reply_is_a_new_model_call(env, tmp_path):
-    drafter, _, sent, _ = env(reply="Sure! Here is your component.")
+    drafter, _, sent, _ = env(wrap=lambda r: dict(r, tool_calls=[{"id": "1"}]))
     for attempt in (1, 1, 2):
         out = go(drafter, attempt=attempt)
         assert out.code == D.MALFORMED and out.record["attempt"] == attempt

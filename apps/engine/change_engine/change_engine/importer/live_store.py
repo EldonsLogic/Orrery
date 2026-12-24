@@ -130,7 +130,8 @@ class LiveStateStore:
                 db.before_commit.add(self._no_commit_inside)
                 db.before_rollback.add(self._rolled_back_by_other)
                 self._depth, self._spoilt, self._batch, self._opening = 1, False, None, None
-                self._run(f"SELECT name FROM `{T}lock` WHERE name='importer' FOR UPDATE")
+                if not self._rows(f"SELECT name FROM `{T}lock` WHERE name='importer' FOR UPDATE"):
+                    raise ImportFailure("IMP-RECOVERY")  # #952 Low 1: no lock row, no import
                 yield
                 self._before_commit()
                 self._guard_intact()

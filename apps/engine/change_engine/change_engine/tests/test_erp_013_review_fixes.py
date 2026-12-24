@@ -295,7 +295,7 @@ def test_unknown_detail_master_reference_fails_closed(backend, entity, field):
         source["datasets"].update(Supplier=[{"supplier_code": "S1"}], AP=[{"supplier": "S1", "amount": "0"}])
     if entity == "Stock":
         source["datasets"].update(Item=[{"item_code": "I1"}], Warehouse=[{"warehouse_name": "W1"}],
-                                  Stock=[{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "0"}])
+                                  Stock=[{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "1.00"}])  # never 0 (#967 M5)
     source["datasets"][entity][0][field] = "GHOST"
     forged_clean(source)
     refuses(OpeningImporter(backend), source, "IMP-REFERENCE")

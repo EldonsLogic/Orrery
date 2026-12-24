@@ -112,7 +112,7 @@ def test_subledger_and_stock_reconciliation(backend, kind):
                               "Stock": ("item_code", "Stock", "1.01")}[kind]
     side, other = ("credit", "debit") if kind == "AP" else ("debit", "credit")
     line = {field: "KEY", "amount": amount} if kind != "Stock" else {
-        "item_code": "KEY", "warehouse": "W1", "qty": "1.005", "amount": amount}
+        "item_code": "KEY", "warehouse": "W1", "qty": "1.03", "amount": amount}  # 2 decimals at most (#952 M1)
     source = batch({"TrialBalance": [dict(account="control", account_type=control, **{side: amount, other: "0"}),
                                     dict(account="offset", account_type="Other", **{side: "0", other: amount})],
                     kind: [line],

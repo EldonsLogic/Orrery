@@ -28,6 +28,8 @@ OPENING_FIELDS = {
 }
 OPTIONAL_OPENING_FIELDS = {"AR": {"account"}, "AP": {"account"}, "Stock": {"account"}}
 CONTROL_TYPES = {"AR": "Receivable", "AP": "Payable", "Stock": "Stock"}
+QTY_PLACES = 2  # Q-557, Q-514 (b): the stock ledger keeps quantities to 2 decimals (#952 M1)
+MAX_BATCH_ID = 140  # #952 Low 3: the live store keeps a batch id in 140 characters (live_schema.py)
 OPENING_LINKS = {
     "TrialBalance": (("account", "Account"),),
     "AR": (("customer", "Customer"),),
@@ -538,9 +540,16 @@ def _parse_row(entity, raw, fields, allowed, meta, precision, row_clears):
             for field, v in raw.items():
                 row[field] = (number(v, positive=field == "qty", currency_precision=None if field == "qty" else precision)
                               if field in numeric else text(v))
+                if field == "qty":
+                    with localcontext(Context(prec=128)):
+                        if -row[field].normalize().as_tuple().exponent > QTY_PLACES:
+                            fail("IMP-NUMBER")  # #952 M1: never IMP-PRECISION, whose stock text is about the price
             field = min(fields - row.keys(), default=None)
             if field is not None:
                 fail()
+            field = "amount"
+            if entity == "Stock" and row["amount"] == 0:
+                fail("IMP-STOCK-ZERO")  # #967 Eldon M5: the books refuse it ("Valuation Rate required")
             for field in ("currency", "posting_date"):
                 if row.get(field, meta[field]) != meta[field]:
                     fail()
@@ -566,6 +575,9 @@ def _parse(source, max_rows, currency_lookup, *, part=False):
     try:
         for key in ("tenant_id", "company", "batch_id", "posting_date", "currency"):
             meta[key] = text(source[key])
+        key = "batch_id"
+        if len(meta["batch_id"]) > MAX_BATCH_ID:
+            fail("IMP-LIMIT")
         key = "posting_date"
         try:
             if dt.date.fromisoformat(meta["posting_date"]).isoformat() != meta["posting_date"]:

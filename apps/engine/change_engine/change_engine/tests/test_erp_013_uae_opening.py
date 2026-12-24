@@ -164,7 +164,7 @@ def _engine(monkeypatch, country):
         raise EngineRefusal(message)
 
     def get_doc(values):
-        doc = FactsDoc(engine=f, **values)
+        doc = FactsDoc(engine=f, flags=SimpleNamespace(), **values)
         f.made.append(doc)
         return doc
 

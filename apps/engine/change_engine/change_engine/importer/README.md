@@ -143,9 +143,13 @@ Amounts accept plain ASCII decimal strings, integers or finite `Decimal`.
 Binary floats, booleans, exponent strings, separators, negative amounts, NaN and
 Infinity are refused. Debit, credit, AR/AP amounts and stock line values
 with more decimal places than the server-derived precision return `IMP-PRECISION`,
-including excess trailing zeroes. Stock quantity must exceed zero and supports
-up to 18 decimal places. Under Q-551 (a) the stated stock line value `amount` is
-authoritative and may be zero; a unit rate is not an input (`IMP-SCHEMA`). The
+including excess trailing zeroes. Stock quantity must exceed zero and has at most
+2 decimal places by value (Q-557, Q-514 (b), #952 M1): the stock ledger keeps 2 when
+`float_precision` is not set, as on our sites, so `12.345` is refused with `IMP-NUMBER`,
+row and field `qty` (`12.340` is 12.34 and passes). Under Q-551 (a) the stated stock line
+value `amount` is authoritative; a stock line with a quantity and the value 0.00 is refused
+(`IMP-STOCK-ZERO`, field `amount`, #967 Eldon M5: the books refuse it at posting), until
+Eldon answers whether an opening may hold stock worth nothing. A unit rate is not an input (`IMP-SCHEMA`). The
 comparison and preview sum stated line values exactly; nothing is rounded from
 `qty * rate`. `derived_rate(qty, amount, rate_precision, currency_precision=...)`
 derives the unit rate half up (ADR-0033) at the engine's rate precision. The engine
@@ -341,13 +345,12 @@ claim holds at most `max_rows`, 10,000 rows).
    and in one file alike (Eldon 38 of #941). Spellings that differ yet compare equal after
    DSC-019's name normalising already form a DSC-019 group, so only letter-for-letter
    equal names needed this rule; a name already in a DSC-019 group gets no second group.
-   Only the list's own rows are read, never a stored record of any company. This follows
-   Eldon's recommendation of 2026-12-24 07:14Z for Q-556 (show the pair and let the owner
-   confirm it); his own answer follows. An answer "refuse" needs more than turning this rule
-   into `IMP-DUPLICATE`: a name comparison under NFKC beside the code key, since full-width
-   letters and the two Unicode forms of one accented letter would still be a group that can
-   be confirmed. Equal names across parts, and against stored customers, are not
-   compared yet (next slice, Eldon 7 and 41). A supplied DSC-019 report is still held to
+   Only the list's own rows are read, never a stored record of any company. Q-556 is
+   answered by both founders (Eldon 2026-12-24 09:08Z, the partner 13:38Z): once the owner
+   confirmed them, two customers may share one name, and the live import lets the second in;
+   two suppliers with one name stay refused live. Equal names across parts, and against
+   stored customers, are not compared in the preview yet (next slice, Eldon 7 and 41); the
+   live import refuses them (`IMP-DUPLICATE`), because the owner never saw them side by side. A supplied DSC-019 report is still held to
    DSC-019's own groups only. A part stored before this rule that holds such a pair has no
    confirmation: the overall check refuses the set (`IMP-REPORT` with `parts`), and a stored
    part cannot take a new confirmation yet (`confirm_part` answers `already_staged`, Eldon 23),
@@ -490,8 +493,26 @@ engine). Capabilities come only from the trusted session; engine roles are never
   save: every field the update may write (account type in our words, parents as the engine
   names them); our own codes come from our record. The audit's value after takes what the
   engine holds for every field the file did not write. The hashed plan is not changed. `master()` reads
-  the importer's own folded key (Q-556). An item is site-wide in the engine, so one that
-  this importer did not make for this company is refused.
+  the importer's own folded key (Q-556). Items and parties are site-wide in the engine: a
+  record holding the same item code, customer name or supplier name that this importer did
+  not make is refused (`IMP-DUPLICATE`, field named). Two customers with one name (#952 M4,
+  Q-556) are let in when this row and every customer holding the name are our own records
+  of one group of equal names the owner confirmed in this batch (one file, or one part of a
+  claim); a name equal only in capitals stays refused. The engine then names the second
+  "<name> - 1" (`customer.py:129-140`), so our customer code is written on the customer card
+  (`customer_details`, on insert only; #967 Eldon 15). A supplier with a name another
+  supplier holds is always refused (the engine names suppliers by their name,
+  `supplier.py:108-111`). The same check runs when a file renames a customer or supplier
+  (#967 Eldon M4). After every save, free text the engine stored otherwise than sent (it
+  takes HTML out, `document.py:2849-2889`, and trims a customer name when customers are named by name, `customer.py:124-125`)
+  is refused with `IMP-STORED-DIFFERENT` and the field (#952 Low 4); choice and link fields
+  keep the engine's own spelling and are not compared. Each record also keeps what the
+  books held right after our last write of each field (`engine_json`, store layout 2, #967
+  Eldon M2); "changed by hand" compares with that, so a value the engine filled in (an item
+  without a name gets its code, `item.py:206-207`) or spelled its own way (a link,
+  `document.py:2567`, `:2600`) is never taken as a hand change; only written fields are
+  renewed, so a value set by hand stays protected. A store of layout 1 is refused; a test
+  site made from earlier code needs its importer tables made again.
 - **Opening.** Each receivable or payable row becomes one opening invoice, in the
   opening tool's own shape, with its own control account (Q-554). The tool itself is
   never called: from 50 rows it queues and commits (`opening_invoice_creation_tool.py:247-294`).
@@ -502,9 +523,41 @@ engine). Capabilities come only from the trusted session; engine roles are never
   entry and the stock reconciliation override `submit()` to queue above 100 lines
   (`journal_entry.py:191-195`, `stock_reconciliation.py:1326-1338`; the queued job then
   calls `submit()`, `submission_queue.py:95`), so more than 100 lines post in the foreground. A stock quantity with more decimals than the engine keeps
-  (the field's precision, else the site's float precision, else 3: `document.py:2926-2952`,
-  `meta.py:830-842`) is refused before the stock reconciliation is posted (after the invoices,
-  which then roll back) with `IMP-NUMBER` at its row, field `qty`: the engine would round it (`stock_reconciliation.py:621-624`, `:979`) and post another value.
+  is refused before the stock reconciliation is posted (after the invoices, which then roll
+  back) with `IMP-NUMBER` at its row, field `qty`: what it keeps is the smaller of the field's
+  precision (the field's own, else the site's float precision, else 3: `document.py:2926-2952`,
+  `meta.py:830-842`) and the stock ledger's, `cint(float_precision) or 2` (`stock_ledger.py:792`,
+  `:1461`; #952 M1). The engine would round it (`stock_reconciliation.py:621-624`, `:979`) and post another value.
+  Opening invoices are inserted with the flag the engine's own opening tool sets,
+  `dont_auto_add_taxes` (`opening_invoice_creation_tool.py:289-291`, #952 Low 2), so no tax
+  rule is added on top of an opening amount. The stock document is posted at 00:00:00 of the
+  batch date, never at the clock of the run (#952 Low 5). Our own sums use 128 digits, as the
+  preview does (#952 Low 6).
+- **Income and expense accounts (#952 M2).** The engine refuses an income or expense account
+  in an opening (`gl_entry.py:207-217`), and the file's account list does not say which
+  accounts are income or expense. So before anything is submitted, the `report_type` of every
+  trial balance account with a debit or credit is read in the books; any account of this
+  company that is not a balance sheet account (or cannot be read) refuses the whole opening
+  with `IMP-OPENING-PNL`, list `TrialBalance`, its rows and field `account`, and a plain
+  sentence. A line of 0 is not posted and not refused. This stays so until the accountant gives
+  the rule for a company that starts in the middle of its year (a question for Eldon).
+- **The engine's reason, for the operator (#952 M3).** Every engine refusal caught by the import
+  (permission, duplicate, any other) is written as one JSON line (batch, list, rows, the
+  error's type and its text, cut at 2,000 characters) to the site's own file
+  `sites/<site>/logs/change_engine_import.log`. Only the operator reads it (server file access;
+  the web server does not serve it); it rotates at 1 MB and keeps 10 files. It is a file, never
+  the database, so the rollback cannot take it back, and never `frappe.log_error`. The line is
+  JSON with every non-ASCII sign escaped, so a line break in the engine's text cannot forge a
+  log line. The text can hold names from the file (the engine's own message); whole rows,
+  tokens and tax numbers are never added on purpose. Rows there are counted over the whole
+  claim for a claim in parts, while the owner sees part and row. A failure to write the log
+  never changes the answer. The owner's answer stays as it was.
+- **Busy books and settings (#967 Eldon Lows 2 and 5).** A company without exactly one
+  temporary opening account is told so (`IMP-TEMPORARY-ACCOUNT`); a lock wait, a deadlock or a
+  save by somebody else in the same seconds gives `IMP-BUSY` ("try again"), not "check the
+  whole row". No lock row, no import (`IMP-RECOVERY`, #952 Low 1). A batch id longer than the
+  140 characters the store keeps is refused in the preview (`IMP-LIMIT`, field `batch_id`,
+  #952 Low 3), and its failure row is kept without the id.
 - **Due dates (M3, open).** Rows may state a date only if it equals the batch date (see
   above), so every opening invoice gets the batch date as posting and due date: all
   opening receivables and payables are due from day one, which drives ageing, dunning
@@ -522,7 +575,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   difference rolls back with `IMP-RECONCILE`, list, party rows and field `amount`. Right
   after the stock reconciliation posts, item-and-warehouse repost rows for its pairs
   (Queued, In Progress or Failed) refuse the whole opening with `IMP-STOCK-LATER` and the
-  Stock rows: with later stock movements the engine makes them with no voucher number
+  Stock rows (its sentence says both causes and the way on, #967 Eldon M3: the items moved
+  after the opening date, or an older revaluation waits or failed): with later stock movements the engine makes them with no voucher number
   (`stock_controller.py:2057-2068`, `:2569-2601`, `item_based_reposting`), and a background
   job would change those later movements after our commit. An old row of such a status
   refuses too; the message says only that a revaluation is waiting, running or failed
@@ -536,7 +590,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   (`stock_ledger.py:1415-1428`, `:1449-1452`), and writes quantity, value and difference
   before the submit returns (`stock_ledger.py:186`, `:220-244`, `:1517-1531`); the quantity
   moved (`actual_qty`) is 0 there. The difference is what reaches the ledger, so stock held
-  there before the opening is refused too. A difference rolls back with `IMP-RECONCILE`,
+  there before the opening is refused too, with its own sentence (`IMP-STOCK-HELD`, field
+  `warehouse`, #967 Eldon M3). Any other difference rolls back with `IMP-RECONCILE`,
   Stock rows and field `qty` or `amount` (`not_named` for a missing, doubled or stray row).
   A refusal that spans AR and AP rows names one list (the first, with its rows); `where`
   carries one list by design and the parts mapping depends on it (#967 L3).
@@ -553,8 +608,9 @@ engine). Capabilities come only from the trusted session; engine roles are never
   (test 11).
 - **An opening entered by hand (L3).** Before it writes, the import refuses with
   `IMP-OPENING-MANUAL` (a plain reason) if the company has an opening journal entry
-  (`is_opening` or voucher type Opening Entry), opening invoices or an opening stock
-  reconciliation, drafts included, or opening rows in the ledger, that the importer did not
+  (`is_opening` or voucher type Opening Entry), opening invoices, an opening stock
+  reconciliation, an opening stock entry or an opening payment entry (#967 Eldon M1; both carry
+  "Is Opening" in erpnext 15.129.2), drafts included, or opening rows in the ledger, that the importer did not
   post. It only reads; it never changes or deletes them. In the claim, inside the posting's
   own transaction, these reads are locking reads (`FOR UPDATE`, #967): they see what others
   committed and, under the database's default repeatable read, hold what they read until
@@ -562,7 +618,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   purchase invoices and stock reconciliations have no index on `company` at the pins
   (their doctype files; journal entry and ledger rows have one), so the lock holds those
   whole tables, and the company's journal entries and ledger rows, while the opening posts;
-  other users' saves of those documents wait. The lock orders the two, it does not refuse
+  other users' saves of those documents wait, and so, since #967 Eldon M1, do their stock
+  entries and payments. The lock orders the two, it does not refuse
   the second: an opening entered by hand that waited still saves after our commit, and the
   books then hold both. Still counted open: the lock is not proven on the engine yet (no
   bench test with two connections exists). Even once it is, nobody may enter opening
@@ -577,6 +634,14 @@ bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (nex
 `docs/log/2026-12-24-partner-claude-code-erp-013-live-adapter.md`.
 
 ## Still open
+
+- **How long stored parts are kept (#952 Low 7, a decision, not built).** `ce_import_claim_parts`
+  keeps each part's source (names and tax numbers) with no end date. Proposal for the founders,
+  to decide before the switch-on: drop the stored source of every part when its claim posts or
+  is withdrawn (keep the digests and who sent and confirmed them), and withdraw an unposted
+  claim after 30 days; the failure log and the audit keep codes and our records only.
+- **A company that starts in the middle of its year** (#952 M2): income and expense lines are
+  refused until the accountant gives the rule (Eldon).
 
 The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
 rule of Q-551, so live use stays refused. Production wiring waits for the live

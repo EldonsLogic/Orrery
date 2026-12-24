@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import hmac
 import re
 
 from .backend import ImportBackend
 from .errors import ImportFailure
-from .validation import (MASTER_FIELDS, OPENING_FIELDS, _part_pointer, at, bounded, business_key, canonical,
-                         dataset_rows, prepare, one_part_source_digest, part_rows, prepare_parts, stage_part, text)
+from .validation import (MASTER_FIELDS, MAX_BATCH_ID, OPENING_FIELDS, _part_pointer, at, bounded, business_key,
+                         canonical, dataset_rows, prepare, one_part_source_digest, part_rows, prepare_parts, stage_part, text)
 
 
 class OpeningImporter:
@@ -39,6 +40,7 @@ class OpeningImporter:
 
     def _record_failure(self, tenant: str, batch_id: str, plan_hash: str | None, code: str, user_id: str) -> None:
         if code not in {"IMP-REFERENCE", "IMP-SCHEMA", "IMP-REPORT"}:
+            batch_id = batch_id if len(batch_id) <= MAX_BATCH_ID else ""  # #952 Low 3: refused, kept without it
             recorded_hash = plan_hash if isinstance(plan_hash, str) and re.fullmatch(r"[0-9a-f]{64}", plan_hash) else ""
             try:
                 self.backend.record_failure(tenant, batch_id, recorded_hash, code, user_id=user_id)
@@ -280,6 +282,9 @@ class OpeningImporter:
     def _write(self, tenant, plan, plan_hash, user_id):
         """Write masters, then details, then the journal, inside the caller's transaction."""
         batch_id = plan["batch_id"]
+        begin = getattr(self.backend, "begin_batch", None)  # the live store only (operator log, equal names)
+        if begin is not None:
+            begin(batch_id, self._confirmed_same_names(plan))
         master_rows = {(c["entity"], c["key"]): c["after"] for c in plan["master_changes"]}
         # Master records exist before any opening detail links to them.
         order = ("Account", "Customer", "Supplier", "Item", "Warehouse", "TrialBalance", "AR", "AP", "Stock")
@@ -290,6 +295,29 @@ class OpeningImporter:
                 written = master_rows[(entity, key)] if entity in MASTER_FIELDS else row
                 self.backend.write(tenant, plan["company"], entity, key, written)
         self.backend.commit_batch(plan, plan_hash, user_id)
+
+    def _confirmed_same_names(self, plan):
+        """#952 M4 (Q-556): customer name -> business keys of the rows the owner confirmed as one group of equal
+        names (DSC-019 rule `same_name`), within one file or one part. A name that also sits in another part, or
+        whose group was not confirmed there, gets nothing: the owner never saw those rows side by side."""
+        rows = plan["datasets"].get("Customer", [])
+        if "parts" in plan:
+            starts = getattr(self, "_offsets", {}).get("Customer", [])
+            confirmed = {c["part"]: set(c["groups"]) for c in plan.get("part_name_confirmations", [])}
+        else:
+            starts, confirmed = [(1, 0)], {1: set(plan.get("owner_confirmed_distinct", []))}
+        by_name = {}
+        for index, row in enumerate(rows, 1):
+            part = max((p for p, start in starts if start < index), default=None)
+            by_name.setdefault(row.get("customer_name"), []).append((part, business_key("Customer", row)))
+        groups = {}
+        for name, held in by_name.items():
+            parts = {part for part, _ in held}
+            gid = hashlib.sha256(canonical({"entity": "Customer", "rule": "same_name", "members": [name]})
+                                 .encode("utf-8")).hexdigest()  # as upstream.verify_upstream names the group
+            if name and len(held) > 1 and len(parts) == 1 and gid in confirmed.get(next(iter(parts)), ()):
+                groups[name] = {key for _, key in held}
+        return groups
 
     # Q-550 (a): one opening claim in several parts. Nothing posts until every part is staged
     # and one overall check over all parts has passed; then one posting, all or nothing.

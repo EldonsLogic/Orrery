@@ -28,18 +28,49 @@ MESSAGES = {
                            "cancel or delete them in the books first.",
                            "لدى هذه الشركة أرصدة افتتاحية أُدخلت يدويًا (قيد افتتاحي أو فواتير افتتاحية أو مخزون "
                            "افتتاحي، بما في ذلك المسودات). لا يغيّرها الاستيراد ولا يحذفها: ألغها أو احذفها في الدفاتر أولًا."),
-    # ERP-013 B2 item 1 (#967 L2): a revaluation row for these items and warehouses is queued, running or failed;
-    # the engine would change stock values after the commit. True for an old row too, so it says only that.
-    "IMP-STOCK-LATER": ("A stock revaluation for these rows is waiting, running or has failed in the books. Posting "
-                        "the opening now could change stock values afterwards, so nothing was posted.",
-                        "إعادة تقييم المخزون لهذه الأسطر منتظرة أو جارية أو فشلت في الدفاتر. ترحيل الأرصدة "
-                        "الافتتاحية الآن قد يغيّر قيم المخزون لاحقًا، لذلك لم يُرحَّل شيء."),
+    # ERP-013 B2 item 1 (#967 L2, Eldon M3): either these items moved in the books after the opening date (the
+    # revaluation our posting would start was rolled back with it), or an older revaluation waits or failed.
+    "IMP-STOCK-LATER": ("These items moved in the books after the opening date, or an older stock revaluation for "
+                        "them is still waiting or has failed. Nothing was posted. Choose an opening date after "
+                        "those movements, or let the revaluation finish in the books, then send the file again.",
+                        "تحرّكت هذه الأصناف في الدفاتر بعد تاريخ الأرصدة الافتتاحية، أو أن إعادة تقييم أقدم لمخزونها "
+                        "ما زالت منتظرة أو فشلت. لم يُرحَّل شيء. اختر تاريخًا للأرصدة الافتتاحية بعد تلك الحركات، أو "
+                        "اترك إعادة التقييم تكتمل في الدفاتر، ثم أرسل الملف مرة أخرى."),
+    # #967 Eldon M3: quantity and value are right, but the warehouse already held this item before the opening.
+    "IMP-STOCK-HELD": ("This warehouse already holds stock of this item in the books, so the opening would not add "
+                       "up. Nothing was posted. Remove that stock in the books, or leave this line out.",
+                       "يحتوي هذا المستودع في الدفاتر على مخزون من هذا الصنف بالفعل، فلن تتطابق الأرصدة الافتتاحية. "
+                       "لم يُرحَّل شيء. أزل هذا المخزون من الدفاتر، أو احذف هذا السطر."),
+    # #967 Eldon M5: a stock line with a quantity and the value 0.00 (the books refuse it); refused until decided.
+    "IMP-STOCK-ZERO": ("A stock line with a quantity needs a value above zero. Nothing was posted.",
+                       "سطر المخزون الذي له كمية يحتاج إلى قيمة أكبر من صفر. لم يُرحَّل شيء."),
+    # #967 Eldon Low 2: the company needs exactly one temporary opening account for the offsets.
+    "IMP-TEMPORARY-ACCOUNT": ("This company needs exactly one temporary opening account in the books. Nothing was "
+                              "posted.",
+                              "تحتاج هذه الشركة إلى حساب افتتاحي مؤقت واحد فقط في الدفاتر. لم يُرحَّل شيء."),
+    # #967 Eldon Low 5: somebody else was saving in the books at the same moment.
+    "IMP-BUSY": ("Somebody else was saving in the books at the same moment. Nothing was posted. Try again.",
+                 "كان شخص آخر يحفظ في الدفاتر في اللحظة نفسها. لم يُرحَّل شيء. حاول مرة أخرى."),
     # #967 M1: the books hold a value set by hand since the last import, and this file changes the same field.
     "IMP-HAND-CHANGED": ("This field was changed by hand in the books since the last import, and this file changes "
                          "it too. Nothing was posted. Put the same value in the books and in the file, then send the "
                          "file again.",
                          "تغيّر هذا الحقل يدويًا في الدفاتر منذ آخر استيراد، وهذا الملف يغيّره أيضًا. لم يُرحَّل شيء. "
                          "ضع القيمة نفسها في الدفاتر وفي الملف، ثم أرسل الملف مرة أخرى."),
+    # #952 Low 4 (and the rename check): the books would keep a name or code otherwise than the file wrote it.
+    "IMP-STORED-DIFFERENT": ("The books would store this field differently from the file (for example without text "
+                             "in angle brackets, or without spaces at the start or end). Nothing was posted. Change "
+                             "the value in the file so that it is stored as written, then send the file again.",
+                             "ستحفظ الدفاتر هذا الحقل بشكل مختلف عمّا في الملف (مثلًا من دون نص بين علامتي < >، أو من "
+                             "دون مسافات في البداية أو النهاية). لم يُرحَّل شيء. غيّر القيمة في الملف لتُحفظ كما كُتبت، ثم "
+                             "أرسل الملف مرة أخرى."),
+    # #952 M2: the books refuse income and expense accounts in an opening (until the accountant's rule).
+    "IMP-OPENING-PNL": ("These trial balance lines are on income or expense accounts. An opening can hold only balance "
+                        "sheet accounts (assets, liabilities and equity) until the accountant gives the rule for a "
+                        "company that starts in the middle of its year. Nothing was posted.",
+                        "هذه الأسطر من ميزان المراجعة على حسابات إيرادات أو مصروفات. لا تقبل الأرصدة الافتتاحية إلا "
+                        "حسابات الميزانية (الأصول والخصوم وحقوق الملكية) إلى أن يحدد المحاسب القاعدة لشركة تبدأ في "
+                        "منتصف سنتها. لم يُرحَّل شيء."),
     "IMP-REFERENCE": ("Unknown or inconsistent master reference.", "مرجع البيانات الأساسية غير معروف أو غير متسق."),
     "IMP-WRITE": ("Import failed; its transaction was rolled back.", "فشل الاستيراد وتم التراجع عن معاملته."),
     "IMP-RECOVERY": ("Import outcome requires operator recovery before retry.", "تتطلب نتيجة الاستيراد معالجة المشغل قبل إعادة المحاولة."),

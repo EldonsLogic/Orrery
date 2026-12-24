@@ -8,7 +8,7 @@ from __future__ import annotations
 T = "ce_import_"
 # B2 item 8: the layout of these tables, and the business-key rules of backend.KEY_RULES_VERSION (copied here,
 # because this module may not import the importer; a test pins the two equal). Read before any use.
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"  # 2: records keep the engine values after our last write (#967 Eldon M2)
 KEY_RULES_VERSION = "1"
 STORE_VERSIONS = {"schema": SCHEMA_VERSION, "key_rules": KEY_RULES_VERSION}
 _BIN = "CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
@@ -17,7 +17,7 @@ TABLES = {
     "lock": f"name VARCHAR(20) {_BIN} NOT NULL PRIMARY KEY",
     "meta": f"name VARCHAR(20) {_BIN} NOT NULL PRIMARY KEY, value VARCHAR(40) {_BIN} NOT NULL",
     "records": f"""tenant_id {_ID}, company {_ID}, entity VARCHAR(20) {_BIN} NOT NULL, key_sha CHAR(64) NOT NULL,
-        business_key LONGTEXT {_BIN} NOT NULL, docname {_ID}, row_json LONGTEXT NOT NULL,
+        business_key LONGTEXT {_BIN} NOT NULL, docname {_ID}, row_json LONGTEXT NOT NULL, engine_json LONGTEXT NULL,
         PRIMARY KEY (tenant_id, company, entity, key_sha)""",
     "batches": f"""tenant_id {_ID}, batch_id {_ID}, company {_ID}, plan_hash CHAR(64) NOT NULL,
         confirmed_by {_ID}, status VARCHAR(20) NOT NULL, source_digest CHAR(64) NULL,

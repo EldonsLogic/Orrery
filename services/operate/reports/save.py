@@ -1,4 +1,4 @@
-"""Saving a report from the chat (OPR-008, ADR-0149): the chat's change port with the report builder behind it.
+"""Saving a report from the chat (OPR-008, ADR-0154): the chat's change port with the report builder behind it.
 
 `wire_report_save` gives the one object the host passes as `ChatService(change=...)`. A change turn the router marked
 as a report request is drafted by `ReportBuilder` with the asking person's metric rights and handed to

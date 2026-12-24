@@ -32,8 +32,10 @@ def test_other_words_about_reports_do_not_reach_the_save_path(text):
     assert "report_object" not in d.reasons and d.mode != "change", d
 
 
-def test_a_report_request_with_a_second_order_asks_first():
-    d = route("Create a report of sales and delete customer 5")
+@pytest.mark.parametrize("text", ["Create a report of sales and delete customer 5",
+                                  "Create a report of sales and show overdue invoices"])
+def test_a_report_request_with_a_second_order_asks_first(text):
+    d = route(text)
     assert d.abstain and d.mode == "ask" and "mixed_intent" in d.reasons
 
 

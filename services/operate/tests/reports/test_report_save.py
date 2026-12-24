@@ -1,6 +1,6 @@
 """OPR-008: a report drafted in the chat is saved through the change path: drafted with the asking person's metric
 rights, previewed in plain words, saved only after their yes, checked again on the server, and taken back like any
-other change (ADR-0149)."""
+other change (ADR-0154)."""
 import copy
 import dataclasses
 import json
@@ -18,10 +18,12 @@ for _p in (ROOT / "services/blueprint/events", OPERATE.parent, OPERATE / "tests/
 from metrics import MetricService, default_registry  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from change import ChangeRefused, ChangeService  # noqa: E402
+from change.policy import check_new_report  # noqa: E402
 from chat import ChatService, IntentRouterAdapter, MemoryChatStore  # noqa: E402
 from chat_helpers import Factory, collect, texts  # noqa: E402
 from helpers import SESSION, TENANT, Clock, FakeBlueprints, ScriptedDrafter, blueprint, change_decision, confirm_decision, make  # noqa: E402
-from reports import ReportBuilder  # noqa: E402
+from metrics import Principal as Reader  # noqa: E402
+from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import CODES  # noqa: E402
 from reports.save import METRIC_NAMES, ReportRefused, wire_report_save  # noqa: E402
 from router import IntentRouter  # noqa: E402
@@ -228,6 +230,27 @@ def test_the_policy_takes_only_metrics_names_and_readers(extra):
     assert svc.store.active(TENANT, "u1", SESSION).edits[0].value == FULL  # the refused one never became the pending one
 
 
+ADDED = {"op": "add", "path": ["reports", "monthly_sales"], "schemaPath": "/reports/*", "after": FULL}
+
+
+@pytest.mark.parametrize("ops", [
+    [], [ADDED, ADDED], [{**ADDED, "op": "replace"}], [{**ADDED, "path": ["reports", "other"]}],
+    [{**ADDED, "schemaPath": "/roles/*"}], [{**ADDED, "after": None}], [{**ADDED, "after": {**FULL, "schedule": {}}}],
+    [{**ADDED, "after": {**FULL, "metrics": [{"ref": "sales.revenue", "groupBy": ["customer"]}]}}]])
+def test_the_policy_refuses_any_diff_but_the_one_new_report(ops):
+    check_new_report({"ops": [ADDED]}, "monthly_sales")
+    refused("change_forbidden_path", check_new_report, {"ops": ops}, "monthly_sales")
+
+
+@pytest.mark.parametrize("provenance", [None, {"source": "manual", "humanEdited": True}])
+def test_only_a_report_the_builder_marked_passes_its_check(provenance):
+    w, who = World(), Reader(TENANT, "u1", frozenset({"owner"}))
+    w.builder.check_save(who, FULL)
+    with pytest.raises(ReportError) as e:
+        w.builder.check_save(who, {**FULL, "provenance": provenance})
+    assert e.value.code == "RPT-001"
+
+
 def test_without_a_report_check_no_report_is_saved():
     svc, _ = service(None)
     refused("change_unavailable", svc.propose_report, OWNER, SESSION, FULL, REPORT)
@@ -323,7 +346,7 @@ def test_a_saved_report_is_applied_and_taken_back_like_any_other_change():
     w = World(bp=base)
     w.say(ASK)
     w.say("yes")
-    target = apply(base, w.bps.submitted[0][1])
+    target = apply(w.bps.submitted[0][1], base)
     target["meta"]["revision"] = base["meta"]["revision"] + 1
     reg = H.registry(mans)
     first = compile_blueprint(base, reg, mp, environment="sandbox").artifact

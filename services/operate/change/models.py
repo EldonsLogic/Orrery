@@ -28,7 +28,7 @@ class ChangeDrafterPort(Protocol):
 
 
 class ReportPort(Protocol):
-    """What the change path asks the report builder about a report somebody wants to save (OPR-008, ADR-0149)."""
+    """What the change path asks the report builder about a report somebody wants to save (OPR-008, ADR-0154)."""
 
     def check(self, principal, report: dict) -> None:
         """Raise unless `report` is a valid definition that `principal` may save with their own metric rights now."""

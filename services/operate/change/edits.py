@@ -31,7 +31,7 @@ class Edit:
     op: str
     pointer: tuple      # path segments; a segment inside a list is the element's `id`
     value: Any = None
-    report: bool = False  # set only by `new_report`, never decoded: the one edit that may add a report (ADR-0149)
+    report: bool = False  # set only by `new_report`, never decoded: the one edit that may add a report (ADR-0154)
 
     def to_json(self) -> dict:
         return {"op": self.op, "path": list(self.pointer), "value": self.value}

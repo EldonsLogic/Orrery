@@ -36,7 +36,7 @@ Facts about the two codes (`services/operate/reports/builder.py`, unchanged here
 - The model is told the same thing as before for both codes; the person gets a next step that matches the flags.
 - Arabic text of both entries needs the native review (ADR-0033) with the rest of the catalog.
 - When `check_narrative` gets its caller, count `report_unverified_figure` refusals per run and per tenant, and revisit Q2 and Q3 then.
-- The add-report edit this ADR named as open is built under [ADR-0149](ADR-0149-save-a-drafted-report-through-the-change-path.md).
+- The add-report edit this ADR named as open is built under [ADR-0154](ADR-0154-save-a-drafted-report-through-the-change-path.md).
 
 ## Supersedes
 none

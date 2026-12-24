@@ -23,6 +23,7 @@ The three answers in ADR-0118 are in code, whoever changes a role in a tenant is
 
 ## Test runs
 - Local: the identity tests, 939 pass.
+- Local, on a copy: each of 41 new guards taken out once; 39 turned a test red. Two had no test of their own (a role for a paused or switched-off member, an unknown staff account); both tests are added and turn red now.
 
 ## Tokens or cost
 Unknown.

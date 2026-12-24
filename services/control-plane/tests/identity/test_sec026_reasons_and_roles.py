@@ -108,6 +108,14 @@ def test_only_an_owner_gives_or_takes_the_owner_role(s):
     change(s, ROLE_REMOVE, owner, "p-owner2", OWNER)
 
 
+def test_someone_paused_or_switched_off_gets_no_role(s):
+    s.repo.bump_membership_session("p-clerk", "t-a", status=MembershipStatus.SUSPENDED)
+    assert code(lambda: change(s, ROLE_GRANT, s.claims("p-owner"), "p-clerk", SALES)) == "IDN-009"
+    change(s, ROLE_REMOVE, s.claims("p-owner"), "p-clerk", SALES)  # taking one away still works
+    s.repo._store_person(dataclasses.replace(s.repo.get_person("p-acct"), active=False))
+    assert code(lambda: change(s, ROLE_GRANT, s.claims("p-owner"), "p-acct", SALES)) == "IDN-010"
+
+
 def test_taking_a_role_ends_the_sessions(s):
     token = s.login("p-clerk", mfa=False).access_token
     change(s, ROLE_REMOVE, s.claims("p-admin"), "p-clerk", SALES)
@@ -286,6 +294,7 @@ def test_who_may_take_a_staff_role_and_what_it_costs(admins):
     assert code(lambda: admins.idn.remove_staff_role(c, "s-admin", "platform_admin", wrong)) == "IDN-065"
     assert admins.repo.get_staff("s-admin").session_version == before
     assert "platform_admin" in admins.idn.staff_roles.table["s-admin"]
+    assert "s-none" not in admins.idn.staff_roles.table  # the role store was never asked about an unknown account
 
 
 def test_the_new_digests_are_pinned():

@@ -79,12 +79,13 @@ jobs:
           set -euo pipefail
           ALL=0
           CHANGED=""
+          # --no-renames: a moved file counts at its old path too, or moving code into docs/ would select no suite.
 
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
             if ! MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA"); then
               echo "::warning::git merge-base failed; failing closed by running all suites"
               ALL=1
-            elif ! CHANGED=$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA"); then
+            elif ! CHANGED=$(git diff --no-renames --name-only "$MERGE_BASE" "$HEAD_SHA"); then
               echo "::warning::git diff failed; failing closed by running all suites"
               ALL=1
             elif [ -z "$CHANGED" ]; then
@@ -95,7 +96,7 @@ jobs:
                && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
                && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             # push to main: only the paths changed by the pushed commits
-            if ! CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER"); then
+            if ! CHANGED=$(git diff --no-renames --name-only "$PUSH_BEFORE" "$PUSH_AFTER"); then
               echo "::warning::git diff failed; failing closed by running all suites"
               ALL=1
             elif [ -z "$CHANGED" ]; then
@@ -110,6 +111,7 @@ jobs:
           # Refuse changed Python tests outside the suites wired below. Selecting
           # ALL alone cannot run a new suite that has no test command yet.
           while IFS= read -r path; do
+            [ -e "$path" ] || continue  # moved or deleted: a moved test is listed at its new path too
             case "$path" in
               */test_*.py|*/tests.py|*/tests/*_test.py)
                 case "$path" in
@@ -365,6 +367,7 @@ jobs:
       # ERP-013 slice B needs its own bench project; no CI job runs it yet (not in run_real_bench_ci.py):
       # apps/engine/change_engine/change_engine/tests/test_erp_013_live_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:
@@ -417,7 +420,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_016_branded_templates.py apps/engine/change_engine/change_engine/tests/test_erp_037_review_lows.py apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py apps/engine/change_engine/change_engine/tests/test_erp_017_payment_reminder.py apps/engine/change_engine/change_engine/tests/test_erp_025_payment_receipt.py apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_016_branded_templates.py apps/engine/change_engine/change_engine/tests/test_erp_037_review_lows.py apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py apps/engine/change_engine/change_engine/tests/test_erp_017_payment_reminder.py apps/engine/change_engine/change_engine/tests/test_erp_025_payment_receipt.py apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader.py apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email.py -v
 
       - name: Apply with preview and DDL plan gate tests (BPL-007)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

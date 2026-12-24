@@ -15,6 +15,7 @@ from .errors import (
     AdmissionRefused,
     BodyTooLarge,
     EpochFenced,
+    MainFileUnseen,
     RecordRefused,
     SpoolCorrupt,
     SpoolError,
@@ -36,7 +37,7 @@ from .writes import rotate_keys
 
 __all__ = [
     "AckReceipt", "AdmissionRefused", "AuditIdsExhausted", "AuditStore",
-    "BodyTooLarge", "EpochFenced", "KeyProvider", "KeyRing", "KeyUnavailable", "LocalSnapshot",
+    "BodyTooLarge", "EpochFenced", "KeyProvider", "KeyRing", "KeyUnavailable", "LocalSnapshot", "MainFileUnseen",
     "PlatformOperator", "RecordRefused",
     "SpoolCorrupt", "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolFull", "SpoolLocked", "SpoolNotServing",
     "SpoolRecord", "SpoolStartRefused", "SqliteTooOld", "StoreCheckpoint", "StoreOpenIntent", "VerifyResult",

@@ -9,7 +9,7 @@ Plan IDs: OPR-004
 `ReportBuilder` reads metric definitions only through `MetricService.definition()`, with the rights of the person who drafts or runs (the part of OPR-004 that was OPR-031). `_defs()` and its read of the private registry are removed.
 
 ## Files touched
-- `services/operate/reports/builder.py`: `_definition()` replaces `_defs()`; a definition that raises or is malformed refuses `RPT-007`; `draft()` refuses `RPT-007` when the catalog cannot be read for any reason.
+- `services/operate/reports/builder.py`: `_definition()` replaces `_defs()`; a definition that raises or is malformed refuses `RPT-007` (a `MET-001` or `MET-002` refusal gives `RPT-004`); `draft()` refuses `RPT-007` when the catalog cannot be read for any reason.
 - `services/operate/reports/README.md`: says where definitions come from; the follow-up is removed.
 - `services/operate/tests/reports/test_report_definitions.py`: new tests.
 
@@ -27,4 +27,4 @@ Plan IDs: OPR-004
 - None.
 
 ## Next step
-OPR-004 stays open: the other parts of the row (data-class ceiling, redaction follow-up, the two port duties) are open.
+OPR-004 stays open: the other parts of the row (data-class ceiling, redaction follow-up, the two port duties) and a server-side record of the true reason of an `RPT-004` refusal are open.

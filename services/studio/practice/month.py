@@ -336,7 +336,7 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
             or len(set(approved)) != len(approved)):
         raise PracticeError("PRACTICE-RELEASE", "approved ids")
     if any(sample.docs[i]["against"] in postings and sample.docs[i]["against"] not in approved for i in approved):
-        raise PracticeError("PRACTICE-RELEASE", "approve the invoice before its payment")
+        raise PracticeError("PRACTICE-PAYMENT", "approve the invoice before its payment")
     posted = {postings[i] for i in approved if i in postings}   # an order posts nothing: releasing it only takes it off the list
     for source in sorted(posted):
         if port.post_approved(drafts[source])["status"] != "ok":

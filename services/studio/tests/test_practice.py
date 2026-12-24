@@ -278,7 +278,7 @@ def test_releasing_the_two_bills_compares_payables_only():
 def test_a_payment_is_not_released_before_its_invoice():
     with pytest.raises(PracticeError) as e:
         release(plan(), small_month(), ["PAY-1"])
-    assert (e.value.code, e.value.where) == ("PRACTICE-RELEASE", "approve the invoice before its payment")
+    assert (e.value.code, e.value.where) == ("PRACTICE-PAYMENT", "approve the invoice before its payment")
 
 
 @pytest.mark.parametrize("ids", [["INV-1", "PAY-1"], ["PAY-1", "INV-1"], ["INV-1"]])

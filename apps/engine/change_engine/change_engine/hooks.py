@@ -49,7 +49,12 @@ before_install = "change_engine.patches.ce_sec_003_create_policy_tables.execute"
 after_install = [
     "change_engine.patches.erp_009_create_event_outbox.execute",
     "change_engine.patches.erp_030_net_total_discount.execute",
+    "change_engine.importer.live_schema.ensure_tables",
 ]
+
+# ERP-013 slice B: the opening importer's state tables (CREATE TABLE IF NOT EXISTS), made at migrate time,
+# never inside an import transaction. The live importer itself stays switched off (importer/live.py).
+after_migrate = ["change_engine.importer.live_schema.ensure_tables"]
 
 # ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. This one always stops it.
 # Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.

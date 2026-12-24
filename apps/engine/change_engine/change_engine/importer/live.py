@@ -1,0 +1,222 @@
+"""ERP-013 slice B: `ImportBackend` inside the engine site, all or nothing in one database transaction.
+
+Masters become engine documents with the calling user's own rights; an opening posts through the engine's
+own documents only (opening journal entry, opening sales and purchase invoices, opening stock
+reconciliation): we never write a ledger, stock or payment-ledger row and never compute or repair a figure.
+After posting and before the one commit, the ledger is read back per account and must equal the approved
+trial balance, with the temporary opening account at zero; otherwise everything rolls back.
+
+Switched off: `LIVE_POSTING_ALLOWED` stays False until slice C (bench evidence) is recorded and ADR-0039 is
+Accepted. Until then the class can only be built for a bench run (`bench_evidence=True` on a dev or test
+engine), and capabilities come only from the trusted test session, never from engine roles (ADR-0039).
+Engine behaviour this relies on is cited in importer/README.md (pinned engine source, file and line).
+"""
+from __future__ import annotations
+
+import json
+import os
+
+from ..tenant_id import is_valid_tenant_id
+from .errors import ImportFailure
+from .live_store import T, LiveStateStore, key_sha
+from .validation import KEYS, _key_value, _spelling, canonical
+
+LIVE_POSTING_ALLOWED = False  # slice C recorded and ADR-0039 Accepted first; a test pins it
+
+DOCTYPES = {"Customer": "Customer", "Supplier": "Supplier", "Item": "Item", "Warehouse": "Warehouse",
+            "Account": "Account"}
+# our field -> (engine field, engine document the value must name, where an empty value comes from)
+FIELDS = {
+    "Customer": {"customer_name": ("customer_name", None, None), "tax_id": ("tax_id", None, None),
+                 "customer_type": ("customer_type", None, "Company"),
+                 "customer_group": ("customer_group", "Customer Group", ("Selling Settings", "customer_group")),
+                 "territory": ("territory", "Territory", ("Selling Settings", "territory"))},
+    "Supplier": {"supplier_name": ("supplier_name", None, None), "tax_id": ("tax_id", None, None),
+                 "supplier_type": ("supplier_type", None, "Company"),
+                 "supplier_group": ("supplier_group", "Supplier Group", ("Buying Settings", "supplier_group"))},
+    "Item": {"item_code": ("item_code", None, None), "item_name": ("item_name", None, None),
+             "item_group": ("item_group", "Item Group", ("Stock Settings", "item_group")),
+             "stock_uom": ("stock_uom", "UOM", ("Stock Settings", "stock_uom"))},
+    "Warehouse": {"warehouse_name": ("warehouse_name", None, None)},
+    "Account": {"account_number": ("account_number", None, None), "account_name": ("account_name", None, None)},
+}
+SITE_WIDE = {"Item": "item_code", "Customer": "customer_name", "Supplier": "supplier_name"}
+ACCOUNT_TYPES = {"Receivable": "Receivable", "Payable": "Payable", "Stock": "Stock", "Other": ""}
+DEFAULT_PARENT = {"Receivable": "default_receivable_account", "Payable": "default_payable_account",
+                  "Stock": "default_inventory_account"}
+
+
+class FrappeImportBackend(LiveStateStore):
+    """Runs inside a site request or bench script; `session` is trusted server configuration."""
+
+    def __init__(self, session, *, bench_evidence: bool = False, frappe_module=None):
+        if not LIVE_POSTING_ALLOWED and not (
+                bench_evidence and os.environ.get("CHANGE_ENGINE_ENV") in {"dev", "test"}):
+            raise RuntimeError("live opening import is switched off until slice C and ADR-0039")
+        if frappe_module is None:
+            import frappe as frappe_module
+        super().__init__(frappe_module)
+        self._session = session
+        self._pending = {}
+
+    def _reset(self):
+        self._pending = {}  # lines held by a failed or finished transaction never reach the next one
+
+    # -- identity and reads ---------------------------------------------------------------------------
+    def identity(self) -> dict:
+        """The trusted session for the signed-in engine user only; a mismatch grants nothing."""
+        try:
+            session = self._session() if self._session else {}
+            site_tenant = self.frappe.conf.get("tenant_id")
+            # One site is one tenant (ERP-039): a session for another tenant, or a site without an id, gets nothing.
+            if (not isinstance(session, dict) or session.get("user_id") != self.frappe.session.user
+                    or not is_valid_tenant_id(site_tenant) or session.get("tenant_id") != site_tenant):
+                return {}
+            identity = dict(session)
+            identity.setdefault("capabilities", [])  # engine roles are never mapped here (ADR-0039)
+            return identity
+        except Exception:
+            raise ImportFailure("IMP-AUTH") from None
+
+    def company_currency(self, tenant_id, company):
+        return self.frappe.db.get_value("Company", company, "default_currency") or None
+
+    def _record(self, tenant_id, company, entity, key):
+        return self._one(f"SELECT docname, row_json FROM `{T}records` WHERE tenant_id=%s AND company=%s "
+                         "AND entity=%s AND key_sha=%s", (tenant_id, company, entity, key_sha(key)))
+
+    def master(self, tenant_id, company, entity, key):
+        """Our own folded key (Q-556), never the engine's name lookup, whose collation merges twins."""
+        if entity not in DOCTYPES:
+            raise ImportFailure("IMP-REFERENCE")
+        row = self._record(tenant_id, company, entity, key)
+        return json.loads(row["row_json"]) if row else None
+
+    def _docname(self, tenant_id, company, target, value):
+        """Engine name of the master a detail row names, spelled exactly (the importer already checked one)."""
+        for field in KEYS[target]:
+            row = self._record(tenant_id, company, target, canonical([field, _key_value(field, value)]))
+            if row:
+                if _spelling(field, json.loads(row["row_json"]).get(field, "")) == _spelling(field, value):
+                    return row["docname"]
+        raise ImportFailure("IMP-REFERENCE")
+
+    # -- masters ----------------------------------------------------------------------------------
+    def _engine_call(self, where, fn):
+        """An engine refusal becomes ours, with list and row; never an engine name or a value."""
+        try:
+            return fn()
+        except ImportFailure:
+            raise
+        except self.frappe.PermissionError:
+            raise ImportFailure("IMP-AUTH", where=where) from None
+        except self.frappe.DuplicateEntryError:
+            raise ImportFailure("IMP-DUPLICATE", where=where) from None
+        except Exception:
+            raise ImportFailure("IMP-WRITE", where=where) from None
+
+    def _link(self, entity, field, value, where):
+        engine_field, doctype, default = FIELDS[entity][field]
+        if value in (None, "") and isinstance(default, tuple):
+            value = self.frappe.db.get_single_value(*default)
+        elif value in (None, ""):
+            value = default
+        if doctype and (not value or not self.frappe.db.exists(doctype, value)):
+            raise ImportFailure("IMP-REFERENCE", where={**where, "field": field})
+        return engine_field, value
+
+    def _group_account(self, company, row, where):
+        given = row.get("parent_account")
+        if given:
+            names = self.frappe.db.sql("SELECT name FROM `tabAccount` WHERE company=%s AND is_group=1 AND "
+                                       "(account_name=%s OR account_number=%s)", (company, given, given))
+            if len(names) != 1:
+                raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_account"})
+            return names[0][0]
+        default = DEFAULT_PARENT.get(row.get("account_type"))
+        leaf = default and self.frappe.db.get_value("Company", company, default)
+        parent = leaf and self.frappe.db.get_value("Account", leaf, "parent_account")
+        if not parent:
+            raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_account"})
+        return parent
+
+    def _master_values(self, company, entity, row, where):
+        values = {}
+        for field in FIELDS[entity]:
+            if field in row or isinstance(FIELDS[entity][field][2], (tuple, str)):
+                engine_field, value = self._link(entity, field, row.get(field), where)
+                values[engine_field] = value
+        if entity == "Item":
+            values["is_stock_item"] = 1
+        elif entity == "Warehouse":
+            values["company"] = company
+            if row.get("parent_warehouse"):
+                parent = self.frappe.db.sql("SELECT name FROM `tabWarehouse` WHERE company=%s AND is_group=1 AND "
+                                            "warehouse_name=%s", (company, row["parent_warehouse"]))
+                if len(parent) != 1:
+                    raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_warehouse"})
+                values["parent_warehouse"] = parent[0][0]
+        elif entity == "Account":
+            values.update(company=company, account_type=ACCOUNT_TYPES[row["account_type"]],
+                          parent_account=self._group_account(company, row, where))
+            values.setdefault("account_name", row.get("account_name") or row["account_number"])
+        return values
+
+    def _write_master(self, tenant_id, company, entity, key, row, where):
+        known = self._record(tenant_id, company, entity, key)
+        values = self._master_values(company, entity, row, where)
+        if known:  # an update of a master this importer made for this company, with its prior value audited
+            def update():
+                doc = self.frappe.get_doc(DOCTYPES[entity], known["docname"])
+                doc.update(values)
+                doc.save()
+                return doc.name
+            name = self._engine_call(where, update)
+            self._run(f"UPDATE `{T}records` SET row_json=%s WHERE tenant_id=%s AND company=%s AND entity=%s "
+                      "AND key_sha=%s", (canonical(row), tenant_id, company, entity, key_sha(key)))
+            return name
+        site_wide = SITE_WIDE.get(entity)
+        if site_wide and row.get(site_wide) and self.frappe.db.exists(entity, {site_wide: row[site_wide]}):
+            # Items and parties are site-wide in the engine (a party name gets a " - 1" twin, customer.py:129-136):
+            # one this importer did not make for this company is refused, never duplicated or shared.
+            raise ImportFailure("IMP-DUPLICATE", where={**where, "field": site_wide})
+        name = self._engine_call(where, lambda: self.frappe.get_doc({"doctype": DOCTYPES[entity], **values}).insert().name)
+        self._run(f"INSERT INTO `{T}records` VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                  (tenant_id, company, entity, key_sha(key), key, name, json.dumps(row, sort_keys=True,
+                                                                                   ensure_ascii=False)))
+        return name
+
+    def write(self, tenant_id, company, entity, key, row):
+        """Masters at once (details link to them); opening lines are held until commit_batch posts them."""
+        counts = self._pending.setdefault("_count", {})
+        counts[entity] = counts.get(entity, 0) + 1
+        where = {"list": entity, "rows": [counts[entity]]}
+        if entity in DOCTYPES:
+            self._write_master(tenant_id, company, entity, key, row, where)
+        else:
+            self._pending.setdefault(entity, []).append((counts[entity], row))
+
+    # -- the opening ----------------------------------------------------------------------------
+    def commit_batch(self, plan, plan_hash, user_id):
+        try:
+            vouchers = self._post_opening(plan) if any(k != "_count" for k in self._pending) else []
+            self._journal_rows(plan, plan_hash, user_id, vouchers)
+        finally:
+            self._pending = {}
+
+    def _temporary_account(self, company):
+        names = self.frappe.get_all("Account", filters={"company": company, "account_type": "Temporary",
+                                                        "is_group": 0}, pluck="name")
+        if len(names) != 1:
+            raise ImportFailure("IMP-REFERENCE", where={"list": "TrialBalance"})
+        return names[0]
+
+    def _post_opening(self, plan):
+        from .live_post import post_opening
+        return post_opening(self, plan, self._pending)
+
+    def _before_commit(self):
+        """No background job is left to start after the commit (queued with enqueue_after_commit)."""
+        for fn in list(getattr(self.frappe.db.after_commit, "_functions", ())):
+            if getattr(fn, "__qualname__", "").endswith("enqueue.<locals>.enqueue_call"):  # background_jobs.py:155
+                raise ImportFailure("IMP-RECOVERY")

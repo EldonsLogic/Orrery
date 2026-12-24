@@ -389,6 +389,56 @@ checks (`IMP-REPORT`), authority and store refusals. A twin (`IMP-DUPLICATE`) na
 its list and rows but not yet the field. A cell holding only a hidden mark is named
 as an invisible sign too.
 
+## Live adapter on the engine site (slice B, switched off)
+
+`live.FrappeImportBackend` is the second `ImportBackend`. It runs inside the engine site
+and posts one approved opening (one part or a set of parts) in one database transaction,
+through the engine's own documents only. `live.LIVE_POSTING_ALLOWED` is `False`, and a
+test pins that. Until slice C (bench evidence) is recorded and ADR-0039 is Accepted, the
+class can only be built for a bench run (`bench_evidence=True` on a `dev` or `test`
+engine). Capabilities come only from the trusted session; engine roles are never mapped.
+
+- **State.** `live_store.py` keeps the offline store's rows, refusal codes and
+  idempotency in `ce_import_*` tables on the site database, with times from
+  `UTC_TIMESTAMP(6)`. Keys and ids use a binary collation, so the engine's
+  case-insensitive collation cannot merge two keys the importer keeps apart. The tables
+  are made by `live_schema.ensure_tables` in the install and migrate hooks (`hooks.py`),
+  never during an import, because DDL ends a transaction (`database.py:451-457`). The
+  package loads its names lazily, so the hook imports on an engine without `services/`.
+- **One transaction.** `transaction()` refuses to start if writes are pending, if the
+  engine would commit after many writes (`auto_commit_on_many_writes`,
+  `database.py:443-445`), if the import, test or patch flags are set, or if nested. It
+  takes `SELECT … FOR UPDATE` on the one lock row first, so two callers queue: one site
+  is one tenant. It registers a before-commit callback, so any commit while posting
+  raises instead. A background job left for after the commit is refused. The one commit
+  comes at the end; any error rolls back everything, and a failed rollback gives
+  `IMP-RECOVERY`. Engine pop-up text is cleared (ADR-0016). Journal and claim reads
+  inside it lock.
+- **Masters.** Masters are engine documents saved with the calling user's own rights.
+  Links (groups, territory, unit, parent account or warehouse) are checked first and
+  refused with list, row and field. Any other engine refusal becomes `IMP-AUTH`,
+  `IMP-DUPLICATE` or `IMP-WRITE` with list and row, never engine text. `master()` reads
+  the importer's own folded key (Q-556). An item is site-wide in the engine, so one that
+  this importer did not make for this company is refused.
+- **Opening.** Each receivable or payable row becomes one opening invoice, in the
+  opening tool's own shape, with its own control account (Q-554). The tool itself is
+  never called: from 50 rows it queues and commits (`opening_invoice_creation_tool.py:247-294`).
+  Stock goes on one opening stock reconciliation at the derived rate (ADR-0045), and its
+  row account must be the warehouse's stock account. All other lines go on one opening
+  journal entry, with the temporary opening account taking the controls' net. Entries are
+  submitted with `_submit()`, which is what the engine's own queued job runs
+  (`submission_queue.py:100`), so more than 100 lines post in the foreground
+  (`journal_entry.py:191-195`, `stock_reconciliation.py:1326-1338`).
+- **Check before commit.** Before the commit, the ledger of this batch's vouchers is
+  read per account (`CAST … AS CHAR`, never floats). It must equal the approved trial
+  balance, with the temporary account at zero, and no repost or submission-queue row may
+  point at a voucher. Otherwise everything rolls back (`IMP-RECONCILE` or `IMP-RECOVERY`).
+  The prior-value audit and the journal are written in the same transaction.
+
+Bench run: `tests/test_erp_013_live_bench.py`, inside the engine container with
+`services/` on the path. What it showed and what is still open is in the session log
+`docs/log/2026-12-24-partner-claude-code-erp-013-live-adapter.md`.
+
 ## Still open
 
 The accountant has not confirmed the reconciliation rule of Q-550 nor the stock

@@ -1,6 +1,6 @@
 """The two approvals stored with a schedule, checked by the registry before a pin moves (CMP-047).
 
-The market accountant's approval of a forward move or a first pin (ADR-0093 section 8, ADR-0150, Q-657): the step-up
+The market accountant's approval of a forward move or a first pin (ADR-0093 section 8, ADR-0152, Q-657): the step-up
 was spent on exactly this market, version, content, windows and request (`approval_statement`). `boundary_refusal`
 computes that statement again from the record and asks the step-up service what the step-up was spent on.
 
@@ -76,7 +76,7 @@ def forward_refusal(s, approval, *, tenant_id, country, target_version, content_
 
 
 def gives_first_version(s, *, tenant_id, country, cohort, now) -> bool:
-    """Whether schedule `s` may give this company its first version (ADR-0150): it names the company's market and
+    """Whether schedule `s` may give this company its first version (ADR-0152): it names the company's market and
     cohort, and either it is completed, or it waits for exactly this: the scheduler reached this cohort, found a company
     without a pin and held (`tenant_unpinned`), this company is on the cohort's list and its window is still open."""
     window = next((c for c in s["cohorts"] if c["cohort"] == cohort), None)

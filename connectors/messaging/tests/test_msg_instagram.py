@@ -9,7 +9,7 @@ import sqlite3
 
 import pytest
 
-from msg_world import FB_PSID, NOW, T, World, fx
+from msg_world import FB_PSID, NOW, OTHER, T, World, fx
 from messaging_connector import Refused
 from messaging_connector.contract import inbound_dedup_key, instant, schema_ok
 from messaging_connector.durable import DurableStore, StoreUnavailable
@@ -122,6 +122,7 @@ def test_v030_media_carries_no_content_and_no_link_and_words_beside_it_still_cou
     {"message_edit": {"mid": "ig_mid.1", "text": "new words", "num_edit": 1}},
     {"reaction": {"mid": "ig_mid.1", "action": "react"}}, {"read": {"mid": "ig_mid.1"}},
     {"postback": {"mid": "ig_mid.1", "title": "Yes", "payload": "YES"}}, {"message": {"admin_text": "handover"}},
+    {"delivery": {"mids": ["ig_mid.1"], "watermark": NOW_MS}},   # a Page has this notice; Instagram's pages show none
 ])
 def test_v030_other_instagram_events_are_dropped_alerted_and_audited(w, change):
     ev = {k: v for k, v in item().items() if k != "message"}
@@ -161,6 +162,7 @@ def test_v030_an_instagram_stop_revokes_and_no_opt_in_can_grant(w):
 def test_v030_a_withdrawal_removes_the_words_and_keeps_the_proof(w):
     msg = post(w, item(text="my private address")).objects[0]
     before = copy.deepcopy(msg["content"])
+    msg["content"]["payload"] = "PRIVATE_BUTTON"          # no Instagram message has one today; the rule names both
     r = withdraw(w, text="my private address")           # words beside the mark are never read or stored
     d = r.objects[0]
     assert schema_ok(d) and d["kind"] == "message_deletion" and d["messageId"] == msg["messageId"]
@@ -234,6 +236,24 @@ def test_v030_a_withdrawal_never_moves_the_window_later(w):
     post(w, item("ig_mid.2", ts=NOW_MS - 30 * HOUR, text="older"))
     withdraw(w, "ig_mid.2")
     assert c["windowOpenUntil"] == "2026-01-01T13:00:00Z"
+
+
+def test_v030_a_withdrawal_reaches_only_its_own_tenant(w):
+    """The account belongs to one tenant already; this holds even if another tenant's record names the same account."""
+    msg = post(w, item(text="ours")).objects[0]
+    reg, theirs = w.conn.registry, copy.deepcopy({**msg, "tenantId": OTHER})
+    reg.inbound[(OTHER, "msg_x")] = theirs
+    reg.conversations[(OTHER, msg["conversationId"])] = {**copy.deepcopy(conv(w)), "tenantId": OTHER}
+    withdraw(w)
+    assert msg["content"]["type"] == "withdrawn" and theirs["content"]["text"] == "ours"
+
+
+def test_v030_the_window_never_falls_back_to_a_stop(w):
+    post(w, item("ig_mid.1", ts=NOW_MS - 120 * MIN, text="first"))
+    post(w, item("ig_mid.2", ts=NOW_MS - 60 * MIN, text="STOP"))
+    post(w, item("ig_mid.3", ts=NOW_MS - 10 * MIN, text="third"))
+    withdraw(w, "ig_mid.3")
+    assert conv(w)["windowOpenUntil"] == "2026-01-02T10:00:00Z"
 
 
 def test_v030_a_withdrawal_reaches_only_its_own_account_and_message(w):

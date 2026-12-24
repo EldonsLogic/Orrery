@@ -1,0 +1,137 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
+import { Alert, Button, Spinner, TextField } from '../../ui';
+import { plainText } from '../../chat/text';
+import { AskAnswer, AskChoices } from './AskAnswer';
+import { MAX_QUESTION, QUESTIONS, sendQuestion, type AskReply, type AskRequest, type Refusal } from './AskPort';
+import { inLocale } from './words';
+import styles from './Ask.module.css';
+
+const FIRST_QUESTIONS = 6;
+type Shown = { kind: 'ready'; asked: string | null; data: AskReply } | { kind: 'refusal'; answer: Refusal } | null;
+
+/**
+ * "Ask your practice company" of the online judge demo (WEB-062). A question goes to the demo's own service, which answers it by code;
+ * the page shows the figure, how it was worked out and where to see it. Read only. `heading` is the level of the panel's title.
+ */
+export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' }) {
+  const t = useTranslations('practiceAsk');
+  const locale = useLocale() === 'ar' ? 'ar' : 'en';
+  const [text, setText] = useState('');
+  const [empty, setEmpty] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [all, setAll] = useState(false);
+  const [shown, setShown] = useState<Shown>(null);
+  const last = useRef<{ request: AskRequest; asked: string | null } | null>(null);
+  const running = useRef<AbortController | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => () => running.current?.abort(), []);
+  useEffect(() => {
+    if (shown?.kind === 'ready') title.current?.focus(); // the answer stands above the buttons that asked for it
+  }, [shown]);
+
+  const ask = async (request: AskRequest, asked: string | null = null) => {
+    if (running.current) return; // one question at a time
+    const abort = new AbortController();
+    running.current = abort;
+    last.current = { request, asked };
+    setWorking(true);
+    setEmpty(false);
+    const answer = await sendQuestion(request, locale, abort.signal);
+    if (abort.signal.aborted) return;
+    running.current = null;
+    setWorking(false);
+    if (answer.kind === 'signedOut') window.location.replace('/demo/');
+    else if (answer.kind === 'ready') {
+      setShown({ kind: 'ready', asked, data: answer.data });
+      if (asked) setText('');
+    } else setShown({ kind: 'refusal', answer });
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const words = plainText(text).trim();
+    if (words) void ask({ text: words }, words);
+    else setEmpty(true);
+  };
+
+  const refusal = (r: Refusal) => {
+    if (r.kind === 'notApproved') {
+      return (
+        <Alert tone="info" title={t('notApproved')}>
+          <Link href="/approval/">{t('toApproval')}</Link>
+        </Alert>
+      );
+    }
+    if (r.kind === 'refused') {
+      return (
+        <Alert tone="warning" title={t('refused')}>
+          <p>{inLocale(r.message, locale)}</p>
+          <Link href="/chat/">{t('back')}</Link>
+        </Alert>
+      );
+    }
+    if (r.kind === 'dailyLimit') return <Alert tone="warning" title={t('dailyLimit')} />;
+    return (
+      <Alert tone={r.kind === 'busy' ? 'warning' : 'danger'} title={t(r.kind === 'busy' ? 'busy' : 'error')}>
+        {r.kind === 'busy' ? null : <p>{t('errorText')}</p>}
+        <Button variant="secondary" size="sm" className={styles.retry} loading={working} onClick={() => last.current && void ask(last.current.request, last.current.asked)}>
+          {t('retry')}
+        </Button>
+      </Alert>
+    );
+  };
+
+  return (
+    <section className={styles.panel} aria-labelledby="practice-ask">
+      <header className={styles.head}>
+        <Heading id="practice-ask" className={Heading === 'h1' ? styles.title : styles.heading}>
+          {t('title')}
+        </Heading>
+        <p className={styles.intro}>{t('intro')}</p>
+      </header>
+      <form className={styles.form} onSubmit={submit} noValidate>
+        <TextField
+          label={t('label')}
+          hint={t('hint')}
+          error={empty ? t('empty') : undefined}
+          value={text}
+          maxLength={MAX_QUESTION}
+          autoComplete="off"
+          enterKeyHint="send"
+          // Only a letter decides the direction; without one the box keeps the page's.
+          dir={/\p{L}/u.test(text) ? 'auto' : locale === 'ar' ? 'rtl' : 'ltr'}
+          className={styles.box}
+          onChange={(e) => {
+            setText(e.target.value);
+            setEmpty(false);
+          }}
+        />
+        <Button type="submit" className={styles.send} loading={working}>
+          {t('send')}
+        </Button>
+      </form>
+      <p role="status" className={styles.status}>
+        {working ? (
+          <>
+            <Spinner decorative /> {t('working')}
+          </>
+        ) : null}
+      </p>
+      {shown?.kind === 'ready' ? <AskAnswer key={JSON.stringify(shown.data)} asked={shown.asked} reply={shown.data} titleRef={title} onAsk={(r) => void ask(r)} /> : null}
+      {shown?.kind === 'refusal' ? refusal(shown.answer) : null}
+      <div className={styles.suggestions}>
+        <h3 className={styles.subheading}>{t('suggestions')}</h3>
+        <AskChoices near={QUESTIONS.slice(0, all ? undefined : FIRST_QUESTIONS).map((question) => ({ question }))} onAsk={(r) => void ask(r)} />
+        <div>
+          <Button variant="ghost" size="sm" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+            {t(all ? 'fewer' : 'all')}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}

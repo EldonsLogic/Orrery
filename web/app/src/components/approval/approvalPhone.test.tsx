@@ -117,8 +117,12 @@ describe('after the choice', () => {
     for (const c of host.querySelectorAll('fieldset input')) await click(c);
     await click(button(m.ui.submit.replace('{decision}', m.decision.approve)));
     expect(bar.mock.lastCall).toEqual([false]);
-    await click(host); // nothing else is open
     act(() => root!.unmount());
+    host.remove();
+    mount(fixtureReview, l);
+    await click(button(m.decision.approve));
+    expect(bar.mock.lastCall).toEqual([true]);
+    act(() => root!.unmount()); // the owner leaves with the form open: the next page has its bar
     expect(bar.mock.lastCall).toEqual([false]);
     root = null;
   });
@@ -163,9 +167,10 @@ describe('one line per report', () => {
 
   it.each(LOCALES)('a report and its module that stand differently stay two lines, and so does one without the other (%s)', (l) => {
     const m = messages[l].ownerApproval;
-    const [a, b, c] = reports;
-    mount(withGaps([modules.find((x) => x.ref === `reports.${a!.ref}`)!, { ...a!, status: 'partial', statusKey: 'oa.gap.status.partial' }, b!, row('component', `reports.${c!.ref}`)]), l);
-    expect(lines()).toHaveLength(4);
+    const [a, b, c, d] = reports;
+    mount(withGaps([modules.find((x) => x.ref === `reports.${a!.ref}`)!, { ...a!, status: 'partial', statusKey: 'oa.gap.status.partial' }, b!, row('component', `reports.${c!.ref}`),
+      { ...d!, cut: true }, { ...row('component', `reports.${d!.ref}`), cut: true }]), l); // a shortened name may belong to another report
+    expect(lines()).toHaveLength(6);
     expect(lines().join()).not.toContain(m.gap.both);
   });
 

@@ -196,6 +196,8 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
       nor many to many, nor many references.
     - `relation.quarantine` of a relation that is not a single reference (the record's `element` when given, else the
       step's definition; none at all is not shown to be one): the engine never held it, and its undo could not be built.
+    - `field.set_property` of `/type` to a type the backend has no engine type for (for example `attachment`; a step
+      with no `after` too): it would answer applied with nothing written (Eldon's D5 on #917).
     - `relation.set_property` of `/cardinality` or `/kind`: the Link field cannot become another kind of relation.
     - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound)."""
     if not isinstance(step, dict):
@@ -220,6 +222,9 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     elif kind == "relation.quarantine":
         held = element if isinstance(element, dict) else params.get("definition")
         if not _one_reference(held):
+            return "unsupported_value_type"
+    elif kind == "field.set_property":
+        if params.get("property") == "/type" and not _engine_field_type_known({"type": params.get("after")}):
             return "unsupported_value_type"
     elif kind == "relation.set_property":
         prop = params.get("property")

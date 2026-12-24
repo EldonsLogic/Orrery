@@ -518,16 +518,31 @@ class TestUndoNeverClaimsWhatTheEngineDoesNotHold(UndoSite):
         self.assertEqual(self.report_row(), ("Customer", 0))
         self.assertEqual(engine_view(self.eng)["reports"], before["reports"])
 
-    def test_a_stored_inverse_with_another_definition_is_refused(self) -> None:
-        """The record would put back the retained definition while the engine ran the inverse's own (here on Customer)."""
+    def test_a_stored_inverse_with_another_definition_puts_back_the_retained_one(self) -> None:
+        """Eldon's D3 on #917: the undo runs with the definition the site put aside, never the stored inverse's (here on
+        Customer): compensated, the report is enabled again on Sales Order, and nothing is deployed on Customer."""
         restore = self.legacy_report()
         other = copy.deepcopy(restore)
         other["params"]["definition"]["entity"] = "customer"
-        self.adapter.fault("execute", step_seq=2)
+        before = engine_view(self.eng)
         removal = full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)
-        out = self.run_artifact(self.forward(removal, other), "idemp_bpl033_undo_forward")
-        self.assertEqual((out["status"], out["site"]["state"]), ("recovery_required", "recovery_required"), out)
-        self.assertEqual(self.report_row(), ("Sales Order", 1), "nothing was deployed on Customer")
+        self.assert_compensated(self.forward(removal, other), before)
+        self.assertEqual(self.report_row(), ("Sales Order", 0), "nothing was deployed on Customer")
+
+    def test_a_change_of_provenance_only_still_undoes_clean(self) -> None:
+        """Eldon's D3 on #917: the owner changed only `provenance` (it never reaches the site), so the stored inverse and
+        the retained definition differ. The removal is undone with the retained one; the site is not locked."""
+        held = {**report("customer"), "provenance": {"source": "template", "humanEdited": False}}
+        edited = {**held, "provenance": {"source": "template", "humanEdited": True}}
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", held, 10)]], old_code=False)
+        fwd = self.forward(full_step(1, "report.disable", "/reports/stock_on_hand", held, 11),
+                           full_step(2, "report.upsert", "/reports/stock_on_hand", edited, 10))
+        with mock.patch.object(self.backend, "execute_step", wraps=self.backend.execute_step) as spy:
+            self.assert_compensated(fwd, engine_view(self.eng))
+        undo = [c.args[1] for c in spy.call_args_list if c.args[1]["kind"] == "report.upsert"]
+        self.assertEqual([u["params"]["definition"] for u in undo], [held], "the engine ran the retained definition")
+        self.assertEqual(self.report_row(), ("Customer", 0))
+        self.assertEqual(self.site_state(), "ready")
 
     def test_a_report_with_no_entity_is_enabled_only_when_held_disabled_on_its_old_type(self) -> None:
         restore = self.legacy_report()
@@ -645,6 +660,45 @@ class TestWalkAroundRefused(UndoSite):
                        target=self.revision + 1, inverse=inverse)
         self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_quarantine_ref")["status"], "applied")
         self.assertEqual(self.eng.get_meta("Customer").get_field("custom_owner").hidden, 1)
+
+
+def field_type_step(after, seq: int = 1, before="string") -> dict:
+    step = full_step(seq, "field.set_property", "/entities/customer/fields/vat_number", {}, 6, parent="customer")
+    step["params"] = {"property": "/type", "before": before}
+    if after is not None:
+        step["params"]["after"] = after
+    return step
+
+
+class TestFieldTypeWithNoEngineTypeRefused(UndoSite):
+    """Eldon's D5 on #917: `field.set_property` of `/type` to a type with no engine type (for example `attachment`) is
+    refused at plan, at readiness and on execute, before any write; a known type is not."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add(CUSTOMER)]], old_code=False)
+
+    def test_refused_at_plan(self) -> None:
+        self.assert_refused_at_plan(self.forward(field_type_step("attachment"),
+                                                 field_type_step("string", seq=2, before="attachment")))
+
+    def test_refused_at_readiness_and_execute(self) -> None:
+        for name, step in (("attachment", field_type_step("attachment")), ("no after", field_type_step(None))):
+            with self.subTest(name):
+                view = engine_view(self.eng)
+                for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                              lambda: self.backend.execute_step(bpl027.TENANT, step)):
+                    with self.assertRaises(FrappeBackendError) as err:
+                        check()
+                    self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type", name)
+                self.assertEqual(engine_view(self.eng), view, name)
+
+    def test_a_known_type_is_not_refused(self) -> None:
+        for after in ("text", "string", "decimal"):
+            with self.subTest(after):
+                self.assertIsNone(self.backend.unbuilt_reason(field_type_step(after)))
+        plan = self.call("plan", {"artifact": self.forward(field_type_step("text"), field_type_step("string", 2, "text"))})
+        self.assertNotIn("unsupported_value_type", [s.get("reasonCode") for s in plan["steps"]], plan)
 
 
 class TestQuarantineJudgedOnTheHeldRelation(UndoSite):

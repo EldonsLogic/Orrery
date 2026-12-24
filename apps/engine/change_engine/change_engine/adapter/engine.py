@@ -2227,10 +2227,12 @@ class ChangeEngineAdapter:
                     self.store.append_journal(site.tenant_id, entry["artifactId"], entry["seq"], "compensate")
                     undo = self._undo_for(entry, counterpart, used)
                     retained = site.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
-                    if retained is not None and retained["definition"] != (undo.get("params") or {}).get("definition"):
-                        # BPL-033 (#917 round 2): the record would put back the retained definition while the engine ran
-                        # the undo's own; the two could differ with an equal export hash, so a human decides.
-                        raise RuntimeError("stored inverse differs from the retained definition at " + undo["pointer"])
+                    if retained is not None:
+                        # BPL-033 (Eldon's D3 on #917): the record puts back the definition the site put aside, so the
+                        # engine runs the undo with that one too, never the stored inverse's (a change of `provenance`
+                        # alone never reaches the site, so the two can differ). Every execute check runs on it.
+                        undo = {**undo, "params": {**(undo.get("params") or {}),
+                                                   "definition": copy.deepcopy(retained["definition"])}}
                     self._exec(site, undo, persist_storage=True, guard=guard)
                     status["status"] = "compensated"
                 else:

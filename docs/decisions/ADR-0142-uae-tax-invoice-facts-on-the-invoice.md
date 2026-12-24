@@ -11,6 +11,7 @@ Plan ID: CMP-046.
 - **Partner's answer on point 1** (2026-12-20, verbatim): "8. A with default answers written and optionally change it by user". The facts sit on each invoice. Code writes a default answer, and the user may change it.
 - **Sources** (accessed 2026-12-24 unless stated):
   - Federal Decree-Law No. 8 of 2017 on VAT and its amendments, English, "As published by the Ministry of Finance", marked "This is not an official Translation": https://tax.gov.ae/Datafolder/Files/Legislation/2025/Federal%20Decree-Law%20No.%208%20of%202017%20and%20amendments%20-%20publishing%2028%2011%202025.pdf (SHA-256 `264ef5003e5d5c79107ccf130ac60485bd6c69a06fc59957166ecbf49215f120`, fetched again with the same hash on 2026-12-24 for this revision). Its cover lists amendments up to Federal Decree-Law No. 16 of 2025, effective 2026-01-01. Read for this record:
+    - Art. 1: "Implementing States: The GCC States that are implementing a Tax law pursuant to an issued legislation, and as specified in the Executive Regulation of this Decree-Law."
     - Art. 3: "a standard rate of 5% Tax shall be imposed on any supply or Import". The cover gives the law's effect as "Effective from 1 Jan 2018".
     - Art. 25: the date of supply is "the earliest of" a list of dates, including the transfer of the goods, the completion of the services, and "(7) The date of receipt of payment or the date on which the Tax Invoice was issued".
     - Art. 26(1) and (4): periodic payments and consecutive invoices; a voucher's date of supply is "the date of issuance or supply thereafter".
@@ -18,7 +19,7 @@ Plan ID: CMP-046.
     - Art. 48(3), (4) and (8): a Registrant's supply in the State to another Registrant of crude or refined oil, natural gas or pure hydrocarbons, for resale or energy, is taxed on the recipient, if the recipient declared it in writing before the date of supply; the Cabinet may name other goods or services.
     - Art. 65, Art. 66 (a supply treated as made in an Implementing State gets a document "not labelled 'Tax Invoice'" and without tax) and Art. 67(1) ("within 14 days from the date of supply"; Art. 67(2) lets the Regulation set other periods).
     - Not read: the Arabic text, and whether a 2026 consolidation changes these articles (UNVERIFIED).
-  - Cabinet Decision No. 52 of 2017 (the Executive Regulation), English consolidation, the file named in [uae-tax-invoice.md](../compliance/uae-tax-invoice.md) (SHA-256 `04165149a9fde3b0bd2ed33476b244e2e31fdd838d701113347b0924655f8c97`, fetched again with the same hash on 2026-12-24; the server's certificate chain is incomplete, so the file was checked by its hash). Read: Art. 19 (tax due to the extent of a payment or an invoice, the rest later), Art. 59(1)(c), (f) and (l), 59(6) (summary tax invoice) and 59(13) (summary invoice within 14 days of the end of the month). The Arabic was not read.
+  - Cabinet Decision No. 52 of 2017 (the Executive Regulation), English consolidation, the file named in [uae-tax-invoice.md](../compliance/uae-tax-invoice.md) (SHA-256 `04165149a9fde3b0bd2ed33476b244e2e31fdd838d701113347b0924655f8c97`, fetched again with the same hash on 2026-12-24; the server's certificate chain is incomplete, so the file was checked by its hash). Read: Art. 19 (tax due to the extent of a payment or an invoice, the rest later), Art. 59(1)(c), (f) and (l), 59(6) (summary tax invoice) and 59(13) (summary invoice within 14 days of the end of the month) and 70(15) (p. 60: a GCC state is treated as an Implementing State only "Where the GCC State treats the State similarly as an Implementing State in its published legislation" and with "Full compliance with the provisions of the Common VAT Agreement"). The Arabic was not read.
   - Cabinet Decisions No. 91 of 2023 (electronic devices), 127 of 2024 (precious metals and stones) and 153 of 2025 (metal scrap), each adding goods to the domestic reverse charge: named in Eldon's review of #914 (2026-12-23; he read 91/2023 at tax.gov.ae, the other two only as search extracts). Not read for this record: UNVERIFIED.
   - Engine fields, read in a local copy of the accounting app's source (version not confirmed against the pin in `infra/dev/docker/engine-pins.json`, UNVERIFIED):
     - `Sales Invoice.tax_id` is fetched from `customer.tax_id` and is read only.
@@ -29,9 +30,9 @@ Plan ID: CMP-046.
 ## Decision
 
 ### 1. The six facts: fields, defaults, when they are filled and locked
-All six are custom fields on Sales Invoice. A seventh, hidden and read only, `custom_uae_answer_source`, records for each of the five answers whether code suggested the stored value, a person gave or cleared it, or nobody answered (Eldon's review of #916, change 4).
+All six are custom fields on Sales Invoice. A seventh, hidden and read only, `custom_uae_answer_source`, records for each of the five answers whether code suggested the stored value, a person gave or cleared it, or nobody answered (Eldon's review of #916, change 4). The server works this record out on every save and ignores a value sent by the client (PR #916 will make the code follow: at its head 06f83260 the save starts from the record value it carries).
 - **Form.** Each answer is the text `Yes` or `No` with a blank option, never a tick box. Blank means nobody answered.
-- **Copying.** `no_copy` is set, so a copy made in the form starts with the fields blank. The engine's Amend button and copies made by code keep the old answers: for an amendment, code asks all five answers again on its first save (blank, or a new suggestion), and the supply date stays as copied for the user to correct. A copy made by code keeps its answers and their record.
+- **Copying.** `no_copy` is set, so a copy made in the form starts with the fields blank. The engine's Amend button and copies made by code keep the old answers: for an amendment, code asks all five answers again on its first save (blank, or a new suggestion), and the supply date stays as copied for the user to correct. A copy made by code keeps its answers and their record, and the date of supply of the other invoice (a known gap, see Consequences).
 - **Locking.** `allow_on_submit` is off, so the engine refuses any change after posting.
 - **Which invoices.** Defaults are suggested only when the invoice's Company country resolves to exactly `AE`, by the same rule as the router. Credit and debit notes are left alone: their facts are slice 6, and the page refuses them (`uae_tax_note_unsupported`).
 
@@ -48,7 +49,7 @@ Partner side: form, copying, locking and scope are the coordinator's choice unde
 
 This is the stricter reading of the partner's words, and what Eldon proposed (his item 8 on #914).
 
-Partner side: Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, suggestions on the draft only, nothing filled at posting, a blank refused. The partner confirms or changes it in the morning.
+Partner side: Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, suggestions on the draft only, nothing filled at posting, a blank refused. Not chosen: B, defaults filled again at posting; C, defaults filled at print time; D, no defaults, every fact blank (see "Alternatives rejected"). The partner confirms or changes it in the morning.
 
 | Field | Fact (source) | Default | Why | Changed by the user to |
 |---|---|---|---|---|
@@ -57,19 +58,19 @@ Partner side: Coordinator's choice under the partner's overnight delegation (202
 | `custom_uae_reverse_charge` | Art. 59(1)(l) | `No` only when the buyer is **answered** `No` (not registered) and both the billing and the delivery address are in the UAE; otherwise **blank** | Between two UAE registrants reverse charge is ordinary trade for named goods (Decree-Law Art. 48(3), (8); the Cabinet Decisions above, UNVERIFIED). For a buyer or goods abroad, the place of supply decides. Since the registration default is never `No`, this suggestion appears only after a person answered `No`. | `Yes` posts, and the page refuses it with `uae_reverse_charge_unsupported` until slice 5. A blank is refused at posting (`uae_special_cases_missing`). |
 | `custom_uae_raised_by_buyer` | Art. 59(9) | `No` | A Sales Invoice is raised by the supplier in its own books. | `Yes`: the page refuses (`uae_buyer_raised_invoice_unsupported`) until slice 5. |
 | `custom_uae_agent_supply` | Art. 59(11) | `No` | The engine has no agent record for a sale. Selling as an agent is an exception the user knows about. | `Yes`: the page refuses (`uae_agent_invoice_unsupported`). |
-| `custom_uae_implementing_state_supply` | Art. 59(12) | `No` only when both the billing and the delivery address are in the UAE; otherwise **blank** | A supply to a buyer registered in another GCC state is outside the UAE (Art. 27(3)(b)(1)) and needs a document not labelled "Tax Invoice" (Art. 66). A missing delivery address is not the UAE. | `Yes`: the page refuses (`uae_implementing_state_supply_unsupported`). A blank is refused at posting. |
+| `custom_uae_implementing_state_supply` | Art. 59(12) | `No` only when both the billing and the delivery address are in the UAE; otherwise **blank** | Goods exported to a buyer registered for tax in an Implementing State are supplied outside the UAE (Art. 27(3)(b)(1)) and need a document not labelled "Tax Invoice" (Art. 66). An Implementing State is a GCC state that applies a tax law and that the Executive Regulation specifies (Art. 1). The English Regulation names none, so which states count today is UNVERIFIED. The Regulation's Art. 70(15) sets two conditions instead: the GCC state treats the UAE likewise in its published legislation, and fully complies with the GCC Common VAT Agreement; whether any state meets both today is UNVERIFIED. A missing delivery address is not the UAE. | `Yes`: the page refuses (`uae_implementing_state_supply_unsupported`). A blank is refused at posting. |
 
 Notes on the table:
 - **Addresses.** The country of each address is read from its Address record, only to choose a default, never printed from this read.
 - **Accountant.** The accountant may later relax a blank to `No` with a list of goods; until then every answer in doubt is asked.
 - **One date of supply.** One date cannot state an advance and the balance (Regulation Art. 19) or a summary invoice of several supplies (Art. 59(6), 59(13)). The page refuses an invoice with an allocated advance (`uae_advance_allocated_unsupported`) or with lines from more than one delivery note (`uae_several_deliveries_unsupported`) until the lawyer says which dates it must show.
-- **Who answered.** The hidden seventh field keeps, at posting, whether each answer came from code or a person (Eldon's item 8 on #914). A suggestion the user never touched posts as a suggestion; posting is the user's act on a form that shows it.
-- **A customer abroad.** `No` with a number on file is refused only for a customer whose billing address is in the UAE. For a customer abroad it may post, and the page does not print that foreign number as a TRN. A missing billing address counts as abroad for this check (coordinator's choice, to confirm); the page still refuses a buyer without an address (`uae_buyer_details_missing`).
+- **Who answered.** The hidden seventh field keeps, at posting, whether each answer came from code or a person (Eldon's item 8 on #914). A suggestion the user never touched posts as a suggestion; posting is the user's act on a form that shows it. Not chosen: refusing at posting any answer still marked as a code suggestion until a person confirms it. A draft posted from the list or by code can carry suggestions nobody looked at (a known gap, see Consequences).
+- **A customer abroad.** `No` with a number on file is refused unless the billing address is outside the UAE. For a customer abroad it may post, and the page does not print that foreign number as a TRN. A missing billing address, or one without a country, is not abroad: `No` with a number on file is refused at posting, and the message asks for the address. PR #916 will make the code follow: at its head 06f83260 a missing billing address still counts as abroad. The page still refuses a buyer without an address (`uae_buyer_details_missing`).
 - **Refusal words.** A blank special case is refused with the name of each blank field. Dates are read as the print reads them (a canonical date; a timestamp is refused). The registration field has help text too: "Yes only when the customer is registered for VAT in the UAE and its TRN is on the invoice. A VAT number from another country is not a TRN."
 
 The partner's own answer (2026-12-20) is "8. A with default answers written and optionally change it by user". The blank supply date departs from "default answers written": it is the one fact the system cannot know. The help texts, the 14-day warning, the two print refusals and the record of who answered go with the choice below.
 
-Partner side: Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, every default in doubt stays blank and is asked (Eldon's changes 1 and 2 on #914). The partner confirms or changes it in the morning.
+Partner side: Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, every default in doubt stays blank and is asked (Eldon's changes 1 and 2 on #914). Not chosen: B, the defaults of the first draft (registration from the TRN on file, every special case `No`). The partner confirms or changes it in the morning.
 
 **This narrows ADR-0125 item 5.** That item says "Nothing is assumed". Code may now suggest an answer on the draft. What stays: the page reads only stated answers, posting refuses a blank, and no answer is filled at posting or at print. ADR-0125 is not edited; this record is the narrowing.
 
@@ -80,17 +81,17 @@ Partner side: Coordinator's choice under the partner's overnight delegation (202
 
 C still misses services and payments made outside the invoice. B can print a false "no different supply date". A is the stricter choice. C can follow, with the accountant's and lawyer's answer, in its own change.
 
-**Field names.** The router's `custom_supply_date` and `custom_buyer_vat_registered` are renamed `custom_uae_supply_date` and `custom_uae_buyer_vat_registered`. A Blueprint field id that becomes a `custom_uae_` name would be taken by the adapter for a quarantined field and restored, hidden, or given a default or options (a pre-filled tax answer). So the engine adapter refuses every step that names such an id (`protected_subject`): at plan for adding a field, and before any write for every entity, field, relation and option step. A Blueprint must name such a field otherwise (for example `emirate`, not `uae_emirate`). Listing the seven in `contracts/engine-rigid-fields.json`, so that the Blueprint compiler refuses them too, is asked of Eldon (his lane).
-Partner side: Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, the engine adapter refuses every step that names a `custom_uae_` field; the line in the rigid-fields file is asked of Eldon. The partner confirms or changes it in the morning.
+**Field names.** The router's `custom_supply_date` and `custom_buyer_vat_registered` are renamed `custom_uae_supply_date` and `custom_uae_buyer_vat_registered`. A Blueprint field id that becomes a `custom_uae_` name would be taken by the adapter for a quarantined field and restored, hidden, or given a default or options (a pre-filled tax answer). So the engine adapter will refuse (PR #916) every entity, field, relation or option step that names such an id (`protected_subject`): at plan for adding a field, and before any write for every entity, field, relation and option step. A Blueprint must name such a field otherwise (for example `emirate`, not `uae_emirate`). Listing the seven in `contracts/engine-rigid-fields.json`, so that the Blueprint compiler refuses them too, is asked of Eldon (his lane).
+Partner side: Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, the engine adapter refuses every entity, field, relation or option step that names a `custom_uae_` field; the line in the rigid-fields file is asked of Eldon. The partner confirms or changes it in the morning.
 
 **Install scope.** The fields are installed on every site, by a patch that runs once per site, at install or at the migration that first sees it. A later change to the fields needs a new patch entry; a failed run is repaired with `run-patch --force`. The patch refuses to write when the accounting app's Sales Invoice table is missing. They are hidden from print. Outside a UAE company they stay blank and no code reads them.
 - Options:
   - A, every site (chosen);
   - B, only sites that hold a UAE company.
 - B misses a company that becomes a UAE company after the migration, which would then post invoices with no facts.
-- A adds six blank columns to Sales Invoice on Saudi and other sites. No print reads them.
+- A adds seven blank columns to Sales Invoice on Saudi and other sites. No print reads them.
 - The patch syncs the table on every run and refuses when a field has no column: the engine commits the field records before the table change, so a run whose table change failed would otherwise leave records without columns and report success the next time.
-- `migrate --skip-failing` can pass over a failed run: the engine runs it again at the next migration, and meanwhile a UAE company cannot post (fail closed). Adding the patch to `never_skip_patches`, as ERP-030 does (Eldon's change 9 on #916), needs a line in ERP-030's own test; it is left to a small follow-up.
+- `migrate --skip-failing` can pass over a failed run: the engine runs it again at the next migration, and meanwhile a UAE company cannot post (fail closed). If the field records were saved and the table change failed, every Sales Invoice save on that site may fail until the next migration (not run, UNVERIFIED). The patch is added to `never_skip_patches` in PR #916 (not yet at its head 06f83260, where `hooks.py:57` lists only ERP-030's patch).
 
 Partner side: coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm.
 
@@ -119,11 +120,11 @@ Partner side: coordinator's choice under the partner's overnight delegation (202
 - **Until the founders decide.** The pack carries no rate, and the router keeps refusing every standard-rated line (`uae_standard_rate_unavailable`). Nothing prints outside dev and test anyway (point 2).
 - **Evidence for the decision.** Decree-Law Art. 3 sets 5%, in force from 2018-01-01. Sources are above. The Arabic text was not read.
 - **Options:**
-  - **A (recommended).** Supersede the Q-657 line narrowly: one evidenced, optional `tax.standardVatRate` per pack, a fraction as text matching `^0\.[0-9]{1,4}$` (`"0.05"` for the UAE), allowed by the pack checks for exactly that path and pattern. A rate change is a new pack version. This keeps the rate with the country's other locked facts, under the pack's signing and pinning. Tier 3.
+  - **A (recommended by the coordinator; changes the pack schema and checks for all four countries).** Supersede the Q-657 line narrowly: one evidenced, optional `tax.standardVatRate` per pack, a fraction as text matching `^0\.[0-9]{1,4}$` (`"0.05"` for the UAE), allowed by the pack checks for exactly that path and pattern. A rate change is a new pack version. This keeps the rate with the country's other locked facts, under the pack's signing and pinning. Tier 3.
   - **B.** Rates stay outside packs. A later row decides where the router reads the rate, for example the engine's own tax template on the posted invoice, checked against a rate held in reviewed code. Eldon (review of #914): a rate in reviewed code, as worded here, conflicts with ADR-0031.
-  - **C (Eldon's, review of #914, 2026-12-23).** The way Saudi Arabia already works: the pack's `tax.taxCodesRef` names a reviewed file (`apps/engine/compliance/ksa/vat_treatments.json` for Saudi Arabia); the UAE pack has the same slot (`pending:ae_vat_treatments`). One reviewed UAE VAT file with the official source and start date, named by the pack, read by the router, with the rate checked at posting so that old invoices still print after a change. It leaves his answer to Q-657 as it is.
+  - **C (Eldon's, review of #914, 2026-12-23).** The pack's `tax.taxCodesRef` names a reviewed file (`apps/engine/compliance/ksa/vat_treatments.json` for Saudi Arabia). Saudi Arabia records its rate this way; its file is still a draft and no code follows the reference yet. The UAE pack has the same slot (`pending:ae_vat_treatments`). One reviewed UAE VAT file with the official source and start date, named by the pack, read by the router, with the rate checked at posting so that old invoices still print after a change. It leaves his answer to Q-657 as it is.
 
-Partner side: open founder question; not a coordinator's choice, because A would override Eldon's answer to Q-657. Until both founders choose, every standard-rated UAE invoice stays refused.
+Partner side: open founder question, Q-945 in `docs/open-questions.md` (the row reaches `main` with PR #926); not a coordinator's choice, because A would override Eldon's answer to Q-657. Until both founders choose, every standard-rated UAE invoice stays refused.
 
 ### 4. The router's own refusals stay
 These stay refused, as built in #886:
@@ -166,19 +167,19 @@ Partner side: coordinator's choice under the partner's overnight delegation (202
 Partner side: coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm.
 
 ### 7. The profit margin scheme (Art. 29(7))
-- A sale under the scheme is stated by a seventh Yes / No answer on the invoice, `custom_uae_profit_margin_scheme`, default `No`. `Yes` is refused, because this layout always prints the VAT amount and Executive Regulation Art. 29(7) asks for an invoice without it.
-- It is built with the special cases in slice 5. Until then the scheme is not detected, so a sale under it can print as an ordinary tax invoice with the VAT amount, which Art. 29(7) excludes. Nothing prints outside dev and test, and the seventh answer is a release condition (point 2).
+- A sale under the scheme is stated by a further Yes / No answer on the invoice, `custom_uae_profit_margin_scheme`, default `No`. `Yes` is refused, because this layout always prints the VAT amount and Executive Regulation Art. 29(7) asks for an invoice without it.
+- It is built with the special cases in slice 5. Until then the scheme is not detected, so a sale under it can print as an ordinary tax invoice with the VAT amount, which Art. 29(7) excludes. Nothing prints outside dev and test, and the profit margin answer is a release condition (point 2).
 - Options:
-  - A, a seventh answer later (chosen);
+  - A, the profit margin answer later (chosen);
   - B, add it now.
 - B widens this slice past the partner's six facts.
 
 Partner side: coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm.
 
 ### 8. What is fixed at posting, and whose rights apply
-- **Fixed at posting now.** The six answers, and the customer TRN the invoice carries (`tax_id`, read only, fetched from the customer). The UAE print reads only that TRN. (On `main`, the older print adapter falls back to the customer record when the invoice carries none, `bilingual_tax_invoice.py:1946`; the UAE route no longer takes that value.)
+- **Fixed at posting now.** The six answers, and the customer TRN the invoice carries (`tax_id`, read only, fetched from the customer). The UAE print will read only that TRN. (On `main`, the older print adapter falls back to the customer record when the invoice carries none, `bilingual_tax_invoice.py:1946`; the UAE route will stop taking that value (PR #916).)
 - **Read when the page is printed.** The company, its country, the addresses, the Arabic names and the rounding setting. They are read with the system's rights, not the reader's.
-- **Read to choose a default.** The country of the billing and delivery Address, read with the system's rights: anyone who can save a UAE invoice learns from a suggestion whether a named Address is in the UAE (one fact per save). Kept for the same later slice.
+- **Read to choose a default.** The country of the billing and delivery Address, read with the saving user's own rights; without the right to read it the answer stays blank and is asked. PR #916 will make the code follow: at its head 06f83260 the read still uses the system's rights.
 - **Before release.** A later slice keeps a copy of those party facts at posting and prints from it. It reads records with the printing user's own rights and fails closed on a refusal.
 - Options:
   - A, copy at posting and use the reader's rights (chosen, stricter);
@@ -210,6 +211,7 @@ Partner side: coordinator's choice under the partner's overnight delegation (202
   - the supply date rule (Decree-Law Art. 25 and 26): whether a supply date after the invoice date may be lawful (Art. 26(4), vouchers, "or supply thereafter"), and the 14-day rule of Art. 67 with the Regulation's exceptions (Art. 59(13), summary invoices);
   - which dates an invoice with an advance (Regulation Art. 19) or a summary invoice of several deliveries (Art. 59(6), 59(13)) must show;
   - whether a TRN on file is enough to state that the customer is registered, and how a foreign VAT number is kept apart from a TRN;
+  - which GCC states count as an Implementing State today; if none, whether the answer is always `No`;
   - the reverse-charge goods (Art. 48(3), (8) and the Cabinet Decisions above) and the Art. 29(7) wording.
 - **Native Arabic reader (ADR-0033):** every new label in this slice is unreviewed. Nothing prints outside dev and test until it is reviewed.
 - Nobody has agreed to any of this yet: not Eldon, not a lawyer, not an accountant.
@@ -230,11 +232,14 @@ Partner side: coordinator's choice under the partner's overnight delegation (202
 
   Refusing at posting is deliberate: the fields lock after posting, so a posted invoice without them could never print.
 - **Release.** No UAE invoice prints outside dev and test: the release switch stays `pending`.
-- **Field-name clash.** Closed in the adapter in this slice (point 1, "Field names"): every step that names a `custom_uae_` field is refused before any write. The compiler's own refusal waits for the line in `contracts/engine-rigid-fields.json` (Eldon's lane).
+- **Field-name clash.** Will be closed in the adapter by PR #916, before it merges (point 1, "Field names"): every entity, field, relation or option step that names a `custom_uae_` field is refused before any write; a `role.upsert` step is not covered (see PR #916). The compiler's own refusal waits for the line in `contracts/engine-rigid-fields.json` (Eldon's lane).
 - **Known gaps, kept for the security review:**
   - code that skips the engine's checks (`flags.ignore_validate`), a direct database write, or `db_set` can change or skip the facts; that is true of every engine check;
   - a company whose country is not exactly `AE` posts with no facts asked, and the router refuses its UAE print (`company_country_missing` or the neutral print's refusal);
-  - refusals at posting are shown in English only until the native review, as in the router.
+  - refusals at posting are shown in English only until the native review, as in the router;
+  - a copy made by code keeps the answers and the date of supply of the other invoice;
+  - a draft posted from the list or by code can carry suggestions that nobody looked at; the record shows them as given by code;
+  - wish of Eldon, 2026-12-24: advances and several deliveries are refused only at print, so such an invoice posts and can then never print; a warning on the draft would help (not built; for the PR #916 round).
 - **What follows:**
   - the line treatment field (point 6);
   - the party facts fixed at posting, and the reader's rights (point 8);

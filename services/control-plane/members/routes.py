@@ -1,5 +1,6 @@
-"""What the gateway hands member requests to (ADR-0159 item 5). It registers the routes, matches the host to the
-company, verifies the token with `IdentityService.verify_customer_token` and passes the claims on, nothing else."""
+"""What the gateway hands member requests to (ADR-0159, "What the gateway must do"). It registers the routes, matches
+the host to the company, verifies the token with `IdentityService.verify_customer_token` and passes the claims on,
+nothing else."""
 from .directory import MembersError
 
 STATUS = {"denied": 401, "MBR-001": 403, "MBR-002": 503, "MBR-003": 501}

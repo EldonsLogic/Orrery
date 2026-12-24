@@ -20,6 +20,8 @@ Plan IDs: WEB-010
 - Looked for a role store on main: none. ADR-0060 item 15 forbids code that writes assignments before the store's design is accepted; SEC-024 and ADR-0087 are open, and #1002, #1020 and #1046 carry the rules in front of it. So the change route refuses.
 - `services/control-plane/identity/` is untouched, because those three pull requests and #1013 edit it. The list of a company's invites is therefore a reader handed in from outside.
 - The record is ADR-0159; 0155 to 0158 are taken by open pull requests.
+- Checked: 34 server tests and 128 web tests pass. 25 server guards and 24 web guards were taken out one at a time on a copy; each turns a test red. The first round found three server guards without a test (staff realm, the reader's own role store fault, an empty role list); they have one now.
+- Looked at the real screen in a browser with the contract's example as the server: English and Arabic, light and dark, desktop and phone, and the three refusals. No sideways scrolling, no page error.
 
 ## Decisions
 - [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed)

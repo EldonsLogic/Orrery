@@ -1,4 +1,5 @@
-"""INF-006: every dependency file is watched by Dependabot and read by audit.yml. The lists went stale once."""
+"""INF-006: every dependency file is watched by Dependabot, and read by audit.yml unless it is a pyproject.toml
+(open version ranges; the engine image scan reads what is installed). The lists went stale once."""
 import re
 import subprocess
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[2]
 KINDS = (("pip", re.compile(r"requirements.*\.txt$|(?:^|/)pyproject\.toml$")), ("npm", re.compile(r"(?:^|/)pnpm-lock\.yaml$")))
 
-# Kinds that audit.yml does not read. When one is needed, extend the audit and KINDS first.
+# Other kinds that audit.yml does not read. When one is needed, extend the audit and KINDS first.
 UNREAD = re.compile(r"(?:^|/)(?:[^/]*requirements[^/]*\.in|constraints[^/]*\.txt|Pipfile(?:\.lock)?|poetry\.lock|uv\.lock|pdm\.lock|setup\.(?:py|cfg)"
                     r"|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|go\.mod|Cargo\.toml|Gemfile)$")
 

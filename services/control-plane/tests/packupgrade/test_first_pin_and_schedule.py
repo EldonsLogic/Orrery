@@ -2,6 +2,7 @@
 the accountant can stop first pins, and a roll-back names every company that is still on the pack. Fictional data."""
 import pytest
 
+from packupgrade import Actor, UpgradeError, session_ref
 from packupgrade.fakes import FakeRepoPacks
 from packupgrade.firstpins import FirstPins
 from pu_support import ACC, D1, D2, D3, FDR, PACKS, World, refused as pu, staff
@@ -243,3 +244,34 @@ def test_a_damaged_record_is_never_read_as_nobody_left(r, where, change):  # noq
     getattr(r.store, where)[("tenant-g1", "SA")].update(change)
     with pytest.raises(Exception):
         r.reg.companies_on("SA", "0.3.0", D3)
+
+
+# --- a session id that begins with `-` or `_` ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("first", ["-", "_"])
+def test_a_person_whose_session_id_begins_with_a_dash_or_an_underscore_can_act(first):
+    """Identity's ids are URL-safe base64, a contract `ref` begins with a letter or a digit."""
+    raw, m = first + "kX3vT9qLr0aBcDeFgHiJw", Market()
+    ref = session_ref(raw)
+    me = {"kind": "staff", "subject": FDR, "tokenId": ref}
+    sid = m.w.create(actor=Actor(FDR, ref))["schedule"]["id"]
+    assert m.w.hold(sid, actor=Actor(ACC, ref))["schedule"]["state"] == "held"
+    assert m.w.release(sid, actor=Actor(FDR, ref))["schedule"]["state"] == "scheduled"
+    m.w.at(1.5)
+    assert m.w.advance(sid, actor=Actor(FDR, ref))["schedule"]["moves"]["tenant-c1"]["status"] == "moved"
+    assert m.r.pin("tenant-c1")["changedBy"]["tokenId"] == ref == "jti:" + raw
+    assert m.r.reg.set_row("req:row-new", tenant_id="tenant-new", country="SA", site_class="sandbox",
+                           cohort="general", actor=me)["status"] == "written"
+    assert {e["actor"]["tokenId"] for e in m.w.audit.entries.values()} == {ref}
+    with pytest.raises(UpgradeError) as e:
+        m.w.create(actor=Actor(FDR, raw))  # the bare id: this is what the form is for
+    assert e.value.code == "PU-001"
+    refused(m.r.reg.raise_floor("req:floor-raw", country="SA", min_index_seq=3, actor={**me, "tokenId": raw}),
+            "actor_not_allowed", True)
+
+
+@pytest.mark.parametrize("nothing", [None, "", 7])
+def test_without_a_session_id_there_is_no_reference(nothing):
+    with pytest.raises(UpgradeError) as e:
+        session_ref(nothing)
+    assert e.value.code == "PU-001"

@@ -104,7 +104,7 @@ def _show(q, values: dict, lang: str) -> str:
     out = []
     for v in values.values():
         for x in v if isinstance(v, list) else [v]:
-            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{x:,}"
+            shown = labels.get(x) if not isinstance(x, (int, float)) or isinstance(x, bool) else f"{int(x) if x == int(x) else x:,}"
             if (shown or str(x)) not in out:
                 out.append(shown or str(x))
     return " / ".join(out)

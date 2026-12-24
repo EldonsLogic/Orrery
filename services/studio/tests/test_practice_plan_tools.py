@@ -277,6 +277,35 @@ def test_the_accountants_view_shows_the_figures_of_the_plan():
     assert [r["value"]["en"] for r in off["Tax and VAT"]["rows"] + off["E-invoicing"]["rows"]] == ["No", "None"]
 
 
+@pytest.mark.parametrize("name", PLANS)
+def test_the_list_of_accounts_is_promised_for_saudi_arabia_only(name):
+    bp = PLANS[name]
+    said = {s["title"]["en"]: s for s in accountant(bp)["sections"]}["Chart of accounts"]["text"]
+    if bp["company"]["country"] == "SA":
+        assert said == {"en": "The list of accounts comes with the Saudi settings of Seshna, outside this plan.",
+                        "ar": "يأتي دليل الحسابات مع إعدادات السعودية في Seshna، خارج هذه الخطة."}
+    else:
+        assert said == {"en": "The list of accounts is not in this plan. Seshna has one for Saudi Arabia; the one for your country is not ready yet.",
+                        "ar": "دليل الحسابات ليس ضمن هذه الخطة. لدى Seshna دليل للسعودية، أما دليل بلدك فليس جاهزًا بعد."}
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_e_invoicing_of_the_plan_is_never_shown_as_working(name):
+    bp = PLANS[name]
+    mode = bp["compliance"]["eInvoicing"]["mode"]
+    said = {s["title"]["en"]: s for s in accountant(bp)["sections"]}["E-invoicing"]["text"]
+    if mode == "none":
+        assert said is None
+    elif mode == "zatca_phase2":
+        assert said["en"] == ("Your plan sets phase 2. Seshna does not do phase 2 yet and sends no invoice to a tax authority. Today it has only the phase 1 "
+                              "QR code, not yet checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.")
+        assert said["ar"] == ("تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية بعد، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
+                              "الأولى فقط، ولم يُختبر بعد بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
+    else:
+        assert said == {"en": "Your plan sets this. Seshna does not send invoices to a tax authority yet. “Sandbox” means the plan is set for testing, not for live invoices.",
+                        "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+
+
 def test_a_rule_that_cannot_be_read_is_refused_and_never_left_out(monkeypatch):
     monkeypatch.setitem(accountant_rows.__globals__["VALUES"], "money", None)
     with pytest.raises(PracticeError, match="PRACTICE-PLAN accountant"):

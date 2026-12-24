@@ -118,15 +118,30 @@ describe('what the assistant may do', () => {
     expect([...host.querySelectorAll('dl')[0]!.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['91', '83', '8']);
     expect(host.textContent).toContain('the plan you approved for Al Noor Trading');
     expect(host.querySelectorAll('details')).toHaveLength(8);
+    expect(host.textContent).toContain('This is a list of the rights in your plan. Nothing runs from this page, and the part that applies these rights in the finished system is not built yet.');
+    expect(host.textContent).toContain('The assistant may use83');
+    expect(host.textContent).toContain('Some status changes also have steps that only a person may do, such as approving a large order. Choose “All actions” to see them.');
     expect([...host.querySelectorAll('details')].every((d) => d.textContent!.includes(messages.en.demoTools.says.never))).toBe(true);
     await choose('3');
     expect(host.querySelectorAll('details')).toHaveLength(fixture.tools.levels[3]!);
+    expect(host.querySelector('option[value="3"]')!.textContent).toBe(`Risk 3 of 4 (${fixture.tools.levels[3]})`);
+    const first = host.querySelector('details')!;
+    expect(first.querySelector('summary')!.textContent).toContain('Risk 3 of 4');
+    expect(first.querySelector('summary + div')!.textContent).toContain(messages.en.demoTools.level['3']);
+    expect(host.textContent).toContain('The assistant may prepare it. Nothing happens until a person confirms.');
     const orders = [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith('Sales order'))!;
     expect(orders.textContent).toContain('General manager, when one of your approval rules applies');
     expect(orders.textContent).toContain('Approve large order (only a person)');
     await choose('all');
     expect(host.querySelectorAll('details')).toHaveLength(91);
     expect(host.querySelector('form, button')).toBeNull(); // nothing runs from this page
+  });
+  it('speaks of steps for people only when the plan has one inside an action of the assistant', async () => {
+    const types = fixture.tools.types.map((type) => ({ ...type, actions: type.actions.map((a) => ({ ...a, moves: a.moves.map((m) => ({ ...m, person: false })) })) }));
+    serve(ok({ ...fixture.tools, types }));
+    await mount(<ToolsPage />);
+    expect(host.querySelectorAll('details')).toHaveLength(8);
+    expect(host.textContent).not.toContain('Some status changes');
   });
   it.each([
     ['the counts do not add up', { ...fixture.tools, total: 92 }],
@@ -174,6 +189,20 @@ describe('search as one role', () => {
     expect(host.querySelectorAll('li')).toHaveLength(0);
     expect(await axeClean()).toEqual([]);
   });
+  it('says that there may be more when the search stops at 20', async () => {
+    const hit = fixture.search.owner.hits[0]!;
+    serve(ok({ ...fixture.search.owner, hits: Array.from({ length: 20 }, (_, i) => ({ ...hit, id: `CUST-${i}` })) }));
+    await mount(<SearchPage />);
+    expect(host.querySelector('[role="status"]')!.textContent).toBe('The first 20 results. Type more of the name to narrow them.');
+  });
+  it('drops the results of the old role at once when the role changes', async () => {
+    serve(ok(fixture.search.owner));
+    await mount(<SearchPage />);
+    expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    await choose('purchasing');
+    expect(host.querySelectorAll('li')).toHaveLength(0);
+  });
   it('draws nothing when the answer is for another role than the one asked for', async () => {
     serve(ok(fixture.search.purchasing));
     await mount(<SearchPage />);
@@ -187,7 +216,9 @@ describe("the accountant's view", () => {
     await mount(<AccountantPage />);
     expect(f.mock.calls[0]![0]).toBe('/v1/demo/accountant');
     expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(fixture.accountant.sections.map((s) => s.title.en));
-    expect(host.textContent).toContain(messages.en.demoAccountant.signs);
+    expect(host.textContent).toContain('These are starting values of the plan, and nobody has checked them. Before a company puts in real data, an accountant checks and signs its tax and account settings. In this demo nobody signs.');
+    expect(host.textContent).toContain('Seshna does not send invoices to a tax authority yet.');
+    expect(host.textContent).toContain('the one for your country is not ready yet');
     expect(host.textContent).toContain('Total above AED 50,000.00');
     expect(host.textContent).toContain('No answer within 48 hours: it goes to Owner.');
     expect(host.querySelector('form, button, input, textarea, select')).toBeNull();

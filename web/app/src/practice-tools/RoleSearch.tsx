@@ -9,7 +9,7 @@ import practice from '../components/practice/Practice.module.css';
 import { recordHref } from '../records/href';
 import { Button, Select, TextField } from '../ui';
 import { leaveIfSignedOut, PlanState } from './PlanPage';
-import { search, type Found, type Loaded, type RoleWord } from './port';
+import { MOST, search, type Found, type Loaded, type RoleWord } from './port';
 import styles from './PlanTools.module.css';
 
 function Results({ data }: { data: Found }) {
@@ -22,7 +22,7 @@ function Results({ data }: { data: Found }) {
       <p className={practice.quiet}>
         {t('sees')}: {list(data.sees)}
       </p>
-      <p role="status">{data.hits.length ? t('found', { count: data.hits.length }) : t('nothing')}</p>
+      <p role="status">{data.hits.length ? t(data.hits.length === MOST ? 'first' : 'found', { count: data.hits.length }) : t('nothing')}</p>
       {data.hits.length ? (
         <ul className={practice.steps}>
           {data.hits.map((h) => (
@@ -75,6 +75,7 @@ export function RoleSearch() {
   };
   const as = (word: RoleWord) => {
     setRole(word);
+    setAnswer(null); // the old role's results must not stand under the new one
     void run(word, text);
   };
   return (

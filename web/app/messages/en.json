@@ -3738,9 +3738,9 @@
   "demoTools": {
     "title": "What Seshna may do",
     "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4.",
-    "list": "This is a list. Nothing runs from this page.",
+    "list": "This is a list of the rights in your plan. Nothing runs from this page, and the part that applies these rights in the finished system is not built yet.",
     "total": "Actions in your plan",
-    "assistant": "The assistant may prepare",
+    "assistant": "The assistant may use",
     "people": "Only a person may do",
     "levels": "Risk levels",
     "level": {
@@ -3754,13 +3754,13 @@
     "show": "Show",
     "showPeople": "Only a person may do ({count})",
     "showAll": "All actions ({count})",
-    "showLevel": "Level {level} ({count})",
+    "showLevel": "Risk {level} of 4 ({count})",
     "shown": "Actions shown: {count}. Open one to see who may do it and who approves it.",
-    "levelOf": "Level {level}",
+    "levelOf": "Risk {level} of 4",
     "says": {
       "reads": "The assistant may read this for a person whose role allows it.",
       "does": "The assistant may do this for a person whose role allows it.",
-      "asks": "The assistant prepares it. Nothing happens until a person confirms.",
+      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
       "never": "Only a person may do this. The assistant can't."
     },
     "roles": "Who may do it",
@@ -3768,7 +3768,8 @@
     "approvers": "Who approves it",
     "conditional": "when one of your approval rules applies",
     "moves": "Its steps",
-    "person": "only a person"
+    "person": "only a person",
+    "steps": "Some status changes also have steps that only a person may do, such as approving a large order. Choose “All actions” to see them."
   },
   "demoSearch": {
     "title": "Search",
@@ -3782,12 +3783,13 @@
     "found": "Results for this role: {count}",
     "results": "Results",
     "nothing": "Nothing found for this role. Try another name or another role.",
-    "matched": "Found in"
+    "matched": "Found in",
+    "first": "The first {count} results. Type more of the name to narrow them."
   },
   "demoAccountant": {
     "title": "For your accountant",
     "intro": "What the plan you approved for {company} sets for your books.",
-    "signs": "In real use your accountant signs each part that your plan sets. In this demo nobody signs.",
+    "signs": "These are starting values of the plan, and nobody has checked them. Before a company puts in real data, an accountant checks and signs its tax and account settings. In this demo nobody signs.",
     "applies": "Applies to",
     "when": "When",
     "always": "Every time",

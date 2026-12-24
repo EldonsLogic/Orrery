@@ -8,6 +8,10 @@ import { Badge, Button, Card, Icon, Mark } from '../../ui';
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
+import { onlineDemo } from '../../lib/live';
+import { PracticeState } from '../../home/PracticeState';
+import { WaitingCall } from '../practice/WaitingCall';
+import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
 import { LoadingMark } from '../marks/LoadingMark';
@@ -21,12 +25,17 @@ import styles from './Home.module.css';
 const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
+const FIRST = 5; // of what waits in the practice company; the approvals page lists all of it
+
+/** The exact amount: text as given, a number with the decimals its currency has. */
+const exact = ({ amount, currency }: Money) =>
+  typeof amount === 'string' ? amount : amount.toFixed(new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits);
 
 function Amount({ value, locale, ns, className }: { value: Money; locale: Locale; ns: NumberingSystem; className?: string }) {
   const t = useTranslations('home.currency');
   return (
     <span className={cx(styles.amount, className)}>
-      <bdi className={styles.figure}>{formatNumber(locale, Math.round(value.amount), ns)}</bdi>
+      <bdi className={styles.figure}>{figureText(exact(value), locale, ns)}</bdi>
       <span className={styles.currency}>{t.has(value.currency) ? t(value.currency) : value.currency}</span>
     </span>
   );
@@ -48,13 +57,14 @@ export function Sparkline({ values }: { values: ReadonlyArray<number> }) {
   );
 }
 
-function KpiTile({ kpi, locale, ns }: { kpi: Kpi; locale: Locale; ns: NumberingSystem }) {
+function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: NumberingSystem; label?: string }) {
   const t = useTranslations('home.kpis');
+  const tp = useTranslations('practiceHome');
   const up = (kpi.change ?? 0) >= 0;
   return (
     <li className={styles.tile}>
       <div className={styles.tileHead}>
-        <span className={styles.tileLabel}>{t(kpi.id)}</span>
+        <span className={styles.tileLabel}>{label ?? t(kpi.id)}</span>
         {kpi.trend ? <Sparkline values={kpi.trend} /> : null}
       </div>
       <div className={styles.tileValue}>
@@ -65,7 +75,16 @@ function KpiTile({ kpi, locale, ns }: { kpi: Kpi; locale: Locale; ns: NumberingS
         ) : (
           <Amount value={kpi.value} locale={locale} ns={ns} className={styles.kpiValue} />
         )}
+        {kpi.waiting ? <span className={cx(styles.caption, styles.under)}>{tp('entered')}</span> : null}
       </div>
+      {kpi.waiting ? (
+        <div className={styles.tileValue}>
+          <Amount value={kpi.waiting} locale={locale} ns={ns} className={styles.kpiValue} />
+          <span className={cx(styles.caption, styles.under)}>
+            <Icon name="statusWaiting" /> {tp('kpis.waiting')}
+          </span>
+        </div>
+      ) : null}
       <div className={styles.tileFoot}>
         {kpi.change !== undefined ? (
           <>
@@ -158,6 +177,11 @@ function ActivityList({ items, asOf, locale, ns }: { items: ReadonlyArray<Activi
 /** The owner's home: greeting, Ask Seshna, the build journey if not live, the month's figures, approvals, today and activity. */
 export function HomeScreen({ data, loading = false, company, person }: { data: HomeOverview | null; loading?: boolean; company: string; person: string }) {
   const t = useTranslations('home');
+  const tg = useTranslations('shell.group');
+  const tp = useTranslations('practiceHome');
+  // The online judge demo shows a sample company (WEB-062): nothing is live, nothing can be asked about its records and
+  // nothing waits for a real decision.
+  const demo = onlineDemo();
   const tc = useTranslations('chat.suggestions.owner');
   const locale = useLocale() as Locale;
   const [question, setQuestion] = useState('');
@@ -177,7 +201,16 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
   }, [reportInlineAsk]);
   const live = data?.buildState === 'live';
   const ns: NumberingSystem = data?.numberSystem === 'eastern_arabic' ? 'arab' : 'latn';
-  const date = data
+  const practice = data?.practice;
+  const mine = practice?.state === 'ready' ? practice : null;
+  const practiceLabel = (id: Kpi['id']) =>
+    mine ? tp(`kpis.${id === 'sales_month' ? (mine.vat ? 'salesNet' : 'sales') : id === 'receivables' ? (mine.vat ? 'receivablesVat' : 'receivables') : 'waiting'}`) : undefined;
+  // The count on the tile is what waits; the list may hold fewer, and only a count of zero says that nothing waits.
+  const waiting = data?.kpis.find((k) => k.id === 'awaiting_approval')?.value;
+  const waitingCount = waiting && 'count' in waiting ? waiting.count : 0;
+  const date = mine
+    ? tp('month', { month: periodText(mine.period, locale) })
+    : data && !practice
     ? new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', calendar: 'gregory', numberingSystem: ns, timeZone: 'UTC' } as Intl.DateTimeFormatOptions).format(new Date(`${data.asOf}T00:00:00Z`))
     : null;
 
@@ -186,19 +219,19 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       <div className={styles.hero}>
         <header className={styles.header}>
           <p className={styles.eyebrow}>
-            <span>{company}</span>
+            {company ? <span>{company}</span> : null}
             {date ? (
               <>
-                <span aria-hidden="true" className={styles.sep} />
+                {company ? <span aria-hidden="true" className={styles.sep} /> : null}
                 <span>{date}</span>
               </>
             ) : null}
           </p>
           <div className={styles.titleRow}>
             <h1 id="home-title" className={styles.title}>
-              {t('greeting', { name: person })}
+              {practice ? tp('welcome') : person ? t('greeting', { name: person }) : tg('welcome')}
             </h1>
-            {data ? (
+            {data && !demo && !practice ? (
               <Badge tone={live ? 'success' : 'neutral'} icon={<Mark upper="solid" lower={live ? 'solid' : 'outline'} size={16} />}>
                 {t(live ? 'status.live' : 'status.simulating')}
               </Badge>
@@ -208,32 +241,39 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
 
         {/* The chat screen owns the conversation; this entry takes the owner there. The input has no name, so the question
             never lands in the URL. Handing it to the chat composer is a follow-up (WEB-026 composer). */}
-        <form ref={ask} className={styles.ask} action="/chat/" method="get" role="search" aria-labelledby="ask-title">
-          <label id="ask-title" htmlFor="ask-input" className={styles.askLabel}>
-            <Mark tone="accent" upper="solid" lower="outline" size={20} />
-            <span>{t.rich('ask.title', { brand })}</span>
-          </label>
-          <div className={styles.askField}>
-            <input id="ask-input" className={styles.askInput} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={t(phone ? 'ask.placeholderShort' : 'ask.placeholder')} autoComplete="off" />
-            <Button type="submit" className={styles.askButton}>
-              <span>{t('ask.submit')}</span>
-              <Icon name="arrowUp" />
-            </Button>
-          </div>
-          <ul className={styles.chips} aria-label={t('ask.suggestions')}>
-            {(['cash', 'approvals', 'sales'] as const).map((k) => (
-              <li key={k}>
-                <Link href="/chat/" className={styles.chip}>
-                  {tc(k)}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <p className={styles.caption}>{t.rich('ask.hint', { brand })}</p>
-        </form>
+        {demo ? null : (
+          <form ref={ask} className={styles.ask} action="/chat/" method="get" role="search" aria-labelledby="ask-title">
+            <label id="ask-title" htmlFor="ask-input" className={styles.askLabel}>
+              <Mark tone="accent" upper="solid" lower="outline" size={20} />
+              <span>{t.rich('ask.title', { brand })}</span>
+            </label>
+            <div className={styles.askField}>
+              <input id="ask-input" className={styles.askInput} value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={t(phone ? 'ask.placeholderShort' : 'ask.placeholder')} autoComplete="off" />
+              <Button type="submit" className={styles.askButton}>
+                <span>{t('ask.submit')}</span>
+                <Icon name="arrowUp" />
+              </Button>
+            </div>
+            <ul className={styles.chips} aria-label={t('ask.suggestions')}>
+              {(['cash', 'approvals', 'sales'] as const).map((k) => (
+                <li key={k}>
+                  <Link href="/chat/" className={styles.chip}>
+                    {tc(k)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.caption}>{t.rich('ask.hint', { brand })}</p>
+          </form>
+        )}
       </div>
 
-      {data && !live ? (
+      {practice && practice.state !== 'ready' ? (
+        <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message, again: practice.again } : { kind: practice.state }} retry={() => window.location.reload()} />
+      ) : null}
+      {mine ? <WaitingCall count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
+
+      {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
           <h2 id="journey-title" className={styles.sectionTitle}>
             {t('journey.title')}
@@ -250,13 +290,13 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
         <section aria-labelledby="kpi-title">
           <div className={styles.sectionHead}>
             <h2 id="kpi-title" className={styles.sectionTitle}>
-              {t('kpis.title')}
+              {mine ? tp('month', { month: periodText(mine.period, locale) }) : t('kpis.title')}
             </h2>
-            {data.simulated ? <span className={styles.caption}>{t('kpis.simulated')}</span> : null}
+            {data.simulated && !mine ? <span className={styles.caption}>{t('kpis.simulated')}</span> : null}
           </div>
           <ul role="list" className={styles.tiles} tabIndex={0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
-              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} />
+              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} />
             ))}
           </ul>
         </section>
@@ -268,16 +308,16 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             <Card as="section" aria-labelledby="approvals-title" className={styles.panel}>
               <div className={styles.panelHead}>
                 <h2 id="approvals-title" className={styles.sectionTitle}>
-                  {t('approvals.title')}
+                  {mine ? tp('approvals.title') : t('approvals.title')}
                 </h2>
-                <p className={styles.caption}>{t.rich('approvals.intro', { brand })}</p>
+                <p className={styles.caption}>{mine ? `${tp('approvals.intro')}${mine.vat && data.approvals.length > 0 ? ` ${tp('approvals.vat')}` : ''}` : t.rich('approvals.intro', { brand })}</p>
               </div>
               {data.approvals.length === 0 ? (
-                <p className={styles.body}>{t('approvals.empty')}</p>
+                <p className={styles.body}>{waitingCount > 0 ? t('approvals.unlisted', { count: waitingCount, n: formatNumber(locale, waitingCount, ns) }) : t('approvals.empty')}</p>
               ) : (
                 <ul role="list" className={styles.rows}>
-                  {data.approvals.map((a) => {
-                    const title = t(`approvals.kind.${a.kind}`, { ref: keep(a.ref) });
+                  {(mine ? data.approvals.slice(0, FIRST) : data.approvals).map((a) => {
+                    const title = t(`approvals.kind.${t.has(`approvals.kind.${a.kind}`) ? a.kind : 'other'}`, { ref: keep(a.ref) });
                     return (
                       <li key={a.id} className={styles.row}>
                         <div className={styles.rowMain}>
@@ -285,17 +325,24 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                           <span className={styles.rowMeta}>
                             {a.party[locale]} · {a.reason[locale]}
                           </span>
-                          <StatusMark status="drafted" size={16} className={styles.rowStatus} />
+                          {mine ? null : <StatusMark status="drafted" size={16} className={styles.rowStatus} />}
                         </div>
                         <Amount value={a.amount} locale={locale} ns={ns} className={styles.rowAmount} />
-                        <Link href="/chat/" className={cx(button.root, button.secondary, button.sm, styles.review)} aria-label={t('approvals.reviewLabel', { item: title })}>
-                          {t('approvals.review')}
-                        </Link>
+                        {demo ? null : (
+                          <Link href="/chat/" className={cx(button.root, button.secondary, button.sm, styles.review)} aria-label={t('approvals.reviewLabel', { item: title })}>
+                            {t('approvals.review')}
+                          </Link>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
               )}
+              {mine && data.approvals.length > 0 ? (
+                <Link href="/approvals/" className={styles.textLink}>
+                  {tp('approvals.all', { count: formatNumber(locale, waitingCount, ns) })}
+                </Link>
+              ) : null}
             </Card>
           ) : null}
           <div className={styles.side}>

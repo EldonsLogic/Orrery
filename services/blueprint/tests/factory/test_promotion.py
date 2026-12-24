@@ -1,4 +1,4 @@
-"""BPL-017 promotion: a named reviewer who is not the requester turns a sandbox draft into a candidate (ADR-0034,
+"""BPL-017 promotion: a named reviewer, not the requester or an approver, turns a sandbox draft into a candidate (ADR-0034,
 ADR-0065 item 7). Drafts are made by the real drafter through the PLT-026 fake port; no live model calls."""
 import copy
 import json
@@ -256,7 +256,7 @@ def test_copy_that_changes_while_the_pending_record_is_written_is_not_promoted(m
 
 
 def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
-    monkeypatch.setattr(T.D, "covered_by", lambda need, cid: ["field.visits"])
+    monkeypatch.setattr(T.A, "covered_by", lambda need, cid: ["field.visits"])
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "library_covers_the_need", tmp_path)["hits"] == ["field.visits"]
 
@@ -268,7 +268,7 @@ def test_promotion_refused_when_the_library_gained_the_component_id_for_another_
         f = tmp_path / "repo" / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"id": cid, "provides": []}), encoding="utf-8")
-    monkeypatch.setattr(T.D, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(T.A, "REPO", tmp_path / "repo")
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "reserved_or_existing_component_id", tmp_path)["hits"] == ["field.visit_checklist"]
 
@@ -280,6 +280,17 @@ def test_promotion_works_after_the_record_was_sealed_again_under_a_new_key(made)
     s._keys["k2"], s._active = b"n" * 32, "k2"
     T.CR.ask(s, T.CR.gap(), T.CR.T3, tenant=T.CR.TEN2)
     assert s.get(T.CR.RID)["seal"] != old and p.promote(made[1], LATER).status == "promoted"
+
+
+def test_a_candidate_stores_personal_data_until_a_person_says_otherwise(made):
+    d, review, promoter = made
+    p, _ = promoter()
+    assert p.source.get(T.CR.RID)["draft"]["manifest"]["dataHandling"]["storesPersonalData"] is False   # not taken over
+    out = p.promote(review, LATER)
+    assert out.status == "promoted", out.reason
+    for folder in (d, out.candidate_dir):
+        m = json.loads((folder / "component" / "manifest.json").read_text(encoding="utf-8"))
+        assert m["dataHandling"] == {"storesPersonalData": True, "sendsDataToModels": False, "promotableToLibrary": False}
 
 
 @pytest.mark.parametrize("now,at", [("1999-01-01T00:00:00Z",) * 2, ("junk", None), (None, None)])

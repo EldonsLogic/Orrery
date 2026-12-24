@@ -742,8 +742,12 @@ class Scheduler:
             code = exc.code if isinstance(exc, ScheduleRefused) else (
                 "port_refused" if isinstance(exc, ModelCallRefused) else "run_failed")
             detail = exc.code if isinstance(exc, ModelCallRefused) else ""
+            cut_off = None                                        # the stop signal that ended the look below
             if meter is not None and gate.stop is None and not isinstance(exc, HARD_STOP):
-                gate.check(now)                                   # stopped since the last step that asked (ALP-025)
+                try:
+                    gate.check(now)                               # stopped since the last step that asked (ALP-025)
+                except BaseException as signalled:                # a stop signal meanwhile: record the end first
+                    cut_off = signalled
             if gate.stop is not None:                             # whatever the agent raised after it was stopped
                 code, detail = gate.stop
             cost = meter.settled() if meter is not None else 0
@@ -754,13 +758,15 @@ class Scheduler:
                 log.error("run %s failed and its failure was not audited", run_id)
                 code, detail = "audit_unavailable", code
             with self._lock:
-                if code in SELF_CAUSED:                           # outages, timeouts and refusals never count
+                if code in SELF_CAUSED and cut_off is None:       # outages, timeouts and refusals never count
                     self._fails[sid] = self._fails.get(sid, 0) + 1
                 if self._fails.get(sid, 0) >= MAX_FAILURES and self._s[sid].active:
                     try:
                         self._suspend(sid, "repeated_failures")
                     except ScheduleRefused:
                         log.error("schedule %s suspended without an audit record", sid)
+            if cut_off is not None:
+                raise cut_off
             if isinstance(exc, HARD_STOP):
                 raise
             return RunRecord(run_id, sid, slot, "failed", code, detail, cost)

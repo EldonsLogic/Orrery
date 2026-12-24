@@ -92,7 +92,7 @@ class SourceKillSwitch:
             while ids in self._open:
                 left = min(until, self._open[ids]) - time.monotonic()
                 if left <= 0:
-                    raise KillSwitchUnreadable("no answer")       # logged by the lookup that is stuck
+                    raise KillSwitchUnreadable("no answer")       # logged by the lookup that is stuck, if there is one
                 self._turn.wait(left)
             self._open[ids] = until                               # before the start: a stop signal may end this wait
             try:

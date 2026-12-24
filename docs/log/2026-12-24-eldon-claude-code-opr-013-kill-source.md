@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 Author: eldon
-Tool and model: claude-code / Claude Opus 5.6
+Tool and model: claude-code / Claude Opus 5.6 (commits 1 and 2), Claude Sonnet 5.6 (commit 3), Claude Opus 5.6 (commit 4)
 Plan IDs: OPR-013
 
 ## Summary
@@ -29,15 +29,22 @@ OPR-013 slice: the kill switch is really read. `SourceKillSwitch` looks up the p
 - `python3 -m pytest services/operate/tests -q -n 2`: 4039 passed, 1 skipped. 40 of the 42 new or changed test cases failed on a2e64bdd6 (two of them only because the thread code did not exist there); the other two hold on both. 21 rules removed one at a time: each removal failed a test.
 - This PR's tests and `kill_switch.py` with `schedule.py` of main at 49f96f2c6: 78 failed, 63 passed (the 49 under Results was not reproduced).
 
+## Second small round (commit 3, Claude Sonnet 5.6)
+- The re-check of cdba25c78 gave RULES 42 PASS; the findings of the first review are closed. CI was red because the stop-signal test sent its one signal once, and it can land just before the wait; it now sends it until it is handled. The late-answer test has a wider time budget. No product code changed.
+
+## Third round (line-by-line and second read)
+- A stop signal during the extra look after a failed run now still records the end of the run, without counting towards suspension (new test). ADR-0064 item 10, the README and one code comment say more exactly what happens.
+- `python3 -m pytest services/operate/tests -q -n 2`: 4041 passed, 1 skipped. Still open, as before this PR: a stop signal while the end entry itself is being written can lose that entry.
+
 ## Decisions
 - None by an agent. D-4 (agent-least-privilege section 20: the maximum age of a cached grant or kill-switch answer) stays open for the founders. This slice keeps no answer, which holds under any age they choose; a cache, if they ever allow one, belongs in the source.
 - A grant that is revoked, replaced, expired or unreadable is treated as section 8 says: slot dropped, run stopped, schedule not suspended, and the next slot runs after a renewal.
 
 ## Residual risks
-- Waiting for a turn counts against the limit. When two ticks look up the same agent and the store takes more than a fraction of `LOOKUP_TIMEOUT_S`, a healthy run can be refused or failed, and the log says the source gave no answer.
+- Waiting for a turn counts against the limit. When two ticks look up the same agent and the store takes more than a fraction of `LOOKUP_TIMEOUT_S`, a healthy run can be refused or failed, and the log says the source gave no answer, or has no line when the time ran out while waiting for the turn.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-OPR-013: a real source over the flag store and the grant store (it must give up after the time it is told), the time to effect of each level (D-6, ALP-037), host wiring, the real notifier (PLT-005) and owner notification. An alert to a person when a source hangs needs an alerting port, which does not exist. Before a real source is connected: limit unanswered lookups across agents (a tick of N due agents can cost N times `LOOKUP_TIMEOUT_S` and N threads).
+OPR-013: a real source over the flag store and the grant store (it must give up after the time it is told), the time to effect of each level (D-6, ALP-037), host wiring, the real notifier (PLT-005) and owner notification. An alert to a person when a source hangs needs an alerting port, which does not exist. Before a real source is connected: limit unanswered lookups across agents (a tick of N due agents can cost N times `LOOKUP_TIMEOUT_S` and N threads). The host asks the switch and the grant again before it puts the drafts of a finished run into the review queue.

@@ -276,3 +276,22 @@ def test_answers_that_are_late_only_together_count_as_switched_off(monkeypatch):
     ks.source.flag = lambda *args: (time.sleep(0.4 if args[0] == "platform" else 0), flag(*args))[1]
     ks.source.grant = lambda *args: (time.sleep(0.4), grant(*args))[1]
     assert RunGate(ks, "t_a", "agent_1").check(0) == NO_ANSWER
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, Cancelled])
+def test_a_stop_signal_during_the_look_after_a_failure_still_records_the_end_of_the_run(error, monkeypatch):
+    s, clock, events, _, ks = make()
+    sch = s.create(OWNER, **RICH)
+
+    def interrupt(*_):
+        raise error
+
+    def agent(ctx):
+        call(ctx)
+        monkeypatch.setattr(ks, "engaged", interrupt)
+        raise RuntimeError("the agent's own error")
+    with pytest.raises(error):
+        at_day(s, clock, 0, agent)
+    assert [e["type"] for e in runs(events)] == ["agent.run_started", "agent.run_failed"]
+    assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) > 0
+    assert sch.id not in s._fails                                     # it may have been a stop: not counted

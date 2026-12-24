@@ -72,6 +72,10 @@ The online demo now has every page in one menu, questions and payment reminders 
 - ADR-0141: Eldon's answers of 2026-12-24 (comment on #943): items 3, 4, 5, 10 and 11, the ground, the monthly limit at the provider, and who deletes the host.
 - #946 at 13bd9a399: the notice is one component, used above the passcode and under "More". #951 at c90717380. #954 at 20fc45315: six pages of examples
   (notifications, invoice and receipt, files, email and messages, memory, platform controls) are in the menu; a bell in the demo's header leads to the notifications.
+- A busy service: every page asks again by itself for about half a minute, and one line above it says so. No press is needed.
+- The line above a page of the practice company begins with the name on the approved plan (`GET /v1/demo/company`).
+- The practice package remembers the digests of the last 200 plans that passed its check: an approval takes 103 ms of processor time (404 before), a new company 614
+  (1,034), the list of actions 17 (118). The hourly clean-up also deletes the counts per address of earlier days.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

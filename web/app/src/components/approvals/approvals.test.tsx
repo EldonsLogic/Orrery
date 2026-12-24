@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import ApprovalsPage from '../../app/(app)/approvals/page';
+import { BUSY_MS, BUSY_TRIES } from '../../demo/patient';
 import { messages, type Locale } from '../../i18n';
 import built from '../practice/fixture.json';
 import released from '../practice/fixture-released.json';
@@ -303,8 +304,8 @@ describe('a service that is busy', () => {
     await pass(200);
     expect(busy).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain('Many people');
-    await pass(10_000);
-    expect(busy).toHaveBeenCalledTimes(4);
+    await pass(BUSY_MS * BUSY_TRIES);
+    expect(busy).toHaveBeenCalledTimes(BUSY_TRIES + 1);
     expect(host.textContent).toContain('Many people are here now.');
     expect(host.querySelector('a[href^="/chat"]')).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => reply(first)));

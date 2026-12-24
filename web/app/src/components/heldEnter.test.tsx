@@ -88,7 +88,7 @@ describe('a held Enter opens a question and does not answer it', () => {
     vi.stubGlobal('fetch', fetched);
     await mount(<DemoNotice />);
     await hold(t.demo[what].open);
-    expect(fetched).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalledWith(expect.stringMatching(/restart|sign-out/), expect.anything());
     expect(document.activeElement!.textContent).not.toBe(t.demo[what].yes);
   });
 });

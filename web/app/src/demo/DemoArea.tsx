@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { AppShell } from '../components/shell/AppShell';
 import { GroupNotice } from '../components/shell/GroupNotice';
@@ -11,6 +11,7 @@ import type { SessionState } from '../lib/session';
 import { forgetVisit } from '../records/planData';
 import { demoLeave, demoSession } from './api';
 import { DemoNotice as NoticePoints } from './DemoNotice';
+import { busyNow, watchBusy } from './patient';
 import styles from './Demo.module.css';
 
 // What the screens read to draw themselves for an owner. It grants nothing: the service decides from the cookie alone.
@@ -28,6 +29,21 @@ function tellOtherTabs(): void {
     localStorage.setItem(LEFT, '1');
     localStorage.removeItem(LEFT);
   } catch { /* no storage: another tab asks for the session itself when it is looked at */ }
+}
+
+/** While the service is busy and a page asks it again by itself. Always there, so that a screen reader hears the words come. */
+function BusyLine() {
+  const t = useTranslations('demo');
+  const busy = useSyncExternalStore(watchBusy, busyNow, () => false);
+  return (
+    <div role="status" className={styles.busy}>
+      {busy ? (
+        <>
+          <Icon name="statusWaiting" size="sm" /> {t('busy')}
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -89,6 +105,7 @@ export function DemoNotice() {
           </div>
         )}
       </div>
+      <BusyLine />
       <GroupNotice />
     </div>
   );

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchReview, livePort } from '../approval/live';
 import { tryOrder } from '../approval/tryOrder';
 import { fetchDraft } from '../components/blueprint/LiveBlueprint';
-import { demoNext } from './api';
+import { demoNext, WAIT_MS } from './api';
 import { approveItems, readCompany } from './company';
 import { BUSY_MS, BUSY_TRIES, patientFetch } from './patient';
 
@@ -29,17 +29,21 @@ describe('a busy service', () => {
     ['the approval page', () => fetchReview(live)],
     ['a decision', () => livePort(live, () => '123456').decide({} as never)],
     ['a tried order', () => tryOrder(live, 'discount', '5')],
-    ['the next steps', () => demoNext()],
     ['the practice company', () => readCompany('practice', () => true)],
     ['an approval in it', () => approveItems(['A'], 'd')],
-  ] as const)('%s: is asked again three times, with the same request, and then no more', async (_name, read) => {
+  ] as const)('%s: is asked again for half a minute, with the same request, and then no more', async (_name, read) => {
     answers = [busy];
     await after<unknown>(read());
     const calls = vi.mocked(fetch).mock.calls;
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(BUSY_TRIES + 1);
     for (const call of calls) expect(call).toEqual(calls[0]);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(BUSY_TRIES + 1);
+  });
+  it('the next steps: within the time that a call of the chat may take', async () => {
+    answers = [busy];
+    await after(demoNext());
+    expect(fetch).toHaveBeenCalledTimes(WAIT_MS / BUSY_MS);
   });
   it('gives the first answer that is no such refusal', async () => {
     for (const refusals of [1, 2, 3]) {

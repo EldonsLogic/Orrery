@@ -8,6 +8,21 @@
   margin-block: calc(var(--main-pad-block) * -1) var(--main-pad-block);
 }
 
+/* Many judges at once: one calm line while the page asks again by itself. Out of the way while there is nothing to say. */
+.busy {
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .busy {
+  line-height: var(--text-small-line-ar);
+}
+
+.busy:empty {
+  position: absolute;
+}
+
 /* A band under the group's line starts a little below it. */
 .block:has(> p) {
   padding-block-end: var(--space-1_5);

@@ -16,7 +16,7 @@ from .practice.accountant import accountant_rows
 from .practice.ask import IDS, answer, ask, choice_request, open_words, read_ask, read_choice
 from .practice.find import find
 from .practice.reminders import reminders
-from .practice.tool_list import tool_rows
+from .practice.tool_list import company_name, tool_rows
 
 ASK_BYTES = 4000  # one question of 300 characters, each written the longest way
 
@@ -79,6 +79,10 @@ class Answers:
         status, out = self._worked_out(space, make)
         self._log("asked", space=space.sid[:8], status=status, kind=out.get("kind", ""), by=out.get("by", ""), ms=round((time.monotonic() - began) * 1000))
         return self._json(status, out)
+
+    def _company(self, env) -> tuple:
+        """The name on the plan this judge approved, for the line above every page of the practice company."""
+        return self._json(200, {"company": company_name(self._approved_plan(self._space(env)))})
 
     def _of_plan(self, rows, env) -> tuple:
         """What `rows` lists of the approved plan alone."""

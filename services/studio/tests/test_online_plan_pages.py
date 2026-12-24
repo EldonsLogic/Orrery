@@ -105,3 +105,24 @@ def test_nobody_gets_an_answer_about_another_judges_company(make):
     assert b.approve().status == 200
     assert all(b"Zebra" not in r.raw and "زيبرا" not in json.dumps(r.json, ensure_ascii=False) for r in all_three(a))
     assert all(r.json["company"]["en"] == "Zebra Company" for r in all_three(b)) and online.content_digest(plan_of(a)) != online.content_digest(plan_of(b))
+
+
+# ---- the name in the line above the pages
+NAME = "/v1/demo/company"
+
+
+def test_the_name_is_the_one_on_the_plan_this_judge_approved(make):
+    app = make(Provider())
+    b = approved(app)
+    r = b.call("GET", NAME)
+    assert r.status == 200 and r.headers["Cache-Control"] == "no-store" and r.json == {"company": plan_of(b)["company"]["legalName"]}
+
+
+def test_the_name_needs_a_session_our_origin_our_host_and_an_approved_plan(make):
+    app = make(Provider())
+    b, other = approved(app), Browser(app, ip="203.0.113.77").sign_in()
+    assert Browser(app).call("GET", NAME).status == 401 and b.call("POST", NAME, {}).status == 404
+    assert b.call("GET", NAME, HTTP_ORIGIN="https://evil.test").status == b.call("GET", NAME, HTTP_SEC_FETCH_SITE="cross-site").status == 403
+    assert b.call("GET", NAME, HTTP_HOST="evil.test").status == 421
+    r = other.call("GET", NAME)
+    assert (r.status, r.json["error"]["code"]) == (409, "not_approved") and b"Noor" not in r.raw

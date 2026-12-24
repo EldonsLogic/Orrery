@@ -12,6 +12,7 @@ import { fixtureSession } from '../../lib/session';
 import { fixtureHomePort } from '../../home/port';
 import ConsoleLayout from '../../app/(staff)/console/layout';
 import { DemoArea } from '../../demo/DemoArea';
+import { BUSY_MS, patientFetch } from '../../demo/patient';
 import { fixtureRequests } from '../../factory/fixture';
 import { actionState } from '../../factory/model';
 import { fixturePort } from '../../factory/port';
@@ -217,6 +218,34 @@ describe('staff console', () => {
     for (const p of ['type', 'keep', 'ai'] as const) expect(host.textContent).toContain(messages.en.demo.notice[p].text);
     expect(host.textContent!.split(messages.en.shell.group.notice.team)).toHaveLength(2); // once
     expect(host.textContent).toContain('inside');
+  });
+  it('begins the line of a practice page with the name on the approved plan, and of no other page', async () => {
+    fetched.mockImplementation(async (url: unknown) => new Response(String(url).endsWith('/company') ? '{"company":{"en":"Zebra Trading","ar":"زيبرا للتجارة"}}' : '{"signedIn":true}', { status: 200 }));
+    for (const locale of ['en', 'ar'] as const) {
+      const line = <Providers initialLocale={locale}><GroupNotice /></Providers>;
+      path.now = '/reports/';
+      await mount(line);
+      expect(host.querySelector('strong bdi')!.textContent).toBe({ en: 'Zebra Trading', ar: 'زيبرا للتجارة' }[locale]);
+      expect(host.textContent).toContain(messages[locale].shell.group.notice.practice);
+      path.now = '/console/';
+      await mount(line);
+      expect(host.textContent).toBe(messages[locale].shell.group.notice.team);
+    }
+  });
+  it('says once that the demo is busy, while a page asks it again', async () => {
+    await mount(layout);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const busy = () => new Response('{"error":{"code":"busy"}}', { status: 429 });
+    let answer = busy;
+    fetched.mockImplementation(async () => answer());
+    expect(host.textContent).not.toContain(messages.en.demo.busy);
+    let asked: Promise<unknown>[] = [];
+    await act(async () => { asked = [patientFetch('/a', {}), patientFetch('/b', {})]; await vi.advanceTimersByTimeAsync(BUSY_MS); });
+    expect(host.textContent!.split(messages.en.demo.busy)).toHaveLength(2);
+    answer = () => new Response('{}', { status: 200 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(BUSY_MS * 2); await Promise.all(asked); });
+    expect(host.textContent).not.toContain(messages.en.demo.busy);
+    vi.useRealTimers();
   });
   it('leads to the notifications by a bell with a name and no number, in the demo only', async () => {
     const bell = () => host.querySelector('header a[href^="/notifications"]');

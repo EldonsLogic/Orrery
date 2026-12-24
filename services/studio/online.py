@@ -604,7 +604,7 @@ class App(Answers):
                  ("POST", "/v1/demo/practice/release"): self._release,
                  ("GET", "/v1/demo/reminders"): self._reminders, ("POST", "/v1/demo/ask"): self._ask,
                  ("GET", "/v1/demo/tools"): partial(self._of_plan, tool_rows), ("GET", "/v1/demo/accountant"): partial(self._of_plan, accountant_rows),
-                 ("POST", "/v1/demo/search"): self._find,
+                 ("POST", "/v1/demo/search"): self._find, ("GET", "/v1/demo/company"): self._company,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/demo/sign-out"): self._sign_out,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,

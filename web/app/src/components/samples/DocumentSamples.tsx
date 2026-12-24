@@ -34,7 +34,7 @@ function Sheet({ html, title }: { html: string; title: string }) {
       {narrow ? (
         <div className={styles.size}>
           <Button variant="secondary" onClick={() => setFull(!full)}>{t(full ? 'fit' : 'fullSize')}</Button>
-          {full ? <p className={practice.note}>{t('sideways')}</p> : null}
+          {full ? <p className={practice.quiet}>{t('sideways')}</p> : null}
         </div>
       ) : null}
       <div dir="rtl" role="region" aria-label={title} tabIndex={0} className={styles.paper} style={scale ? { blockSize: `${HEIGHT * scale}px`, overflow: 'hidden' } : undefined}>

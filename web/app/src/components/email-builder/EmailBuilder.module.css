@@ -253,15 +253,6 @@
   cursor: not-allowed;
 }
 
-@media (pointer: coarse) {
-  .tool,
-  .segment,
-  .chip {
-    min-block-size: var(--touch-target);
-    min-inline-size: var(--touch-target);
-  }
-}
-
 .palette {
   display: flex;
   flex-wrap: wrap;
@@ -281,6 +272,17 @@
   font-family: var(--font-body);
   font-size: var(--text-small-size);
   cursor: grab;
+}
+
+/* After the rules above: a later rule of the same weight would win over this one. */
+@media (pointer: coarse) {
+  .segment,
+  .rowName,
+  .tool,
+  .chip {
+    min-block-size: var(--touch-target);
+    min-inline-size: var(--touch-target);
+  }
 }
 
 .segment:focus-visible,

@@ -232,3 +232,15 @@ describe('preview line heights follow the email language, not the screen languag
     }
   });
 });
+
+describe('touch targets', () => {
+  it('sizes every builder control for touch, after the rules that size it for a mouse', () => {
+    const css = readFileSync(new URL('./EmailBuilder.module.css', import.meta.url), 'utf8');
+    const at = css.indexOf('@media (pointer: coarse)');
+    const block = css.slice(at, css.indexOf('\n}', at));
+    for (const name of ['.segment', '.rowName', '.tool', '.chip']) {
+      expect(block).toContain(name);
+      expect(at, name).toBeGreaterThan(css.indexOf(`\n${name} {`));
+    }
+  });
+});

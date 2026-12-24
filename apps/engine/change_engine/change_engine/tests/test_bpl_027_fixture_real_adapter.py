@@ -1712,6 +1712,133 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             f.clear_cache(doctype="Customer")
             self.assertFalse(f.db.exists("Custom Field", "Customer-custom_hand_note"))
 
+    def test_18c_two_fields_removed_and_one_added_in_one_change_go_back_with_compiled_lists(self) -> None:
+        """#985 H1 on the engine. The compiler writes the fields a change adds, restores or removes at the end of the
+        reorder's lists in two different orders (forward in list order, the inverse's `previousOrder` sorted). v2 adds
+        `zone_c` and `area_c` (list order not sorted), v3 removes both and adds `route_c`; then v3 goes back (refused
+        before the fix: our write left zone_c before area_c, the inverse lists area_c first), v2 goes back, v2 applies
+        again (its `previousOrder` lists them sorted, our undo left them in list order) and goes back again."""
+        self.need("applied")
+        from change_engine.adapter.engine import ARTIFACT_SCHEMA_VERSIONS
+
+        def revise(base: dict, edit) -> dict:
+            bp = next_revision(base)
+            edit(next(e for e in bp["entities"] if e["id"] == "customer")["fields"])
+            return bp
+
+        def new(fid: str) -> dict:
+            return {"id": fid, "type": "string", "labels": {"en": fid.replace("_", " ").title(), "ar": "حقل"}}
+
+        def two(fields: list) -> None:
+            fields.insert(3, new("zone_c"))
+            fields.insert(4, new("area_c"))
+
+        def swap(fields: list) -> None:
+            fields[:] = [x for x in fields if x["id"] not in ("zone_c", "area_c")]
+            fields.insert(3, new("route_c"))
+
+        v2 = revise(self.bp, two)
+        v3 = revise(v2, swap)
+        fwd2 = compile_revision(v2, self.bp, list(ARTIFACT_SCHEMA_VERSIONS))
+        fwd3 = compile_revision(v3, v2, list(ARTIFACT_SCHEMA_VERSIONS))
+        ro3 = [st["params"] for st in fwd3["steps"] + fwd3["inverse"]["steps"] if st["kind"] == "field.reorder"]
+        self.assertEqual((ro3[0]["order"][-2:], ro3[1]["previousOrder"][-2:]), (["zone_c", "area_c"], ["area_c", "zone_c"]), ro3)
+        self.assertEqual([st["kind"] for st in fwd3["steps"]], ["field.add", "field.reorder", "field.quarantine", "field.quarantine"])
+        self.assertEqual(self._apply3(fwd2, "idemp_bpl033_c255_h1_v2")["status"], "applied")
+        out = self._apply3(fwd3, "idemp_bpl033_c255_h1_v3")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self._assert_blueprint_order(self._customer(v3))
+        self.assertTrue({"custom_zone_c", "custom_area_c"} <= self._engine_order()[2])
+        self._back3(fwd3, "idemp_bpl033_c255_h1_v3_back")
+        self._assert_blueprint_order(self._customer(v2))
+        hidden = self._engine_order()[2]
+        self.assertIn("custom_route_c", hidden)
+        self.assertFalse({"custom_zone_c", "custom_area_c"} & hidden, hidden)
+        self._back3(fwd2, "idemp_bpl033_c255_h1_v2_back")
+        self._assert_blueprint_order(self._customer(self.bp))
+        self.assertEqual(self._apply3(fwd2, "idemp_bpl033_c255_h1_v2_again")["status"], "applied")
+        self._assert_blueprint_order(self._customer(v2))
+        self.assertFalse({"custom_zone_c", "custom_area_c"} & self._engine_order()[2])
+        back = self._back3(fwd2, "idemp_bpl033_c255_h1_v2_again_back")
+        self.assertEqual(back["exportHash"], self.state["applied"]["exportHash"], "rollback did not reach v1")
+        self._assert_blueprint_order(self._customer(self.bp))
+
+    def test_18d_a_person_s_save_inside_the_field_order_write_ends_clean_with_no_hold(self) -> None:
+        """#985 L2 on the engine. A person's form layout save (a second real session) commits after the guarded writer read
+        its `target_before` and before the write's own locking read. The target read before the intent and the setter row
+        read after the run differ: before the fix that alone held the type (`RECOVERY_REQUIRED`, no tool clears it).
+        Now the write stops before writing: FAILED_CLEAN, the step is refused `definition_conflict`, the add is
+        compensated, the site is ready, nothing is held and the person's order stays. Our last order is put back at the
+        end (by hand, as the runbook's way out)."""
+        self.need("applied")
+        import frappe.database  # type: ignore[import-not-found]
+        from change_engine.adapter.frappe_backend import _FieldDeploymentAdapter
+
+        name = "Customer-main-field_order"
+        ours = self._engine_order()[1]
+        self.assertIsNotNone(ours)
+        listed = json.loads(ours)
+        i, j = listed.index("custom_vat_number"), listed.index("custom_phone")
+        listed[i], listed[j] = listed[j], listed[i]
+        person = json.dumps(listed)
+        fwd = self._field_add(self._field_revision(self.bp, "race_d", 2), self.bp)
+        real_apply, real_target = _FieldDeploymentAdapter.apply_property_setter, _FieldDeploymentAdapter.read_apply_target
+        targets: list = []
+
+        def target(dep, kind, doctype, name_, fieldname=None, property_name=None):
+            out = real_target(dep, kind, doctype, name_, fieldname, property_name)
+            if property_name == "field_order":
+                targets.append(out)
+            return out
+
+        def a_person_saves_first(dep, doctype, fieldname, property_name, value, property_type="Data"):
+            if property_name == "field_order":
+                conf = dep._frappe.conf
+                other = frappe.database.get_db(host=conf.db_host, port=conf.db_port, user=conf.db_user or conf.db_name,
+                                               password=conf.db_password, cur_db_name=conf.db_name, socket=conf.db_socket)
+                try:
+                    other.sql("UPDATE `tabProperty Setter` SET value = %s, modified = NOW(6) WHERE name = %s", (person, name))
+                    other.commit()
+                finally:
+                    other.close()
+            return real_apply(dep, doctype, fieldname, property_name, value, property_type)
+
+        def held_rows() -> set:
+            with site_db() as f:
+                return {(d, s) for d, s in f.db.sql("SELECT deployment_id, status FROM `tabChange Engine Audit` "
+                                                    "WHERE doctype = %s", ("Customer",)) if s in ("RECOVERY_REQUIRED", "PREPARED")}
+
+        held_before = held_rows()
+        res = self.adapter.call("plan", ctx("0.3.0"), {"artifact": fwd})
+        self.assertEqual([st["disposition"] for st in res["result"]["steps"]], ["ok", "ok"], res)
+        try:
+            with mock.patch.object(_FieldDeploymentAdapter, "apply_property_setter", a_person_saves_first), \
+                    mock.patch.object(_FieldDeploymentAdapter, "read_apply_target", target):
+                out = self.adapter.call("apply", ctx("0.3.0"), {"idempotencyKey": "idemp_bpl033_c255_l2", "artifact": fwd,
+                                                                 "planToken": res["result"]["planToken"],
+                                                                 "approvals": self.FWD_APPROVALS})["result"]
+            with site_db() as f:  # the setter row as `read_apply_target` reads it (name, value, modified as text)
+                now = tuple(tuple(str(v) for v in row) for row in f.db.sql(
+                    "SELECT name, value, modified FROM `tabProperty Setter` WHERE doc_type = %s AND (field_name IS NULL OR "
+                    "field_name = '') AND property = %s ORDER BY name", ("Customer", "field_order")) or ())
+            print("BPL-033 #985 L2 target before the intent:", targets, "setter row after the run:", now)
+            # one read: the writer knows nothing was written and does not compare again; the old rule compared it with
+            # `now` and held the type
+            self.assertEqual(len(targets), 1, targets)
+            self.assertNotEqual(targets[0], now)
+            self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+            self.assertEqual(out["error"]["details"], {"stepSeq": 2, "reasonCode": "definition_conflict"}, out)
+            self.assertEqual(out["exportHash"], self.state["applied"]["exportHash"])
+            self.assertEqual(held_rows(), held_before, "a deployment on Customer is held")
+            after = self._engine_order()
+            self.assertEqual(after[1], person)
+            self.assertIn("custom_race_d", after[2])
+        finally:
+            with site_db() as f:
+                f.db.sql("UPDATE `tabProperty Setter` SET value = %s WHERE name = %s", (ours, name))
+                f.db.commit()
+        self.assertEqual(self._engine_order()[1], ours)
+
     def test_19_a_field_order_a_person_set_is_refused_and_left_as_it_was(self) -> None:
         """A person moves two of our fields in the form layout tool, which writes the type's field order the way the engine
         does it (frappe v15.131.0 custom/doctype/customize_form/customize_form.py:299-307: a type-level setter, not system

@@ -162,6 +162,13 @@ FIELD_ORDER_PROPERTY = "field_order"
 _FIELD_ORDER_MODE = "field_order"
 
 
+class RefusedBeforeWrite(Exception):
+    """#985 L2: raised by a db adapter's `apply_property_setter` BEFORE it wrote anything in that call (the field order's
+    last locking read found a row another session committed after this writer's baseline). The rollback then discards
+    nothing of ours, so the failure is clean even though the target no longer reads as `target_before` did: another
+    session changed it, not this write."""
+
+
 def execute_field_order_deployment(
     db: Any,
     deployment_id: str,
@@ -502,6 +509,7 @@ def _run_property_setter_deployment(
         # Step 4: Applies Property Setter via native frappe.make_property_setter or db adapter
         apply_error: Optional[str] = None
         main_committed = False
+        refused_unwritten = False
         try:
             if hasattr(db, "apply_property_setter") and callable(getattr(db, "apply_property_setter", None)):
                 db.apply_property_setter(
@@ -564,10 +572,11 @@ def _run_property_setter_deployment(
                         )
                     if hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
                         frappe.db.commit()
-        except Exception:
+        except Exception as exc:
             # The raw error stays in the log.
             logger.exception("Property Setter apply for %s raised", deployment_id)
             apply_error = "partial_apply" if main_committed else "apply_failed"
+            refused_unwritten = field_order and isinstance(exc, RefusedBeforeWrite) and not main_committed
 
         # A failed apply leaves uncommitted writes: they are rolled back before any outcome is recorded, and a
         # session that cannot be relied on is never finalized (the intent stays as the hold).
@@ -590,8 +599,8 @@ def _run_property_setter_deployment(
         if apply_error:
             # A failure is clean only when the target reads back as it was before the intent (the commit of a
             # write that raised may still have gone through).
-            clean = not main_committed and target_unchanged(
-                target_before, read_apply_target(db, "property_setter", doctype, None, fieldname, property_name))
+            clean = not main_committed and (refused_unwritten or target_unchanged(
+                target_before, read_apply_target(db, "property_setter", doctype, None, fieldname, property_name)))
             outcome = {
                 "deployment_id": deployment_id,
                 "status": "FAILED_CLEAN" if clean else "RECOVERY_REQUIRED",

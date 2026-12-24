@@ -1771,6 +1771,7 @@ class ChangeEngineAdapter:
     def _exec(
         self, site: SiteRecord, step: dict[str, Any], persist_storage: bool = True, guard: Callable[[], None] | None = None,
         backend_step: dict[str, Any] | None = None, legacy_report: dict[str, Any] | None = None,
+        run_steps: list[dict[str, Any]] | None = None,
     ) -> None:
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         segs = _segs(pointer)
@@ -1783,6 +1784,8 @@ class ChangeEngineAdapter:
                 guard()
             if legacy_report is not None:  # slice 3, fix round 1 (M1): compared with the engine row at the write
                 self.frappe_backend.execute_step(site.tenant_id, backend_step or step, legacy_report=legacy_report)
+            elif kind == "field.reorder" and run_steps is not None:  # #985 H1: the running artifact's own fields
+                self.frappe_backend.execute_step(site.tenant_id, backend_step or step, run_steps=run_steps)
             else:
                 self.frappe_backend.execute_step(site.tenant_id, backend_step or step)
         cfg = site.config
@@ -2178,7 +2181,8 @@ class ChangeEngineAdapter:
                 guard()  # before the step: a worker that lost its lease must not start one
             try:
                 entry_j["legacyReport"] = self._legacy_report(site, step)  # slice 3: what compensation puts back
-                self._exec(site, step, persist_storage=True, guard=guard, legacy_report=entry_j["legacyReport"])
+                self._exec(site, step, persist_storage=True, guard=guard, legacy_report=entry_j["legacyReport"],
+                           run_steps=artifact["steps"])
             except _LeaseLost:
                 raise
             except Exception as exc:
@@ -2227,7 +2231,8 @@ class ChangeEngineAdapter:
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
 
         if failure:
-            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, guard)
+            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, guard,
+                             run_steps=artifact["steps"])
             return
 
         if self._take_fault("finalize"):
@@ -2302,7 +2307,10 @@ class ChangeEngineAdapter:
         comp_fault: bool,
         counterpart: dict[str, Any] | None,
         guard: Callable[[], None] | None = None,
+        run_steps: list[dict[str, Any]] | None = None,
     ) -> None:
+        """`run_steps`: every step of the artifact being compensated; an undo `field.reorder` leaves out the fields they add
+        or remove (#985 H1), never only the journal's (the phase 15 quarantines may not have run)."""
         used: set[int] = set()
         try:
             for entry in reversed(journal):
@@ -2338,7 +2346,8 @@ class ChangeEngineAdapter:
                     # Fix round 2 (Eldon's change 2): the engine row must still be what the fix wrote (readers too),
                     # compared before the write and under the report engine's locks; a person's change since holds the run.
                     self._exec(site, undo, persist_storage=not record_only, guard=guard, backend_step=on_engine,
-                               legacy_report=entry["step"]["params"]["definition"] if legacy is not None else None)
+                               legacy_report=entry["step"]["params"]["definition"] if legacy is not None else None,
+                               run_steps=run_steps)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"

@@ -163,20 +163,46 @@ while a hand-made field is inserted after it (`insert_after`) is refused, never 
 is read again, uncached.
 A person's order is kept; the plan refuses the step (`definition_conflict`) at plan, at readiness and in the writer under its
 locks (again just before the write as a locking read, one `get_values ... for_update` that sees the latest committed rows
-even when the type has no setter yet): a field order setter whose value none of our `APPLIED` field order
-deployments stored (a person's form layout save; before our first write on that type, any such save on a type with custom
-fields writes one), ours with our Blueprint fields moved since, our stamp with no setter left (a layout reset), or, before any
-setter, one of our fields with an `insert_after` of its own (or, on a type we made, its fields out of the record's order). A
-label edit in the form layout tool after our write does not change the setter (the tool writes it only when the order
-changes). A change that lands between the writer's baseline and its write leaves the deployment held (fails closed).
+even when the type has no setter yet): a field order setter that is not the order our LAST `APPLIED` field order deployment
+stored (each stores its place among ours, `fieldOrderSeq`, taken under the writer's locks; a stamp with no place, or two at
+the top place with different values, is refused too): a person's form layout save (before our first write on that type, any
+such save on a type with custom fields writes one), or an older order of ours set again; ours with our Blueprint fields
+moved since; our stamp with no setter left (a layout reset); or, before any setter, one of our fields with an `insert_after`
+of its own (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
+type, or one that is not type level, are refused the same way (`definition_conflict`, not retryable). A label edit in the
+form layout tool after our write does not change the setter (the tool writes it only when the order changes).
+The fields the running artifact's own `field.add` and `field.quarantine` steps name do not count in the comparison with
+`previousOrder` (#985 H1): the compiler lists the fields a change adds, restores or removes at the end of `order` and
+`previousOrder` in two different orders (forward in list order, the inverse's `previousOrder` sorted), so without this an
+undo, a compensation or a re-add of such a field was refused. The witness that no person moved one of exactly those fields
+is the setter being our last stamp, checked first. On a type we made with no setter yet there is no stamp, so there every
+field counts, the artifact's own too, and the step is judged only when it writes. So, on such a type, these are refused
+(`definition_conflict`): an undo that must write while one of its own restored fields stands out of the sorted order, and a
+field removed (no reorder step, so no stamp) then added back at another place. The rule is unit-tested offline; these two
+cases follow from it by reading the code and are not run as scenarios (the bench class has no such type). The #985 review
+asked to leave the artifact's own fields out there too, but no stamp proves who moved them.
+A person's save that lands after the writer's checks and before its write (in the window between the writer's baseline and
+the write's own locking read) stops the write before it writes: the deployment ends `FAILED_CLEAN` (the writer is told
+nothing was written in that call, `RefusedBeforeWrite`), the step is refused `definition_conflict`, the apply is compensated,
+the site stays `ready`, nothing is held and the person's order stays. When that write is the undo reorder inside a
+compensation, the refusal stops the compensation and the site ends `recovery_required` (the `dep_fo_` row still holds
+nothing). Before #985 the writer then saw its target changed
+since its read before the intent (taken before the person's save) and held the type with no tool to clear it; bench
+test_18d shows on the real engine that the two differ and that the run now ends clean. Still held (fails closed): when the
+locking read itself fails (for example a lock wait timeout) and a person's save commits meanwhile, the writer cannot tell
+that nothing was written, compares as before and holds the type.
 What goes back: the inverse writes the base revision's Blueprint order; it does not restore the engine's earlier order (v1's
 fields carry no `insert_after`, so the engine sorts them its own way until the first reorder), and our setter row stays. The
 revert endpoint refuses a `dep_fo_` deployment before any hold (`adapter_rollback_only`): a field order goes back only by
 the adapter's rollback. Known limits: the drift check is content only (no `modified`); a person with bench rights who copies
-one of our stored values into the setter passes as ours; once a person's order is on a type, every later field add there is
-refused until the person's order is put back to our stored one. Removing the person's row works only on a type where we
+our last stored value into the setter passes as ours; once a person's order is on a type, every later field add there is
+refused until the person's order is put back to our last stored one (any order-changing save in the form layout tool
+triggers this, and so, by the engine source the reviewer read but not run on the bench, does adding a field there). Removing the person's row works only on a type where we
 never wrote an order (afterwards a reset reads like a lost write and is refused too). The type-we-made branch is covered
 offline only; the bench class has no such type.
+Not told to the owner yet (#985 L4): before approving, nothing says that taking a field add back hides the field and keeps
+its values, or that the undo can be refused after someone saved the form layout. That owner text is part of slice S4b, in
+English and Arabic; this slice does not build it.
 
 **The way on for the owner** (fix round 1; these go into the owner sentences of S4b, in English and Arabic):
 - The rollback of a revision that holds the fix is refused: to undo its other steps, make a new forward change that

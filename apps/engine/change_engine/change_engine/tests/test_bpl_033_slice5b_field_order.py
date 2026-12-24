@@ -528,3 +528,373 @@ def test_a_reorder_that_does_not_name_one_entity_list_is_a_conflict(change):
     step = _reorder(V1, V1, "phone")
     assert not field_order_conflict(step)
     assert field_order_conflict({**step, **change})
+
+
+# ------------------------------------------------------------------ #985 fix round 1: lists from the real compiler
+# H1 (with M1): the compiler writes the fields a change adds, restores or removes at the END of `order` and `previousOrder`,
+# forward in list order, in the inverse's `previousOrder` sorted. The steps below are the real compiler's (BPL-004), on the
+# trading fixture with Customer as the simulated site holds it (the sample build's rev 1 fields), grafted into the sample
+# artifact's envelope as `_forward_add` does (the site's base hash is the sample's, not the fixture's).
+def _compiler():
+    from change_engine.adapter.engine import ARTIFACT_SCHEMA_VERSIONS
+    from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
+    from change_engine.tests.test_erp_046_component_binding import _make_initial_build
+
+    compile_blueprint, Registry = bpl027._import_compiler()
+    reg = Registry.from_manifests([json.loads(p.read_text(encoding="utf-8"))
+                                   for p in sorted((bpl027.SERVICES_BP_DIR / "fixtures" / "registry").glob("*.json"))])
+    mapping = json.loads(bpl027.MAPPING.read_text(encoding="utf-8"))
+    # the fixture's notes on its other Customer fields, which this Customer does not have; nothing else is changed
+    mapping["unmapped"] = [u for u in mapping["unmapped"] if u["blueprintEntity"] != "customer"]
+    bp = json.loads(bpl027.FIXTURE.read_text(encoding="utf-8"))
+    bp.pop("integrations", None)  # they map the fixture's `customer.city`
+    cust = next(s for s in _make_initial_build()["steps"] if s["pointer"] == "/entities/customer")["params"]["definition"]
+    bp["entities"] = [copy.deepcopy(cust) if e["id"] == "customer" else e for e in bp["entities"]]
+    assert [f["id"] for f in cust["fields"]] == V1
+
+    def compile_(target, base):
+        out = compile_blueprint(target, reg, mapping, environment="sandbox", base=base,
+                                artifact_schemas=list(ARTIFACT_SCHEMA_VERSIONS))
+        assert out.ok, [str(e) for e in out.errors]
+        return out.artifact
+
+    return bp, cust, compile_
+
+
+def _revise(bp, edit):
+    bp = copy.deepcopy(bp)
+    bp["meta"]["revision"] += 1
+    edit(next(e for e in bp["entities"] if e["id"] == "customer")["fields"])
+    return bp
+
+
+def _new(fid):
+    return {"id": fid, "type": "string", "labels": {"en": fid.title(), "ar": "حقل"}}
+
+
+def _compiled(compile_, target, base, rev):
+    """The compiled forward and inverse steps of `base` -> `target`, in the sample envelope at revision `rev`."""
+    compiled = compile_(target, base)
+    assert compiled["artifactSchema"] == "0.3.0", compiled["artifactSchema"]
+    art = copy.deepcopy(bound())
+    old = {"hash": "sha256:" + f"{rev:x}" * 64, "revision": rev} if rev > 1 else art["blueprint"]["base"]
+    new = {"hash": "sha256:" + f"{rev + 1:x}" * 64, "revision": rev + 1}
+    art["blueprint"].update(base=old, target=new)
+    art["steps"], art["postConditions"] = copy.deepcopy(compiled["steps"]), []
+    art["inverse"]["blueprint"].update(base=new, target=old)
+    art["inverse"]["steps"], art["inverse"]["postConditions"] = copy.deepcopy(compiled["inverse"]["steps"]), []
+    return _seal(art)
+
+
+def _reorders(art):
+    return [s["params"] for s in art["steps"] + art["inverse"]["steps"] if s["kind"] == "field.reorder"]
+
+
+def _remove_two_add_route(fields):
+    fields[:] = [f for f in fields if f["id"] not in ("vat_number", "phone")]  # list order vat_number, phone: not sorted
+    fields.insert(1, _new("route"))
+
+
+def _remove_two_add_route_art():
+    bp, _, compile_ = _compiler()
+    fwd = _compiled(compile_, _revise(bp, _remove_two_add_route), bp, 1)
+    (f_ro, i_ro) = _reorders(fwd)
+    assert (f_ro["order"][-2:], i_ro["previousOrder"][-2:]) == (["vat_number", "phone"], ["phone", "vat_number"]), (f_ro, i_ro)
+    assert [s["kind"] for s in fwd["steps"]] == ["field.add", "field.reorder", "field.quarantine", "field.quarantine"]
+    return fwd
+
+
+def _refused(result, code="definition_conflict"):
+    assert result["status"] == "rejected" and result["error"]["details"]["reasonCode"] == code, result
+    assert {s["status"] for s in result["steps"]} == {"not_run"}, result
+
+
+def test_985_h1_remove_two_fields_and_add_one_then_its_rollback_goes_back():
+    """Refused before the fix (`definition_conflict`, nothing run): the inverse's `previousOrder` lists the two restored
+    fields sorted, while our write left them in list order."""
+    a = _site()
+    fwd = _remove_two_add_route_art()
+    assert _run(a, fwd)[1]["result"]["status"] == "applied"
+    assert _blueprint_order(a, ["customer_name", "route", "credit_limit", "vat_number", "phone"])
+    back = _run(a, fwd, "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    _, held, hidden = _engine(a)
+    assert _blueprint_order(a, V1) and "custom_route" in hidden and not {"custom_vat_number", "custom_phone"} & hidden
+    assert held is not None
+
+
+def test_985_h1_a_step_failing_after_the_reorder_ends_compensated_never_recovery_required(monkeypatch):
+    """The first quarantine (after the reorder) fails clean: compensation runs the inverse reorder, whose `previousOrder`
+    tail is sorted. Before the fix it was refused there and the site ended `recovery_required`."""
+    a = _site()
+    fwd = _remove_two_add_route_art()
+    real = engine_backend.FrappeRuntimeBackend.execute_step
+
+    def fail_quarantine(self, tenant_id, step, *args, **kwargs):
+        if step.get("kind") == "field.quarantine" and step["pointer"].endswith("/phone"):
+            raise engine_backend.FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        return real(self, tenant_id, step, *args, **kwargs)
+
+    monkeypatch.setattr(engine_backend.FrappeRuntimeBackend, "execute_step", fail_quarantine)
+    out = _run(a, fwd)[1]["result"]
+    assert (out["status"], out["site"]["state"]) == ("compensated", "ready"), out
+    assert [s["status"] for s in out["steps"]][:3] == ["compensated", "compensated", "failed"], out
+    _, held, hidden = _engine(a)
+    assert _blueprint_order(a, V1) and "custom_route" in hidden and held is not None
+
+
+def test_985_m1_a_middle_field_removed_then_added_again_applies_and_goes_back():
+    """`previousOrder` puts the re-added field last while our setter keeps it where it stood: refused before the fix,
+    as if a person had changed the layout."""
+    bp, cust, compile_ = _compiler()
+    a = _site()
+    v2 = _revise(bp, lambda fs: fs.insert(2, _new("zone")))
+    v3 = _revise(v2, lambda fs: fs.pop(1))  # vat_number
+    v4 = _revise(v3, lambda fs: fs.insert(1, copy.deepcopy(cust["fields"][1])))
+    arts = [_compiled(compile_, v2, bp, 1), _compiled(compile_, v3, v2, 2), _compiled(compile_, v4, v3, 3)]
+    assert [s["kind"] for s in arts[1]["steps"]] == ["field.quarantine"]
+    assert _reorders(arts[2])[0]["previousOrder"][-1] == "vat_number"
+    for art in arts:
+        assert _run(a, art)[1]["result"]["status"] == "applied"
+    assert _blueprint_order(a, ["customer_name", "vat_number", "zone", "phone", "credit_limit"])
+    assert "custom_vat_number" not in _engine(a)[2]
+    back = _run(a, arts[2], "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert "custom_vat_number" in _engine(a)[2]
+
+
+def test_985_two_adds_in_one_change_undo_then_apply_again_and_undo_again():
+    bp, _, compile_ = _compiler()
+    a = _site()
+
+    def two(fs):
+        fs.insert(2, _new("zone"))
+        fs.insert(3, _new("area"))
+
+    fwd = _compiled(compile_, _revise(bp, two), bp, 1)
+    (f_ro, i_ro) = _reorders(fwd)
+    assert (f_ro["previousOrder"][-2:], i_ro["order"][-2:]) == (["area", "zone"], ["zone", "area"]), (f_ro, i_ro)
+    want = ["customer_name", "vat_number", "zone", "area", "phone", "credit_limit"]
+    for _ in range(2):
+        assert _run(a, fwd)[1]["result"]["status"] == "applied"
+        assert _blueprint_order(a, want) and not {"custom_zone", "custom_area"} & _engine(a)[2]
+        back = _run(a, fwd, "rollback")
+        assert back["ok"] and back["result"]["status"] == "applied", back
+        assert _blueprint_order(a, V1) and {"custom_zone", "custom_area"} <= _engine(a)[2]
+
+
+# The fields left out of the comparison are exactly the ones a person could move unseen; our stamp of the LAST order we
+# wrote is the witness (`_field_order_last`: the setter must equal it, checked first).
+def test_985_a_person_who_moves_only_the_added_field_stops_its_undo():
+    a = _site()
+    fwd = _remove_two_add_route_art()
+    assert _run(a, fwd)[1]["result"]["status"] == "applied"
+    names = _engine(a)[0]
+    _hand_order(a, ["custom_route"] + [n for n in names if n != "custom_route"])
+    before = _engine(a)
+    back = _run(a, fwd, "rollback")
+    assert back["ok"], back
+    _refused(back["result"])
+    assert _engine(a) == before
+
+
+def test_985_a_person_who_moves_only_a_removed_field_stops_its_re_add():
+    bp, cust, compile_ = _compiler()
+    a = _site()
+    v2 = _revise(bp, lambda fs: fs.insert(2, _new("zone")))
+    v3 = _revise(v2, lambda fs: fs.pop(1))
+    v4 = _revise(v3, lambda fs: fs.insert(1, copy.deepcopy(cust["fields"][1])))
+    for art in (_compiled(compile_, v2, bp, 1), _compiled(compile_, v3, v2, 2)):
+        assert _run(a, art)[1]["result"]["status"] == "applied"
+    names = _engine(a)[0]
+    _hand_order(a, [n for n in names if n != "custom_vat_number"] + ["custom_vat_number"])
+    before = _engine(a)
+    plan = call(a, "plan", _compiled(compile_, v4, v3, 3))["result"]
+    assert (plan["steps"][1]["disposition"], plan["steps"][1]["reasonCode"]) == ("blocked", "definition_conflict"), plan
+    assert _engine(a) == before
+
+
+def test_985_an_older_order_of_ours_set_again_is_not_our_last_and_is_refused():
+    """Add (our order A), undo (order B), a person sets A again by hand (the field moved back where A had it): equal to a
+    stamp of ours, but not the last one. Before the fix any stamp counted, and with the added field left out of the
+    comparison this applied unseen."""
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    assert _run(a, fwd)[1]["result"]["status"] == "applied"
+    order_a = _engine(a)[1]
+    assert _run(a, fwd, "rollback")["result"]["status"] == "applied"
+    assert _engine(a)[1] != order_a
+    _hand_order(a, json.loads(order_a))
+    plan = call(a, "plan", fwd)["result"]
+    assert (plan["steps"][1]["disposition"], plan["steps"][1]["reasonCode"]) == ("blocked", "definition_conflict"), plan
+    assert _engine(a)[1] == order_a
+
+
+def test_985_a_stamp_with_no_place_is_never_our_last_order():
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    assert _run(a, fwd)[1]["result"]["status"] == "applied"
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        rows = f.current_site_db().rows["tabChange Engine Audit"]
+        ours = next(r for r in rows.values() if str(r["deployment_id"]).startswith(FIELD_ORDER_DEPLOYMENT_PREFIX))
+        stored = json.loads(ours["outcome_json"])
+        assert stored[engine_backend.FIELD_ORDER_SEQ_KEY] == 1
+        del stored[engine_backend.FIELD_ORDER_SEQ_KEY]
+        ours["outcome_json"] = json.dumps(stored)
+        f.db.commit()
+    back = _run(a, fwd, "rollback")
+    assert back["ok"], back
+    _refused(back["result"])
+
+
+def test_985_l1_two_field_order_rows_refuse_the_plan_as_a_conflict_never_as_a_retry():
+    a = _site()
+    _hand_order(a, V1)
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        rows = f.current_site_db().rows["tabProperty Setter"]
+        rows["Customer-other-field_order"] = dict(rows["Customer-main-field_order"], name="Customer-other-field_order")
+        f.db.commit()
+    res = call(a, "plan", _forward_add(V1, "zone", 2, 1)[0])
+    assert res["ok"], res
+    assert (res["result"]["steps"][1]["disposition"], res["result"]["steps"][1]["reasonCode"]) == ("blocked", "definition_conflict")
+
+
+def test_985_l2_a_person_s_save_inside_the_write_ends_clean_and_holds_nothing(monkeypatch):
+    """A person's layout save lands after the writer read its `target_before` and before the write's locking read (on a
+    real engine the earlier reads are the transaction's snapshot: bench test_18d). The write stops before writing:
+    FAILED_CLEAN, the step is refused `definition_conflict`, the add is compensated, the site stays ready, no field order
+    row is held and the person's order stays. Before the fix the writer saw the target changed and held the type
+    (`recovery_required`), with no tool to clear it."""
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    real = _FieldDeploymentAdapter.apply_property_setter
+    person = json.dumps(["by_hand"])
+
+    def a_person_saves_first(dep, doctype, fieldname, property_name, value, property_type="Data"):
+        if property_name == "field_order":
+            dep._frappe.make_property_setter({"doctype": doctype, "doctype_or_field": "DocType", "property": "field_order",
+                                              "value": person, "property_type": "Data"}, is_system_generated=0)
+            dep._frappe.db.commit()
+        return real(dep, doctype, fieldname, property_name, value, property_type)
+
+    monkeypatch.setattr(_FieldDeploymentAdapter, "apply_property_setter", a_person_saves_first)
+    out = _run(a, fwd)[1]["result"]
+    assert (out["status"], out["site"]["state"]) == ("compensated", "ready"), out
+    assert out["error"]["details"] == {"stepSeq": 2, "reasonCode": "definition_conflict"}, out
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        rows = [r for r in f.current_site_db().rows["tabChange Engine Audit"].values()
+                if str(r["deployment_id"]).startswith(FIELD_ORDER_DEPLOYMENT_PREFIX)]
+    assert [r["status"] for r in rows] == ["FAILED_CLEAN"], rows
+    assert _engine(a)[1] == person
+
+
+def test_985_l3_readiness_alone_refuses_a_person_s_order():
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    _hand_order(a, list(reversed(_engine(a)[0])))
+    with pytest.raises(engine_backend.FrappeBackendError) as err:
+        a.frappe_backend.check_ready("t_alpha", fwd["steps"])
+    assert (err.value.details, err.value.side_effect_free) == ({"reasonCode": "definition_conflict"}, True)
+
+
+def test_985_l3_a_stored_inverse_whose_reorder_names_another_type_never_plans():
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    art = copy.deepcopy(fwd)
+    art["inverse"]["steps"][0]["pointer"] = "/entities/supplier/fields"  # the subject still says customer
+    art = _seal(art)
+    before = snapshot(a)
+    res = call(a, "plan", art)
+    assert res["ok"] and res["result"]["verdict"] == "rejected", res
+    assert res["result"]["steps"][0] == {"seq": 1, "disposition": "blocked", "ddlImpact": "additive",
+                                         "reasonCode": "definition_conflict"}, res
+    assert snapshot(a) == before
+    assert engine_backend.field_order_conflict(art["inverse"]["steps"][0])
+
+
+def test_985_l3_a_reorder_of_a_protected_entity_is_refused_as_protected():
+    a = _site()
+    step = dict(_reorder(["name"], ["name"], "name"), pointer="/entities/general_ledger/fields",
+                subject={"kind": "entity", "id": "general_ledger", "parents": []})
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        with pytest.raises(engine_backend.FrappeBackendError) as err:
+            a.frappe_backend._field_order_plan(f, "t_alpha", step, set())
+    assert err.value.details == {"reasonCode": "protected_subject"}
+
+
+def test_985_the_own_fields_are_the_add_and_quarantine_subjects_of_their_own_entity():
+    steps = [_add("zone"), _quarantine("phone"), dict(_add("x"), pointer="/entities/supplier/fields/x"),
+             dict(_add("tax_id"), kind="field.set_property"), dict(_add("bad"), pointer="/entities/customer/fields")]
+    assert engine_backend.reorder_own_fields(steps) == {("customer", "zone"), ("customer", "phone"), ("supplier", "x")}
+    a = _site()
+    assert _run(a, _forward_add(V1, "zone", 2, 1)[0])[1]["result"]["status"] == "applied"
+    moved = _reorder(V1, ["customer_name", "phone", "vat_number", "credit_limit"], "phone")  # our order says vat, phone
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        for own in (frozenset(), frozenset({("supplier", "phone"), ("supplier", "vat_number")})):  # another entity's ids
+            with pytest.raises(engine_backend.FrappeBackendError):
+                a.frappe_backend._field_order_plan(f, "t_alpha", moved, {("Customer", "custom_zone")}, own)
+        a.frappe_backend._field_order_plan(f, "t_alpha", moved, set(), frozenset({("customer", "phone")}))
+
+
+def test_985_two_stamps_at_the_top_place_with_different_values_are_no_last_order():
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    assert _run(a, fwd)[1]["result"]["status"] == "applied"
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        rows = f.current_site_db().rows["tabChange Engine Audit"]
+        ours = next(r for r in rows.values() if str(r["deployment_id"]).startswith(FIELD_ORDER_DEPLOYMENT_PREFIX))
+        twin = FIELD_ORDER_DEPLOYMENT_PREFIX + "e" * 32
+        rows[twin] = dict(ours, name=twin, deployment_id=twin,
+                          outcome_json=json.dumps({**json.loads(ours["outcome_json"]), "value": json.dumps(["other"])}))
+        f.db.commit()
+        with pytest.raises(engine_backend.FrappeBackendError) as err:
+            a.frappe_backend._field_order_last(f, "t_alpha", "Customer")
+    assert err.value.details == {"reasonCode": "definition_conflict"}
+    back = _run(a, fwd, "rollback")
+    assert back["ok"], back
+    _refused(back["result"])
+
+
+def test_985_the_writer_s_check_refuses_when_our_last_order_changed_after_the_plan_read():
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    assert _run(a, fwd)[1]["result"]["status"] == "applied"
+    step = fwd["inverse"]["steps"][0]
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        dep = a.frappe_backend._deployment_adapter(f)
+        real = engine_backend.execute_field_order_deployment
+
+        def another_write_of_ours_lands_first(**kw):
+            rows = f.current_site_db().rows["tabChange Engine Audit"]
+            ours = next(r for r in rows.values() if str(r["deployment_id"]).startswith(FIELD_ORDER_DEPLOYMENT_PREFIX))
+            later = FIELD_ORDER_DEPLOYMENT_PREFIX + "d" * 32
+            rows[later] = dict(ours, name=later, deployment_id=later, outcome_json=json.dumps(
+                {**json.loads(ours["outcome_json"]), "value": json.dumps(["later"]), engine_backend.FIELD_ORDER_SEQ_KEY: 9}))
+            return real(**kw)
+
+        engine_backend.execute_field_order_deployment = another_write_of_ours_lands_first
+        try:
+            with pytest.raises(engine_backend.FrappeBackendError) as err:
+                a.frappe_backend._write_field_order(f, dep, "t_alpha", step, engine_backend.reorder_own_fields(fwd["inverse"]["steps"]))
+        finally:
+            engine_backend.execute_field_order_deployment = real
+    assert (err.value.details, err.value.side_effect_free) == ({"reasonCode": "definition_conflict"}, True)
+
+
+def test_985_on_a_type_we_made_every_field_counts_when_the_step_writes_and_none_when_it_writes_nothing(monkeypatch):
+    """No stamp proves who moved a field of a type we made (no setter yet), so the artifact's own fields count there too
+    (`tax_id` stands for an own field of the type that this artifact quarantines); a step that would write nothing
+    overwrites nothing and is not judged."""
+    a = _site()
+    monkeypatch.setattr(type(a.frappe_backend), "_adapter_owns_doctype", lambda self, f, doctype: doctype == "Customer")
+    own = frozenset({("customer", "tax_id")})
+    out_of_place = ["tax_id", "customer_name", "phone"]
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        names = [df.fieldname for df in f.get_meta("Customer").fields]
+        as_now = sorted(["customer_name", "tax_id", "phone"], key=lambda k: names.index(_engine_name(k) if k != "tax_id" else k))
+        assert a.frappe_backend._field_order_plan(f, "t_alpha", _reorder(as_now, out_of_place, "phone"), set(), own)[1] is None
+        moved = [k for k in as_now if k != "phone"]
+        moved.insert(1 if as_now.index("phone") != 1 else 0, "phone")
+        with pytest.raises(engine_backend.FrappeBackendError) as err:
+            a.frappe_backend._field_order_plan(f, "t_alpha", _reorder(moved, out_of_place, "phone"), set(), own)
+    assert err.value.details == {"reasonCode": "definition_conflict"}

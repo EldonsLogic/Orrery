@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plt_011_pg as pg  # noqa: E402
 import test_plt_011_budget_store as port_tests  # noqa: E402
 import test_plt_011_sent_holds as sent_tests  # noqa: E402
+import test_plt_011_shared_latch as latch_tests  # noqa: E402
 import test_plt_011_slice2 as router_tests  # noqa: E402
 from gateway import (  # noqa: E402
     Attribution,
@@ -132,7 +133,8 @@ LOCAL_ONLY = {"test_finished_holds_are_dropped_and_swept_holds_kept_for_a_late_c
               "test_swept_holds_are_pruned_by_count_and_by_age",
               "test_heap_entries_of_holds_ended_before_their_ttl_are_pruned"}
 SHARED: list[str] = []
-for _module, _marker in ((port_tests, "self.store("), (router_tests, "RecordingStore("), (sent_tests, "self.store(")):
+for _module, _marker in ((port_tests, "self.store("), (router_tests, "RecordingStore("), (sent_tests, "self.store("),
+                         (latch_tests, "self.store(")):
     for _name, _cls in inspect.getmembers(_module, inspect.isclass):
         if not issubclass(_cls, unittest.TestCase):
             continue
@@ -147,7 +149,7 @@ del _cls
 
 class SharedSuiteTests(PgCase):
     def test_the_shared_suite_did_not_shrink(self) -> None:
-        self.assertGreaterEqual(len(SHARED), 61, SHARED)
+        self.assertGreaterEqual(len(SHARED), 69, SHARED)
 
     def test_random_histories_end_the_same_on_both_stores(self) -> None:
         rng = random.Random(11)
@@ -478,7 +480,7 @@ class ConnectionTests(PgCase):
                 self.assertEqual(router.execute(port_tests._ctx(), request).output, "ok")
                 self.assertIsNone(self.proxy.fault)
                 self.assertEqual(DB.totals("tenant", "t_a", "t_a")[0][1], 10)
-                self.assertEqual((len(events), router.unsettled_charges(store)), (1, ()))
+                self.assertEqual((len(events), DB.unsettled()), (1, 0))
 
     def test_a_commit_that_meets_a_demoted_primary_is_retried(self) -> None:
         store = self.open()
@@ -506,13 +508,13 @@ class ConnectionTests(PgCase):
         store = self.open(settle_deadline_s=0.3)
         self.hold(store)
         self.proxy.close()
-        with mock.patch("gateway.budget_postgres._new_hold_id", lambda: "hold_7"), \
+        with mock.patch("gateway.budget_postgres.new_op_id", lambda: "op_7"), \
                 mock.patch.object(store._db, "_connect_args", lambda: DB.login(self.proxy.port)), \
                 self.assertLogs("gateway.budget_postgres", "ERROR") as logs:
             store._db._loop.call_soon_threadsafe(store._db._drop_idle)
             with self.assertRaises(BudgetStoreUnavailable):
                 store.charge_unreserved("t_a", TENANT, cost_micro_usd=1, tokens=0, attribution=WHO)
-        self.assertIn("id=hold_7", logs.output[0])
+        self.assertIn("id=op_7", logs.output[0])
 
     def test_a_silent_server_refuses_in_time(self) -> None:
         store = self.open(port=self.proxy.port, attempt_timeout_s=0.3, deadline_s=0.6, settle_deadline_s=0.6)
@@ -773,7 +775,7 @@ class IsolationTests(PgCase):
                 except ModelCallRefused:  # a late reply is withheld; its cost still counts
                     self.assertEqual(case, "late, hold pruned")
                 self.assertEqual(DB.totals("tenant", "t_a", "t_a")[0][1], 10)
-                self.assertEqual((len(events), router.unsettled_charges(store)), (1, ()))
+                self.assertEqual((len(events), DB.unsettled()), (1, 0))
 
     def test_one_tenant_cannot_use_or_see_another_tenants_budget(self) -> None:
         store = self.open()
@@ -812,8 +814,8 @@ class IsolationTests(PgCase):
                 asyncio.run(attempt(sql))
         functions = DB.admin("SELECT p.proname, p.prosecdef, p.proconfig, has_function_privilege($1, p.oid, 'EXECUTE') "
                              "AS run FROM pg_proc p WHERE pronamespace = 'gateway_budget'::regnamespace", DB.user)
-        port = {"reserve", "commit_hold", "charge_unreserved", "release_hold", "headroom", "sweep", "attribution_of",
-                "mark_sent"}
+        port = {"reserve_unless_latched", "commit_hold", "charge_unreserved", "release_hold", "headroom", "sweep",
+                "attribution_of", "mark_sent", "record_unsettled", "settle_due", "event_written"}
         self.assertEqual({f["proname"] for f in functions if f["run"]}, port)
         for f in functions:
             if f["run"]:
@@ -903,7 +905,8 @@ class IsolationTests(PgCase):
                                                                                         {"released": "t"}]),
                  (lambda: store.headroom("t_a", TENANT), {"cost": 1, "tokens": None}, [{"cost": None}, {"cost": 2.5},
                                                                                       {"cost": -1}])]
-        with mock.patch("gateway.budget_postgres._new_hold_id", lambda: "hold_1"):
+        with mock.patch("gateway.budget_postgres._new_hold_id", lambda: "hold_1"), \
+                mock.patch("gateway.budget_postgres.new_op_id", lambda: "hold_1"):
             for call, good, changes in cases:
                 for rows in [[], [good, good]] + [[{**good, **change}] for change in changes]:
                     with self.subTest(rows=rows), mock.patch.object(store._db, "call", lambda *a: rows):
@@ -923,6 +926,8 @@ class SqlGuardTests(PgCase):
 
     def call(self, name: str, *args, isolation: str = "read committed"):
         import asyncpg
+
+        name = {"reserve": "reserve_unless_latched"}.get(name, name)  # since 0003 the gateway reserves through it
 
         async def run():
             conn = await asyncpg.connect(**DB.login(), ssl=False)

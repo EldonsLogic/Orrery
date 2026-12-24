@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from change_engine.print_formats import uae_vat_account as acct
 from change_engine.print_formats import uae_vat_rates as vat
 
 REPO = Path(__file__).resolve().parents[5]
@@ -62,12 +63,44 @@ def trust(case: unittest.TestCase, path: Path) -> None:
         case.addCleanup(patcher.stop)
 
 
-def use_signed_vat_copy(case: unittest.TestCase, rates: list | None = None) -> Path:
-    """Point the reader at a signed, pinned copy for the rest of ``case``."""
+def signed_account_copy(root: Path, **account) -> Path:
+    """A test-only copy of the VAT account file, signed by a synthetic accountant and pinned for the
+    reader by ``trust_account``; never committed. ``account`` changes its account fields."""
+    data = json.loads((REPO / acct.ACCOUNT_FILE).read_text(encoding="utf-8"))
+    data.update(status="reviewed", review="reviewed",
+                signoffs={"accountant": {"name": "Synthetic accountant", "ref": "TEST-ONLY",
+                                         "date": "2026-12-24"}})
+    data["vat_output_account"].update(account)
+    path = root / acct.ACCOUNT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def trust_account(case: unittest.TestCase, path: Path) -> None:
+    data = path.read_bytes()
+    patcher = mock.patch.object(acct, "PINNED_ACCOUNT_FILE",
+                                (json.loads(data)["version"], hashlib.sha256(data).hexdigest()))
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
+def use_signed_vat_copy(case: unittest.TestCase, rates: list | None = None, *,
+                        account: bool = True, vat_file: bool = True) -> Path:
+    """Point the readers at a signed, pinned copy of the VAT file (unpinned, so no rate, when
+    ``vat_file`` is false) and, unless ``account`` is false, of the VAT account file, for the rest
+    of ``case``."""
     folder = tempfile.TemporaryDirectory()
     case.addCleanup(folder.cleanup)
     path = signed_vat_copy(Path(folder.name), rates)
-    trust(case, path)
+    if vat_file:
+        trust(case, path)
+    else:
+        patcher = mock.patch.object(vat, "_today", return_value=TODAY)
+        patcher.start()
+        case.addCleanup(patcher.stop)
+    if account:
+        trust_account(case, signed_account_copy(Path(folder.name)))
     patcher = mock.patch.object(vat, "search_roots", return_value=[Path(folder.name)])
     patcher.start()
     case.addCleanup(patcher.stop)
@@ -350,6 +383,122 @@ class TestASignOffIsCheckedNotTrusted(unittest.TestCase):
             with self.subTest(supply=supply):
                 self.assertEqual(vat.standard_rate(REF, supply, roots=[self.root]),
                                  (None, vat.UNAVAILABLE))
+
+
+    def test_a_draft_labelled_verified_official_gives_no_rate(self):
+        # #975 fix-check, Medium: the draft must be refused by its status, not only by its label.
+        for signed in (False, True):
+            data = json.loads(REAL.read_text(encoding="utf-8"))
+            data["treatments"]["domestic_sale_standard"]["rates"][0]["evidence"] = "VERIFIED-OFFICIAL"
+            if signed:
+                data["signoffs"] = {who: {"name": "Synthetic", "ref": "TEST-ONLY", "date": "2026-12-24"}
+                                    for who in ("accountant", "lawyer")}
+            path = self.root / REF
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
+            trust(self, path)
+            with self.subTest(signed=signed):
+                self.assertFalse(vat.read_vat_file(REF, "AE", [self.root], today=TODAY)["reviewed"])
+                self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]),
+                                 (None, vat.UNAVAILABLE))
+
+
+class TestTheVatAccountFile(unittest.TestCase):
+    """The accountant names the VAT output account in a small file, signed and pinned (R = A)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        patcher = mock.patch.object(vat, "_today", return_value=TODAY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_real_file_is_a_pinned_draft_that_names_no_account(self):
+        data = (REPO / acct.ACCOUNT_FILE).read_bytes()
+        self.assertEqual(acct.PINNED_ACCOUNT_FILE[1], hashlib.sha256(data).hexdigest())
+        content = acct.parse_account_file(data.decode("utf-8"))
+        self.assertFalse(content["reviewed"])
+        self.assertIn("UNVERIFIED", json.loads(data)["vat_output_account"]["note"])
+        self.assertIsNone(acct.named_account([REPO]))
+
+    def test_the_vat_file_is_not_reviewed_before_the_account_file(self):
+        # The partner's answer (R = A): the account is named before the VAT file is signed.
+        vat_file = vat.parse_vat_file(REAL.read_text(encoding="utf-8"), "AE", today=TODAY)
+        account = acct.parse_account_file((REPO / acct.ACCOUNT_FILE).read_text(encoding="utf-8"))
+        self.assertTrue(account["reviewed"] or not vat_file["reviewed"])
+
+    def test_a_signed_pinned_copy_names_the_account(self):
+        trust_account(self, signed_account_copy(self.root))
+        self.assertEqual(acct.named_account([self.root]),
+                         {"version": "0.1.0", "reviewed": True, "number": "2210", "type": "Tax",
+                          "root": "Liability"})
+
+    def test_unsigned_unpinned_or_unreadable_names_no_account(self):
+        path = signed_account_copy(self.root)
+        self.assertIsNone(acct.named_account([self.root]))  # not pinned
+        for change in ({"status": "draft"}, {"review": "unreviewed"}, {"signoffs": {"accountant": None}},
+                       {"signoffs": {"accountant": {"name": "A", "ref": "B", "date": "2026-12-25"}}},
+                       {"country": "SA"}, {"extra": 1}):
+            data = json.loads(signed_account_copy(self.root).read_text(encoding="utf-8"))
+            data.update(change)  # one change at a time, on a fresh signed copy
+            path.write_text(json.dumps(data), encoding="utf-8")
+            trust_account(self, path)
+            with self.subTest(change=change):
+                self.assertIsNone(acct.named_account([self.root]))
+        for account in ({"account_number": 2210}, {"account_number": "Output VAT"},
+                        {"account_type": ""}, {"note": None}):
+            trust_account(self, signed_account_copy(self.root, **account))
+            with self.subTest(account=account):
+                self.assertIsNone(acct.named_account([self.root]))
+        trust_account(self, signed_account_copy(self.root, account_number="\u0662\u0662\u0661\u0660"))
+        self.assertIsNone(acct.named_account([self.root]))  # Arabic-Indic digits: not a number here
+        path = signed_account_copy(self.root)
+        path.write_bytes(b'{"status": "reviewed", "status": "draft"}')
+        with mock.patch.object(acct, "PINNED_ACCOUNT_FILE",
+                               ("0.1.0", hashlib.sha256(path.read_bytes()).hexdigest())):
+            self.assertIsNone(acct.named_account([self.root]))
+
+    def test_a_signed_pinned_file_outside_the_folder_names_no_account(self):
+        # The folder guard: a link to a signed, pinned copy elsewhere is not read.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        trust_account(self, signed_account_copy(Path(outside.name)))
+        link = self.root / acct.ACCOUNT_FILE
+        link.parent.mkdir(parents=True)
+        link.symlink_to(Path(outside.name) / acct.ACCOUNT_FILE)
+        self.assertIsNotNone(acct.named_account([Path(outside.name)]))  # the copy itself is good
+        self.assertIsNone(acct.named_account([self.root]))
+
+
+class TestTheCompanysAccount(unittest.TestCase):
+    """The company's account is found by the named number, type and root type, inside the company."""
+
+    NAMED = {"number": "2210", "type": "Tax", "root": "Liability"}
+    ROW = {"name": "2210 - Output VAT - SC", "company": "Synthetic Co", "account_number": "2210",
+           "account_type": "Tax", "root_type": "Liability", "is_group": 0}
+
+    def _site(self, rows):
+        sent = []
+
+        def get_all(doctype, filters=None, fields=None):
+            sent.append(filters)
+            if isinstance(rows, Exception):
+                raise rows
+            return rows
+        return mock.Mock(db=mock.Mock(get_all=get_all)), sent
+
+    def test_a_disabled_account_is_still_the_account_so_old_invoices_reprint(self):
+        site, sent = self._site([{**self.ROW, "disabled": 1}])
+        self.assertEqual(acct.company_account(site, "Synthetic Co", self.NAMED), self.ROW["name"])
+        self.assertEqual(sent, [{"company": "Synthetic Co", "account_number": "2210"}])
+
+    def test_arabic_indic_digits_or_a_failed_read_give_no_account(self):
+        site, _ = self._site([{**self.ROW, "account_number": "\u0662\u0662\u0661\u0660"}])
+        self.assertIsNone(acct.company_account(site, "Synthetic Co", self.NAMED))
+        site, sent = self._site(RuntimeError("the database is gone"))
+        self.assertIsNone(acct.company_account(site, "Synthetic Co", self.NAMED))
+        self.assertEqual(len(sent), 1)  # it was read, and the failure refuses
 
 
 if __name__ == "__main__":

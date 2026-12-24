@@ -15,7 +15,8 @@ import os
 from contextlib import contextmanager
 
 from .errors import ImportFailure
-from .live_schema import T
+from .live_check import hand_opening
+from .live_schema import STORE_VERSIONS, T
 from .validation import OPENING_FIELDS, canonical
 
 NOW = "UTC_TIMESTAMP(6)"
@@ -38,6 +39,17 @@ class LiveStateStore:
         """The switch sits here, so no subclass and no direct use writes a state row while it is off (L2)."""
         self.refuse_when_off(bench_evidence)
         self.frappe = frappe_module
+        self._check_store_version()
+
+    def _check_store_version(self):
+        """B2 item 8: a store of an older or unknown version is refused before any of its rows is read."""
+        try:
+            rows = self.frappe.db.sql(f"SELECT name, value FROM `{T}meta`", as_dict=True)
+            found = {r["name"]: r["value"] for r in rows}
+        except Exception:
+            raise ImportFailure("IMP-RECOVERY") from None
+        if found != STORE_VERSIONS:
+            raise ImportFailure("IMP-RECOVERY")
 
     @staticmethod
     def refuse_when_off(bench_evidence: bool):
@@ -111,6 +123,7 @@ class LiveStateStore:
         """Lock, run, then the one commit; on any error the full rollback (a failed rollback: IMP-RECOVERY)."""
         db = self.frappe.db
         self._refuse_unsafe_start()
+        saved_conf = self._hide_from_search()
         try:
             try:
                 db.rollback()  # no writes are pending (checked): only starts a fresh read view
@@ -133,11 +146,26 @@ class LiveStateStore:
                 db.commit()
             except Exception:
                 self._after_failed_commit()
+            self.frappe.local.conf = saved_conf
+            self._after_commit()
         finally:
+            self.frappe.local.conf = saved_conf
             self._depth = 0
             self._batch = self._opening = None
             self._reset()
             self._forget_engine_messages()
+
+    def _hide_from_search(self):
+        """B2 item 5: the engine queues a global search entry in Redis on every save (global_search.py:233-277,
+        416-419), and no rollback takes it back. Its own per-site switch `disable_global_search` (:239) is set on
+        a copy of this request's configuration (`local.conf` is built per request, frappe/__init__.py:238) for
+        the transaction only; `_after_commit` queues the entries of what was really committed."""
+        local = self.frappe.local
+        saved = getattr(local, "conf", None)
+        if saved is None:
+            raise ImportFailure("IMP-RECOVERY")
+        local.conf = type(saved)({**saved, "disable_global_search": 1})
+        return saved
 
     def _after_failed_commit(self):
         """M2: the engine raises from commit before the COMMIT (a callback) or after it (after-commit callbacks,
@@ -157,13 +185,24 @@ class LiveStateStore:
         if found is None:
             raise ImportFailure("IMP-WRITE") from None
         if found["plan_hash"] != batch[2] or found["status"] != "applied":
-            raise ImportFailure("IMP-RECOVERY") from None
+            raise ImportFailure("IMP-RECOVERY") from None  # else booked: transaction() goes on to _after_commit
 
     def _reset(self):
         """Hook: drop whatever the subclass held for this transaction."""
 
     def _before_commit(self):
         """Hook for the posting checks that must pass before the commit."""
+
+    def _audit_before(self, change):
+        """Hook: the prior value written to the audit (the subclass reads it from the engine document)."""
+        return change["before"]
+
+    def _audit_after(self, change):
+        """Hook: the value after, written to the audit (the subclass reads what the engine document holds)."""
+        return change["after"]
+
+    def _after_commit(self):
+        """Hook: work that may only follow a commit that is known to have happened (best effort, never money)."""
 
     def _forget_engine_messages(self):
         """Engine pop-up text never reaches the caller (ADR-0016)."""
@@ -198,23 +237,24 @@ class LiveStateStore:
                   (tenant_id, company, batch_id, source_digest, pending_plan_hash, canonical(sorted(group_ids)),
                    user_id))
 
-    def _legacy_opening(self, tenant_id, company):
-        """An opening posted outside the importer (or by an earlier store) also holds the company."""
+    def _legacy_opening(self, tenant_id, company, lock=False):
+        """An opening of an earlier store holds the company (IMP-OPENING-CONFLICT); one entered by hand in the
+        engine, a draft included, holds it with its own plain reason (IMP-OPENING-MANUAL, B2 item 6). Read only;
+        with `lock` the hand-opening read locks what it read until our commit (#967, the race)."""
         placeholders = ",".join(["%s"] * len(OPENING_FIELDS))
-        ours = self._one(f"SELECT 1 AS x FROM `{T}records` WHERE tenant_id=%s AND company=%s AND entity IN "
-                         f"({placeholders}) LIMIT 1", (tenant_id, company, *OPENING_FIELDS))
-        engine = self._one("SELECT 1 AS x FROM `tabGL Entry` WHERE company=%s AND is_opening='Yes' "
-                           "AND is_cancelled=0 LIMIT 1", (company,))
-        return bool(ours or engine)
+        if self._one(f"SELECT 1 AS x FROM `{T}records` WHERE tenant_id=%s AND company=%s AND entity IN "
+                     f"({placeholders}) LIMIT 1", (tenant_id, company, *OPENING_FIELDS)):
+            raise ImportFailure("IMP-OPENING-CONFLICT")
+        if hand_opening(self.frappe, company, lock=lock):
+            raise ImportFailure("IMP-OPENING-MANUAL")
 
     def claim_opening(self, tenant_id, company, batch_id):
         staging = self._one(f"SELECT batch_id FROM `{T}claims` WHERE tenant_id=%s AND company=%s FOR UPDATE",
                             (tenant_id, company))
-        if self._legacy_opening(tenant_id, company) or (staging and staging["batch_id"] != batch_id):
+        if (staging and staging["batch_id"] != batch_id) or self._one(
+                f"SELECT 1 AS x FROM `{T}openings` WHERE tenant_id=%s AND company=%s FOR UPDATE", (tenant_id, company)):
             raise ImportFailure("IMP-OPENING-CONFLICT")
-        if self._one(f"SELECT 1 AS x FROM `{T}openings` WHERE tenant_id=%s AND company=%s FOR UPDATE",
-                     (tenant_id, company)):
-            raise ImportFailure("IMP-OPENING-CONFLICT")
+        self._legacy_opening(tenant_id, company, lock=True)  # after our own opening row: ours is never "by hand"
         self._run(f"INSERT INTO `{T}openings` VALUES (%s,%s,%s)", (tenant_id, company, batch_id))
         self._opening = (tenant_id, company, batch_id)
 
@@ -235,7 +275,7 @@ class LiveStateStore:
         for change in plan["master_changes"]:  # prior-value audit, in the same transaction as the postings
             self._run(f"INSERT INTO `{T}master_changes` VALUES (%s,%s,%s,%s,%s,%s,%s)",
                       (plan["tenant_id"], plan["batch_id"], change["entity"], key_sha(change["key"]), change["key"],
-                       canonical(change["before"]), canonical(change["after"])))
+                       canonical(self._audit_before(change)), canonical(self._audit_after(change))))
 
     # -- Q-550 (a): parts --------------------------------------------------------------------------
     def claim_parts(self, tenant_id, company):
@@ -255,8 +295,9 @@ class LiveStateStore:
     def stage_part(self, tenant_id, company, batch_id, context, number, of, digest, source, *, user_id,
                    confirmed_groups=None):
         posted = self._one(f"SELECT 1 AS x FROM `{T}openings` WHERE tenant_id=%s AND company=%s", (tenant_id, company))
-        if posted or self._legacy_opening(tenant_id, company):
+        if posted:
             raise ImportFailure("IMP-OPENING-CONFLICT")
+        self._legacy_opening(tenant_id, company)
         if self._one(f"SELECT 1 AS x FROM `{T}claim_parts` WHERE tenant_id=%s AND company=%s AND number=%s",
                      (tenant_id, company, number)):
             raise ImportFailure("IMP-CONFLICT")

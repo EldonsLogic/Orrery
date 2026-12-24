@@ -119,10 +119,30 @@ def test_a_released_invoice_shows_what_is_paid_and_owed_and_who_released_it():
     month = sample_month(bp)
     by_id = {r["id"]: r for rows in company_records(bp, month, ["INV-0003", "INV-0004", "PAY-0002", "SO-0012"])["rows"].values() for r in rows}
     owed = {i: (by_id[i]["paid_amount"]["value"], by_id[i]["outstanding_amount"]["value"], by_id[i]["state"]) for i in ("INV-0003", "INV-0004")}
-    assert owed == {"INV-0003": ("0.00", "2549.22", "submitted"), "INV-0004": ("4872.40", "0.00", "submitted")}   # PAY-0001 still waits
+    assert owed == {"INV-0003": ("0.00", "2549.22", "submitted"), "INV-0004": ("4872.40", "0.00", "paid")}   # PAY-0001 still waits
     assert by_id["SO-0012"]["state"] == "approved" and by_id["SO-0014"]["state"] == "pending_approval"
     assert [(h["event"], h.get("to"), h["by"]["en"]) for h in by_id["SO-0012"]["history"]] == [
-        ("state", "approved", "Owner"), ("state", "pending_approval", "The sample month"), ("created", None, "The sample month")]
+        ("state", "approved", "You"), ("state", "pending_approval", "The sample month"), ("created", None, "The sample month")]
+    assert [(h["at"], h.get("to"), h["by"]["ar"]) for h in by_id["INV-0004"]["history"]] == [
+        (by_id["PAY-0002"]["posting_date"], "paid", "أنت"), (by_id["INV-0004"]["invoice_date"], "submitted", "أنت"),
+        (by_id["INV-0004"]["invoice_date"], "waiting_for_person", "الشهر التجريبي"), (by_id["INV-0004"]["invoice_date"], None, "الشهر التجريبي")]
+
+
+def test_who_approved_reads_the_same_whichever_role_the_plan_asks():
+    bp = plan(branches=2)
+    month = sample_month(bp)
+    waiting = [r["id"] for rows in company_records(bp, month)["rows"].values() for r in rows if "waiting" in r]
+    asked = {a["en"] for rows in company_records(bp, month)["rows"].values() for r in rows for a in r.get("waiting", {}).get("approvers", [])}
+    assert asked == {"General manager", "Owner"}
+    done = {r["id"]: r for rows in company_records(bp, month, waiting)["rows"].values() for r in rows}
+    assert {done[i]["history"][0]["by"]["en"] for i in waiting} == {"You"}
+
+
+def test_a_type_without_a_step_paid_stays_as_it_was_entered():
+    bp = plan()
+    month = sample_month(bp)
+    bill = next(r for r in company_records(bp, month, ["BILL-0001", "PAY-0003"])["rows"]["purchase_invoice"] if r["id"] == "BILL-0001")
+    assert (bill["outstanding_amount"]["value"], bill["state"]) == ("0.00", "recorded")
 
 
 def test_the_rights_are_the_plans_own():

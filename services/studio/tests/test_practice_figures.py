@@ -167,6 +167,30 @@ def test_shapes_are_those_of_the_read_routes(country, currency, vat):
     assert out["standIn"] is True and out["realSystemBuilt"] is False
 
 
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_what_waits_stands_beside_vat_and_the_amounts_owed(country, currency, vat):
+    plan, month = made(country, currency, vat)
+    held = [h["id"] for h in practise(plan, month)["held"]]
+    for released in ([], ["INV-0003", "BILL-0002"], held):
+        out, waiting = figures(plan, month, released), set(held) - set(released)
+        sales, bills = ([t for i, t in totals(month, kind).items() if i in waiting] for kind in ("sales_invoice", "purchase_invoice"))
+        owed = {"receivables": sum((n + v for n, v in sales), Decimal(0)), "payables": sum((n + v for n, v in bills), Decimal(0))}
+        want = {**{f"finance.{k}_{end}": n for k, n in owed.items() for end in ("outstanding", "total")},
+                "vat.output_vat": sum((v for _, v in sales), Decimal(0)), "vat.input_vat": sum((v for _, v in bills), Decimal(0))}
+        want = {k: n for k, n in want.items() if n}
+        seen = {}
+        for part, shown in ((out["departments"], {d: h["figures"] for d, h in out["departments"]["homes"].items()}),
+                            (out["reports"], {i: r["rows"] for i, r in out["reports"]["results"].items()})):
+            for place, beside in part["waiting"].items():
+                assert beside and set(beside) <= {f["metric_id"] for f in shown[place]}   # only beside a figure that is there
+                assert {k: Decimal(v) for k, v in beside.items()} == {k: want[k] for k in beside}
+                seen.update(beside)
+        assert set(seen) == set(want)
+        assert "vat.net_payable" not in seen
+        kpi = next(k for k in out["home"]["kpis"] if k["id"] == "receivables")
+        assert Decimal(kpi.get("waiting", {"amount": 0})["amount"]) == owed["receivables"] and ("waiting" in kpi) is bool(owed["receivables"])
+
+
 def test_vat_in_the_price_is_taken_out_of_sales():
     plan, month = made("ae", "AED", True, (("q_prices_include_vat", True),))
     assert month["prices_include_vat"] is True

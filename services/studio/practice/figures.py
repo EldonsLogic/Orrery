@@ -4,7 +4,8 @@ Code only, from the same month and the same release as the practice page. A docu
 (an order: once it no longer waits); what waits for a person is given separately. Amounts are exact decimals as text, in the
 plan's currency. The report and department parts have the shapes of contracts/report-routes.md, the home part those of the
 web home port. What those shapes have no place for travels beside them: `tables` (columns, each with its unit, and rows; a cell of
-the unit "name" is an id of `names`) and `without`, the plan's reports that have no figures. A part the plan leaves out is absent.
+the unit "name" is an id of `names`), `without`, the plan's reports that have no figures, and `waiting`, what waits for a person beside
+a figure. A part the plan leaves out is absent.
 The only words here come from the plan and the month; the rest are keys the web app translates."""
 from __future__ import annotations
 
@@ -92,6 +93,17 @@ def _sales_metric(books: _Books) -> str:
     return "sales.revenue_net" if books.vat else "sales.revenue"
 
 
+def _beside(books: _Books, shown) -> dict:
+    """Of these figures (metric ids) the ones with something waiting beside them -> that amount: the VAT, or for money owed the whole
+    amount, of the invoices that wait for a person. A payment that waits is not taken off."""
+    out = {}
+    for kind, owed, vat in (("sales_invoice", "receivables", "vat.output_vat"), ("purchase_invoice", "payables", "vat.input_vat")):
+        waiting = [d for _, d in books.of(kind, False)]
+        total = sum(d["total"] for d in waiting)
+        out.update({f"finance.{owed}_outstanding": total, f"finance.{owed}_total": total, vat: sum(d["vat"] for d in waiting)})
+    return {metric: books.text(out[metric]) for metric in shown if out.get(metric)}
+
+
 def _stock_figures(books: _Books) -> list:
     """The value at cost price and the number of items in stock, for the plan's report and the department alike."""
     stock = books.stock
@@ -177,7 +189,8 @@ def _departments(books: _Books, plan: dict, released: set) -> dict:
         homes[dept] = {"id": dept, "visibleToRoles": [r for r in DEPARTMENT_ROLES[dept] if r in roles],
                        "figures": figures[dept], "attention": attention, "quick": [], "recent": recent}
     tables = {"accounting": [money_table(books.money, books.period[0], books.text)]} if books.money and "accounting" in homes else {}
-    return {"departments": list(homes), "homes": homes, "tables": tables}
+    waiting = {dept: beside for dept in homes if (beside := _beside(books, [f["metric_id"] for f in figures[dept]]))}
+    return {"departments": list(homes), "homes": homes, "tables": tables, "waiting": waiting}
 
 
 def _values(books: _Books, ref: str) -> list:
@@ -245,7 +258,8 @@ def _reports(books: _Books, plan: dict) -> dict:
             beside = [t for metric in report["metrics"] for t in _tables(books, metric["ref"])]
             if beside:
                 tables[report["id"]] = beside
-    return {"reports": definitions, "results": results, "tables": tables, "without": without}
+    waiting = {i: beside for i, r in results.items() if (beside := _beside(books, [row["metric_id"] for row in r["rows"]]))}
+    return {"reports": definitions, "results": results, "tables": tables, "without": without, "waiting": waiting}
 
 
 def _home(books: _Books) -> dict:
@@ -256,8 +270,10 @@ def _home(books: _Books) -> dict:
     if "sales_invoice" in books.has:
         kpis = [{"id": "sales_month", "value": money(books.net("sales_invoice"))},
                 {"id": "receivables", "value": money(books.owed("sales_invoice", "payment_in"))}]
-        if books.of("sales_invoice", False):   # beside what is entered, so that a first visit does not read as no sales
+        waiting = books.of("sales_invoice", False)
+        if waiting:   # beside what is entered, so that a first visit does not read as no sales
             kpis[0]["waiting"] = money(books.net("sales_invoice", False))
+            kpis[1]["waiting"] = money(sum(d["total"] for _, d in waiting))
     kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
     cash = {}
     if books.money:   # beside the kpis: the page takes three of them and no more

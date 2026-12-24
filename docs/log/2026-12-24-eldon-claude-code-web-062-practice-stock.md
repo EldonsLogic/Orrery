@@ -15,10 +15,14 @@ The practice company of the online judge demo counts its stock and knows its ban
 - services/studio/practice/bank.py: opening balance plus and less the payments a person approved; the amount for Home and Accounting and the table of every payment
 - services/studio/practice/figures.py: the report "Stock on hand by warehouse", three figures for Inventory, and beside the read contract `reports.tables`, `reports.without` and `names`
 - services/studio/practice/records.py: delivery notes, the stock of each item, the delivery date of a delivered order
+- figures.py and records.py, the small points of the review of #945: the waiting part beside VAT and the amounts owed, "You" as the one who approved, "Paid" for a sales invoice nothing is owed on
 - tests beside each of them
 
 ## Decisions
 - None that needs an ADR. Goods move without a person where the plan's own rules let that tool run (coordinator, 2026-12-24).
+
+## Arabic lines not yet read by a native reader
+- "أنت" (You), "الرصيد الافتتاحي (افتراضي)" (Opening balance (made up))
 
 ## Tokens or cost
 Unknown.

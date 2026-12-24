@@ -16,6 +16,8 @@ from .stock import count_stock
 MASTERS = {"customer": "customers", "supplier": "suppliers", "item": "items"}   # record type -> its list in the month
 VERBS = ("list", "get", "create", "update", "export")   # moving a record on belongs to the approvals, not to these screens
 SAMPLE = {"en": "The sample month", "ar": "الشهر التجريبي"}
+YOU = {"en": "You", "ar": "أنت"}   # who approves in the demo, whichever role of the plan is asked
+PAID = "paid"   # the product's step of an invoice nothing is owed on; a type without that step stays as it was entered
 DRAFT = {"id": "draft", "kind": "initial", "labels": {"en": "Draft", "ar": "مسودة"}}
 WAITING = {"id": "waiting_for_person", "kind": "normal", "locksEditing": True, "labels": {"en": "Waiting for a person", "ar": "بانتظار قرار شخص"}}
 RECORDED = {"id": "recorded", "kind": "final", "locksEditing": True, "labels": {"en": "Recorded", "ar": "مسجّلة"}}
@@ -63,7 +65,6 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
     sample = check_month(month, plan)
     _, held, released = run_month(plan, sample, tools, digest, released)
     waits = {h["id"]: _keep(h, "reason", "approvers") for h in held}
-    owner = next((r["labels"] for r in plan["roles"] if r.get("function") == "owner"), SAMPLE)
     market = load_market(plan["company"]["country"])
     cities = {r["code"]: {"en": r["city_en"], "ar": r["city_ar"]} for r in market["customers"] + market["suppliers"]}
     stock = count_stock(month, sample, set(waits), tools)
@@ -104,7 +105,7 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
     for kind in (*ORDERS, *INVOICES, "payment"):
         if kind not in rows:
             continue
-        _, waiting, after = steps(kind)
+        flow, waiting, after = steps(kind)
         table = lines_of(kind)
         price = "unit_cost" if table and any(f["id"] == "unit_cost" for f in entities[table["target"]]["fields"]) else "unit_price"
         for d in month["documents"].get(kind, []):
@@ -116,19 +117,24 @@ def company_records(blueprint: dict, month: dict, released=(), *, approved_diges
             else:
                 values.update(subtotal=minor(doc["total"] - doc["vat"]), vat_amount=minor(doc["vat"]), total_amount=minor(doc["total"]),
                               discount_percent=d.get("discount_percent", "0"), sales_order=d.get("against"))
+            settled = []
             if kind in INVOICES:
                 if d.get("due_date"):
                     values["payment_terms_days"] = (date.fromisoformat(d["due_date"]) - date.fromisoformat(day)).days
                 if d["id"] not in waits:   # nothing is paid or owed on an invoice that is not posted yet
-                    paid = sum(p["total"] for i, p in sample.docs.items() if p["against"] == d["id"] and i not in waits)
+                    paying = [(p["date"], i) for i, p in sample.docs.items() if p["against"] == d["id"] and i not in waits]
+                    paid = sum(sample.docs[i]["total"] for _, i in paying)
                     values.update(paid_amount=minor(paid), outstanding_amount=minor(doc["total"] - paid))
+                    if paying and paid == doc["total"] and PAID in [s["id"] for s in flow["states"]]:
+                        last_day, last = max(paying)
+                        settled = [{"at": last_day, "by": YOU if last in released else SAMPLE, "event": "state", "to": PAID}]
             row = fitting(kind, d["id"], values)
             if table and d["lines"]:
                 row[table["id"]] = [{"item": n["item"], "quantity": n["quantity"], price: money(n["unit_price"]),
                                      "line_total": money(Decimal(n["quantity"]) * Decimal(n["unit_price"]))} for n in d["lines"]]
             held_first = d["id"] in waits or d["id"] in released
-            row["state"] = waiting if d["id"] in waits else after
-            row["history"] = [*([{"at": day, "by": owner, "event": "state", "to": after}] if d["id"] in released else []),   # latest first
+            row["state"] = waiting if d["id"] in waits else PAID if settled else after
+            row["history"] = [*settled, *([{"at": day, "by": YOU, "event": "state", "to": after}] if d["id"] in released else []),   # latest first
                               {"at": day, "by": SAMPLE, "event": "state", "to": waiting if held_first else after},
                               {"at": day, "by": SAMPLE, "event": "created"}]
             if d["id"] in waits:

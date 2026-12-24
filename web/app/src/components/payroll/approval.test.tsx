@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+// WEB-047: what each button of the approval card does once pressed. The held key on the approval question is in
+// records/confirmFocus.test.tsx.
+import { afterEach, describe, expect, it } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import { messages, type Locale } from '../../i18n';
+import { accessFor } from './access';
+import { RunRecord } from './PayrollViews';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ''; root = null; });
+
+async function mount(locale: Locale) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(
+    <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+      <RunRecord access={accessFor(['owner'])} id="qa-2026-12" />
+    </NextIntlClientProvider>,
+  ));
+}
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)!;
+const press = (label: string) => act(async () => { button(label).focus(); button(label).click(); });
+const type = (value: string) => act(async () => {
+  const input = document.querySelector('input')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const text = () => document.body.textContent;
+
+describe.each(['en', 'ar'] as const)('payroll decision (%s)', (l) => {
+  const m = messages[l].payroll.approval;
+  const status = messages[l].payroll.status;
+
+  it('approves only on the second, confirming button, which is a new element', async () => {
+    await mount(l);
+    const first = button(m.approve);
+    await press(m.approve);
+    expect(text()).not.toContain(m.approvedNow);
+    expect(button(m.confirmApprove)).not.toBe(first);
+    await press(m.confirmApprove);
+    expect(text()).toContain(m.approvedNow);
+    expect(text()).toContain(status.approved);
+    expect(document.activeElement!.textContent).toContain(m.approvedNow);
+    expect(document.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('cancel approves nothing and returns focus to Approve', async () => {
+    await mount(l);
+    await press(m.approve);
+    await press(m.cancel);
+    expect(text()).not.toContain(m.approvedNow);
+    expect(text()).toContain(status.awaiting_approval);
+    expect(document.activeElement).toBe(button(m.approve));
+  });
+
+  it('sends nothing back without a reason', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    expect(button(m.sendBack).disabled).toBe(true);
+    await type('   ');
+    expect(button(m.sendBack).disabled).toBe(true);
+    await press(m.sendBack);
+    expect(text()).not.toContain(m.returnedNow);
+  });
+
+  it('sends back with the reason and approves nothing', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    await type('Check the loan');
+    await press(m.sendBack);
+    expect(text()).toContain(m.returnedNow);
+    expect(text()).toContain('Check the loan');
+    expect(text()).toContain(status.returned);
+    expect(text()).not.toContain(m.approvedNow);
+  });
+
+  it('cancel on send back returns focus to Send back', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    await press(m.cancel);
+    expect(text()).not.toContain(m.returnedNow);
+    expect(document.activeElement).toBe(button(m.sendBack));
+  });
+});

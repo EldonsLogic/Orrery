@@ -228,6 +228,10 @@
   border-block-end: var(--hairline);
 }
 
+.slipTitle {
+  font-weight: var(--text-strong-weight);
+}
+
 .draft {
   align-self: start;
   padding: var(--space-0_5) var(--space-1);
@@ -265,7 +269,7 @@
 .slipTable td {
   padding-block: var(--space-1);
   border-block-end: var(--hairline);
-  font-weight: 400;
+  font-weight: var(--text-body-weight);
 }
 
 .slipTable th {

@@ -37,11 +37,18 @@ export function Amount({ value }: { value: string }) {
   return <bdi dir="ltr" className={styles.number}>{figureText(value, locale, 'latn')}</bdi>;
 }
 
+/** The currency code stands before the number in English and after it in Arabic (brand spec, amount field). */
+export function CodedAmount({ lang, code, amount }: { lang: 'ar' | 'en'; code: Currency; amount: ReactNode }) {
+  const unit = <bdi dir="ltr" className={styles.unit}>{code}</bdi>;
+  return lang === 'en' ? <>{unit} {amount}</> : <>{amount} {unit}</>;
+}
+
 /** A stored amount with its currency code, for totals. */
 export function Money({ value, currency }: { value: string; currency: Currency }) {
+  const { locale } = useText();
   return (
     <span className={styles.number}>
-      <Amount value={value} /> <bdi dir="ltr" className={styles.unit}>{currency}</bdi>
+      <CodedAmount lang={locale} code={currency} amount={<Amount value={value} />} />
     </span>
   );
 }

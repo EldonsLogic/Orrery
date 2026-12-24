@@ -2,7 +2,7 @@
 
 // WEB-047: payroll runs, review and approval on fixtures. Approving changes this screen's own state only: nothing is
 // posted, paid or filed. Every figure is shown as stored.
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Alert, Badge, Button, Card, Table, TextField, type TableColumn } from '../../ui';
 import { dayText } from '../../reports/format';
@@ -64,6 +64,19 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   useEffect(() => {
     if (decided) result.current?.focus();
   }, [decided]);
+  // After Cancel, focus returns to the button that opened the step.
+  const approveButton = useRef<HTMLButtonElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef<Step>('idle');
+  useEffect(() => {
+    if (step !== 'idle') return;
+    if (cancelled.current === 'approve') approveButton.current?.focus();
+    if (cancelled.current === 'return') returnButton.current?.focus();
+  }, [step]);
+  const cancel = () => {
+    cancelled.current = step;
+    setStep('idle');
+  };
   // Focus moves to the question, not to its answer: a key that is held down must not answer it.
   const question = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -84,33 +97,33 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (!access.approve) body = <p className={styles.muted}>{t('approval.ownerOnly')}</p>;
   else if (step === 'approve')
     body = (
-      <>
+      <Fragment key="approve">
         <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
         <div className={styles.actions}>
           <Button onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
-          <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
+          <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
         </div>
-      </>
+      </Fragment>
     );
   else if (step === 'return')
     body = (
-      <>
+      <Fragment key="return">
         <TextField autoFocus label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
         <div className={styles.actions}>
           <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
-          <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
+          <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
         </div>
-      </>
+      </Fragment>
     );
   else
     body = (
-      <>
+      <Fragment key="idle">
         {blocked ? <p className={styles.muted}>{t('approval.blocked')}</p> : null}
         <div className={styles.actions}>
-          <Button disabled={blocked} onClick={() => setStep('approve')}>{t('approval.approve')}</Button>
-          <Button variant="secondary" onClick={() => setStep('return')}>{t('approval.sendBack')}</Button>
+          <Button ref={approveButton} disabled={blocked} onClick={() => setStep('approve')}>{t('approval.approve')}</Button>
+          <Button ref={returnButton} variant="secondary" onClick={() => setStep('return')}>{t('approval.sendBack')}</Button>
         </div>
-      </>
+      </Fragment>
     );
 
   return (
@@ -160,6 +173,7 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
       subtitle={<><Code>{run.code}</Code> · {t('runs.payDate', { date: dayText(run.payDate, locale) })}</>}
       aside={<Status status={shown} />}
     >
+      <p className={styles.muted}>{t('sampleNotice')}</p>
       {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
       {run.totals ? (
         <dl className={styles.stats}>

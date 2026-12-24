@@ -13,7 +13,9 @@
     },
     "market": {
       "qa": "Qatar",
-      "eg": "Egypt"
+      "eg": "Egypt",
+      "sa": "Saudi Arabia",
+      "ae": "United Arab Emirates"
     },
     "status": {
       "draft": "Draft",
@@ -104,7 +106,6 @@
     "exports": {
       "title": "Salary files and forms",
       "subtitle": "Built from approved payroll runs.",
-      "later": "Coming later",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
@@ -124,7 +125,7 @@
       "qatarWps": {
         "title": "Qatar WPS salary file",
         "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
-        "layout": "Banks can ask for different column layouts. Confirm yours with the bank before the first upload.",
+        "layout": "The file layout is not confirmed yet, and this preview is not the full file. Check with your bank before the first upload.",
         "download": "Download salary file"
       },
       "egyptForms": {
@@ -138,11 +139,15 @@
       },
       "saudiMudad": {
         "title": "Saudi Mudad wage file",
-        "body": "Wage file for Saudi employers."
+        "body": "Wage file for Saudi employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download wage file"
       },
       "uaeWps": {
         "title": "UAE WPS salary file",
-        "body": "Salary file for UAE employers."
+        "body": "Salary file for UAE employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download salary file"
       }
     }
   },

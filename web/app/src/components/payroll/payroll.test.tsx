@@ -8,7 +8,7 @@ import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import { accessFor, exportRun, maySee, runFor } from './access';
 import { employees, runs } from './fixture';
-import { EgyptForms, ExportIndex, QatarWps } from './ExportViews';
+import { EgyptForms, ExportIndex, QatarWps, SaudiMudad, UaeWps } from './ExportViews';
 import { Payslip } from './Payslip';
 import { RunList, RunRecord } from './PayrollViews';
 import { SideNav } from '../shell/SideNav';
@@ -88,6 +88,8 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     <ExportIndex key="4" access={access} />,
     <QatarWps key="5" access={access} rows={runs} />,
     <EgyptForms key="6" access={access} rows={runs} />,
+    <SaudiMudad key="7" access={access} rows={runs} />,
+    <UaeWps key="8" access={access} rows={runs} />,
   ];
 
   it('lists runs with status, totals and a link to each', () => {
@@ -161,6 +163,51 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     expect(out).toContain(t.exports.egyptForms.tax);
     expect(out.match(/<button[^>]*disabled/g)).toHaveLength(2);
   });
+  it('links all four exports and marks none as coming later', () => {
+    const out = render(locale, <ExportIndex access={owner} />);
+    for (const id of ['qatar-wps', 'egypt-forms', 'saudi-mudad', 'uae-wps']) expect(out).toMatch(new RegExp(`href="/payroll/exports/${id}/?"`));
+    expect(t.exports).not.toHaveProperty('later');
+  });
+  it.each([
+    ['saudiMudad', SaudiMudad, 'sa', 'SAR'],
+    ['uaeWps', UaeWps, 'ae', 'AED'],
+  ] as const)('previews %s from the approved run: who and net pay only, layout not confirmed, no download', (id, View, market, currency) => {
+    const run = exportRun(runs, market)!;
+    expect(run.currency).toBe(currency);
+    const out = render(locale, <View access={owner} rows={runs} />);
+    expect(out).toContain(run.code);
+    expect(out).toContain(t.exports[id].layout);
+    expect(out).toContain(t.exports[id].download);
+    for (const l of run.lines) expect(out).toContain(name(l.employeeId));
+    expect(out.match(/<th scope="col"/g)).toHaveLength(2);
+    expect(out).not.toContain('••');
+    expect(out).toMatch(/<button[^>]*disabled/);
+    expect(out).not.toMatch(/\sdownload=/);
+    expect(render(locale, <View access={owner} rows={[]} />)).toContain(t.exports.noRun);
+    expect(render(locale, <View access={accountant} rows={runs} />)).toContain(t.deniedSalaries);
+  });
+  it('says the Qatar file layout is not confirmed yet', () => {
+    expect(t.exports.qatarWps.layout).toContain(locale === 'ar' ? 'لم يتأكد' : 'not confirmed yet');
+  });
+  it('marks the run page as sample data before any decision', () => {
+    for (const access of [owner, accountant]) expect(render(locale, <RunRecord access={access} id="qa-2026-12" />)).toContain(t.sampleNotice);
+  });
+  it.each(['ar', 'en'] as const)('puts the currency code by the language, on a total and on a %s payslip', (doc) => {
+    const ordered = (out: string, lang: 'ar' | 'en', figure: string) => {
+      const code = '<bdi dir="ltr" class="[^"]*">QAR</bdi>';
+      const number = `<bdi dir="ltr" class="[^"]*">${figure}</bdi>`;
+      expect(out).toMatch(new RegExp(lang === 'en' ? `${code} ${number}` : `${number} ${code}`));
+    };
+    ordered(render(locale, <RunList access={owner} rows={runs} />), locale, '37,200.00');
+    ordered(render(locale, <Payslip access={owner} runId="qa-2026-12" employeeId="e2" initialLanguage={doc} />), doc, '9,300.00');
+  });
+  it('names the payslip document by its own heading', () => {
+    const out = render(locale, <Payslip access={owner} runId="qa-2026-12" employeeId="e2" />);
+    const id = out.match(/<article[^>]*aria-labelledby="([^"]+)"/)?.[1];
+    expect(id).toBeTruthy();
+    expect(out).toContain(`<h2 id="${id}"`);
+    expect(out.slice(out.indexOf(`<h2 id="${id}"`)).split('</h2>')[0]).toContain(t.payslip.documentTitle.split(' {')[0]);
+  });
   it('asks for an approved run before any export', () => {
     expect(render(locale, <QatarWps access={owner} rows={[]} />)).toContain(t.exports.noRun);
     expect(render(locale, <EgyptForms access={owner} rows={[]} />)).toContain(t.exports.noRun);
@@ -204,6 +251,9 @@ describe('payroll i18n, tokens and names', () => {
       if (k !== 'payslip.languages.en') expect(v).toMatch(/[؀-ۿ]/);
       expect(v.match(/\{\w+\}/g)?.sort()).toEqual(e.get(k)!.match(/\{\w+\}/g)?.sort());
     }
+  });
+  it('takes every font weight from a token', () => {
+    expect(readFileSync(join(__dirname, 'Payroll.module.css'), 'utf8')).not.toMatch(/font-weight:\s*\d/);
   });
   it('uses tokens only', () => {
     for (const f of files.filter((x) => x.endsWith('.css'))) {

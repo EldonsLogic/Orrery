@@ -12,8 +12,8 @@ findings from the journal state (the collector gets no journal) and hands them t
 the run (overlap); a lease lost mid-run stops every further append. `check_missed` alerts on any job with no
 successful run in the slot that was due, counted `missed_tolerance_seconds` after the slot starts; it is separate so
 a watchdog can call it while the scheduler is down.
-Each call raises its alerts again (a held lease, a missed job): grouping repeats per job and night is left to the
-alert service.
+Each call raises its alerts again (a held lease, a refused start, a missed job): grouping repeats per job and night
+is left to the alert service.
 
 Thresholds are founder decisions (section 8 point 1, still open). `ScheduleConfig` defaults are placeholders on the
 cautious side: a wrong value gives a human an extra alert or a refused run, never a silent miss.
@@ -23,12 +23,25 @@ random tokens. Not built here: a real lease store, a durable run ledger, tenant 
 `journal_head` audit entry at the end of a run (section 6.3, SEC-040), the money-kill read-only mode, and removing a
 job (a tenant that leaves is read until a restart, then raises `run_missed` until its ledger row goes).
 A tick still listing jobs two slots after it started stops and alerts `tick_overran`: its slot is too old to tell
-another host's newer attempt from a clock stepped back. Required before real collectors are connected: a time limit
-per job (jobs run one after another, so a hung collector blocks every job sorted after it until the tick stops) and
-running `check_missed` in its own process."""
+another host's newer attempt from a clock stepped back.
+
+A collector runs in a daemon thread of its own and is waited for at most `collector_limit_seconds`. Past that the job
+fails like any other (`job_failed`, `CollectorTimeout`), its lease is released and the next job starts. It gets no
+port to write with, so nothing it answers later is used. Until its thread returns, that job is refused
+(`CollectorStuck`); with `max_running_collectors` threads running, every job is (`CollectorsFull`; two ticks at the same
+moment can pass it by one). A refused start is not an attempt: the next tick tries again. Only a restart ends a thread
+that never returns. Within one tick each newly hung job delays the jobs behind it by at most the limit; a tick called
+meanwhile runs them at once, except those on the hung job's own chain, which wait for its lease.
+A collector given up while it asks the engine to `reconcile_unknown` may go on asking; the contract makes that safe at
+any time (business-operations section 7 rule 3).
+Required before real collectors are connected: running `check_missed` in its own process, and stores and an alert
+channel that give up by themselves. They are called in the tick's thread without a limit here, because a write given
+up from outside could still land later."""
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
+from time import monotonic
 from typing import Callable, Protocol
 
 from .reconcile import Approvals, Journal, JournalState, ReconcileError, _nonneg_int, read_state, run_job
@@ -42,6 +55,18 @@ class AlertLost(ReconcileError):
     """Every finding was journaled, but at least one alert could not be delivered."""
 
 
+class CollectorTimeout(ReconcileError):
+    """The collector gave no answer within its limit. The run failed: what the provider holds is unknown."""
+
+
+class CollectorStuck(ReconcileError):
+    """An earlier collector of this job has not returned yet."""
+
+
+class CollectorsFull(ReconcileError):
+    """Too many collectors have not returned yet."""
+
+
 @dataclass(frozen=True)
 class ScheduleConfig:
     """Placeholders until founder point 8.1; each errs toward an extra human alert:
@@ -52,20 +77,29 @@ class ScheduleConfig:
     and alerts, and a crashed holder blocks the next run for at most that long).
     `missed_tolerance_seconds` is counted from the start of the slot (00:00 UTC for a day), not from the planned
     tick, so it must cover the tick's time in the slot plus the whole nightly queue. With the one-hour placeholder a
-    tick after 01:00 UTC makes `check_missed` alert on healthy jobs every night until it succeeds."""
+    tick after 01:00 UTC makes `check_missed` alert on healthy jobs every night until it succeeds.
+    `collector_limit_seconds` is a quarter of that tolerance, so one hung job does not make the jobs behind it count
+    as missed; it must end before the lease does. A healthy collector that needs longer fails and alerts.
+    `max_running_collectors` guards the process, not a business limit: 64 threads with the usual 8 MB of stack
+    address space reserve half a gigabyte."""
     cadence_seconds: int = 24 * HOUR
     missed_tolerance_seconds: int = HOUR
     grace_seconds: int = HOUR
     skew_seconds: int = 300
     max_age_seconds: int = 24 * HOUR
     lease_ttl_seconds: int = 2 * HOUR
+    collector_limit_seconds: float = HOUR / 4
+    max_running_collectors: int = 64
 
     def __post_init__(self) -> None:
         for name in ("cadence_seconds", "missed_tolerance_seconds", "grace_seconds", "skew_seconds",
-                     "max_age_seconds", "lease_ttl_seconds"):
+                     "max_age_seconds", "lease_ttl_seconds", "max_running_collectors"):
             _nonneg_int(name, getattr(self, name))
-        if self.cadence_seconds == 0 or self.lease_ttl_seconds == 0:
-            raise ReconcileError("cadence and lease must be positive")
+        if self.cadence_seconds == 0 or self.lease_ttl_seconds == 0 or self.max_running_collectors == 0:
+            raise ReconcileError("cadence, lease and running collectors must be positive")
+        limit = self.collector_limit_seconds
+        if type(limit) not in (int, float) or not 0 < limit < self.lease_ttl_seconds:
+            raise ReconcileError("a collector limit must be positive and end before the lease")
         if self.lease_ttl_seconds >= self.cadence_seconds:
             raise ReconcileError("a lease must end before the next run is due")
 
@@ -144,7 +178,7 @@ class RunContext:
     state: JournalState  # what the run read; the collector gets no journal, so it cannot append around the checks
 
 
-Collector = Callable[[RunContext], list]
+Collector = Callable[[RunContext], list]  # in a thread of its own; a real one also sets its own network timeouts
 
 
 def _id_ok(value: object) -> bool:
@@ -164,6 +198,8 @@ class Scheduler:
         self.ledger, self._on_alert, self._clock = ledger, on_alert, clock
         self._collectors: dict[tuple[str, str, str], Collector] = {}
         self.alert_lost: list[tuple[str, str, str]] = []
+        self._running: set[tuple[str, str, str]] = set()  # jobs whose collector thread has not returned
+        self._turn = threading.Condition()  # guards `_running` and each answer
 
     def _now(self) -> int:
         now = self._clock()
@@ -248,11 +284,16 @@ class Scheduler:
             now = self._now()  # read again under the lease
             if not self._is_due(key, slot_now):  # under the lease: another tick may have run it; a bad row raises
                 return NOT_DUE
+            with self._turn:
+                if key in self._running:
+                    raise CollectorStuck("an earlier collector of this job is still running")
+                if len(self._running) >= self.config.max_running_collectors:
+                    raise CollectorsFull("too many collectors are still running")
             self.ledger.record_attempt(key, slot_now)
             fenced = FencedJournal(self.journal, self.lease, token, tenant_id, account, self._clock)
             state = read_state(fenced, tenant_id, account)
             ctx = RunContext(tenant_id, account, module, now, cfg.grace_seconds, cfg.skew_seconds, state)
-            findings = self._collectors[key](ctx)
+            findings = self._collect(key, ctx)
             if not isinstance(findings, list):
                 raise ReconcileError("collector must return a list of findings")
             lost = []
@@ -270,6 +311,35 @@ class Scheduler:
             return OK
         finally:
             self.lease.release(tenant_id, account, token)
+
+    def _collect(self, key: tuple[str, str, str], ctx: RunContext) -> object:
+        """The collector's answer or its own exception, or `CollectorTimeout` once the limit is over."""
+        collect, out = self._collectors[key], []
+        until = monotonic() + self.config.collector_limit_seconds
+
+        def work() -> None:
+            try:
+                good, answer = True, collect(ctx)
+            except BaseException as exc:  # raised again in the tick, which contains it per job
+                good, answer = False, exc
+            with self._turn:
+                out.append((monotonic() <= until, good, answer))  # nobody reads it once the wait is over
+                self._running.discard(key)
+                self._turn.notify_all()
+        with self._turn:
+            self._running.add(key)
+            try:
+                threading.Thread(target=work, name="reconcile-collector", daemon=True).start()
+            except Exception:  # no thread to be had; after an operator stop the thread may run, so the job stays
+                self._running.discard(key)
+                raise
+            self._turn.wait_for(lambda: out, until - monotonic())
+            in_time, good, answer = out[0] if out else (False, False, None)
+        if not in_time:
+            raise CollectorTimeout("the collector gave no answer in time")
+        if not good:
+            raise answer
+        return answer
 
     def check_missed(self) -> list[tuple[str, str, str]]:
         """Jobs with no successful run in the slot that was due: the current slot once `missed_tolerance_seconds` of it

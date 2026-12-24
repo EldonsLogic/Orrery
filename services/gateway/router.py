@@ -16,7 +16,6 @@ import time
 from typing import Any, Callable, Mapping, Sequence
 
 from .budget_store import (
-    STORE_FAILURES,
     Attribution,
     BudgetStore,
     CommitOutcome,
@@ -27,6 +26,7 @@ from .budget_store import (
     RegionalBudgetStores,
     SingleBudgetStore,
     UnsettledCharge,
+    new_op_id,
 )
 from .metering import (
     BudgetLayer,
@@ -350,13 +350,17 @@ class MeteredGatewayRouter:
         self._undelivered: list[OverrunAlert] = []  # alerts with no sink, or whose sink failed
         self._undelivered_lock = threading.Lock()
 
-    def clear_store_failure(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
-        """Operator step after settling: clears the latch for every router and returns the unsettled charges.
-        A `meter` charge is settled with `record_call(..., charge_store=False)`: its cost is already in the store."""
-        return STORE_FAILURES.clear(store)
+    @staticmethod
+    def unsettled_charges(store: BudgetStore, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+        """Settles what it can of the tenant's unsettled charges and returns what is still due (README)."""
+        return store.settle_unsettled(tenant_id)
 
-    def unsettled_charges(self, store: BudgetStore) -> tuple[UnsettledCharge, ...]:
-        return STORE_FAILURES.unsettled(store)
+    @staticmethod
+    def event_written(store: BudgetStore, tenant_id: str, charge: UnsettledCharge) -> bool:
+        """Operator step for a charge whose usage event is owed: after the operator sent `charge.event` unchanged to the
+        event sink (its `event_id` makes a copy that did arrive a duplicate), this lifts that part of the tenant's
+        latch. A charge still due keeps it. Never `record_call` again: it would make a new event id."""
+        return store.mark_event_written(tenant_id, charge.charge_id)
 
     def undelivered_alerts(self) -> tuple[OverrunAlert, ...]:
         with self._undelivered_lock:
@@ -378,37 +382,61 @@ class MeteredGatewayRouter:
                 layers: tuple[BudgetLayer, ...] = ()) -> tuple[CommitOutcome, MeteredCallRecord]:
         """Commit the cost once dispatch began, deliver its alerts, then meter it once (contract 6.3, section 8).
 
-        A failed commit or a failed meter write latches the store for every router (`meter_unavailable`, content
-        withheld) and records the unsettled charge for an operator.
+        A failed commit or a failed meter write is written down in the store as an `UnsettledCharge` with the original
+        operation id, and the tenant is refused (`meter_unavailable`, content withheld) in every process until it is
+        settled. The usage event of a failed commit is written at once: the cost is real either way.
         """
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
+        op_id = new_op_id()
+        event_id, occurred_at = self._meter.event_ids()  # fixed first: an owed event is kept and sent unchanged
+        charge = UnsettledCharge(op_id, ctx.tenant_id, hold and hold.hold_id, cost, tokens,
+                                 Spend(hold.cost_micro_usd, hold.tokens) if hold else Spend(), () if hold else layers,
+                                 attribution, False, call_id, ctx=ctx, usage=usage)
+
+        def meter() -> MeteredCallRecord:
+            return self._meter.record_call(ctx, usage, call_id=call_id, event_id=event_id, occurred_at=occurred_at,
+                                           enforce_budget=False, charge_store=False)
+
+        def owed(**flags: bool) -> UnsettledCharge:
+            event = None
+            if flags["event_due"]:  # the event is kept only while it is owed (ADR-0138 decision 4)
+                try:
+                    event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
+                except Exception:  # never stops the record (the usage was checked before dispatch, so not expected)
+                    pass
+            return dataclasses.replace(charge, event=event, **flags)
         try:
             if hold is not None:
                 try:
                     outcome = store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost,
-                                           tokens=tokens)
+                                           tokens=tokens, op_id=op_id)
                 except HoldNotFound:
                     # This router marks every hold sent and commits it once, so the hold ended at its TTL, was
                     # charged its estimate (Q-923) and then pruned. Charge only what the cost exceeds the estimate
                     # by (late, overrun, alerted), never the whole cost again; latching instead would refuse every
                     # tenant in the region over one slow reply. A cost below the estimate cannot be given back.
+                    charge = dataclasses.replace(  # a new operation: only the excess, without a hold
+                        charge, charge_id=new_op_id(), hold_id=None, cost_micro_usd=max(0, cost - hold.cost_micro_usd),
+                        tokens=max(0, tokens - hold.tokens), estimate=Spend(), layers=layers, late=True)
                     outcome = store.charge_unreserved(
-                        ctx.tenant_id, layers, cost_micro_usd=max(0, cost - hold.cost_micro_usd),
-                        tokens=max(0, tokens - hold.tokens), attribution=attribution, late=True)
+                        ctx.tenant_id, layers, cost_micro_usd=charge.cost_micro_usd, tokens=charge.tokens,
+                        attribution=attribution, late=True, op_id=charge.charge_id)
             else:
                 outcome = store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost, tokens=tokens,
-                                                  attribution=attribution)
+                                                  attribution=attribution, op_id=op_id)
         except Exception as exc:
-            STORE_FAILURES.latch(store, UnsettledCharge("commit", ctx.tenant_id, hold.hold_id if hold else None,
-                                                        cost, tokens, call_id, ctx, usage))
+            try:
+                meter()
+                written = True
+            except Exception:
+                written = False
+            store.record_unsettled(owed(event_due=not written))
             raise _meter_unavailable(ctx, False) from exc
         self._deliver(outcome.alerts)
         try:
-            record = self._meter.record_call(ctx, usage, call_id=call_id, enforce_budget=False,
-                                             charge_store=False)
+            record = meter()
         except Exception as exc:
-            STORE_FAILURES.latch(store, UnsettledCharge("meter", ctx.tenant_id, outcome.hold_id, cost, tokens,
-                                                        call_id, ctx, usage))
+            store.record_unsettled(owed(charge_due=False, event_due=True))
             raise _meter_unavailable(ctx, False) from exc
         return outcome, record
 
@@ -468,9 +496,7 @@ class MeteredGatewayRouter:
             # A zero hold would let any number of concurrent calls past a cap (contract 6.1 and 6.6).
             raise _invalid("schema")
         try:
-            store = self._stores.store_for(ctx.tenant_id)
-            if STORE_FAILURES.is_latched(store):
-                raise _meter_unavailable(ctx, True)
+            store = self._stores.store_for(ctx.tenant_id)  # a latched tenant is refused by `store.reserve`
             out = out_high
             own = tuple(layer for layer in layers if layer.kind != "platform")
             if own and out_low < out_high:

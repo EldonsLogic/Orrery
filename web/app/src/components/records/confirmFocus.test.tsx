@@ -23,7 +23,6 @@ async function mount(node: ReactElement, locale: Locale) {
 }
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
-const text = (id: string | null | undefined) => (id ? document.getElementById(id)?.textContent : undefined);
 const press = (el: HTMLElement) => act(async () => { el.focus(); el.click(); });
 const key = async (name: string, init: KeyboardEventInit = {}) => {
   const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });

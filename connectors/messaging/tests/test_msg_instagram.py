@@ -10,7 +10,7 @@ import sqlite3
 import pytest
 
 from msg_world import FB_PSID, NOW, OTHER, T, World, fx
-from messaging_connector import Refused
+from messaging_connector import Refused, withdrawal
 from messaging_connector.contract import inbound_dedup_key, instant, schema_ok
 from messaging_connector.durable import DurableStore, StoreUnavailable
 from messaging_connector.send import auto_reply_refusal
@@ -114,6 +114,9 @@ def test_v030_media_carries_no_content_and_no_link_and_words_beside_it_still_cou
     msg = post(w, item(attachments=[{"type": "image", "payload": {"url": "https://example.test/x"}}])).objects[0]
     assert msg["content"]["type"] == "unsupported" and "example.test" not in json.dumps(msg)
     assert post(w, item("ig_mid.2", is_unsupported=True)).objects[0]["content"]["type"] == "unsupported"
+    story = {"story": {"url": "https://example.test/story", "id": "17900000000000060"}}
+    answer = post(w, item("ig_mid.4", text="how much?", reply_to=story)).objects[0]
+    assert answer["content"]["text"] == "how much?" and "example.test" not in json.dumps(answer)
     stop = post(w, item("ig_mid.3", text="STOP", attachments=[{"type": "share", "payload": {"url": "https://example.test/y"}}]))
     assert stop.objects[0]["content"]["flags"] == ["opt_out_keyword"] and "example.test" not in json.dumps(stop.objects)
 
@@ -146,6 +149,11 @@ def test_v030_the_object_type_must_be_the_channel_of_the_account(w):
     fb = item(sender=FB_PSID, recipient="100200300500", text="hi")
     assert w.post_meta(body(fb), endpoint="meta-fb").drops == ["MSG-013"]
     assert len(w.post_meta({**body(fb), "object": "page"}, endpoint="meta-fb").objects) == 1
+
+
+def test_v030_a_tapped_quick_reply_can_only_revoke(w):
+    msg = post(w, item(text="No thanks", quick_reply={"payload": "STOP"})).objects[0]
+    assert msg["content"]["text"] == "No thanks" and msg["content"]["flags"] == ["opt_out_keyword"]
 
 
 def test_v030_an_instagram_stop_revokes_and_no_opt_in_can_grant(w):
@@ -264,13 +272,48 @@ def test_v030_a_withdrawal_reaches_only_its_own_account_and_message(w):
     assert kept == ["kept", "kept too"]
 
 
-def test_v030_a_crash_after_erasing_is_finished_by_the_repeat(w, monkeypatch):
+def fail_once(monkeypatch, obj, name, when=lambda *a: True):
+    """The next matching call of one step fails, every later one works."""
+    real, left = getattr(obj, name), [1]
+
+    def call(*a, **kw):
+        if left and when(*a):
+            left.pop()
+            raise RuntimeError("made-up failure")
+        return real(*a, **kw)
+    monkeypatch.setattr(obj, name, call)
+
+
+@pytest.mark.parametrize("step", ["keep_withdrawal", "erase", "seen_inbound", "alert", "webhook.time_rejected",
+                                  "message.withdrawn", "claim_inbound"])
+def test_v030_a_failure_at_any_step_of_a_withdrawal_is_finished_by_the_repeat(w, monkeypatch, step):
+    """#1006 review, Medium: whoever holds a copy erases it on the object, so one failure must never swallow it."""
+    msg = post(w, item(text="words")).objects[0]
+    if step in ("keep_withdrawal", "seen_inbound", "claim_inbound"):
+        fail_once(monkeypatch, w.conn.durable, step)
+    elif step == "erase":
+        fail_once(monkeypatch, withdrawal, "erase")
+    elif step == "alert":
+        fail_once(monkeypatch, w.conn, "alert")
+    else:
+        fail_once(monkeypatch, w.conn, "audit", lambda event, *_: event == step)
+    broken = withdraw(w, ts=None)                        # no time, so the alert and its audit line are steps too
+    assert broken.http == 500 and broken.objects == []
+    again = withdraw(w, ts=None)
+    assert again.http == 200 and [o["messageId"] for o in again.objects] == [msg["messageId"]]
+    assert "text" not in msg["content"] and w.conn.audit_log[-1]["event"] == "message.withdrawn"
+    assert withdraw(w, ts=None).objects == []
+
+
+def test_v030_a_withdrawal_is_marked_seen_after_its_audit_line(w, monkeypatch):
+    """A process that is stopped, not only one that raises, must leave the withdrawal to the next delivery."""
     post(w, item(text="words"))
-    with monkeypatch.context() as m:
-        m.setattr(w.conn.durable, "claim_inbound", lambda *a: 1 / 0)
-        assert withdraw(w).http == 500
-    assert "text" not in stored(w)[0]["content"]
-    assert withdraw(w).objects[0]["messageId"] == stored(w)[0]["messageId"]
+    real, key = w.conn.audit, inbound_dedup_key("msg.meta_instagram", REF, "ig_mid.1:deleted")
+    seen = []
+    monkeypatch.setattr(w.conn, "audit", lambda event, *a: (seen.append((event, w.conn.durable.seen_inbound(key))),
+                                                           real(event, *a)))
+    withdraw(w)
+    assert seen == [("message.withdrawn", False)] and w.conn.durable.seen_inbound(key)
 
 
 def test_v030_an_old_store_file_gets_the_new_table_and_a_lost_one_is_refused(tmp_path):

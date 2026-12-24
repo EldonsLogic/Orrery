@@ -29,6 +29,7 @@ One fact is new for us: a person can take a sent message back, and Meta requires
 | Which app secret signs with Instagram Login | A wrong secret fails closed (MSG-001) |
 | Whether the words stand beside `is_deleted` | Never read |
 | Whether a withdrawn message keeps the window open | It does not |
+| How long links to media and stories work | None is stored or opened |
 | Length of a message id | An id outside the contract's pattern is replaced by its hash (as before) |
 
 ## Alternatives rejected

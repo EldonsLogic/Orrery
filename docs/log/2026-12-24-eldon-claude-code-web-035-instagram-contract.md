@@ -27,6 +27,10 @@ Messaging contract 0.3.0 opens Instagram: messages in, replies out within 24 hou
 - The test suites ran on GitHub (PR #1006), because the local queue was long. First run: the new test file was not listed in `tests.yml`, now it is. Second run: `message.withdrawn` was missing in one list of event types in a test, fixed.
 - The tests were written before the code, but they first ran with the code in place, so a first red run was not seen. Instead each new guard was taken out of a copy of the tree, one at a time (local run): 31 of 35 turned a test red at once. Nothing held the other four (a delivery notice on Instagram, the button payload, another tenant's record, a STOP as the last standing message); each has its own test now and turns red.
 
+## Review round (Claude Sonnet 5.6 at 3ecc354c: 1 Medium, 3 Low, RULES 42 passed)
+- Medium: a withdrawal was marked as seen before its audit line and hand-off, so one failure lost it for good. It is marked last now. One test fails each of the seven steps once and expects the repeat to finish, another checks the order. Run locally against the old code first: red for the alert, for both audit lines and for the order (and for the new look-up, which the old code did not have); the steps before them already held.
+- Low: `events.md` says what happens when the withdrawal comes first; the STOP time rule in section 6 names all Meta channels; section 13 covers quick replies, story replies and links to media. Both Meta pages were read again on 2026-12-24: neither states how long such links work.
+
 ## Tokens or cost
 Unknown.
 

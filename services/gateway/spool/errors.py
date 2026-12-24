@@ -29,6 +29,12 @@ class SpoolNotServing(SpoolError):
     pass
 
 
+class MainFileUnseen(SpoolError):
+    """The file at the path cannot be looked at (`stat` fails with anything but "not found"): each write is refused, the
+    file still serving (review L3). At start it ends the start without a marker, so the next start tries again
+    (Eldon's item 16 of #934)."""
+
+
 class SpoolFailedClosed(SpoolNotServing):
     pass
 

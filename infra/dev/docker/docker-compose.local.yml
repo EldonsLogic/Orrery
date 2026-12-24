@@ -35,6 +35,15 @@ x-engine-build: &engine_build # keep in step with the engine service (a test com
   networks: [data, redis_internal]
 
 services:
+  # The headless database flags plus one packet size for the server, the dump and the load (foundation_recovery.PACKET).
+  mariadb:
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --skip-innodb-read-only-compressed
+      - --max-allowed-packet=1G
+
   # Liveness only: the anonymous ping through the WSGI guard (the image has no curl). It fails until the site
   # exists; foundation.py creates the site, then waits for this.
   engine:

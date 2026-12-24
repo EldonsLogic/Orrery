@@ -21,6 +21,10 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 - An undecided item holds everything behind it instead of being overtaken: order and one-position cursors stay, nothing is sent twice, and a service that is down gets one question per poll, not one per item. Price: an event that can never be decided delays its tenant's streams by one round of tries (about 30 s). In ADR-0097 item 4.
 - The advisor and sub-agents were not used (the brief for this work excludes both).
 
+## Checks
+- The suites ran on GitHub (PR #1003). First run: one older test of this feed failed, because it expected an error of the authorizer to count as a refusal; it follows the new rule now. The step for CMP-046 is red on main too, until #995 is merged.
+- Run locally: each of 16 guards of this part taken out once. 15 turned a test red. The one that did not (the place the feed has scanned to must not pass over an undecided item) got its test.
+
 ## Tokens or cost
 Unknown.
 

@@ -61,8 +61,14 @@ AUDITED = _AuditedAuthority()
 class Repository(ABC):
     @abstractmethod
     def get_person(self, person_id: str) -> Optional[Person]: ...
-    @abstractmethod
-    def put_person(self, person: Person) -> None: ...
+    def put_person(self, person: Person) -> None:
+        """A new person, or other fields of an existing one. `active` and `mfa_enrolled` of an existing
+        row never change here: an import could switch off the last owner of a tenant (ADR-0118)."""
+        cur = self.get_person(person.person_id)
+        if cur is not None and (cur.active, cur.mfa_enrolled) != (person.active, person.mfa_enrolled):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        if not self._cas_person(cur, person):
+            raise IdentityError("IDN-075")
     @abstractmethod
     def get_staff(self, staff_id: str) -> Optional[StaffIdentity]: ...
     @abstractmethod
@@ -180,7 +186,7 @@ class Repository(ABC):
         unless `has_active_member(tenant, other_owners)`."""
     @abstractmethod
     def _cas_person(self, expected, new) -> bool:
-        """Write `new` only if the stored person still equals `expected`, atomically."""
+        """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
 
     def has_active_member(self, tenant_id: str, person_ids) -> bool:
         """One of these owners can sign in here: active, with an active membership and a second
@@ -272,6 +278,9 @@ class Repository(ABC):
     def _cas_tenant_change(self, asker, exp_tenant, new_tenant, exp_change, new_change) -> bool:
         """One transaction: both rows, each written only if it still equals its expected
         row and the asker's staff row still equals `asker`; False (nothing written) otherwise."""
+    @abstractmethod
+    def tenant_changes_waiting(self, now: int) -> tuple:
+        """Oldest first: pending and not expired at `now`, or applied with a result record missing."""
     @abstractmethod
     def note_tenant_change_logs(self, change: TenantChange, unlogged: tuple) -> bool:
         """Set only `unlogged`, if the stored row still equals `change`; False otherwise."""
@@ -444,10 +453,11 @@ class Repository(ABC):
     def put_tenant(self, tenant: TenantState) -> None: ...
     @abstractmethod
     def get_membership(self, person_id: str, tenant_id: str) -> Optional[Membership]: ...
-    @abstractmethod
-    def put_membership(self, membership: Membership) -> None: ...
-    @abstractmethod
-    def delete_membership(self, person_id: str, tenant_id: str) -> None: ...
+    def put_membership(self, membership: Membership) -> None:
+        """A new membership only, above every session version used before. An existing row changes or goes only
+        through the writes above, which keep an owner, so no import can undo one (ADR-0118)."""
+        if not self.insert_membership(membership):
+            raise IdentityError("IDN-071", "membership_exists_or_old_version")
     @abstractmethod
     def memberships_for_tenant(self, tenant_id: str) -> tuple: ...
     @abstractmethod
@@ -518,7 +528,8 @@ class InMemoryRepository(Repository):
     def get_person(self, person_id):
         return self._persons.get(person_id)
 
-    def put_person(self, person):
+    def _store_person(self, person):
+        """Tests only: an unchecked write, like `_store_staff`."""
         self._persons[person.person_id] = person
 
     def get_staff(self, staff_id):
@@ -607,7 +618,8 @@ class InMemoryRepository(Repository):
     def get_membership(self, person_id, tenant_id):
         return self._members.get((person_id, tenant_id))
 
-    def put_membership(self, membership):
+    def _store_membership(self, membership):
+        """Tests only: an unchecked write, like `_store_staff`."""
         self._members[(membership.person_id, membership.tenant_id)] = membership
 
     def _cas_membership(self, expected, new):
@@ -647,6 +659,12 @@ class InMemoryRepository(Repository):
     def get_tenant_change(self, change_id):
         return self._tenant_changes.get(change_id)
 
+    def tenant_changes_waiting(self, now):
+        with self._staff_lock:
+            rows = [c for c in self._tenant_changes.values() if c.unlogged
+                    or (c.status is StaffChangeStatus.PENDING and c.expires_at > now)]
+        return tuple(sorted(rows, key=lambda c: (c.requested_at, c.change_id)))
+
     def note_tenant_change_logs(self, change, unlogged):
         with self._staff_lock:
             if self._tenant_changes.get(change.change_id) != change:
@@ -681,7 +699,8 @@ class InMemoryRepository(Repository):
             self._persons[new.person_id] = new
             return True
 
-    def delete_membership(self, person_id, tenant_id):
+    def _drop_membership(self, person_id, tenant_id):
+        """Tests only: an unchecked delete."""
         self._members.pop((person_id, tenant_id), None)
 
     def memberships_for_tenant(self, tenant_id):

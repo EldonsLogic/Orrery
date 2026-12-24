@@ -1,6 +1,7 @@
 import pytest
 
 from identity import IdentityError, RoleInfo
+from identity.bindings import ROLE_GRANT, role_change_digest
 from identity.service import MFA_FOR_ALL_ACTION, tenant_mfa_digest
 
 ADMIN = RoleInfo("it_admin", is_admin=True)
@@ -39,17 +40,23 @@ def test_mfa_truthy_non_bool_is_not_satisfied(w):
     assert code(lambda: w.login("p-owner", mfa=1)) == "IDN-013"
 
 
+def grant(w, pid, role):
+    c = w.claims("p-owner")
+    t = w.put_ticket(c, ROLE_GRANT, pid, role_change_digest(ROLE_GRANT, "t-a", pid, role))
+    w.idn.check_role_grant(c, pid, "t-a", role, t)
+
+
 def test_role_grant_requires_enrolment(w):
-    assert code(lambda: w.idn.check_role_grant("p-clerk", "t-a", ADMIN)) == "IDN-014"
-    w.idn.check_role_grant("p-clerk", "t-a", SALES)  # plain role: fine
-    assert code(lambda: w.idn.check_role_grant("p-clerk", "t-a", "it_admin")) == "IDN-012"
+    assert code(lambda: grant(w, "p-clerk", ADMIN)) == "IDN-014"
+    grant(w, "p-clerk", SALES)  # plain role: fine
+    assert code(lambda: w.idn.check_role_grant(w.claims("p-owner"), "p-clerk", "t-a", "it_admin")) == "IDN-012"
 
 
 def test_role_grant_kills_non_mfa_sessions(w):
     pair = w.login("p-acct", "t-a")  # enrolled, but say a sales-only session
     w.resolver.roles[("t-a", "p-acct")] = (SALES,)
     weak = w.login("p-acct", "t-a", mfa=False)
-    w.idn.check_role_grant("p-acct", "t-a", ADMIN)
+    grant(w, "p-acct", ADMIN)
     assert w.repo.get_membership("p-acct", "t-a").mfa_required is True
     for tok in (weak.access_token, pair.access_token):
         assert code(lambda: w.idn.verify_customer_token(tok, "t-a")) == "IDN-009"

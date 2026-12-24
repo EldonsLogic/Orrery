@@ -15,7 +15,7 @@ from .errors import IdentityError
 from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
                      PrincipalKind, Realm, RefreshRecord, StaffChange, StaffChangeStatus,
                      TenantStatus, TokenPair, VerifiedWorkload)
-from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requires_mfa
+from .policy import is_owner, mfa_required, resolve_roles
 from .repository import AUDITED, Repository
 from .revocation import RESTRICTED_STAFF_ROLE, Revocation
 from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
@@ -114,7 +114,8 @@ class IdentityService(Revocation):
         if ctx.get("recorded"):
             return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
-                          realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail)
+                          realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail,
+                          reason=ctx.get("reason", ""))
 
     def active_membership(self, person_id, tenant_id) -> Membership:
         person = self.repo.get_person(person_id)
@@ -261,21 +262,7 @@ class IdentityService(Revocation):
             raise IdentityError("IDN-051")
         return hw + 1
 
-    # -- MFA on role grant and tenant-wide MFA ----------------------------
-    def check_role_grant(self, person_id, tenant_id, role: RoleInfo) -> None:
-        """Call before the tenant assigns `role`. An MFA-mandatory role needs an
-        enrolled person; the membership is flagged and sessions are bumped so
-        tokens issued without MFA stop working at once."""
-        with self.decision("role.grant", Realm.CUSTOMER, person_id, tenant_id):
-            if not isinstance(role, RoleInfo):
-                raise IdentityError("IDN-012")
-            m = self.active_membership(person_id, tenant_id)
-            if role_requires_mfa(role):
-                if not self.repo.get_person(person_id).mfa_enrolled:
-                    raise IdentityError("IDN-014")
-                if not self._bump(m, mfa_required=True):
-                    raise IdentityError("IDN-009")  # the membership went meanwhile
-
+    # -- tenant-wide MFA ----------------------------
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool,
                                step_up_ticket=None) -> None:
         """Owner only. `step_up_ticket` comes from `MfaService.step_up_for(caller, code,

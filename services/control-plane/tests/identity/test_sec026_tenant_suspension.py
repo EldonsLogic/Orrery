@@ -16,6 +16,7 @@ from identity.revocation import TENANT_CHANGE_TTL
 
 ADMINS = ("s-admin", "s-admin2", "s-admin3")
 SOON = 10
+WHY = "Unpaid for 90 days, two reminders"
 
 
 @pytest.fixture
@@ -31,8 +32,10 @@ def s(w):
 def ask(w, suspend=True, who="s-admin", tenant="t-a", ticket=...):
     c = w.staff_claims(who)
     if ticket is ...:
-        ticket = w.put_ticket(c, TENANT_REQUEST, tenant, tenant_request_digest(tenant, suspend))
-    return (w.idn.request_tenant_suspension if suspend else w.idn.request_tenant_lift)(c, tenant, ticket)
+        ticket = w.put_ticket(c, TENANT_REQUEST, tenant, tenant_request_digest(tenant, suspend, WHY if suspend else ""))
+    if suspend:
+        return w.idn.request_tenant_suspension(c, tenant, WHY, ticket)
+    return w.idn.request_tenant_lift(c, tenant, ticket)
 
 
 def ticket(w, c, cid):
@@ -95,10 +98,10 @@ def test_a_customer_or_staff_without_the_role_cannot_ask_or_approve(s):
     cid = ask(s)
     row(s, "s-2", founder=True)  # a founder is not a staff admin here
     for c, want in ((s.claims("p-owner"), "IDN-006"), (s.staff_claims("s-2"), "IDN-071")):
-        t = s.put_ticket(c, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", True))
-        assert code(lambda: s.idn.request_tenant_suspension(c, "t-a", t)) == want
+        t = s.put_ticket(c, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", True, WHY))
+        assert code(lambda: s.idn.request_tenant_suspension(c, "t-a", WHY, t)) == want
         assert code(lambda: s.idn.approve_tenant_change(c, cid, ticket(s, c, cid))) == want
-        s.mfa.svc.redeem_step_up(c, t, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", True))  # not spent
+        s.mfa.svc.redeem_step_up(c, t, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", True, WHY))  # not spent
     s.idn.staff_roles = None
     assert code(lambda: approve(s, cid)) == "IDN-071"
     assert not suspended(s)
@@ -148,9 +151,10 @@ def test_the_store_asks_for_the_requester_inside_the_write(s, lost):
 def test_each_step_needs_its_own_ticket(s):
     c = s.staff_claims("s-admin")
     for t in (None, "", "0" * 64, s.put_ticket(c, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", False)),
-              s.put_ticket(c, TENANT_REQUEST, "t-b", tenant_request_digest("t-b", True)),
-              s.put_ticket(c, TENANT_APPROVE, "t-a", tenant_request_digest("t-a", True))):
-        assert code(lambda: s.idn.request_tenant_suspension(c, "t-a", t)) == "IDN-065"
+              s.put_ticket(c, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", True, WHY + ".")),
+              s.put_ticket(c, TENANT_REQUEST, "t-b", tenant_request_digest("t-b", True, WHY)),
+              s.put_ticket(c, TENANT_APPROVE, "t-a", tenant_request_digest("t-a", True, WHY))):
+        assert code(lambda: s.idn.request_tenant_suspension(c, "t-a", WHY, t)) == "IDN-065"
     assert not s.repo._tenant_changes
     first, second = ask(s), ask(s)
     c = s.staff_claims("s-admin2")
@@ -162,7 +166,7 @@ def test_each_step_needs_its_own_ticket(s):
 
 @pytest.mark.parametrize("field, value", [("tenant_id", "t-b"), ("suspend", False), ("seq", 1), ("requested_by", "s-2"),
                                           ("requested_at", 5), ("expires_at", 5), ("change_id", "x"),
-                                          ("requester_session", 9)])
+                                          ("requester_session", 9), ("reason", "Unpaid")])
 def test_the_approver_signs_every_field_that_was_shown(s, field, value):
     cid = ask(s)
     c = s.staff_claims("s-admin2")
@@ -200,7 +204,7 @@ def test_only_an_open_tenant_is_suspended(s, status):
     assert code(lambda: ask(s)) == "IDN-084" and code(lambda: approve(s, cid)) == "IDN-084"
     assert s.repo.get_tenant("t-a").status is status
     for missing in ("t-none", None, 7):
-        assert code(lambda: s.idn.request_tenant_suspension(s.staff_claims("s-admin"), missing, None)) == "IDN-084"
+        assert code(lambda: s.idn.request_tenant_suspension(s.staff_claims("s-admin"), missing, WHY, None)) == "IDN-084"
 
 
 def test_only_a_suspended_tenant_with_a_known_status_before_is_lifted(s):
@@ -434,9 +438,11 @@ def test_the_store_refuses_a_change_without_the_service(s):
 
 
 def test_the_digests_are_pinned():
-    change = TenantChange("c-1", "t-é", True, 3, "s-1", 1_900_000_000, 1_900_086_400, 4)
+    change = TenantChange("c-1", "t-é", True, 3, "s-1", 1_900_000_000, 1_900_086_400, 4, reason="سبب")
     assert tenant_change_digest(change) == hashlib.sha256(
-        '["tenant.suspension.approve/v1","c-1","t-é",true,3,"s-1",1900000000,1900086400,4]'.encode()).hexdigest()
+        '["tenant.suspension.approve/v2","c-1","t-é",true,3,"s-1",1900000000,1900086400,4,"سبب"]'.encode()).hexdigest()
     assert tenant_request_digest("t-a", False) == hashlib.sha256(
-        b'["tenant.suspension.request/v1","t-a",false]').hexdigest()
+        b'["tenant.suspension.request/v2","t-a",false,""]').hexdigest()
+    assert tenant_request_digest("t-a", True, "سبب") == hashlib.sha256(
+        '["tenant.suspension.request/v2","t-a",true,"سبب"]'.encode()).hexdigest()
     assert (TENANT_REQUEST, TENANT_APPROVE) == ("tenant.suspension.request", "tenant.suspension.approve")

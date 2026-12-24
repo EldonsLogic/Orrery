@@ -7,7 +7,8 @@ from dataclasses import replace
 
 import pytest
 
-from identity import IdentityError, InMemoryRepository, Realm, StaffIdentity
+from identity import IdentityError, InMemoryRepository, Realm, RoleInfo, StaffIdentity
+from identity.bindings import ROLE_GRANT, role_change_digest
 from identity.models import MembershipStatus
 from identity.mfa import MfaService, totp
 from mfa_helpers import FAST, MfaWorld
@@ -70,7 +71,7 @@ def racing(w):
 def test_session_bump_keeps_a_concurrent_suspension(w, revoke):
     repo = racing(w)
     before = repo.get_membership("p-clerk", "t-a").session_version
-    repo.member_hook = lambda row: InMemoryRepository.put_membership(
+    repo.member_hook = lambda row: InMemoryRepository._store_membership(
         repo, replace(row, status=MembershipStatus.SUSPENDED))
     revoke(w)
     after = repo.get_membership("p-clerk", "t-a")
@@ -81,7 +82,7 @@ def test_session_bump_keeps_a_concurrent_suspension(w, revoke):
 def test_suspension_bump_keeps_a_concurrent_session_bump(w):
     repo = racing(w)
     before = repo.get_membership("p-clerk", "t-a").session_version
-    repo.member_hook = lambda row: InMemoryRepository.put_membership(
+    repo.member_hook = lambda row: InMemoryRepository._store_membership(
         repo, replace(row, session_version=row.session_version + 5))
     w.repo.bump_membership_session("p-clerk", "t-a", status=MembershipStatus.SUSPENDED)
     after = repo.get_membership("p-clerk", "t-a")
@@ -92,8 +93,8 @@ def test_suspension_bump_keeps_a_concurrent_session_bump(w):
 def test_mfa_flag_write_keeps_a_concurrent_deactivation(m):
     enrolled(m)
     repo = racing(m.w)
-    repo.put_person(replace(repo.get_person("p-clerk"), mfa_enrolled=False))
-    repo.person_hook = lambda row: InMemoryRepository.put_person(repo, replace(row, active=False))
+    repo._store_person(replace(repo.get_person("p-clerk"), mfa_enrolled=False))
+    repo.person_hook = lambda row: InMemoryRepository._store_person(repo, replace(row, active=False))
     m.svc._after_change(Realm.CUSTOMER, "p-clerk")
     p = repo.get_person("p-clerk")
     assert p.active is False and p.mfa_enrolled is True
@@ -360,7 +361,7 @@ def test_repository_misuse_is_a_configuration_error(w):
 def test_remove_membership_counts_a_bump_that_lands_after_its_read(w):
     repo = racing(w)
     v = repo.get_membership("p-clerk", "t-a").session_version
-    repo.member_hook = lambda row: InMemoryRepository.put_membership(
+    repo.member_hook = lambda row: InMemoryRepository._store_membership(
         repo, replace(row, session_version=row.session_version + 5))
     w.repo.remove_membership_recording_version("p-clerk", "t-a")
     assert repo.get_membership("p-clerk", "t-a") is None
@@ -474,7 +475,7 @@ def test_remove_membership_retries_when_a_bump_lands_after_the_repository_read(w
             row = super().get_membership(person_id, tenant_id)
             self.reads += 1
             if self.reads == 1 and row is not None:
-                InMemoryRepository.put_membership(
+                InMemoryRepository._store_membership(
                     self, replace(row, session_version=row.session_version + 5))
             return row
     w.repo.__class__ = Late
@@ -537,12 +538,14 @@ def test_a_mark_dated_in_the_future_does_not_block_sign_in(m):
 
 
 def test_role_grant_fails_when_the_membership_goes_before_the_bump(w):
-    from identity import RoleInfo
-    admin = RoleInfo("it_admin", is_admin=True)
-    repo = racing(w)
-    repo.member_hook = lambda row: InMemoryRepository.delete_membership(
-        repo, row.person_id, row.tenant_id)
-    assert code(lambda: w.idn.check_role_grant("p-acct", "t-a", admin)) == "IDN-009"
+    admin, c, bump = RoleInfo("it_admin", is_admin=True), w.claims("p-owner"), w.repo.bump_membership_session
+
+    def late(*a, **kw):
+        w.repo._drop_membership("p-acct", "t-a")
+        return bump(*a, **kw)
+    w.repo.bump_membership_session = late
+    t = w.put_ticket(c, ROLE_GRANT, "p-acct", role_change_digest(ROLE_GRANT, "t-a", "p-acct", admin))
+    assert code(lambda: w.idn.check_role_grant(c, "p-acct", "t-a", admin, t)) == "IDN-083"
 
 
 def test_repair_of_a_stale_mark_sends_a_factor_change_notice(m):

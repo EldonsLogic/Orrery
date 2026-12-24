@@ -10,6 +10,9 @@ SESSION_REVOKE = "session.revoke"  # target of these three: the person id
 MEMBER_SUSPEND = "membership.suspend"
 MEMBER_REMOVE = "membership.remove"
 STAFF_SESSION_REVOKE = "staff.session.revoke"  # target: the staff id
+ROLE_GRANT = "role.grant"  # target of these two: the person id
+ROLE_REMOVE = "role.remove"
+STAFF_ROLE_REMOVE = "staff.role.remove"  # target: the staff id
 TENANT_REQUEST = "tenant.suspension.request"  # target: the tenant id
 TENANT_APPROVE = "tenant.suspension.approve"  # target: the change id
 
@@ -29,13 +32,25 @@ def staff_session_digest(staff_id) -> str:
     return digest("staff.session.revoke/v1", staff_id)
 
 
-def tenant_request_digest(tenant_id, suspend) -> str:
-    """`["tenant.suspension.request/v1", tenant_id, suspend]`; `suspend` false asks for the lift."""
-    return digest("tenant.suspension.request/v1", tenant_id, suspend)
+def role_change_digest(action, tenant_id, person_id, role) -> str:
+    """`["member.role/v1", action, tenant_id, person_id, name, is_admin, [functions...]]`, the functions sorted."""
+    return digest("member.role/v1", action, tenant_id, person_id, role.name, role.is_admin, sorted(role.functions))
+
+
+def staff_role_digest(staff_id, role) -> str:
+    """`["staff.role.remove/v1", staff_id, role]`."""
+    return digest("staff.role.remove/v1", staff_id, role)
+
+
+def tenant_request_digest(tenant_id, suspend, reason="") -> str:
+    """`["tenant.suspension.request/v2", tenant_id, suspend, reason]`; `suspend` false asks for the lift, with `""` as
+    its reason. The reason has no space at either end."""
+    return digest("tenant.suspension.request/v2", tenant_id, suspend, reason)
 
 
 def tenant_change_digest(change) -> str:
-    """`["tenant.suspension.approve/v1", change_id, tenant_id, suspend, seq, requested_by, requested_at,
-    expires_at, requester_session]`."""
-    return digest("tenant.suspension.approve/v1", change.change_id, change.tenant_id, change.suspend, change.seq,
-                  change.requested_by, change.requested_at, change.expires_at, change.requester_session)
+    """`["tenant.suspension.approve/v2", change_id, tenant_id, suspend, seq, requested_by, requested_at,
+    expires_at, requester_session, reason]`."""
+    return digest("tenant.suspension.approve/v2", change.change_id, change.tenant_id, change.suspend, change.seq,
+                  change.requested_by, change.requested_at, change.expires_at, change.requester_session,
+                  change.reason)

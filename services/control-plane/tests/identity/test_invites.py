@@ -22,7 +22,7 @@ def test_invite_accept_creates_membership(w):
 def test_replayed_invite_rejected(w):
     secret = w.invites.create(w.claims("p-owner"), "t-a", NEW)
     w.invites.accept(secret, "p-new")
-    w.repo.delete_membership("p-new", "t-a")
+    w.repo._drop_membership("p-new", "t-a")
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-031"
 
 

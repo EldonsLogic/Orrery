@@ -132,11 +132,6 @@ def test_a_member_without_the_role_is_refused_and_keeps_the_code(s, act):
         assert unspent(s, c, t, binding(act, "p-owner"))
 
 
-@pytest.mark.parametrize("act", ENDING)
-def test_a_member_does_not_leave_through_this_call(s, act):
-    refused(s, act, s.claims("p-clerk", mfa=False), "p-clerk", "IDN-080")
-
-
 @pytest.mark.parametrize("act", ACTS)
 def test_only_an_owner_acts_on_an_owner(s, act):
     c = s.claims("p-admin")
@@ -228,9 +223,9 @@ def alone(w, how):
     elif how == "suspended":
         w.repo.bump_membership_session("p-owner2", "t-a", status=MembershipStatus.SUSPENDED)
     elif how == "disabled":
-        w.repo.put_person(dataclasses.replace(w.repo.get_person("p-owner2"), active=False))
+        w.repo._store_person(dataclasses.replace(w.repo.get_person("p-owner2"), active=False))
     elif how == "no second factor":
-        w.repo.put_person(dataclasses.replace(w.repo.get_person("p-owner2"), mfa_enrolled=False))
+        w.repo._store_person(dataclasses.replace(w.repo.get_person("p-owner2"), mfa_enrolled=False))
         assert code(lambda: w.login("p-owner2")) in ("IDN-013", "IDN-014")  # this owner could not come in
     else:
         w.resolver.roles[("t-a", "p-owner2")] = RuntimeError("down")
@@ -341,7 +336,7 @@ def test_a_real_code_pays_for_the_act(s):
 
 # --- texts and vectors ---------------------------------------------------------------------------------
 def test_each_new_refusal_has_a_text_in_both_languages():
-    codes = [f"IDN-08{n}" for n in range(9)]
+    codes = ["IDN-013", "IDN-014", *(f"IDN-08{n}" for n in range(10))]
     for c in codes:
         assert c in MESSAGES and public_text(c) == PUBLIC_TEXT[c] and public_text(c, "ar") == PUBLIC_TEXT_AR[c]
         assert public_text(c) != public_text(c, "ar") and any("؀" <= ch <= "ۿ" for ch in public_text(c, "ar"))

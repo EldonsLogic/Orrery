@@ -102,7 +102,7 @@ def hook_after_burn(w, fn):
 def test_accept_never_overwrites_a_membership_created_meanwhile(w):
     secret = invite(w)
     rival = Membership("p-new", "t-a", invited_by="p-other", session_version=7)
-    hook_after_burn(w, lambda: InMemoryRepository.put_membership(w.repo, rival))
+    hook_after_burn(w, lambda: InMemoryRepository._store_membership(w.repo, rival))
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-034"
     assert w.repo.get_membership("p-new", "t-a") == rival
     assert_spent(w, secret)

@@ -9,33 +9,20 @@ import hashlib
 import json
 import re
 import secrets
-import unicodedata
 from typing import Callable, Optional
 
 from .errors import IdentityError
 from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant
 from .policy import is_owner_or_admin
+from .reason import MAX_REASON_LEN, reason_ok
 from .service import STEP_UP_MAX_AGE, IdentityService  # noqa: F401 (re-exported)
 from .tokens import AccessClaims, check_live
 
 MAX_SUPPORT_SECONDS = 4 * 3600
-MAX_REASON_LEN = 500
 PENDING_TTL = 24 * 3600  # a request not approved within this is dead (Q-154)
 MAX_PENDING = 5  # unexpired pending requests per staff member and tenant (IDN-045)
 APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must be bound to
 REVOKE_ACTION = "support.revoke"  # the step-up action a revoke ticket must be bound to
-# A reason holds only what the approver can read (M1, SEC-026): letters, marks,
-# numbers, punctuation, symbols, the plain and the non-breaking space, and the
-# marks used in ordinary Arabic typing (ZWNJ, ZWJ, LRM, RLM, ALM). Every other
-# format, control, separator, private-use, surrogate or unassigned character is refused.
-_REASON_CATEGORIES = ("L", "M", "N", "P", "S")
-_REASON_EXTRA = frozenset("\u0020\u00a0\u200c\u200d\u200e\u200f\u061c")
-# default-ignorable characters outside the format class and blank glyphs: they
-# render as nothing or as an empty box
-_INVISIBLE = frozenset(map(chr, [0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0,
-                                 0x2800, 0xFFFC, 0x13441, 0x13442, 0x16FE4, 0x1D159,
-                                 *range(0x180B, 0x1810), *range(0xFE00, 0xFE10),
-                                 *range(0xE0100, 0xE01F0)]))
 _SCOPE_ITEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")  # a plain permission id
 
 
@@ -56,26 +43,6 @@ def support_grant_digest(grant: SupportGrant) -> str:
             sorted(grant.scope), grant.requested_at, grant.duration]
     raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def _reason_ok(text: str) -> bool:
-    """`text` (already stripped) is made only of characters the approver can see,
-    plus spaces and the Arabic typing marks in `_REASON_EXTRA`, and holds at least
-    one visible letter, number, punctuation mark or symbol. So no control, bidi
-    override, tag, zero-width space, line or paragraph separator, private-use,
-    surrogate (the digest stays computable) or unassigned character gets through."""
-    first = next((ch for ch in text if ch not in _REASON_EXTRA), "")
-    if first and unicodedata.category(first)[0] == "M":
-        return False  # a leading mark would join the text shown before the reason
-    visible = False
-    for ch in text:
-        if ch in _REASON_EXTRA:
-            continue
-        cat = unicodedata.category(ch)
-        if cat[0] not in _REASON_CATEGORIES or ch in _INVISIBLE:
-            return False
-        visible = visible or cat[0] != "M"
-    return visible
 
 
 def _pending_live(grant, now) -> bool:
@@ -126,7 +93,7 @@ class SupportGrantService:
             staff = self._live_staff(staff)
             ctx["subject"] = staff.subject
             reason = reason.strip() if isinstance(reason, str) else None
-            if (not reason or len(reason) > MAX_REASON_LEN or not _reason_ok(reason)
+            if (not reason or len(reason) > MAX_REASON_LEN or not reason_ok(reason)
                     or not isinstance(scope, frozenset) or not scope
                     or not all(isinstance(s, str) and _SCOPE_ITEM.fullmatch(s) for s in scope)
                     or isinstance(duration, bool) or not isinstance(duration, int)

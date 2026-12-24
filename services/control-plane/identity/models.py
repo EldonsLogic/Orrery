@@ -155,6 +155,7 @@ class TenantChange:
     approved_by: Optional[str] = None
     apply_id: Optional[str] = None  # random per try, so a store call knows its own write again
     unlogged: tuple = ()  # result records not known to be written: of `TENANT_CHANGE_LOGS`
+    reason: str = ""  # why, for a suspension: for the approver and the platform log, never for the tenant
 
 
 @dataclass(frozen=True)

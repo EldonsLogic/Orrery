@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from change_engine.api.endpoints import FrappeDeploymentAdapter
 from change_engine.guarded_apply import report_engine
 from change_engine.guarded_apply.report_engine import ReportChangedSinceCheck, execute_report_deployment, report_fingerprint
-from change_engine.guarded_apply.rollback_engine import execute_rollback
+from change_engine.guarded_apply.rollback_engine import _revert_hold, execute_rollback
 
 ADMIN = ["System Manager"]
 NAME = "receivables_aging"
@@ -52,10 +52,34 @@ class FakeReportEngine:
         self.saves = 0
         self.inserts = 0
         self.locked_reads: list[str] = []
+        self.gone: set[tuple[str, str]] = set()  # (record type, name) deleted on the engine (#979 M1 and its class)
+        self.custom_roles: dict[str, dict] = {}  # Custom Role name -> {"report", "roles"} (#979 M4)
         self.db = types.SimpleNamespace(exists=self._exists)
 
     def _exists(self, doctype, name):
-        return doctype == "Report" and name in self.rows
+        if doctype == "Report":
+            return name in self.rows
+        return (doctype, name) not in self.gone
+
+    def get_meta(self, doctype):
+        """The link fields of Report and its child tables at frappe 15.131.0 (report.json, has_role.json,
+        doctype_to_sync.json), plus a custom Dynamic Link pair on Report to prove that kind is read too."""
+        f = lambda n, t, o, r=0: types.SimpleNamespace(fieldname=n, fieldtype=t, options=o, reqd=r)  # noqa: E731
+        metas = {
+            "Report": [f("ref_doctype", "Link", "DocType", 1), f("module", "Link", "Module Def"),
+                       f("letter_head", "Link", "Letter Head"), f("report_name", "Data", None),
+                       f("custom_link_type", "Link", "DocType"), f("custom_link", "Dynamic Link", "custom_link_type"),
+                       f("roles", "Table", "Has Role"), f("doctype_to_sync", "Table", "Doctype To Sync")],
+            "Has Role": [f("role", "Link", "Role")], "Doctype To Sync": [f("doc_type", "Link", "DocType")]}
+        fields = metas[doctype]
+        return types.SimpleNamespace(fields=fields, get_table_fields=lambda: [d for d in fields if d.fieldtype == "Table"])
+
+    def get_all(self, doctype, filters=None, pluck=None):
+        """Only the two reads of a report's Custom Role readers (custom_role.py:29-36)."""
+        if doctype == "Custom Role":
+            return [n for n, c in self.custom_roles.items() if c["report"] == filters["report"]]
+        assert doctype == "Has Role" and filters["parenttype"] == "Custom Role" and pluck == "role"
+        return [r for n in filters["parent"][1] for r in self.custom_roles[n]["roles"]]
 
     def put(self, name: str, roles: list[str], modified: datetime, json_text: str = '{"columns": []}') -> None:
         self.rows[name] = {"doctype": "Report", "name": name, "report_name": name, "ref_doctype": "Sales Invoice",
@@ -124,6 +148,7 @@ class FakeReportDoc:
         for k, v in d.items():
             if k not in ("roles", "creation", "modified"):
                 stored[k] = v
+        stored.setdefault("prepared_report", 0)  # a column the database fills with its default
         stored.update(roles=kept, modified=now)
 
 
@@ -169,17 +194,33 @@ class TestApplyReportPutsBackAnOlderRow(_EngineWithOurUpdate):
 
     def test_it_returns_the_row_as_written(self) -> None:
         written = self.adapter.apply_report(NAME, self.previous)
-        self.assertEqual(report_fingerprint(written), report_fingerprint(self.engine.rows[NAME]))
+        self.assertEqual(report_fingerprint(written), report_fingerprint({**self.engine.rows[NAME], "custom_role_readers": []}))
         self.assertEqual(sorted(r["role"] for r in written["roles"]), self.engine.roles(NAME))
+        # #979 L2: read back from the engine, not the row that was sent (which has no times and no default column)
+        self.assertEqual((written["modified"], written["prepared_report"]),
+                         (self.engine.rows[NAME]["modified"], 0))
+
+    def test_it_returns_the_custom_role_readers_with_the_row(self) -> None:
+        self.engine.custom_roles["cr1"] = {"report": NAME, "roles": ["Sales User", "Auditor"]}
+        self.engine.custom_roles["cr2"] = {"report": "other", "roles": ["Stock User"]}
+        written = self.adapter.apply_report(NAME, self.previous)
+        self.assertEqual(written["custom_role_readers"], ["Auditor", "Sales User"])
 
     def test_expected_writes_under_a_row_lock_when_the_row_is_the_one_checked(self) -> None:
-        checked = report_fingerprint(self.engine.rows[NAME])
+        checked = report_fingerprint(self.adapter.get_report_state(NAME))
         self.adapter.apply_report(NAME, self.previous, expected=checked)
         self.assertEqual(self.engine.locked_reads, [NAME])
         self.assertEqual(self.engine.roles(NAME), ["Accounts Manager", "Accounts User", "Auditor"])
 
+    def test_expected_refuses_a_custom_role_added_since_the_check(self) -> None:
+        checked = report_fingerprint(self.adapter.get_report_state(NAME))
+        self.engine.custom_roles["cr1"] = {"report": NAME, "roles": ["Sales User"]}
+        with self.assertRaises(ReportChangedSinceCheck):
+            self.adapter.apply_report(NAME, self.previous, expected=checked)
+        self.assertEqual((self.engine.saves, self.adapter.commits), (0, 0))
+
     def test_expected_refuses_a_row_changed_since_the_check(self) -> None:
-        checked = report_fingerprint(self.engine.rows[NAME])
+        checked = report_fingerprint(self.adapter.get_report_state(NAME))
         self.engine.put(NAME, ["Accounts Manager"], T1 + timedelta(hours=1))
         with self.assertRaises(ReportChangedSinceCheck):
             self.adapter.apply_report(NAME, self.previous, expected=checked)
@@ -187,7 +228,7 @@ class TestApplyReportPutsBackAnOlderRow(_EngineWithOurUpdate):
         self.assertEqual(self.engine.roles(NAME), ["Accounts Manager"])
 
     def test_expected_never_inserts_a_report_that_went_away(self) -> None:
-        checked = report_fingerprint(self.engine.rows[NAME])
+        checked = report_fingerprint(self.adapter.get_report_state(NAME))
         del self.engine.rows[NAME]
         with self.assertRaises(ReportChangedSinceCheck):
             self.adapter.apply_report(NAME, self.previous, expected=checked)
@@ -208,9 +249,17 @@ class TestReportFingerprint(unittest.TestCase):
         self.assertEqual(report_fingerprint(other), report_fingerprint(self.row))
         self.assertEqual(report_fingerprint(json.loads(json.dumps(other, default=str))), report_fingerprint(self.row))
 
+    def test_the_order_of_columns_counts_and_the_order_of_readers_does_not(self) -> None:
+        cols = [{"fieldname": "a", "idx": 1}, {"fieldname": "b", "idx": 2}]
+        swapped = [{"fieldname": "b", "idx": 1}, {"fieldname": "a", "idx": 2}]
+        self.assertNotEqual(report_fingerprint({**self.row, "columns": cols}), report_fingerprint({**self.row, "columns": swapped}))
+        self.assertEqual(report_fingerprint({**self.row, "roles": list(reversed(self.row["roles"]))}),
+                         report_fingerprint(self.row))
+
     def test_readers_content_and_state_count(self) -> None:
         for change in ({"roles": self.row["roles"][:1]}, {"json": '{"columns": [1]}'}, {"disabled": 1},
-                       {"ref_doctype": "Item"}, {"module": "Selling"}, {"roles": [*self.row["roles"], {"role": "C"}]}):
+                       {"ref_doctype": "Item"}, {"module": "Selling"}, {"roles": [*self.row["roles"], {"role": "C"}]},
+                       {"custom_role_readers": ["C"]}):
             with self.subTest(change=sorted(change)):
                 self.assertNotEqual(report_fingerprint({**self.row, **change}), report_fingerprint(self.row))
 
@@ -289,8 +338,11 @@ class _InMemoryReports(unittest.TestCase):
         writes = []
         real = self.adapter.apply_report
         self.adapter.apply_report = lambda *a, **k: (writes.append(a), real(*a, **k))[1]
-        out = execute_rollback(dep_id, caller_roles=ADMIN, db=self.adapter)
+        with self.assertLogs("change_engine.guarded_apply.rollback_engine", "WARNING") as logged:
+            out = execute_rollback(dep_id, caller_roles=ADMIN, db=self.adapter)
         self.adapter.apply_report = real
+        self.assertEqual(logged.output, [f"WARNING:change_engine.guarded_apply.rollback_engine:revert of {dep_id} refused "
+                                         f"before any write: {code} (Sales Invoice)"], "#979 L4: one fixed line, no content")
         self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", code), out)
         self.assertEqual(writes, [], "nothing was written")
         self.assertEqual(self.adapter.audit_journal[dep_id]["status"], "APPLIED", "no hold, the deployment is as it was")
@@ -301,7 +353,7 @@ class _InMemoryReports(unittest.TestCase):
 
 class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
     def test_the_update_records_what_it_wrote(self) -> None:
-        self.assertEqual(self.d1["written_report"], report_fingerprint(self.adapter.reports[NAME]))
+        self.assertEqual(self.d1["written_report"], report_fingerprint({**self.adapter.reports[NAME], "custom_role_readers": []}))
 
     def test_the_revert_restores_the_first_version(self) -> None:
         out = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
@@ -348,11 +400,182 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
         execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
         self.assertEqual(seen, [self.d1["written_report"]])
 
+    def test_a_custom_role_a_person_gave_the_report_after_our_write_is_refused(self) -> None:
+        # #979 M4: a Custom Role replaces the report's own readers (report.py:124-130); the revert never writes it
+        self.adapter.report_custom_roles[NAME] = ["Sales User"]
+        self.assert_refused_and_left("dep_rep_v2", "report_changed", sorted(self.V2))
+
+    def test_a_custom_role_the_report_had_when_we_wrote_is_in_the_stamp_and_does_not_refuse(self) -> None:
+        # #979 M4: unchanged since our write, it is no change; the revert writes the report and leaves the Custom Role
+        self.adapter.report_custom_roles[NAME] = ["Sales User"]
+        d3 = self.deploy("dep_rep_v3", self.V3)
+        self.assertEqual(d3["written_report"]["custom_role_readers"], ["Sales User"])
+        self.assertEqual(execute_rollback("dep_rep_v3", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
+        self.assertEqual((self.roles(), self.adapter.report_custom_roles[NAME]), (sorted(self.V2), ["Sales User"]))
+        self.assertIsNone(self.adapter.get_report_state("no_such_report"))
+
+    def test_an_older_deployment_is_refused_while_a_later_one_of_the_same_report_is_applied_even_with_the_same_content(self) -> None:
+        # #979 M2: V1, V2, V3, V2 again. The report holds what the first V2 wrote, so only the later deployments refuse it.
+        self.deploy("dep_rep_v3", self.V3)
+        self.deploy("dep_rep_v2b", self.V2)
+        self.assert_refused_and_left("dep_rep_v2", "report_newer_deployment", sorted(self.V2))
+        self.assert_refused_and_left("dep_rep_v3", "report_changed", sorted(self.V2))
+        for dep, roles in (("dep_rep_v2b", self.V3), ("dep_rep_v3", self.V2), ("dep_rep_v2", self.V1)):
+            out = execute_rollback(dep, caller_roles=ADMIN, db=self.adapter)
+            self.assertEqual((out["status"], out["disposition"]), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), out)
+            self.assertEqual(self.roles(), sorted(roles))
+
+    def test_a_later_deployment_of_another_report_does_not_refuse(self) -> None:
+        other = {**definition(["Accounts User"]), "report_name": "payables_aging"}
+        out = execute_report_deployment(self.adapter, "dep_rep_other", "site_a", "Sales Invoice", other, user_roles=ADMIN)
+        self.assertEqual(out["status"], "APPLIED", out)
+        self.assertEqual(execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
+
+    def test_a_reader_role_of_the_old_version_that_is_gone_is_refused_with_no_hold(self) -> None:
+        # #979 M1: the engine's save would refuse the reader row after the hold (document.py:1121-1134)
+        self.adapter.absent_links.add(("Role", "Auditor"))
+        self.assert_refused_and_left("dep_rep_v2", "report_role_missing", sorted(self.V2))
+        self.adapter.absent_links.clear()
+        self.assertEqual(execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
+
+    def previous(self) -> dict:
+        """The old version the revert of dep_rep_v2 would write, as stored on its record."""
+        rec = self.adapter.audit_journal["dep_rep_v2"]
+        return (rec.get("baseline_snapshot") or rec["outcome"]["baseline_snapshot"])["previous_report_data"]
+
+    def assert_link_gone_is_refused(self, field: str, value, gone: tuple) -> None:
+        # #979: a link the engine checks on save (document.py:1121-1134) whose target went away since the old version
+        self.previous()[field] = value
+        self.adapter.absent_links.add(gone)
+        self.assert_refused_and_left("dep_rep_v2", "report_link_missing", sorted(self.V2))
+        self.adapter.absent_links.clear()
+        self.assertEqual(execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
+
+    def test_a_letter_head_of_the_old_version_that_is_gone_is_refused(self) -> None:
+        self.assert_link_gone_is_refused("letter_head", "Company Head", ("Letter Head", "Company Head"))
+
+    def test_a_module_of_the_old_version_that_is_gone_is_refused(self) -> None:
+        self.assert_link_gone_is_refused("module", "Change Engine", ("Module Def", "Change Engine"))
+
+    def test_a_record_type_of_the_old_version_that_is_gone_is_refused(self) -> None:
+        self.assert_link_gone_is_refused("ref_doctype", "Sales Invoice", ("DocType", "Sales Invoice"))
+
+    def test_a_synced_record_type_of_the_old_version_that_is_gone_is_refused(self) -> None:
+        self.assert_link_gone_is_refused("doctype_to_sync", [{"doc_type": "Item"}], ("DocType", "Item"))
+
+    def test_a_failed_role_or_later_deployment_read_is_refused_before_the_hold(self) -> None:
+        def broken(*_a):
+            raise ConnectionError("lost")
+
+        for method in ("missing_report_links", "later_report_deployments"):
+            with self.subTest(method=method):
+                setattr(self.adapter, method, broken)
+                out = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
+                delattr(self.adapter, method)
+                self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "engine_unavailable"), out)
+                self.assertEqual(self.adapter.audit_journal["dep_rep_v2"]["status"], "APPLIED")
+                self.assertEqual(self.roles(), sorted(self.V2))
+
+    def test_a_person_saving_between_the_check_and_the_row_lock_leaves_the_deployment_held_and_their_report(self) -> None:
+        # #979 L1: the change lands after the check, so the hold is already committed; the locked write refuses it.
+        real = self.adapter.persist_guarded_outcome
+
+        def hold_then_person_saves(dep_id, record):
+            real(dep_id, record)
+            if record["outcome"].get("reason_code") == "revert_in_progress":
+                self.adapter.reports[NAME]["roles"].append({"role": "Sales User"})
+
+        self.adapter.persist_guarded_outcome = hold_then_person_saves
+        out = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
+        self.assertEqual((out["disposition"], out["reason_code"]), ("REVERT_HELD", "revert_failed"), out)
+        self.assertEqual(self.roles(), sorted([*self.V2, "Sales User"]), "the person's report is kept")
+        held = self.adapter.audit_journal["dep_rep_v2"]
+        self.assertEqual((held["status"], held["outcome"]["written_report"]), ("RECOVERY_REQUIRED", self.d1["written_report"]))
+        again = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
+        self.assertEqual(again["disposition"], "DEPLOYMENT_ON_HOLD", again)
+
+    def test_the_in_memory_write_refuses_a_row_that_is_not_the_one_checked(self) -> None:
+        checked = report_fingerprint(self.adapter.get_report_state(NAME))
+        self.adapter.reports[NAME]["disabled"] = 1
+        with self.assertRaises(ReportChangedSinceCheck):
+            self.adapter.apply_report(NAME, self.d1["baseline_snapshot"]["previous_report_data"], expected=checked)
+        self.assertEqual((self.roles(), self.adapter.reports[NAME]["disabled"]), (sorted(self.V2), 1))
+
+    def test_the_hold_of_a_live_record_keeps_what_the_deployment_wrote(self) -> None:
+        # #979 L2: a live record is flat (no `outcome` key), so only `_REVERT_CONTEXT_KEYS` carries the stamp into the hold
+        flat = {"status": "APPLIED", "deployment_type": "report", "report_name": NAME, "written_report": {"k": 1}}
+        self.assertEqual(_revert_hold(flat, "revert_failed")["written_report"], {"k": 1})
+
     def test_a_new_report_is_still_disabled_on_the_way_back(self) -> None:
         self.assertEqual(execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
         out = execute_rollback("dep_rep_v1", caller_roles=ADMIN, db=self.adapter)
         self.assertEqual((out["status"], out["disposition"]), ("ROLLED_BACK", "REPORT_DISABLED"), out)
         self.assertEqual(self.adapter.reports[NAME]["disabled"], 1)
+
+
+class TestLiveLookups(unittest.TestCase):
+    """#979 M1 and M2: the adapter's reads on the engine's database (a fake answering the SQL the adapter sends)."""
+
+    def adapter(self, sql=None, engine=None) -> FrappeDeploymentAdapter:
+        engine = engine or FakeReportEngine()
+        if sql is not None:
+            engine.db.sql = sql
+        adapter = live_adapter(engine)
+        adapter._ensure_audit_table = lambda: None
+        return adapter
+
+    def test_missing_report_links_reads_every_link_on_the_engine_meta(self) -> None:
+        engine = FakeReportEngine()
+        adapter = self.adapter(engine=engine)
+        row = {"ref_doctype": "Sales Invoice", "module": "Change Engine", "letter_head": "Head", "report_name": "gone?",
+               "custom_link_type": "Item", "custom_link": "I-1", "roles": [{"role": "Accounts User"}],
+               "doctype_to_sync": [{"doc_type": "Customer"}]}
+        self.assertEqual(adapter.missing_report_links(row), [])
+        engine.gone |= {("Letter Head", "Head"), ("Item", "I-1"), ("Role", "Accounts User"), ("DocType", "Customer")}
+        self.assertEqual(adapter.missing_report_links(row), ["letter_head", "custom_link", "roles", "doctype_to_sync"])
+        engine.gone.clear()
+        for change, field in (({"ref_doctype": ""}, "ref_doctype"), ({"roles": [{"role": ""}]}, "roles"),
+                              ({"roles": [{}]}, "roles"), ({"custom_link_type": None}, "custom_link"),
+                              ({"module": 7}, "module")):
+            with self.subTest(change=change):
+                self.assertEqual(adapter.missing_report_links({**row, **change}), [field])
+        self.assertEqual(adapter.missing_report_links({**row, "letter_head": "", "module": None}), [], "not mandatory")
+
+    def test_missing_report_links_raises_on_a_failed_read(self) -> None:
+        engine = FakeReportEngine()
+
+        def broken(*_a, **_k):
+            raise ConnectionError("lost")
+
+        engine.db.exists = broken
+        with self.assertRaises(ConnectionError):
+            self.adapter(engine=engine).missing_report_links({"ref_doctype": "Sales Invoice"})
+
+    def _sql(self, own, rows):
+        sent = []
+
+        def sql(query, params=()):
+            sent.append((" ".join(query.split()), params))
+            return own if query.lstrip().startswith("SELECT created_at") else rows
+
+        return sql, sent
+
+    def test_later_deployments_name_this_report_and_come_after_this_one(self) -> None:
+        sql, sent = self._sql([(T0,)], [("dep_a", json.dumps({"status": "APPLIED", "report_name": NAME})),
+                                        ("dep_b", json.dumps({"status": "APPLIED", "report_name": "other"}))])
+        self.assertEqual(self.adapter(sql).later_report_deployments("site_a", NAME, "dep_x"), ["dep_a"])
+        query, params = sent[-1]
+        self.assertIn("status = 'APPLIED' AND deployment_id <> %s AND created_at >= %s", query)
+        self.assertNotIn("doctype", query)
+        self.assertEqual(params, ("site_a", "dep_x", T0))
+
+    def test_a_missing_time_or_an_unreadable_outcome_raises(self) -> None:
+        from change_engine.guarded_apply.schema_reconciler import DurableEvidenceError
+
+        for own, rows in (([], []), ([(None,)], []), ([(T0,)], [("dep_a", "not json")]), ([(T0,)], [("dep_a", None)]),
+                          ([(T0,)], [("dep_a",)])):
+            with self.subTest(own=own, rows=rows), self.assertRaises(DurableEvidenceError):
+                self.adapter(self._sql(own, rows)[0]).later_report_deployments("site_a", NAME, "dep_x")
 
 
 if __name__ == "__main__":

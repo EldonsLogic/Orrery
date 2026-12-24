@@ -1465,10 +1465,10 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self.assertEqual((rb["status"], rb["disposition"]), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), rb)
         self.assertEqual(self._report_deployments(self.REPORT)[dep_id], "ROLLED_BACK")
 
-    def _assert_refused(self, dep_id: str) -> None:
+    def _assert_refused(self, dep_id: str, code: str = "report_changed") -> None:
         rows = engine_rows()
         out = self._endpoint_revert(dep_id)
-        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_changed"), out)
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", code), out)
         self.assertEqual(engine_rows(), rows, "a refused revert changed the engine")
         self.assertEqual(self._report_deployments(self.REPORT)[dep_id], "APPLIED", "a refused revert left a hold")
 
@@ -1489,24 +1489,37 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
 
     def test_14_two_updates_of_one_report_in_a_row_go_back_newest_first(self) -> None:
         """Two forward changes of one report in a row (auditor, then accountant taken off its readers). Taking back the
-        older one first is refused (the report is the newer write, not what the older one wrote) and changes nothing;
-        newest first, each revert reads back the version before it. Then the adapter's own way back, newest first, brings
+        older one first is refused (the report is the newer write, not what the older one wrote) and changes nothing.
+        #979 M2: a third change gives accountant back, so the report again holds exactly what the first one wrote; taking
+        back the first one is still refused while a later deployment of the report is applied (`report_newer_deployment`).
+        Newest first, each revert reads back the version before it. Then the adapter's own way back, newest first, brings
         its record to v1 with the engine rows unchanged."""
         self.need("applied")
         before, v1 = engine_rows(), self._report_row()
         bp_a = next_revision(self.bp)
         fwd_a, dep_a = self._forward_report(bp_a, self.bp, ["auditor"], "idemp_bpl033_c252_sa_two_a")
         rows_a, row_a = engine_rows(), self._report_row()
-        fwd_b, dep_b = self._forward_report(next_revision(bp_a), bp_a, ["auditor", "accountant"], "idemp_bpl033_c252_sa_two_b")
-        self.assertNotEqual(self._report_row(), row_a)
+        bp_b = next_revision(bp_a)
+        fwd_b, dep_b = self._forward_report(bp_b, bp_a, ["auditor", "accountant"], "idemp_bpl033_c252_sa_two_b")
+        rows_b, row_b = engine_rows(), self._report_row()
+        self.assertNotEqual(row_b, row_a)
         self._assert_refused(dep_a)
+        bp_c = next_revision(bp_b)
+        next(r for r in bp_c["reports"] if r["id"] == self.REPORT)["visibleToRoles"] = list(
+            next(r for r in bp_a["reports"] if r["id"] == self.REPORT)["visibleToRoles"])
+        fwd_c, dep_c = self._forward_report(bp_c, bp_b, [], "idemp_bpl033_c254_sa_two_c")
+        self.assertEqual((self._report_row(), engine_rows()), (row_a, rows_a))
+        self._assert_refused(dep_a, "report_newer_deployment")
+        self._assert_reverted(dep_c)
+        self.assertEqual((self._report_row(), engine_rows()), (row_b, rows_b))
         self._assert_reverted(dep_b)
         self.assertEqual((self._report_row(), engine_rows()), (row_a, rows_a))
         self._assert_reverted(dep_a)
         self.assertEqual((self._report_row(), engine_rows()), (v1, before))
-        rb = self.call("rollback", {"idempotencyKey": "idemp_bpl033_c252_sa_two_b_back", "forwardArtifact": fwd_b,
-                                    "reason": "owner_request", "approvals": self.BACK_APPROVALS})
-        self.assertEqual(rb["result"]["status"], "applied", rb)
+        for fwd, key in ((fwd_c, "idemp_bpl033_c254_sa_two_c_back"), (fwd_b, "idemp_bpl033_c252_sa_two_b_back")):
+            rb = self.call("rollback", {"idempotencyKey": key, "forwardArtifact": fwd, "reason": "owner_request",
+                                        "approvals": self.BACK_APPROVALS})
+            self.assertEqual(rb["result"]["status"], "applied", rb)
         self._rollback(fwd_a, "idemp_bpl033_c252_sa_two_a_back")
         self.assertEqual(engine_rows(), before)
 

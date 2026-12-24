@@ -125,15 +125,28 @@ never drop it. Which entity `stock_on_hand` should name, and its metric binding,
 
 **Taking back one report deployment through the revert endpoint** (slice 5 A; `revert_configuration_change`, the report
 branch of `execute_rollback`). Each report deployment stores the row as it wrote it, read again from the engine in the same
-transaction (`written_report`, compared without the engine's times, names and row order: `report_fingerprint`). The revert of a
-deployment that replaced an existing report first reads the report: a report a person changed since that write, or one that
-went away, is refused (`report_changed`) and left as it is, with no hold; a deployment recorded before this slice has no stamp and
-is refused (`report_unverifiable`). The old row is then written without its times and without its reader rows' own names (the
-engine refuses an older `modified` as stale, and updates a reader row by name, doing nothing when that row is gone), under a row
-lock that checks the stamp again. A change that lands between the hold and that lock leaves the deployment held. Two
-deployments of one report go back newest first; the older one first is refused. The revert of a new report still disables it,
-unchecked. The endpoint does not update this adapter's own record of the site: after it, the adapter's rollback of the same
-revision brings the record back (it writes the same report again).
+transaction, with the readers of the report's Custom Role, if it has one (`written_report`, compared without the engine's
+times, names, owner, places and document state, and without the order of the reader rows; the order of columns and filters
+counts: `report_fingerprint`). Before any hold, the revert of a deployment that replaced an existing report refuses, with
+nothing written: a deployment recorded before this slice, which has no stamp (`report_unverifiable`); a report a person
+changed since that write, its Custom Role readers included, or one that went away (`report_changed`; a field an engine
+upgrade adds also reads as a change: refused, never written over); a revert while a later deployment of the same report is
+still applied, also when that one wrote the same content (`report_newer_deployment`: revert newest first); an old version
+whose reader role was deleted or renamed since (`report_role_missing`), or that links to a record type, module, letter head
+or any other record that is gone (`report_link_missing`): the links are read from the engine's own description of a report
+and its child tables, custom fields included, because the engine's save checks each of them and would refuse after the hold
+(one stricter case: an empty link in a child row is refused too, although the engine would skip it). A
+failed read of any of these refuses too (`engine_unavailable`, nothing written). Each refusal leaves the deployment's audit row as it was and
+writes one fixed log line (deployment, code, record type). The old row is then written without its times and without its
+reader rows' own names (the engine refuses an older `modified` as stale, and updates a reader row by name, doing nothing
+when that row is gone), under a row lock that checks the stamp again (the lock covers the report and its reader rows; the Custom Role is read
+again there but not locked). A change that lands between the check and that lock
+(a person's save, or a linked record deleted) leaves the deployment held: see the runbook. The revert never writes or removes a
+Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report still disables
+it, unchecked. The endpoint does not update this adapter's own record of the site: until the adapter's rollback of the same
+revision runs (it writes the same report again and brings the record back), the owner's export, which reads that record,
+can be wrong (for example it can say a reader was removed while the engine lets them read again). What the next forward
+apply does after an endpoint revert has not been traced. Whether the endpoint should refuse deployments the adapter made is open (#979 M3).
 
 **The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived
 `field.reorder` of the entity's list (contract 9.4), artifact schema 0.3.0 at contract 0.3.0; a caller must compile with the

@@ -209,7 +209,7 @@ class _SiteDb(_DurableDb):
 def _rpc_runtime(bench, site):
     """The global Frappe an RPC call sees: this site, an administrator, and the bench's database."""
     m = bench.module
-    return SimpleNamespace(db=m.db, get_doc=m.get_doc, clear_cache=lambda **kw: None,
+    return SimpleNamespace(db=m.db, get_doc=m.get_doc, get_all=m.get_all, clear_cache=lambda **kw: None,
                            make_property_setter=m.db.make_property_setter, local=SimpleNamespace(site=site),
                            session=SimpleNamespace(user="admin@example.test"),
                            get_roles=lambda user: ["System Manager", "Sales Manager"])

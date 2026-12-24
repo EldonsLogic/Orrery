@@ -685,6 +685,10 @@ class FrappeDeploymentAdapter:
         self.cache_cleared: bool = False
         self.prepared_records: List[Dict[str, Any]] = []
         self.lock_wait_timeout_seconds: Optional[int] = None
+        # In memory only (#979 M1, M4): (record type, name) links the engine does not hold, and the readers of a
+        # report's Custom Role.
+        self.absent_links: Set[Tuple[str, str]] = set()
+        self.report_custom_roles: Dict[str, List[str]] = {}
 
         if self.use_shared_state:
             self.locks = self._shared_locks
@@ -2192,6 +2196,110 @@ class FrappeDeploymentAdapter:
             return self._frappe.get_doc("Report", report_name).as_dict()
         return None
 
+    def _custom_role_readers(self, report_name: str) -> List[str]:
+        """#979 M4: the readers of the report's Custom Role, sorted; ``[]`` when it has none or one without readers
+        (the engine then reads the report's own Has Role rows: custom_role.py:29-36, report.py:124-130). A failed read
+        raises."""
+        if self.in_memory:
+            return sorted(self.report_custom_roles.get(report_name, []))
+        names = self._frappe.get_all("Custom Role", filters={"report": report_name}, pluck="name")
+        if not names:
+            return []
+        return sorted(self._frappe.get_all("Has Role", filters={"parenttype": "Custom Role", "parent": ["in", names]},
+                                           pluck="role"))
+
+    def get_report_state(self, report_name: str) -> Optional[Dict[str, Any]]:
+        """What the revert compares (`report_fingerprint`): the report row with its Custom Role readers
+        (`custom_role_readers`), or ``None`` when there is no report. Never written back (the baseline is
+        `get_report`)."""
+        row = self.get_report(report_name)
+        return None if row is None else {**row, "custom_role_readers": self._custom_role_readers(report_name)}
+
+    # In memory (#979): the links of a report row the engine checks when it saves (`_validate_links`,
+    # document.py:1121-1134, :2540-2600): Report, Has Role and Doctype To Sync at frappe 15.131.0, as (field, target,
+    # mandatory, dynamic). Live, they are read from the engine's own meta, custom fields included.
+    _MEMORY_REPORT_LINKS = (("ref_doctype", "DocType", True, False), ("module", "Module Def", False, False),
+                            ("letter_head", "Letter Head", False, False))
+    _MEMORY_REPORT_CHILD_LINKS = {"roles": (("role", "Role", False, False),),
+                                  "doctype_to_sync": (("doc_type", "DocType", False, False),)}
+
+    @staticmethod
+    def _links_of(meta: Any) -> List[Tuple[str, str, bool, bool]]:
+        return [(df.fieldname, df.options, bool(df.reqd), df.fieldtype == "Dynamic Link")
+                for df in meta.fields if df.fieldtype in ("Link", "Dynamic Link")]
+
+    def missing_report_links(self, row: Dict[str, Any]) -> List[str]:
+        """#979 M1 and its class: the fields of a report row (for a child row, its table, such as ``roles``) whose link
+        target the engine no longer holds, so its save would refuse the row after the revert's hold. A mandatory empty
+        link counts, and in a child row any empty or non-text link (fail closed). A failed read raises."""
+        if self.in_memory:
+            parent = list(self._MEMORY_REPORT_LINKS)
+            children = {k: list(v) for k, v in self._MEMORY_REPORT_CHILD_LINKS.items()}
+        else:
+            meta = self._frappe.get_meta("Report")
+            parent = self._links_of(meta)
+            children = {df.fieldname: self._links_of(self._frappe.get_meta(df.options))
+                        for df in meta.get_table_fields()}
+
+        def gone(doc: Any, link: Tuple[str, str, bool, bool], strict: bool) -> bool:
+            field, target, mandatory, dynamic = link
+            value = doc.get(field) if isinstance(doc, dict) else None
+            if dynamic:
+                target = doc.get(target) if isinstance(doc, dict) else None
+            if value in (None, ""):
+                return mandatory or strict
+            if not isinstance(value, str) or not isinstance(target, str) or not target:
+                return True
+            if self.in_memory:
+                return (target, value) in self.absent_links
+            return not self._frappe.db.exists(target, value)
+
+        missing = [link[0] for link in parent if gone(row, link, False)]
+        for table, links in children.items():
+            if any(gone(child, link, True) for child in row.get(table) or [] for link in links):
+                missing.append(table)
+        return missing
+
+    def later_report_deployments(self, site_id: str, report_name: str, deployment_id: str) -> List[str]:
+        """#979 M2: the other ``APPLIED`` deployments of this site whose outcome names ``report_name`` and that were
+        recorded after ``deployment_id`` (the same time counts as later). Any id and any record type: a caller may pick
+        the id, and a report may move to another type. A failed read, a missing time or an unreadable outcome raises."""
+        read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        if self.in_memory:
+            ids = list(self.audit_journal)
+            if deployment_id not in ids:
+                raise DurableEvidenceError("the deployment has no row")
+            later = []
+            for dep in ids[ids.index(deployment_id) + 1:]:
+                rec = self.audit_journal[dep]
+                outcome = rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {}
+                if (rec.get("status") == "APPLIED" and rec.get("site_id") in read_ids
+                        and (rec.get("report_name") or outcome.get("report_name")) == report_name):
+                    later.append(dep)
+            return later
+        self._ensure_audit_table()
+        own = self._frappe.db.sql(
+            f"SELECT created_at FROM `{self.audit_table}` WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}",
+            (deployment_id,))
+        try:
+            since = own[0][0]
+        except (IndexError, TypeError, KeyError):
+            since = None
+        if since is None:
+            raise DurableEvidenceError("the deployment's time could not be read")
+        rows = self._frappe.db.sql(f"""
+            SELECT deployment_id, outcome_json FROM `{self.audit_table}`
+            WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status = 'APPLIED' AND deployment_id <> %s
+            AND created_at >= %s AND {_MAIN_ROWS_ONLY}
+        """, (*read_ids, deployment_id, since))
+        later = []
+        for row in rows or ():
+            if not isinstance(row, (tuple, list)) or len(row) < 2:
+                raise DurableEvidenceError("an audit row has an unexpected shape")
+            if self._parse_outcome(row[1]).get("report_name") == report_name:
+                later.append(row[0])
+        return later
+
     def apply_report(self, report_name: str, report_doc: Dict[str, Any],
                      expected: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """Write the report and return the row as written (read again in the same transaction, before the commit).
@@ -2203,16 +2311,18 @@ class FrappeDeploymentAdapter:
         self.apply_called = True
         doc = restorable_report(report_doc)
         if self.in_memory:
-            held = self.reports.get(report_name)
-            if expected is not None and (held is None or report_fingerprint(held) != expected):
-                raise ReportChangedSinceCheck(report_name)
+            if expected is not None:
+                held = self.get_report_state(report_name)
+                if held is None or report_fingerprint(held) != expected:
+                    raise ReportChangedSinceCheck(report_name)
             self.reports[report_name] = doc
-            return copy.deepcopy(doc)
+            return self.get_report_state(report_name)
         if expected is not None:
             if not self._frappe.db.exists("Report", report_name):
                 raise ReportChangedSinceCheck(report_name)
             r_doc = self._frappe.get_doc("Report", report_name, for_update=True)
-            if report_fingerprint(r_doc.as_dict()) != expected:
+            held = {**r_doc.as_dict(), "custom_role_readers": self._custom_role_readers(report_name)}
+            if report_fingerprint(held) != expected:
                 raise ReportChangedSinceCheck(report_name)
             r_doc.update(doc)
             r_doc.save(ignore_permissions=True)
@@ -2223,9 +2333,10 @@ class FrappeDeploymentAdapter:
         else:
             r_doc = self._frappe.get_doc(doc)
             r_doc.insert(ignore_permissions=True)
-        # Read again from the database in the same transaction, as the revert will read it (`get_report`): the saved
-        # document can hold a field unset that the database stores with its default.
-        written = self._frappe.get_doc("Report", report_name).as_dict()
+        # Read again from the database in the same transaction, as the revert will read it (`get_report_state`): the
+        # saved document can hold a field unset that the database stores with its default.
+        written = {**self._frappe.get_doc("Report", report_name).as_dict(),
+                   "custom_role_readers": self._custom_role_readers(report_name)}
         self._require_guarded_write()
         self._commit_durable()
         return written

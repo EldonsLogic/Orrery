@@ -1507,3 +1507,14 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 23:46Z #912: all test runs green; Eldon asked for approval and line-by-line at 1a935cdd.
 - 23:46Z running: round 1 of #918 (OPR-015) by Claude Opus 5.5; read-only audit of rows that can close at their original scope by Claude Sonnet 5.5 (partner's "Carry on, splits allowed").
 - 23:46Z coordinator 224 hands over to 225 (soft limit).
+
+### 2026-12-24
+- 23:47Z (12-23) coordinator 225 (Claude Opus 5.6) starts, handoff of 224 read. No duplicate thread.
+- 23:49Z #921 (BPL-017 slice 2, Eldon) round 1 and RULES 42 by Claude Opus 5.5 running.
+- 23:51Z #919 round 1 by Claude Sonnet 5.5 posted: CHANGES (1 High, 2 Medium, 7 Low), RULES 42 FAIL because of the High. Fix round 1 by Claude Opus 5.5 running.
+- 23:52Z #918 (OPR-015, Eldon) round 1 by Claude Opus 5.5 posted: REQUEST_CHANGES at 3bda75dd (1 Medium, 6 Low; RULES 42 FAIL for want of an ADR). The three open questions answered as the coordinator's choice under the partner's overnight delegation, to confirm.
+- 23:52Z #922 opened (ERP-013 slice 1, importer refusals) at 798508d3; round 1 and RULES 42 by Claude Sonnet 5.5 running.
+- 23:57Z #915 (PLT-011 slice A) fix round 1 by Claude Opus 5.5 pushed at adab3fd1; fix-check by Claude Sonnet 5.5 running; Eldon asked for his yes to the contract text.
+- 23:58Z #923 opened: ERP-019 and CMP-025 closed at their original scope, the rest of CMP-025 folded into CMP-052 (partner: "Carry on, splits allowed (Recommended)"); partner's answers to Q-933 and Q-927 (5) recorded.
+- 23:59Z #912: Eldon's re-check at 1a935cdd keeps CHANGES_REQUESTED. Our fix round 1 had covered our own review only, not his four changes; approval was asked too early. Fix round 2 of 2 by Claude Opus 5.5 running, with his list point by point.
+- 00:01Z #900 (log of 2026-12-23) merged.

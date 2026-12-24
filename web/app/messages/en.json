@@ -3100,15 +3100,18 @@
     "partFailedBody": "So it is not shown. Reload the page to try again.",
     "cash": {
       "title": "Money in the bank and cash",
+      "total": "Bank and cash box together",
       "bank": "Bank",
       "cash": "Cash box",
       "in": "Coming in, waiting for a person",
       "out": "Going out, waiting for a person"
     },
     "cashMadeUp": "The opening balance is made up. A payment counts once a person approves it.",
-    "stockMadeUp": "Made-up stock for the practice month. Goods count when they are delivered or received.",
-    "goodsAlone": "Your plan asks nobody to approve that.",
+    "stockMadeUp": "Made-up stock for the practice month.",
+    "goodsAlone": "Goods count when they are delivered or received. Your plan asks nobody to approve that.",
     "invoiceCounts": "An invoice counts once a person approves it.",
+    "toDeliver": "\"To deliver\" is what customers ordered and have not received yet. It can be more than you have on hand: then you buy more first. An order that waits for a person is not in it.",
+    "ordersAll": "In real use each sales representative sees only their own orders here. This practice company has no sales representative, so you see all of them.",
     "beforeVat": "Amounts are before VAT.",
     "withVat": "Amounts include VAT.",
     "daysFrom": "Days are counted from {date}, the last day of the month.",
@@ -3116,11 +3119,11 @@
     "allReports": "You see every report of your plan here. In real use, each role sees only the reports your plan gives it.",
     "someReports": "You see {shown} of your plan's {total} reports here. This practice month has no figures for: {names}. In real use, each role sees only the reports your plan gives it.",
     "nothingOwed": {
-      "customers": "No customer owes anything that is entered, so there is nothing to split by customer yet.",
-      "suppliers": "Nothing entered is owed to a supplier, so there is nothing to split by supplier yet."
+      "customers": "No customer owes you money on an approved invoice. When you approve an unpaid invoice, you see here who owes what.",
+      "suppliers": "You owe no supplier money on an approved invoice. When you approve an unpaid supplier invoice, you see here whom you owe and how much."
     },
     "tables": {
-      "by_warehouse": "Stock on hand by branch and item",
+      "by_warehouse": "Stock on hand by warehouse and item",
       "by_customer": "Sales by customer",
       "owedByCustomer": "What each customer owes",
       "by_branch": "Sales by branch",
@@ -3133,7 +3136,7 @@
       "warehouse": "Warehouse",
       "item": "Item",
       "on_hand": "On hand",
-      "to_deliver": "Still to deliver",
+      "to_deliver": "To deliver to customers",
       "value": "Value at cost price",
       "customer": "Customer",
       "supplier": "Supplier",
@@ -3168,7 +3171,7 @@
       "reports": "Reports",
       "reminders": "Payment reminders"
     },
-    "goodsInvoiced": "Goods count once their invoice is approved."
+    "goodsInvoiced": "Goods count once a person approves their invoice."
   },
   "approvals": {
     "title": "Approvals",

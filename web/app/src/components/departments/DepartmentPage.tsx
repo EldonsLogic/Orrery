@@ -28,7 +28,7 @@ const linkable = fixtureData.entities.map((e) => e.id);
 const GO: Record<DepartmentId, ReadonlyArray<readonly [string, string]>> = {
   sales: [['/records/customer/', 'customers'], ['/records/sales_invoice/', 'salesInvoices'], ['/reminders/', 'reminders']],
   purchasing: [['/records/supplier/', 'suppliers'], ['/records/purchase_invoice/', 'purchaseInvoices']],
-  inventory: [],
+  inventory: [['/reports/', 'reports']],
   accounting: [['/reports/', 'reports'], ['/reminders/', 'reminders']],
 };
 

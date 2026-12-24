@@ -2,6 +2,7 @@
 // bank and the cash box, and the reports the plan has no figures for. An older stored answer has none of them (absent:
 // the page draws as before). A part that is there is checked whole: one bad cell refuses the part, and the page says so.
 import { CURRENCY, DAY, isMatch, isObject, isText, METRIC } from '../lib/liveData';
+import { AMOUNT, isLocal } from './practice';
 import type { LocalText } from './types';
 
 /** undefined: the answer has no such part. 'broken': it has one that cannot be read. */
@@ -30,16 +31,13 @@ export type PracticeTable = {
 export type Names = Readonly<Record<string, LocalText>>;
 export type Tables = { tables: ReadonlyArray<PracticeTable>; names: Names };
 
-const MONEY = /^-?\d{1,18}(\.\d{1,6})?$/;
-const isLocal = (v: unknown): v is LocalText => isObject(v) && isText(v.en, 600) && isText(v.ar, 600);
-
 const isCell: Record<string, (v: unknown, names: Names) => boolean> = {
   name: (v, names) => typeof v === 'string' && Object.hasOwn(names, v),
   text: (v) => isText(v, 64),
   day: (v) => isMatch(v, DAY),
   state: (v) => STATES.includes(v as string),
   count: (v) => Number.isSafeInteger(v) && (v as number) >= 0,
-  money: (v) => isMatch(v, MONEY),
+  money: (v) => isMatch(v, AMOUNT),
 };
 
 function isTable(t: unknown, names: Names): t is PracticeTable {
@@ -69,7 +67,7 @@ export const tablesOf = (part: unknown, id: string, names: unknown): Read<Tables
 /** Metric id -> the amount that waits for a person beside that figure. */
 export const waitingOf = (part: unknown, id: string): Read<Readonly<Record<string, string>>> =>
   entry<Record<string, string>>(part, id, (found) =>
-    isObject(found) && Object.entries(found).every(([k, v]) => METRIC.test(k) && isMatch(v, MONEY)) ? (found as Record<string, string>) : 'broken',
+    isObject(found) && Object.entries(found).every(([k, v]) => METRIC.test(k) && isMatch(v, AMOUNT)) ? (found as Record<string, string>) : 'broken',
   );
 
 export function withoutOf(part: unknown): Read<ReadonlyArray<LocalText>> {
@@ -80,7 +78,7 @@ export function withoutOf(part: unknown): Read<ReadonlyArray<LocalText>> {
 type Exact = { amount: string; currency: string };
 export type Cash = { value: Exact; bank: Exact; cash: Exact; waiting?: { in?: Exact; out?: Exact }; madeUp?: boolean };
 
-const isExact = (v: unknown) => isObject(v) && isMatch(v.amount, MONEY) && isMatch(v.currency, CURRENCY);
+const isExact = (v: unknown) => isObject(v) && isMatch(v.amount, AMOUNT) && isMatch(v.currency, CURRENCY);
 
 export function cashOf(part: unknown): Read<Cash> {
   if (part === undefined) return undefined;

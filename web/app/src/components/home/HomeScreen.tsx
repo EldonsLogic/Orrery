@@ -13,7 +13,6 @@ import { PracticeState } from '../../home/PracticeState';
 import { BrokenPart, GoTo } from '../practice/PracticeParts';
 import { WaitingCall } from '../practice/WaitingCall';
 import type { Cash } from '../../home/practiceParts';
-import parts from '../practice/PracticeParts.module.css';
 import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
@@ -110,31 +109,32 @@ function KpiTile({ kpi, locale, ns, label, entered = false }: { kpi: Kpi; locale
 }
 
 /** WEB-062: the money of the practice company: bank and cash together and apart, and what payments that wait would move. */
-function CashTile({ cash, locale, ns }: { cash: Cash; locale: Locale; ns: NumberingSystem }) {
+function CashCard({ cash, locale, ns }: { cash: Cash; locale: Locale; ns: NumberingSystem }) {
   const t = useTranslations('practiceHome');
+  const lines = [['total', cash.value], ['bank', cash.bank], ['cash', cash.cash], ['in', cash.waiting?.in], ['out', cash.waiting?.out]] as const;
   return (
-    <li className={styles.tile}>
-      <span className={styles.tileLabel}>{t('cash.title')}</span>
-      <div className={styles.tileValue}>
-        <Amount value={cash.value} locale={locale} ns={ns} className={styles.kpiValue} />
-      </div>
-      {(['bank', 'cash'] as const).map((k) => (
-        <span key={k} className={cx(styles.caption, parts.cashLine)}>
-          {t(`cash.${k}`)} <Amount value={cash[k]} locale={locale} ns={ns} />
-        </span>
-      ))}
-      {(['in', 'out'] as const).map((side) =>
-        cash.waiting?.[side] ? (
-          <span key={side} className={cx(styles.caption, parts.cashLine)}>
-            <span>
-              <Icon name="statusWaiting" /> {t(`cash.${side}`)}
-            </span>{' '}
-            <Amount value={cash.waiting[side]} locale={locale} ns={ns} />
-          </span>
-        ) : null,
-      )}
-      {cash.madeUp ? <span className={styles.caption}>{t('cashMadeUp')}</span> : null}
-    </li>
+    <Card as="section" aria-labelledby="cash-title" className={styles.panel}>
+      <h2 id="cash-title" className={styles.sectionTitle}>
+        {t('cash.title')}
+      </h2>
+      <dl className={styles.facts}>
+        {lines.map(([k, value]) =>
+          value ? (
+            <div key={k} className={styles.fact}>
+              <dt>
+                <span>
+                  {k === 'in' || k === 'out' ? <Icon name="statusWaiting" /> : null} {t(`cash.${k}`)}
+                </span>
+              </dt>
+              <dd>
+                <Amount value={value} locale={locale} ns={ns} />
+              </dd>
+            </div>
+          ) : null,
+        )}
+      </dl>
+      {cash.madeUp ? <p className={styles.caption}>{t('cashMadeUp')}</p> : null}
+    </Card>
   );
 }
 
@@ -331,11 +331,11 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             {data.kpis.map((k) => (
               <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && mine.waiting > 0} />
             ))}
-            {data.cash && data.cash !== 'broken' ? <CashTile cash={data.cash} locale={locale} ns={ns} /> : null}
           </ul>
-          {data.cash === 'broken' ? <BrokenPart /> : null}
         </section>
       ) : null}
+
+      {data?.cash === 'broken' ? <BrokenPart /> : data?.cash ? <CashCard cash={data.cash} locale={locale} ns={ns} /> : null}
 
       {mine && data && data.kpis.length > 0 ? <GoTo to={GO} /> : null}
 

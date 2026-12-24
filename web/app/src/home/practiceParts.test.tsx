@@ -14,6 +14,7 @@ import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { HomeView } from '../components/shell/HomeView';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import type { DepartmentId } from '../departments/types';
+import { dayText } from '../reports/format';
 import answers from './practiceParts.fixture.json';
 
 type Answer = (typeof answers)['after'];
@@ -176,6 +177,7 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
     expect(heads()).toContain(p.columns.days_left);
     expect(heads()).not.toContain(p.columns.days_late);
     expect(host.textContent).toContain(p.withVat);
+    expect(host.textContent).toContain(p.daysFrom.replace('{date}', dayText(data.after.period.as_of, locale)));
     serve(data.late);
     await mount(<ReportsPage />, locale);
     await report('receivables_aging', data.late, locale);
@@ -188,6 +190,8 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
     await mount(<ReportsPage />, locale);
     let text = await report('receivables_aging', data.before, locale);
     expect(text).toContain(p.nothingOwed.customers);
+    expect(await report('payables_aging', data.before, locale)).toContain(p.nothingOwed.suppliers);
+    text = await report('receivables_aging', data.before, locale);
     expect(text).toContain(p.kpis.waiting);
     if (locale === 'en') expect(text).toContain('AED 10,084.92');
     text = await mount(dept('accounting'), locale);
@@ -200,8 +204,84 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   it('a report with waiting sales shows them in the tables', async () => {
     serve(data.before);
     await mount(<ReportsPage />, locale);
-    await report('sales_overview', data.before, locale);
+    const text = await report('sales_overview', data.before, locale);
+    expect(text).toContain(p.beforeVat);
+    expect(text).not.toContain(p.withVat);
     expect([...table(p.tables.by_customer).querySelectorAll('thead th')].map((t) => t.textContent)).toEqual([p.columns.customer, `${p.columns.waiting} (AED)`]);
+  });
+
+  it('each table has its title as a heading outside the part that scrolls, and is not read out as it appears', async () => {
+    await mount(<ReportsPage />, locale);
+    for (const id of ['receivables_aging', 'stock_on_hand', 'my_orders']) {
+      await report(id, data.after, locale);
+      for (const title of mine()) {
+        const scroller = table(title!).closest('[role="region"]')!;
+        const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === title)!;
+        expect(heading, title!).toBeDefined();
+        expect(scroller.contains(heading)).toBe(false);
+        expect(table(title!).querySelector('caption > *'), 'the caption is for screen readers only').not.toBeNull();
+        expect(scroller.closest('[aria-live]')!.getAttribute('aria-live')).toBe('off');
+      }
+    }
+  });
+
+  it('only the columns of names have a least width, so that a phone shows the quantity', async () => {
+    await mount(<ReportsPage />, locale);
+    await report('stock_on_hand', data.after, locale);
+    const named = [...table(p.tables.by_warehouse).querySelectorAll('thead th')].map((th) => /named/.test(th.className));
+    expect(named).toEqual([true, true, false, false, false]);
+  });
+
+  it('a row is named after what it is about', async () => {
+    await mount(<ReportsPage />, locale);
+    const at = async (id: string, title: string) => {
+      await report(id, data.after, locale);
+      const row = table(title).querySelector('tbody tr')!;
+      return [...row.children].findIndex((c) => c.tagName === 'TH');
+    };
+    expect(await at('stock_on_hand', p.tables.by_warehouse)).toBe(1); // the item, not the warehouse of 13 rows
+    expect(await at('receivables_aging', p.tables.by_invoice)).toBe(1); // the invoice, not the customer
+    expect(await at('receivables_aging', p.tables.owedByCustomer)).toBe(0);
+    expect(await at('my_orders', p.tables.orders)).toBe(1);
+    await mount(dept('accounting'), locale);
+    expect([...table(p.tables.money_moves).querySelector('tbody tr')!.children].findIndex((c) => c.tagName === 'TH')).toBe(1);
+  });
+
+  it('says what "to deliver" counts, and that it can be more than is on hand', async () => {
+    await mount(<ReportsPage />, locale);
+    expect(await report('stock_on_hand', data.after, locale)).toContain(p.toDeliver);
+    expect(p.tables.by_warehouse).toBe(locale === 'en' ? 'Stock on hand by warehouse and item' : 'المخزون المتوفر حسب المستودع والصنف');
+    expect(p.columns.to_deliver).toBe(locale === 'en' ? 'To deliver to customers' : 'المطلوب تسليمه للعملاء');
+  });
+
+  it('says whose orders a person sees in real use', async () => {
+    await mount(<ReportsPage />, locale);
+    expect(await report('my_orders', data.after, locale)).toContain(p.ordersAll);
+    expect(await report('stock_on_hand', data.after, locale)).not.toContain(p.ordersAll);
+  });
+
+  it('home has the money as a card of its own, each amount with its name, under an even row of tiles', async () => {
+    serve(data.before);
+    await mount(<HomeView />, locale);
+    const card = () => host.querySelector('section[aria-labelledby="cash-title"]')!;
+    const names = () => [...card().querySelectorAll('dl dt')].map((d) => d.textContent!.trim());
+    expect(host.querySelectorAll('ul[aria-labelledby="kpi-title"] > li')).toHaveLength(3);
+    expect(card().closest('ul')).toBeNull();
+    expect(names()).toEqual([p.cash.total, p.cash.bank, p.cash.cash, p.cash.in, p.cash.out]);
+    expect(card().querySelectorAll('dl dd')).toHaveLength(5);
+    serve(data.after);
+    await mount(<HomeView />, locale);
+    expect(names()).toEqual([p.cash.total, p.cash.bank, p.cash.cash]);
+  });
+
+  it('"Go to" keeps no margin of the browser around its heading', async () => {
+    await mount(<HomeView />, locale);
+    expect(host.querySelector(`nav[aria-label="${p.go.title}"]`)!.className).toMatch(/goTo/);
+  });
+
+  it('inventory leads to the reports', async () => {
+    await mount(dept('inventory'), locale);
+    expect(links()).toContain('/reports/');
   });
 
   it('accounting lists the money in and out, and inventory shows its figures', async () => {
@@ -247,6 +327,47 @@ describe('other companies', () => {
     await report('sales_overview', data[key]);
     expect(rows(messages.en.practiceHome.tables.by_branch)).toHaveLength(branches);
     expect(await axeClean()).toEqual([]);
+  });
+});
+
+describe('the stock note', () => {
+  const p = messages.en.practiceHome;
+  const note = async (alone: Record<string, boolean>, toDeliver = true) => {
+    const copy = structuredClone(data.after) as Loose;
+    const t = copy.reports.tables.stock_on_hand[0];
+    t.alone = alone;
+    if (!toDeliver) {
+      t.columns.splice(3, 1);
+      for (const row of t.rows) row.splice(3, 1);
+    }
+    serve(copy);
+    await mount(<ReportsPage />);
+    return report('stock_on_hand', data.after);
+  };
+
+  it('goods that move alone, then invoices', async () => {
+    expect(await note({ delivery: true, receipt: true })).toContain(`${p.stockMadeUp} ${p.goodsAlone} ${p.invoiceCounts}`);
+    expect(p.goodsAlone).toContain('Goods count when they are delivered or received.');
+    expect(p.stockMadeUp).not.toContain('Goods');
+  });
+
+  it('goods that wait for the invoice: one rule, said once', async () => {
+    const text = await note({ delivery: false, receipt: false });
+    expect(text).toContain(`${p.stockMadeUp} ${p.goodsInvoiced}`);
+    expect(text).not.toContain(p.goodsAlone);
+    expect(text).not.toContain(p.invoiceCounts);
+    expect(text).not.toContain('when they are delivered');
+  });
+
+  it('a mix of the two says nothing about goods', async () => {
+    const text = await note({ delivery: true, receipt: false });
+    expect(text).toContain(`${p.stockMadeUp} ${p.invoiceCounts}`);
+    expect(text).not.toContain('when they are delivered');
+    expect(text).not.toContain(p.goodsInvoiced);
+  });
+
+  it('a table with nothing to deliver does not explain the column', async () => {
+    expect(await note({ delivery: true }, false)).not.toContain(p.toDeliver);
   });
 });
 
@@ -315,6 +436,7 @@ describe('a part that is broken', () => {
     ['another unit', (a) => (stock(a).columns[4].unit = 'count')],
     ['an id with no name', (a) => (stock(a).rows[0][0] = 'wh_nowhere')],
     ['no names at all', (a) => delete a.names],
+    ['a negative quantity', (a) => (stock(a).rows[3][2] = -1)],
     ['not a list', (a) => (a.reports.tables.stock_on_hand = {})],
   ])('a table with %s draws an error and no table', async (_, break_) => {
     await broken(break_, <ReportsPage />, 'stock_on_hand');

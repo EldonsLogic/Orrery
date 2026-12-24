@@ -43,7 +43,7 @@ export function GoTo({ to }: { to: ReadonlyArray<readonly [href: string, label: 
   const there = to.filter(([href]) => demoPageOf(href)?.ready);
   if (!there.length) return null;
   return (
-    <nav className={departments.section} aria-label={t('title')}>
+    <nav className={cx(departments.section, styles.goTo)} aria-label={t('title')}>
       <h2 className={departments.subTitle}>{t('title')}</h2>
       <ul className={departments.actions}>
         {there.map(([href, label]) => (
@@ -59,6 +59,8 @@ export function GoTo({ to }: { to: ReadonlyArray<readonly [href: string, label: 
 }
 
 const NAMED: ReadonlyArray<ColumnId> = ['warehouse', 'item', 'customer', 'supplier', 'branch', 'what', 'party'];
+// The column that names a row, where the first one repeats down the table.
+const MAIN: Partial<Record<PracticeTable['id'], ColumnId>> = { by_warehouse: 'item', by_invoice: 'document', orders: 'document', money_moves: 'what' };
 
 type Props = { found: Read<Tables>; currency: string; vat: boolean; asOf: string };
 
@@ -81,10 +83,13 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
   const has = (id: ColumnId) => table.columns.some((c) => c.id === id);
   const title = t(`tables.${table.id === 'by_customer' && has('owed') ? 'owedByCustomer' : table.id}`);
   const alone = Object.values(table.alone ?? {});
+  // Deliveries and receipts that follow two different rules are not summed up in one sentence.
+  const invoiced = alone.length > 0 && !alone.some(Boolean); // goods count with their invoice, so it is said once
+  const goods = invoiced ? t('goodsInvoiced') : alone.length && alone.every(Boolean) ? t('goodsAlone') : '';
   const notes = [
-    table.id === 'by_warehouse' && table.madeUp
-      ? [t('stockMadeUp'), alone.length && alone.every(Boolean) ? t('goodsAlone') : alone.length && !alone.some(Boolean) ? t('goodsInvoiced') : '', t('invoiceCounts')].filter(Boolean).join(' ')
-      : null,
+    table.id === 'by_warehouse' && table.madeUp ? [t('stockMadeUp'), goods, invoiced ? '' : t('invoiceCounts')].filter(Boolean).join(' ') : null,
+    has('to_deliver') ? t('toDeliver') : null,
+    table.id === 'orders' ? t('ordersAll') : null,
     table.id === 'money_moves' && table.madeUp ? t('cashMadeUp') : null,
     vat && (has('sales') || has('waiting')) ? t('beforeVat') : null,
     vat && (has('amount') || has('owed')) ? t('withVat') : null,
@@ -98,16 +103,20 @@ function One({ table, names, currency, vat, asOf }: { table: PracticeTable; name
     return <bdi dir="ltr">{unit === 'text' ? v : figureText(v, locale, 'latn')}</bdi>;
   };
   return (
-    <div className={styles.table}>
+    // The title stands outside the part that scrolls, so a phone shows all of it. Off: a picked report is not read out whole.
+    <div className={styles.table} aria-live="off">
+      <h2 className={departments.subTitle}>{title}</h2>
       <Table
         className={cx(table.rows.length > 12 && styles.long)}
+        captionHidden
         caption={title}
         columns={table.columns.map((c, n) => ({
           key: c.id,
           header: c.unit === 'money' ? t('inCurrency', { name: t(`columns.${c.id}`), currency }) : t(`columns.${c.id}`),
           numeric: c.unit === 'money' || c.unit === 'count',
-          rowHeader: n === 0,
+          rowHeader: c.id === (MAIN[table.id] ?? table.columns[0]!.id),
           wrap: NAMED.includes(c.id),
+          className: NAMED.includes(c.id) ? styles.named : undefined,
           render: (row: { cells: PracticeTable['rows'][number] }) => text(c.unit, row.cells[n]!),
         }))}
         rows={table.rows.map((cells) => ({ cells }))}

@@ -5,6 +5,11 @@
   min-inline-size: 0;
 }
 
+.table h2,
+.goTo h2 {
+  margin: 0;
+}
+
 /* A long table scrolls inside itself, so its headings stay in sight. */
 .long {
   max-block-size: 70vh;
@@ -41,16 +46,7 @@
   color: var(--color-text);
 }
 
-/* On a phone two columns of names leave room to see that the figures go on. */
-.table th,
-.table td {
+/* On a phone two columns of names leave room for a figure beside them. */
+.table .named {
   min-inline-size: calc(var(--space-8) * 1.5);
-}
-
-/* A line of the cash tile: the amount goes under its words when both do not fit. */
-.cashLine {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-0_5);
 }

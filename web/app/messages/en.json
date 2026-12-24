@@ -2275,8 +2275,12 @@
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
+      "noteNeeded": "Note (required)",
       "noteHint": "Up to {limit} characters.",
       "confirmHeading": "Before you decide, tick all three",
+      "covers": "Your approval covers the whole plan, including details this page does not list.",
+      "notListed": "See what is not listed",
+      "addNote": "Add a note (optional)",
       "submit": "Send: {decision}",
       "done": "Your decision was recorded.",
       "blockers": "Why you cannot decide",
@@ -2292,6 +2296,7 @@
       "validUntil": "Valid until",
       "unpricedItem": "Not priced: {ref}",
       "gapCounts": "Covered {covered}, partly covered {partial}, not covered {uncovered}",
+      "gapCountsUnchecked": "Covered {covered}, partly covered {partial}, not covered {uncovered}, not checked yet {not_analysed}",
       "yes": "Yes",
       "no": "No",
       "unknownLabel": "Unavailable",
@@ -2360,6 +2365,7 @@
         }
       },
       "partly": "Our library has only a part of this yet: {name}.",
+      "both": "(the report and the module that makes it)",
       "short": {
         "business": {
           "needs": "what this kind of business needs"

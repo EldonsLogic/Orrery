@@ -2283,8 +2283,12 @@
       "reason": "السبب",
       "reasonPick": "اختر سببًا",
       "note": "ملاحظة (اختيارية)",
+      "noteNeeded": "ملاحظة (مطلوبة)",
       "noteHint": "حتى {limit} حرف.",
       "confirmHeading": "قبل أن تقرر، حدد الخانات الثلاث",
+      "covers": "اعتمادك يشمل الخطة كاملة، ومنها تفاصيل لا تعرضها هذه الصفحة.",
+      "notListed": "اطّلع على ما لا نعرضه",
+      "addNote": "أضف ملاحظة (اختيارية)",
       "submit": "إرسال: {decision}",
       "done": "سُجّل قرارك.",
       "blockers": "سبب عدم إمكان القرار",
@@ -2300,6 +2304,7 @@
       "validUntil": "صالح حتى",
       "unpricedItem": "غير مسعّر: {ref}",
       "gapCounts": "مغطى {covered}، مغطى جزئيًا {partial}، غير مغطى {uncovered}",
+      "gapCountsUnchecked": "مغطى {covered}، مغطى جزئيًا {partial}، غير مغطى {uncovered}، لم يُفحص بعد {not_analysed}",
       "yes": "نعم",
       "no": "لا",
       "unknownLabel": "غير متاح",
@@ -2360,6 +2365,7 @@
         }
       },
       "partly": "في مكتبتنا حاليًا جزء فقط من هذا: {name}.",
+      "both": "(التقرير والوحدة التي تُعدّه)",
       "short": {
         "business": {
           "needs": "ما يحتاج إليه هذا النوع من النشاط"

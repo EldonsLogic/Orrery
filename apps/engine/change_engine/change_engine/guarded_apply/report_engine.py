@@ -637,6 +637,38 @@ def execute_report_deployment(
                     "report_name": rd.report_name,
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
                 }
+            # #1042 round 2 (Eldon's item 2; Q-960 option 1, both founders: stop, say so, the owner chooses): an old
+            # record outlives its report, so our report must still be what our newest deployment of it left there
+            # (`report_differs_from_last_write`, compared as the revert compares). A person's change or replacement is
+            # refused, and so is a deciding record with nothing to compare (`report_unverifiable`). Before any intent.
+            last = getattr(db, "report_differs_from_last_write", None)
+            try:
+                if not callable(last):
+                    raise LookupError("the adapter has no report comparison")
+                differs = last(site_id, prev_report)
+            except Exception:
+                logger.exception("the report comparison failed for %s", deployment_id)
+                return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
+                                      start_time, doctype=doctype)
+            if differs is not False:
+                code = "report_changed" if differs is True else "report_unverifiable"
+                logger.warning("report deployment %s refused before any write: %s (%s)", deployment_id, code, doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": ("REPORT_CHANGED_SINCE_DEPLOYMENT" if differs is True
+                                    else "REPORT_NOT_VERIFIABLE"),
+                    "reason_code": code,
+                    "reason": ("The report was changed after its last deployment wrote it; it was left as it is and "
+                               "nothing was written." if differs is True else
+                               "The last deployment of this report did not record what it wrote, so a change since "
+                               "cannot be ruled out; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
 
         baseline_snapshot: Dict[str, Any] = {
             "had_existing_report": bool(prev_report),

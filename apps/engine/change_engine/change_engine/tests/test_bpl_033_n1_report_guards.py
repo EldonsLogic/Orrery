@@ -17,7 +17,7 @@ import types
 import unittest
 
 from change_engine.api.endpoints import FrappeDeploymentAdapter, apply_report_change, revert_configuration_change
-from change_engine.guarded_apply.report_engine import execute_report_deployment
+from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
 from change_engine.guarded_apply.rollback_engine import adapter_made
 
 ADMIN = ["System Manager"]
@@ -391,6 +391,195 @@ class TestRevertEndpointRefusesWhatTheAdapterMade(_Memory):
         self.assertFalse(adapter_made(out["deployment_id"]))
         rb = revert_configuration_change(out["deployment_id"], adapter=self.adapter, caller_roles=ADMIN)
         self.assertEqual((rb["status"], rb["disposition"]), ("ROLLED_BACK", "REPORT_DISABLED"), rb)
+
+
+class TestRoundTwoOurReportIsStillWhatWeLeft(_Memory):
+    """#1042 round 2, Eldon's item 2 (Q-960 option 1): an old record outlives its report, so the direct endpoint also
+    compares the report with what our newest deployment of it left (`report_differs_from_last_write`) and refuses a
+    difference before any intent (`report_changed`), or a deciding record with nothing to compare (`report_unverifiable`).
+    Our own second change, a change after a restore, a make after an undo, the engine's normalising and a retry pass."""
+
+    def refused(self, dep: str, code: str, **kw) -> None:
+        reports, journal = json.dumps(self.adapter.reports, sort_keys=True), sorted(self.adapter.audit_journal)
+        out = endpoint(self.adapter, dep, **kw)
+        self.assertEqual((out["status"], out.get("reason_code"), out.get("stage")), ("REJECTED", code, "INSPECT"), out)
+        self.assertNotIn("secret", json.dumps(out))
+        self.assertEqual(json.dumps(self.adapter.reports, sort_keys=True), reports, "the report was written")
+        self.assertEqual(sorted(self.adapter.audit_journal), journal, "an intent was written")
+
+    def test_a_person_s_change_of_our_report_is_refused(self) -> None:
+        self.assertEqual(endpoint(self.adapter, "dep_r2a")["status"], "APPLIED")
+        self.adapter.reports[NAME]["json"] = '{"columns": [["secret", "x"]]}'
+        self.refused("dep_r2b", "report_changed", roles=("Auditor",))
+
+    def test_a_person_s_own_report_under_our_name_is_refused(self) -> None:
+        # Eldon's run: our report deleted, a person's made under exactly that name in our module
+        self.assertEqual(endpoint(self.adapter, "dep_r2c")["status"], "APPLIED")
+        self.adapter.reports[NAME] = {"name": NAME, **hand_report()}
+        self.refused("dep_r2d", "report_changed")
+
+    def test_a_person_s_switched_off_report_after_our_undo_is_refused(self) -> None:
+        self.assertEqual(endpoint(self.adapter, "dep_r2e")["status"], "APPLIED")
+        rb = revert_configuration_change("dep_r2e", adapter=self.adapter, caller_roles=ADMIN)
+        self.assertEqual(rb["disposition"], "REPORT_DISABLED", rb)
+        self.assertNotIn("written_report", rb, "the answer stays as it was")
+        self.adapter.reports[NAME] = {"name": NAME, **hand_report(disabled=1)}
+        self.refused("dep_r2f", "report_changed")
+
+    def test_our_second_change_a_change_after_a_restore_and_a_make_after_an_undo_apply(self) -> None:
+        for dep, roles in (("dep_r2g", ("Accounts User",)), ("dep_r2h", ("Auditor",)), ("dep_r2i", ("Sales User",))):
+            self.assertEqual(endpoint(self.adapter, dep, roles=roles)["status"], "APPLIED", dep)
+        rb = revert_configuration_change("dep_r2i", adapter=self.adapter, caller_roles=ADMIN)
+        self.assertEqual(rb["disposition"], "PREVIOUS_REPORT_RESTORED", rb)
+        self.assertEqual(endpoint(self.adapter, "dep_r2j", roles=("Accounts Manager",))["status"], "APPLIED")
+        self.setUp()
+        self.assertEqual(endpoint(self.adapter, "dep_r2k")["status"], "APPLIED")
+        revert_configuration_change("dep_r2k", adapter=self.adapter, caller_roles=ADMIN)
+        out = endpoint(self.adapter, "dep_r2l", roles=("Auditor",))
+        self.assertEqual(out["status"], "APPLIED", out)
+
+    def test_a_report_the_engine_normalised_at_save_is_ours(self) -> None:
+        plain = self.adapter.apply_report
+
+        def normalising(name, doc, expected=None):
+            return plain(name, {**doc, "json": doc["json"].replace(" ", ""), "add_total_row": 0}, expected=expected)
+
+        self.adapter.apply_report = normalising
+        self.assertEqual(endpoint(self.adapter, "dep_r2m")["status"], "APPLIED")
+        self.assertEqual(endpoint(self.adapter, "dep_r2n", roles=("Auditor",))["status"], "APPLIED")
+
+    def test_a_retry_of_the_same_call_is_not_refused(self) -> None:
+        first = endpoint(self.adapter, "dep_r2o")
+        self.assertEqual(endpoint(self.adapter, "dep_r2o")["status"], first["status"])
+        self.assertEqual(endpoint(self.adapter, "dep_r2p")["status"], "APPLIED", "the same content again")
+
+    def test_a_deciding_record_with_nothing_to_compare_is_refused(self) -> None:
+        self.assertEqual(endpoint(self.adapter, "dep_r2q")["status"], "APPLIED")
+        self.adapter.audit_journal["dep_r2q"]["outcome"]["written_report"] = None
+        self.refused("dep_r2r", "report_unverifiable", roles=("Auditor",))
+
+    def test_a_failed_or_missing_comparison_refuses(self) -> None:
+        self.assertEqual(endpoint(self.adapter, "dep_r2s")["status"], "APPLIED")
+
+        def broken(*_a, **_k):
+            raise ConnectionError("lost")
+
+        for lookup in (broken, None):
+            with self.subTest(lookup=bool(lookup)):
+                self.adapter.report_differs_from_last_write = lookup
+                self.refused(f"dep_r2t{int(bool(lookup))}", "engine_unavailable", roles=("Auditor",))
+
+    def test_the_record_type_is_compared_exactly(self) -> None:
+        """Low A of our fix-check: the stored type in other letters is another type (`report_other_record_type`)."""
+        self.assertEqual(endpoint(self.adapter, "dep_r2u")["status"], "APPLIED")
+        self.adapter.reports[NAME]["ref_doctype"] = "sales invoice"
+        self.refused("dep_r2v", "report_other_record_type", roles=("Auditor",))
+
+
+class TestRoundTwoUndoOfANewReport(_Memory):
+    """#1042 round 2, Eldon's items 1 and 2: the undo of a new report (it disables it) asks for a later applied
+    deployment first (`report_newer_deployment`), then compares the report with what it wrote (`report_changed`)."""
+
+    def assert_refused(self, dep: str, code: str) -> None:
+        reports = json.dumps(self.adapter.reports, sort_keys=True)
+        rb = revert_configuration_change(dep, adapter=self.adapter, caller_roles=ADMIN)
+        self.assertEqual((rb["status"], rb.get("reason_code")), ("REJECTED", code), rb)
+        self.assertEqual(self.adapter.audit_journal[dep]["status"], "APPLIED", "no hold was left")
+        self.assertEqual(json.dumps(self.adapter.reports, sort_keys=True), reports)
+
+    def test_a_report_the_adapter_changed_after_the_direct_call_is_not_switched_off(self) -> None:
+        self.assertEqual(endpoint(self.adapter, "dep_r2w")["status"], "APPLIED")
+        out = execute_report_deployment(self.adapter, f"dep_rep_{HEX32}", "site_a", "Sales Invoice",
+                                        definition(roles=("Auditor",)), user_roles=ADMIN)
+        self.assertEqual(out["status"], "APPLIED", out)
+        self.assert_refused("dep_r2w", "report_newer_deployment")
+
+    def test_a_person_s_change_after_our_new_report_is_kept(self) -> None:
+        self.assertEqual(endpoint(self.adapter, "dep_r2x")["status"], "APPLIED")
+        self.adapter.reports[NAME]["roles"] = [{"role": "Auditor"}]
+        self.assert_refused("dep_r2x", "report_changed")
+
+
+class TestRoundTwoSmallRules(_Memory):
+    """#1042 round 2, Eldon's item 5: one assertion each for rules that could go with no red test."""
+
+    def test_an_applied_row_whose_stored_outcome_is_not_applied_is_not_ours(self) -> None:
+        live = TestOwnershipReadOnTheAuditTable()
+        adapter, _ = live.adapter([("APPLIED", json.dumps({"status": "PREPARED", "report_name": NAME}))])
+        self.assertFalse(adapter.report_owned_here("site_a", live.row()))
+
+    def test_a_field_order_record_under_a_neutral_id_goes_back_only_by_the_adapter(self) -> None:
+        from change_engine.guarded_apply.property_setter_engine import FIELD_ORDER_PROPERTY
+        from change_engine.guarded_apply.rollback_engine import execute_rollback
+
+        self.adapter.audit_journal["dep_0123456789ab"] = {
+            "deployment_id": "dep_0123456789ab", "site_id": "site_a", "doctype": "Customer", "status": "APPLIED",
+            "property_name": FIELD_ORDER_PROPERTY, "deployment_type": "property_setter"}
+        rb = execute_rollback("dep_0123456789ab", caller_roles=ADMIN, db=self.adapter)
+        self.assertEqual((rb["status"], rb.get("reason_code")), ("REJECTED", "adapter_rollback_only"), rb)
+
+    def test_the_id_asked_for_alone_counts(self) -> None:
+        """The stored row has no id of its own (an older shape), so only the id asked for shows the adapter made it."""
+        from change_engine.guarded_apply.rollback_engine import execute_rollback
+
+        dep = f"dep_ps_{HEX32}"
+        self.adapter.audit_journal[dep] = {"site_id": "site_a", "doctype": "Customer", "status": "APPLIED",
+                                           "property_name": "label", "deployment_type": "property_setter"}
+        rb = execute_rollback(dep, caller_roles=ADMIN, db=self.adapter)
+        self.assertEqual((rb["status"], rb.get("reason_code")), ("REJECTED", "adapter_rollback_only"), rb)
+
+
+class TestRoundTwoNewestFirst(unittest.TestCase):
+    """#1042 round 2, Eldon's item 4: the audit rows are read newest first, a page at a time, and reading stops at the
+    first row that decides."""
+
+    def adapter(self, rows):
+        sent = []
+
+        def sql(query, params=None, **_k):
+            if "CREATE TABLE" in query:
+                return []
+            sent.append(query)
+            offset = int(query.split("OFFSET")[1].split()[0])
+            return rows[offset:offset + FrappeDeploymentAdapter._REPORT_ROWS_PAGE]
+
+        module = types.SimpleNamespace(db=types.SimpleNamespace(sql=sql), local=types.SimpleNamespace(site=None))
+        return FrappeDeploymentAdapter(frappe_module=module, in_memory=False, use_shared_state=False), sent
+
+    def test_reading_stops_at_the_first_page_that_proves_it(self) -> None:
+        page = FrappeDeploymentAdapter._REPORT_ROWS_PAGE
+        other = ("APPLIED", json.dumps({"status": "APPLIED", "report_name": "another_report"}))
+        good = ("APPLIED", json.dumps({"status": "APPLIED", "report_name": NAME}))
+        row = {"name": NAME, **hand_report()}
+        adapter, sent = self.adapter([good] + [other] * (3 * page))
+        self.assertTrue(adapter.report_owned_here("site_a", row))
+        self.assertEqual(len(sent), 1, "only the first page was read")
+        self.assertIn("ORDER BY created_at DESC", sent[0])
+        adapter, sent = self.adapter([other] * page + [good] + [other] * page)
+        self.assertTrue(adapter.report_owned_here("site_a", row))
+        self.assertEqual(len(sent), 2)
+        adapter, sent = self.adapter([other] * (2 * page))
+        self.assertFalse(adapter.report_owned_here("site_a", row))
+        self.assertEqual(len(sent), 3, "a short page ends the read")
+
+    def test_the_live_compare_passes_over_an_unreadable_row_only_when_a_readable_one_decides(self) -> None:
+        """#1042 round 2: `report_differs_from_last_write` on the live path (the audit table's SQL)."""
+        row = {"name": NAME, **hand_report()}
+        same = report_fingerprint({**row, "custom_role_readers": []})
+
+        def written(fp):
+            return ("APPLIED", json.dumps({"status": "APPLIED", "report_name": NAME, "written_report": fp}))
+
+        bad = ("APPLIED", "{not json")
+        other = ("APPLIED", json.dumps({"status": "APPLIED", "report_name": "another_report", "written_report": same}))
+        for rows, answer in (([bad, written(same)], False), ([bad, written({**same, "disabled": 1})], True)):
+            adapter, _ = self.adapter(rows)
+            adapter._custom_role_readers = lambda _name: []
+            self.assertIs(adapter.report_differs_from_last_write("site_a", row), answer)
+        adapter, _ = self.adapter([bad, other])
+        adapter._custom_role_readers = lambda _name: []
+        with self.assertRaises(Exception):
+            adapter.report_differs_from_last_write("site_a", row)
 
 
 if __name__ == "__main__":

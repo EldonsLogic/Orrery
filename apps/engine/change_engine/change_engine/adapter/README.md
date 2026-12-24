@@ -142,8 +142,10 @@ reader rows' own names (the engine refuses an older `modified` as stale, and upd
 when that row is gone), under a row lock that checks the stamp again (the lock covers the report and its reader rows; the Custom Role is read
 again there but not locked). A change that lands between the check and that lock
 (a person's save, or a linked record deleted) leaves the deployment held: see the runbook. The revert never writes or removes a
-Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report still disables
-it, unchecked.
+Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report disables it,
+after two checks (#1042 round 2): no later deployment of the report is still applied (asked first, `report_newer_deployment`,
+also when this adapter made the later one), and the report is still the row it wrote (`report_unverifiable`,
+`report_changed`); its stored outcome keeps that row, so the direct endpoint can tell our switched-off report from a person's.
 **Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
 The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
 workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
@@ -165,9 +167,12 @@ by a revert is not counted. An unreadable audit row is passed over when a readab
 any intent (`report_other_record_type`, #1042 round 1), because the locks and the hold check cover the call's `doctype`
 only. A failed ownership read refuses (`engine_unavailable`). It then reads the report again under a
 row lock just before its write (#979 L18): a person's save, or a report a person made, in between ends `REPORT_CHANGED`,
-nothing written and no hold. Still open: a hand change to our own report made before the call starts is written over
-(Eldon's question 1 on #966), and a report a person deleted and made again by hand in our module under the same name passes
-as ours. "Ours" includes a report this adapter made: the direct endpoint can still rewrite it without the adapter's
+nothing written and no hold. Before any intent it also compares the report with what our newest deployment of it left
+there (#1042 round 2; Q-960 option 1: stop, say so, the owner chooses): that deployment's `written_report`, or the same
+switched off when its revert disabled it, read newest first (a revert that put an older version back is passed over), and
+compared as the revert compares (`report_fingerprint`, Custom Role readers included, so the engine's own normalising at
+save is ours). A hand change, or a report a person deleted and made again under our name, is refused (`report_changed`),
+and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). "Ours" includes a report this adapter made: the direct endpoint can still rewrite it without the adapter's
 approval, and this adapter's record, and so the owner's export, is then wrong until the adapter writes that report again.
 The adapter's own report steps keep their own check (`_report_ours`).
 

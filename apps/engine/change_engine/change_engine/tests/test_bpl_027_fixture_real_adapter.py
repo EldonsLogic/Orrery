@@ -1526,7 +1526,7 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
 
     # #1042 round 1 (Medium 2): the direct report endpoint on the real engine, with the site-mapped adapter. Its own report
     # on Sales Invoice (later tests use Customer); both reports are deleted at the end.
-    DIRECT, HAND = "n1_direct_report", "n1_hand_report"
+    DIRECT, HAND, NEW = "n1_direct_report", "n1_hand_report", "n1_direct_new_report"
 
     @staticmethod
     def _direct_status(dep_id: str) -> str | None:
@@ -1562,7 +1562,10 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         runs before the write) and the change reverted (`written_report`, under a row lock): the first version reads
         back. A change a person made after our write is refused by the revert (`report_changed`), the report kept as it
         is and the deployment left APPLIED. A report a person made in our module is refused (`report_not_ours`), and a
-        call naming another record type for our report too (`report_other_record_type`); neither writes anything."""
+        call naming another record type for our report too (`report_other_record_type`); neither writes anything.
+        #1042 round 2: the third change, after the revert put the first version back, compares the restored row with the
+        first deployment's `written_report` (the engine's normalising); a direct change after the person's change is
+        refused (`report_changed`); a new report made, undone (`REPORT_DISABLED`) and made again applies."""
         self.need("applied")
         started = time.perf_counter()
         try:
@@ -1591,6 +1594,11 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             with site_db() as f:
                 self.assertEqual(f.get_doc("Report", self.DIRECT).as_dict(), held)
             self.assertEqual((engine_rows(), self._direct_status(third["deployment_id"])), (rows, "APPLIED"))
+            changed = self._direct_apply(["Accounts User"])
+            self.assertEqual((changed["status"], changed.get("reason_code")), ("REJECTED", "report_changed"), changed)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", self.DIRECT).as_dict(), held)
+            self.assertEqual((engine_rows(), self._direct_status(changed["deployment_id"])), (rows, None))
 
             other = self._direct_apply(["Accounts User"], doctype="Customer")
             self.assertEqual((other["status"], other.get("reason_code")), ("REJECTED", "report_other_record_type"), other)
@@ -1607,9 +1615,16 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             with site_db() as f:
                 self.assertEqual(f.get_doc("Report", self.HAND).as_dict(), hand)
             self.assertEqual((engine_rows(), self._direct_status(not_ours["deployment_id"])), (rows, None))
+
+            made = self._direct_apply(["Accounts User"], rid=self.NEW)
+            self.assertEqual(made["status"], "APPLIED", made)
+            undone = self._direct("revert", dep=made["deployment_id"])
+            self.assertEqual((undone["status"], undone.get("disposition")), ("ROLLED_BACK", "REPORT_DISABLED"), undone)
+            again = self._direct_apply(["Accounts Manager"], rid=self.NEW)
+            self.assertEqual(again["status"], "APPLIED", again)
         finally:
             with site_db() as f:
-                for rid in (self.DIRECT, self.HAND):
+                for rid in (self.DIRECT, self.HAND, self.NEW):
                     if f.db.exists("Report", rid):
                         f.delete_doc("Report", rid, force=True, ignore_permissions=True)
                 f.db.commit()

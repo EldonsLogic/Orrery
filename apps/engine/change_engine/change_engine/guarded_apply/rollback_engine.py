@@ -127,25 +127,31 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
     (#979 M1, `report_role_missing`), or the record type, module, letter head or any other link (`report_link_missing`),
     because the engine's save would refuse it after the hold. Nothing is written and no hold is left. A
     failed or missing read raises (the caller answers `inspection_failed`), never "go on". ``None`` when the revert may
-    go on, also for a new report (disabled on the way back, unchecked)."""
+    go on. A new report (disabled on the way back; #1042 round 2) is checked for a later applied deployment first, then
+    for its recorded row (`report_unverifiable`, `report_changed`); it has no older version whose links could be gone."""
     baseline = record.get("baseline_snapshot") or {}
     previous = baseline.get("previous_report_data")
-    if not (baseline.get("had_existing_report") and previous):
-        return None
+    # #1042 round 2 (Eldon's items 1 and 2): the undo of a NEW report (it disables it) is checked too, the later
+    # deployments first, so a report the adapter changed after this one answers `report_newer_deployment`.
+    new = not (baseline.get("had_existing_report") and previous)
     outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
     written = record.get("written_report") or outcome.get("written_report")
     name = record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
-    current = db.get_report_state(name) if isinstance(written, dict) else None
-    if not isinstance(written, dict):
+    newer = new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id)
+    current = db.get_report_state(name) if isinstance(written, dict) and not newer else None
+    if newer:
+        code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
+        reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
+    elif not isinstance(written, dict):
         code, disposition = "report_unverifiable", "REPORT_NOT_VERIFIABLE"
         reason = "The deployment did not record the report it wrote, so a change since cannot be ruled out; nothing was reverted."
     elif current is None or report_fingerprint(current) != written:
         code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
         reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
-    elif db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
+    elif not new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
         code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
         reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
-    elif gone := db.missing_report_links(previous):
+    elif not new and (gone := db.missing_report_links(previous)):
         if "roles" in gone:
             code, disposition = "report_role_missing", "REPORT_ROLE_MISSING"
             reason = "A reader role of the earlier report no longer exists; nothing was reverted."
@@ -505,9 +511,13 @@ def execute_rollback(
                 "execution_time_ms": execution_time_ms,
             }
 
-            # Marks audit status ROLLED_BACK
+            # Marks audit status ROLLED_BACK. #1042 round 2: the stored outcome of a disabling undo keeps what the
+            # deployment wrote, so the direct endpoint can tell our switched-off report from a person's
+            # (`report_differs_from_last_write`); the answer stays as it was.
             progress = "finalize"
-            persist(deployment_id, {"outcome": outcome})
+            kept = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+            stored = {**outcome, "written_report": kept} if disposition == "REPORT_DISABLED" and kept else outcome
+            persist(deployment_id, {"outcome": stored})
 
             return outcome
 

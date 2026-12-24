@@ -82,3 +82,37 @@ what to do after each refusal."
 - The infra guard `test_erp_031_real_bench_valuation.py` (minimum count equals the live class) now fails: 27 != 28. The fix
   is one line in `infra/dev/docker/run_real_bench_ci.py` (`BPL027_MINIMUM_TESTS = 28`), outside this round's paths: left
   to the coordinator.
+
+## Fix round 2 (Eldon's side of 2026-12-24 22:09Z, six items, read against 23024beb; base head 27a1228ad)
+Author Claude Opus 5.5 (builder for coordinator 268), two advisor calls; committed by the coordinator (Claude Opus 5.6).
+- Item 1 (Medium): the undo of a NEW report asks `later_report_deployments` first, before the hold, and refuses with
+  `report_newer_deployment` (a report the adapter changed after the direct call is no longer switched off).
+- Item 2 (Medium; Q-960 option 1): the direct report endpoint compares the report with what our newest deployment of it
+  left (`report_differs_from_last_write`: its `written_report`, or the same switched off after a disabling undo; a restoring
+  revert is passed over), compared as the revert compares (`report_fingerprint`, Custom Role readers included). A
+  difference refuses `report_changed`, a deciding row with nothing recorded `report_unverifiable`; both under the locks,
+  after the record-type check, before any intent. The undo of a new report now compares too (`report_unverifiable`,
+  `report_changed`), and a disabling undo keeps the deployment's `written_report` in its stored outcome (not in its
+  answer). Our own second change, a change after a restore, a make after an undo, the engine's normalising at save and a
+  retry pass (tests). Supersedes the "Still open" line on hand changes and remade reports above.
+- Item 3 (Low): runbook line 31 checked, not edited (another builder owns its wording). Its "make a new forward change"
+  still names no door; the dead end now also covers new reports (item 1), and the direct endpoint's new refusals
+  (`report_changed`, `report_unverifiable`) and "the next call writes over their change" on line 32 are out of date:
+  handed to the runbook's owner in the result file.
+- Item 4 (Low): the ownership read and the new compare read the audit rows newest first, 50 a page, and stop at the first
+  row that decides; an unreadable row is still passed over when a readable one decides.
+- Item 5 (Low): one test each for the status inside the stored outcome, the field order property under a neutral id, and
+  the id argument alone (a stored row without its own id).
+- Item 6 (Low): answered, not built: no catalogue holds the direct endpoints' reason codes (the only error catalogue is
+  `contracts/engine-adapter/error.schema.json`, the adapter's codes, a contract file outside this PR); the two new texts
+  reuse existing codes (`report_changed`, `report_unverifiable`).
+- Low A of our fix-check: the exact record-type compare has a test (stored "sales invoice" refused).
+- `report_unverifiable` also refuses a direct change of a report whose disabling undo ran before this commit (no
+  `written_report` kept then) and the undo of a new report recorded without one; the way out is a new report name.
+  Closed for the direct endpoint only: the adapter's own report step still checks `_report_ours`.
+- Red without it: 15 one-line mutations in scratch copies, each red, both fail-closed branches included (one first hung
+  against an old fake, then shown red with a mutation that ends); copies deleted. A live-path test covers the compare's
+  unreadable-row rule.
+- Bench test_15b extended (no new test, count stays 28) with three cases: a direct change after a person's change is
+  refused, the third change after a restore applies, and a new report made, undone and made again applies.
+  Bench result: Bench (local, once, own Compose project bpl033n1fix2, uncommitted tree, fixture class only): 28 run, 0 skipped, all passed in 231 s; test_15b 2.4 s, including the change after a restore and the make after an undo; stack, volumes and image removed.

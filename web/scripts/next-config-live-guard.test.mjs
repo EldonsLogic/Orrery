@@ -10,7 +10,7 @@ import { liveEnvOnDeployError } from '../app/next.config.mjs';
 const CONFIG = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../app/next.config.mjs')).href;
 
 test('a deployed build with any live variable is refused', () => {
-  for (const key of ['NEXT_PUBLIC_SERVICES_URL', 'NEXT_PUBLIC_DEMO_TOKEN', 'NEXT_PUBLIC_DEMO_STORE', 'NEXT_PUBLIC_LIVE_UPDATES']) {
+  for (const key of ['NEXT_PUBLIC_SERVICES_URL', 'NEXT_PUBLIC_DEMO_TOKEN', 'NEXT_PUBLIC_DEMO_STORE', 'NEXT_PUBLIC_LIVE_UPDATES', 'NEXT_PUBLIC_DEMO_ONLINE']) {
     for (const value of ['http://127.0.0.1:8766', '']) {
       assert.match(liveEnvOnDeployError({ VERCEL_ENV: 'preview', [key]: value }), new RegExp(key));
     }

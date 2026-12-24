@@ -126,6 +126,7 @@ describe('proposal cards', () => {
   }
   it('says errors and refusals in plain words, and a clarification comes from Seshna', () => {
     expect(render('en', <ChatError code="forbidden" />)).toContain(messages.en.chat.errors.forbidden);
+    expect(render('en', <ChatError code="daily_limit" />)).toContain(messages.en.chat.errors.unknown); // a reason of the online demo alone
     const clarify = render('ar', <ClarifyPrompt clarifyKey="whichPeriod" />);
     expect(clarify).toContain(messages.ar.chat.clarify.whichPeriod);
     expect(clarify).toContain('<svg');
@@ -152,9 +153,11 @@ describe('composer and empty state', () => {
     const phone = sheet.slice(sheet.indexOf('@media (max-width: 47.9375rem) {'));
     expect(phone).toMatch(/\.empty \{[^}]*margin-block: 0 auto/);
   });
-  it('lets go of the message box on a short screen or at 200% zoom, and keeps a focused prompt clear of it', () => {
+  it('lets go of the message box on a short screen or at 200% zoom', () => {
     expect(sheet).toMatch(/@media \(max-height: 30rem\), \(max-width: 47\.9375rem\) and \(max-height: 36rem\) \{\s*\.dock \{\s*position: relative/);
-    expect(sheet).toMatch(/\.prompt \{[^}]*scroll-margin-block-end:/);
+  });
+  it('keeps what takes the focus above the message box clear of it, by the height the screen measures (WEB-062)', () => {
+    expect(sheet).toMatch(/\.column :is\(a, button, summary\) \{\s*scroll-margin-block-end: var\(--dock-block, 0rem\);\s*\}/);
   });
   for (const l of ['en', 'ar'] as const) {
     it(`an empty message box follows the page's direction, so its hint starts where the text will (${l})`, () => {

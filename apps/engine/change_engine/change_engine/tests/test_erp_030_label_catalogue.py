@@ -65,12 +65,12 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:760cdaa710bcd53fd9570a882c0182b5df73d980a96143eb44fa23d2afb07122",
-                        "sha256:2fb5fdcded536fd11e575f78fb5d6558f913cda3424207bdfacdbed3f2aa3311"),
+    "DOCUMENT_LABELS": ("sha256:847d71b9cdbc92ba47dd7f9973b4ccf97a9411ed42254b75fee19f6047771d71",
+                        "sha256:c6e2ff8f8cbfbbb66b9081e7c88f2a48792057bc6a6985de284dd2ef62e177f5"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025).
-DOCUMENT_KEYS_HASH = "sha256:f9f7f385b2bcddcffe599f5432949b39039302f97ef73ecb06eb0ed72ff3aad0"
+DOCUMENT_KEYS_HASH = "sha256:1fb8e6569157b850fdb43e5410bd115727bca84db13e577abc0acd5a299bf6f5"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()
@@ -115,12 +115,12 @@ RENDER_HASHES = {
     "erp007_neutral_walk_in": "sha256:b28210f21c9875b5389b580a7a57b1c24b4a88be6bb0244ce6fe8bccc90a8d6c",
     "erp007_zatca_discounted": "sha256:1eac66e24993b4b74b476c4548e1c9e6616f767b7056f4cfb09551ad3f82a49b",
     "erp007_neutral_discounted": "sha256:c7a7ba5f7c24c758610edb71fbe8b810ae4b226028c3ba5eab718ea8611db287",
-    "erp016_tax": "sha256:8f0daa7559abdee29ae91c321f6d100c3c86b62f6603d5e1cf768232e95cd3fd",
-    "erp016_neutral": "sha256:b420d0885c48474853800325ed28f053f07f7489d2713b0dd424b53f997f69da",
-    "erp016_quote": "sha256:d826138cdc3ea4ecaacc2715adc52261603dfe5cded97ce6d6b1b39ae3e75cd5",
-    "erp016_po": "sha256:ed39d3ff96103df552edb429785212ff1b27aab9e2e9745afad7add603eb9de2",
-    "erp025_delivery_note": "sha256:6737683c1160ab7df1242cb72fc5dac0e4d0f187dfbdcb42d4eaff8aa7c594d1",
-    "cmp046_uae": "sha256:9c53cf95951baae9c51823f9b68ea5ffc3ee220f11c7ae2be1261891a504c8fd",
+    "erp016_tax": "sha256:7f94c822d8186ca5d28ce93ee42d5ca381881c1dce38dca1265181b69b250ca1",
+    "erp016_neutral": "sha256:48953b0221eb78931135d37699168e589afd9a72797d400dcbd71f50669cd561",
+    "erp016_quote": "sha256:fe8cda45458548bd04a8013d80746513c0128dd2dd678414929770976037477f",
+    "erp016_po": "sha256:1d0e9398e65a2fcbebd63c46f081e578e13c59e19fa21d1d2dfff196c9e9ce07",
+    "erp025_delivery_note": "sha256:fbc4eef4716e29be884e67c9f57b5ae60cb0ca3b07127bbdf4db4cca5d130425",
+    "cmp046_uae": "sha256:5cd163ba09d664e760973b8c3747feb3edc0de102ed66dce092cec317537cfd3",
 }
 
 

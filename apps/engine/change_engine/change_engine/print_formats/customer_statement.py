@@ -1,11 +1,12 @@
 """Tenant-branded bilingual customer statement of account HTML (ERP-025 slice 5).
 
-Coordinator's choice under the partner's overnight delegation (2026-12-24): option A, the statement
-prints only what the engine's ledger report gives (opening, each entry, the period total, the
-closing row and the engine's own closing balance figure, in the customer's account currency), no
-running balance computed by us, and it is refused if the closing row disagrees with opening plus
-entries. The partner confirms or changes it in the morning. Adding up to compare is a check, never
-a printed amount.
+Decision: option A, the coordinator's choice under the partner's overnight delegation
+(2026-12-24), accepted by Eldon's line-by-line review of 3d4d7309 ("The rules are right"), with
+his item 15 taken as he proposed it (coordinator's choice, the stricter option). The statement
+prints only what the engine gives (the ledger report's opening, each entry, the period total and
+the closing row, and the engine's balance on the end date, in the customer's account currency),
+no running balance computed by us, and it is refused when any of these disagree. Adding up to
+compare is a check, never a printed amount.
 
 The payload mirrors the engine's General Ledger report for one customer (read in a local copy of
 erpnext 15.129.2, the pinned version; that the copy is the pinned commit is UNVERIFIED):
@@ -15,39 +16,61 @@ entries, a ``Total`` row and a ``Closing (Opening + Total)`` row (L410-461, L465
 netted into the opening (L561-575); period entries add to the total and the closing on each side
 (L577-582); cancelled entries are left out unless asked for (L340-341). An ``is_opening`` entry
 dated inside the period is netted into the opening by the engine (L561-575) while the entries list
-omits it; such a statement is refused with ``statement_balance_disagrees`` (fails closed).
+omits it; such a statement is refused with ``statement_balance_disagrees`` (fails closed). The
+closing row is two sums, not a balance, so it carries the engine's own wording.
 
-The closing row is two sums, not a balance, so it carries the engine's own wording "Closing
-(Opening + Total)". The report's ``balance`` column (``get_result_as_list``, L627-638) is read on
-the closing row only: that row has no ``posting_date``, so its ``balance`` is reset and equals its
-own ``debit`` minus ``credit`` (``get_balance``, L657-660). Those two fields are in the report's
-presentation currency, which equals the account currency only on the paths of L137-139 and
-``report/utils.py`` L166-173, so the figure must equal closing debit minus credit in the printed
-columns, else ``statement_closing_balance_disagrees``; the equality is also the currency guard. It
-prints as "Closing balance" with its sign, and only that sign says who owes whom: above zero
-"Balance due from the customer", below zero "Credit in the customer's favour", nothing at zero.
-Each entry needs ``posting_date``,
-``voucher_type``, ``voucher_subtype``, ``voucher_no``, the two amounts, ``account_currency``,
-``account``, ``company``, ``party_type``, ``party`` and ``is_cancelled``; the wiring adds
-``company`` and ``is_cancelled`` from each ledger entry, because the report rows do not carry them.
-The header names the one receivable ``account`` the report was run for. The engine itself refuses
-account-currency printing only when no account is given (L34-35) and allows several accounts in
-one currency (L106-115); one account is required here so that no two accounts are ever added
-together. The account is compared, never printed.
+The last line is ``ledger_balance_on_to_date``: the engine's ``get_balance_on`` (erpnext
+``accounts/utils.py`` L181-307) for ``account``, ``to_date``, ``party_type`` "Customer",
+``party`` and ``company``, in account currency. It is debit minus credit in account currency
+(L292-295), so above zero the customer owes. It is never the report's closing row and never ours:
+it must equal the printed closing debit minus closing credit, else
+``statement_closing_balance_disagrees``. That catches a report that puts the opening on the wrong
+side (Eldon: a foreign-currency customer whose true opening 51.00 shows as 49.00). It prints
+unsigned beside "Amount you owe" above zero and "Credit in your favour" below zero, and as 0.00
+beside "Nothing owed" at zero; the label comes only from the figure's sign.
+
+Duties of the caller (wiring slice; nothing here can see them, so they are written down):
+- The report gives floats and date objects, and this module refuses both. Convert each amount to
+  an exact decimal string on the currency's grid and each date to YYYY-MM-DD, and refuse if that
+  conversion moves an amount by more than rounding noise.
+- Read ``account_currency`` (header and entries) from the ledger entry or the account, never from
+  the report row: the report overwrites it with the currency asked for (general_ledger.py L137,
+  L638), so the currency check would compare a value with itself.
+- Run the report with ``ignore_err`` (general_ledger.py L254-264): it leaves the exchange gain and
+  loss and revaluation journals out, whose customer row carries 0 in account currency (a row with
+  zero on both sides still prints here if one comes through).
+- Add ``company`` and ``is_cancelled`` to each entry from its ledger entry; the report rows do not
+  carry them.
+- Pass the seller and customer cards of the rows' own ``company`` and ``party``; nothing here can
+  see a wrong one.
+- Call ``get_balance_on`` with every argument given and never None (a None one is filled from the
+  request, L193-202), with a ledger, not group, account (a group account switches to company
+  currency, L251-262), and convert its float as above. It returns 0.0 for a date before every
+  fiscal year (L216-226), and rounds each row to the system currency precision (L291-297); either
+  can make the figure disagree, and then the statement is refused (fails closed, never corrected).
+- Load the report with the reader's own rights; this module loads nothing.
+
+Each entry needs ``posting_date``, ``voucher_type``, ``voucher_subtype``, ``voucher_no``, the two
+amounts, ``account_currency``, ``account``, ``company``, ``party_type``, ``party`` and
+``is_cancelled``. The header names the one receivable ``account`` the report was run for. The
+engine itself refuses account-currency printing only when no account is given (L34-35) and allows
+several accounts in one currency (L106-115); one account is required here so that no two accounts
+are ever added together. The account is compared, never printed.
 
 Nothing is filtered, sorted, netted or converted: an entry of another company, customer or
-currency, a cancelled entry, a date outside the period or going backwards, an unknown document
-type, or a total or closing that disagrees is refused with a stable ``StatementRefused.code``.
-An entry with zero on both sides prints (the engine's exchange gain or loss journal posts the
-customer row with 0 in account currency); an entry with both sides filled is refused (the engine
-can merge two rows into one, general_ledger.py L311-324; coordinator's call). Amounts are never a
-signed zero, and none may have more than ``MAX_AMOUNT_INTEGER_DIGITS`` integer digits
-(``statement_amount_too_long``), the widest that fits its column on an A4 page.
-Only allow-listed fields print: no remarks, ``against`` text, user names or contact details. The
-engine's document type names are never printed; a closed set maps to catalogue labels. The caller
-loads the report with the reader's own rights (wiring slice); this module loads nothing.
+currency, a cancelled entry, a date outside the period or going backwards, a document type that is
+unknown or not text, or a total or closing that disagrees is refused with a stable
+``StatementRefused.code``. An entry with both sides filled is refused (the engine can merge two
+rows into one, general_ledger.py L311-324; coordinator's call). Amounts are never a signed zero,
+and none may have more than ``MAX_AMOUNT_INTEGER_DIGITS`` integer digits
+(``statement_amount_invalid``): Eldon's review reads the engine's own currency column as holding
+no more, and it is the widest that fits its column on an A4 page. Only allow-listed fields print: no remarks, ``against``
+text, user names or contact details. The engine's document type names are never printed; a closed
+set maps to catalogue labels.
 
-The locked layout spec is ``CUSTOMER_STATEMENT_SPEC`` here, like the receipt's. One table with one
+The locked layout spec is ``CUSTOMER_STATEMENT_SPEC`` here, like the receipt's, and
+``verify_customer_statement_layout`` adds what a label search cannot see: the five column headings
+in order in both languages, both words of the title, and exactly one last line. One table with one
 ``<thead>``, which print engines repeat on each page by their default table styles (not checked in
 a print engine yet), and no ``<tfoot>``, so the balances print once. Its labels are UNREVIEWED
 Arabic (ADR-0033, ADR-0140): outside dev and test every statement is refused.
@@ -76,6 +99,7 @@ from .document_layout import (
     LockedLayoutViolation,
     _ar,
     _Spec,
+    _TreeBuilder,
     _verify,
     render_document_shell,
     render_token_block,
@@ -95,7 +119,7 @@ DR, CR = "debit_in_account_currency", "credit_in_account_currency"
 MAX_ENTRIES = 5000
 # The widest amount that fits one line of the 40 mm debit or credit column in the balance rows'
 # type (measured in Chrome, A4: 999,999,999,999.999 fits, 13 integer digits wrap). A longer
-# amount is refused, never printed cut or wrapped.
+# amount is refused as invalid (Eldon's change 1), never printed cut or wrapped.
 MAX_AMOUNT_INTEGER_DIGITS = 12
 _AMOUNT_CEILING = Decimal(10) ** MAX_AMOUNT_INTEGER_DIGITS
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
@@ -115,13 +139,17 @@ _JOURNAL = "Journal Entry"  # any journal subtype prints as an adjustment
 CUSTOMER_STATEMENT_SPEC = _Spec(
     ("header", "seller", "buyer", "lines", "footer"),
     {
-        "header": _ar("statement_from", "statement_to", "currency"),
+        "header": _ar("statement_title", "statement_from", "statement_to", "currency"),
         "seller": _ar("seller"),
         "buyer": _ar("customer"),
         "lines": _ar("entry_date", "document_type", "document_number", "debit", "credit",
-                     "opening_balance", "period_total", "closing_totals", "closing_balance"),
+                     "opening_balance", "period_total", "closing_totals"),
     },
 )
+_HEADINGS = ("entry_date", "document_type", "document_number", "debit", "credit")
+# The one last line, chosen only by the sign of the engine's balance on the end date.
+_OWED, _IN_FAVOUR, _NOTHING = "amount_you_owe", "credit_in_your_favour", "nothing_owed"
+_LAST_LINES = (_OWED, _IN_FAVOUR, _NOTHING)
 
 
 class StatementRefused(ValueError):
@@ -132,10 +160,39 @@ class StatementRefused(ValueError):
         self.code = code
 
 
+def _statement_problems(document_html: str) -> list[str]:
+    """What a label search cannot see: heading order, the whole title and one last line."""
+    builder = _TreeBuilder()
+    builder.feed(document_html)
+    builder.close()
+    nodes = list(builder.root.walk())
+    problems = []
+    heads = [[d.content() for d in th.children if d.tag == "div"]
+             for n in nodes if n.tag == "thead" for th in n.walk() if th.tag == "th"]
+    if heads != [list(_pair(k)) for k in _HEADINGS]:
+        problems.append("the column headings are not the locked five in order")
+    titles = [(n.attrs.get("class"), n.content()) for n in nodes
+              if n.attrs.get("class") in ("doc-title-ar", "doc-title-en")]
+    if titles != list(zip(("doc-title-ar", "doc-title-en"), _pair("statement_title"))):
+        problems.append("the title is not the locked statement title in both languages")
+    rows = [n for n in nodes if n.tag == "tr" and n.inside(lambda p: p.tag == "tbody")]
+    last = [n for n in rows if "last-line" in n.attrs.get("class", "").split()]
+    allowed = [list(_pair(k)) for k in _LAST_LINES]
+    cells = [c for c in last[0].children if c.tag == "td"] if last else []
+    words = [s.content() for s in cells[0].children if s.tag == "span"] if cells else []
+    if len(last) != 1 or last[0] is not rows[-1] or words not in allowed \
+            or cells[0].content().strip() != "".join(words):
+        problems.append("the statement must end with exactly one locked last line")
+    return problems
+
+
 def verify_customer_statement_layout(document_html: str) -> list[str]:
     """Every deviation from the locked statement layout (empty means compliant)."""
     try:
-        return _verify(document_html, _KIND, CUSTOMER_STATEMENT_SPEC)
+        problems = _verify(document_html, _KIND, CUSTOMER_STATEMENT_SPEC)
+        if isinstance(document_html, str) and not problems:
+            problems = _statement_problems(document_html)
+        return problems
     except RecursionError:  # hostile nesting depth: fail closed
         return ["document is nested too deeply to verify"]
 
@@ -177,7 +234,7 @@ def _amount(value: Any, label: str, places: int, *, signed: bool = False) -> Dec
         raise StatementRefused("statement_amount_invalid",
                                f"{label} is negative, a signed zero or off grid")
     if abs(number) >= _AMOUNT_CEILING:
-        raise StatementRefused("statement_amount_too_long",
+        raise StatementRefused("statement_amount_invalid",
                                f"{label} has more than {MAX_AMOUNT_INTEGER_DIGITS} integer digits "
                                "and would not fit its column")
     return number
@@ -215,7 +272,10 @@ def _header(data: Mapping[str, Any]) -> tuple[date, date, str, int]:
 
 def _document_type(entry: Mapping[str, Any], where: str) -> str:
     vtype, subtype = entry.get("voucher_type"), entry.get("voucher_subtype")
-    if vtype == _JOURNAL and isinstance(subtype, str) and subtype.strip():
+    if not isinstance(vtype, str) or not isinstance(subtype, str):
+        raise StatementRefused("statement_document_type_unsupported",
+                               f"{where} document type is not text")
+    if vtype == _JOURNAL and subtype.strip():
         return "stmt_adjustment"
     key = _DOCUMENT_TYPES.get((vtype, subtype))
     if key is None:
@@ -268,18 +328,19 @@ def _balance_row(key: str, sides: tuple[Decimal, Decimal], places: int) -> str:
     )
 
 
-def _closing_balance_row(balance: Decimal, places: int) -> str:
-    """The engine's own closing figure, sign as given; who owes whom only from that sign."""
-    ar, en = _pair("closing_balance")
-    side = ""
-    if balance:
-        key = "balance_due_from_customer" if balance > 0 else "balance_in_customer_favour"
-        side = f'<div class="bi-row">{_bi(key)}</div>'
+def _last_line(balance: Decimal, places: int) -> str:
+    """The engine's balance on the end date: the label from its sign alone, the figure unsigned.
+
+    The label carries the direction, so a minus beside "Credit in your favour" would read as a
+    double negative; dropping the sign changes no digit of the engine's figure.
+    """
+    key = _OWED if balance > 0 else _IN_FAVOUR if balance < 0 else _NOTHING
+    ar, en = _pair(key)
     return (
-        '<tr class="grand-row">'
+        '<tr class="grand-row last-line">'
         f'<td class="desc-col" colspan="3"><span class="bi-ar">{_esc(ar)}</span> '
-        f'<span class="bi-en">{_esc(en)}</span>{side}</td>'
-        f'<td class="num-col" colspan="2">{_ltr(format_amount(balance, places))}</td></tr>'
+        f'<span class="bi-en">{_esc(en)}</span></td>'
+        f'<td class="num-col" colspan="2">{_ltr(format_amount(abs(balance), places))}</td></tr>'
     )
 
 
@@ -320,7 +381,8 @@ def render_customer_statement_html(
     opening = _sides(data["opening"], "opening", places)
     total = _sides(data["total"], "total", places)
     closing = _sides(data["closing"], "closing", places)
-    balance = _amount(data["closing"].get("balance"), "closing balance", places, signed=True)
+    balance = _amount(data.get("ledger_balance_on_to_date"), "ledger_balance_on_to_date", places,
+                      signed=True)
     checked, previous = [], None
     for idx, entry in enumerate(entries, start=1):
         row = _check_entry(idx, entry, data, (start, end), previous, places)
@@ -333,9 +395,9 @@ def render_customer_statement_html(
     if (opening[0] + total[0], opening[1] + total[1]) != closing:
         raise StatementRefused("statement_balance_disagrees",
                                "the closing balance is not the opening plus the entries")
-    # The engine's closing ``balance`` is its closing ``debit`` minus ``credit`` (get_balance),
-    # in the report's presentation currency. Equal to the printed columns' difference means it is
-    # in the same currency and agrees; anything else is refused, never corrected.
+    # The engine's get_balance_on for the end date (debit minus credit, account currency) must
+    # equal the printed closing row's difference: a second, independent engine figure. Anything
+    # else is refused, never corrected.
     if balance != closing[0] - closing[1]:
         raise StatementRefused("statement_closing_balance_disagrees",
                                "the closing balance figure disagrees with the closing row")
@@ -346,8 +408,8 @@ def render_customer_statement_html(
         rows.append(f'<tr><td class="desc-col muted" colspan="5">{_bi("no_entries")}</td></tr>')
     rows += [_balance_row("period_total", total, places),
              _balance_row("closing_totals", closing, places),
-             _closing_balance_row(balance, places)]
-    head = _lines_head(["entry_date", "document_type", "document_number", "debit", "credit"])
+             _last_line(balance, places)]
+    head = _lines_head(list(_HEADINGS))
     lines = ('<table class="lines-table" data-locked-region="lines">'
              f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
     title = _pair("statement_title")

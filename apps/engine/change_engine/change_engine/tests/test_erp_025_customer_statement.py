@@ -29,10 +29,10 @@ _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
 DR, CR = "debit_in_account_currency", "credit_in_account_currency"
 NEW_LABELS = (
     "statement_title", "statement_from", "statement_to", "opening_balance", "period_total",
-    "closing_balance", "entry_date", "document_type", "document_number", "debit", "credit",
+    "entry_date", "document_type", "document_number", "debit", "credit",
     "no_entries", "stmt_invoice", "stmt_credit_note", "stmt_debit_note", "stmt_payment",
-    "stmt_refund", "stmt_adjustment", "closing_totals", "balance_due_from_customer",
-    "balance_in_customer_favour",
+    "stmt_refund", "stmt_adjustment", "closing_totals", "amount_you_owe", "credit_in_your_favour",
+    "nothing_owed",
 )
 
 
@@ -54,10 +54,14 @@ def _entry(date, vtype, subtype, number, dr="0.00", cr="0.00", **extra) -> dict:
 
 
 def _close(dr: str, cr: str, balance: str | None = None) -> dict:
-    """The report's closing row: both sides and the engine's own ``balance`` (debit - credit)."""
-    if balance is None:  # fixture arithmetic, the engine's get_balance; never the renderer's
+    """The report's closing row and the engine's get_balance_on for the end date.
+
+    Fixture arithmetic stands in for the engine's figure (debit minus credit, account currency);
+    the renderer never computes it, it only compares.
+    """
+    if balance is None:
         balance = str(Decimal(dr) - Decimal(cr))
-    return {DR: dr, CR: cr, "balance": balance}
+    return {"closing": {DR: dr, CR: cr}, "ledger_balance_on_to_date": balance}
 
 
 def _statement() -> dict:
@@ -80,7 +84,7 @@ def _statement() -> dict:
             _entry("2026-11-30", "Journal Entry", "Write Off Entry", "ADJ-2026-0009", cr="0.50"),
         ],
         "total": {DR: "5750.00", CR: "4575.50"},
-        "closing": _close("6750.00", "4575.50"),
+        **_close("6750.00", "4575.50"),
     }
 
 
@@ -108,7 +112,7 @@ class TestPrintsOnlyTheReportsFigures(unittest.TestCase):
                          ["header", "seller", "buyer", "lines", "footer"])
         self.assertIn('<html lang="ar" dir="rtl">', doc)
         self.assertIn('data-document-kind="customer_statement"', doc)
-        for text in ("كشف حساب", "Statement of Account", "الرصيد الافتتاحي", "Closing Balance",
+        for text in ("كشف حساب", "Statement of Account", "الرصيد الافتتاحي", "Amount you owe",
                      "Invoice", "Credit Note", "Payment", "Adjustment", "الخليج للوازم المكتبية"):
             self.assertIn(text, doc)
         rows = _rows(doc)
@@ -138,7 +142,7 @@ class TestPrintsOnlyTheReportsFigures(unittest.TestCase):
         data.update(account_currency="KWD", opening={DR: "0.125", CR: "0"},
                     entries=[_entry("2026-11-05", "Sales Invoice", "Sales Invoice", "INV-1",
                                     dr="10.250", account_currency="KWD")],
-                    total={DR: "10.250", CR: "0"}, closing=_close("10.375", "0"))
+                    total={DR: "10.250", CR: "0"}, **_close("10.375", "0"))
         self.assertIn('<bdi dir="ltr">10.375</bdi>', _doc(self, data))
 
 
@@ -173,7 +177,7 @@ class TestCancelledEntries(unittest.TestCase):
 class TestEmptyPeriod(unittest.TestCase):
     def _empty(self, closing_dr="1000.00") -> dict:
         data = _statement()
-        data.update(entries=[], total={DR: "0", CR: "0"}, closing=_close(closing_dr, "0"))
+        data.update(entries=[], total={DR: "0", CR: "0"}, **_close(closing_dr, "0"))
         return data
 
     def test_no_entries_prints_one_muted_row_and_the_balances(self):
@@ -214,7 +218,7 @@ class TestLongStatements(unittest.TestCase):
                           "Sales Invoice", f"INV-L-{i:05d}", dr="1.00") for i in range(count)]
         total = Decimal(count).quantize(Decimal("0.01"))
         data.update(entries=entries, total={DR: str(total), CR: "0"},
-                    closing=_close(str(total + 1000), "0"))
+                    **_close(str(total + 1000), "0"))
         return data
 
     def test_every_line_prints_once_in_order_under_one_repeatable_header(self):
@@ -255,13 +259,13 @@ class TestCreditBalances(unittest.TestCase):
         data.update(opening={DR: "0.00", CR: "300.00"},
                     entries=[_entry("2026-11-10", "Payment Entry", "Receive", "PAY-9",
                                     cr="200.00")],
-                    total={DR: "0.00", CR: "200.00"}, closing=_close("0.00", "500.00"))
+                    total={DR: "0.00", CR: "200.00"}, **_close("0.00", "500.00"))
         rows = _rows(_doc(self, data))
         self.assertIn('<bdi dir="ltr">300.00</bdi>', rows[0])
         self.assertIn('<bdi dir="ltr">500.00</bdi>', rows[-2])
         self.assertNotIn("-", "".join(re.findall(r'num-col"><bdi dir="ltr">([^<]*)<', rows[-2])))
-        self.assertIn('<bdi dir="ltr">-500.00</bdi>', rows[-1])
-        self.assertIn("Credit in the customer&#x27;s favour", rows[-1])
+        self.assertIn('<bdi dir="ltr">500.00</bdi>', rows[-1])  # unsigned: the label says whose
+        self.assertIn("Credit in your favour", rows[-1])
 
 
 class TestReconciliation(unittest.TestCase):
@@ -280,7 +284,7 @@ class TestReconciliation(unittest.TestCase):
                 self.assertEqual(_code(self, data), "statement_balance_disagrees")
         # Same net, other columns: the report's closing is opening plus total on each side.
         data = _statement()
-        data["closing"] = _close("6751.00", "4576.50")
+        data.update(_close("6751.00", "4576.50"))
         self.assertEqual(_code(self, data), "statement_balance_disagrees")
 
     def test_negative_empty_float_or_missing_amounts_are_refused(self):
@@ -301,7 +305,7 @@ class TestReconciliation(unittest.TestCase):
         data = _statement()
         data["entries"][0][CR] = "100.00"
         data["total"][CR] = "4675.50"
-        data["closing"] = _close("6750.00", "4675.50")
+        data.update(_close("6750.00", "4675.50"))
         self.assertEqual(_code(self, data), "statement_amount_invalid")
 
 
@@ -525,19 +529,23 @@ class TestLabels(unittest.TestCase):
     def test_each_new_label_alone_is_refused_until_reviewed(self):
         env = {k: v for k, v in os.environ.items() if k != "CHANGE_ENGINE_ENV"}
         empty = _statement()
-        empty.update(entries=[], total={DR: "0", CR: "0"}, closing=_close("1000.00", "0"))
+        empty.update(entries=[], total={DR: "0", CR: "0"}, **_close("1000.00", "0"))
         sample = _statement()
         sample["entries"] += [
             _entry("2026-11-30", "Sales Invoice", "Debit Note", "DN-1", dr="1.00"),
             _entry("2026-11-30", "Payment Entry", "Pay", "REF-1", dr="1.00")]
         sample["total"][DR] = "5752.00"
-        sample["closing"] = _close("6752.00", "4575.50")
+        sample.update(_close("6752.00", "4575.50"))
         credit = _statement()
         credit.update(opening={DR: "0", CR: "0"}, total={DR: "5750.00", CR: "5750.50"},
-                      closing=_close("5750.00", "5750.50"))
+                      **_close("5750.00", "5750.50"))
         credit["entries"][1][CR] = "5175.00"
         for label in NEW_LABELS:
-            data = {"no_entries": empty, "balance_in_customer_favour": credit}.get(label, sample)
+            settled = _statement()
+            settled.update(opening={DR: "0", CR: "0"}, entries=[], total={DR: "0", CR: "0"},
+                           **_close("0", "0"))
+            data = {"no_entries": empty, "credit_in_your_favour": credit,
+                    "nothing_owed": settled}.get(label, sample)
             with self.subTest(label), \
                     mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(document_labels, "UNREVIEWED_ARABIC_LABELS",
@@ -553,55 +561,86 @@ def _one_entry(amount: str, *, side: str = DR, balance: str | None = None) -> di
                    **{side: amount, (CR if side == DR else DR): "0"})
     data.update(entries=[entry], opening={DR: "0", CR: "0"},
                 total={DR: entry[DR], CR: entry[CR]},
-                closing=_close(entry[DR], entry[CR], balance))
+                **_close(entry[DR], entry[CR], balance))
     return data
 
 
-class TestClosingRowsFixRound1(unittest.TestCase):
-    """M1: the two-sided row carries the engine's wording; the engine's own figure is checked."""
+class TestClosingRowAndLastLine(unittest.TestCase):
+    """Item 15 (Eldon) and M1: the engine wording on the closing row, then one last line from the
+    engine's get_balance_on for the end date, checked against the printed closing row."""
 
-    def test_two_sided_row_is_the_engines_closing_and_the_figure_is_separate(self):
+    def test_two_sided_row_is_the_engines_closing_and_the_last_line_is_separate(self):
         rows = _rows(_doc(self))
         self.assertIn("Closing (Opening + Total)", rows[-2])
         self.assertIn("الإقفال (الافتتاحي + إجمالي الفترة)", rows[-2])
-        self.assertNotIn("Closing Balance", rows[-2])
-        self.assertIn("Closing Balance", rows[-1])
-        self.assertIn("الرصيد الختامي", rows[-1])
+        self.assertNotIn("Amount you owe", rows[-2])
+        self.assertIn('<td class="desc-col" colspan="3"><span class="bi-ar">المبلغ المستحق عليكم'
+                      '</span> <span class="bi-en">Amount you owe</span></td>', rows[-1])
         self.assertIn('<td class="num-col" colspan="2"><bdi dir="ltr">2,174.50</bdi></td>',
                       rows[-1])
 
-    def test_who_owes_whom_follows_only_the_sign_of_the_engines_figure(self):
-        due = _rows(_doc(self))[-1]
-        self.assertIn("Balance due from the customer", due)
-        self.assertIn("رصيد مستحق على العميل", due)
-        self.assertNotIn("favour", due)
-        credit = _rows(_doc(self, _one_entry("40.00", side=CR)))[-1]
-        self.assertIn('<bdi dir="ltr">-40.00</bdi>', credit)
-        self.assertIn("رصيد دائن لصالح العميل", credit)
-        self.assertNotIn("due from", credit)
+    def test_one_last_line_always_prints_its_label_from_the_sign_alone(self):
         settled = _statement()
         settled.update(opening={DR: "0", CR: "0"}, entries=[], total={DR: "0", CR: "0"},
-                       closing=_close("0", "0"))
-        last = _rows(_doc(self, settled))[-1]
-        self.assertIn('<bdi dir="ltr">0.00</bdi>', last)
-        self.assertNotIn("due from", last)
-        self.assertNotIn("favour", last)
+                       **_close("0", "0"))
+        for data, label, other, figure in (
+                (_statement(), ("المبلغ المستحق عليكم", "Amount you owe"), "favour", "2,174.50"),
+                (_one_entry("40.00", side=CR), ("رصيد دائن لصالحكم", "Credit in your favour"),
+                 "owe", "40.00"),
+                (settled, ("لا يوجد مبلغ مستحق", "Nothing owed"), "favour", "0.00")):
+            with self.subTest(label=label[1]):
+                doc = _doc(self, data)
+                last = _rows(doc)[-1]
+                for word in label:
+                    self.assertIn(word, last)
+                    self.assertEqual(doc.count(word), 1)
+                self.assertNotIn(other, last.replace(label[1], ""))
+                self.assertIn(f'colspan="2"><bdi dir="ltr">{figure}</bdi>', last)
+                self.assertNotIn("-", re.findall(r'<bdi dir="ltr">([^<]*)</bdi>', last)[0])
+        self.assertNotIn("Nothing owed", _doc(self))
+
+    def test_the_figure_is_the_named_engine_field_never_the_report_closing_row(self):
+        data = _statement()
+        data["closing"]["balance"] = "2174.50"  # the report's closing-row balance: not read
+        del data["ledger_balance_on_to_date"]
+        self.assertEqual(_code(self, data), "statement_amount_invalid")
+        data = _statement()
+        data["closing"]["balance"] = "999.00"
+        self.assertEqual(_doc(self, data), _doc(self))
 
     def test_the_figure_must_be_present_and_agree_with_the_closing_row(self):
         for balance, code in ((None, "statement_amount_invalid"),
                               (2174.5, "statement_amount_invalid"),
                               ("-0", "statement_amount_invalid"),
                               ("abc", "statement_amount_invalid"),
+                              ("1E+3", "statement_closing_balance_disagrees"),
                               ("2174.49", "statement_closing_balance_disagrees"),
                               ("-2174.50", "statement_closing_balance_disagrees"),
                               ("8152.35", "statement_closing_balance_disagrees")):  # other currency
             with self.subTest(balance=balance):
                 data = _statement()
-                data["closing"]["balance"] = balance
+                data["ledger_balance_on_to_date"] = balance
                 self.assertEqual(_code(self, data), code)
         data = _statement()
-        del data["closing"]["balance"]
+        del data["ledger_balance_on_to_date"]
         self.assertEqual(_code(self, data), "statement_amount_invalid")
+
+    def test_eldons_foreign_currency_opening_on_the_wrong_side_is_refused(self):
+        # 100 USD invoiced at 3.70, 99 paid at 3.80 and not yet matched, 50 invoiced at 3.75:
+        # the true balance is 51.00 USD; a report whose opening nets to 49.00 agrees with itself
+        # (opening + total = closing) but not with the engine's balance on the end date.
+        for opening in ({DR: "49.00", CR: "0"}, {DR: "0", CR: "51.00"}):
+            with self.subTest(opening=opening):
+                data = _statement()
+                net = Decimal(opening[DR]) - Decimal(opening[CR])
+                data.update(account="1311 - Debtors USD - ANT", account_currency="USD",
+                            opening=opening, entries=[], total={DR: "0", CR: "0"},
+                            closing={DR: opening[DR], CR: opening[CR]},
+                            ledger_balance_on_to_date="51.00")
+                self.assertNotEqual(net, Decimal("51.00"))
+                self.assertEqual(_code(self, data), "statement_closing_balance_disagrees")
+        data["opening"] = data["closing"] = {DR: "51.00", CR: "0"}
+        self.assertIn("51.00", _rows(_doc(self, data))[-1])
 
 
 class TestZeroAndSignedAmountsFixRound1(unittest.TestCase):
@@ -641,8 +680,10 @@ class TestAmountsThatFitTheirColumn(unittest.TestCase):
         widest = "999999999999.99"
         doc = _doc(self, _one_entry(widest))
         self.assertIn("999,999,999,999.99", doc)
-        self.assertIn("-999,999,999,999.99", _doc(self, _one_entry(widest, side=CR)))
-        self.assertEqual(_code(self, _one_entry("1000000000000.00")), "statement_amount_too_long")
+        credit = _rows(_doc(self, _one_entry(widest, side=CR)))[-1]
+        self.assertIn('<bdi dir="ltr">999,999,999,999.99</bdi>', credit)
+        self.assertIn("Credit in your favour", credit)
+        self.assertEqual(_code(self, _one_entry("1000000000000.00")), "statement_amount_invalid")
 
     def test_the_ceiling_holds_for_every_row(self):
         big = "1000000000000.00"
@@ -650,10 +691,10 @@ class TestAmountsThatFitTheirColumn(unittest.TestCase):
             with self.subTest(where=where):
                 data = _statement()
                 data[where][DR] = big
-                self.assertEqual(_code(self, data), "statement_amount_too_long")
+                self.assertEqual(_code(self, data), "statement_amount_invalid")
         data = _statement()
-        data["closing"]["balance"] = "-" + big
-        self.assertEqual(_code(self, data), "statement_amount_too_long")
+        data["ledger_balance_on_to_date"] = "-" + big
+        self.assertEqual(_code(self, data), "statement_amount_invalid")
 
     def test_exactly_the_entry_ceiling_prints(self):
         data = TestLongStatements()._long(MAX_ENTRIES)
@@ -688,6 +729,161 @@ class TestLinesTableCssFixRound1(unittest.TestCase):
         self.assertEqual(rules[".notes-box, .terms-box, .delivery-box"],
                          "overflow-wrap: anywhere;")
 
+    def test_the_last_line_never_starts_a_page_alone(self):
+        # Our Low (fix round 2): Chrome to A4 with 15 entries put the last line alone on page 2;
+        # with this rule the closing row moves with it. Only the last line carries the class.
+        rules = _css_rules()
+        self.assertEqual(rules['[data-document-kind="customer_statement"] tr.last-line'],
+                         "break-before: avoid;")
+        self.assertEqual(_doc(self).count('<tr class="grand-row last-line">'), 1)
+
+
+
+def _hostile_long(number_length: int, currency: str = "SAR") -> dict:
+    """Eldon's change 1: a long document number with the widest amounts on both sides.
+
+    Closing debit and closing credit are both 999,999,999,999.99 (SAR) or .999 (KWD), so the
+    widest amount prints in each column of the closing row; opening plus total stay under 10^12.
+    """
+    big = "999999999999.999" if currency == "KWD" else "999999999999.99"
+    half = "499999999999.500" if currency == "KWD" else "499999999999.50"
+    rest = str(Decimal(big) - Decimal(half))
+    number = "N" * number_length
+    data = _statement()
+    data.update(account_currency=currency, opening={DR: rest, CR: "0"},
+                entries=[_entry("2026-11-03", "Sales Invoice", "Sales Invoice", number,
+                                dr=half, cr="0", account_currency=currency),
+                         _entry("2026-11-04", "Payment Entry", "Receive", number[:-1] + "P",
+                                dr="0", cr=big, account_currency=currency)],
+                total={DR: half, CR: big}, **_close(big, big))
+    return data
+
+
+class TestLongDocumentNumbersChange1(unittest.TestCase):
+    """Eldon's change 1: 35, 52, 60 and 140 characters with 12-digit amounts on both sides print
+    every amount whole (checked in Chrome to A4; here the page builds and keeps each digit)."""
+
+    def test_long_numbers_with_the_widest_amounts_build_and_keep_every_digit(self):
+        for currency, widest in (("SAR", "999,999,999,999.99"), ("KWD", "999,999,999,999.999")):
+            for length in (35, 52, 60, 140):
+                with self.subTest(currency=currency, length=length):
+                    doc = _doc(self, _hostile_long(length, currency))
+                    rows = _rows(doc)
+                    closing = re.findall(r'num-col"><bdi dir="ltr">([^<]*)<', rows[-2])
+                    self.assertEqual(closing, [widest, widest])
+                    self.assertIn("N" * (length - 1), doc)
+                    self.assertIn("Nothing owed", rows[-1])
+
+    def test_more_than_twelve_digits_before_the_point_is_an_invalid_amount(self):
+        for value in ("1000000000000.00", "1234567890123.45"):
+            with self.subTest(value=value):
+                self.assertEqual(_code(self, _one_entry(value)), "statement_amount_invalid")
+        data = _hostile_long(35, "KWD")
+        data["entries"][0][DR] = "1000000000000.000"
+        self.assertEqual(_code(self, data), "statement_amount_invalid")
+
+
+def _replace_once(doc: str, old: str, new: str) -> str:
+    assert doc.count(old) >= 1, old
+    return doc.replace(old, new, 1)
+
+
+class TestLockedHeadingsTitleAndLabelsChange3(unittest.TestCase):
+    """Eldon's change 3: swapping Debit and Credit or retitling the page turns a test red, and a
+    finished page with a replaced locked label is refused."""
+
+    HEADINGS = (("التاريخ", "Date"), ("نوع المستند", "Document Type"),
+                ("رقم المستند", "Document Number"), ("مدين", "Debit"), ("دائن", "Credit"))
+
+    def test_the_five_headings_in_order_in_both_languages(self):
+        doc = _doc(self)
+        head = doc[doc.index("<thead>"):doc.index("</thead>")]
+        self.assertEqual(re.findall(r'<div class="th-ar">([^<]*)</div>', head),
+                         [ar for ar, _ in self.HEADINGS])
+        self.assertEqual(re.findall(r'<div class="th-en">([^<]*)</div>', head),
+                         [en for _, en in self.HEADINGS])
+
+    def test_the_visible_title_in_both_languages(self):
+        doc = _doc(self)
+        self.assertIn('<span class="doc-title-ar">كشف حساب</span>'
+                      '<span class="doc-title-en">Statement of Account</span>', doc)
+        self.assertNotIn("Tax Invoice", doc)
+        self.assertNotIn("فاتورة ضريبية", doc)
+
+    def test_a_finished_page_with_a_replaced_locked_label_is_refused(self):
+        doc = _doc(self)
+        swapped = doc.replace('<div class="th-en">Debit</div>', "@@").replace(
+            '<div class="th-en">Credit</div>', '<div class="th-en">Debit</div>').replace(
+            "@@", '<div class="th-en">Credit</div>')
+        swapped_ar = doc.replace('<div class="th-ar">مدين</div>', "@@").replace(
+            '<div class="th-ar">دائن</div>', '<div class="th-ar">مدين</div>').replace(
+            "@@", '<div class="th-ar">دائن</div>')
+        cases = {
+            "debit and credit swapped (en)": swapped,
+            "debit and credit swapped (ar)": swapped_ar,
+            "title en": _replace_once(doc, '<span class="doc-title-en">Statement of Account',
+                                      '<span class="doc-title-en">Tax Invoice'),
+            "title ar": _replace_once(doc, '<span class="doc-title-ar">كشف حساب',
+                                      '<span class="doc-title-ar">فاتورة ضريبية'),
+            "credit heading": _replace_once(doc, '<div class="th-ar">دائن</div>',
+                                            '<div class="th-ar">مبلغ</div>'),
+            "opening label": _replace_once(doc, "الرصيد الافتتاحي", "الرصيد"),
+            "last line label": _replace_once(doc, "Amount you owe", "Credit in your favour"),
+            "last line removed": re.sub(r'<tr class="grand-row last-line">.*?</tr>', "", doc,
+                                        flags=re.S),
+            "second last line": doc.replace("</tbody>", _rows_raw(doc)[-1] + "</tbody>"),
+            "last line not last": doc.replace(_rows_raw(doc)[-2] + _rows_raw(doc)[-1],
+                                              _rows_raw(doc)[-1] + _rows_raw(doc)[-2]),
+        }
+        for name, page in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(page, doc)
+                self.assertNotEqual(verify_customer_statement_layout(page), [])
+
+
+def _rows_raw(doc: str) -> list[str]:
+    body = doc[doc.index("<tbody>"):doc.index("</tbody>")]
+    return re.findall(r"<tr[^>]*>.*?</tr>", body, flags=re.S)
+
+
+class TestTitleLockedInTheHeaderChange4(unittest.TestCase):
+    def test_statement_title_is_a_locked_header_label(self):
+        from change_engine.print_formats.customer_statement import CUSTOMER_STATEMENT_SPEC
+        from change_engine.print_formats.document_labels import ALL_LABELS
+
+        self.assertEqual(CUSTOMER_STATEMENT_SPEC.labels["header"][0],
+                         ALL_LABELS["statement_title"][0])
+        doc = _doc(self)
+        problems = verify_customer_statement_layout(doc.replace("كشف حساب", "كشف"))
+        self.assertIn("region 'header' lacks the mandatory Arabic label 'كشف حساب'", problems)
+
+
+class TestDocumentTypeMustBeTextChange5(unittest.TestCase):
+    def test_a_non_text_voucher_type_or_subtype_is_refused(self):
+        for key in ("voucher_type", "voucher_subtype"):
+            for value in (["Sales Invoice"], {"a": 1}, 5, 1.5, None, True):
+                for row in (0, 3):  # an invoice and a journal
+                    with self.subTest(key=key, value=value, row=row):
+                        data = _statement()
+                        data["entries"][row][key] = value
+                        self.assertEqual(_code(self, data), "statement_document_type_unsupported")
+
+
+class TestCallerDutiesWrittenChange2(unittest.TestCase):
+    """Eldon's change 2: the wiring's duties stay written where the next builder reads them."""
+
+    def test_the_module_docstring_names_every_duty_and_the_decision(self):
+        from change_engine.print_formats import customer_statement
+
+        doc = " ".join(customer_statement.__doc__.split())
+        for duty in ("exact decimal", "YYYY-MM-DD", "rounding noise", "``account_currency``",
+                     "overwrites it", "``ignore_err``", "exchange gain and loss",
+                     "cards of the rows' own ``company`` and ``party``", "``get_balance_on``",
+                     "never None", "ledger, not group, account", "reader's own rights",
+                     "accepted by Eldon's line-by-line review"):
+            with self.subTest(duty=duty):
+                self.assertIn(duty, doc)
+        self.assertNotIn("confirms or changes it in the morning", doc)
 
 if __name__ == "__main__":
     unittest.main()

@@ -177,6 +177,7 @@ bdi[dir="rtl"] { direction: rtl; }
 [data-document-kind="customer_statement"] .lines-table th:nth-child(4) { width: 40mm; }
 [data-document-kind="customer_statement"] .lines-table th:nth-child(5) { width: 40mm; }
 [data-document-kind="customer_statement"] .lines-table td.desc-col { overflow-wrap: normal; }
+[data-document-kind="customer_statement"] tr.last-line { break-before: avoid; }
 .lines-table th {
   background: var(--doc-panel); color: var(--brand-primary);
   border-top: 1.5px solid var(--brand-primary); border-bottom: 1.5px solid var(--brand-primary);

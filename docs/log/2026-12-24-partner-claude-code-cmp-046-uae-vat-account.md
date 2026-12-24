@@ -49,3 +49,33 @@ Fixer Claude Opus 5.5 (coordinator 254) worked through review round 1 of PR #982
   - the account-unsigned tail of `test_the_draft_file_does_not_stop_posting`, which moved into the four-state test;
   - the mocked rate-only block of the `item_tax_rate` posting test.
 - Tests: `vat_rate_print` 28, `vat_rate_file` 30, `uae_tax_invoice` 103, `invoice_facts` 41, `erp_007` 48 (1 skipped) and `erp_030` 12, all OK. `check_engine_app_imports` OK. Eight distinct one-line breaks were run: the L1 line, the L6 line and six lines L2 named. Each was caught by a named test. They ran in two scratch copies, one after the other: the second was a redo of one malformed break. Both copies were deleted.
+
+## Fix round 2 (Eldon's review of 2026-12-24 17:22Z)
+Fixer Claude Opus 5.5 (coordinator 256). Eldon asked for changes on #982 at 2c94de09 for one point only, item 14: an ADR, as RULES 42 requires. Main, with #975 and #976 merged, was merged into the branch first, so the base is now `main`. This push changes documents only, no code.
+- **ADR-0148 (Proposed)** covers:
+  - the account rule;
+  - the four states of the two files at posting and at print, checked against `rate_refusals`, `line_rates`, `_refusals` and the four-state test;
+  - when "Q: A" ends, by the decision and in today's code;
+  - why the pack does not name the account file;
+  - the partner's answers "Q: A", "R. A" (13:38Z) and "U: A", "V: B" (17:09Z), with their letters quoted from the comments on #976 and #982;
+  - Eldon's open questions Q (A/B/C) and R (A/C), kept apart from the partner's answers;
+  - what is owed before either file is signed: Mediums 1 to 3, and the Lows, which our side also takes on before signing.
+- **INDEX.md:** one row.
+- **uae-tax-invoice.md:**
+  - the known limit of "V: B" replaces the open question;
+  - Q, R and U carry the partner's letters, and the doc says that Eldon's Q and R are open;
+  - the code's wider posting gate is described next to the decision;
+  - "the rate valid on the date of supply" is marked UNVERIFIED, with a line in the lawyer's list;
+  - the Saudi account sentence is corrected (fix-check Low);
+  - the doc links to ADR-0148;
+  - the fraction sentence points to Medium 2.
+- **AE `evidence.json`:** the release-condition sentence now names "Q: A" (the VAT rate file unsigned) and says that the code is wider until the next slice. No hash pin follows this file.
+- **Tests:**
+  - `vat_rate_print` and `vat_rate_file`: 58 OK;
+  - `uae_tax_invoice`, `invoice_facts` and `reserved_fields`: 151 OK;
+  - `test_pack_sa_ae` and `test_country_packs`: 50 OK;
+  - `test_pack_bundle` and `test_production_rules`: 62 OK;
+  - `check_docs`: 0 errors, 1 old warning;
+  - `check_repo_hygiene`: OK;
+  - `scan_secrets`: 0 hits.
+- Not run: CI, any bench.

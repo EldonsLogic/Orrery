@@ -72,6 +72,15 @@ def test_every_page_moves_together_and_agrees(make):
     assert 0 < seen[0] < seen[-1] == Decimal(month["sales_net"]["actual"]) and owed == Decimal(month["receivables"]["actual"])
 
 
+def test_a_payment_waits_for_its_invoice(make):
+    """Released first, it would settle an invoice that is not entered yet. Both in one request are fine, in any order."""
+    b = approved(make(Provider()))
+    invoice = next(h["against"] for h in b.call("GET", PATH).json["held"] if h["id"] == "PAY-0001")
+    row, r = kept(b), release(b, "PAY-0001")
+    assert r.status == 409 and r.json["error"]["code"] == "PRACTICE-RELEASE" and kept(b) == row and "PAY-0001" in waiting(b)
+    assert release(b, "PAY-0001", invoice).status == 200 and not {"PAY-0001", invoice} & set(waiting(b))
+
+
 def test_the_same_id_twice_changes_nothing(make, small):
     b = approved(make(Provider()))
     assert release(b, "INV-1", "INV-1").json == {"approved": 1, "waiting": 2}

@@ -1,5 +1,6 @@
 """The practice company of an approved plan (QA-009): the plan is built on an in-memory stand-in and a made-up month runs
-on it. Nothing here is evidence about a real system, and every part of the output says so (`standIn`, `realSystemBuilt`).
+on it. Nothing here is evidence about a real system, and the output, its `build` and its `month` say so (`standIn`,
+`realSystemBuilt`); `held` and `released` carry no mark, so a page that shows them also shows `notices.month`.
 
     practise(blueprint, month)               the build, the month and the postings that wait for a person
     release(blueprint, month, approved_ids)  the same month with exactly those postings made
@@ -8,10 +9,14 @@ Code only: no AI, network, clock, file write or environment switch, and no team 
 makes its own objects and keeps nothing, so calls may run side by side; the same input gives the same output."""
 from __future__ import annotations
 
+import logging
+import traceback
+
 from .build import NOTICES, STAND_IN, PracticeError, build_plan, check_plan, checked_output, make_tools
 from .month import check_month, run_month
 
 __all__ = ["PracticeError", "practise", "release"]
+_LOG = logging.getLogger(__name__)
 
 
 def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
@@ -29,7 +34,10 @@ def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
     except PracticeError:
         raise
     except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:   # a plan the validator lets through and this code can't use
-        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from exc
+        # Type and place only, on the server: an error text can repeat a customer's words.
+        _LOG.error("practice run failed type=%s at=%s", type(exc).__name__,
+                   " > ".join(f"{f.name}:{f.lineno}" for f in traceback.extract_tb(exc.__traceback__)))
+        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from None
 
 
 def practise(blueprint: dict, month: dict) -> dict:

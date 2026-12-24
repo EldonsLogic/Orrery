@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 import pytest
 
@@ -22,6 +22,7 @@ from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio import practice  # noqa: E402
 from services.studio.practice import PracticeError, build, month as month_mod, practise, release  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
+from simulator import simulated_port  # noqa: E402
 from build_state.canon import content_digest  # noqa: E402
 from build_state.machine import BuildStateMachine  # noqa: E402
 from instantiate import instantiate  # noqa: E402
@@ -216,6 +217,18 @@ def test_releasing_the_two_bills_compares_payables_only():
     assert got["payables"] == ("5605.00", "5605.00", "match") and got["receivables"][2] == "blocked_by_approval"
 
 
+def test_a_payment_is_not_released_before_its_invoice():
+    with pytest.raises(PracticeError) as e:
+        release(plan(), small_month(), ["PAY-1"])
+    assert (e.value.code, e.value.where) == ("PRACTICE-RELEASE", "approve the invoice before its payment")
+
+
+@pytest.mark.parametrize("ids", [["INV-1", "PAY-1"], ["PAY-1", "INV-1"], ["INV-1"]])
+def test_a_payment_goes_with_its_invoice_and_the_invoice_may_go_alone(ids):
+    out = release(plan(), small_month(), ids)
+    assert out["released"] == ids and not set(ids) & {h["id"] for h in out["held"]}
+
+
 def test_releasing_nothing_is_the_same_month(done):
     out = release(plan(), small_month(), [])
     assert (out["month"], out["held"], out["released"]) == (done["month"], done["held"], [])
@@ -280,6 +293,17 @@ def test_a_wrong_expected_vat_does_not_match_the_stand_in(included, monkeypatch)
     assert out["month"]["verdict"] == "blocked"
 
 
+def test_a_fault_in_the_stand_ins_rounding_does_not_match_on_vat_on_top(monkeypatch):
+    """The stand-in rounds with `round_half_up`: were the expected VAT rounded by it too, its fault would show as "Matches"."""
+    def down(value, places=0):
+        return int(value.to_integral_value(rounding=ROUND_DOWN))
+    bp = plan(vat_registered=True)
+    m = sample_month(bp)
+    monkeypatch.setattr(simulated_port, "round_half_up", down)
+    monkeypatch.setattr(month_mod, "round_half_up", down)
+    assert rows(practise(bp, m))["vat_output"] == ("480.24", "480.22", "mismatch")
+
+
 @pytest.mark.parametrize("rate", ["0.05", "0.14", "0.15", "0.1", "0.0825"])
 def test_the_two_ways_to_take_the_vat_out_of_a_price_agree(rate):
     for total in (*range(0, 400), 10 ** 15, 10 ** 15 - 1, 10 ** 15 - 7):
@@ -289,6 +313,13 @@ def test_the_two_ways_to_take_the_vat_out_of_a_price_agree(rate):
 def test_vat_half_way_rounds_up():
     assert [month_mod._vat(n, Decimal("0.05"), False) for n in (9, 10, 30, 29)] == [0, 1, 2, 1]
     assert [month_mod._vat(n, Decimal("0.05"), True) for n in (0, 10, 11, 105, 210)] == [0, 0, 1, 5, 10]
+
+
+def test_vat_half_way_on_a_negative_total_rounds_away_from_zero():
+    assert [month_mod._vat(n, Decimal("0.05"), False) for n in (-9, -10, -30, -29)] == [0, -1, -2, -1]
+    assert [month_mod._vat(n, Decimal("0.6"), True) for n in (4, -4, 12, -12)] == [2, -2, 5, -5]   # 1.5 and 4.5
+    for total in (-4, -12, -10 ** 15):
+        assert month_mod.StandIn._inside(total, Decimal("0.6")) == month_mod._vat(total, Decimal("0.6"), True), total
 
 
 @pytest.mark.parametrize("vat", ["not registered", "registered", "prices include VAT"])
@@ -503,6 +534,13 @@ def test_a_month_it_cannot_run_is_refused_before_anything_is_built(name, monkeyp
     assert e.value.code == "PRACTICE-MONTH" and e.value.where.startswith("month")
 
 
+@pytest.mark.parametrize("tax", [("ZERO", "0"), ("VAT", "0.15")], ids=["no VAT for a registered plan", "15% for a 5% plan"])
+def test_a_month_with_another_vat_rate_than_the_plans_is_refused(tax):
+    with pytest.raises(PracticeError) as e:
+        practise(plan(vat_registered=True), small_month(tax=tax))
+    assert (e.value.code, e.value.where) == ("PRACTICE-MONTH", "month: tax rate of another plan")
+
+
 def deep(n):
     x = {}
     for _ in range(n):
@@ -558,7 +596,22 @@ def test_a_fault_on_the_way_is_a_plain_error_that_names_its_kind(fault, monkeypa
     monkeypatch.setattr(practice, "run_month", fails)
     with pytest.raises(PracticeError) as e:
         practise(plan(), small_month())
-    assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-PLAN", f"run: {type(fault).__name__}", fault)
+    assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-PLAN", f"run: {type(fault).__name__}", None)
+
+
+def test_the_log_keeps_the_kind_and_place_of_a_fault_without_its_text(monkeypatch, caplog):
+    def fails(*a):
+        raise KeyError("inside-detail")
+    monkeypatch.setattr(practice, "run_month", fails)
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), small_month())
+    assert e.value.body() == {"ok": False, "error": {"code": "PRACTICE-PLAN", "message": build.ERRORS["PRACTICE-PLAN"]}}
+    said = json.dumps(e.value.body()) + str(e.value)
+    assert not any(word in said for word in ("inside-detail", "Traceback", "fails", ".py"))
+    logged = [r for r in caplog.records if r.name == "services.studio.practice"]
+    assert [r.levelname for r in logged] == ["ERROR"]
+    assert "type=KeyError at=" in caplog.text and "fails:" in caplog.text   # the kind and the place
+    assert "inside-detail" not in caplog.text   # an error text can repeat a customer's words
 
 
 def test_the_practice_run_leaves_the_import_path_of_other_suites_alone():

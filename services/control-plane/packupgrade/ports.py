@@ -9,6 +9,9 @@ from typing import Optional, Protocol
 
 class UpgradeStore(Protocol):
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
+    def last_completed(self, country: str, cohort: str) -> Optional[dict]:
+        """The market's newest schedule (by creation) that is `completed` now and names `cohort`, or None. One that was
+        rolled back, or whose roll-back runs, is not completed."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:
@@ -51,7 +54,9 @@ class StepUpVerifier(Protocol):
         """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
         only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
         readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
-        refused `PU-013` for good and its market stays blocked."""
+        refused `PU-013` for good and its market stays blocked. The accountant's step-up of a completed schedule
+        must stay readable longer, until a newer schedule of the market has completed: a company's first version
+        rests on it (`firstpins.py`)."""
 
 
 class PinMover(Protocol):
@@ -63,7 +68,7 @@ class PinMover(Protocol):
 
     def check_upgrade(self, request_id: str, *, tenant_id: str, country: str, target_version: str,
                       content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict,
-                      expected_version: Optional[str] = None) -> dict:
+                      expected_version: str) -> dict:
         """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). The pin moves only when it is
         still on `expected_version` (the version the scheduler recorded, compare-and-set in the same write). Returns {"status": "moved" |
         "current", "fromVersion", "pinSeq", "auditId"}; raise or any other status is a refusal. A refusal must mean
@@ -88,6 +93,31 @@ class ScheduleReader(Protocol):
     """The read side of `UpgradeStore` that `PinRegistry` gets: the committed schedule, never a cached copy."""
 
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
+    def last_completed(self, country: str, cohort: str) -> Optional[dict]: ...
+    def open_schedule(self, country: str) -> Optional[str]: ...
+
+
+class PackFiles(Protocol):
+    """The published packs in the pack store (CMP-054)."""
+
+    def files(self, country: str, content_digest: str) -> Optional[dict]:
+        """The exact stored files (path -> bytes) of the version with this content, also of a withdrawn one, or None.
+        Live from the store, never a cache (Q-654). The registry computes the digest again and trusts nothing else."""
+
+
+class CompanySettings(Protocol):
+    """A company's own locale settings (`company_overrides`) against a pack."""
+
+    def accepted(self, tenant_id: str, country: str, pack: dict) -> bool:
+        """True only when the company's settings, read now, pass the loader's override rules for this `pack.json`
+        (ADR-0071 3.2: the existing merge in `components/compliance/country_pack`, the partner's lane, CMP-044).
+        False when a setting is locked or not allowed there; raise when either cannot be read."""
+
+
+class RepoPacks(Protocol):
+    def pack(self, country: str, version: str) -> Optional[dict]:
+        """The `pack.json` of exactly this version among the draft packs that ship with the code, or None
+        (`repopacks.RepoPackDir`)."""
 
 
 class IndexHistory(Protocol):

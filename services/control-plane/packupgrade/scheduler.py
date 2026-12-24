@@ -22,7 +22,6 @@ contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade)."""
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -31,7 +30,8 @@ from typing import Callable
 
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
-from .approval import ROLL_BACK, action_statement, approval_refusal, founder_rollback
+from .approval import (ROLL_BACK, accountant_boundary, action_statement, approval_refusal, approval_statement,
+                       derive_id as _derive_id, founder_rollback, schedule_id as _schedule_id)
 from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
@@ -47,9 +47,9 @@ TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # Mover refusal codes that may end a roll-back tenant `rollback_blocked` (final) when marked permanent: target causes
-# only (ADR-0093 section 6: target not allowed; the compatibilityRange and migrationRequired codes join when the mover
-# emits them). Every other refusal, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
-ROLLBACK_BLOCKING_CODES = frozenset({"target_not_allowed"})
+# only (ADR-0093 section 6: target not allowed, or the version the tenant is on does not allow going back to it). Every
+# other refusal, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
+ROLLBACK_BLOCKING_CODES = frozenset({"target_not_allowed", "outside_compatibility_range", "migration_required"})
 DONE = ("moved", "current")
 # at most one schedule per market is in one of these states (the store enforces it on every write)
 OPEN = ("scheduled", "held", "rolling_back")
@@ -63,14 +63,6 @@ class Actor:
     subject: str  # staff-realm or service subject (never an email)
     token_id: str
     kind: str = "staff"  # "staff" or "service"
-
-
-CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-
-
-def _derive_id(seed: str, tag: str) -> str:
-    n = int.from_bytes(hashlib.sha256(f"seshna.packupgrade.{tag}\n{seed}".encode()).digest()[:16], "big")
-    return "".join(CROCKFORD[(n >> (5 * i)) & 31] for i in reversed(range(26)))
 
 
 def _check(cond, code):
@@ -129,14 +121,6 @@ def _refusal(r) -> tuple:
 
 def _who(a: Actor) -> dict:
     return {"kind": a.kind, "subject": a.subject, "tokenId": a.token_id}
-
-
-def approval_statement(country, target_version, content_digest, publish_id, windows, approval_ref, request_id) -> str:
-    """The digest the market accountant's step-up approves at create: the exact schedule and request. The party
-    that issues the step-up challenge computes it too, so the accountant attests to this schedule only."""
-    return digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
-                             "contentDigest": content_digest, "publishId": publish_id, "cohorts": windows,
-                             "approvalRef": approval_ref, "requestId": request_id}))
 
 
 class UpgradeScheduler:
@@ -309,11 +293,12 @@ class UpgradeScheduler:
                                        approval["ref"], request_id)
         _check(_port("PU-011", self.stepups.consume, approval["stepUp"]["ref"], approval["signerId"], statement) is True,
                "PU-011")
-        s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": "upgrade:" + _derive_id(request_id, "upgrade"),
+        s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": _schedule_id(request_id),
              "countryCode": country, "targetVersion": target_version, "contentDigest": hit["contentDigest"],
              "publishId": hit["publishId"], "indexSeqAtSchedule": idx["indexSeq"], "cohorts": windows,
              "approval": {"kind": "accountant_boundary", "ref": approval["ref"], "approvedBy": approval["signerId"],
-                          "stepUpRef": approval["stepUp"]["ref"], "statementDigest": statement},
+                          "stepUpRef": approval["stepUp"]["ref"], "requestId": request_id,
+                          "statementDigest": statement},
              "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
              "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "auditIds": [], "seq": 0}
         audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
@@ -603,8 +588,7 @@ class UpgradeScheduler:
                                          country=s["countryCode"], target_version=s["targetVersion"],
                                          content_digest=s["contentDigest"], publish_id=s["publishId"],
                                          schedule_ref=s["id"], actor=_who(actor),
-                                         approval={"kind": "accountant_boundary", "ref": s["approval"]["ref"],
-                                                   "scheduleRef": s["id"]},
+                                         approval=accountant_boundary(s),
                                          expected_version=m["fromVersion"])  # compare-and-set (CMP-047)
         except Exception:
             r = None

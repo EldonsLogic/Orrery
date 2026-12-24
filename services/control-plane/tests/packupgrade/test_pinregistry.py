@@ -1,22 +1,26 @@
 """Registry pin writer (CMP-047): floor refusals, compare-and-set races, cohort rows. All data is fictional."""
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from packpublish.canon import canonical, digest
 from packpublish.fakes import FakeAuditStore, FakeTrustedSigners
-from packupgrade import action_statement
-from packupgrade.fakes import FakeIndexHistory, FakePinStore, FakeStepUps, FakeUpgradeStore
+from packupgrade import action_statement, approval_statement, schedule_id
+from packupgrade.fakes import (FakeCompanySettings, FakeIndexHistory, FakePackFiles, FakePinStore, FakeStepUps,
+                               FakeUpgradeStore)
 from packupgrade.pinregistry import PinRegistry, schedule_move_key
-from pu_support import D1, D2, D3, FDR, OTHER, T0, index
+from pu_support import ACC, D1, D2, D3, FDR, OTHER, PACKS, T0, HOUR, index, stamp
 
 SVC = {"kind": "service", "subject": "svc:pack-scheduler", "tokenId": "tok:svc-01"}
 FOUNDER = {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}
-SCHED = "01JD00000000000000000000S1"
+SCHED = schedule_id("req:create-given")
 PID = {"0.1.0": "01JD000000000000000000000A", "0.2.0": "01JD000000000000000000000B", "0.3.0": "01JD000000000000000000000C"}
 CD = {"0.1.0": D1, "0.2.0": D2, "0.3.0": D3}
 BOUNDARY = {"kind": "accountant_boundary", "ref": "appr:acct-01", "scheduleRef": SCHED}
+WINDOWS = [{"cohort": "canary", "start": stamp(T0 - HOUR), "end": stamp(T0 + 24 * HOUR)},
+           {"cohort": "general", "start": stamp(T0 + 96 * HOUR), "end": stamp(T0 + 120 * HOUR)}]
 ROLLBACK = {"kind": "founder_rollback", "ref": "appr:rb-01", "approvedBy": FDR, "stepUpRef": "stepup:rb-01",
             "reasonRef": "reason:rb-01"}
 
@@ -32,11 +36,12 @@ class Reg:
         self.audit = FakeAuditStore()
         self.index = FakeIndexHistory({("SA", 3): idx(3)})
         self.store = FakePinStore()
-        self.schedules, self.stepups = FakeUpgradeStore(), FakeStepUps()
+        self.packs, self.settings = FakePackFiles(PACKS), FakeCompanySettings()
         self.reg = PinRegistry(store=self.store, index=self.index, audit=self.audit,
-                               trusted=FakeTrustedSigners({}, {FDR: "EldonsLogic"}), key_env="production",
-                               scheduler_subjects={"svc:pack-scheduler"}, clock=lambda: self.now,
-                               schedules=self.schedules, stepups=self.stepups)
+                               trusted=FakeTrustedSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic"}),
+                               key_env="production", scheduler_subjects={"svc:pack-scheduler"},
+                               clock=lambda: self.now, schedules=FakeUpgradeStore(), stepups=FakeStepUps(),
+                               packs=self.packs, settings=self.settings)
         assert self.reg.raise_floor("req:floor-1", country="SA", min_index_seq=3, actor=FOUNDER)["status"] == "written"
         for t, cohort in (("tenant-c1", "canary"), ("tenant-g1", "general")):
             sched = SCHED if cohort == "canary" else None
@@ -44,10 +49,42 @@ class Reg:
                                     cohort=cohort, schedule_ref=sched, actor=SVC)["status"] == "written"
             self.store.seed_pin(t, "SA", "sa", "0.2.0", D2, PID["0.2.0"])
 
-    def up(self, rid, tenant="tenant-c1", to="0.3.0", expected="0.2.0", actor=SVC, approval=BOUNDARY):
-        return self.reg.check_upgrade(rid, tenant_id=tenant, country="SA", target_version=to,
-                                      content_digest=CD[to], publish_id=PID[to], schedule_ref=SCHED,
-                                      actor=actor, approval=approval, expected_version=expected)
+    @contextmanager
+    def stored(self, **record):
+        """SCHED is in the schedule store during the call only, so it is never a second open schedule in a shared one."""
+        held = self.reg.schedules.schedules
+        before = held.get(SCHED)
+        held[SCHED] = record
+        try:
+            yield record
+        finally:
+            held.pop(SCHED, None)
+            if before is not None:
+                held[SCHED] = before
+
+    def approved(self, version, content=None, publish=None, ref="appr:acct-01", request="req:create-given", **record):
+        """A schedule record whose market accountant's step-up was spent on exactly this version and these windows."""
+        content, publish = content or CD[version], publish or PID[version]
+        step_up = "stepup:" + digest(canonical([version, content, publish, ref, request]))[7:23]
+        self.reg.stepups.add(step_up, ACC, stamp(T0))
+        assert self.reg.stepups.consume(step_up, ACC, approval_statement(
+            "SA", version, content, publish, WINDOWS, ref, request))
+        return {"id": schedule_id(request), "countryCode": "SA", "targetVersion": version, "contentDigest": content,
+                "publishId": publish, "cohorts": WINDOWS, "state": "scheduled", "moves": {}, "rosters": {},
+                "approval": {"kind": "accountant_boundary", "ref": ref, "approvedBy": ACC, "stepUpRef": step_up,
+                             "requestId": request}, "createdAt": stamp(T0), **record}
+
+    def up(self, rid, tenant="tenant-c1", to="0.3.0", expected="0.2.0", actor=SVC, approval=BOUNDARY, content=None,
+           publish=None, change=None):
+        """A forward move the accountant approved, as the scheduler asks for it; `change` edits the stored schedule."""
+        s = self.approved(to, content, publish, moves={tenant: {"status": "moving", "fromVersion": expected}})
+        with self.stored(**s) as s:
+            if change:
+                change(s)
+            return self.reg.check_upgrade(rid, tenant_id=tenant, country="SA", target_version=to,
+                                          content_digest=content or CD[to], publish_id=publish or PID[to],
+                                          schedule_ref=SCHED, actor=actor, approval=approval,
+                                          expected_version=expected)
 
     def back(self, rid, tenant="tenant-c1", to="0.2.0", expected="0.3.0", approval=ROLLBACK):
         """With the approval stored for SCHED and the registry's own record, as if that schedule had moved the tenant
@@ -57,14 +94,16 @@ class Reg:
             "fromVersion": to, "toVersion": expected, "contentDigest": pin["contentDigest"], "pinSeq": pin["pinSeq"],
             "fromSeq": 1}
         statement = action_statement("rollback", SCHED, "req:rb-given", reasonRef="reason:rb-01", approvalRef="appr:rb-01")
-        self.stepups.add("stepup:rb-01", FDR, "2030-03-17T17:46:40Z")
-        assert self.stepups.consume("stepup:rb-01", FDR, statement)
-        self.schedules.schedules[SCHED] = {
-            "id": SCHED, "countryCode": "SA", "targetVersion": expected, "contentDigest": CD.get(expected),
-            "state": "rolling_back", "moves": {tenant: {"status": "moved", "fromVersion": to}},
-            "rollback": {**ROLLBACK, "requestId": "req:rb-given"}}
-        return self.reg.rollback(rid, tenant_id=tenant, country="SA", to_version=to, expected_version=expected,
-                                 schedule_ref=SCHED, approval=approval, actor=FOUNDER)
+        self.reg.stepups.add("stepup:rb-01", FDR, "2030-03-17T17:46:40Z")
+        assert self.reg.stepups.consume("stepup:rb-01", FDR, statement)
+        with self.stored(id=SCHED, countryCode="SA", targetVersion=expected, contentDigest=CD.get(expected),
+                         state="rolling_back", moves={tenant: {"status": "moved", "fromVersion": to}},
+                         rollback={**ROLLBACK, "requestId": "req:rb-given"}):
+            return self.reg.rollback(rid, tenant_id=tenant, country="SA", to_version=to, expected_version=expected,
+                                     schedule_ref=SCHED, approval=approval, actor=FOUNDER)
+
+    def pin(self, tenant="tenant-c1"):
+        return self.store.get_pin(tenant, "SA")
 
 
 @pytest.fixture
@@ -105,10 +144,8 @@ def test_upgrade_refuses_target_below_index_floor_or_withdrawn(r):
 
 
 def test_upgrade_refuses_wrong_digest_or_publish_id(r):
-    out = r.reg.check_upgrade("req:up-1", tenant_id="tenant-c1", country="SA", target_version="0.3.0",
-                              content_digest=D2, publish_id=PID["0.3.0"], schedule_ref=SCHED, actor=SVC,
-                              approval=BOUNDARY, expected_version="0.2.0")
-    refused(out, "target_not_allowed", True)
+    refused(r.up("req:up-1", content=D2), "target_not_allowed", True)
+    refused(r.up("req:up-2", publish=PID["0.2.0"]), "target_not_allowed", True)
 
 
 def test_missing_floor_fails_closed(r):
@@ -138,7 +175,7 @@ def test_only_scheduler_service_or_founder_may_move(r):
 
 def test_follow_up_open_stops_general_cohort_from_the_registry_row(r):
     r.index.put({**idx(4), "followUpOpen": [PID["0.3.0"]]})
-    refused(r.up("req:up-g", tenant="tenant-g1"), "follow_up_open", True)
+    refused(r.up("req:up-g", tenant="tenant-g1"), "follow_up_open", False)
     assert r.up("req:up-c")["status"] == "moved"  # canary may take it
 
 
@@ -169,9 +206,7 @@ def test_upgrade_refuses_when_pin_is_not_the_expected_version(r):
 
 def test_lost_update_race_refused_by_compare_and_set(r):
     """A forward move commits between the roll-back's reads and its write: the roll-back must not land."""
-    r.store.on_commit = lambda: r.reg.check_upgrade(
-        "req:up-other", tenant_id="tenant-c1", country="SA", target_version="0.3.0", content_digest=D3,
-        publish_id=PID["0.3.0"], schedule_ref=SCHED, actor=FOUNDER, approval=BOUNDARY, expected_version="0.2.0")
+    r.store.on_commit = lambda: r.up("req:up-other", actor=FOUNDER)
     seq_before = r.store.get_row("tenant-c1", "SA")["rowSeq"]
     out = r.back("req:back-2", to="0.1.0", expected="0.2.0")  # read 0.2.0, then the other move lands first
     refused(out, "pin_changed", False)
@@ -281,7 +316,7 @@ def test_floor_never_lowers_and_digest_is_the_index_payload(r):
     assert r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "written"
     refused(r.reg.raise_floor("req:floor-3", country="SA", min_index_seq=3, actor=FOUNDER), "floor_lowered", True)
     assert r.reg.raise_floor("req:floor-4", country="SA", min_index_seq=4, actor=FOUNDER)["status"] == "current"
-    refused(r.reg.raise_floor("req:floor-5", country="SA", min_index_seq=9, actor=FOUNDER), "index_missing", True)
+    refused(r.reg.raise_floor("req:floor-5", country="SA", min_index_seq=9, actor=FOUNDER), "index_missing", False)
     assert r.store.get_floor("SA", "production")["floorSeq"] == 2
 
 
@@ -302,7 +337,7 @@ def test_repo_pin_is_never_moved_by_upgrade_or_rollback(r):
 
 def test_floor_refuses_index_of_another_key_env(r):
     r.index.indexes[("SA", 4)] = {**idx(4), "keyEnv": "staging"}
-    refused(r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=FOUNDER), "index_missing", True)
+    refused(r.reg.raise_floor("req:floor-2", country="SA", min_index_seq=4, actor=FOUNDER), "index_missing", False)
 
 
 def test_written_records_match_the_contract_schemas(r):
@@ -329,10 +364,12 @@ def test_written_records_match_the_contract_schemas(r):
 # --- the scheduler (CMP-053) driving the real registry --------------------------------------------------------
 
 def _wired():
+    """The real scheduler and the real registry, both on the scheduler's schedule store, step-ups and signers."""
     from packupgrade import UpgradeScheduler
     from pu_support import World
     w, r = World(), Reg()
     r.reg.clock = lambda: w.now
+    r.reg.schedules, r.reg.stepups, r.reg.trusted = w.store, w.stepups, w.trusted
     w.sched = UpgradeScheduler(trusted=w.trusted, audit=w.audit, store=w.store, index=r.index, registry=r.reg,
                                mover=r.reg, stepups=w.stepups, clock=lambda: w.now)
     return w, r
@@ -398,7 +435,7 @@ def test_pre_release_versions_are_refused_not_crashed(r):
     refused(r.back("req:back-rc", to="0.1.0-rc1", expected="0.3.0"), "input_invalid", True)
     out = r.reg.check_upgrade("req:up-rc", tenant_id="tenant-c1", country="SA", target_version="0.3.0-rc1",
                               content_digest=D3, publish_id=PID["0.3.0"], schedule_ref=SCHED, actor=SVC,
-                              approval=BOUNDARY)
+                              approval=BOUNDARY, expected_version="0.2.0")
     refused(out, "input_invalid", True)
 
 

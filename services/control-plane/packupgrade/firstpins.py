@@ -1,0 +1,108 @@
+"""Where a company's first country pack version comes from (CMP-047, Tier 3 compliance; ADR-0149, Proposed).
+
+A signed first version is the one the market's accountant approved in a schedule, never a caller's choice and never the
+newest one; without one the call is refused. A repo pin names one draft pack that ships with the code, for sandbox and
+test companies only. Both are written by the pin registry (`pinregistry.py`), with its audit entry and its one atomic
+write. Callers: the scheduler service or a founder."""
+from __future__ import annotations
+
+from packpublish.canon import canonical, digest
+
+from .approval import accountant_boundary, boundary_refusal, gives_first_version
+from .pinregistry import (COUNTRIES, PACK_ID_RE, REF_RE, SEMVER_RE, TENANT_RE, PinRegistry, _full, _need, _read,
+                          _Refused, _refusal)
+
+
+class FirstPins:
+    def __init__(self, registry: PinRegistry, *, repo_packs):
+        self.reg, self.repo_packs = registry, repo_packs
+
+    def first_pin(self, request_id, *, tenant_id, country, actor) -> dict:
+        """A company's first signed version. The caller names no version: it is the one that the market's
+        accountant approved for the company's cohort (`_first_schedule`), and without one the call is refused
+        (`no_approved_version`). Also for a sandbox or test company that leaves its repo pin. There is no earlier
+        signed version, so no `compatibilityRange` to check; the company's settings are."""
+        try:
+            _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES, "input_invalid")
+            changed_by = self.reg._actor(actor)
+            fp = digest(canonical({"op": "first_pin", "tenantId": tenant_id, "countryCode": country}))
+            replay = self.reg._replay(request_id, fp)
+            if replay is not None:
+                return replay
+            row = self.reg._row(tenant_id, country)
+            pin = self.reg._pin(row)
+            _need(pin is None or pin["source"] == "repo", "already_pinned")
+
+            def checked():
+                idx = self.reg._index(country)
+                s = self._first_schedule(idx, row)
+                self.reg._target(idx, row, s["targetVersion"], s["contentDigest"], s["publishId"])
+                return idx, s
+
+            idx, s = checked()
+            pack = self.reg._pack(country, s["targetVersion"], s["contentDigest"])
+            self.reg._accepts(tenant_id, country, pack)
+
+            def again():
+                newest, now = checked()
+                _need(now["id"] == s["id"], "no_approved_version")  # another schedule took its place meanwhile
+                return newest
+
+            content = self.reg._signed(pack, s["contentDigest"], s["publishId"], idx)
+            return self.reg._commit(request_id, fp, row, pin, "initial", changed_by, content, accountant_boundary(s),
+                                    "first_pin", schedule_ref=s["id"], recheck=again)
+        except _Refused as e:
+            return _refusal(e.code)
+
+    def _first_schedule(self, idx, row) -> dict:
+        """The one schedule a first version may come from: the market's last completed one that names the company's
+        cohort, while its version is still allowed; else the open one that waits for this company
+        (`gives_first_version`). Its accountant's approval must still be the stored one."""
+        country, cohort = row["countryCode"], row["cohort"]
+        s = _read(self.reg.schedules.last_completed, country, cohort)
+        if s is None or _read(lambda: self.reg._allowed(idx, s["targetVersion"])) is None:
+            open_id = _read(self.reg.schedules.open_schedule, country)
+            s = None if open_id is None else _read(self.reg.schedules.get_schedule, open_id)
+        _need(s is not None and _read(lambda: gives_first_version(
+            s, tenant_id=row["tenantId"], country=country, cohort=cohort, now=self.reg._now())), "no_approved_version")
+        code = _read(lambda: boundary_refusal(s, s["id"], stepups=self.reg.stepups, trusted=self.reg.trusted))
+        _need(code is None, code)
+        return s
+
+    def repo_pin(self, request_id, *, tenant_id, country, version, approval, actor) -> dict:
+        """Pin a sandbox or test company to one named draft pack that ships with the code (contract assumption 8):
+        approval exactly `repoDraft`, no accountant and no signed-store checks. The version is never picked here, and
+        one that the code does not hold is refused. A production row, or a company already on a signed pin, never gets
+        one. A company on the list of the market's open schedule is refused too: it would vanish from that rollout and
+        hold the whole market."""
+        try:
+            _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
+                  and _full(SEMVER_RE, version), "input_invalid")
+            changed_by = self.reg._actor(actor)
+            _need(isinstance(approval, dict) and set(approval) == {"kind", "ref"} and approval["kind"] == "repo_draft"
+                  and _full(REF_RE, approval["ref"]), "approval_invalid")
+            fp = digest(canonical({"op": "repo_pin", "tenantId": tenant_id, "countryCode": country,
+                                   "version": version, "approval": approval}))
+            replay = self.reg._replay(request_id, fp)
+            if replay is not None:
+                return replay
+            row = self.reg._row(tenant_id, country)
+            _need(row["siteClass"] in ("sandbox", "test"), "unsigned_repo_pack")
+            pin = self.reg._pin(row)
+            _need(pin is None or pin["source"] == "repo", "pin_not_repo")
+            pack = _read(self.repo_packs.pack, country, version)
+            _need(isinstance(pack, dict) and (pack.get("countryCode"), pack.get("version")) == (country, version)
+                  and _full(PACK_ID_RE, pack.get("packId")), "repo_pack_missing")
+            if pin is not None and pin["version"] == version:
+                return {"status": "current", "fromVersion": version, "pinSeq": pin["pinSeq"], "auditId": pin["auditId"]}
+            _need(tenant_id not in _read(self._open_roster, row), "in_open_schedule")
+            return self.reg._commit(request_id, fp, row, pin, "initial" if pin is None else "upgrade", changed_by,
+                                    {"source": "repo", "packId": pack["packId"], "version": version}, approval,
+                                    "repo_pin")
+        except _Refused as e:
+            return _refusal(e.code)
+
+    def _open_roster(self, row) -> list:
+        open_id = self.reg.schedules.open_schedule(row["countryCode"])
+        s = {"rosters": {}} if open_id is None else self.reg.schedules.get_schedule(open_id)
+        return s["rosters"].get(row["cohort"], {}).get("tenants", [])

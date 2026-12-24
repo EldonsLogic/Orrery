@@ -3,11 +3,12 @@ versions (partner review of PR #930, L2). Real scheduler and registry, fake stor
 import pytest
 
 from packupgrade.pinregistry import schedule_move_key
-from test_pinregistry import BOUNDARY, D2, FOUNDER, PID, SCHED
-from test_rollback_approval import D4, PID4, Case, _shared, _with_0_4_0
+from pu_support import pack
+from test_pinregistry import D2, FOUNDER, PID, _wired
+from test_rollback_approval import D4, PID4, Case, _with_0_4_0
 
 NOT_BOUND = {"status": "refused", "code": "approval_not_bound", "permanent": True}
-D5 = "sha256:" + "55" * 32
+D5 = pack("0.3.0", high="0.4.0", note="other content")
 
 
 @pytest.fixture
@@ -70,7 +71,7 @@ def test_an_old_approval_never_undoes_a_later_schedules_move(c, ended, another):
 def test_an_earlier_schedule_still_rolls_back_after_later_ones_were_rolled_back():
     """0.2.0 to 0.3.0, then twice on to 0.4.0 and back: each roll-back wrote a new pin, the tenant stands on the first
     schedule's move again."""
-    w, r = _shared()
+    w, r = _wired()
     first = _moved_by_a_schedule(w, r, "0.3.0", 1)
     for start in (200, 400):
         _rolled_back(w, _moved_by_a_schedule(w, r, "0.4.0", start))
@@ -82,7 +83,7 @@ def test_an_earlier_schedule_still_rolls_back_after_later_ones_were_rolled_back(
 @pytest.mark.parametrize("by", ["a later move", "a later schedule's roll-back"])
 def test_the_same_version_with_other_content_is_not_the_pin_the_schedule_wrote(by):
     """0.3.0 was published again with other content, and the first schedule's record is changed to name it."""
-    w, r = _shared()
+    w, r = _wired()
     first = _moved_by_a_schedule(w, r, "0.3.0", 1)
     second = _moved_by_a_schedule(w, r, "0.4.0", 200) if by != "a later move" else None
     again = {**_with_0_4_0(), "indexSeq": 5}
@@ -91,10 +92,7 @@ def test_the_same_version_with_other_content_is_not_the_pin_the_schedule_wrote(b
     if second:
         _rolled_back(w, second)
     else:
-        out = r.reg.check_upgrade("req:again", tenant_id="tenant-c1", country="SA", target_version="0.3.0",
-                                  content_digest=D5, publish_id=PID["0.3.0"], schedule_ref=SCHED, actor=FOUNDER,
-                                  approval=BOUNDARY)
-        assert out["status"] == "moved"
+        assert r.up("req:again", expected="0.3.0", content=D5, actor=FOUNDER)["status"] == "moved"
     w.store.schedules[first]["contentDigest"] = D5
     w.rollback(first)
     s = w.advance(first)["schedule"]

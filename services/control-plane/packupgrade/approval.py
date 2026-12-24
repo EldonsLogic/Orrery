@@ -1,4 +1,10 @@
-"""The founder approval stored with a scheduled roll-back (CMP-047; ADR-0093 section 6, Q-655, Q-792).
+"""The two approvals stored with a schedule, checked by the registry before a pin moves (CMP-047).
+
+The market accountant's approval of a forward move or a first pin (ADR-0093 section 8, ADR-0149, Q-657): the step-up
+was spent on exactly this market, version, content, windows and request (`approval_statement`). `boundary_refusal`
+computes that statement again from the record and asks the step-up service what the step-up was spent on.
+
+The founder's approval of a scheduled roll-back (ADR-0093 section 6, Q-655, Q-792):
 
 One founder approves one roll-back of one schedule: the step-up is spent on a digest of the schedule, the request and
 the approval's refs (`action_statement`). The scheduler reads the stored approval again before every roll-back step and
@@ -8,11 +14,77 @@ judged once, when it was spent, and is not judged here. A returned code names th
 port error propagates."""
 from __future__ import annotations
 
+import hashlib
+
 from packpublish.canon import canonical, digest
 
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 FOUNDER_ROLLBACK = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")  # the pin contract's `founderRollback`
 # move states a roll-back covers: every tenant whose pin may be on the target because of this schedule
 ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
+
+
+def derive_id(seed: str, tag: str) -> str:
+    n = int.from_bytes(hashlib.sha256(f"seshna.packupgrade.{tag}\n{seed}".encode()).digest()[:16], "big")
+    return "".join(CROCKFORD[(n >> (5 * i)) & 31] for i in reversed(range(26)))
+
+
+def schedule_id(request_id) -> str:
+    """The id of the schedule that `create` makes for this request."""
+    return "upgrade:" + derive_id(request_id, "upgrade")
+
+
+def approval_statement(country, target_version, content_digest, publish_id, windows, approval_ref, request_id) -> str:
+    """The digest the market accountant's step-up approves at create: the exact schedule and request. The party
+    that issues the step-up challenge computes it too, so the accountant attests to this schedule only."""
+    return digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
+                             "contentDigest": content_digest, "publishId": publish_id, "cohorts": windows,
+                             "approvalRef": approval_ref, "requestId": request_id}))
+
+
+def accountant_boundary(s) -> dict:
+    """The three fields the pin contract takes, from the schedule itself."""
+    return {"kind": "accountant_boundary", "ref": s["approval"]["ref"], "scheduleRef": s["id"]}
+
+
+def boundary_refusal(s, schedule_ref, *, stepups, trusted):
+    """None when schedule `s` holds the approval of its market's accountant, given for this schedule and unchanged
+    since, else a code. The approver must be that accountant now, and never a founder."""
+    a = s.get("approval") if isinstance(s, dict) else None
+    if not isinstance(a, dict) or a.get("kind") != "accountant_boundary" or not all(
+            isinstance(a.get(k), str) for k in ("ref", "approvedBy", "stepUpRef", "requestId")):
+        return "approval_missing"
+    if not trusted.accountant_name(s.get("countryCode"), a["approvedBy"]) or trusted.founder_login(a["approvedBy"]):
+        return "approval_invalid"
+    statement = approval_statement(s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"),
+                                   s.get("publishId"), s.get("cohorts"), a["ref"], a["requestId"])
+    same = s.get("id") == schedule_ref == schedule_id(a["requestId"])
+    return None if same and stepups.spent_on(a["stepUpRef"], a["approvedBy"]) == statement else "approval_not_bound"
+
+
+def forward_refusal(s, approval, *, tenant_id, country, target_version, content_digest, publish_id, expected_version):
+    """None when schedule `s` (its approval already checked by `boundary_refusal`) is running and asks for exactly this
+    pin move, else a code. The scheduler stores that it is about to move the tenant before it calls the registry, and
+    only the scheduler judges the windows, the canary test and the soak: a call without that record is refused."""
+    moves = s.get("moves")
+    m = moves.get(tenant_id) if isinstance(moves, dict) else None
+    if approval != accountant_boundary(s) or not isinstance(m, dict) or m.get("status") != "moving" \
+            or m.get("fromVersion") != expected_version or (country, target_version, content_digest, publish_id) != (
+                s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"), s.get("publishId")):
+        return "approval_not_bound"
+    return {"scheduled": None, "held": "schedule_held"}.get(s.get("state"), "schedule_ended")
+
+
+def gives_first_version(s, *, tenant_id, country, cohort, now) -> bool:
+    """Whether schedule `s` may give this company its first version (ADR-0149): it names the company's market and
+    cohort, and either it is completed, or it waits for exactly this: the scheduler reached this cohort, found a company
+    without a pin and held (`tenant_unpinned`), this company is on the cohort's list and its window is still open."""
+    window = next((c for c in s["cohorts"] if c["cohort"] == cohort), None)
+    if s["countryCode"] != country or window is None:
+        return False
+    listed = tenant_id in s["rosters"].get(cohort, {}).get("tenants", ())
+    waits = s["state"] == "held" and s["holdReason"] == "tenant_unpinned" and listed
+    return s["state"] == "completed" or (waits and window["start"] <= now < window["end"])
 
 
 def action_statement(op, schedule_id, request_id, **refs) -> str:

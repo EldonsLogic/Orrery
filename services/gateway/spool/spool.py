@@ -94,10 +94,7 @@ def _under_one_page(fd: int | str) -> bool:
         finally:
             os.close(pinned)
     size = os.fstat(fd).st_size
-    try:
-        page = int.from_bytes(os.pread(fd, 18, 0)[16:], "big")
-    except OSError:  # then SQLite cannot open it either, and says so
-        page = 0
+    page = int.from_bytes(os.pread(fd, 18, 0)[16:], "big")  # an error is a failing look (#1034 L6), never "small"
     return size < max(65_536 if page == 1 else page, 512)
 
 
@@ -130,7 +127,7 @@ def _pin(path: str) -> int | None:
     wal = path.endswith("-wal")
     what, name = ("the -wal file", "wal") if wal else ("the database file", "main_file")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -373,13 +370,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._check_opened()
             try:  # `quick_check` has read the file, so the connection holds its `-wal`
                 found = os.stat(self.path + "-wal")
+                pinned_wal = None if wal is None else _identity(os.fstat(wal))  # #1034 L9: named as the -wal
             except FileNotFoundError:  # never seen: refused, without a marker, so the next start looks again
                 if self.state == STATE_STARTING:
                     self._stop_writer(STATE_CORRUPT, "wal_gone")
                 return
             except OSError as exc:  # item 13 of #947: not a raw `OSError`
                 raise MainFileUnseen.of("the -wal file", exc) from exc
-            if wal is not None and (found.st_dev, found.st_ino) != _identity(os.fstat(wal)):
+            if pinned_wal is not None and (found.st_dev, found.st_ino) != pinned_wal:
                 if self.state == STATE_STARTING:  # swapped during the open: the connection may hold the pinned one
                     self._stop_writer(STATE_CORRUPT, "wal_replaced")
                 return
@@ -388,7 +386,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
         except _Fail as exc:
             self._stop_writer(STATE_CORRUPT, str(exc))
-        except OSError as exc:  # any other look in here (an `fstat`, the size): ends the start as a failing look
+        except OSError as exc:  # the main file's `fstat`, `pread` or size look: ends the start as a failing look
             raise MainFileUnseen.of("the database file", exc) from exc
         finally:
             for fd in (main, wal):

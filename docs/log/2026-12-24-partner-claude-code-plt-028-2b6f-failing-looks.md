@@ -29,3 +29,10 @@ Not measured.
 
 ## Next step
 Eldon's line-by-line of this slice; then the slice with the item 6 patch (file written over in place). Founders' open answers: a full disk at a start after a crash, item 54, Q-927 (1) to (4).
+
+## Fix round 1 (review of b98d35f: 1 Medium, 9 Low)
+- Delegated to: implementation sub-agent, Claude Opus 5.5 (advisor consulted twice). Result: every point fixed or answered.
+- M1 (hard link at `-wal`/`-shm`): not changed, Eldon's choice; named in README 18 and the runbook gaps; one test holds today's behaviour; the two ways and their costs are in the PR text.
+- L6: a failing `pread` in `_under_one_page` now ends the start as a failing look (was swallowed). L9: the `-wal` pin's `fstat` is named as the `-wal`; `O_NOCTTY` at the pins.
+- L1, L5: tests for `journal_without_database` and the fresh start's pages. L2, L3, L4, L7, L8: README 18 and runbook text; every reason word checked against the code.
+- Tests: new file 22 OK; `test_plt_028_*` 458 OK under both locks; 7 breakages of the fixes, all red.

@@ -26,7 +26,7 @@ import test_plt_028_audit_spool_slice2b6e as e  # noqa: E402
 from gateway.spool import MainFileUnseen, SpoolFile  # noqa: E402
 
 FIELDS, TS = d.FIELDS, d.TS
-LOOKS = ("stat", "lstat", "open", "listdir", "fstat")
+LOOKS = ("stat", "lstat", "open", "listdir", "fstat", "pread")  # #1034 L6: `pread` too
 
 
 def unseen(pages: list) -> list:
@@ -66,7 +66,7 @@ class Case(e.Case):
 
         def wrap(name):
             def call(target, *a, **kw):
-                key = fds.get(target) if name == "fstat" else (target if ours(target) else None)
+                key = fds.get(target) if name in ("fstat", "pread") else (target if ours(target) else None)
                 if key is not None:
                     look(name, key)
                 result = real[name](target, *a, **kw)
@@ -117,6 +117,7 @@ class SweepTests(Case):
                     s.close()
                 self.assertEqual(len(unseen(pages)), 1, pages)
                 self.assertTrue(unseen(pages)[0].endswith("EIO"), pages)
+                self.assertEqual("the -wal file" in unseen(pages)[0], path.endswith("-wal"), pages)  # #1034 L9
                 self.assertNotIn(self.dir, unseen(pages)[0])  # no path in a page
                 self.assertEqual([p for p in pages if p[0] in ("corrupt", "failed_closed")], [])
                 self.no_marker()
@@ -193,6 +194,12 @@ class NamedLookTests(Case):
         self.start().close()
         self.assertEqual(self.start_ended(self.fails_at(self.dir, "listdir")), ["tenant: start: the folder: EIO"])
 
+    def test_a_failing_read_of_the_page_size(self) -> None:
+        """#1034 L6: a `pread` of the header that fails ends the start as a failing look; it is never judged small."""
+        self.old_file()
+        failing = mock.patch.object(os, "pread", side_effect=OSError(errno.EIO, "injected"))
+        self.assertEqual(self.start_ended(failing, store=self.fake_store()), ["tenant: start: the database file: EIO"])
+
     def test_only_the_wal_stat_fails_in_a_write(self) -> None:
         """Item 27: the file serves, the write is refused, one page names the `-wal`."""
         s = self.start()
@@ -250,6 +257,51 @@ class PlantedTests(Case):
         os.symlink(self.db + "-wal.target", self.db + "-wal")
         self.refused("wal_symlink")
 
+    def test_journal_without_database(self) -> None:
+        """#1034 L1: an orphan `-wal` or `-journal` on a fresh start (SQLite would delete or roll back from it): refused,
+        no main file created, the orphan untouched."""
+        for suffix in ("-wal", "-journal"):
+            with self.subTest(orphan=suffix):
+                self.clear()
+                Path(self.db + suffix).write_bytes(b"o" * 4096)
+                self.refused("journal_without_database")
+                self.assertFalse(os.path.exists(self.db))
+                self.assertEqual(Path(self.db + suffix).read_bytes(), b"o" * 4096)
+
+    def test_hard_links_at_the_wal_and_shm_pass(self) -> None:
+        """#1034 M1, held as it is today, an open choice for Eldon: a hard link planted at the `-wal` or `-shm` of an old
+        file passes, and SQLite writes into the linked file. Refusing `st_nlink != 1` would also stop a healthy start
+        after a hard-link backup. If he chooses refusal, this test turns into one that expects the new reason word."""
+        for suffix in ("-wal", "-shm"):
+            with self.subTest(at=suffix):
+                self.clear()
+                self.start().close()
+                victim = os.path.join(self.dir, "victim")
+                Path(victim).write_bytes(b"v" * 100)
+                if os.path.exists(self.db + suffix):
+                    os.unlink(self.db + suffix)
+                os.link(victim, self.db + suffix)
+                s = self.start()
+                s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+                self.assertEqual((s.state, s.reason), ("serving", ""))
+                s.close()  # only then is the victim read: opening it here would drop SQLite's locks on the -shm
+                self.no_marker()
+                self.assertNotEqual(Path(victim).read_bytes(), b"v" * 100)
+
+    def test_the_pins_open_no_terminal(self) -> None:
+        """#1034 L9: `O_NOCTTY` at both pins (a device needs root to plant, so only the flag is checked)."""
+        self.start().close()
+        real, flags = os.open, {}
+
+        def record(path, flag, *a, **kw):
+            flags.setdefault(os.path.basename(str(path)), flag)
+            return real(path, flag, *a, **kw)
+
+        with mock.patch.object(os, "open", record):
+            self.start().close()
+        for name in ("spool-tenant.db", "spool-tenant.db-wal"):
+            self.assertTrue(flags[name] & os.O_NOCTTY, name)
+
     def test_a_file_planted_at_the_create(self) -> None:
         """B1: without `O_EXCL` the planted bytes reach SQLite instead."""
         from gateway.spool import spool
@@ -301,8 +353,10 @@ class WalMissingAtStartTests(Case):
 
     def test_not_for_a_fresh_file_nor_after_a_clean_close(self) -> None:
         s = self.start()
+        first = [e for e, _ in s.pages]  # #1034 L5: the fresh start's own pages, before `s` is reused
         s.close()
         s = self.start()
+        self.assertNotIn("wal_missing_at_start", first)
         self.assertNotIn("wal_missing_at_start", [e for e, _ in s.pages])
 
 

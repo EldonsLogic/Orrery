@@ -31,6 +31,7 @@ _PATCH_OPS = frozenset({"add", "remove", "replace", "move", "copy", "test"})
 # Engine names, class names, SQL and traces must never be on the wire (ADR-0016).
 ENGINE_MARKERS = re.compile(r"frappe|erpnext|doctype|\btab[A-Z]|traceback|\bsql\b|\.py\b|site_config|/apps/",
                             re.IGNORECASE)
+_ENGINE = re.compile(r"frappe|erpnext", re.IGNORECASE)
 
 
 def _s(v, n=MAX_FIELD_CHARS) -> bool:
@@ -80,6 +81,16 @@ def _valid(ev: dict, custom_names=ALLOWED_CUSTOM_NAMES) -> bool:
     return False
 
 
+def _names_ours(out: dict, own) -> bool:
+    """The event holds one of `ENGINE_MARKERS`. In a chat text, a place that the runtime gave as the user's own words (`own`,
+    [start, end] pairs) may hold one ("Cairo Tables"), but never the engine's name. All else is checked as if `own` was empty."""
+    if not ENGINE_MARKERS.search(json.dumps(out, ensure_ascii=False)):
+        return False
+    if not own or _ENGINE.search(out["delta"]) or ENGINE_MARKERS.search(json.dumps({**out, "delta": ""}, ensure_ascii=False)):
+        return True
+    return any(not any(a <= m.start() and m.end() <= b for a, b in own) for m in ENGINE_MARKERS.finditer(out["delta"]))
+
+
 def sanitize(ev, custom_names=ALLOWED_CUSTOM_NAMES) -> dict | None:
     """Return a clean copy of an allow-listed event, or None when it must be dropped.
     Each endpoint passes its own Custom names, so the chat runtime can never emit update-stream events."""
@@ -90,7 +101,7 @@ def sanitize(ev, custom_names=ALLOWED_CUSTOM_NAMES) -> dict | None:
         if not _valid(ev, custom_names):
             return None
         out = {k: v for k, v in ev.items() if k not in ("rawEvent", "timestamp")}
-        if ENGINE_MARKERS.search(json.dumps(out, ensure_ascii=False)):
+        if _names_ours(out, out.pop("own", None) if out["type"] == "TEXT_MESSAGE_CONTENT" else None):
             return None
         return out
     except (TypeError, ValueError, RecursionError):

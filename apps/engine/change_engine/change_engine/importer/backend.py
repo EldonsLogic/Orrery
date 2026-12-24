@@ -16,6 +16,10 @@ from typing import Callable, ContextManager, Protocol
 from .errors import ImportFailure
 from .validation import MASTER_FIELDS, OPENING_FIELDS, canonical
 
+# Version of the business-key rules (Q-556 code folding and NFKC name keys). A store
+# holding records without this exact marker was keyed by other rules: fail closed.
+KEY_RULES_VERSION = "1"
+
 
 class ImportBackend(Protocol):
     """Trusted server dependency; no request may inject a backend or session.
@@ -43,6 +47,14 @@ class ImportBackend(Protocol):
     def write(self, tenant_id: str, company: str, entity: str, key: str, row: dict) -> None: ...
     def commit_batch(self, plan: dict, plan_hash: str, user_id: str) -> None: ...
     def record_failure(self, tenant_id: str, batch_id: str, plan_hash: str, code: str, *, user_id: str) -> None: ...
+    # Q-550 (a): staged parts of one opening claim, written inside transaction(); nothing posts from them.
+    def claim_parts(self, tenant_id: str, company: str) -> dict | None: ...
+    def stage_part(self, tenant_id: str, company: str, batch_id: str, context: dict,
+                   number: int, of: int, digest: str, source: dict, *, user_id: str,
+                   confirmed_groups: list[str] | None = None) -> None: ...
+    def withdraw_parts(self, tenant_id: str, company: str, batch_id: str, user_id: str) -> None: ...
+    def batch_id_staged(self, tenant_id: str, batch_id: str) -> bool: ...
+    def opening_posted(self, tenant_id: str, company: str, batch_id: str) -> bool: ...
 
 
 class SQLiteImportBackend:
@@ -61,6 +73,34 @@ class SQLiteImportBackend:
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
         self.conn.row_factory = sqlite3.Row
+        try:
+            self._check_key_rules()
+        except BaseException:
+            self.conn.close()
+            raise
+        try:
+            self._create_tables()
+        except BaseException as exc:
+            self.conn.close()  # Eldon D8: a store that cannot be written (read-only, full) fails closed
+            if isinstance(exc, sqlite3.Error):
+                raise ImportFailure("IMP-RECOVERY") from None
+            raise
+        # Older offline databases keep their journal; missing source evidence fails
+        # closed on retries. Existing opening records are checked by claim_opening.
+        try:
+            self._stamp_key_rules()
+        except BaseException:
+            self.conn.close()
+            raise
+        try:
+            self._migrate(company_currencies)
+        except BaseException as exc:
+            self.conn.close()  # D8: a store that passes the marker and then cannot be migrated fails closed
+            if isinstance(exc, sqlite3.Error):
+                raise ImportFailure("IMP-RECOVERY") from None
+            raise
+
+    def _create_tables(self):
         self.conn.executescript("""
             CREATE TABLE IF NOT EXISTS import_companies (
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, currency TEXT NOT NULL,
@@ -84,13 +124,27 @@ class SQLiteImportBackend:
                 seq INTEGER PRIMARY KEY,
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, batch_id TEXT NOT NULL,
                 source_digest TEXT NOT NULL, pending_plan_hash TEXT NOT NULL,
-                group_ids_json TEXT NOT NULL, confirmed_by TEXT NOT NULL);
+                group_ids_json TEXT NOT NULL, confirmed_by TEXT NOT NULL, confirmed_at TEXT);
+            CREATE TABLE IF NOT EXISTS import_claims (
+                tenant_id TEXT NOT NULL, company TEXT NOT NULL, batch_id TEXT NOT NULL,
+                context_json TEXT NOT NULL, part_count INTEGER NOT NULL,
+                PRIMARY KEY (tenant_id, company), UNIQUE (tenant_id, batch_id));
+            CREATE TABLE IF NOT EXISTS import_claim_parts (
+                tenant_id TEXT NOT NULL, company TEXT NOT NULL, number INTEGER NOT NULL,
+                digest TEXT NOT NULL, source_json TEXT NOT NULL,
+                staged_by TEXT, confirmed_groups_json TEXT, confirmed_by TEXT, confirmed_at TEXT,
+                PRIMARY KEY (tenant_id, company, number));
+            CREATE TABLE IF NOT EXISTS import_claim_withdrawals (
+                seq INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, company TEXT NOT NULL,
+                batch_id TEXT NOT NULL, digests_json TEXT NOT NULL, user_id TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS import_meta (
+                name TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS import_failures (
                 seq INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, batch_id TEXT NOT NULL,
                 plan_hash TEXT NOT NULL, code TEXT NOT NULL, user_id TEXT NOT NULL);
         """)
-        # Older offline databases keep their journal; missing source evidence fails
-        # closed on retries. Existing opening records are checked by claim_opening.
+
+    def _migrate(self, company_currencies):
         with self.transaction():
             batch_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(import_batches)")}
             if "source_digest" not in batch_cols:
@@ -118,6 +172,12 @@ class SQLiteImportBackend:
                 self.conn.execute("ALTER TABLE import_distinct_confirmations_v2 RENAME TO import_distinct_confirmations")
             elif "pending_plan_hash" not in confirm_cols:
                 self.conn.execute("ALTER TABLE import_distinct_confirmations ADD COLUMN pending_plan_hash TEXT")
+            if "confirmed_at" not in {r[1] for r in self.conn.execute("PRAGMA table_info(import_distinct_confirmations)")}:
+                self.conn.execute("ALTER TABLE import_distinct_confirmations ADD COLUMN confirmed_at TEXT")
+            part_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(import_claim_parts)")}
+            for column in ("staged_by", "confirmed_groups_json", "confirmed_by", "confirmed_at"):
+                if column not in part_cols:  # parts stored before this slice: sender and confirmation unknown
+                    self.conn.execute(f"ALTER TABLE import_claim_parts ADD COLUMN {column} TEXT")
             if "user_id" not in {r[1] for r in self.conn.execute("PRAGMA table_info(import_failures)")}:
                 # Keep historical failures whose actor was never captured.
                 self.conn.execute("ALTER TABLE import_failures ADD COLUMN user_id TEXT")
@@ -127,6 +187,39 @@ class SQLiteImportBackend:
                        ON CONFLICT(tenant_id, company) DO UPDATE SET currency=excluded.currency""",
                     (tenant_id, company, currency),
                 )
+
+    def _key_rules_marker(self):
+        tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "import_meta" not in tables:
+            return None
+        row = self.conn.execute("SELECT value FROM import_meta WHERE name='key_rules'").fetchone()
+        return row[0] if row else None
+
+    def _check_key_rules(self):
+        """Refuse, before any write, a store keyed by other rules (records without the marker, or another version)."""
+        with self.transaction():
+            marker = self._key_rules_marker()
+            if marker is not None and marker != KEY_RULES_VERSION:
+                raise ImportFailure("IMP-RECOVERY")
+            tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if (marker is None and "import_records" in tables
+                    and self.conn.execute("SELECT 1 FROM import_records LIMIT 1").fetchone()):
+                raise ImportFailure("IMP-RECOVERY")
+
+    def _stamp_key_rules(self):
+        """Stamp a store that still has no records; recheck under the write lock (another writer may have run).
+
+        Only an unmarked store is written; one that cannot be written (read-only) fails closed.
+        """
+        with self.transaction():
+            if (self._key_rules_marker() is None
+                    and self.conn.execute("SELECT 1 FROM import_records LIMIT 1").fetchone() is None):
+                try:
+                    self.conn.execute("INSERT OR IGNORE INTO import_meta VALUES ('key_rules', ?)", (KEY_RULES_VERSION,))
+                except sqlite3.Error:
+                    raise ImportFailure("IMP-RECOVERY") from None
+            if self._key_rules_marker() != KEY_RULES_VERSION:
+                raise ImportFailure("IMP-RECOVERY")
 
     def identity(self) -> dict:
         """Resolve the trusted session; callback errors never grant permissions."""
@@ -181,11 +274,12 @@ class SQLiteImportBackend:
     def record_distinct_confirmation(self, tenant_id: str, company: str, batch_id: str,
                                      source_digest: str, pending_plan_hash: str,
                                      group_ids: list[str], user_id: str) -> None:
-        """Append owner confirmation of near-duplicate name groups inside a transaction."""
+        """Append owner confirmation of near-duplicate name groups inside a transaction, with who and when."""
         self.conn.execute(
             """INSERT INTO import_distinct_confirmations
-               (tenant_id, company, batch_id, source_digest, pending_plan_hash, group_ids_json, confirmed_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (tenant_id, company, batch_id, source_digest, pending_plan_hash, group_ids_json, confirmed_by,
+                confirmed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
             (tenant_id, company, batch_id, source_digest, pending_plan_hash, canonical(sorted(group_ids)), user_id),
         )
 
@@ -237,8 +331,10 @@ class SQLiteImportBackend:
         legacy = self.conn.execute(f"""SELECT 1 FROM import_records
             WHERE tenant_id=? AND company=? AND entity IN ({placeholders}) LIMIT 1""",
                                    (tenant_id, company, *OPENING_FIELDS)).fetchone()
-        if legacy:
-            raise ImportFailure("IMP-OPENING-CONFLICT")
+        staging = self.conn.execute("SELECT batch_id FROM import_claims WHERE tenant_id=? AND company=?",
+                                    (tenant_id, company)).fetchone()
+        if legacy or (staging and staging[0] != batch_id):
+            raise ImportFailure("IMP-OPENING-CONFLICT")  # another opening, posted or still in parts
         try:
             self.conn.execute("INSERT INTO import_openings VALUES (?,?,?)", (tenant_id, company, batch_id))
         except sqlite3.IntegrityError:
@@ -272,6 +368,72 @@ class SQLiteImportBackend:
             self.conn.execute("INSERT INTO import_master_changes VALUES (?,?,?,?,?,?)",
                               (plan["tenant_id"], plan["batch_id"], change["entity"], change["key"],
                                canonical(change["before"]), canonical(change["after"])))
+
+    def claim_parts(self, tenant_id: str, company: str) -> dict | None:
+        """The company's claim in parts with its stored part sources (caller holds the transaction)."""
+        claim = self.conn.execute("SELECT * FROM import_claims WHERE tenant_id=? AND company=?",
+                                  (tenant_id, company)).fetchone()
+        if not claim:
+            return None
+        parts = {r["number"]: {"digest": r["digest"], "source": json.loads(r["source_json"]),
+                               "staged_by": r["staged_by"],
+                               "confirmation": None if r["confirmed_groups_json"] is None else
+                               {"groups": json.loads(r["confirmed_groups_json"]), "confirmed_by": r["confirmed_by"],
+                                "confirmed_at": r["confirmed_at"]}}
+                 for r in self.conn.execute("SELECT * FROM import_claim_parts WHERE tenant_id=? AND company=?",
+                                            (tenant_id, company))}
+        return {"batch_id": claim["batch_id"], "context": json.loads(claim["context_json"]),
+                "of": claim["part_count"], "parts": parts}
+
+    def stage_part(self, tenant_id: str, company: str, batch_id: str, context: dict,
+                   number: int, of: int, digest: str, source: dict, *, user_id: str,
+                   confirmed_groups: list[str] | None = None) -> None:
+        """Store one checked part, who sent it and, in the same row, the owner's confirmation of its
+        near-duplicate names (who and when; the time is the store's own). The first part opens the claim.
+        A posted opening refuses it. Withdraw deletes the row, so a confirmation never outlives its set."""
+        posted = self.conn.execute("SELECT 1 FROM import_openings WHERE tenant_id=? AND company=?",
+                                   (tenant_id, company)).fetchone()
+        placeholders = ",".join("?" for _ in OPENING_FIELDS)
+        legacy = self.conn.execute(f"""SELECT 1 FROM import_records
+            WHERE tenant_id=? AND company=? AND entity IN ({placeholders}) LIMIT 1""",
+                                   (tenant_id, company, *OPENING_FIELDS)).fetchone()
+        if posted or legacy:
+            raise ImportFailure("IMP-OPENING-CONFLICT")
+        try:
+            if not self.conn.execute("SELECT 1 FROM import_claims WHERE tenant_id=? AND company=?",
+                                     (tenant_id, company)).fetchone():
+                self.conn.execute("INSERT INTO import_claims VALUES (?,?,?,?,?)",
+                                  (tenant_id, company, batch_id, canonical(context), of))
+            confirmed = confirmed_groups is not None
+            self.conn.execute(
+                """INSERT INTO import_claim_parts (tenant_id, company, number, digest, source_json, staged_by,
+                       confirmed_groups_json, confirmed_by, confirmed_at)
+                   VALUES (?,?,?,?,?,?,?,?, CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
+                (tenant_id, company, number, digest, canonical(source), user_id,
+                 canonical(sorted(confirmed_groups)) if confirmed else None, user_id if confirmed else None,
+                 confirmed))
+        except sqlite3.IntegrityError:
+            raise ImportFailure("IMP-CONFLICT") from None
+
+    def withdraw_parts(self, tenant_id: str, company: str, batch_id: str, user_id: str) -> None:
+        """Record who withdrew which parts, then drop the unposted claim (caller holds the transaction)."""
+        digests = [r[0] for r in self.conn.execute(
+            "SELECT digest FROM import_claim_parts WHERE tenant_id=? AND company=? ORDER BY number", (tenant_id, company))]
+        self.conn.execute("INSERT INTO import_claim_withdrawals (tenant_id,company,batch_id,digests_json,user_id)"
+                          " VALUES (?,?,?,?,?)", (tenant_id, company, batch_id, canonical(digests), user_id))
+        self.conn.execute("DELETE FROM import_claim_parts WHERE tenant_id=? AND company=?", (tenant_id, company))
+        self.conn.execute("DELETE FROM import_claims WHERE tenant_id=? AND company=? AND batch_id=?",
+                          (tenant_id, company, batch_id))
+
+    def batch_id_staged(self, tenant_id: str, batch_id: str) -> bool:
+        """Whether any claim in parts of the tenant holds this batch id (caller holds the transaction)."""
+        return self.conn.execute("SELECT 1 FROM import_claims WHERE tenant_id=? AND batch_id=?",
+                                 (tenant_id, batch_id)).fetchone() is not None
+
+    def opening_posted(self, tenant_id: str, company: str, batch_id: str) -> bool:
+        """Whether this company's opening was posted under this batch id (caller holds the transaction)."""
+        return self.conn.execute("SELECT 1 FROM import_openings WHERE tenant_id=? AND company=? AND batch_id=?",
+                                 (tenant_id, company, batch_id)).fetchone() is not None
 
     def record_failure(self, tenant_id: str, batch_id: str, plan_hash: str, code: str, *, user_id: str) -> None:
         """Append a sanitized failed-attempt record with the authenticated actor."""

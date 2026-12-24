@@ -298,8 +298,9 @@ SETTABLE_PROPERTIES = {
         "type", "required", "unique", "maxLength", "precision", "min", "max", "options", "target", "computed",
         "readOnly", "labels", "default", "visibleToRoles",
     }),
-    # `options` on a relation is not a Blueprint property: it is the engine link target, which `frappe_backend` maps and
-    # the `/options` target checks in `_judge` guard (SEC-022 follow-up 4), so it stays settable.
+    # `options` on a relation is not a Blueprint property: it is the engine link target. This rule lets it through to the
+    # `/options` target checks in `_judge` (SEC-022 follow-up 4); the engine backend writes no relation `/options` and
+    # refuses it at plan (BPL-033 slice 2, `frappe_backend.WRITTEN_PROPERTIES`).
     "relation.set_property": frozenset({"labels", "target", "kind", "cardinality", "onDelete", "required", "options"}),
 }
 # The kinds that carry `params.property` (contract: a pointer below the subject, pattern `^(/[^/]+)+$`). `_segs` drops
@@ -1230,8 +1231,18 @@ class ChangeEngineAdapter:
             unrollable = found if found is not None else {""}
         unrollable_marked = False
         trial: SiteRecord | None = copy.deepcopy(site)  # the site as each reorder finds it (9.4 item 6)
-        for step in artifact["steps"]:
+        # BPL-033 fix round 2 (Eldon 18, 25 on #938): a default the engine would refuse, judged on each field as the
+        # earlier steps leave it, and through the stored inverse (its rollback), read on the engine before any write.
+        refusals = getattr(self.frappe_backend, "default_refusals", None) if self.frappe_backend is not None else None
+        inverse_steps = inverse.get("steps") if isinstance(inverse, dict) else None
+        bad_defaults: set[int] = (
+            refusals(site.tenant_id, artifact["steps"], inverse_steps if isinstance(inverse_steps, list) else None)
+            if callable(refusals) else set()
+        )
+        for index, step in enumerate(artifact["steps"]):
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
+            if index in bad_defaults and disp in ("ok", "gated"):
+                disp, reason = "blocked", "unsupported_value_type"
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
@@ -1505,7 +1516,24 @@ class ChangeEngineAdapter:
                 # a restore never inserts a value that is already active (it would key two options alike)
                 return "blocked", "subject_exists", ddl
 
-            reason = (
+            # BPL-033: a step the engine backend would build only in part (an inline relation, a relation that is not one
+            # reference, a report with no entity) is blocked here, so the plan does not promise what apply refuses. A
+            # restore of what the record retained (equal definition, checked above) is judged on the engine at readiness
+            # instead, where the backend lets through only what the engine still holds (Eldon's change 1 on #917).
+            unbuilt_code = self._unbuilt_code(step) if held is None else None
+            if (
+                unbuilt_code is None
+                and held is None
+                and kind == "report.upsert"
+                and isinstance(elem, dict)
+                and elem != defn
+                and self._unbuilt_code({**step, "params": {**params, "definition": elem}})
+            ):
+                # BPL-033 (#917 round 2): replacing a report the record holds with no entity (a legacy site) could not be
+                # undone (its restore would deploy a report with no entity), so a later failure would lock the site.
+                unbuilt_code = "unsupported_value_type"
+            reason = ("blocked", unbuilt_code) if unbuilt_code else self._engine_field_reason(site, step)
+            reason = reason or (
                 self._storage_reason(segs, defn)
                 if ddl != "none" or kind in ("field.add", "entity.add")
                 else None
@@ -1519,18 +1547,53 @@ class ChangeEngineAdapter:
         elif kind.endswith((".quarantine", ".disable")):
             if elem is _MISSING:
                 return "blocked", "subject_missing", ddl
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: judged on the element the record holds
+            if unbuilt_code:
+                return "blocked", unbuilt_code, ddl
             if kind == "role.disable":
                 members = self.store.get_members(site.tenant_id)
                 if any(segs[1] in m["roleIds"] and m["status"] == "active" for m in members.values()):
                     return "blocked", "subject_in_use", ddl
         elif kind != "settings.set" and elem is _MISSING:
             return "blocked", "subject_missing", ddl
+        if kind.endswith("set_property"):
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: a property the engine backend does not write
+            if unbuilt_code and not self._engine_holds_value(site, step):  # fix round 1 (M4): unless already held
+                return "blocked", unbuilt_code, ddl
 
+        engine_reason = self._engine_field_reason(site, step) if kind.endswith(("set_property", "quarantine")) else None
+        if engine_reason:
+            return engine_reason[0], engine_reason[1], ddl
         if ddl == "semantic":
             return "gated", "storage_not_additive", ddl
         if support == "gated":
             return "gated", "protected_subject", ddl
         return "ok", None, ddl
+
+    def _engine_field_reason(self, site: SiteRecord, step: dict[str, Any]) -> tuple[str, str] | None:
+        """BPL-033 slice 2: the engine backend's plan answer for a field or relation add, set_property or quarantine, read on
+        the engine with execute's own checks (a field the adapter did not place, a /unique it does not hold), or None."""
+        inspect = getattr(self.frappe_backend, "inspect_property_plan", None) if self.frappe_backend is not None else None
+        kind = step["kind"]
+        if not callable(inspect) or not kind.startswith(("field.", "relation.")):
+            return None
+        return inspect(site.tenant_id, step) if kind.endswith((".add", "set_property", "quarantine")) else None
+
+    def _engine_holds_value(self, site: SiteRecord, step: dict[str, Any]) -> bool:
+        """BPL-033 fix round 1 (M4): the engine backend's read of whether the engine field already holds the value a
+        refused `set_property` sets (`engine_holds_value`); execute then writes nothing. False with no such backend."""
+        holds = getattr(self.frappe_backend, "engine_holds_value", None) if self.frappe_backend is not None else None
+        return bool(callable(holds) and holds(site.tenant_id, step))
+
+    def _writes_nothing(self, step: dict[str, Any]) -> bool:
+        """A step the engine backend ran without writing (`writes_nothing`): its undo puts back the record alone."""
+        nothing = getattr(self.frappe_backend, "writes_nothing", None) if self.frappe_backend is not None else None
+        return bool(callable(nothing) and nothing(step))
+
+    def _unbuilt_code(self, step: dict[str, Any], element: Any = None) -> str | None:
+        """BPL-033: the engine backend's reason for a step it would build only in part (`unbuilt_reason`), or None."""
+        unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
+        return unbuilt(step, element if isinstance(element, dict) else None) if callable(unbuilt) else None
 
     @staticmethod
     def _order_is_active(trial: SiteRecord | None, step: dict[str, Any]) -> bool:
@@ -2079,6 +2142,7 @@ class ChangeEngineAdapter:
                     comp_fault = err_code == "recovery_required"
                 break
             entry_j["executed"] = True
+            entry_j["wroteNothing"] = self._writes_nothing(step)  # BPL-033 fix round 1 (M4): its undo writes nothing
             entry["status"] = "applied"
             # BPL-033: the durable journal lists a step only once it took effect (contract 15.1: a step that failed
             # before taking effect is not listed). The in-memory journal above already counts the step as executed, so
@@ -2196,7 +2260,18 @@ class ChangeEngineAdapter:
                     if guard is not None:
                         guard()
                     self.store.append_journal(site.tenant_id, entry["artifactId"], entry["seq"], "compensate")
-                    self._exec(site, self._undo_for(entry, counterpart, used), persist_storage=True, guard=guard)
+                    undo = self._undo_for(entry, counterpart, used)
+                    retained = site.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
+                    if retained is not None:
+                        # BPL-033 (Eldon's D3 on #917): the record puts back the definition the site put aside, so the
+                        # engine runs the undo with that one too, never the stored inverse's (a change of `provenance`
+                        # alone never reaches the site, so the two can differ). Every execute check runs on it.
+                        undo = {**undo, "params": {**(undo.get("params") or {}),
+                                                   "definition": copy.deepcopy(retained["definition"])}}
+                    # BPL-033 fix round 1 (M4): a step that wrote nothing on the engine (it already held the value) is
+                    # undone on the record alone; the export-hash compare below still checks the record came back.
+                    record_only = bool(entry.get("wroteNothing")) and undo["kind"] == entry["step"]["kind"]
+                    self._exec(site, undo, persist_storage=not record_only, guard=guard)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"
@@ -2268,9 +2343,6 @@ class ChangeEngineAdapter:
                             member["status"] = "disabled"
                             disabled += 1
 
-                if self.frappe_backend is not None:
-                    self.frappe_backend.sync_members(tenant, inp["members"], inp["mode"], members)
-
                 result = {
                     "syncVersion": inp["syncVersion"],
                     "created": created,
@@ -2283,6 +2355,11 @@ class ChangeEngineAdapter:
                 if not self.store.set_sync_version(tenant, inp["syncVersion"]):
                     raise AdapterError("stale_sync_version")
                 self.store.replace_members(tenant, members)
+                # BPL-033: the engine Users are written last, after both compare-and-set checks passed. The engine commits
+                # on its own connection, so a lost key found after that write would leave Users (and their roles) the
+                # store rolled back; a failed engine write raises here and rolls the three store writes back.
+                if self.frappe_backend is not None:
+                    self.frappe_backend.sync_members(tenant, inp["members"], inp["mode"], members)
             site.sync_version = inp["syncVersion"]
             self._repair_state_copy(tenant)  # the store has committed: mirror it (compare-and-set, never an older state)
             return result, False

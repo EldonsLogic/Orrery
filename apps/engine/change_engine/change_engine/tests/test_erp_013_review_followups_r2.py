@@ -223,10 +223,10 @@ def test_cafe_nfd_lone_accepted_verbatim_and_nfd_vs_nfc_refused_as_imp_duplicate
     # Incoming NFC twin against stored NFD master gives IMP-DUPLICATE.
     refuses(importer, batch({"Customer": [{"customer_name": CAFE_NFC}]}, batch_id="cafe-stored-dup"), "IMP-DUPLICATE")
     assert backend.records("tenant-a", "Synthetic Trading") == before
-    # Non-NFC + safe mark twin also collides as IMP-DUPLICATE.
+    # Non-NFC twin of an account name also collides as IMP-DUPLICATE.
     refuses(importer, batch({"Account": [
         {"account_name": CAFE_NFC, "account_type": "Other"},
-        {"account_name": f"{CAFE_NFD}\u200f", "account_type": "Other"},
+        {"account_name": CAFE_NFD, "account_type": "Other"},
     ]}, batch_id="cafe-mark-dup"), "IMP-DUPLICATE")
 
 
@@ -261,15 +261,15 @@ def test_combining_hamza_madda_and_vocalised_tanween_kasra_accepted_verbatim(bac
     ]}, batch_id="madda-dup"), "IMP-DUPLICATE")
 
 
-def test_nfkc_not_applied_to_names(backend):
+def test_nfkc_name_twins_are_refused(backend):
+    """Q-556 answer: names equal under NFKC are twins (was the recorded residual, accepted)."""
     importer = OpeningImporter(backend)
     datasets = {"Account": [
         {"account_name": "Cash", "account_type": "Other"},
         {"account_name": "\uff23\uff41\uff53\uff48", "account_type": "Other"},
     ]}
-    assert apply(importer, batch(datasets, batch_id="nfkc-names"))["status"] == "applied"
-    names = {r["row"]["account_name"] for r in backend.records("tenant-a", "Synthetic Trading")}
-    assert names == {"Cash", "\uff23\uff41\uff53\uff48"}
+    refuses(importer, batch(datasets, batch_id="nfkc-names"), "IMP-DUPLICATE")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
 
 
 class _ShiftyDict(dict):

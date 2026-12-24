@@ -5,6 +5,7 @@ CODES = {
     "PU-002": "cohorts or windows are not valid",
     "PU-011": "this person or service may not take this action",
     "PU-012": "step-up authentication is missing or stale",
+    "PU-013": "the roll-back has no valid founder approval for this schedule",
     "PU-020": "the schedule's state does not allow this action",
     "PU-021": "target version is not allowed",
     "PU-022": "schedule not found",

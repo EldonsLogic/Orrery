@@ -31,10 +31,16 @@ class SliceTwoWrites:
         if self.stream != "tenant":
             raise RecordRefused("preauth has no write_through rows")
         self._check_ids(audit_id, tenant_id)
+        if not self._held_by_read(audit_id, tenant_id):  # a fast refusal only: tx3 decides under the writer lock
+            self._check_issued(audit_id)
+        begun: bool | None = None  # None: tx3 has not decided
 
         def tx3(conn: sqlite3.Connection) -> int:
+            nonlocal begun
+            begun = self._take_read_or_spend(audit_id, tenant_id)  # after any rollback's undo (fix round 1, H2)
             self._admit(conn, "T", tenant_id, audit_id)
             self._audit_id_unused(conn, audit_id)
+            self._ledger.on_commit(lambda: self._ledger.free_place(audit_id, tenant_id))  # its place, held or own
             return self._append(conn, "outcome", audit_id, tenant_id, "write_through", record)
 
         try:
@@ -43,7 +49,8 @@ class SliceTwoWrites:
                 raise RecordRefused("unknown_after_restart is written by recovery only")
             return self._transaction("tx3", tx3)
         finally:  # written or 503 with no data: the read is over, so its 5.4 place is free
-            self.end_read(audit_id, tenant_id)
+            if begun is not False:  # never a place that another request's read holds under this id
+                self.end_read(audit_id, tenant_id)
 
     def write_aggregate(self, tenant_id: str, window_start: str, window_end: str, counts: Mapping[str, Any]) -> int:
         """TX4: one `aggregate` record (class `band`) for a tenant, or the platform with `tenant_id = ''`."""
@@ -77,10 +84,15 @@ class SliceTwoWrites:
         error says whether it is already in `refusal_counts()`. A token is not given back if the write then fails.
 
         An id that already has an intent is refused; how the caller records a refusal found after TX1 is open (#825 L3).
+        The id of a read that `begin_read` holds for this tenant is taken over, as path R does (fix round 1, H1; (P),
+        Q-938): the commit ends that read and frees its place, and TX3 then refuses the id. `record_security_refusal`
+        ends the read also when nothing is written.
         """
         if not isinstance(code, str) or code not in SECURITY_REFUSALS:
             raise RecordRefused(f"{code!r} is not in SECURITY_REFUSALS")
         self._check_ids(audit_id, tenant_id)
+        if not self._held_by_read(audit_id, tenant_id):  # a fast refusal only: tx12 decides under the writer lock
+            self._check_issued(audit_id)
         record = rows.security_fields(fields, verified=self.stream == "tenant")
         record["error_code"] = code
 
@@ -89,6 +101,8 @@ class SliceTwoWrites:
         self._reserve_security(tenant_id, source)
 
         def tx12(conn: sqlite3.Connection) -> int:
+            if self._take_read_or_spend(audit_id, tenant_id):  # fix round 1, H1: the refusal ends the held read
+                self._ledger.on_commit(lambda: self._ledger.free_place(audit_id, tenant_id))
             self._admit(conn, "S", tenant_id, audit_id, source)
             self._ledger.on_commit(lambda: committed.append(True))
             self._audit_id_unused(conn, audit_id)
@@ -129,6 +143,7 @@ class SliceTwoWrites:
             self._ring.install(new_key_id, pair)  # safe: no row of this file is under new_key_id
             installed = True
             seq = self._append(conn, "key_rotation", None, "", "band", {KEY_ROTATION_NEW_KEY_FIELD: new_key_id})
+            conn.execute("INSERT INTO used_keys (key_id) VALUES (?)", (new_key_id,))  # Q-925 (a)
             conn.execute("UPDATE checkpoint SET active_key_id = ? WHERE one = 1", (new_key_id,))
             self._ledger.on_commit(lambda: setattr(self, "_source_key", pair[1]))
             return seq
@@ -141,7 +156,7 @@ class SliceTwoWrites:
             raise
 
     def key_id_used(self, key_id: str) -> bool:
-        """True if `key_id` is the active key or any retained row of this file is under it."""
+        """True if `key_id` is the active key, or was ever active in this file (`used_keys`, Q-925 (a))."""
         with self._writer_lock:
             if self._conn is None:
                 raise SpoolNotServing(self.state)
@@ -149,11 +164,12 @@ class SliceTwoWrites:
 
     @staticmethod
     def _key_used(conn: sqlite3.Connection, key_id: str) -> bool:
-        # Retained rows only: every key ever active has at least its own key_rotation record under it, so this holds
-        # while nothing is pruned (pruning is a later slice and must keep this refusal).
+        """Q-925, option (a): `used_keys` holds every key id that was ever active in this file and is never pruned, so a
+        key id stays refused after TX5 has deleted its last row, also after a restart. The rows are searched too: step 4
+        refuses a file whose rows name a key that `used_keys` lacks, so they only back the table up."""
         return conn.execute(
-            "SELECT 1 FROM records WHERE key_id = ? UNION ALL SELECT 1 FROM open_intents WHERE key_id = ? LIMIT 1",
-            (key_id, key_id),
+            "SELECT 1 FROM used_keys WHERE key_id = ? UNION ALL SELECT 1 FROM records WHERE key_id = ? "
+            "UNION ALL SELECT 1 FROM open_intents WHERE key_id = ? LIMIT 1", (key_id, key_id, key_id),
         ).fetchone() is not None
 
     def active_key_id(self) -> str:

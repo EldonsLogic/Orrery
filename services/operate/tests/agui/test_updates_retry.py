@@ -192,24 +192,27 @@ def test_the_place_the_feed_has_scanned_to_does_not_pass_over_an_undecided_item(
     assert ids(evs) == ["thr_1", "thr_2", "thr_3"]
 
 
-@pytest.mark.parametrize("where", ["authorizer", "resolver"])
+@pytest.mark.parametrize("where", ["authorizer", "just before the frame", "resolver"])
 def test_a_question_that_was_not_asked_because_of_others_never_uses_up_the_tries(make, where):
     """More calls hang in the process than it bears. The item waits longer than `undecided_tries` and is not lost."""
     deps, store = make()
-    left = [7]
+    calls, crowded = [], [7]
 
-    def crowded(*args):
-        left[0] -= 1
-        if left[0] >= 0:
+    def answer(real, *args):
+        calls.append(1)
+        if crowded[0] and (where != "just before the frame" or len(calls) % 2 == 0):  # the item's own question passes
+            crowded[0] -= 1
             raise NotAsked("too many calls are stuck in this process")
-        return allow_all(*args) if where == "authorizer" else resolve(*args)
+        return real(*args)
 
     events = MemoryStore()
     emit(events, "thread")
-    feed = OutboxNotificationFeed(events, crowded if where == "resolver" else resolve)
-    cfg = cfg_for(feed, undecided_tries=2, **({"authorize": crowded} if where == "authorizer" else {}))
+    if where == "resolver":
+        cfg = cfg_for(OutboxNotificationFeed(events, lambda *a: answer(resolve, *a)), undecided_tries=2)
+    else:
+        cfg = cfg_for(OutboxNotificationFeed(events, resolve), undecided_tries=2, authorize=lambda *a: answer(allow_all, *a))
     evs, _ = collect(updates(deps, cfg=cfg, polls=9))
-    assert ids(evs) == ["thr_1"] and cfg.given_up_count == 0 and reasons(store) == []
+    assert ids(evs) == ["thr_1"] and crowded == [0] and cfg.given_up_count == 0 and reasons(store) == []
 
 
 @pytest.mark.parametrize("asked,sent", [(2, []), (3, ["notification.new"])])

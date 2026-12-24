@@ -117,7 +117,8 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     const link = nav.current?.querySelector('[aria-current="page"]');
     if (!box || !link) return;
     const [seen, open] = [box.getBoundingClientRect(), link.getBoundingClientRect()];
-    if (open.bottom > seen.bottom || open.top < seen.top) box.scrollTop += open.top - seen.top - seen.height / 2;
+    // Two rows of room below: "More pages below" (MenuBelow.tsx) may still appear there and takes them.
+    if (open.bottom + 2 * open.height > seen.bottom || open.top < seen.top) box.scrollTop += open.top - seen.top - seen.height / 2;
   }, [pathname]);
   const product = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;

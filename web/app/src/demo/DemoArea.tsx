@@ -20,6 +20,15 @@ const OWNER: SessionState = {
   memberships: [{ tenantId: 'demo', name: '', status: 'active' }],
 };
 
+// Tells the other open tabs of this browser that the visit ended. It holds no word of the visit and is gone again at once.
+const LEFT = 'seshna.demo.left';
+function tellOtherTabs(): void {
+  try {
+    localStorage.setItem(LEFT, '1');
+    localStorage.removeItem(LEFT);
+  } catch { /* no storage: another tab asks for the session itself when it is looked at */ }
+}
+
 /**
  * The block above every demo screen: one short line that this is a demo, with what is kept, for how long and where to get
  * help under "More", with Sign out; Start again; then the line that says whose data the page shows. Both ask once more first.
@@ -41,6 +50,7 @@ export function DemoNotice() {
     if (!(await demoLeave(what === 'restart' ? 'restart' : 'sign-out'))) setStep('error');
     else {
       forgetVisit();
+      tellOtherTabs();
       window.location.assign(what === 'restart' ? '/chat/' : '/demo/');
     }
   };
@@ -83,7 +93,11 @@ export function DemoNotice() {
   );
 }
 
-/** Shows what is inside only to a signed-in visitor (ADR-0141); a visitor without a session goes to the sign-in page. */
+/**
+ * Shows what is inside only to a signed-in visitor (ADR-0141); a visitor without a session goes to the sign-in page. On a shared
+ * computer a page that was drawn before must not come back for the next person: with the Back button, in another tab that is
+ * still open, or in one that is looked at again after the session ended.
+ */
 export function DemoGate({ children }: { children: ReactNode }) {
   const t = useTranslations('demo');
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -94,7 +108,36 @@ export function DemoGate({ children }: { children: ReactNode }) {
       if (s && !s.signedIn) window.location.replace('/demo/');
       else setState(s ? 'ready' : 'error');
     });
-    return () => abort.abort();
+    const afresh = () => {
+      setState('loading'); // what was drawn is gone before the page is read again
+      window.location.reload();
+    };
+    const back = (e: PageTransitionEvent) => {
+      if (e.persisted) afresh();
+    };
+    const left = (e: StorageEvent) => {
+      if (e.key !== LEFT || !e.newValue) return;
+      forgetVisit(); // each tab keeps its own records
+      afresh();
+    };
+    const looked = () => {
+      if (document.visibilityState !== 'visible') return;
+      void demoSession(abort.signal).then((s) => {
+        if (abort.signal.aborted || !s || s.signedIn) return;
+        forgetVisit();
+        setState('loading');
+        window.location.replace('/demo/');
+      });
+    };
+    window.addEventListener('pageshow', back);
+    window.addEventListener('storage', left);
+    document.addEventListener('visibilitychange', looked);
+    return () => {
+      abort.abort();
+      window.removeEventListener('pageshow', back);
+      window.removeEventListener('storage', left);
+      document.removeEventListener('visibilitychange', looked);
+    };
   }, []);
   if (state === 'ready') return children;
   return (

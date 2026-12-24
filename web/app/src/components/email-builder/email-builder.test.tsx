@@ -17,7 +17,7 @@ import {
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
-    <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder }} timeZone="UTC" onError={(e) => { throw e; }}>
+    <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder, shell: (locale === 'ar' ? ar : en).shell }} timeZone="UTC" onError={(e) => { throw e; }}>
       {el}
     </NextIntlClientProvider>,
   );

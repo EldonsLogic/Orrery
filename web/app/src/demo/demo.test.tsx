@@ -15,7 +15,7 @@ import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { SideNav } from '../components/shell/SideNav';
 import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS } from './api';
-import { DemoNotice } from './DemoArea';
+import { DemoGate, DemoNotice } from './DemoArea';
 import { DemoSignIn } from './DemoSignIn';
 import { TestPhone } from './TestPhone';
 
@@ -293,6 +293,65 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     vi.stubGlobal('fetch', reply(200, {}));
     await act(async () => button(d[what].yes).click());
     expect(sessionStorage.length).toBe(0);
+  });
+
+  describe('a page that was drawn before', () => {
+    const go = { reload: vi.fn(), replace: vi.fn(), assign: vi.fn() };
+    beforeEach(async () => {
+      Object.values(go).forEach((f) => f.mockReset());
+      vi.stubGlobal('location', { ...window.location, ...go });
+      vi.stubGlobal('fetch', reply(200, { signedIn: true }));
+      sessionStorage.setItem('seshna.demo.records.v1', '{}');
+      await mount(<DemoGate><p>Al Noor Trading</p></DemoGate>, locale);
+      expect(host.textContent).toContain('Al Noor Trading');
+    });
+    const looks = (state: 'visible' | 'hidden') => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+      return act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    };
+
+    it('is gone at once and read again when the Back button brings it back', async () => {
+      await act(async () => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+      expect(host.textContent).toContain('Al Noor Trading'); // a page that was just opened
+      await act(async () => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      expect(host.textContent).not.toContain('Al Noor Trading');
+      expect(go.reload).toHaveBeenCalledTimes(1);
+    });
+    it('is gone in another tab, with the records typed there, once this visit ended', async () => {
+      await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'another', newValue: '1' })));
+      expect(host.textContent).toContain('Al Noor Trading');
+      await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'seshna.demo.left', newValue: '1' })));
+      expect(host.textContent).not.toContain('Al Noor Trading');
+      expect(sessionStorage.length).toBe(0);
+      expect(go.reload).toHaveBeenCalledTimes(1);
+    });
+    it('asks for the session again when it is looked at, and leaves without one', async () => {
+      await looks('visible');
+      expect(host.textContent).toContain('Al Noor Trading');
+      vi.stubGlobal('fetch', reply(500, {}));
+      await looks('visible');
+      expect(host.textContent).toContain('Al Noor Trading'); // no answer is no reason to throw a visitor out
+      vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+      await looks('hidden');
+      expect(go.replace).not.toHaveBeenCalled();
+      await looks('visible');
+      expect(host.textContent).not.toContain('Al Noor Trading');
+      expect(go.replace).toHaveBeenCalledWith('/demo/');
+      expect(sessionStorage.length).toBe(0);
+    });
+  });
+
+  it.each(['restart', 'signOut'] as const)('tells the other tabs that the visit ended, and leaves no trace of that (%s)', async (what) => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn() });
+    vi.stubGlobal('fetch', reply(200, {}));
+    const told = vi.spyOn(Storage.prototype, 'setItem');
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d[what].open).click());
+    expect(told).not.toHaveBeenCalled();
+    await act(async () => button(d[what].yes).click());
+    expect(told).toHaveBeenCalledWith('seshna.demo.left', '1');
+    expect(localStorage.getItem('seshna.demo.left')).toBeNull();
+    told.mockRestore();
   });
 
   it('shows the code, says it proves nothing, and fetches the next one in time', async () => {

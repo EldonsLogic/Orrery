@@ -150,6 +150,16 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
 
   const { claims, memberships, displayName } = session;
   const noWorkspace = !memberships.some((m) => m.status === 'active');
+  const menu = (
+    <SideNav
+      claims={claims}
+      buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
+      onNavigate={() => {
+        setDrawer(false);
+        setRail(false);
+      }}
+    />
+  );
   return (
     <UpdatesProvider port={updatesPort} enabled={!noWorkspace && !demo}>
       <div className={styles.root}>
@@ -178,7 +188,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
         </header>
         <div className={styles.body}>
           <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={demo ? 'full' : rail ? 'expanded' : 'collapsed'}>
-            <div ref={navInner} className={styles.navInner}>
+            <div className={styles.navInner}>
               <button
                 ref={railToggle}
                 type="button"
@@ -190,15 +200,13 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
                 <Icon name={rail ? 'railCollapse' : 'railExpand'} size="md" />
                 <span className={styles.switcherLabel}>{t(rail ? 'nav.collapse' : 'nav.expand')}</span>
               </button>
-              <SideNav
-                claims={claims}
-                buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
-                onNavigate={() => {
-                  setDrawer(false);
-                  setRail(false);
-                }}
-              />
-              {demo ? <MenuBelow box={navInner} /> : null}
+              {/* The demo's menu scrolls in a box of its own, so the button below it covers no page of the menu. */}
+              {demo ? (
+                <>
+                  <div ref={navInner} className={styles.navScroll}>{menu}</div>
+                  <MenuBelow box={navInner} />
+                </>
+              ) : menu}
             </div>
           </div>
           <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} data-notice={demo || undefined} inert={drawer}>

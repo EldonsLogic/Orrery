@@ -20,7 +20,7 @@ function mount() {
   document.body.append(host);
   root = createRoot(host);
   act(() => root!.render(
-    <NextIntlClientProvider locale="en" messages={{ emailBuilder: T }} timeZone="UTC">
+    <NextIntlClientProvider locale="en" messages={{ emailBuilder: T, shell: en.shell }} timeZone="UTC">
       <Builder initial={templates[0]!} userName="Sample Person" roleIds={['owner']} />
     </NextIntlClientProvider>,
   ));

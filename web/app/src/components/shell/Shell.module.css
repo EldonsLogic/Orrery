@@ -862,9 +862,7 @@
   }
 
   .navWrap[data-rail='full'] .navInner {
-    display: block;
     inline-size: auto;
-    overflow-y: auto;
   }
 
   .navWrap[data-rail='full'] .railToggle {
@@ -873,22 +871,38 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .navWrap[data-rail='full'] .navInner {
+  .navScroll {
     scroll-behavior: smooth;
   }
 }
 
-.menuBelow {
-  position: sticky;
-  inset-block-end: 0;
+.navWrap[data-rail='full'] .navInner {
   display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: visible;
+}
+
+.navScroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  /* room inside the box for the focus ring and the mark of the open page */
+  margin: calc(var(--space-1) * -1);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menuBelow {
+  display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: var(--control-md);
-  margin-block-start: var(--space-1);
+  margin-block-start: var(--space-2);
   border: var(--border-width) solid var(--color-border-control);
   border-radius: var(--radius-sm);
   background: var(--color-surface);

@@ -16,8 +16,11 @@ import { fixtureRequests } from '../../factory/fixture';
 import { actionState } from '../../factory/model';
 import { fixturePort } from '../../factory/port';
 import { ReviewActions } from '../factory/ReviewActions';
+import { Builder } from '../email-builder/Builder';
+import { templates } from '../email-builder/fixture';
 import { conversations } from '../inbox/fixture';
 import { ConversationList } from '../inbox/InboxViews';
+import { OutcomeAlert } from '../packpublish/PackDetail';
 import { accessFor } from '../payroll/access';
 import { ExportIndex } from '../payroll/ExportViews';
 import { RecordPageScreen } from '../records/DemoScreens';
@@ -113,12 +116,23 @@ describe('menu', () => {
     Object.defineProperties(box, { scrollHeight: { value: 1200 }, clientHeight: { value: 700 }, scrollBy: { value: by } });
     const moved = (top: number) => act(async () => { box.scrollTop = top; box.dispatchEvent(new Event('scroll')); });
     await moved(0);
+    expect(box.contains(more()!)).toBe(false); // beside the part that scrolls, so it covers no page of the menu
     act(() => more()!.click());
     expect(by).toHaveBeenCalledWith(expect.objectContaining({ top: expect.any(Number) }));
     expect(by.mock.calls[0]![0].top).toBeGreaterThan(300);
     expect(await axeClean()).toEqual([]);
     await moved(500);
     expect(more()).toBeUndefined(); // the end
+  });
+  it.each([[500, false], [630, true], [660, true], [900, true]])('brings the open page to the middle when it is below, or where the button may come (%i of 700)', async (top, moves) => {
+    path.now = '/inbox/';
+    const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.getAttribute('aria-current') === 'page' ? rect(100 + top, 36) : rect(100, 700);
+    });
+    await mount(<SessionProvider initial={session}><div id="app-nav"><SideNav claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
+    expect(host.querySelector('#app-nav')!.scrollTop).toBe(moves ? top - 350 : 0);
+    vi.restoreAllMocks();
   });
   it('opens the questions and the reminders only in the demo', () => {
     expect(() => RemindersPage()).not.toThrow();
@@ -149,6 +163,10 @@ describe('menu', () => {
 });
 
 describe('the line that says whose data this is', () => {
+  it('says of every page with samples that nothing there is saved or sent', () => {
+    const says = { en: 'Nothing here is saved or sent.', ar: 'لا يُحفظ أي شيء هنا ولا يُرسل.' };
+    for (const locale of ['en', 'ar'] as const) for (const g of ['more', 'team'] as const) expect(messages[locale].shell.group.notice[g]).toContain(says[locale]);
+  });
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
     for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team]] as const) {
@@ -199,6 +217,15 @@ describe('staff console', () => {
     expect(host.textContent).toContain(messages.en.demo.notice);
     expect(host.textContent!.split(messages.en.shell.group.notice.team)).toHaveLength(2); // once
     expect(host.textContent).toContain('inside');
+  });
+  it('claims no sign-in check that a judge never did', async () => {
+    const said = messages.en.console.session;
+    await mount(layout);
+    expect(host.textContent).toContain('inside');
+    expect(host.textContent).not.toContain(said.mfa);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    await mount(layout);
+    expect(host.textContent).toContain(said.mfa);
   });
   it('asks nothing without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
@@ -259,6 +286,30 @@ describe('pages that read differently online', () => {
     await settle();
     expect(host.textContent).toContain(messages[locale].shell.group.notSaved);
     expect(host.textContent).not.toContain(c.refusedTitle);
+  });
+  it.each(['en', 'ar'] as const)('a sample sign-off, a sample version and a sample campaign say that nothing was saved (%s)', async (locale) => {
+    const m = messages[locale];
+    for (const kind of ['signed', 'published'] as const) {
+      await mount(<OutcomeAlert outcome={{ kind }} />, locale);
+      expect(host.textContent).toBe(m.shell.group.notSaved);
+    }
+    await mount(<OutcomeAlert outcome={{ kind: 'error', code: 'unavailable' }} />, locale);
+    expect(host.textContent).toContain(m.console.packs.errors.unavailable);
+    const send = m.emailBuilder.send;
+    await mount(<Builder initial={templates[0]!} userName="Sample Person" roleIds={['owner']} />, locale);
+    await press(m.emailBuilder.step.send);
+    for (const [label, value] of [[send.segment, 'contacts_with_mobile'], [send.date, '2099-01-04'], [send.time, '11:00']] as const) {
+      const field = document.getElementById([...host.querySelectorAll('label')].find((l) => l.textContent === label)!.htmlFor)!;
+      const list = field.tagName === 'SELECT';
+      await act(async () => {
+        Object.getOwnPropertyDescriptor((list ? HTMLSelectElement : HTMLInputElement).prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event(list ? 'change' : 'input', { bubbles: true }));
+      });
+    }
+    await press(send.request);
+    expect(host.textContent).toContain(send.cancel);
+    expect(host.textContent).toContain(m.shell.group.notSaved);
+    expect(host.textContent).not.toContain(send.requested);
   });
   it.each(['en', 'ar'] as const)('the sample pages show what they have and announce nothing for later (%s)', async (locale) => {
     const m = messages[locale];

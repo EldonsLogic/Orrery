@@ -9,19 +9,24 @@ import hashlib
 import json
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
-from change_engine.importer import ImportFailure, live_post, live_schema
+from change_engine.importer import ImportFailure, live_check, live_post, live_schema
 from change_engine.importer import live as live_module
 from change_engine.importer.engine import OpeningImporter as Engine
 from change_engine.importer.errors import MESSAGES, ImportFailure as Failure
 from change_engine.importer.live import CREATION, FrappeImportBackend, _stamp
-from change_engine.importer.validation import MAX_BATCH_ID, QTY_PLACES, at, business_key
-from change_engine.tests.test_erp_013_live_adapter import (KEPT, OPENING, SESSION, STAMP, fake_frappe, pending,
-                                                          posting_backend, posting_engine)
-from change_engine.tests.test_erp_013_live_ledgers import KEY, OURS, ROW, EngineDoc, RecordingDB, code_of, updating
+from change_engine.importer.validation import MAX_BATCH_ID, QTY_PLACES, at, business_key, prepare_parts
+from change_engine.importer import OpeningImporter
+from change_engine.tests.test_erp_013_live_adapter import (CREATION_READ, KEPT, OPENING, SESSION, STAMP, fake_frappe,
+                                                          pending, posting_backend, posting_engine)
+from change_engine.tests.test_erp_013_live_ledgers import (KEY, OURS, ROW, EngineDoc, RecordingDB, code_of,  # noqa: F401
+                                                           store, updating)
+from change_engine.tests.test_erp_013_opening_importer import batch
+from change_engine.tests.test_erp_013_opening_parts import part
 from change_engine.tests.test_erp_013_live_switch_on import InsertedDoc, inserted, kept_json, site  # noqa: F401
 
 OTHER = "2026-03-05 11:00:00.000002"  # the `creation` of another document that now holds our name
@@ -60,7 +65,7 @@ def test_m1_an_update_of_a_record_that_is_no_longer_ours_is_refused_with_list_ro
             raise live.frappe.DoesNotExistError("engine text")
         live.frappe.get_doc = gone
     elif case == "a new document with our name":
-        live.frappe.db.answers["SELECT creation FROM `tab"] = [(OTHER,)]
+        live.frappe.db.answers["SELECT creation, name FROM `tab"] = [(OTHER,)]
     else:
         live.frappe.db.answers["FROM `ce_import_records`"] = record(
             json.dumps({"tax_id": "7"}) if case == "kept without creation" else None)
@@ -83,19 +88,19 @@ FIVE = [("Customer", {"customer_code": "C1", "customer_name": "Alpha"}, "custome
 def test_m1_every_kind_of_record_is_checked_on_update_and_in_an_opening_line(live, entity, ours, field, value):
     doc = EngineDoc(name="DOC-1", updates=[])
     updating(live, doc, ours=ours)
-    live.frappe.db.answers["SELECT creation FROM `tab"] = [(OTHER,)]
+    live.frappe.db.answers["SELECT creation, name FROM `tab"] = [(OTHER,)]
     error = code_of(live._write_master, "t_erp013a", "Co", entity, business_key(entity, ours), dict(ours), ROW)
     assert (error.code, error.where) == ("IMP-RECORD-CHANGED", {**ROW, "field": field}) and doc.updates == []
     live._reset()
     assert code_of(live._docname, "t", "Co", entity, value).code == "IMP-RECORD-CHANGED"
-    reads = {v for q, v in live.frappe.db.calls if q == f"SELECT creation FROM `tab{entity}` WHERE name=%s"}
+    reads = {v for q, v in live.frappe.db.calls if q == f"SELECT creation, name FROM `tab{entity}` WHERE name=%s"}
     assert reads == {("DOC-1",)}
 
 
 def test_m1_a_file_that_changes_nothing_is_still_refused_on_a_replaced_record(live):
     doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", updates=[])
     updating(live, doc)
-    live.frappe.db.answers["SELECT creation FROM `tab"] = [(OTHER,)]
+    live.frappe.db.answers["SELECT creation, name FROM `tab"] = [(OTHER,)]
     assert code_of(live._write_master, "t_erp013a", "Co", "Customer", KEY, dict(OURS), ROW).code == "IMP-RECORD-CHANGED"
 
 
@@ -111,7 +116,7 @@ def test_m1_the_creation_is_compared_after_the_callers_rights_are_checked(live):
                                               (None, None, True)])  # nothing read and nothing kept never match
 def test_m1_an_opening_line_names_our_record_only_while_it_is_the_same_document(live, now, kept, refused):
     live.frappe.db.answers["FROM `ce_import_records`"] = record(kept, docname="CUST-1")
-    live.frappe.db.answers["SELECT creation FROM `tab"] = [] if now is None else [(now,)]
+    live.frappe.db.answers["SELECT creation, name FROM `tab"] = [] if now is None else [(now,)]
     if not refused:
         assert live._docname("t", "Co", "Customer", "C1") == "CUST-1"
         return
@@ -127,14 +132,14 @@ def test_m1_inside_the_transaction_the_creation_read_locks_the_document(live):
         live._docname("t", "Co", "Customer", "C1")
         live._docname("t", "Co", "Customer", "C1")
     reads = [(q, v) for q, v in live.frappe.db.calls if q.startswith("SELECT creation")]
-    assert reads == [("SELECT creation FROM `tabCustomer` WHERE name=%s FOR UPDATE", ("CUST-1",))]  # once per document
+    assert reads == [("SELECT creation, name FROM `tabCustomer` WHERE name=%s FOR UPDATE", ("CUST-1",))]  # once per document
 
 
 def test_m1_the_insert_keeps_the_creation_read_back_and_the_audit_never_holds_it(live):
     doc = InsertedDoc(name="SKU", item_code="SKU", item_name="SKU", item_group="Default", stock_uom="Default",
                       updates=[], creation="2026-01-01 09:00:00.000001")
     inserted(live, doc)
-    live.frappe.db.answers["SELECT creation FROM `tab"] = [(datetime(2026, 1, 1, 9, 0, 0, 1),)]
+    live.frappe.db.answers["SELECT creation, name FROM `tab"] = [(datetime(2026, 1, 1, 9, 0, 0, 1),)]
     live._write_master("t_erp013a", "Co", "Item", business_key("Item", {"item_code": "SKU"}), {"item_code": "SKU"},
                        {"list": "Item", "rows": [1]})
     assert kept_json(live)[CREATION] == STAMP
@@ -143,7 +148,7 @@ def test_m1_the_insert_keeps_the_creation_read_back_and_the_audit_never_holds_it
 
 def test_m1_an_insert_whose_creation_cannot_be_read_back_is_refused(live):
     inserted(live, InsertedDoc(name="SKU", item_code="SKU", updates=[]))
-    live.frappe.db.answers["SELECT creation FROM `tab"] = []
+    live.frappe.db.answers["SELECT creation, name FROM `tab"] = []
     error = code_of(live._write_master, "t_erp013a", "Co", "Item", "k", {"item_code": "SKU"}, ROW)
     assert error.code == "IMP-WRITE"
     assert not [q for q, _ in live.frappe.db.calls if q.startswith("INSERT INTO `ce_import_records`")]
@@ -174,9 +179,9 @@ def test_m1_a_new_customer_of_our_name_is_never_counted_as_our_own_record(live, 
 class SchemaDB:
     """A store with a stamp, rows and the records' columns; DDL commits first, as the engine's (database.py:451-457)."""
 
-    def __init__(self, meta=None, rows=False, column=False, fail=None):
+    def __init__(self, meta=None, rows=False, column=False, fail=None, on_alter=None):
         self.meta, self.pending = dict(meta or {}), dict(meta or {})
-        self.rows, self.column, self.fail, self.log = rows, column, fail, []
+        self.rows, self.column, self.fail, self.log, self.on_alter = rows, column, fail, [], on_alter
 
     def sql_ddl(self, query):
         self.commit()
@@ -184,15 +189,18 @@ class SchemaDB:
             if self.fail == "alter":
                 raise RuntimeError("engine text: lost connection")
             self.log.append("ALTER")
-            self.column = True
+            self.column, self.alter = self.on_alter != "adds nothing", query
+            if isinstance(self.on_alter, dict):  # another run stamped the store meanwhile
+                self.meta = self.pending = dict(self.on_alter)
 
     def sql(self, query, values=()):
         if "FOR UPDATE" in query:
             self.log.append("LOCK")
         if query.startswith("SELECT name, value FROM `ce_import_meta`"):
             return list(self.pending.items())
-        if query.startswith("SELECT 1 FROM `ce_import_records`"):
-            return [(1,)] if self.rows else []
+        if query.startswith("SELECT 1 FROM"):  # rows=True: records hold rows; a table name: only that table does
+            table = query.split("`")[1]
+            return [(1,)] if (self.rows is True and table == "ce_import_records") or self.rows == table else []
         if query.startswith("SHOW COLUMNS"):
             return [("engine_json",)] if self.column else []
         if query.startswith(("INSERT INTO `ce_import_meta`", "UPDATE `ce_import_meta`")):
@@ -210,6 +218,7 @@ class SchemaDB:
 
     def rollback(self):
         self.pending = dict(self.meta)
+        self.log.append("ROLLBACK")
 
 
 def migrate(monkeypatch, db):
@@ -295,13 +304,13 @@ def test_the_failure_row_that_waits_too_keeps_the_first_answer_and_tells_the_ope
         raise live.frappe.QueryTimeoutError("Lock wait timeout exceeded")
 
     live.frappe.db.answers["FROM `ce_import_lock`"] = wait
-    error = code_of(lambda: live.record_failure("t_erp013a", "b7", "", "IMP-BUSY", user_id="u"))
+    error = code_of(lambda: live.record_failure("t_erp013a", "b7", "", "IMP-RECONCILE", user_id="u"))
     assert error.code == "IMP-BUSY"
     line = json.loads(site.read_text().split(" ", 2)[2])
-    assert (line["batch"], line["text"]) == ("b7", "failure row not written (IMP-BUSY)")
+    assert (line["batch"], line["text"], line["user"]) == ("b7", "failure row not written (IMP-RECONCILE)", "u")
     engine = Engine.__new__(Engine)
     engine.backend = live
-    for first in ("IMP-BUSY", "IMP-RECOVERY", "IMP-WRITE"):
+    for first in ("IMP-RECONCILE", "IMP-RECOVERY", "IMP-WRITE"):
         assert engine._record_failure("t_erp013a", "b7", None, first, "u") is None  # the caller's code stands
 
 
@@ -377,3 +386,162 @@ def test_l3_every_name_and_code_the_books_store_otherwise_is_refused(entity, fie
     doc = EngineDoc(**{engine_field: "Alpha"})
     error = code_of(FrappeImportBackend._kept_as_sent, entity, doc, {engine_field: " Alpha"}, ROW)
     assert (error.code, error.where) == ("IMP-STORED-DIFFERENT", {**ROW, "field": field})
+
+
+# -- #1024 second read (Eldon's N1 to N4, our fix-check Lows) and #967 Eldon Low 3 ----------------------------------
+CAPITALS = [(entity, ours, field, value, name) for (entity, ours, field, value), name in
+            zip(FIVE, ("Alpha", "Vendor", "Sku", "Main - Co", "1100 - Debtors"))]
+
+
+@pytest.mark.parametrize("entity,ours,field,value,name", CAPITALS)
+def test_n1_a_rename_that_changes_only_capitals_is_refused_as_a_changed_record(live, entity, ours, field, value, name):
+    doc = EngineDoc(name=name, updates=[])
+    updating(live, doc, ours=ours)
+    live.frappe.db.answers[CREATION_READ] = [(STAMP, name.upper())]  # the books find it regardless of capitals
+    error = code_of(live._write_master, "t_erp013a", "Co", entity, business_key(entity, ours), dict(ours), ROW)
+    assert (error.code, error.where) == ("IMP-RECORD-CHANGED", {**ROW, "field": field}) and doc.updates == []
+    live._reset()
+    assert code_of(live._docname, "t", "Co", entity, value).code == "IMP-RECORD-CHANGED"
+    live._reset()
+    live.frappe.db.answers[CREATION_READ] = [(STAMP, name)]  # written as before: the same record
+    assert live._docname("t", "Co", entity, value) == name
+
+
+def test_n1_in_an_opening_the_reason_is_the_changed_record_not_income_or_expense(monkeypatch):
+    f = posting_engine()
+    backend = posting_backend(monkeypatch, f)
+    del backend._docname  # the real lookup of our records
+    f.db.answers["FROM `ce_import_records`"] = [{"docname": "1100 - Debtors", "engine_json": KEPT,
+                                                 "row_json": json.dumps({"account_number": "1100"})}]
+    f.db.answers[CREATION_READ] = [(STAMP, "1100 - DEBTORS")]
+    with pytest.raises(ImportFailure) as exc:
+        with backend.transaction():
+            live_post.post_opening(backend, OPENING, pending())
+    assert (exc.value.code, exc.value.where) == ("IMP-RECORD-CHANGED",
+                                                 {"list": "TrialBalance", "rows": [1], "field": "account"})
+    assert f.submitted == []
+
+
+def test_n2_the_sentence_names_the_way_out_for_a_deleted_record_and_fits_a_row_kept_without_creation():
+    en, ar = MESSAGES["IMP-RECORD-CHANGED"]
+    assert "capitals included" in en and "give it a new code in the file (a warehouse: a new name)" in en
+    assert "kept by an older version of the import" in en and "Otherwise ask us" in en
+    assert "رمزًا جديدًا" in ar and "نسخة أقدم" in ar and "الأحرف الكبيرة" in ar
+
+
+def test_n3_after_imp_busy_no_failure_row_is_tried_and_the_operator_log_has_the_line(live, site):  # noqa: F811
+    live.frappe.db.calls.clear()  # the store version read of the construction
+    assert live.record_failure("t_erp013a", "b7", "", "IMP-BUSY", user_id="u") is None
+    assert live.frappe.db.calls == []  # no lock row, no failure row: no second wait
+    line = json.loads(site.read_text().split(" ", 2)[2])
+    assert (line["batch"], line["text"], line["error"]) == ("b7", "busy: failure row not tried", "ImportFailure")
+    engine = Engine.__new__(Engine)
+    engine.backend = live
+    assert engine._record_failure("t_erp013a", "b8", None, "IMP-BUSY", "u") is None and live.frappe.db.calls == []
+
+
+def test_n4_the_creations_read_in_one_transaction_are_forgotten_before_the_next(live):
+    live.frappe.db.answers["FROM `ce_import_records`"] = record(docname="CUST-1")
+    with live.transaction():
+        assert live._docname("t", "Co", "Customer", "C1") == "CUST-1"
+    live.frappe.db.answers[CREATION_READ] = [(OTHER,)]  # replaced between the two imports
+    with pytest.raises(ImportFailure) as exc:
+        with live.transaction():
+            live._docname("t", "Co", "Customer", "C1")
+    assert exc.value.code == "IMP-RECORD-CHANGED"
+
+
+def test_fix_check_lows_nothing_to_do_lets_go_of_the_lock_row_and_the_column_is_the_tables_own(monkeypatch):
+    db = SchemaDB(CURRENT, rows=True, column=True)
+    migrate(monkeypatch, db)
+    assert db.log == ["LOCK", "ROLLBACK"]  # the lock row is not left to the caller's commit
+    db = SchemaDB({"schema": "1", "key_rules": "1"}, rows=True)
+    migrate(monkeypatch, db)
+    assert db.alter == f"ALTER TABLE `ce_import_records` ADD COLUMN IF NOT EXISTS {live_schema.ENGINE_JSON}"
+    assert live_schema.ENGINE_JSON == "engine_json LONGTEXT NULL" and live_schema.ENGINE_JSON in live_schema.TABLES[
+        "records"]
+
+
+def test_fix_check_gaps_rows_in_any_state_table_count_and_the_stamp_and_column_are_read_again(monkeypatch):
+    db = SchemaDB({}, rows="ce_import_batches")
+    migrate(monkeypatch, db)
+    assert db.meta == {} and "ALTER" not in db.log and "STAMP" not in db.log  # an unstamped store with rows
+    for change in ({"schema": "9", "key_rules": "1"}, "adds nothing"):
+        db = SchemaDB({"schema": "1", "key_rules": "1"}, rows=True, on_alter=change)
+        migrate(monkeypatch, db)
+        assert "STAMP" not in db.log and db.log[-1] == "ROLLBACK"
+
+
+DEBTORS = {"Account": [{"account_name": "Debtors", "account_type": "Receivable"},
+                       {"account_number": "9000", "account_name": "Debtors", "account_type": "Other"},
+                       {"account_number": "3000", "account_type": "Other"}],
+           "Customer": [{"customer_code": "C1", "customer_name": "Buyer"}],
+           "TrialBalance": [{"account": "3000", "account_type": "Other", "debit": "0", "credit": "2.00"},
+                            {"account": "Debtors", "account_type": "Receivable", "debit": "2.00", "credit": "0"}],
+           "AR": [{"customer": "C1", "amount": "2.00"}]}  # no account: the one receivable account is filled in
+
+
+def test_967_low_3_the_preview_note_is_only_for_an_account_the_file_gave(store):
+    shown = OpeningImporter(store).preview(batch(DEBTORS))
+    assert [n["where"] for n in shown.get("notes", [])] == [{"list": "TrialBalance", "rows": [2], "field": "account"}]
+    parts = [part({k: DEBTORS[k] for k in ("Account", "Customer", "TrialBalance")}, 1, 2), part({"AR": DEBTORS["AR"]}, 2, 2)]
+    plan, result = prepare_parts(parts, 10_000, lambda e, k: None, lambda t, c: "SAR")
+    assert [n["where"] for n in result["notes"]] == [{"list": "TrialBalance", "rows": [2], "field": "account",
+                                                      "parts": [1]}]
+    assert "notes" not in plan and plan["datasets"]["AR"][0]["account"] == "Debtors"  # the hashed plan as before
+
+
+def test_967_low_1_an_open_amount_on_a_party_without_an_approved_line_is_refused(monkeypatch):
+    f = posting_engine()  # our own lines are right; one more open amount on our invoice names a stranger
+    f.db.ple.append({"company": "Co", "voucher_type": "Sales Invoice", "voucher_no": "SA-001", "party_type": "Customer",
+                     "party": "Stranger", "account": "1100 - Debtors", "delinked": 0, "amount": Decimal("0.01")})
+    with pytest.raises(ImportFailure) as exc:
+        live_post.post_opening(posting_backend(monkeypatch, f), OPENING, pending())
+    assert (exc.value.code, exc.value.where) == ("IMP-RECONCILE", {"list": "AR", "rows": [1], "field": "amount"})
+
+
+def test_967_low_1_an_open_amount_no_approved_line_names_says_it_names_no_row_or_field():
+    f = SimpleNamespace(db=SimpleNamespace(sql=lambda *a, **k: [
+        {"voucher_type": "Sales Invoice", "voucher_no": "SA-001", "party_type": "Customer", "party": "Buyer One",
+         "account": "1100 - Debtors", "net": "60.00"},
+        {"voucher_type": "Sales Invoice", "voucher_no": "SA-009", "party_type": "Customer", "party": "Stranger",
+         "account": "1100 - Debtors", "net": "0.01"}]))
+    invoices = [("AR", 1, "Sales Invoice", "SA-001", "Customer", "Buyer One", "1100 - Debtors", "60.00")]
+    error = code_of(live_check.check_payment_ledger, f, "Co", invoices)
+    assert (error.code, error.where) == ("IMP-RECONCILE", {"list": "AR", "not_named": ["rows", "field"]})
+
+
+# -- #1045 round 1 Lows ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("ours,read_back,same", [
+    ("Cafe", "Caf\u00e9", False),  # the books match accents too: a rename that only adds one is refused
+    ("Caf\u00e9", "Cafe\u0301", False),  # composed in ours, decomposed in the books: not the same text
+    ("Cafe\u0301", "Caf\u00e9", False),
+    ("\u0645\u0624\u0633\u0633\u0629 \u0627\u0644\u0646\u0648\u0631", "\u0645\u0624\u0633\u0633\u0629 "
+     "\u0627\u0644\u0646\u0648\u0631", True)])  # an honest Arabic name, read back as written, is ours
+def test_1045_l1_the_name_read_back_must_equal_ours_in_accents_and_letter_form(live, ours, read_back, same):
+    live.frappe.db.answers["FROM `ce_import_records`"] = record(docname=ours)
+    live.frappe.db.answers[CREATION_READ] = [(STAMP, read_back)]
+    if same:
+        assert live._docname("t", "Co", "Customer", "C1") == ours
+    else:
+        assert code_of(live._docname, "t", "Co", "Customer", "C1").code == "IMP-RECORD-CHANGED"
+
+
+def test_1045_l2_our_customer_renamed_in_capitals_whose_name_is_held_gives_the_changed_record(live):
+    first, second = (business_key("Customer", {"customer_code": c, "customer_name": "Alpha"}) for c in ("C1", "C2"))
+    live.begin_batch("b1", {"Alpha": {first, second}})
+    live.frappe.db.answers["SELECT name, creation FROM `tabCustomer`"] = [("ALPHA", STAMP)]
+    live.frappe.db.answers["FROM `ce_import_records`"] = [{"docname": "Alpha", "engine_json": KEPT}]
+    error = code_of(live._equal_names, "t", "Co", "Customer", second, {"customer_name": "Alpha"}, ROW)
+    assert (error.code, error.where) == ("IMP-RECORD-CHANGED", {**ROW, "field": "customer_name"})
+
+
+def test_1045_l3_the_busy_line_names_the_user_and_imp_recovery_still_gets_its_failure_row(live, site):  # noqa: F811
+    assert live.record_failure("t_erp013a", "b7", "", "IMP-BUSY", user_id="u1") is None
+    line = json.loads(site.read_text().split(" ", 2)[2])
+    assert (line["batch"], line["user"]) == ("b7", "u1") and set(line) == {"batch", "error", "list", "rows", "text",
+                                                                          "user"}
+    live.frappe.db.calls.clear()
+    live.record_failure("t_erp013a", "b8", "", "IMP-RECOVERY", user_id="u1")
+    rows = [v for q, v in live.frappe.db.calls if q.lstrip().startswith("INSERT INTO `ce_import_failures`")]
+    assert rows == [("t_erp013a", "b8", "", "IMP-RECOVERY", "u1")]

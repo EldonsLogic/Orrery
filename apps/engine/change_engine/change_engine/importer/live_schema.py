@@ -13,11 +13,12 @@ KEY_RULES_VERSION = "1"
 STORE_VERSIONS = {"schema": SCHEMA_VERSION, "key_rules": KEY_RULES_VERSION}
 _BIN = "CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 _ID = f"VARCHAR(140) {_BIN} NOT NULL"
+ENGINE_JSON = "engine_json LONGTEXT NULL"  # layout 2's column: one text for the table and the step that adds it
 TABLES = {
     "lock": f"name VARCHAR(20) {_BIN} NOT NULL PRIMARY KEY",
     "meta": f"name VARCHAR(20) {_BIN} NOT NULL PRIMARY KEY, value VARCHAR(40) {_BIN} NOT NULL",
     "records": f"""tenant_id {_ID}, company {_ID}, entity VARCHAR(20) {_BIN} NOT NULL, key_sha CHAR(64) NOT NULL,
-        business_key LONGTEXT {_BIN} NOT NULL, docname {_ID}, row_json LONGTEXT NOT NULL, engine_json LONGTEXT NULL,
+        business_key LONGTEXT {_BIN} NOT NULL, docname {_ID}, row_json LONGTEXT NOT NULL, {ENGINE_JSON},
         PRIMARY KEY (tenant_id, company, entity, key_sha)""",
     "batches": f"""tenant_id {_ID}, batch_id {_ID}, company {_ID}, plan_hash CHAR(64) NOT NULL,
         confirmed_by {_ID}, status VARCHAR(20) NOT NULL, source_digest CHAR(64) NULL,
@@ -67,9 +68,10 @@ def ensure_tables():
     db.commit()
     step = _step(db)
     if step is None:
+        db.rollback()  # #1024 fix-check Low: never leave the lock row held for the caller (an import would wait)
         return
-    if not _has_engine_json(db):
-        db.sql_ddl(f"ALTER TABLE `{T}records` ADD COLUMN engine_json LONGTEXT NULL")
+    if not _has_engine_json(db):  # IF NOT EXISTS (MariaDB): a second migrate in the same seconds finds it made
+        db.sql_ddl(f"ALTER TABLE `{T}records` ADD COLUMN IF NOT EXISTS {ENGINE_JSON}")
     if _step(db) != step or not _has_engine_json(db):
         db.rollback()  # changed meanwhile: the next run decides again
         return

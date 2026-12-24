@@ -163,6 +163,29 @@ describe('no draft', () => {
   });
 });
 
+describe('a service that cannot answer now', () => {
+  const CASES = [['en', 'busy', 'rate'], ['ar', 'busy', 'rate'], ['en', 'dailyLimit', 'daily_limit'], ['ar', 'dailyLimit', 'daily_limit']] as const;
+
+  it.each(CASES)('has its own sentence, in %s (%s)', async (locale, key, code) => {
+    serve(429, { error: { code } });
+    await mount(locale);
+    const said = messages[locale].practiceReminders;
+    expect(host.textContent).toContain(said[key]);
+    expect(host.textContent).not.toContain(said.errorText);
+    expect(button(said.retry) === undefined).toBe(key === 'dailyLimit');
+  });
+
+  it.each(CASES)('has its own sentence for a look ahead too, in %s (%s)', async (locale, key, code) => {
+    serve(200, fixture.none_late);
+    await mount(locale);
+    serve(429, { error: { code } });
+    const said = messages[locale].practiceReminders;
+    await press(said.seeAhead.replace('{day}', dayText(fixture.none_late.ahead, locale)));
+    expect(host.textContent).toContain(said[key]);
+    expect(host.textContent).not.toContain(said.errorText);
+  });
+});
+
 describe('looking ahead', () => {
   const none = fixture.none_late;
   const ahead = fixture.look_ahead;

@@ -208,7 +208,9 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
             </div>
           ) : null}
           {look?.kind === 'failed' ? (
-            look.why.kind === 'refused' ? (
+            look.why.kind === 'busy' || look.why.kind === 'dailyLimit' ? (
+              <Alert tone="warning" title={t(look.why.kind)} className={styles.retry} />
+            ) : look.why.kind === 'refused' ? (
               <Alert tone="warning" title={t('refused')} className={styles.retry}>
                 <p>{inLocale(look.why.message, locale)}</p>
               </Alert>
@@ -236,9 +238,10 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
         </Alert>
       );
     }
+    if (state.kind === 'dailyLimit') return <Alert tone="warning" title={t('dailyLimit')} />;
     return (
-      <Alert tone="danger" title={t('error')}>
-        <p>{t('errorText')}</p>
+      <Alert tone={state.kind === 'busy' ? 'warning' : 'danger'} title={t(state.kind === 'busy' ? 'busy' : 'error')}>
+        {state.kind === 'busy' ? null : <p>{t('errorText')}</p>}
         <Button
           variant="secondary"
           size="sm"

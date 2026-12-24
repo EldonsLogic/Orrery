@@ -3609,6 +3609,8 @@
     "back": "Back to Chat",
     "error": "The reminder drafts did not load",
     "errorText": "We could not get them from the server. Check your connection and try again.",
+    "busy": "The demo is busy. Wait a few seconds, then try again.",
+    "dailyLimit": "You have reached today's limit in this demo. Try again tomorrow.",
     "retry": "Try again"
   },
   "settingsUsers": {

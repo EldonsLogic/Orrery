@@ -70,10 +70,13 @@ fallback to any administrator, system or guest-with-rights role".
 - Stored copies made before slice 8b are moved by a patch to their queue row, or, when no row ties them and the
   mail job made them, detached (then readable by Administrator and the File's owner only). Only copies on an
   email record we sent are touched; a customer's reply keeps its files, a file the mail itself sent as an
-  attachment stays, and any other file named like the invoice stays where it is and is named in the patch
-  output, with every file moved or detached. A file Administrator attached by hand under the print's name to
-  a mail we sent cannot be told apart and is detached too (the output names it). The File's
-  owner keeps reading a copy; such copies were made before the slice 8a checks.
+  attachment stays, a file a colleague attached by hand under the print's name to a mail whose queue row still
+  exists cannot be told apart and moves with the copy, and any other file named like the invoice stays where it
+  is; the patch output names every file moved, detached or left. A copy a person's own "send at once" made
+  (owned by that person, not the mail job) whose queue row is gone is left on the email record too, where its
+  sender, Inbox Users and System Managers who read the invoice can still open it. A file Administrator attached
+  by hand under the print's name to a mail we sent cannot be told apart and is detached too (the output names
+  it). The File's owner keeps reading a copy; such copies were made before the slice 8a checks.
 - Still open in ERP-025 (not closed here): prints of other DocTypes made from parameters keep upstream
   behaviour (made as the mail job), and so do files a caller renders itself before queueing (for example a
   payment request attaching its invoice's print, or a workflow action); stock and custom invoice layouts get

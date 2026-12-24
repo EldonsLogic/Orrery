@@ -249,6 +249,16 @@ def _notice_text(code: str) -> str:
     return f"{en}\n{ar} ({code})"
 
 
+def _mailing_notified(row, code: str) -> bool:
+    """A notice was already written for a row of this mailing refused with this code. Not "another row was
+    refused": two jobs refusing one reader each at the same moment would each see the other's row and write none
+    (review of #1041, Eldon's Low 2). Two notices at the same moment are possible instead, and accepted."""
+    return bool(frappe.db.sql(
+        "select 1 from `tabNotification Log` n join `tabEmail Queue` q on q.name = n.document_name"
+        " where n.document_type = 'Email Queue' and q.reference_doctype = %s and q.reference_name = %s"
+        " and q.error = %s limit 1", (row.reference_doctype, row.reference_name, code)))
+
+
 def notify_refusal(row, code: str) -> None:
     """A notice for the row's owner after the refusal is committed (see ``write_notice``)."""
     write_notice(row, code, commit=True)
@@ -370,10 +380,8 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
         if code:  # first, every row (ADR-0147 decision 8; review of #1041, item 2): never sent
             if self.can_send_now() or force_send:
                 self.update_status(status="Error", error=code, commit=True)
-                if code != outgoing_mail.NO_WAY_OUT_CODE or not frappe.db.exists("Email Queue", {
-                        "reference_doctype": self.reference_doctype, "reference_name": self.reference_name,
-                        "error": code, "name": ["!=", self.name]}):  # one notice per mailing, not per reader
-                    notify_refusal(self, code)
+                if code != outgoing_mail.NO_WAY_OUT_CODE or not _mailing_notified(self, code):
+                    notify_refusal(self, code)  # one notice per mailing, not per reader
             return
         if not invoice_prints(self._items()):
             return super().send(smtp_server_instance=smtp_server_instance, force_send=force_send)

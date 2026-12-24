@@ -77,3 +77,10 @@ open."
 - Newsletter queues one row per reader: the refusal writes one notice per mailing. The newsletter
   subscription-confirm mail carries no reference and is not refused (open). 28 one-line breaks, all caught.
   Advisor calls this round: 3.
+- Fix 2 (Low of the round 1 fix-check): a colleague's hand-attached file named like the print, on a mail whose queue
+  row exists, moves with the copy; owner (whoever ran the send, a System Manager's "Send Now" included) and suffix
+  (content hash, any upload) cannot tell them apart; docstring, ADR-0147, PR text say so; test F13 pins it. Opus 5.5.
+- Eldon 22:43Z: 1 test_06 red in CI (test_04's System Settings save sets frappe.local.lang to the provisioned
+  Arabic site, never put back): each test starts in English and restores it, test_06 checks both subjects exactly;
+  local bench erp025c268 on an Arabic site: old file red as in CI, new 6/6 OK, down -v, image deleted. 2 the
+  per-mailing notice looks for an existing notice (red without it). 3 ADR-0147 names the sender's own left copy.

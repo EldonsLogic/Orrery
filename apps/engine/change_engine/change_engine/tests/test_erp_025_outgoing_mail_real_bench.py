@@ -130,6 +130,9 @@ class TestErp025OutgoingMailRealBench(_sec005_bench.RealBenchTestCase):
             super().tearDownClass()
 
     def setUp(self) -> None:  # an old site: before the migrate that runs enforce_settings
+        # Saving System Settings (test_04) sets frappe.local.lang to the site's language and never puts it back
+        # (frappe set_default_language); each test starts in English and leaves the language as it found it.
+        self._lang_was, frappe.local.lang = frappe.local.lang, "en"
         frappe.db.set_single_value("System Settings", OLD_SETTINGS)
         frappe.db.set_default("disable_standard_email_footer", 0)
         frappe.db.set_value("Email Account", self._account, {"send_unsubscribe_message": 1, "track_email_status": 1})
@@ -138,6 +141,7 @@ class TestErp025OutgoingMailRealBench(_sec005_bench.RealBenchTestCase):
         frappe.flags.in_test = False
         frappe.set_user("Administrator")
         frappe.db.rollback()
+        frappe.local.lang = self._lang_was
 
     def _queue(self, *, engine_hook=True):
         """A form email about the record with its print, queued; ``engine_hook=False`` as before this slice."""
@@ -244,13 +248,15 @@ class TestErp025OutgoingMailRealBench(_sec005_bench.RealBenchTestCase):
         address = f"erp025.welcome.{uuid.uuid4().hex[:6]}@example.invalid"
         user = frappe.get_doc({"doctype": "User", "email": address, "first_name": "Welcome",
                                "send_welcome_email": 0}).insert(ignore_permissions=True)
-        try:
-            frappe.flags.in_test, frappe.flags.sent_mail = True, None  # no SMTP server here
-            user.send_welcome_mail_to_user()  # sent at once in this bench, else queued
-            raw = frappe.flags.sent_mail or self._raw(frappe.get_last_doc("Email Queue",
-                                                                          {"message": ["like", f"%{address}%"]}))
-            self.assertEqual(engine_names(raw), [])
-            self.assertEqual(email.message_from_bytes(raw, policy=policy.default)["Subject"], "Welcome to Seshna")
+        try:  # the subject follows the language of whoever sends it (frappe.local.lang); an Arabic site is normal
+            for lang, subject in (("en", "Welcome to Seshna"), ("ar", "أهلا وسهلا بك إلى Seshna")):
+                frappe.local.lang = lang  # setUp and tearDown put the language back
+                frappe.flags.in_test, frappe.flags.sent_mail = True, None  # no SMTP server here
+                user.send_welcome_mail_to_user()  # sent at once in this bench, else queued
+                raw = frappe.flags.sent_mail or self._raw(frappe.get_last_doc("Email Queue",
+                                                                              {"message": ["like", f"%{address}%"]}))
+                self.assertEqual(engine_names(raw), [], lang)
+                self.assertEqual(email.message_from_bytes(raw, policy=policy.default)["Subject"], subject)
         finally:
             frappe.db.rollback()
             frappe.db.set_single_value("System Settings", "otp_issuer_name", were[0])

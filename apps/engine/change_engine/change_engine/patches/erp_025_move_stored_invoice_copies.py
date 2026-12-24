@@ -5,14 +5,17 @@ With ``store_attached_pdf_document`` on, the engine kept each mailed print as a 
 System Managers who read the invoice may open, and made it as the mail job (Administrator) before slice 8b.
 Since slice 8b the copy sits on its queue row. This patch moves the older copies there too.
 
-Only a copy provably ours is touched (review of #1041, M2): the email record was sent by us
-(``sent_or_received`` "Sent"; a customer's reply is stored "Received", ``receive.py`` lines 620-640, and keeps
-its files) and the File is tied to no field.
+Only a File on an email record we sent is touched (review of #1041, M2): ``sent_or_received`` "Sent" (a
+customer's reply is stored "Received", ``receive.py`` lines 620-640, and keeps its files), and the File is tied
+to no field. Nothing marks the engine's copy: it is made as whoever runs the send (the sender, the mail job, or
+any System Manager who presses "Send Now" on the row, ``email_queue.py`` lines 520-525), and a repeated name gets
+the last six characters of the content hash, as any upload does (``file.py`` lines 933-937).
 
-- a copy tied to its queue row (the row of that email record whose Sales Invoice print gives the copy's name,
-  ``attach_print``'s ``<name>.pdf`` or ``.html``, with the engine's six-character suffix for a repeated name) is
-  moved to that row: readable by System Managers and the File's owner, unless that row sent the File itself as an
-  attachment (a person's own file of that name);
+- a File tied to a queue row (the row of that email record whose Sales Invoice print gives the File's name,
+  ``attach_print``'s ``<name>.pdf`` or ``.html``, with or without that six-character suffix) is moved to that row:
+  readable by System Managers and the File's owner, unless that row sent the File itself as an attachment (a
+  person's own file of that name). A file a colleague attached by hand under that name is moved too (the output
+  names it);
 - a copy of the record's own invoice that no row ties any more (old rows are cleared) and that the mail job made
   (owner Administrator) is detached: readable only by Administrator and the File's owner. It is never attached
   to the invoice, whose readers may lack the card rights the copy was made with. A file Administrator attached by

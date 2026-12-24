@@ -191,15 +191,28 @@ class TestReadyPrintsOfEveryDocType(unittest.TestCase):
     def test_newsletter_and_campaign_mail_are_refused_at_send_and_a_digest_still_goes(self):
         """Review of #1041, item 2: their way out is refused by the route guard, so they are not sent."""
         with _mail_module() as (_, queue_module, state):
-            refused = []
-            exists = sys.modules["frappe"].db.exists
-            sys.modules["frappe"].db.exists = lambda doctype, filters: any(  # the engine's rows, one per reader
-                r.reference_name == filters["reference_name"] and r.name != filters["name"][1] for r in refused) \
+            rows = {}  # the engine's rows, one per reader; a notice joins its row (one query)
+            sys.modules["frappe"].db.sql = lambda query, values: [(1,)] if any(
+                (rows[n["document_name"]].reference_doctype, rows[n["document_name"]].reference_name,
+                 rows[n["document_name"]].error) == values for n in state["notices"] if n["document_type"] == "Email Queue"
+            ) else []
+            exists = sys.modules["frappe"].db.exists  # a refused row of the mailing, as the database answers it
+            sys.modules["frappe"].db.exists = lambda doctype, filters: any(
+                r.reference_name == filters["reference_name"] and r.error == filters["error"]
+                and r.name != filters["name"][1] for r in rows.values()) \
                 if doctype == "Email Queue" else exists(doctype, filters)
+            # Eldon's Low 2: two jobs at the same moment, each reader's row already refused before either looks
+            first, second = (qie._row(queue_module, "alice@x.invalid", reference_doctype="Newsletter",
+                                      reference_name="NL-0", name=f"P{i}") for i in range(2))
+            rows.update(P0=first, P1=second)
+            second.status, second.error = "Error", "mail_no_way_out"  # the other job's refusal, its notice not yet in
+            first.send()
+            self.assertEqual([n["document_name"] for n in state["notices"]], ["P0"])  # a notice, not none
+            del state["notices"][:]
             for i, (doctype, mailing) in enumerate((("Newsletter", "NL-1"), ("Newsletter", "NL-1"), ("Email Campaign", "EC-1"))):
                 row = qie._row(queue_module, "alice@x.invalid", reference_doctype=doctype, reference_name=mailing, name=f"Q{i}")
+                rows[row.name] = row
                 row.send()
-                refused.append(row)
                 self.assertEqual((row.status, row.error), ("Error", "mail_no_way_out"))
             self.assertEqual([n["document_name"] for n in state["notices"]], ["Q0", "Q2"])  # one per mailing
             digest = qie._row(queue_module, "alice@x.invalid", reference_doctype="Email Digest")
@@ -292,21 +305,26 @@ class TestOldStoredCopiesLeaveTheEmailRecord(unittest.TestCase):
                 patch.execute()
             return out.getvalue(), patch.move_stored_invoice_copies(), writes
 
-    def test_only_copies_provably_ours_move_or_detach_and_a_customers_reply_keeps_its_file(self):
-        """Review of #1041, M2, L6 and answer 8 (name matcher, .html, is_private, order_by, invoice DocType)."""
+    def test_files_on_mail_we_sent_move_or_detach_and_a_customers_reply_keeps_its_file(self):
+        """Review of #1041, M2, L6 and answer 8 (name matcher, .html, is_private, order_by, invoice DocType).
+
+        F13 is a colleague's hand-attached file with a six-character suffix: owner and suffix do not tell it from
+        the engine's copy, so it moves with it (ADR-0147, the patch docstring and the PR text say so)."""
         inv = {"print_format_attachment": 1, "doctype": "Sales Invoice", "name": "ACC/SINV 1"}
 
         def file(name, file_name, record, owner="Administrator", **extra):
             return {"name": name, "file_name": file_name, "attached_to_doctype": "Communication", "is_private": 1,
                     "attached_to_name": record, "owner": owner, "attached_to_field": None, **extra}
 
-        files = [file("F1", "ACC-SINV1.pdf", "C1", owner="alice@x.invalid"), file("F2", "ACC-SINV1a1b2c3.pdf", "C1"),
+        files = [file("F1", "ACC-SINV1.pdf", "C1", owner="alice@x.invalid"),
+                 file("F2", "ACC-SINV1a1b2c3.pdf", "C1"),
                  file("F3", "SINV-9.html", "C2"), file("F4", "notes.pdf", "C2"), file("F5", "SO-1.pdf", "C3"),
                  file("F6", "SINV-9.pdf", "C4"),  # a customer's reply on SINV-9 with their own "SINV-9.pdf"
                  file("F7", "SINV-10.pdf", "C5"), file("F8", "SINV-1.pdf", "C5", is_private=0),
                  file("F9", "SINV-1.pdf", "C5", owner="alice@x.invalid"), file("F10", "SINV-1.pdf", "C5", attached_to_field="x"),
                  file("F11", "SINV-5.pdf", "C6", owner="alice@x.invalid"),
-                 file("F12", "SINV-7.pdf", "C7", owner="alice@x.invalid")]  # sent by the person as their own file
+                 file("F12", "SINV-7.pdf", "C7", owner="alice@x.invalid"),  # sent by the person as their own file
+                 file("F13", "ACC-SINV1d4e5f6.pdf", "C1", owner="bob@x.invalid")]
         queues = [dict(name="EQ2", communication="C1", creation=2, attachments=json.dumps([inv])),
                   dict(name="EQ1", communication="C1", creation=1, attachments=json.dumps([{"fid": "x"}, inv])),
                   dict(name="EQ6", communication="C6", creation=3, attachments=json.dumps(
@@ -320,12 +338,14 @@ class TestOldStoredCopiesLeaveTheEmailRecord(unittest.TestCase):
             ("C7", "Sent", "Sales Invoice", "SINV-7"))]
         printed, second, writes = self._run(files, queues, comms)
         self.assertEqual([(w[0], w[1].get("attached_to_name"), w[2]) for w in writes],
-                         [("F1", "EQ1", False), ("F2", "EQ1", False), ("F3", None, False)])  # the oldest row ties
+                         [("F1", "EQ1", False), ("F2", "EQ1", False), ("F3", None, False),
+                          ("F13", "EQ1", False)])  # the oldest row ties
         self.assertEqual([f["attached_to_doctype"] for f in files],
-                         ["Email Queue", "Email Queue", None] + ["Communication"] * 9)
+                         ["Email Queue", "Email Queue", None] + ["Communication"] * 9 + ["Email Queue"])
         self.assertEqual(second, {"moved": [], "detached": [], "left": [("F6", "C4"), ("F9", "C5"), ("F10", "C5"),
                                                                        ("F11", "C6"), ("F12", "C7")]})
         self.assertIn("File F1 moved from Communication C1 to Email Queue EQ1", printed)
+        self.assertIn("File F13 moved from Communication C1 to Email Queue EQ1", printed)
         self.assertIn("File F3 detached from Communication C2", printed)
         self.assertIn("File F6 left on Communication C4", printed)
         self.assertNotIn(".pdf", printed)  # File ids and records only, never a file name

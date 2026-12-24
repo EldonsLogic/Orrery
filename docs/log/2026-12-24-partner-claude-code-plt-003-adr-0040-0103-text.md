@@ -28,3 +28,12 @@ Unknown.
 
 ## Next step
 PLT-003: cross-model read of the A hunks and of ADR-0103; then one founder card for ADR-0039, ADR-0040, ADR-0041 and ADR-0103, and Eldon's line-by-line of what changed since his last reviewed heads (ADR-0040 at d39e4821 on #453; ADR-0103 at 9c63bb04 on #602).
+
+## Fix round 2 (coordinator brief c248, Claude Opus 5.5; fix-check of #963 at d5950cb2, Claude Opus 5.6)
+- Founder answers recorded: Q-953 and Q-954, answered by both founders on 2026-12-24, option 1 each (the partner, verbatim "i. A / i2. A", PR #963 comment 8031117018; Eldon, PR #963 comment 8032606228, quoted word for word). New block "Founder answers of 2026-12-24" in ADR-0040; item 8 step 1 (Q-953), item 22 (Q-954); ADR-0103 Decisions 4 and 6, tests and Consequences; `tenant-provisioning.md` row 1 of the deprovisioning table and PROV-T40.
+- Q-953: the two founders' words do not differ in meaning. Not settled by the answer and kept open: how only the e-invoice drain and the correction login keep running while the admission record is closed (design addition), who writes the close (still proposed; Q-953 did not ask it), and who reopens a lifted suspension.
+- Q-955 (item 21, public host one step before `ready`) stays unasked; its safeguard is now complete (N2).
+- N1 to N5 of the fix-check closed by text: the unit hold-back named in the bench-test sentence and the open points, with a test; every re-run before `ready` starts at step 10 and step 11 records `ready` only while the record reads `admitted` for the current generation, leftover named; the D16 note marks the proposed words; a header note defines the 2026-12-24 marks and unmarked additions are marked; the start-up record is tied to the container too.
+- Status of both ADRs stays Proposed: Eldon's line-by-line read is still to come.
+- `docs/open-questions.md` not edited (rows Q-953 to Q-955 are on main, #969); answer lines are with the coordinator.
+- Decisions taken here: none.

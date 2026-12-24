@@ -39,7 +39,7 @@ All links were read on 2026-12-24.
 ## Consequences
 - Whenever another server takes over, planned maintenance included, the memory starts at 0. For up to an hour each of our servers then keeps to its share of the hourly limits. That is strict, and safe.
 - Google's own default policy throws out keys that have an end time when memory is full ([settings](https://docs.cloud.google.com/memorystore/docs/valkey/supported-instance-configurations)). All our counters have one, so the policy must be set when the instance is made; until then every server counts alone.
-- An instance split over several machines is refused, because the one memory key cannot sit next to every tenant's counters. Our need is small: see the measurement in the pull request.
+- An instance split over several machines is refused, because the one memory key cannot sit next to every tenant's counters. Our need is small: a hit took 80 bytes in a counter of 300 or 600 hits (measured in CI, 2026-12-24), so a company of 100 people at every limit for a full hour, about 18,400 hits by arithmetic, needs about 1.5 MB.
 - Google's sign-in tokens last [one hour by default](https://docs.cloud.google.com/memorystore/docs/valkey/about-iam-auth). The adapter asks for a password for each new connection.
 - Still to do under SEC-009: the host wiring, the number of servers, the key secret, the alert and the load test on a host. What else is inside the server's container image is for counsel, as in Q-15.
 - Prices were not compared.

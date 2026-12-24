@@ -15,7 +15,7 @@ import traceback
 import pytest
 
 from counter_store_contract import Bench, CounterStoreContract, key
-from runtime import RateRule
+from runtime import RateLimited, RateRule
 from runtime.sharedlimit import TENANT_WORKERS, Owed, SharedRateLimiter, StoreFault, Window
 from runtime.valkeystore import SCRIPT, ValkeyCounterStore, ValkeySettings
 
@@ -113,7 +113,7 @@ def test_a_server_that_never_answers_is_given_up_in_time(stub, polite):
     assert WAIT - 0.05 <= time.monotonic() - start < WAIT + 0.5 and store._idle == []
 
 
-def test_nobody_there_and_a_password_service_that_fails():
+def test_nobody_there():
     with socket.socket() as s:  # bound, not listening
         s.bind(("127.0.0.1", 0))
         assert fault(ValkeyCounterStore(settings(s.getsockname()[1])).take, one(), "a", (), WAIT) == "unreachable"
@@ -147,6 +147,17 @@ def test_the_log_names_the_reason_and_no_address_key_or_password(caplog):
     assert "reason=unreachable servers=2" in caplog.text
     for word in ("127.0.0.1", PASSWORD, "t_acme", "u_1", "s" * 32):
         assert word not in caplog.text
+
+
+def test_no_way_to_the_store_does_not_read_as_too_fast():
+    class Busy:
+        def take(self, *_):
+            raise StoreFault("busy")
+    lim = SharedRateLimiter(time.monotonic, Busy(), 4, b"s" * 32, (RateRule("turn", "user", 60, 4),))
+    lim.admit("turn", "t_acme", "u_1")  # the share
+    with pytest.raises(RateLimited) as got:
+        lim.admit("turn", "t_acme", "u_1")
+    assert got.value.reason == "store_error"
 
 
 @pytest.mark.parametrize("host, trusted, arrives", [
@@ -245,13 +256,48 @@ def test_a_full_server_records_nothing_and_says_so(server):
     assert store.take(w, "c", (), 1.0).counts[0][0] == 2
 
 
-def test_keys_thrown_out_while_nobody_looked_start_the_memory_again(server):
+def test_counters_thrown_out_while_nobody_looked_start_the_memory_again(server):
     store, w = server.store(), one()
     store.take(w, "a", (), 1.0)
-    run, evicted = server.admin.hget("limits:memory", "life").split()
-    server.admin.hset("limits:memory", "life", f"{run} {int(evicted) + 1}")
-    time.sleep(0.5)
-    assert store.take(w, "b", (), 1.0).memory_s == 0.0 and store.take(w, "c", (), 1.0).memory_s > 0
+    before = server.admin.config_get("maxmemory")["maxmemory"]
+    try:
+        server.admin.config_set("maxmemory-policy", "volatile-lru")
+        server.admin.config_set("maxmemory", 1)
+        for _ in range(50):
+            if not server.admin.exists(stored(w[0].key)):
+                break
+            time.sleep(0.1)
+    finally:
+        server.admin.config_set("maxmemory", before)
+        server.admin.config_set("maxmemory-policy", "noeviction")
+    assert server.admin.exists("limits:memory") == 1  # it has no end time, so it stayed and still claims a long memory
+    after = store.take(w, "b", (), 1.0)
+    assert (after.memory_s, after.counts[0][0]) == (0.0, 1)
+
+
+def test_a_hit_sent_again_keeps_its_first_time(server):
+    store, w = server.store(), one()
+    store.take(w, "a", (), 1.0)
+    first = server.admin.zscore(stored(w[0].key), "a")
+    time.sleep(0.1)
+    store.take(w, "a", (), 1.0)
+    assert server.admin.zscore(stored(w[0].key), "a") == first
+
+
+def test_the_wait_counts_every_hit_over_the_limit(server):
+    store, w = server.store(), one(limit=1)
+    store.take(w, "a", (), 1.0)
+    full = store.take(w, "b", (Owed(w[0].key, 60.0, "x", 30.0),), 1.0)  # "x" leaves in 30 s, but "a" only in 60
+    assert full.counts[0][0] == 2 and 55 < full.counts[0][1] <= 60
+
+
+def test_a_process_never_uses_the_connection_of_another(server):
+    store = server.store()
+    store.check()
+    parent, = store._idle
+    parent.pid = -1  # as a forked process finds it
+    store.check()
+    assert store._idle and parent not in store._idle
 
 
 def test_a_server_clock_set_back(server):

@@ -29,6 +29,10 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: pip
+    directory: /services/operate
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
     directory: /components/compliance/country_pack
     schedule:
       interval: weekly

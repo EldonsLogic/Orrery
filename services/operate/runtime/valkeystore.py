@@ -51,10 +51,8 @@ elseif last > now then
 end
 redis.call('HSET', KEYS[1], 'life', life, 'since', text(since), 'last', text(now))
 
-for _, owed in ipairs(call.owed) do
-  if owed[3] < call.spans[owed[1]] then
-    redis.call('ZADD', KEYS[owed[1] + 1], 'NX', text(now - owed[3]), owed[2])
-  end
+for _, owed in ipairs(call.owed) do  -- one whose window is over goes again below
+  redis.call('ZADD', KEYS[owed[1] + 1], 'NX', text(now - owed[3]), owed[2])
 end
 local free, held = true, {}
 for i, span in ipairs(call.spans) do
@@ -136,7 +134,8 @@ class ValkeyCounterStore:
         if not self._slots.take(tenant, timeout_s):
             raise StoreFault("busy")
         try:
-            reply, fault = self._ask((SCRIPT, len(spans) + 1, "limits:memory", *map(_tagged, spans), call), end)
+            args = (SCRIPT, len(spans) + 1, "limits:memory", *map(_tagged, spans), call)
+            reply, fault = self._ask(args, end, timeout_s)
         finally:
             self._slots.give(tenant)
         if fault:  # raised out here, so that no error with an address hangs on it
@@ -146,12 +145,12 @@ class ValkeyCounterStore:
                           tuple((n, wait / 1e6) for n, wait in zip(numbers[::2], numbers[1::2])))
 
     # ---- the connection --------------------------------------------------------------------------------------
-    def _ask(self, args, end) -> tuple:
+    def _ask(self, args, end, timeout_s) -> tuple:
         """(reply, None) or (None, why not). A connection with a fault is closed: a late answer to one call must never
         be read as the answer to the next."""
         conn = None
         try:
-            conn = self._connection(end)
+            conn = self._connection(timeout_s)
             conn.send_command("EVAL", *args)
             if not conn.can_read(_left(end)):
                 raise TimeoutError
@@ -165,9 +164,9 @@ class ValkeyCounterStore:
         self._idle.append(conn)
         return reply, None
 
-    def _connection(self, end):
-        """An open connection of this process, or a new one. Each step of a new one (connect, TLS, sign in) may take
-        what is left of the time."""
+    def _connection(self, timeout_s):
+        """An open connection of this process, or a new one. Each step of a new one (connect, TLS, sign in) has the
+        time limit for itself: it stays the limit of this connection, so it must not be what one call had left."""
         while True:
             try:
                 conn = self._idle.pop()
@@ -179,7 +178,7 @@ class ValkeyCounterStore:
             except Exception:
                 pass
             conn.disconnect()
-        conn = self._make(**self._given, socket_timeout=_left(end), socket_connect_timeout=_left(end))
+        conn = self._make(**self._given, socket_timeout=timeout_s, socket_connect_timeout=timeout_s)
         try:
             conn.connect()
         except BaseException:

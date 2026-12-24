@@ -5,6 +5,7 @@ promise of docs/security/chat-rate-limits.md section 7 is broken, never because 
 All "servers" here are limiters in one Python process on one small machine next to the store, so the client side is
 slower than separate servers would be, and the network is faster than a real one; `delay` stands in for it."""
 import conftest  # noqa: F401  puts services/operate on the path
+import logging
 import os
 import secrets
 import threading
@@ -90,8 +91,8 @@ def burst(server) -> None:
         assert total < 400, "less than two limits in all"
 
 
-def load(server, seconds=20) -> None:
-    """One tenant floods both servers; nine others talk normally."""
+def flood(server, seconds=15) -> None:
+    """One tenant floods both servers; nine others talk normally. Refused calls stay off the store."""
     rules = (RateRule("turn", "user", 60, 20), RateRule("turn", "user", 3600, 300),
              RateRule("turn", "tenant", 60, 200))
     lims = [Counting(time.monotonic, server.store(), 2, SECRET, rules) for _ in range(2)]
@@ -114,15 +115,36 @@ def load(server, seconds=20) -> None:
     ts += [threading.Thread(target=talk, args=("others", f"t_{i}", f"o{i}", 0.5, lims[i % 2])) for i in range(9)]
     [t.start() for t in ts]
     [t.join(seconds + 30) for t in ts]
-    print(f"\n### {seconds} seconds under load\n\nOne tenant with 24 callers that never stop, nine tenants with two "
-          "turns a second each, 2 servers.\n\n| Who | Calls | Admitted | Refused | Middle ms | 95 % | 99 % | Longest "
-          f"| Over {STORE_WAIT_S * MS:.0f} ms |\n|---|---|---|---|---|---|---|---|---|")
+    print(f"\n### {seconds} seconds of one tenant's flood\n\nOne tenant with 24 callers that never stop, nine tenants "
+          "with two turns a second each, 2 servers.\n\n| Who | Calls | Admitted | Refused | Middle ms | 95 % | 99 % "
+          f"| Longest | Over {STORE_WAIT_S * MS:.0f} ms |\n|---|---|---|---|---|---|---|---|---|")
     for who, t in times.items():
         refused = {k: v for k, v in seen[who].items() if k != "ok"}
         print(f"| {who} | {len(t)} | {seen[who]['ok']} | {refused or 0} | {spread(t)} | "
               f"{sum(x > STORE_WAIT_S for x in t)} |")
     print(f"\nCounted alone, by reason: {dict(lims[0].alone + lims[1].alone) or 'never'}.")
     assert seen["flood"]["ok"] < 400, "less than two limits in all"
+
+
+def busy(server, seconds=15) -> None:
+    """Every call reaches the store: 40 tenants on 2 servers, none over its limit, none ever pausing."""
+    rules = (RateRule("turn", "user", 1, 100_000), RateRule("turn", "tenant", 1, 100_000))
+    lims = [Counting(time.monotonic, server.store(), 2, SECRET, rules) for _ in range(2)]
+    end, times = time.monotonic() + seconds, []
+
+    def talk(i):
+        while time.monotonic() < end:
+            start = time.perf_counter()
+            lims[i % 2].admit("turn", f"t_{i}", "u_1")
+            times.append(time.perf_counter() - start)
+    ts = [threading.Thread(target=talk, args=(i,)) for i in range(40)]
+    [t.start() for t in ts]
+    [t.join(seconds + 30) for t in ts]
+    print(f"\n### {seconds} seconds with a busy store\n\n40 tenants that never stop and never meet a limit, 2 servers."
+          "\n\n| Calls | Calls a second | Middle ms | 95 % | 99 % | Longest "
+          f"| Over {STORE_WAIT_S * MS:.0f} ms | Counted alone |\n|---|---|---|---|---|---|---|---|\n"
+          f"| {len(times)} | {len(times) / seconds:.0f} | {spread(times)} | "
+          f"{sum(x > STORE_WAIT_S for x in times)} | {dict(lims[0].alone + lims[1].alone) or 0} |")
 
 
 def memory(server) -> None:
@@ -137,6 +159,7 @@ def memory(server) -> None:
 
 
 if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)  # a line for each refusal would hide the tables
     server = Server("LIMIT_STORE_PORT")
     server.admin.flushall()
     info = server.admin.info("server")
@@ -147,4 +170,5 @@ if __name__ == "__main__":
     one_by_one(ValkeyCounterStore(settings(server.port, password=PASSWORD)))
     memory(server)
     burst(server)
-    load(server)
+    flood(server)
+    busy(server)

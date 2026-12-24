@@ -547,6 +547,8 @@ def _event(r, **kw):
     (lambda r: r["approvals"][0].update(by="reviewer-e"), "two_approvers_needed"),          # no such event in the history
     (lambda r: _event(r, actor_kind="agent"), "two_approvers_needed"),
     (lambda r: r["approvals"].reverse(), "two_approvers_needed"),                           # the last one is not the decision
+    (lambda r: r["approvals"][1].update(by="reviewer-e"), "two_approvers_needed"),          # nor is this one
+    (lambda r: r["approvals"].insert(0, dict(r["approvals"][0])), "two_approvers_needed"),  # one approval, listed twice
     (lambda r: r["approvals"][0].update(draft_digest="0" * 64), "decision_not_for_this_draft"),
     (lambda r: r["approvals"][0]["need"].update(ref="other"), "decision_not_for_this_draft"),
     (lambda r: r["approvals"][1].update(founder=False), "founder_approval_needed"),

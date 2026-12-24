@@ -24,6 +24,7 @@ from change_engine.print_formats.customer_statement import (
     verify_customer_statement_layout,
 )
 from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+from change_engine.print_formats.document_text import joins_previous
 
 _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
 DR, CR = "debit_in_account_currency", "credit_in_account_currency"
@@ -792,7 +793,7 @@ class TestLongDocumentNumbersChange1(unittest.TestCase):
                     rows = _rows(doc)
                     closing = re.findall(r'num-col"><bdi dir="ltr">([^<]*)<', rows[-2])
                     self.assertEqual(closing, [widest, widest])
-                    self.assertIn("N" * (length - 1), doc)
+                    self.assertIn("N" * (length - 1), doc.replace("<wbr/>", ""))
                     self.assertIn("Nothing owed", rows[-1])
 
     def test_more_than_twelve_digits_before_the_point_is_an_invalid_amount(self):
@@ -802,6 +803,37 @@ class TestLongDocumentNumbersChange1(unittest.TestCase):
         data = _hostile_long(35, "KWD")
         data["entries"][0][DR] = "1000000000000.000"
         self.assertEqual(_code(self, data), "statement_amount_invalid")
+
+
+class TestDocumentNumberBreakPointsE3(unittest.TestCase):
+    """Eldon's E3: a statement row's document number prints with the receipt's break points.
+
+    The three kinds he named (chained Indic letters, half-width katakana sound marks, U+0D4E)
+    plus plain letters (this file's long numbers) and the longest marked text allowed (4 marks on
+    every letter), 140 characters each.
+    """
+
+    KINDS = {
+        "chained Indic letters": "\u0915\u094d" * 70,
+        "half-width katakana marks": "\uff76" + "\uff9e" * 139,
+        "U+0D4E": "\u0d4e" * 140,
+        "plain letters": "N" * 140,
+        "4 marks on every letter": ("\u0b95" + "\u0bcc" * 4) * 28,
+    }
+
+    def test_each_kind_gets_break_points_in_its_own_cell(self):
+        for kind, number in self.KINDS.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(len(number), 140)
+                data = _statement()
+                data["entries"][0]["voucher_no"] = number
+                doc = _doc(self, data)
+                cell = re.search(r'<td class="code-col"><bdi dir="ltr">(.*?)</bdi></td>',
+                                 _rows(doc)[1]).group(1)
+                self.assertIn("<wbr/>", cell)
+                self.assertEqual(cell.replace("<wbr/>", ""), number)
+                for piece in cell.split("<wbr/>")[1:]:
+                    self.assertFalse(joins_previous(piece[0]), piece[:3])
 
 
 def _replace_once(doc: str, old: str, new: str) -> str:

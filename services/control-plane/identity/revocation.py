@@ -201,7 +201,7 @@ class Revocation:
         self._restricted_caller(caller)
         change = self.repo.get_tenant_change(change_id) if isinstance(change_id, str) else None
         if change is not None and change.status is StaffChangeStatus.APPLIED:
-            raise IdentityError("IDN-088")
+            raise IdentityError("IDN-087" if change.unlogged else "IDN-088")
         if change is None or change.status is not StaffChangeStatus.PENDING or change.expires_at <= self.now():
             raise IdentityError("IDN-085")
         if caller.subject == change.requested_by:

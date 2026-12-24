@@ -334,6 +334,23 @@ def test_one_missing_record_does_not_drop_the_other_and_is_written_later(s, miss
     assert len([e for e in s.audit.events() if e.action == "tenant.suspend"]) == 2  # nothing is left to write
 
 
+def test_the_second_of_two_approvers_is_not_told_logged_while_no_record_exists(s):
+    cid, c, redeem = ask(s), s.staff_claims("s-admin3"), s.idn.step_up_redeemer
+    t = ticket(s, c, cid)
+
+    def slow(*a):  # the first approver is done, but not logged, while identity answers the second
+        redeem(*a)
+        s.idn.step_up_redeemer = redeem
+        failing(s, lambda kw: kw["action"] == "tenant.suspend")
+        assert code(lambda: approve(s, cid)) == "IDN-087"
+    s.idn.step_up_redeemer = slow
+    assert code(lambda: s.idn.approve_tenant_change(c, cid, t)) == "IDN-087"
+    assert suspended(s) and not [e for e in s.audit.events() if e.action == "tenant.suspend"]
+    del s.audit.record
+    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-088"
+    assert [e.tenant for e in s.audit.events() if e.action == "tenant.suspend"] == [None, "t-a"]
+
+
 @pytest.mark.parametrize("lang, ask_again", [("en", "send a new request"), ("ar", "طلب جديد")])
 def test_a_request_that_is_done_never_says_send_a_new_one(lang, ask_again):
     """IDN-087 tells the approver to approve again; the answer to that is IDN-088."""

@@ -7,10 +7,12 @@ opens. Without a usable rate posting goes on and the print refuses, as before.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from unittest import mock
 import unittest
 
 from change_engine.print_formats import render_frappe_sales_invoice_html
+from change_engine.print_formats.bilingual_tax_invoice import _line_vat_rate_and_source
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
@@ -94,6 +96,44 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
                       items=[_record(**{**vars(_posted().items[0]), "custom_vat_category": "Z"})])
         self.assertEqual(self._codes(doc), "printed")  # the real draft file is not read for it
 
+    def test_an_item_tax_rate_that_cannot_be_read_as_one_rate_is_refused(self):
+        # Fix round 1 of PR #976: never a silent fall-back to the document's rate, never the first of
+        # two rates. Refused also while the file is a draft: a Z line would otherwise print.
+        def zero_line(item_tax_rate):
+            return _posted(taxes=[], total_taxes_and_charges=0.0, grand_total=200.0,
+                           items=[_record(**{**vars(_posted().items[0]), "custom_vat_category": "Z",
+                                             "item_tax_rate": item_tax_rate})])
+        for raw in ('{"VAT": five}', "[5]", '"5"', '{"VAT": "five"}', '{"A": 5, "B": 15}',
+                    '{"A": 0, "B": 5}', '{"VAT": NaN}'):
+            with self.subTest(raw=raw):  # a first value of 5 also disagrees with the Z mark
+                self.assertIn("uae_vat_rate_not_standard", self._codes(zero_line(raw)))
+        for raw in ("", "  ", "{}", '{"A": 0, "B": 0.0}', None):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._codes(zero_line(raw)), "printed")
+        use_signed_vat_copy(self)
+        mixed = _posted(items=[_record(**{**vars(_posted().items[0]),
+                                          "item_tax_rate": '{"A": 5, "B": 15}'})])
+        self.assertEqual(self._codes(mixed), ("uae_vat_rate_not_standard",))
+        own_rate = _posted(items=[_record(**{**vars(_posted().items[0]), "vat_rate": 5.0,
+                                             "item_tax_rate": "not read"})])
+        self.assertEqual(self._codes(own_rate), "printed")  # the line's own rate is read first
+
+    def test_the_shared_adapter_is_unchanged_for_other_countries(self):
+        # Only the UAE path refuses; the Saudi and neutral prints read item_tax_rate as before.
+        item = _record(vat_rate=None, item_tax_rate='{"VAT": five}')
+        self.assertEqual(_line_vat_rate_and_source(item, Decimal("0.15")), (Decimal("0.15"), False))
+        item = _record(vat_rate=None, item_tax_rate='{"A": 5, "B": 15}')
+        self.assertEqual(_line_vat_rate_and_source(item, None), (Decimal("0.05"), True))
+
+    def test_every_note_is_refused_by_the_print(self):
+        # Notes skip the rate check at posting (see the next class); the print refuses every note.
+        use_signed_vat_copy(self)
+        for field in ("is_return", "is_debit_note"):
+            note = _posted(taxes=[_record(rate=15.0)], total_taxes_and_charges=30.0,
+                           grand_total=230.0, **{field: 1})
+            with self.subTest(field=field):
+                self.assertEqual(self._codes(note), ("uae_tax_note_unsupported",))
+
     def test_the_new_reason_has_words_in_both_languages(self):
         arabic, english = DOCUMENT_LABELS["uae_standard_rate_not_in_force"]
         self.assertTrue(arabic.strip() and english.strip())
@@ -145,6 +185,10 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         self.assertEqual(facts.rate_refusals(later), ["uae_vat_rate_not_standard"])
 
     def test_the_draft_file_does_not_stop_posting(self):
+        # Today's behaviour, decided by the partner on 2026-12-24 (option A): a UAE invoice may be
+        # entered while the file is unsigned; only the print refuses. Release condition in
+        # docs/compliance/uae-tax-invoice.md: the file is on the engine and reviewed before any UAE
+        # invoice is released.
         doc = self._invoice(taxes=[_record(rate=15.0)])
         self.assertEqual(facts.rate_refusals(doc), [])
         self._post(doc)
@@ -162,13 +206,30 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
 
     def test_the_first_tax_row_with_a_rate_is_read_as_the_lines_rate(self):
         # Pinned, not chosen: the line's rate is read as the print reads it, from the first tax row
-        # with a rate. Another charge before the VAT row therefore misleads both ways. How the VAT
-        # row is told apart must be settled before the file may be marked reviewed (result card).
+        # with a rate. Another charge before the VAT row therefore misleads both ways. The partner
+        # decided on 2026-12-24 (option A) that the VAT is read from the account the accountant
+        # names; that is built before the file may be marked reviewed, and this test changes then.
         use_signed_vat_copy(self)
         freight_first = self._invoice(taxes=[_record(rate=0.0), _record(rate=15.0)])
         self.assertEqual(facts.rate_refusals(freight_first), [])
         fee_first = self._invoice(taxes=[_record(rate=7.0), _record(rate=5.0)])
         self.assertEqual(facts.rate_refusals(fee_first), ["uae_vat_rate_not_standard"])
+
+    def test_an_item_tax_rate_that_cannot_be_read_is_refused_once_the_file_is_signed(self):
+        for raw in ('{"VAT": five}', '{"A": 5, "B": 15}', {"VAT": "five"}, {"A": 5, "B": 15}):
+            doc = self._invoice(items=[_record(**{**vars(_posted().items[0]),
+                                                  "item_tax_rate": raw})])
+            with self.subTest(raw=raw):
+                self.assertEqual(facts.rate_refusals(doc), [])  # the draft file: posting goes on
+                with mock.patch.object(facts, "standard_rate", return_value=(Decimal("0.05"), None)):
+                    self.assertEqual(facts.rate_refusals(doc), ["uae_vat_rate_not_standard"])
+
+    def test_notes_skip_the_rate_check_at_posting(self):
+        # Pinned, to close before Art. 60 notes are built: a note at 15% posts with a signed file.
+        use_signed_vat_copy(self)
+        for field in ("is_return", "is_debit_note"):
+            with self.subTest(field=field):
+                self._post(self._invoice(taxes=[_record(rate=15.0)], **{field: 1}))
 
     def test_lines_without_vat_are_left_alone(self):
         use_signed_vat_copy(self)

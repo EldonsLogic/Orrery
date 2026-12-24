@@ -22,13 +22,16 @@ document. Nothing here computes an amount (ADR-0031). The page reads the stored 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
+import json
 import re
 from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import (
     _country_to_iso,
+    _doc_num_to_dec,
     _extract_doc_tax_rate,
     _get_attr_or_key,
     _line_vat_rate_and_source,
@@ -370,6 +373,29 @@ def missing_special_cases(doc: Any) -> list[str]:
     return [field for field in FLAG_FIELDS.values() if not _answer(doc, field)]
 
 
+def unreadable_line_rates(doc: Any) -> bool:
+    """True when a line without its own ``vat_rate`` has an ``item_tax_rate`` that cannot be read as
+    one rate: text that is not a JSON object, a value that is not a finite number, or two different
+    rates (``{"A": 5, "B": 15}``). The shared adapter would fall back to the document's rate or take
+    the first value; the UAE checks refuse instead. Blank and ``{}`` are left alone, as there."""
+    for item in _get_attr_or_key(doc, "items") or []:
+        if _get_attr_or_key(item, "vat_rate") not in (None, ""):
+            continue  # the shared adapter reads the line's own rate first
+        raw = _get_attr_or_key(item, "item_tax_rate")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            continue
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(parsed, Mapping):
+                return True
+            values = {_doc_num_to_dec(value, "item_tax_rate") for value in parsed.values()}
+        except (ValueError, TypeError, ArithmeticError, RecursionError):
+            return True
+        if len(values) > 1:
+            return True
+    return False
+
+
 def rate_refusals(doc: Any) -> list[str]:
     """``["uae_vat_rate_not_standard"]`` when the reviewed UAE VAT file gives a standard rate for the
     date of supply and a taxed line carries another, or a line's rate cannot be read; otherwise
@@ -389,6 +415,8 @@ def rate_refusals(doc: Any) -> list[str]:
     standard, _ = standard_rate(ref, supplied)
     if standard is None:
         return []
+    if unreadable_line_rates(doc):
+        return ["uae_vat_rate_not_standard"]
     try:  # with a usable rate, a line rate that cannot be read is refused, never skipped
         default = _extract_doc_tax_rate(doc)
         rates = {_line_vat_rate_and_source(item, default)[0]
@@ -422,4 +450,4 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "posting_refusals",
-           "print_blockers", "rate_refusals", "registered_default"]
+           "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

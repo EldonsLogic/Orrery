@@ -40,7 +40,13 @@ from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
 # Sales Invoice fields that state what Art. 59 needs and the engine does not hold, installed and
 # defaulted by ``uae_invoice_facts`` (ADR-0142). Each answer is the text "Yes" or "No" with a blank
 # option, never a tick box. The page reads the stored answer and never fills a default.
-from .uae_invoice_facts import BUYER_REGISTERED_FIELD, FLAG_FIELDS, SUPPLY_DATE_FIELD, print_blockers
+from .uae_invoice_facts import (
+    BUYER_REGISTERED_FIELD,
+    FLAG_FIELDS,
+    SUPPLY_DATE_FIELD,
+    print_blockers,
+    unreadable_line_rates,
+)
 from .uae_tax_invoice import (
     KIND,
     UaeTaxInvoiceRefused,
@@ -288,6 +294,8 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_rounded_total_unsupported")
     if _rounds_tax_per_row(fm):
         codes.append("uae_row_tax_rounding_unsupported")
+    if unreadable_line_rates(doc):  # also with no tax row, where the adapter would read 0
+        codes.append("uae_vat_rate_not_standard")
     rates = {Decimal(line["vat_rate"]) for line in payload["lines"] if line.get("vat_rate")}
     taxed = {r for r in rates if r != _ZERO}
     if taxed and payload["supply_date"] is not None:

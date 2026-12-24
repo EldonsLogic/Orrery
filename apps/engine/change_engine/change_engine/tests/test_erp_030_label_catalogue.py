@@ -69,7 +69,7 @@ LABEL_HASHES = {
                         "sha256:ecf1e37b61fe5296d9bcb1279bf48862d34946b97b1689a75c6b4191d82a4f4f"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
-# labels and the 21 statement labels of ERP-025, the 16 labels of CMP-046).
+# labels and the 21 statement labels of ERP-025, the 17 labels of CMP-046).
 DOCUMENT_KEYS_HASH = "sha256:6997af13f39fd1a0d003321b747c71c986cce47ae856ca13c86b3c5b6b3844c0"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.

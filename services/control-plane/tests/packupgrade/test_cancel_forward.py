@@ -142,8 +142,11 @@ def test_a_roll_back_takes_back_a_move_that_landed_without_an_answer():
     assert (s["state"], s["moves"]["tenant-c1"]["status"], r.pin()["version"]) == ("rolled_back", "rolled_back", "0.2.0")
 
 
-def test_a_cancelled_move_of_a_company_that_is_elsewhere_ends_superseded():
+@pytest.mark.parametrize("withdrawn", [(), ("0.2.0",)])
+def test_a_cancelled_move_of_a_company_that_is_elsewhere_ends_superseded(withdrawn):
+    """Also when its earlier version is withdrawn: `rollback_blocked` says that a company stayed on the target."""
     w, r, sid, _ = _forward_call_on_its_way()
+    r.index.put(idx(4, withdrawn=withdrawn))
     r.store.seed_pin("tenant-c1", "SA", "sa", "0.1.0", idx()["published"][0]["contentDigest"], PID["0.1.0"])
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
@@ -163,6 +166,14 @@ def test_any_other_answer_of_the_registry_settles_nothing(answer):
     r.reg.cancel_upgrade = real
     w.release(sid)
     assert w.advance(sid)["schedule"]["moves"]["tenant-c1"]["status"] == "cancelled"
+
+
+def test_an_undelivered_move_ends_cancelled_also_when_the_earlier_version_is_withdrawn():
+    w, r, sid, _ = _forward_call_on_its_way()
+    r.index.put(idx(4, withdrawn=("0.2.0",)))
+    w.rollback(sid)
+    s = w.advance(sid)["schedule"]
+    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "cancelled")
 
 
 # --- the company's own event -----------------------------------------------------------------------------------------

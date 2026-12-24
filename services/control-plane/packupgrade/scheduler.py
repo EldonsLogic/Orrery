@@ -719,7 +719,7 @@ class UpgradeScheduler:
                     continue
             acted += 1  # from here the tenant ends a state or the mover is called
             m.pop("refusalCode", None)  # of an earlier try
-            if not allowed[back_to]:
+            if not allowed[back_to] and not (pin_known and pin != s["targetVersion"]):  # never "blocked" off the target
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,
                                               reasonCode="rollback_target_not_allowed")

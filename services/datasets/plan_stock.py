@@ -78,7 +78,7 @@ def sample_records(month, market: dict, documents: dict) -> dict:
                                    valid_until=until, order=order) for quote, order, day, until in QUOTES if order in orders]
     bills = {i["id"]: n for n, i in enumerate(documents["sales_invoice"])}
     out["credit_note"] = [document("credit_note", c["id"], c["credit_date"], c["customer"], c["lines"], bills[c["sales_invoice"]],
-                                   against=c["sales_invoice"], reason=c["reason"]) for c in market["credit_notes"]]
+                                   against=c["sales_invoice"], reason=c["reason"]) for c in market["credit_notes"] if c["sales_invoice"] in bills]
     places = [o["value"] for o in fields.get("stock_transfer", {}).get("source_warehouse", {}).get("options", [])]
     ident, day, item, quantity = TRANSFER
     out["stock_transfer"] = [{"id": ident, "date": day, "source_warehouse": places[0], "destination_warehouse": places[1],

@@ -20,6 +20,9 @@ The practice company of the online judge demo answers all six reports of the pla
 
 - The stored answer has a limit, so a plan with more than 10 branches gets the default price list only.
 
+## Correction
+- The commit with the price lists broke the sample month of a plan without sales invoices (a raw error for the caller). It is a plain refusal again, as before; the test for every type a plan can leave out covers it.
+
 ## Tokens or cost
 Unknown.
 

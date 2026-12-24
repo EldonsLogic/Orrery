@@ -218,7 +218,7 @@ def test_dangerous_code_is_stopped_by_the_static_check(env, tmp_path, body):
 
 @pytest.mark.parametrize("reply", [
     "not json", "[]", "{}", '{"files": []}', '{"files": [{"path": "tests/test_core.py"}]}', '{"files": "x"}',
-    '{"files": [], "extra": 1}', "NaN", reply_of({**GOOD, "loader.py": "#" * 20_001}),
+    reply_of(GOOD).replace('{"files"', '{"extra": 1, "files"'), "NaN", reply_of({**GOOD, "loader.py": "#" * 20_001}),
     reply_of(GOOD).replace('{"files"', '{"files": [], "files"'),
 ])
 def test_malformed_replies_are_refused_never_repaired(env, tmp_path, reply):

@@ -119,6 +119,12 @@ body {
   font-synthesis: none;
 }
 
+/* A title or line that the reading place moves to shows the ring of the controls, when the keyboard was used last (WEB-062). */
+:where([tabindex='-1']):focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
 /* WEB-029: the saved language differs from the prerendered Arabic text; hidden until the provider switches (see lib/firstPaint.ts). */
 html.locale-pending body {
   visibility: hidden;

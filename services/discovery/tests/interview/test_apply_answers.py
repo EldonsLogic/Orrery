@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from instantiate import DEFAULT_TEMPLATE, instantiate
 from interview import load_catalog
-from interview.apply_answers import apply_answers
+from interview.apply_answers import apply_answers, usual_settings
 from registry import Registry
 from validator import ValidationContext, validate
 
@@ -167,3 +167,12 @@ def test_yes_keeps_the_template_part_and_the_input_is_not_modified():
 
 def test_an_unknown_question_is_held_not_ignored():
     assert run({"q_new": "x"}).held == ("q_new",)
+
+
+def test_the_usual_settings_change_only_the_reorder_levels_of_the_template():
+    """The template has reorder levels and the interview's usual setting is No; every other usual setting is the template's."""
+    usual = usual_settings(load_catalog())
+    assert usual["q_reorder_levels"] is False and usual["q_customer_terms"] == 30
+    assert not {"q_roles", "q_warehouses", "q_branch_manager_scope", "q_vat_filing", "q_hijri_display"} & set(usual)
+    out = run(usual)
+    assert out.held == () and out.blueprint == run({"q_reorder_levels": False}).blueprint != base()

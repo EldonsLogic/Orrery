@@ -268,12 +268,13 @@ class PlatformStreamTests(Case):
                                  (told, shown, "refused", detail))
 
     def test_only_an_operator_id_that_fits_is_passed_on(self) -> None:
-        """Eldon's item 14: bounded as the reference is, in every event, and the call is never lost for it."""
+        """Eldon's item 14, and README condition 16 (Eldon's line-by-line of #890): only a staff subject of the contract
+        (`staffSubject`, at most 128 characters) is passed on, in every event, and the event is never lost for it."""
         s = self.lost()
-        fits = "o" * (4_096 - 2)
+        fits = "o" * 128
         for operator_id, shown in ((fits, fits), (fits + "o", "-malformed-"), ("secret" * 9_999, "-malformed-"),
                                    ("\ud800", "-malformed-"), (7, "-malformed-"), (["secret"], "-malformed-"),
-                                   (None, "-malformed-")):
+                                   (None, "-malformed-"), ("jane doe", "-malformed-"), ("op-7\n", "-malformed-")):
             with self.subTest(operator_id=str(operator_id)[:40].encode("ascii", "replace")):
                 self.events.clear()
                 self.nothing_written(s, operator=PlatformOperator(operator_id, False, True))
@@ -287,10 +288,12 @@ class PlatformStreamTests(Case):
 
     def test_an_operator_id_that_does_not_fit_is_refused(self) -> None:
         """#890 fix-check M: with the permission and step-up, an id the platform cannot be told is refused before the
-        call is accepted, so no write is attributed to nobody; one that fits still works."""
+        call is accepted, so no write is attributed to nobody; one that fits still works. README condition 16: one that
+        is not a staff subject of the contract does not fit, however short."""
         s = self.lost()
-        fits = "o" * (4_096 - 2)
-        for operator_id in (fits + "o", "secret" * 9_999, "\ud800", 7, ["secret"], None):
+        fits = "o" * 128
+        for operator_id in (fits + "o", "secret" * 9_999, "\ud800", 7, ["secret"], None, "", "jane doe",
+                            "op-7\n", "-op", "op/7", "o" * (4_096 - 2)):
             with self.subTest(operator_id=str(operator_id)[:40].encode("ascii", "replace")):
                 self.events.clear()
                 self.nothing_written(s, operator=PlatformOperator(operator_id, True, True))

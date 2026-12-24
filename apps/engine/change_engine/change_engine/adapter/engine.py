@@ -1505,7 +1505,24 @@ class ChangeEngineAdapter:
                 # a restore never inserts a value that is already active (it would key two options alike)
                 return "blocked", "subject_exists", ddl
 
-            reason = (
+            # BPL-033: a step the engine backend would build only in part (an inline relation, a relation that is not one
+            # reference, a report with no entity) is blocked here, so the plan does not promise what apply refuses. A
+            # restore of what the record retained (equal definition, checked above) is judged on the engine at readiness
+            # instead, where the backend lets through only what the engine still holds (Eldon's change 1 on #917).
+            unbuilt_code = self._unbuilt_code(step) if held is None else None
+            if (
+                unbuilt_code is None
+                and held is None
+                and kind == "report.upsert"
+                and isinstance(elem, dict)
+                and elem != defn
+                and self._unbuilt_code({**step, "params": {**params, "definition": elem}})
+            ):
+                # BPL-033 (#917 round 2): replacing a report the record holds with no entity (a legacy site) could not be
+                # undone (its restore would deploy a report with no entity), so a later failure would lock the site.
+                unbuilt_code = "unsupported_value_type"
+            reason = ("blocked", unbuilt_code) if unbuilt_code else None
+            reason = reason or (
                 self._storage_reason(segs, defn)
                 if ddl != "none" or kind in ("field.add", "entity.add")
                 else None
@@ -1519,18 +1536,30 @@ class ChangeEngineAdapter:
         elif kind.endswith((".quarantine", ".disable")):
             if elem is _MISSING:
                 return "blocked", "subject_missing", ddl
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: judged on the element the record holds
+            if unbuilt_code:
+                return "blocked", unbuilt_code, ddl
             if kind == "role.disable":
                 members = self.store.get_members(site.tenant_id)
                 if any(segs[1] in m["roleIds"] and m["status"] == "active" for m in members.values()):
                     return "blocked", "subject_in_use", ddl
         elif kind != "settings.set" and elem is _MISSING:
             return "blocked", "subject_missing", ddl
+        if kind.endswith("set_property"):
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: /cardinality or /kind of a relation
+            if unbuilt_code:
+                return "blocked", unbuilt_code, ddl
 
         if ddl == "semantic":
             return "gated", "storage_not_additive", ddl
         if support == "gated":
             return "gated", "protected_subject", ddl
         return "ok", None, ddl
+
+    def _unbuilt_code(self, step: dict[str, Any], element: Any = None) -> str | None:
+        """BPL-033: the engine backend's reason for a step it would build only in part (`unbuilt_reason`), or None."""
+        unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
+        return unbuilt(step, element if isinstance(element, dict) else None) if callable(unbuilt) else None
 
     @staticmethod
     def _order_is_active(trial: SiteRecord | None, step: dict[str, Any]) -> bool:
@@ -2196,7 +2225,15 @@ class ChangeEngineAdapter:
                     if guard is not None:
                         guard()
                     self.store.append_journal(site.tenant_id, entry["artifactId"], entry["seq"], "compensate")
-                    self._exec(site, self._undo_for(entry, counterpart, used), persist_storage=True, guard=guard)
+                    undo = self._undo_for(entry, counterpart, used)
+                    retained = site.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
+                    if retained is not None:
+                        # BPL-033 (Eldon's D3 on #917): the record puts back the definition the site put aside, so the
+                        # engine runs the undo with that one too, never the stored inverse's (a change of `provenance`
+                        # alone never reaches the site, so the two can differ). Every execute check runs on it.
+                        undo = {**undo, "params": {**(undo.get("params") or {}),
+                                                   "definition": copy.deepcopy(retained["definition"])}}
+                    self._exec(site, undo, persist_storage=True, guard=guard)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"
@@ -2268,9 +2305,6 @@ class ChangeEngineAdapter:
                             member["status"] = "disabled"
                             disabled += 1
 
-                if self.frappe_backend is not None:
-                    self.frappe_backend.sync_members(tenant, inp["members"], inp["mode"], members)
-
                 result = {
                     "syncVersion": inp["syncVersion"],
                     "created": created,
@@ -2283,6 +2317,11 @@ class ChangeEngineAdapter:
                 if not self.store.set_sync_version(tenant, inp["syncVersion"]):
                     raise AdapterError("stale_sync_version")
                 self.store.replace_members(tenant, members)
+                # BPL-033: the engine Users are written last, after both compare-and-set checks passed. The engine commits
+                # on its own connection, so a lost key found after that write would leave Users (and their roles) the
+                # store rolled back; a failed engine write raises here and rolls the three store writes back.
+                if self.frappe_backend is not None:
+                    self.frappe_backend.sync_members(tenant, inp["members"], inp["mode"], members)
             site.sync_version = inp["syncVersion"]
             self._repair_state_copy(tenant)  # the store has committed: mirror it (compare-and-set, never an older state)
             return result, False

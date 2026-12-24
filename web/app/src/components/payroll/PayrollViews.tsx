@@ -64,6 +64,11 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   useEffect(() => {
     if (decided) result.current?.focus();
   }, [decided]);
+  // Focus moves to the question, not to its answer: a key that is held down must not answer it.
+  const question = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (step === 'approve') question.current?.focus();
+  }, [step]);
 
   let body;
   if (decided)
@@ -80,9 +85,9 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (step === 'approve')
     body = (
       <>
-        <p className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
+        <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
         <div className={styles.actions}>
-          <Button autoFocus onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
+          <Button onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
           <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
         </div>
       </>

@@ -50,6 +50,12 @@ RUN hrms_pin="$(python -c 'import json; pin = json.load(open("/home/frappe/engin
 RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/87/8f/189391314015883f2a1a308d5692fc269ea0675dfcd61fa12be4024b2080/hijridate-2.6.0-py3-none-any.whl#sha256=290db60c7780acc2a7e2112fada70847e3c11c0030b998606db77ecf126c305b'
 
+# INF-006: Frappe pins pypdf 6.21.4, which GHSA-vxwm-8m4v-3m2w (High, a crafted PDF uses too much memory) affects.
+# No Frappe v15 release has moved the pin yet, so the fixed version is installed over it. Remove this step once the
+# base image ships pypdf 7.2.0 or later.
+RUN pip install --no-cache-dir --no-deps \
+    'https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-7.3.1-py3-none-any.whl#sha256=2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3'
+
 # Compile the HRMS Arabic catalogue next to the base image's compiled catalogues
 # (assets/locale), reached through the sites/assets link the entrypoint creates.
 RUN cd /home/frappe/frappe-bench && \
@@ -72,6 +78,21 @@ FROM bench AS headless
 RUN pip install --no-cache-dir --no-deps \
     'https://files.pythonhosted.org/packages/f2/65/b6ba90634c984a4fcc02c7e3afe523fef500c4980fec67cc27536ee50acf/flit_core-3.12.0-py3-none-any.whl#sha256=e7a0304069ea895172e3c7bb703292e992c5d1555dd1233ab7b5621b5b69e62c'
 ENV ENGINE_OFFLINE_INSTALL=1
+
+# INF-006: the headless runtime ships no curl and no git. It has no outbound network and does not need
+# them: they are build tooling (Frappe reads app versions through git and shows them empty without it), and git is the only other user of libcurl, which carries unfixed Critical and High findings.
+# The simulated purge must name exactly these packages, so a new dependency on them stops the build.
+USER root
+RUN set -eu; \
+    pkgs="curl git git-man libcurl3-gnutls libcurl4"; \
+    removed="$(apt-get -s purge ${pkgs} | awk '$1 == "Purg" {print $2}' | sort | xargs)"; \
+    [ "${removed}" = "${pkgs}" ] || { echo "purge would also remove: ${removed}" >&2; exit 1; }; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y purge ${pkgs}; \
+    if command -v curl || command -v git; then echo "curl or git is still in the image" >&2; exit 1; fi
+USER frappe
+# The bench command imports GitPython, which stops at import when there is no git binary unless told not to.
+ENV GIT_PYTHON_REFRESH=quiet
+RUN bench --version
 
 # INF-006 (Eldon review item 5): the headless runtime ships no JavaScript build tooling. The base image's assets
 # are prebuilt and no headless path we serve builds them or runs Node (no socket.io service). Engine features

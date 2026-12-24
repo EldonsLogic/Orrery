@@ -7,7 +7,8 @@ import re
 
 from .backend import ImportBackend
 from .errors import ImportFailure
-from .validation import MASTER_FIELDS, OPENING_FIELDS, bounded, business_key, canonical, prepare, text
+from .validation import (MASTER_FIELDS, OPENING_FIELDS, bounded, business_key, canonical, prepare,
+                         one_part_source_digest, part_rows, prepare_parts, stage_part, text)
 
 
 class OpeningImporter:
@@ -159,7 +160,8 @@ class OpeningImporter:
         except Exception as exc:
             code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-            raise ImportFailure(code) from None
+            raise ImportFailure(code, duplicate=exc.duplicate if isinstance(exc, ImportFailure) else None,
+                                where=exc.where if isinstance(exc, ImportFailure) else None) from None
 
     def apply(self, source: dict, *, confirmed_by: str | None = None, plan_hash: str | None = None) -> dict:
         """Confirm and atomically apply an exact plan, including prior master state.
@@ -188,6 +190,9 @@ class OpeningImporter:
                     or detached["tenant_id"] != tenant
                     or detached_batch_id != batch_id):
                 raise ImportFailure("IMP-AUTH")
+            retry = self._exact_retry(detached, tenant, batch_id, user_id, confirmed_by, plan_hash)
+            if retry is not None:
+                return retry
             initial, _ = self._prepare(detached)
             if initial["tenant_id"] != tenant or initial["batch_id"] != batch_id:
                 raise ImportFailure("IMP-AUTH")
@@ -217,20 +222,212 @@ class OpeningImporter:
                 if plan["tenant_id"] != tenant or plan["batch_id"] != batch_id:
                     raise ImportFailure("IMP-AUTH")
                 if any(plan["datasets"].get(entity) for entity in OPENING_FIELDS):
+                    held = self.backend.claim_parts(tenant, plan["company"])
+                    if held is not None:
+                        raise ImportFailure(self._held_by_parts(tenant, plan["company"], held))
                     self.backend.claim_opening(tenant, plan["company"], batch_id)
+                if self.backend.batch_id_staged(tenant, batch_id):
+                    # A claim in parts holds this batch id (any company, masters-only batches too):
+                    # the same refusal as any reused batch id, so nothing is said about that claim.
+                    raise ImportFailure("IMP-CONFLICT")
                 if not hmac.compare_digest(plan_hash, preview["plan_hash"]):
                     raise ImportFailure("IMP-CONFIRM")
-                master_rows = {(c["entity"], c["key"]): c["after"] for c in plan["master_changes"]}
-                # Master records exist before any opening detail links to them.
-                order = ("Account", "Customer", "Supplier", "Item", "Warehouse", "TrialBalance", "AR", "AP", "Stock")
-                for entity in order:
-                    for index, row in enumerate(plan["datasets"].get(entity, [])):
-                        key = business_key(entity, row) if entity in MASTER_FIELDS else canonical([batch_id, index])
-                        written = master_rows[(entity, key)] if entity in MASTER_FIELDS else row
-                        self.backend.write(tenant, plan["company"], entity, key, written)
-                self.backend.commit_batch(plan, plan_hash, user_id)
+                self._write(tenant, plan, plan_hash, user_id)
             return {"status": "applied", "plan_hash": plan_hash}
         except Exception as exc:
             code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
             self._record_failure(tenant, batch_id, plan_hash, code, user_id)
-            raise ImportFailure(code) from None
+            fields = {"duplicate": exc.duplicate, "where": exc.where} if isinstance(exc, ImportFailure) else {}
+            raise ImportFailure(code, **fields) from None
+
+    def _exact_retry(self, detached, tenant, batch_id, user_id, confirmed_by, plan_hash):
+        """N2: an exact retry of a posted batch answers already_applied before the master and price checks.
+
+        Only the same user's confirmation with the posted plan hash, company and source digest of an
+        applied journal entry counts. Anything else, an error included, returns None and apply runs as before.
+        """
+        try:
+            if (confirmed_by != user_id or not isinstance(plan_hash, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", plan_hash)):
+                return None
+            meta, digest = one_part_source_digest(detached, self.max_rows, self.backend.company_currency)
+            if (meta["tenant_id"], meta["batch_id"], meta["company"]) != (tenant, batch_id, detached["company"]):
+                return None
+            previous = self.backend.journal(tenant, batch_id)  # a read, as _prepare reads it; never rewritten
+            if (previous and previous["status"] == "applied" and previous["company"] == meta["company"]
+                    and previous.get("source_digest") == digest
+                    and hmac.compare_digest(previous["plan_hash"], plan_hash)):
+                return {"status": "already_applied", "plan_hash": plan_hash}
+        except Exception:
+            return None
+        return None
+
+    def _held_by_parts(self, tenant, company, claim):
+        """Eldon 12: a claim in parts holds the company; caller holds the transaction and is of that company.
+
+        The claim's rows stay after it posts, so only an unposted set is reported as waiting.
+        """
+        if self.backend.opening_posted(tenant, company, claim["batch_id"]):
+            return "IMP-OPENING-CONFLICT"
+        return "IMP-PARTS-WAITING"
+
+    def _write(self, tenant, plan, plan_hash, user_id):
+        """Write masters, then details, then the journal, inside the caller's transaction."""
+        batch_id = plan["batch_id"]
+        master_rows = {(c["entity"], c["key"]): c["after"] for c in plan["master_changes"]}
+        # Master records exist before any opening detail links to them.
+        order = ("Account", "Customer", "Supplier", "Item", "Warehouse", "TrialBalance", "AR", "AP", "Stock")
+        for entity in order:
+            # In a claim in parts the index runs over all parts, so detail keys never repeat.
+            for index, row in enumerate(plan["datasets"].get(entity, [])):
+                key = business_key(entity, row) if entity in MASTER_FIELDS else canonical([batch_id, index])
+                written = master_rows[(entity, key)] if entity in MASTER_FIELDS else row
+                self.backend.write(tenant, plan["company"], entity, key, written)
+        self.backend.commit_batch(plan, plan_hash, user_id)
+
+    # Q-550 (a): one opening claim in several parts. Nothing posts until every part is staged
+    # and one overall check over all parts has passed; then one posting, all or nothing.
+
+    def _begin(self, source):
+        """Authenticate before reading any data; batch_id is only read for the failure log."""
+        identity = self._authorize(source)
+        tenant, user_id = identity["tenant_id"], identity["user_id"]
+        try:
+            batch_id = text(source.get("batch_id"))
+        except ImportFailure:
+            batch_id = ""
+        return tenant, user_id, batch_id
+
+    def _bind(self, source, tenant, user_id, batch_id, claim_only=False):
+        """Detach the caller's data and check it still names the same user and claim."""
+        bounded(source)
+        detached = copy.deepcopy(source)
+        reauth = self._authorize(detached)
+        if (reauth["tenant_id"] != tenant or reauth["user_id"] != user_id
+                or detached["tenant_id"] != tenant or text(detached.get("batch_id")) != batch_id):
+            raise ImportFailure("IMP-AUTH")
+        if claim_only:
+            if set(detached) != {"tenant_id", "company", "batch_id"}:
+                raise ImportFailure("IMP-SCHEMA")
+            text(detached["company"])
+        return detached
+
+    def _staged_plan(self, tenant, company, batch_id):
+        """The overall check over all staged parts (caller holds the transaction)."""
+        claim = self.backend.claim_parts(tenant, company)
+        if (claim is None or claim["batch_id"] != batch_id
+                or sorted(claim["parts"]) != list(range(1, claim["of"] + 1))):
+            raise ImportFailure("IMP-PARTS")
+        parts = [claim["parts"][n] for n in range(1, claim["of"] + 1)]
+        plan, result = prepare_parts(
+            [p["source"] for p in parts], self.max_rows,
+            lambda entity, key: self.backend.master(tenant, company, entity, key),
+            self.backend.company_currency)
+        if (plan["tenant_id"], plan["company"], plan["batch_id"]) != (tenant, company, batch_id):
+            raise ImportFailure("IMP-AUTH")
+        if [p["digest"] for p in parts] != plan["parts"]:
+            raise ImportFailure("IMP-RECOVERY")  # a stored part no longer matches what was staged
+        return plan, result
+
+    def _failed(self, exc, tenant, batch_id, plan_hash, user_id):
+        """Log the refusal like confirm and apply do, then raise only its safe code and pointers."""
+        code = exc.code if isinstance(exc, ImportFailure) else "IMP-WRITE"
+        self._record_failure(tenant, batch_id, plan_hash, code, user_id)
+        fields = ({"duplicate": exc.duplicate, "where": exc.where, "report_counts": exc.report_counts}
+                  if isinstance(exc, ImportFailure) else {})
+        return ImportFailure(code, **fields)
+
+    def stage(self, source: dict) -> dict:
+        """Prevalidate one part on its own and store it under the claim. Nothing posts."""
+        tenant, user_id, batch_id = self._begin(source)
+        try:
+            detached = self._bind(source, tenant, user_id, batch_id)
+            with self.backend.transaction():
+                part = stage_part(detached, self.max_rows, self.backend.company_currency)
+                meta, number, of = part["meta"], part["number"], part["of"]
+                if (meta["tenant_id"], meta["batch_id"]) != (tenant, batch_id):
+                    raise ImportFailure("IMP-AUTH")
+                if self.backend.journal(tenant, batch_id):
+                    raise ImportFailure("IMP-CONFLICT")
+                context = {"posting_date": meta["posting_date"], "currency": meta["currency"]}
+                claim = self.backend.claim_parts(tenant, meta["company"])
+                held = {}
+                if claim is not None:
+                    if claim["batch_id"] != batch_id:
+                        raise ImportFailure(self._held_by_parts(tenant, meta["company"], claim))
+                    if claim["context"] != context or claim["of"] != of:
+                        raise ImportFailure("IMP-CONFLICT")
+                    held = claim["parts"]
+                if number in held and held[number]["digest"] != part["digest"]:
+                    raise ImportFailure("IMP-CONFLICT")  # the same part number with other content
+                status = "already_staged" if number in held else "staged"
+                if status == "staged":
+                    # Eldon 26: the claim's row limit before storing, counted under the same write lock.
+                    stored = sum(part_rows(p["source"]) for p in held.values())
+                    if stored + sum(part["counts"].values()) > self.max_rows:
+                        raise ImportFailure("IMP-LIMIT")
+                    self.backend.stage_part(tenant, meta["company"], batch_id, context, number, of,
+                                            part["digest"], detached)
+            staged = sorted(set(held) | {number})
+            return {"status": status, "part": number, "of": of, "staged": staged,
+                    "missing": [n for n in range(1, of + 1) if n not in staged], "counts": part["counts"]}
+        except Exception as exc:
+            raise self._failed(exc, tenant, batch_id, None, user_id) from None
+
+    def preview_parts(self, claim: dict) -> dict:
+        """The overall check of a complete claim and its plan hash; no writes."""
+        try:
+            tenant, user_id, batch_id = self._begin(claim)
+            detached = self._bind(claim, tenant, user_id, batch_id, claim_only=True)
+            with self.backend.transaction():
+                previous = self.backend.journal(tenant, batch_id)
+                plan, result = self._staged_plan(tenant, detached["company"], batch_id)
+                if previous and previous.get("source_digest") == plan["source_digest"]:
+                    result["plan_hash"] = previous["plan_hash"]
+            return result
+        except ImportFailure as exc:
+            return {"ok": False, "errors": [exc.to_dict()], "errors_truncated": True}
+        except Exception:
+            return {"ok": False, "errors": [ImportFailure("IMP-SCHEMA").to_dict()], "errors_truncated": True}
+
+    def apply_parts(self, claim: dict, *, confirmed_by: str | None = None, plan_hash: str | None = None) -> dict:
+        """Post every staged part in one transaction after the overall check, or nothing."""
+        tenant, user_id, batch_id = self._begin(claim)
+        try:
+            detached = self._bind(claim, tenant, user_id, batch_id, claim_only=True)
+            company = detached["company"]
+            if confirmed_by != user_id or not isinstance(plan_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", plan_hash):
+                raise ImportFailure("IMP-CONFIRM")
+            with self.backend.transaction():
+                previous = self.backend.journal(tenant, batch_id)
+                if previous:
+                    if previous["plan_hash"] != plan_hash or previous["company"] != company:
+                        raise ImportFailure("IMP-CONFLICT")
+                    if previous["status"] != "applied":
+                        raise ImportFailure("IMP-RECOVERY")
+                    return {"status": "already_applied", "plan_hash": plan_hash}
+                plan, preview = self._staged_plan(tenant, company, batch_id)
+                if any(plan["datasets"].get(entity) for entity in OPENING_FIELDS):
+                    self.backend.claim_opening(tenant, company, batch_id)
+                if not hmac.compare_digest(plan_hash, preview["plan_hash"]):
+                    raise ImportFailure("IMP-CONFIRM")  # any change of any part voids the approval
+                self._write(tenant, plan, plan_hash, user_id)
+            return {"status": "applied", "plan_hash": plan_hash}
+        except Exception as exc:
+            raise self._failed(exc, tenant, batch_id, plan_hash, user_id) from None
+
+    def withdraw_parts(self, claim: dict) -> dict:
+        """Drop an unposted claim in parts, recording who did it, so a corrected set can be sent."""
+        tenant, user_id, batch_id = self._begin(claim)
+        try:
+            detached = self._bind(claim, tenant, user_id, batch_id, claim_only=True)
+            with self.backend.transaction():
+                if self.backend.opening_posted(tenant, detached["company"], batch_id):
+                    raise ImportFailure("IMP-CONFLICT")  # this claim posted: it stays
+                held = self.backend.claim_parts(tenant, detached["company"])
+                if held is None or held["batch_id"] != batch_id:
+                    raise ImportFailure("IMP-PARTS")
+                self.backend.withdraw_parts(tenant, detached["company"], batch_id, user_id)
+            return {"status": "withdrawn"}
+        except Exception as exc:
+            raise self._failed(exc, tenant, batch_id, None, user_id) from None

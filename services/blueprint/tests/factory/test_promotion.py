@@ -301,7 +301,7 @@ def test_promotion_succeeds_and_is_audited(made, tmp_path):
     assert (rec["manifest_sha256"], rec["files_sha256"]) == (review["manifest_sha256"], review["files_sha256"])
     assert (rec["request_id"], rec["component_id"]) == (T.CRQ, "field.visit_checklist")
     approved = json.loads((d / "draft.json").read_text(encoding="utf-8"))["approved_record"]
-    assert approved["id"] == T.CR.RID and approved["approved_by"] == "founder-b"
+    assert approved["id"] == T.CR.RID and approved["approved_by"] == ["reviewer-c", "founder-b"]
     assert all((r["record_id"], r["approved_record"]) == (T.CR.RID, approved) for r in audit)      # pending and candidate
     cand = out.candidate_dir
     assert cand.parent == (tmp_path / "cand").resolve() and json.loads((cand / "promotion.json").read_text()) == rec
@@ -455,7 +455,7 @@ def test_unreadable_added_folder_is_refused(made, tmp_path):
 
 
 def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
-    assert P._norm("re​́mi") == P._norm("rémi") == P._norm("RÉMI")
+    assert P.person("re​́mi") == P.person("rémi") == P.person("RÉMI")
 
 
 @pytest.mark.parametrize("actor", ["founder-b", "reviewer-c", "Reviewer-C ", "ｆounder-b"])

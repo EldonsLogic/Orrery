@@ -1,6 +1,9 @@
-"""INF-019: start, stop and check the local foundation (headless engine, worker, scheduler). Synthetic data only.
+"""INF-019: start, stop, check, back up and restore the local foundation (headless engine, worker, scheduler).
 
-    python3 infra/dev/docker/foundation.py start|stop|status [--project seshna-foundation] [--timeout 900]
+    python3 infra/dev/docker/foundation.py start|stop|status|backup [--project seshna-foundation] [--timeout 900]
+    python3 infra/dev/docker/foundation.py restore --from BACKUP_FOLDER --project NEW_PROJECT
+
+Synthetic data only. `backup` and `restore` live in foundation_recovery.py (README.md, section 4).
 
 `start` creates the local secrets on first run in a private file outside the repository (directory 0700, file
 0600; never printed, never on a command line: Compose and the containers get them by environment), starts the
@@ -38,6 +41,10 @@ import change_engine.sec_021_rq_sinks as sinks  # SEC-021: the sinks load before
 import frappe
 mode, site, e = sys.argv[1], os.environ["SITE_NAME"], os.environ
 apps = ["erpnext", "hrms", "change_engine"]
+if mode == "versions":  # the code the engine runs, for a backup's manifest
+    import importlib
+    print("PROBE " + json.dumps({"apps": {a: importlib.import_module(a).__version__ for a in ["frappe"] + apps}}))
+    sys.exit(0)
 if mode == "create":
     sys.argv = ["bench_helper", "frappe", "new-site", site, "--db-host", e["DB_HOST"],
                 "--mariadb-user-host-login-scope=%", "--db-root-password=" + e["DB_ROOT_PASSWORD"],
@@ -134,7 +141,7 @@ def private(path):
 
 @contextlib.contextmanager
 def only_one(project):
-    """One start or stop at a time for a project: two at once could stop the engine during a database update."""
+    """One command at a time for a project: two at once could stop the engine during a database update."""
     path = secrets_path(project).with_suffix(".lock")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     private(path.parent)
@@ -142,7 +149,7 @@ def only_one(project):
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Failure(f"Another start or stop of project {project} is already running.") from None
+            raise Failure(f"Another command for project {project} is already running.") from None
         yield
 
 
@@ -187,10 +194,13 @@ def run(argv, env=None, timeout=120, stdin=None):
         raise Failure(f"{' '.join(argv[:6])} ... did not finish within {timeout} s.") from exc
 
 
-def compose(project, env, *args, timeout=120, stdin=None):
+def compose_argv(project, *args):
     flags = [part for name in FILES for part in ("-f", str(DOCKER_DIR / name))]
-    return run(["docker", "compose", "--project-name", project, "--env-file", os.devnull, *flags, *args],
-               env=env, timeout=timeout, stdin=stdin)
+    return ["docker", "compose", "--project-name", project, "--env-file", os.devnull, *flags, *args]
+
+
+def compose(project, env, *args, timeout=120, stdin=None):
+    return run(compose_argv(project, *args), env=env, timeout=timeout, stdin=stdin)
 
 
 def tail(result):
@@ -232,17 +242,27 @@ def containers(project, env):
         return {}
 
 
+def restore_marker(project):
+    """Present while a restore into the project has not passed its comparison: that copy must not be used."""
+    return secrets_path(project).with_suffix(".restoring")
+
+
+# Steps that change the site and outlive an interrupted command (docker exec goes on without its client).
+BUSY = {"engine": "create|migrate|restore-prepare|restore-admin|seshna-untar", "mariadb": "seshna-load"}
+
+
 def busy(project, env):
-    """Whether a site creation or a database update runs in the engine; it outlives an interrupted `start`."""
-    return compose(project, env, "exec", "-T", "engine", "sh", "-c",
-                   "grep -qszxE 'create|migrate' /proc/[0-9]*/cmdline").returncode == 0
+    """Whether a site creation, database update or restore step still runs in a container."""
+    return any(compose(project, env, "exec", "-T", service, "sh", "-c",
+                       f"grep -qszxE '{names}' /proc/[0-9]*/cmdline").returncode == 0
+               for service, names in BUSY.items())
 
 
 def refuse_if_busy(project, env):
     if busy(project, env):
-        raise Failure("A site creation or database update is still running in the engine. "
+        raise Failure("A site creation, database update or restore step is still running. "
                       "Stopping it now could damage the site: wait a few minutes and try again. If it never ends, "
-                      f"stop it by hand: docker stop {project}-engine-1")
+                      f"stop it by hand: docker stop {project}-engine-1 {project}-mariadb-1")
 
 
 def uptime(container_id):
@@ -333,13 +353,14 @@ def report(results):
         say(f"{part:<12} {'OK' if ok else 'FAIL':<5} {detail}")
 
 
-def start(project, timeout):
-    if not secrets_path(project).exists() and has_volumes(project):
-        raise Failure(f"Data volumes exist for project {project} but its secret file is missing. New secrets would "
-                      "not open the stored database: restore the file or use another --project.")
-    env = stack_env(load_secrets(project, create=True))
-    refuse_if_busy(project, env)
-    began = time.monotonic()
+def refuse_unverified_copy(project):
+    if restore_marker(project).exists():
+        raise Failure(f"Project {project} holds a restored copy that did not pass its comparison: do not use it. "
+                      "Remove it (README.md, section 4, Restore).")
+
+
+def engine_up(project, env, timeout):
+    """Build, stop the processes that run code, start database, Redis and engine on the current code."""
     must(compose(project, env, "build", timeout=3600), "Building the engine image")
     # A running process keeps the code it loaded, and no job may run while the database is updated.
     must(compose(project, env, "stop", "engine", "worker", "scheduler", timeout=300), "Stopping the old processes")
@@ -348,6 +369,26 @@ def start(project, timeout):
     deadline = time.monotonic() + timeout
     wait_for("the engine to install its app", lambda: compose(
         project, env, "exec", "-T", "engine", "env/bin/python", "-c", "import change_engine").returncode == 0, deadline)
+
+
+def migrate(project, env):
+    result = compose(project, env, "exec", "-T", "engine", "env/bin/python", "-", "migrate", stdin=PROBE, timeout=1800)
+    site = probe(project, env, "site")["site"]
+    if result.returncode != 0 or site != "ok":
+        refuse_if_busy(project, env)
+        raise Failure(f"Applying the database updates failed ({site}); the worker and the scheduler stay "
+                      f"stopped:\n{tail(result)}")
+
+
+def start(project, timeout):
+    refuse_unverified_copy(project)
+    if not secrets_path(project).exists() and has_volumes(project):
+        raise Failure(f"Data volumes exist for project {project} but its secret file is missing. New secrets would "
+                      "not open the stored database: restore the file or use another --project.")
+    env = stack_env(load_secrets(project, create=True))
+    refuse_if_busy(project, env)
+    began = time.monotonic()
+    engine_up(project, env, timeout)
     site = probe(project, env, "site")["site"]
     if site == "missing":
         say(f"Creating the synthetic site {SITE} (first start only, several minutes)...")
@@ -358,13 +399,7 @@ def start(project, timeout):
             refuse_if_busy(project, env)
             raise Failure(f"Creating the site failed ({site}):\n{tail(result)}")
     elif site == "ok":
-        result = compose(project, env, "exec", "-T", "engine", "env/bin/python", "-", "migrate", stdin=PROBE,
-                         timeout=1800)
-        site = probe(project, env, "site")["site"]
-        if result.returncode != 0 or site != "ok":
-            refuse_if_busy(project, env)
-            raise Failure(f"Applying the database updates failed ({site}); the worker and the scheduler stay "
-                          f"stopped:\n{tail(result)}")
+        migrate(project, env)
     elif site.startswith("incomplete"):
         raise Failure(f"The site {SITE} is {site}. A half-made site is not repaired automatically: start over "
                       "(README.md, section 4) or use another --project.")
@@ -408,30 +443,43 @@ def stop(project):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("start", "stop", "status"))
+    parser.add_argument("command", choices=("start", "stop", "status", "backup", "restore"))
     parser.add_argument("--project", default="seshna-foundation")
+    parser.add_argument("--from", dest="source", help="restore: the backup folder")
     parser.add_argument("--timeout", type=int, default=900, help="seconds to wait for health, after the image build and again after the site is ready")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", args.project):
         parser.error("project: lowercase letters, digits, - and _ only")
+    if (args.command == "restore") != bool(args.source):
+        parser.error("--from is required by restore and used by nothing else")
     try:
         if args.command == "status":
             results = check_all(args.project, stack_env(load_secrets(args.project, create=False)))
             report(results)
             return 0 if all(ok for _, ok, _ in results) else 1
         with only_one(args.project):
-            start(args.project, args.timeout) if args.command == "start" else stop(args.project)
+            if args.command in ("backup", "restore"):
+                import foundation_recovery  # sibling module; imported here so start, stop and status never need it
+
+                if args.command == "backup":
+                    foundation_recovery.backup(args.project, args.timeout)
+                else:
+                    foundation_recovery.restore(args.source, args.project, args.timeout)
+            else:
+                start(args.project, args.timeout) if args.command == "start" else stop(args.project)
     except Failure as exc:
         say(f"ERROR: {exc}", err=True)
         return 2
     except KeyboardInterrupt:
-        say("Interrupted. A site creation or database update already running in the engine goes on: wait a few minutes, "
-            "then run start again.", err=True)
+        say("Interrupted. A site creation, database update or restore step already running in a container goes on: "
+            "wait a few minutes, then run start again. An interrupted backup leaves no finished folder and has started "
+            "again what it stopped; an interrupted restore leaves a copy that must not be used (README.md, section 4).",
+            err=True)
         return 130
     return 0
 
 
 if __name__ == "__main__":
-    import foundation  # one copy of the module: foundation_backup imports it, and REDACT must be shared
+    import foundation  # one copy of the module: foundation_recovery imports it, and REDACT must be shared
 
     sys.exit(foundation.main())

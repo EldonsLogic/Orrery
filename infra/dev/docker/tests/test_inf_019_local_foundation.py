@@ -210,17 +210,26 @@ class CommandTests(unittest.TestCase):
 
     def test_a_running_database_step_is_recognised_by_its_arguments(self):
         with mock.patch.object(foundation, "compose") as compose:
+            compose.return_value = subprocess.CompletedProcess([], 1, "", "")
             foundation.busy("proj", {})
+        scripts = {call.args[4]: call.args[-1] for call in compose.call_args_list}
+        self.assertEqual(set(scripts), {"engine", "mariadb"})
         files = Path(self.tmp.name) / "proc"
-        script = compose.call_args.args[-1].replace("/proc/[0-9]*/cmdline", f"{files}/*")
-        self.assertIn(str(files), script)
         files.mkdir()
-        for argv, found in ((("env/bin/python", "-", "create"), True), (("env/bin/python", "-", "migrate"), True),
-                            (("env/bin/python", "-", "status"), False), (("sh", "-c", script), False),
-                            (("gunicorn", "--migrate-later", "recreate"), False)):
-            (files / "1").write_bytes("\0".join(argv).encode() + b"\0")
-            with self.subTest(argv=argv[:3]):
-                self.assertEqual(subprocess.run(["sh", "-c", script], check=False).returncode == 0, found)
+        cases = {"engine": ((("env/bin/python", "-", "create"), True), (("env/bin/python", "-", "migrate"), True),
+                            (("env/bin/python", "-", "restore-prepare"), True),
+                            (("env/bin/python", "-", "restore-admin"), True),
+                            (("sh", "-c", "tar -xf -", "seshna-untar", "public"), True),
+                            (("env/bin/python", "-", "status"), False), (("env/bin/python", "-", "restore-files"), False),
+                            (("gunicorn", "--migrate-later", "recreate"), False)),
+                 "mariadb": ((("sh", "-c", "mariadb", "seshna-load", "_db"), True),
+                             (("sh", "-c", "mariadb-dump", "seshna-dump", "_db"), False))}
+        for service, script in scripts.items():
+            script = script.replace("/proc/[0-9]*/cmdline", f"{files}/*")
+            for argv, found in cases[service] + ((("sh", "-c", script), False),):
+                (files / "1").write_bytes("\0".join(argv).encode() + b"\0")
+                with self.subTest(service=service, argv=argv[:4]):
+                    self.assertEqual(subprocess.run(["sh", "-c", script], check=False).returncode == 0, found)
 
     def test_an_interrupted_start_ends_with_a_plain_message(self):
         with mock.patch.object(foundation, "start", side_effect=KeyboardInterrupt), \

@@ -76,7 +76,8 @@ class MemoryStore:
     def claim_counted(self, key, claim, limits, clock):
         """Take the recipient claim and count it against every limit, in one atomic step.
 
-        ``limits`` is limits.send_limits(); ``clock`` (epoch seconds) is read inside the step. Returns
+        ``limits`` is limits.send_limits(); ``clock`` (epoch seconds) is read inside the step, before the claim is
+        written, so the caller can write that same reading into ``claim``. Returns
         "claimed", or "exists", "clock_moved", "clock_backwards" or "over_limit" with nothing written. Each
         scope keeps the time of its last count, so an earlier clock is noticed. The clock is also compared
         with the monotonic clock since the first count, and a clock that moved more than the tolerance either

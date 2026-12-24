@@ -37,3 +37,9 @@ Unknown.
 
 ## Next step
 DSC-026 later slices (README "Not yet built"): warm-up schedule and complaint-rate pause (Q-729), a send job that paces batches, inbound rate limit, durable store, tracking consent (`EML-010`), connect staging (`EML-015`), real verifiers and adapters. Security review by a different model before merge (Tier 3).
+
+## After the partner's approval (2026-12-24, claude-code / claude-sonnet-5-6)
+sayegh9 approved accf515f (RULES 42 pass) with two Medium and four Low findings.
+- M2: the gate refuses `environment: live` (`EML-016`) before any claim or count, until a send job de-duplicates campaigns and paces batches; README says every batch above `maxPerSecond` stops partway. No test or fixture needed live.
+- L1: a test where the second render refuses, with the day counts and a retry (seen failing with the give-back removed). Note: the older `test_per_recipient_filter_run_refuses_before_the_provider` also fails then (it checks the claim), so the line was not untested. L2: `claimedAt` is the clock reading the counts use (test seen failing first).
+- M1, L3, L4: open questions Q-939 to Q-944; none answered.

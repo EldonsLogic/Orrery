@@ -415,3 +415,32 @@ def test_known_gap_a_campaign_under_a_new_key_mails_the_first_people_again(w):
     w.later(days=1)
     assert w.run(w.make(mode="campaign_batch")) == "EML-007"  # same list and batchId, new idempotency key
     assert [m["to"][:4] for m in w.provider.outbox] == ["ct_a", "ct_b", "ct_a", "ct_b"]
+
+
+def test_a_refusal_of_the_second_render_gives_the_claim_and_its_day_counts_back(w, monkeypatch):
+    from email_connector import gate
+    real, seen = gate.outbound_filter, []
+
+    def second_refuses(*args):  # the first filter runs before any claim, the second just before the provider call
+        seen.append(None)
+        if len(seen) == 2:
+            raise gate.ContentRefused("EML-009")
+        return real(*args)
+
+    monkeypatch.setattr(gate, "outbound_filter", second_refuses)
+    send = w.make()
+    assert w.run(send) == "EML-009" and len(seen) == 2
+    assert w.provider.outbox == [] and w.store.recipient_claims == {}
+    for scope, (_, hits) in w.store.send_counts.items():
+        assert len(hits) == (1 if scope[0] == "rate" else 0)  # only the one-second window keeps the call
+    w.later(seconds=1)
+    assert w.run(send) is None and len(w.provider.outbox) == 1
+
+
+def test_claimed_at_is_the_clock_reading_the_counts_use(w):
+    ticks = iter(START + timedelta(seconds=n) for n in range(10))  # every reading of the clock differs
+    execute_send(w.store, w.provider, w.make(), T, "usr_sender", dict(CONFIG, clock=lambda: next(ticks)))
+    [claim], [message] = w.store.recipient_claims.values(), w.store.provider_messages.values()
+    [(counted, _)] = w.store.send_counts[("day", T, "con_main")][1]
+    stamp = datetime.fromtimestamp(counted, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert claim["claimedAt"] == message["claimedAt"] == stamp

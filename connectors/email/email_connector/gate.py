@@ -192,6 +192,8 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
         raise SendRefused("EML-012", "environment mismatch")
     if (cap["environment"] == "sandbox") != (send.get("sandbox") is True):
         raise SendRefused("EML-012", "sandbox flag differs from connection")
+    if cap["environment"] != "sandbox":  # no live until a send job de-duplicates campaigns and paces batches
+        raise SendRefused("EML-016", "live is not supported in this version")
 
     domain = store.get("domains", (tenant, send["senderDomainRef"]))
     if domain is None or domain.get("state") != "verified" or domain.get("domain") != send["fromDomain"]:
@@ -335,7 +337,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
         claim, address = _claim_record(store, send, contact_ref, config) if code is None else (None, None)
         if code is None:  # limits read again for each recipient, so a lowered cap applies at once
             limits = send_limits(store, send)
-            code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _now(config).timestamp()),
+            code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _stamped(claim, config)),
                                    "unavailable")
         if code and (single or code in ("EML-007", "unavailable")):
             raise SendRefused(code)
@@ -401,6 +403,13 @@ def _now(config):
     return now
 
 
+def _stamped(claim, config):
+    """The clock for ``claim_counted``: the reading the counts use is also written as the claim's time."""
+    now = _now(config)
+    claim["claimedAt"] = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return now.timestamp()
+
+
 def _claim_record(store, send, contact_ref, config):
     """Returns (claim, address): the address is the one hashed and mailed, never stored in the claim.
 
@@ -415,7 +424,7 @@ def _claim_record(store, send, contact_ref, config):
         raise SendRefused("unavailable", "claim")
     key_id, key = current_key(store, tenant)
     address = contact["address"]
-    return {"state": "claimed", "claimedAt": _now(config).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    return {"state": "claimed", "claimedAt": None,  # written by claim_counted's clock (_stamped)
             "connectionRef": send["connectionRef"], "senderDomain": send["fromDomain"].lower(),
             "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],

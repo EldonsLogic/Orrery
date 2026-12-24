@@ -590,3 +590,23 @@ def test_send_record_uses_the_explicit_current_key_not_dict_order():
     tx = base("transactional")
     tx["idempotencyKey"] = "01JF0000000000000000000003"
     refused("unavailable", s, confirm(s, tx))  # no current key: fail closed
+
+
+class LiveProvider(SandboxProvider):
+    """A stand-in for a live adapter: it would accept any message it is given."""
+
+    environment = "live"
+
+    def send(self, message):
+        self.outbox.append(dict(message))
+        return "live_%d" % len(self.outbox)
+
+
+def test_live_is_refused_before_anything_is_claimed_or_counted():
+    s, provider = make_store(), LiveProvider()
+    s.capabilities[(T, "con_main")].update(environment="live", siteClass="production")
+    send = base()
+    del send["sandbox"], send["testAllowlistRef"]  # a live send names neither
+    refused("EML-016", s, confirm(s, send), provider=provider)
+    assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
+    assert s.unsubscribe_tokens == []

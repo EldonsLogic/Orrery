@@ -1,0 +1,248 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
+import { Alert, Badge, Button, Card, Select } from '../../../ui';
+import { fixtureBlueprint as bp } from '../../../blueprint/fixture';
+import { joinList, numberText, pick } from '../../../blueprint/format';
+import type { BpGuard, BpRole } from '../../../blueprint/types';
+import { callerOf } from '../../../lib/session';
+import { canManageUsers } from '../../../settings/users/access';
+import { createFakeUsersPort, type Member, type UsersPort } from '../../../settings/users/port';
+import { rightsOf } from '../../../settings/users/rights';
+import { useSession } from '../../shell/SessionProvider';
+import styles from './UsersScreen.module.css';
+
+/** Settings > Users and roles (WEB-010). Sample data, read only; the session decides who may see it. */
+export function UsersScreen({ portFor }: { portFor?: (tenantId: string) => UsersPort }) {
+  const { session } = useSession();
+  const t = useTranslations('settingsUsers');
+  const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
+  const allowed = session.status === 'ready' && canManageUsers(bp, callerOf(session.claims));
+  // A denied caller never gets a port, so no name or count is ever read for them.
+  const port = useMemo(() => (tenantId === null || !allowed ? null : (portFor ?? (() => createFakeUsersPort()))(tenantId)), [tenantId, allowed, portFor]);
+  if (session.status !== 'ready') return null;
+  return (
+    <section aria-labelledby="users-title" className={styles.page}>
+      <header className={styles.title}>
+        <h1 id="users-title" className={styles.heading}>{t('title')}</h1>
+        {port ? <p className={styles.muted}>{t('intro')}</p> : null}
+      </header>
+      {port ? (
+        // The key drops one workspace's people before another's are read.
+        <People key={tenantId} port={port} selfId={session.claims.personId} />
+      ) : (
+        <Alert tone="info" title={t('noAccess.title')}>
+          {t('noAccess.body')}
+        </Alert>
+      )}
+    </section>
+  );
+}
+
+function People({ port, selfId }: { port: UsersPort; selfId: string }) {
+  const t = useTranslations('settingsUsers');
+  const [members, setMembers] = useState<ReadonlyArray<Member> | 'loading' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setMembers('loading');
+    port.load().then(
+      (m) => live && setMembers(m),
+      () => live && setMembers('failed'),
+    );
+    return () => void (live = false);
+  }, [port, attempt]);
+
+  if (members === 'loading') return <Alert tone="info">{t('loading')}</Alert>;
+  if (members === 'failed') {
+    return (
+      <div className={styles.stack}>
+        <Alert tone="danger">{t('failed')}</Alert>
+        <div>
+          <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <Alert tone="info">{t('sample')}</Alert>
+      <section aria-labelledby="users-people" className={styles.stack}>
+        <h2 id="users-people" className={styles.subTitle}>{t('people')}</h2>
+        {members.length === 0 ? (
+          <Alert tone="info" title={t('empty.title')}>{t('empty.body')}</Alert>
+        ) : (
+          <ul className={styles.people}>
+            {members.map((m) => (
+              <Person key={m.id} member={m} self={m.id === selfId} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <section aria-labelledby="users-roles" className={styles.stack}>
+        <h2 id="users-roles" className={styles.subTitle}>{t('roles')}</h2>
+        <p className={styles.muted}>{t('rolesNote')}</p>
+        <div className={styles.roles}>
+          {bp.roles.map((r) => (
+            <Role key={r.id} role={r} holders={members.filter((m) => m.roleIds.includes(r.id))} />
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+/** Words the other screens already use for scopes, departments, actions and conditions (the `blueprint` catalogue). */
+function useWords() {
+  const t = useTranslations('blueprint');
+  const locale = useLocale();
+  const entity = (id: string) => bp.entities.find((e) => e.id === id);
+  const field = (e: string, f: string) => pick(entity(e)?.fields.find((x) => x.id === f)?.labels, locale, f);
+  const role = (id: string) => pick(bp.roles.find((r) => r.id === id)?.labels, locale, id);
+  return {
+    locale,
+    role,
+    roleList: (ids: ReadonlyArray<string>) => joinList(ids.map(role), locale),
+    entity: (id: string) => pick(entity(id)?.pluralLabels, locale, id),
+    fields: (e: string, ids: ReadonlyArray<string>) => joinList(ids.map((f) => field(e, f)), locale),
+    actions: (ids: ReadonlyArray<string>) => joinList(ids.map((a) => t(`action.${a}`)), locale),
+    step: (id: string) => pick(bp.workflows?.flatMap((w) => w.transitions).find((x) => x.id === id)?.actionLabels, locale, id),
+    department: (r: BpRole) => t(`function.${r.function}`),
+    scope: (r: BpRole) => t(`scope.${r.scope.type}`, { places: joinList((r.scope.values ?? []).map((v) => pick(bp.locations.find((l) => l.id === v)?.labels, locale, v)), locale) }),
+    guards: (e: string, guards: ReadonlyArray<BpGuard>) =>
+      guards
+        .map((g) => {
+          const money = entity(e)?.fields.find((f) => f.id === g.field)?.type === 'money';
+          return t(`guard.${g.op}`, { field: field(e, g.field), value: `${numberText(g.value, locale, bp.company.locale.numberSystem)}${money ? ` ${bp.company.locale.currency}` : ''}` });
+        })
+        .join(' '),
+  };
+}
+
+function Person({ member, self }: { member: Member; self: boolean }) {
+  const t = useTranslations('settingsUsers');
+  const w = useWords();
+  const [open, setOpen] = useState(false);
+  const [other, setOther] = useState('');
+  const roles = bp.roles.filter((r) => member.roleIds.includes(r.id));
+  const picked = bp.roles.find((r) => r.id === other);
+  const name = pick(member.name, w.locale, member.id);
+  return (
+    <li className={styles.person}>
+      <div className={styles.who}>
+        <h3 className={styles.name}>{name}</h3>
+        {self ? <Badge>{t('you')}</Badge> : null}
+        <Badge tone={member.status === 'active' ? 'success' : 'warning'}>{t(`status.${member.status}`)}</Badge>
+      </div>
+      <dl className={styles.facts}>
+        <dt>{t('role')}</dt>
+        <dd>{roles.length ? w.roleList(roles.map((r) => r.id)) : t('noRole')}</dd>
+        <dt>{t('department')}</dt>
+        <dd>{joinList(roles.map(w.department), w.locale)}</dd>
+        <dt>{t('where')}</dt>
+        <dd>
+          {roles.map((r) => (
+            <span key={r.id} className={styles.line}>{roles.length > 1 ? t('asRole', { role: w.role(r.id), scope: w.scope(r) }) : w.scope(r)}</span>
+          ))}
+        </dd>
+      </dl>
+      {roles.length > 1 ? <p className={styles.muted}>{t('twoRoles')}</p> : null}
+      <div className={styles.change}>
+        <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={`change-${member.id}`} aria-label={t('change.openFor', { name })} onClick={() => setOpen(!open)}>
+          {t('change.open')}
+        </Button>
+        <div id={`change-${member.id}`} className={styles.panel} hidden={!open}>
+          {open ? (
+            <>
+              <Select label={t('change.label')} value={other} onChange={(e) => setOther(e.target.value)}>
+                <option value="">{t('change.choose')}</option>
+                {bp.roles.map((r) => (
+                  <option key={r.id} value={r.id}>{w.role(r.id)}</option>
+                ))}
+              </Select>
+              <div role="status">
+                {picked ? (
+                  <p className={styles.muted}>
+                    {t('change.result', { role: w.role(picked.id), scope: w.scope(picked) })} <a href={`#role-${picked.id}`} className={styles.link}>{t('change.see')}</a>
+                  </p>
+                ) : null}
+              </div>
+              <p className={styles.warn}>{t('change.unsaved')}</p>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function Role({ role, holders }: { role: BpRole; holders: ReadonlyArray<Member> }) {
+  const t = useTranslations('settingsUsers');
+  const w = useWords();
+  const r = rightsOf(bp, role.id);
+  // What can be seen is one sentence; only an entity with a hidden or locked field gets its own entry.
+  const seen = r.see.length ? joinList(r.see.map((s) => w.entity(s.entity)), w.locale) : '';
+  const groups = [
+    {
+      id: 'see',
+      lead: seen,
+      lines: r.see
+        .filter((s) => s.hidden.length || s.readOnly.length)
+        .map((s) => [
+          w.entity(s.entity),
+          [s.hidden.length ? t('hidden', { fields: w.fields(s.entity, s.hidden) }) : '', s.readOnly.length ? t('readOnly', { fields: w.fields(s.entity, s.readOnly) }) : ''].filter(Boolean),
+        ] as const),
+    },
+    {
+      id: 'alone',
+      lines: r.alone.map((a) => [
+        w.entity(a.entity),
+        [
+          ...(a.actions.length ? [t('can', { actions: w.actions(a.actions) })] : []),
+          ...a.steps.map((s) => [t('step', { step: w.step(s.id) }), w.guards(a.entity, s.guards), s.othersOnly ? t('othersOnly') : ''].filter(Boolean).join(' ')),
+        ],
+      ] as const),
+    },
+    {
+      id: 'approval',
+      lines: r.approval.map((a) => [
+        w.entity(a.entity),
+        [
+          [a.step ? t('step', { step: w.step(a.step) }) : t('can', { actions: w.actions([a.action!]) }), w.guards(a.entity, a.guards)].filter(Boolean).join(' '),
+          [a.approvers.length ? t('mustApprove', { approvers: w.roleList(a.approvers) }) : t('secondPerson'), a.selfApproval ? '' : t('notOwn')].filter(Boolean).join(' '),
+        ],
+      ] as const),
+    },
+  ];
+  return (
+    <Card as="article" id={`role-${role.id}`} className={styles.role} aria-labelledby={`role-${role.id}-name`}>
+      <div className={styles.who}>
+        <h3 id={`role-${role.id}-name`} className={styles.name}>{w.role(role.id)}</h3>
+        {role.isAdmin ? <Badge>{t('admin')}</Badge> : null}
+      </div>
+      <p className={styles.muted}>{w.scope(role)}</p>
+      <p className={styles.muted}>{holders.length ? t('holders', { names: joinList(holders.map((m) => pick(m.name, w.locale, m.id)), w.locale) }) : t('nobody')}</p>
+      {groups.map((g) => (
+        <div key={g.id} data-group={g.id} className={styles.group}>
+          <h4 className={styles.groupTitle}>{t(`groups.${g.id}`)}</h4>
+          {'lead' in g && g.lead ? <p className={styles.rights}>{g.lead}</p> : null}
+          {g.lines.length ? (
+            <ul className={styles.rights}>
+              {g.lines.map(([entity, parts], i) => (
+                <li key={i}>
+                  <strong>{entity}</strong>
+                  {parts.map((p) => (
+                    <span key={p} className={styles.line}>{p}</span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          ) : 'lead' in g && g.lead ? null : (
+            <p className={styles.muted}>{t(`none.${g.id}`)}</p>
+          )}
+        </div>
+      ))}
+    </Card>
+  );
+}

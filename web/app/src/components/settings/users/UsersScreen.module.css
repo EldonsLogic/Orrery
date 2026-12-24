@@ -1,0 +1,39 @@
+/* Users and roles (WEB-010). Foundation roles only: one list of people, then a grid of role cards. */
+.page { display: flex; flex-direction: column; gap: var(--space-4); max-inline-size: 72rem; }
+.page h1, .page h2, .page h3, .page h4, .page p { margin: 0; }
+.title { display: flex; flex-direction: column; gap: var(--space-1); padding-block-end: var(--space-3); border-block-end: var(--hairline); }
+.heading { font-family: var(--font-heading); font-size: var(--text-h1-fluid); line-height: var(--text-h1-line); font-weight: var(--text-h1-weight); }
+:lang(ar) .heading { line-height: var(--text-h1-line-ar); }
+.subTitle { font-family: var(--font-heading); font-size: var(--text-h2-size); line-height: var(--text-h2-line); font-weight: var(--text-h2-weight); }
+.name { font-family: var(--font-heading); font-size: var(--text-h3-size); line-height: var(--text-h3-line); font-weight: var(--text-h3-weight); }
+:lang(ar) .subTitle { line-height: var(--text-h2-line-ar); }
+:lang(ar) .name { line-height: var(--text-h3-line-ar); }
+.muted, .warn { max-inline-size: var(--measure); color: var(--color-text-muted); font-size: var(--text-label-size); line-height: var(--text-label-line); }
+.warn { color: var(--color-text); font-weight: var(--text-label-weight); }
+.stack { display: flex; flex-direction: column; gap: var(--space-2); }
+
+.people { margin: 0; padding: 0; list-style: none; background: var(--color-surface); border: var(--hairline); border-radius: var(--radius-md); container-type: inline-size; }
+.person { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding: var(--space-2); }
+.person + .person { border-block-start: var(--hairline); }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-0_5) var(--space-2); margin: 0; font-size: var(--text-label-size); line-height: var(--text-label-line); }
+.facts dt { color: var(--color-text-muted); }
+.facts dd { margin: 0; }
+.line { display: block; }
+.change { justify-self: start; min-inline-size: 0; }
+.panel:not([hidden]) { display: flex; flex-direction: column; gap: var(--space-1); max-inline-size: 28rem; padding-block-start: var(--space-1); }
+.link { color: var(--color-primary); }
+.link:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
+
+@container (min-width: 44rem) {
+  .person { grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
+  .person > p, .change { grid-column: 2; }
+}
+
+.roles { columns: 20rem; column-gap: var(--space-2); }
+.role { display: flex; flex-direction: column; gap: var(--space-1); break-inside: avoid; margin-block-end: var(--space-2); min-inline-size: 0; scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-2)); }
+.role:target { border-color: var(--color-primary); }
+.group { display: flex; flex-direction: column; gap: var(--space-0_5); padding-block-start: var(--space-1); border-block-start: var(--hairline); }
+.groupTitle { font-size: var(--text-label-size); line-height: var(--text-label-line); font-weight: var(--text-label-weight); color: var(--color-primary); }
+.rights { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--text-label-size); line-height: var(--text-label-line); }
+:lang(ar) .muted, :lang(ar) .warn, :lang(ar) .rights, :lang(ar) .facts, :lang(ar) .groupTitle { line-height: var(--text-small-line-ar); }

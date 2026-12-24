@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+// WEB-010: the users and roles screen, mounted in the browser DOM: states, access, rights in plain words, no writes, axe.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import axe from 'axe-core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NextIntlClientProvider } from 'next-intl';
+import { directionOf, messages, type Locale } from '../../../i18n';
+import { fixtureBlueprint } from '../../../blueprint/fixture';
+import recordsBlueprint from '../../../records/fixture/blueprint.json';
+import toolSet from '../../../records/fixture/tools.json';
+import { fixtureSession, type SessionState } from '../../../lib/session';
+import { createFakeUsersPort, sampleMembers, type UsersPort } from '../../../settings/users/port';
+import { rightsOf } from '../../../settings/users/rights';
+import { SessionProvider } from '../../shell/SessionProvider';
+import { UsersScreen } from './UsersScreen';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const ready = fixtureSession as Extract<SessionState, { status: 'ready' }>;
+const as = (...roles: string[]): SessionState => ({ ...ready, claims: { ...ready.claims, roles } });
+let root: Root | undefined;
+afterEach(() => act(() => root?.unmount()));
+
+async function mount(locale: Locale = 'en', port: UsersPort = createFakeUsersPort(), session: SessionState = as('owner')) {
+  await act(async () => root?.unmount());
+  document.documentElement.lang = locale;
+  document.documentElement.dir = directionOf(locale);
+  document.title = 'Seshna';
+  document.body.innerHTML = '<main></main>';
+  root = createRoot(document.querySelector('main')!);
+  const portFor = vi.fn(() => port);
+  await act(async () => {
+    root!.render(
+      <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+        <SessionProvider initial={session}>
+          <UsersScreen portFor={portFor} />
+        </SessionProvider>
+      </NextIntlClientProvider>,
+    );
+  });
+  return { portFor, text: () => document.body.textContent ?? '' };
+}
+const violations = async () => {
+  const res = await axe.run(document.body, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
+  return res.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`);
+};
+const card = (role: string) => document.getElementById(`role-${role}`)!.textContent ?? '';
+
+describe.each(['ar', 'en'] as const)('users and roles screen (%s)', (locale) => {
+  const t = messages[locale].settingsUsers;
+
+  it('lists every sample person and every Blueprint role, axe clean', async () => {
+    const { text } = await mount(locale);
+    for (const m of sampleMembers) expect(text()).toContain(m.name[locale]);
+    for (const r of fixtureBlueprint.roles) expect(card(r.id)).toContain(r.labels[locale]);
+    expect(text()).toContain(t.sample);
+    expect(text()).not.toMatch(new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i'));
+    if (locale === 'ar') expect(text()).not.toContain(messages.en.settingsUsers.title);
+    expect(await violations()).toEqual([]);
+  });
+
+  it('a person without the right gets no port, no names, no roles and no counts', async () => {
+    for (const role of ['accountant', 'sales_rep', 'general_manager', 'nobody']) {
+      const { portFor, text } = await mount(locale, createFakeUsersPort(), as(role));
+      expect(portFor).not.toHaveBeenCalled();
+      expect(text()).toBe(t.title + t.noAccess.title + t.noAccess.body);
+    }
+    expect(await violations()).toEqual([]);
+  });
+
+  it('shows loading, then empty with the roles still explained', async () => {
+    const never: UsersPort = { load: () => new Promise(() => {}) };
+    expect((await mount(locale, never)).text()).toContain(t.loading);
+    const { text } = await mount(locale, createFakeUsersPort([]));
+    expect(text()).toContain(t.empty.title);
+    expect(card('owner')).toContain(t.nobody);
+    expect(await violations()).toEqual([]);
+  });
+
+  it('a failed read shows an error and nothing else, and retry loads', async () => {
+    let calls = 0;
+    const flaky: UsersPort = { load: () => (calls++ ? createFakeUsersPort().load() : Promise.reject(new Error('down'))) };
+    const { text } = await mount(locale, flaky);
+    expect(text()).toContain(t.failed);
+    expect(document.querySelector('[id^="role-"]')).toBeNull();
+    expect(await violations()).toEqual([]);
+    await act(async () => document.querySelector('button')!.click());
+    expect(text()).toContain(sampleMembers[0]!.name[locale]);
+  });
+
+  it('a role change says it saves nothing before the click, previews, and changes nothing', async () => {
+    const port = createFakeUsersPort();
+    await mount(locale, port);
+    const button = document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(button.textContent).toBe(t.change.open);
+    const before = document.querySelector('li')!.querySelector('dl')!.textContent;
+    await act(async () => button.click());
+    const select = document.querySelector('select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'warehouse_keeper');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+    expect(panel.textContent).toContain(t.change.unsaved);
+    expect(panel.querySelector('a')!.getAttribute('href')).toBe('#role-warehouse_keeper');
+    expect(document.querySelector('li')!.querySelector('dl')!.textContent).toBe(before);
+    expect(await port.load()).toEqual(sampleMembers);
+    expect(await violations()).toEqual([]);
+  });
+});
+
+describe('rights in plain words', () => {
+  it('splits what a sales rep does alone from what waits for the owner', async () => {
+    await mount('en');
+    const alone = document.querySelector('#role-sales_rep [data-group="alone"]')!.textContent;
+    const approval = document.querySelector('#role-sales_rep [data-group="approval"]')!.textContent;
+    expect(alone).toContain('Confirm');
+    expect(alone).toContain('less than 50,000 SAR');
+    expect(alone).not.toContain('Send for approval');
+    expect(approval).toContain('Send for approval');
+    expect(approval).toContain('50,000 SAR or more');
+    expect(approval).toContain('Owner must approve');
+    expect(card('sales_rep')).toContain('Credit limit');
+  });
+
+  it('cancelling a tax invoice is never something one person does alone', () => {
+    const r = rightsOf(fixtureBlueprint, 'accountant');
+    expect(r.alone.find((a) => a.entity === 'sales_invoice')!.actions).not.toContain('cancel');
+    expect(r.approval).toMatchObject([{ entity: 'sales_invoice', action: 'cancel', approvers: [], selfApproval: false }]);
+  });
+
+  it('a rule on an entity without steps takes the action out of "on their own"', () => {
+    const bp = { ...fixtureBlueprint, approvals: [{ id: 'r', labels: {}, appliesTo: { entity: 'sales_invoice', action: 'submit' }, steps: [{ order: 1, approverRole: 'owner' }] }] };
+    const r = rightsOf(bp, 'accountant');
+    expect(r.alone.find((a) => a.entity === 'sales_invoice')!.actions).not.toContain('submit');
+    expect(r.approval).toContainEqual(expect.objectContaining({ entity: 'sales_invoice', action: 'submit', approvers: ['owner'] }));
+  });
+
+  it('an unknown role has no rights', () => {
+    expect(rightsOf(fixtureBlueprint, 'nobody')).toEqual({ see: [], alone: [], approval: [] });
+  });
+
+  // The record screens read their own trimmed fixtures. Where the two share a role they must agree.
+  it('agrees with the record screens fixtures, apart from the role they do not carry', () => {
+    const shared = recordsBlueprint.roles.map((r) => r.id);
+    expect(fixtureBlueprint.roles.map((r) => r.id).filter((id) => !shared.includes(id))).toEqual(['general_manager']);
+    for (const role of recordsBlueprint.roles) {
+      expect(fixtureBlueprint.roles.find((r) => r.id === role.id)).toMatchObject({ labels: role.labels, scope: role.scope });
+      const readable = toolSet.tools.filter((x) => x.name === `${x.entity}.get` && x.requires.roles.includes(role.id)).map((x) => x.entity);
+      expect(rightsOf(fixtureBlueprint, role.id).see.map((s) => s.entity).sort()).toEqual(readable.sort());
+    }
+  });
+});

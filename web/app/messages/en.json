@@ -2828,5 +2828,65 @@
       "ar": "العربية",
       "en": "English"
     }
+  },
+  "settingsUsers": {
+    "title": "Users and roles",
+    "intro": "Who works in this company, and what each role may see and do. Branches and departments come with the role.",
+    "sample": "These are sample people. You can preview a role change, but you cannot save one yet.",
+    "noAccess": {
+      "title": "You do not have access",
+      "body": "Only an administrator of this workspace can see users and roles. Ask an administrator."
+    },
+    "loading": "Loading users and roles…",
+    "failed": "Users and roles could not be loaded. Try again.",
+    "retry": "Try again",
+    "empty": {
+      "title": "No people yet",
+      "body": "Nobody has been added to this workspace. The roles below are ready for them."
+    },
+    "people": "People",
+    "roles": "What each role may do",
+    "rolesNote": "This is what a person may do themselves. The assistant may need an approval for the same thing, for example anything that touches the books or tax.",
+    "you": "You",
+    "status": {
+      "active": "Active",
+      "invited": "Invited, not joined yet"
+    },
+    "role": "Role",
+    "noRole": "No role",
+    "department": "Department",
+    "where": "Scope",
+    "asRole": "As {role}: {scope}",
+    "twoRoles": "With two roles, what they may do adds up. A field that either role hides or locks stays hidden or locked.",
+    "change": {
+      "open": "Preview a role change",
+      "openFor": "Preview a role change for {name}",
+      "label": "Role to preview",
+      "choose": "Choose a role",
+      "result": "As {role}: {scope}",
+      "see": "See what this role may do",
+      "unsaved": "Preview only. Nothing is saved or changed."
+    },
+    "admin": "Administrator",
+    "holders": "Held by {names}.",
+    "nobody": "Nobody has this role yet.",
+    "groups": {
+      "see": "May see",
+      "alone": "May do on their own",
+      "approval": "May do only with an approval"
+    },
+    "none": {
+      "see": "Nothing.",
+      "alone": "Nothing on their own.",
+      "approval": "Nothing here waits for an approval."
+    },
+    "hidden": "Cannot see: {fields}.",
+    "readOnly": "Cannot change: {fields}.",
+    "can": "Can {actions}.",
+    "step": "Step “{step}”.",
+    "othersOnly": "Only for someone else’s request.",
+    "mustApprove": "{approvers} must approve.",
+    "secondPerson": "A second person must approve.",
+    "notOwn": "Nobody approves their own."
   }
 }

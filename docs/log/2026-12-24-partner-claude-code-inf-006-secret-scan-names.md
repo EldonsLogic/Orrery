@@ -13,15 +13,15 @@ The scan needed the bare word before the sign, so `DB_PASSWORD`, `JWT_SECRET`, `
 
 ## Files touched
 - `scripts/scan_secrets.py`: added patterns (quoted value under a compound name or JSON key, unquoted value in a settings or Markdown file, `name=value` inside a text, password inside an address, Stripe live key, signed token), `--commits BASE HEAD`, `.env.example` and files that are not clean UTF-8 are no longer skipped, a list of eleven made-up test values each bound to its file and its hash. The earlier patterns are unchanged and still read a line to its end.
-- `scripts/tests/test_scan_secrets.py`: new, 25 tests; the first 16 were written before the script and failed on the old one.
+- `scripts/tests/test_scan_secrets.py`: new, 26 tests; the first 16 were written before the script and failed on the old one.
 - `.github/workflows/ci.yml`: the `secret-scan` job fetches the history and scans the commits of the PR.
 - `docs/PLAN.md`: the INF-006 row names the three pipeline gaps the partner asked for.
 
 ## Checks
 - Full history of main (5,842 commits, merges counted, 20 seconds): 0 hits. With the list of made-up values switched off the first version found exactly those values, so the run does read the lines.
-- The 24 open pull requests, scanned the same way: 0 hits, so none turns red because of this change.
-- Tree scan: about 7 seconds, 8 before. Worst made-up line found: 13 seconds for a million characters, growing in step with the length.
-- Deliberate breaks in a scratch copy: eleven on the first version and 25 on the second. Two were missed at first (skipping `.env.example`, accepting a name instead of a full commit id); each got its own test.
+- The 24 open pull requests, scanned the same way with the final version: 0 hits, so none turns red because of this change.
+- Tree scan: about 7 seconds, 8 before. About 10,000 random repeated inputs of 20,000 characters: none slower than 0.3 seconds, so no input was found whose time grows faster than its length.
+- Deliberate breaks in a scratch copy: eleven on the first version, 25 on the second, 4 on the third. Two were missed at first (skipping `.env.example`, accepting a name instead of a full commit id); each got its own test.
 
 ## Known limits
 - Under a compound name the value must hold a digit next to letters, a capital inside a word or one of `!@#%^&*+=`. A password of plain lower-case words, such as four joined words, still passes there; without this limit 32 ordinary test values and web settings in 16 files would be flagged.
@@ -39,6 +39,7 @@ The scan needed the bare word before the sign, so `DB_PASSWORD`, `JWT_SECRET`, `
 - Review of this change at 4164fea1a: Claude Sonnet 5.5 (same vendor, a different model): changes needed, 1 High, 5 Medium, 4 Low.
   - Fixed: H1 (the first version cut a line at 20,000 characters, which lost hits the old script had), M1 (a pull request could mark its files as binary and hide them), M2 (an empty range passed), M3 (one slow check on very long values), M4 (files that are not clean UTF-8 were skipped), M5 (the common forms it listed; the rest is under Known limits), L1 and L2.
   - Kept: L3 (skip rules older than this change, listed above) and L4 (a rare false alarm on names such as `existingSecret`).
+- Check of the fixes at dcd023c38, same reviewer: changes needed, 2 Medium, 2 Low, all caused by the fixes and all fixed. N1: `?token=` repeated on one line took time that grew with the square of its length (the author found the same in the signed-token pattern). N2: a value in a link was missed when a space, the end of the line, a backtick or a bracket followed it. N3: a file name with odd bytes could turn into a skipped path in the commit scan. N4: a wrong statement on the slowest input in this log.
 
 ## Next step
 INF-006 (b): the Python tests report on every PR. It waits for the open pull requests that change `tests.yml`. Then (c), the dependency audit.

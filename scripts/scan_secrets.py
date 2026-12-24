@@ -24,7 +24,7 @@ PATTERNS = [
     ("OpenAI-style key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("Stripe live key", re.compile(r"\b[sr]k_live_[A-Za-z0-9]{16,}")),
-    ("signed token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}")),
+    ("signed token", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}")),
     ("password assignment", re.compile(r"""(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|token)\b\s*[:=]\s*["'][^"'\s$<{][^"'\s]{7,}["']""")),
 ]
 PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|your[_-]|xxxx|dummy|test|sample|redacted|<)")
@@ -36,7 +36,8 @@ _NAME = (r"(?<![A-Za-z0-9])[A-Za-z0-9_.-]{0,64}?"
          r"(?:password|passwd|passphrase|(?<![A-Za-z])pass|pwd|credentials?|secret|api[_-]?key|access[_-]?key|private[_-]?key|token)(?:[_-]?(?:key|value))?")
 QUOTED = re.compile(rf"""(?i){_NAME}["']?\]?\s*(?::=|=>|[:=])\s*[bru]{{0,2}}(["'])(?P<value>[^"'\s$<{{][^"'\s]{{7,}})\1""")
 BARE = re.compile(rf"""(?i)^\s*(?:-\s+)?(?://[^\s=]{{1,200}}:)?(?:(?:export|env|arg|set)\s+)?{_NAME}\s*[:=]\s*(?P<value>[^\s"'$<{{(\[*&#][^\s"'#]{{7,}})\s*(?:#.*)?$""")
-INNER = re.compile(rf"""(?i)["'?&;]\s?{_NAME}=(?P<value>[^\s"'&;$<{{(\[*%\\][^\s"'&;<{{(\\]{{7,}})(?=["'&;\\])""")
+_END = r"<>(){}\[\]`,\\"
+INNER = re.compile(rf"""(?i)["'?&;]\s?{_NAME}=(?P<value>[^\s"'?&;$*%{_END}][^\s"'?&;{_END}]{{7,}})(?=["'?&;)>,}}`\]\\\s]|$)""")
 URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]{0,20}://[^\s/:@"'<>{}$]{0,64}:(?P<value>[^\s/@"'<>{}$]{6,})@""")
 CONFIG = re.compile(r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.(?:ya?ml|ini|cfg|conf|cnf|toml|properties|env|sh|bash|md)|Dockerfile[^/]*|\.npmrc|\.pypirc)$")
 LOOKS_REAL = re.compile(r"[0-9].*[A-Za-z]|[A-Za-z].*[0-9]|[a-z][A-Z]|[!@#%^&*+=]")
@@ -114,10 +115,10 @@ def tree_lines():
 
 def read_commits(base, head):
     """The added lines of every commit of base..head. --text: a PR's own .gitattributes must not hide a file as binary."""
-    return decode(subprocess.run(
+    return subprocess.run(
         ["git", "-c", "core.quotePath=false", "log", "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
          "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", f"{base}..{head}", "--"],
-        cwd=ROOT, capture_output=True, check=True).stdout).split("\n")
+        cwd=ROOT, capture_output=True, check=True).stdout.split(b"\n")
 
 
 def commit_lines(log):
@@ -125,16 +126,16 @@ def commit_lines(log):
     commit = rel = ""
     in_hunk = False  # an added line may itself look like a header
     for line in log:
-        if line.startswith("commit "):
-            commit, rel, in_hunk = line[7:16], "", False
-        elif line.startswith("diff --git "):
+        if line.startswith(b"commit "):
+            commit, rel, in_hunk = line[7:16].decode(), "", False
+        elif line.startswith(b"diff --git "):
             rel, in_hunk = "", False
-        elif line.startswith("@@"):
+        elif line.startswith(b"@@"):
             in_hunk = True
-        elif not in_hunk and line.startswith("+++ b/"):
-            rel = line[6:].rstrip("\t")
-        elif in_hunk and line.startswith("+") and not skipped(rel):
-            yield f"{commit} {rel}", rel, line[1:]
+        elif not in_hunk and line.startswith(b"+++ b/"):
+            rel = line[6:].decode("utf-8", "replace").rstrip("\t")  # not decode(): a dropped byte could make it a skipped path
+        elif in_hunk and line.startswith(b"+") and not skipped(rel):
+            yield f"{commit} {rel}", rel, decode(line[1:])
 
 
 def main(argv=None):
@@ -148,7 +149,7 @@ def main(argv=None):
             if not all(re.fullmatch(r"[0-9a-f]{40}", commit) for commit in args.commits):
                 raise ValueError("BASE and HEAD must be full commit ids")
             log = read_commits(*args.commits)
-            count = sum(line.startswith("commit ") for line in log)
+            count = sum(line.startswith(b"commit ") for line in log)
             if not count:
                 raise ValueError("there is no commit between BASE and HEAD")
             lines, scope = commit_lines(log), f" in {count} commit(s)"

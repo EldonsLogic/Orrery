@@ -51,16 +51,20 @@ class Names(unittest.TestCase):
 
 
     def test_a_value_inside_a_longer_text_is_seen(self):
-        for line in (f'url = "https://h/x?token={V}"', f'q = "api_key={V}&x=1"', f'dsn = "Server=x;Password={V};Port=1"'):
+        for line in (f'url = "https://h/x?token={V}"', f'q = "api_key={V}&x=1"', f'dsn = "Server=x;Password={V};Port=1"',
+                     f"curl https://h/x?token={V} -H y", f"see https://h/x?token={V}", f"fetch(`https://h/x?token={V}`)",
+                     f"(https://h/x?api_key={V})", f"<https://h/x?a=1&token={V}>"):
             with self.subTest(line=line.replace(V, "...")):
                 self.assertTrue(labels(line))
 
     def test_a_long_line_is_read_to_its_end_and_in_time(self):
         self.assertTrue(labels(" " * 25_000 + f'password = "{V}"'))
         self.assertTrue(labels("x" * 25_000 + f' DB_PASSWORD = "{V}"'))
-        start = time.monotonic()
-        labels("password=" + "a" * 100_000, "a.yml")  # a check of the whole value took minutes
-        self.assertLess(time.monotonic() - start, 5)
+        for line in ("password=" + "a" * 100_000, f"?token={V}" * 10_000, "-eyJaaaaaaaaaaaa" * 20_000):
+            with self.subTest(line=line[:16]):  # each took from 14 seconds to minutes before its pattern was bounded
+                start = time.monotonic()
+                labels(line, "a.yml")
+                self.assertLess(time.monotonic() - start, 5)
 
 
 class Bare(unittest.TestCase):
@@ -190,6 +194,16 @@ class Commits(unittest.TestCase):
     def test_a_file_cannot_hide_behind_a_faked_header(self):
         head = self.commit("a.py", f'++ b/docs/brand/x.py\nDB_PASSWORD = "{V}"\n')
         self.assertEqual(self.scan(self.base, head)[0], 1)
+
+    def test_odd_bytes_in_a_name_do_not_make_it_a_skipped_path(self):
+        Path(self.dir, "blob").write_text(f'DB_PASSWORD = "{V}"\n', encoding="utf-8")
+        blob = self.git("hash-object", "-w", "blob")
+        names = ("docs\ufeff/brand/x.py".encode(), b"d\xffocs/brand/y.py", b"no\xffde_modules/z.py")
+        for name in names:
+            self.git("update-index", "--add", "--cacheinfo", b"100644," + blob.encode() + b"," + name)
+        self.git("commit", "-qm", "c")
+        code, out = self.scan(self.base, self.git("rev-parse", "HEAD"))
+        self.assertEqual((code, out.count("possible")), (1, len(names)))
 
     def test_an_unknown_commit_fails(self):
         self.assertEqual(self.scan("0" * 40, self.base)[0], 2)

@@ -2,24 +2,32 @@
 
 **Draft. Not reviewed by a lawyer. Not to be signed.**
 
+<div dir="rtl" lang="ar">
+
+**مسودة. لم يراجعها محامٍ، وليست للتوقيع.**
+
+</div>
+
 Status: AI draft, not legal advice; Arabic is a draft and needs a native legal reader
 Owner: eldon
 Plan ID: LEG-013
 Related: [fixed-setup terms](leg-013-fixed-setup-terms.md), [IP clause](leg-013-ip-clause.md), [anonymised-reuse clause](leg-013-anonymised-reuse-clause.md), Q-405 in [open questions](../open-questions.md), [real-data checklist](../compliance/real-data-and-live-posting-checklists.md), GTM-005 in [the plan](../PLAN.md)
 
 ## What this is
-Extra terms for the first customers. The fixed-setup terms, the IP clause and the reuse clause also apply; where these pilot terms differ, they apply.
+Extra terms for the first customers. P.10 says how they fit with the other parts.
 
 ## Clauses
 
 ### P.1 A paid pilot
-> This is a paid pilot. We do not offer a free pilot. The pilot fee is `[Pilot fee]` `[Currency]`, which is our list setup fee of `[List setup fee]` less a pilot discount of `[Pilot discount]`. It is paid in the stages of clause S.3, and the first part is due before work starts.
+> This is a paid pilot. We do not offer a free pilot. The pilot fee is `[Pilot fee]` `[Currency]`, which is our list setup fee of `[List setup fee]` less a pilot discount of `[Pilot discount]`. It replaces the setup fee in clause S.2 and is paid in the three stages of clause S.3.
 
 Why: no free pilots is decided (strategy 07 and 08); a paid pilot shows real intent.
 
 <div dir="rtl" lang="ar">
 
-هذا مشروع تجريبي مدفوع، ولا نقدّم مشاريع تجريبية مجانية. ورسوم المشروع التجريبي هي `[رسوم المشروع التجريبي]` `[العملة]`، وتساوي رسوم الإعداد المعلنة `[رسوم الإعداد المعلنة]` بعد خصم تجريبي قدره `[الخصم التجريبي]`. وتُسدَّد على مراحل البند S.3، ويستحق الجزء الأول قبل بدء العمل.
+**P.1 مشروع تجريبي مدفوع**
+
+هذا مشروع تجريبي مدفوع، ولا نقدّم مشاريع تجريبية مجانية. ورسوم المشروع التجريبي هي `[رسوم المشروع التجريبي]` `[العملة]`، وهي رسوم الإعداد بحسب قائمة أسعارنا وقدرها `[رسوم الإعداد بحسب القائمة]` بعد خصم تجريبي قدره `[الخصم التجريبي]`. وتحل محل رسوم الإعداد الواردة في البند S.2، وتُسدَّد على المراحل الثلاث الواردة في البند S.3.
 
 </div>
 
@@ -30,84 +38,126 @@ Why: the price of the monthly service in a pilot is undecided.
 
 <div dir="rtl" lang="ar">
 
+**P.2 الاشتراك خلال المشروع التجريبي**
+
 الاشتراك خلال المشروع التجريبي هو `[اشتراك المشروع التجريبي]` شهرياً، ويبدأ من `[تاريخ بدء الاشتراك]`.
 
 </div>
 
 ### P.3 New product
-> You are one of our first customers. Some parts of the Service are new and may have faults or change. The Order Form lists what the pilot includes; we promise nothing beyond it. Agreed success checks are written in the Order Form.
+> You are one of our first customers. Some parts of the Service are new and may have faults or change. The Order Form lists the features this pilot includes and the agreed success checks. A feature that is not listed is not part of the pilot. This does not reduce our other duties under this agreement.
 
 Why: says honestly what stage the product is at and what will be judged.
 
 <div dir="rtl" lang="ar">
 
-أنت من أوائل عملائنا. وبعض أجزاء الخدمة جديدة وقد تظهر فيها أخطاء أو يطرأ عليها تغيير. ويبيّن نموذج الطلب ما يشمله المشروع التجريبي، ولا نلتزم بما يتجاوزه. وتُدوَّن معايير النجاح المتفق عليها في نموذج الطلب.
+**P.3 منتج جديد**
+
+أنت من أوائل عملائنا. وبعض أجزاء الخدمة جديدة وقد تظهر فيها أخطاء أو يطرأ عليها تغيير. ويبيّن نموذج الطلب الخصائص التي يشملها هذا المشروع التجريبي ومعايير النجاح المتفق عليها. وما لم يُذكر فيه من خصائص لا يدخل في المشروع. ولا يُنقص ذلك من التزاماتنا الأخرى بموجب هذه الاتفاقية.
 
 </div>
 
 ### P.4 Your real data and books
-> We load your real data, and post real entries, only after the written conditions in the Order Form are met and you approve. Until the go-live you keep your current books and systems as your official records.
+> We load your real data, and post real entries, only after the written conditions in the Order Form are met and you approve. Until go-live your current books and systems remain your official records. You keep them running until the end of the parallel check period in the Order Form.
 
 Why: a pilot must not put a company's books at risk.
 
 <div dir="rtl" lang="ar">
 
-لا نحمّل بياناتك الحقيقية ولا نرحّل قيوداً فعلية إلا بعد استيفاء الشروط المكتوبة في نموذج الطلب وموافقتك. وتظل دفاترك وأنظمتك الحالية سجلاتك الرسمية إلى حين التشغيل الفعلي.
+**P.4 بياناتك الحقيقية ودفاترك**
+
+لا نحمّل بياناتك الحقيقية ولا نرحّل قيوداً فعلية إلا بعد استيفاء الشروط المكتوبة في نموذج الطلب وموافقتك. وتظل دفاترك وأنظمتك الحالية سجلاتك الرسمية إلى حين التشغيل الفعلي. وتُبقيها عاملة حتى نهاية فترة التشغيل الموازي المحددة في نموذج الطلب.
 
 </div>
 
 ### P.5 Your feedback and our case study
-> In return for the discount you give us honest feedback, at least `[Feedback frequency]`, and allow us to write a case study. We publish it only after you approve its text in writing, and we name your company only if you agree. Refusing a particular text or your name does not cancel the discount.
+> In return for the discount you give us honest feedback, at least `[Feedback frequency]`, and allow us to write a case study. We publish it only after you approve its text in writing, and we name your company only if you agree in writing. Refusing a particular text or your name does not cancel the discount.
 
 Why: the discount is exchanged for feedback and a case study (Q-405); publication stays in the customer's control.
 
 <div dir="rtl" lang="ar">
 
-مقابل الخصم تقدّم لنا ملاحظاتك الصادقة `[وتيرة الملاحظات]` على الأقل، وتسمح لنا بإعداد دراسة حالة. ولا ننشرها إلا بعد موافقتك الكتابية على نصها، ولا نذكر اسم شركتك إلا بموافقتك. ولا يؤدي رفضك نصاً معيناً أو ذكر اسمك إلى إلغاء الخصم.
+**P.5 ملاحظاتك ودراسة الحالة**
+
+مقابل الخصم تقدّم لنا ملاحظاتك الصادقة `[وتيرة الملاحظات]` على الأقل، وتسمح لنا بإعداد دراسة حالة. ولا ننشرها إلا بعد موافقتك الكتابية على نصها، ولا نذكر اسم شركتك إلا بموافقتك الكتابية. ولا يؤدي رفضك نصاً معيناً أو ذكر اسمك إلى إلغاء الخصم.
 
 </div>
 
 ### P.6 Anonymised patterns
-> Clause X (Anonymised configuration patterns) applies to this pilot. It never lets us reuse your data.
+> Clause X (Anonymised configuration patterns) applies to this pilot. It lets us reuse the anonymised structure of your setup for other customers. It never lets us give them your data.
 
 Why: the reuse clause is part of every pilot (strategy 07).
 
 <div dir="rtl" lang="ar">
 
-يسري البند «س» (أنماط الإعداد المجهّلة الهوية) على هذا المشروع التجريبي، ولا يجيز لنا بأي حال إعادة استخدام بياناتك.
+**P.6 الأنماط المجهّلة الهوية**
+
+يسري البند X (أنماط الإعداد المجهّلة الهوية) على هذا المشروع التجريبي. وهو يجيز لنا إعادة استخدام البنية المجهّلة الهوية لإعدادات نظامك لدى عملاء آخرين، ولا يجيز لنا بأي حال إتاحة بياناتك لهم.
 
 </div>
 
 ### P.7 Length and end of the pilot
-> The pilot lasts `[Pilot length]` from signature. Either side may end it with `[Pilot notice]` days' written notice. You pay for stages reached and subscription already due. You can take your data and Blueprint under clause I.3.
+> The pilot lasts `[Pilot length]` from signature. Either side may end it with `[Pilot notice]` days' written notice. If we end it without your being at fault, the refund in clause S.9 applies. You pay for stages reached and subscription already due. You can take your data and Blueprint under clause I.3.
 
 Why: both sides need a clear way out of an early product.
 
 <div dir="rtl" lang="ar">
 
-مدة المشروع التجريبي `[مدة المشروع التجريبي]` من تاريخ التوقيع. ولأيٍّ من الطرفين إنهاؤه بإشعار كتابي مدته `[مهلة الإشعار بالأيام]` يوماً. وتدفع مقابل المراحل التي بلغها العمل والاشتراك المستحق. ولك أن تأخذ بياناتك والمخطط وفق البند I.3.
+**P.7 مدة المشروع التجريبي وانتهاؤه**
+
+مدة المشروع التجريبي `[مدة المشروع التجريبي]` من تاريخ التوقيع. ولأيٍّ من الطرفين إنهاؤه بإشعار كتابي مدته `[مهلة الإشعار بالأيام]` يوماً. وإذا أنهيناه دون خطأ منك، سرت قاعدة رد المبالغ الواردة في البند S.9. وتدفع مقابل المراحل التي بلغها العمل والاشتراك المستحق. ولك أن تأخذ بياناتك والمخطط وفق البند I.3.
 
 </div>
 
 ### P.8 After the pilot
-> Nothing converts automatically. To continue, we agree a subscription in writing. The price offered to you after the pilot is `[Price after pilot]`.
+> Nothing converts automatically. To continue, we agree a subscription in writing. If we do not agree one, the Service stops when the pilot ends, and clause I.3 applies to your data. The price offered to you after the pilot is `[Price after pilot]`.
 
 Why: a customer should not be bound to a price they have not seen.
 
 <div dir="rtl" lang="ar">
 
-لا يتحول المشروع التجريبي تلقائياً إلى اشتراك. وللاستمرار نتفق كتابةً على اشتراك. والسعر المعروض عليك بعد المشروع التجريبي هو `[السعر بعد المشروع التجريبي]`.
+**P.8 بعد المشروع التجريبي**
+
+لا يتحول المشروع التجريبي تلقائياً إلى اشتراك. وللاستمرار نتفق كتابةً على اشتراك. وإذا لم نتفق على اشتراك، توقفت الخدمة عند انتهاء المشروع التجريبي، ويسري البند I.3 على بياناتك. والسعر المعروض عليك بعد المشروع التجريبي هو `[السعر بعد المشروع التجريبي]`.
 
 </div>
 
 ### P.9 Confidentiality
-> Each side keeps the other's non-public information, including these prices, confidential during the agreement and for `[Confidentiality period]` after it, except where the law requires disclosure.
+> Each side keeps the other's non-public information, including these prices, confidential during the agreement and for `[Confidentiality period]` after it, except where the law requires disclosure. Each side may show it to its accountants, advisers and service providers who need it and must keep it confidential.
 
 Why: pilot prices and early product details are sensitive for both sides.
 
 <div dir="rtl" lang="ar">
 
-يحافظ كل طرف على سرية معلومات الطرف الآخر غير العامة، ومنها هذه الأسعار، طوال مدة الاتفاقية ولمدة `[مدة السرية]` بعدها، إلا ما يوجب القانون الإفصاح عنه.
+**P.9 السرية**
+
+يحافظ كل طرف على سرية معلومات الطرف الآخر غير العامة، ومنها هذه الأسعار، طوال مدة الاتفاقية ولمدة `[مدة السرية]` بعدها، إلا ما يوجب القانون الإفصاح عنه. ولكل طرف أن يُطلع عليها محاسبيه ومستشاريه ومقدّمي خدماته بقدر حاجتهم، على أن يكونوا ملزمين بالحفاظ على سريتها.
+
+</div>
+
+### P.10 How the documents fit together
+> The Order Form is the page both sides sign with the details of this pilot. The fixed-setup terms, the IP clause and clause X also apply. If a pilot term differs from them, the pilot term applies, except that no pilot term reduces your rights under clauses I.1, I.3, X.3 and X.5 or under the data processing agreement, or our responsibility for faults under clause S.8.
+
+Why: a pilot term must not quietly remove export, the reuse limits or our responsibility.
+
+<div dir="rtl" lang="ar">
+
+**P.10 ترتيب المستندات**
+
+نموذج الطلب هو الصفحة التي يوقّعها الطرفان وتتضمن تفاصيل هذا المشروع التجريبي. وتسري كذلك شروط الإعداد برسوم ثابتة وبند الملكية الفكرية والبند X. وإذا اختلف أحد شروط المشروع التجريبي عنها سرى شرط المشروع التجريبي، على ألا ينتقص أي منها من حقوقك بموجب البنود I.1 وI.3 وX.3 وX.5 أو بموجب اتفاقية معالجة البيانات، ولا من مسؤوليتنا عن الأخطاء بموجب البند S.8.
+
+</div>
+
+### P.11 AI and your data
+> `[AI consent text]`
+
+Why: before a model is called on a pilot customer's own data, the owner consents in writing (Q-680, Q-882).
+
+<div dir="rtl" lang="ar">
+
+**P.11 الذكاء الاصطناعي وبياناتك**
+
+`[نص الموافقة على استخدام الذكاء الاصطناعي]`
 
 </div>
 
@@ -117,10 +167,11 @@ General blanks (currency, company, law, liability cap, payment days) are in the 
 | Blank | Question | Recommendation |
 |---|---|---|
 | `[Pilot discount]`, `[List setup fee]`, `[Pilot fee]` | Confirm the figure | About half of list, as answered in Q-405, for the first pilots only. List fee from the tier chosen |
-| `[Pilot subscription]`, `[Subscription start]` | Is the monthly price discounted, and from when? | Charge it from go-live. Q-405 does not say whether its discount covers the subscription; decide and write it down |
+| `[Pilot subscription]`, `[Subscription start]` | Is the monthly price discounted, and from when? | ADR-0005 is free-first: decide first whether a pilot pays a subscription at all. If it does, charge it from go-live. Q-405 does not say whether its discount covers the subscription; decide and write it down |
 | `[Feedback frequency]` | How often? | A short call every two weeks |
 | `[Pilot length]`, `[Pilot notice]` | How long, and how much notice? | Long enough for go-live and one month-end close; short notice on both sides |
 | `[Price after pilot]` | What happens to the price? | The list price on the date of signature, held for a stated period |
+| `[AI consent text]` | What does the owner agree to? | Counsel drafts it ([counsel scope](counsel-scope-of-work.md) Q24) from Q-680 and Q-882: market, kind of data, purpose, provider, and how to withdraw. ADR-0122 (Proposed) may change it for Egypt |
 | `[Confidentiality period]` | How long? | A few years, counsel to set |
 
 ## Differences by market

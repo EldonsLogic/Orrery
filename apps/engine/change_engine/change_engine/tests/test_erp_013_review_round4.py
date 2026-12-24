@@ -88,7 +88,8 @@ def test_near_duplicate_names_require_a_bound_owner_confirmation(backend, monkey
         "required": {"*": []}, "fields": {"party": "customer_name", "item": "item_name"}}).to_dict()
     pending = importer.preview(source)
     assert pending["ok"] is False
-    assert {group["entity"] for group in pending["name_groups"]} == {"Item", "Customer"}
+    # ERP-013 slice 2b: groups name their list, field and rows, never the names.
+    assert {group["list"] for group in pending["name_groups"]} == {"Item", "Customer"}
     groups = [group["id"] for group in pending["name_groups"]]
     assert importer.preview(dict(source, owner_confirmed_distinct=groups))["errors"][0]["code"] == "IMP-SCHEMA"
     with pytest.raises(ImportFailure, match="IMP-REPORT"):
@@ -423,8 +424,9 @@ def test_interrupted_legacy_migration_recovers_and_failure_rolls_back(tmp_path, 
         return conn
 
     monkeypatch.setattr(sqlite3, "connect", failing_connect)
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(ImportFailure) as failed:  # ERP-013 slice 2b, D8: a failed migration gives IMP-RECOVERY
         SQLiteImportBackend(atomic)
+    assert failed.value.code == "IMP-RECOVERY"
     monkeypatch.setattr(sqlite3, "connect", real_connect)
     with sqlite3.connect(atomic) as conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

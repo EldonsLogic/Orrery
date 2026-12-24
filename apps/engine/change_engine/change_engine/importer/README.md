@@ -30,7 +30,8 @@ entity, row or mapping field is accepted.
    copying raw cells. Validation stops at the first error (maximum one error);
    `errors_truncated: true` means additional errors may remain unchecked. Report
    blockers include safe counts; unresolved near-duplicate name groups also
-   expose `name_groups` and the pending `plan_hash` for `confirm(...)`. Arabic
+   expose `name_groups` (each `{"id", "list", "field", "rows"}`, never the names,
+   since slice 2b) and the pending `plan_hash` for `confirm(...)`. Arabic
    messages carry `ar_review: unreviewed_arabic` pending ADR-0033 native-speaker
    review.
 2. **Preview:** no writes. Return `company`, `posting_date`, `currency`, entity
@@ -58,7 +59,10 @@ entity, row or mapping field is accepted.
    changed master requires a new preview approval. An identical committed batch
    returns `already_applied` using its original hash and source digest, found
    before the master and price checks run, so a batch posted before a stricter
-   check still answers `already_applied` (N2); an
+   check still answers `already_applied` (N2). That lookup reads the journal again
+   under the store's lock, so a posting whose save is still running, or then fails,
+   is never answered as already applied (Eldon 9); a batch id with no journal skips
+   the lock. An
    altered batch returns `IMP-CONFLICT`. A different batch with any opening rows
    for the same `(tenant, company)` returns `IMP-OPENING-CONFLICT`, including
    legacy reference records without a claim; while an unposted claim in parts
@@ -302,22 +306,44 @@ claim holds at most `max_rows`, 10,000 rows).
    once it posted (Eldon 12). A part that would take the stored parts of the claim
    past `max_rows` rows is refused before it is stored (`IMP-LIMIT`), counted under
    the same write lock as the store, so two parts sent at once cannot both pass; a
-   repeat of a stored part still returns `already_staged` (Eldon 26). A part whose rerun finds
-   near-duplicate names is refused (`IMP-REPORT`): owner confirmation of a part
-   is not built yet. A batch id that is already in use, by a posted batch or by a
+   repeat of a stored part still returns `already_staged` (Eldon 26). Who sent each
+   part is stored with it; a repeat by someone else does not change it (Eldon 11).
+   Exact twins inside the part, and twins of masters already stored, are refused here
+   (`IMP-DUPLICATE`, with `parts`). A part whose rerun finds near-duplicate names is
+   refused (`IMP-REPORT`, `"where": {"parts": [n]}`) until the owner confirms it (1a).
+   The `IMP-PARTS-WAITING` refusal gives the waiting set's batch id
+   (`"where": {"batch_id": ...}`) to the caller, who is of that company. A batch id that is already in use, by a posted batch or by a
    claim of any company of the tenant, is refused with the same `IMP-CONFLICT`,
    which says nothing about who holds it. Staging after the claim posted is refused
    (`IMP-CONFLICT`) even for an identical part, not `already_staged`; harmless.
+1a. Near-duplicate names inside a part (ERP-013 slice 2b). `preview_part(part)` writes
+   nothing and returns the part's fingerprint (`part_hash`) and its groups as
+   `{"id", "list", "field", "rows"}`, never the names. `confirm_part(part, confirmed_by=...,
+   owner_confirmed_distinct=[ids], part_hash=...)` needs the confirm right and the
+   caller's own id. It must name exactly the groups shown, for exactly that part
+   (`IMP-CONFIRM` otherwise). It then stores the part and the confirmation in one
+   transaction, with who and when (the time comes from the store). The fingerprint
+   covers tenant, company, claim, date, currency, part number and every row, so a
+   changed part, another company or one more name in a group voids the confirmation.
+   Exact twins (Q-556) are refused before any group is shown, so they can never be
+   confirmed. Withdraw drops the parts and their confirmations, so a resent set is
+   confirmed again. The overall check finds the groups again and refuses a part whose
+   stored confirmation differs (`IMP-REPORT` with `parts`). The confirmations, with
+   their part, groups and confirmer, go into the plan hash; a claim without any keeps
+   the hash it had. A one-part confirmation now records when, too.
 2. `preview_parts(claim)` and `apply_parts(claim, confirmed_by=..., plan_hash=...)`
    take `{"tenant_id", "company", "batch_id"}`. With a part missing they refuse
-   (`IMP-PARTS`) and nothing posts. Otherwise every stored part is checked again
+   (`IMP-PARTS`, with `"where": {"missing": [n, ...]}`, Eldon 27) and nothing posts. If
+   the company's set waits under another batch id they give `IMP-PARTS-WAITING` with
+   that id; a posted set, or another tenant's, gives a plain `IMP-PARTS`. A busy or
+   broken store gives `IMP-WRITE` in the preview, not `IMP-SCHEMA`. Otherwise every stored part is checked again
    and its fingerprint recomputed from its content (a stored part that changed is
    refused, `IMP-RECOVERY`). Then one overall check runs over all rows together:
    exact balance, each control account against its details, stock against its
    account, twins and references across parts (Q-556 rules). A twin names the
    list, the rows and the parts (`{"list": "Customer", "rows": [2, 2], "parts": [1, 2]}`).
    The preview says `"name_check": "per_part"`: near-duplicate names were compared
-   inside each part only. Two lines of an opening list (TrialBalance, AR, AP, Stock)
+   inside each part only, and lists the confirmed group ids (`owner_confirmed_distinct`). Two lines of an opening list (TrialBalance, AR, AP, Stock)
    for one account, customer, supplier or item are refused with their own text: add
    them together into one line (Eldon D19).
 3. `apply_parts` posts everything in one transaction with the opening claim and
@@ -327,7 +353,8 @@ claim holds at most `max_rows`, 10,000 rows).
    A claim with no opening rows is refused (`IMP-SCHEMA`); masters alone go in one batch.
 4. `withdraw_parts(claim)` drops an unposted claim and its parts, so a corrected set
    can be sent (a part cannot be changed in place). It records who withdrew which
-   part fingerprints. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
+   part fingerprints. With the company's set under another batch id it gives
+   `IMP-PARTS-WAITING` with that id. Only this claim's own posting refuses it (`IMP-CONFLICT`); a
    one-part batch under the claim's id, of any company, is refused instead (see 1),
    so it can no longer lock the company's opening. A repeat `apply_parts` that returns
    `already_applied` compares the plan hash, which covers every part, and the company; harmless.
@@ -339,20 +366,37 @@ still refused across parts. A claim in parts and a one-part opening hold the
 company in turn. One-part fingerprints, plan hashes and stored records are
 unchanged; the one-part path now refuses more (a batch id held by a claim, a stock
 price that does not give its value back) and may name a row (`where`). The store gains three tables (`import_claims`, `import_claim_parts`,
-`import_claim_withdrawals`).
+`import_claim_withdrawals`); slice 2b adds `staged_by`, `confirmed_groups_json`,
+`confirmed_by` and `confirmed_at` to `import_claim_parts` and `confirmed_at` to
+`import_distinct_confirmations` (old stores are migrated; a store that cannot be
+migrated gives `IMP-RECOVERY` and its connection is closed, D8).
+
+## Where a refusal sits (Eldon D4, D13)
+
+A refusal about a row gives `"where": {"list", "rows", "field"}`: the list, the 1-based
+row and the field of the schema, in parts also `"parts"`. A key the caller made up is
+never named (list and row only), and no cell value is ever returned. A refusal about
+the batch header names the field (`{"field": "posting_date"}`). References name the
+link field; a control account whose details do not add up names its trial balance
+line. A cell refused for a sign that does not show (a hidden direction or joining
+mark, another format or control sign, or a blank-looking symbol) adds
+`"invisible": true` and says so in its own sentence; the code stays `IMP-SCHEMA` or
+`IMP-FORMULA`. The stock price sentence now comes only with `"field": "qty"`; an
+amount with too many decimals names `amount` and keeps the currency text. Still
+without a row: the balance of the whole trial balance (`{"list": "TrialBalance"}`),
+size limits (`IMP-LIMIT` names the list when one list is too long), the report
+checks (`IMP-REPORT`), authority and store refusals. A twin (`IMP-DUPLICATE`) names
+its list and rows but not yet the field. A cell holding only a hidden mark is named
+as an invisible sign too.
 
 ## Still open
 
 The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
 rule of Q-551, so live use stays refused. Production wiring waits for the live
-adapter, the bench evidence and ADR-0039. Before a screen uses the importer, every
-refusal must give the list, the row and the field, and name an invisible sign in a
-name as such (Eldon D4, D13); today only twins and stock prices name a row. That
-work is left whole for the next slice, with four more points of Eldon's #932 review:
-note who sent each part (11); `IMP-PARTS` names the missing part numbers, and a busy
-store is not reported as a wrong file (27); the other six tests of item 50; and a
-refusal about a waiting set gives its batch id to people of that company, because
-today nobody without it can withdraw the set.
+adapter, the bench evidence and ADR-0039. Eldon's D4 and D13 and his points 11 and
+27 are in (slice 2b). Left: the other six tests of his item 50 (their text is not in
+this repository), his open answers on item 7 (similar names in different parts are
+not compared) and item 56 (what withdraw may do and who may do it).
 
 Run from the repository root:
 

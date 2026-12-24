@@ -102,6 +102,7 @@ class DiscoveryRuntime:
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
         self._worlds: dict = {}  # (draft content digest, the kind of business is known) -> Approvals
         self._vat_asked: dict = {}  # interview session id -> the question asked last to settle a VAT conflict
+        self._offered: set = set()  # interview session ids whose latest reply says that we took a Yes, and how to take it back
         self.requests = sector.Requests()  # the parts that the plans of this host do not cover
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
@@ -149,7 +150,8 @@ class DiscoveryRuntime:
                     session.retries.pop(q.id, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
-            asked, unread = session.current, False
+            asked, unread, offered = session.current, False, session.id in self._offered
+            self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
                 fresh = self.talk and not session.answers
@@ -162,16 +164,16 @@ class DiscoveryRuntime:
                     self.lists._settle(session, answer)
                     parts.append(words["saved" if answer else "removed"])
             # "Not registered": No to the VAT question at that question, at the one for the VAT number (with an AI, `Talk` reads it
-            # there) and where we took a Yes from the number and offered this reply. Beside a confirmed Yes, at any question, it
-            # waits for the owner's yes. At the question for the commercial registration it is about that one.
-            elif asked != "q_cr_number" and not_registered(ctx.user_text) and (took or not waiting and (
-                    asked == "q_vat_registered" or (not self.talk if asked == "q_vat_number" else vat == "confirmed"))):
+            # there) and as the reply to our offer to take back the Yes that a VAT number stands for. Beside a Yes, confirmed or
+            # taken, it waits for the owner's yes at any other question. At the one for the commercial registration it is about that one.
+            elif asked != "q_cr_number" and not_registered(ctx.user_text) and (offered or not waiting and (
+                    asked == "q_vat_registered" or took or (not self.talk if asked == "q_vat_number" else vat == "confirmed"))):
                 self.interviewer.begin_turn(session)
                 propose_not_registered(self.interviewer, session, ctx.user_text)
-                if session.answers["q_vat_registered"]["status"] == "proposed":  # nothing was confirmed before
-                    self.interviewer.confirm(session, "q_vat_registered")
+                if session.answers["q_vat_registered"]["status"] == "proposed" and (offered or asked in ("q_vat_registered", "q_vat_number")):
+                    self.interviewer.confirm(session, "q_vat_registered")  # nothing was confirmed before
                 self.interviewer.advance(session)
-                if "q_vat_registered" not in session.pending:
+                if "q_vat_registered" not in self.lists.open(session):
                     parts.append(words["vat_no"])
             elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
                 parts += own
@@ -193,6 +195,7 @@ class DiscoveryRuntime:
                 parts.append(words["vat_again"])
             if self._took_registered(session) and not took:
                 parts.append(words["vat_assumed"].format(reply=words["unregistered_reply"]))
+                self._offered.add(session.id)
             if self._yes_without_vat(session) and not without_vat:
                 parts.append(words["no_vat"])
             if sector.confirmed(session) not in (None, business) and (line := sector.fit(session, words)):

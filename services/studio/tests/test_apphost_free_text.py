@@ -641,7 +641,12 @@ def test_a_yes_taken_from_the_vat_number_is_said_and_can_be_taken_back(host, ai,
     s.state, s.current = "asking", "q_vat_filing"
     s.answers.pop("q_vat_filing", None)
     s.retries.pop("q_vat_filing", None)
-    assert words["vat_no"] in say(host, words["unregistered_reply"], locale=locale)
+    reply = say(host, words["unregistered_reply"], locale=locale)
+    if usual:  # the usual settings answered everything, so this is the reply to the offer
+        assert words["vat_no"] in reply
+    else:  # other messages came between: it waits for a yes
+        assert words["check"] in reply and words["vat_no"] not in reply and s.answers["q_vat_registered"]["status"] == "proposed"
+        assert words["saved"] in say(host, "yes" if locale == "en" else "نعم", locale=locale)
     a = s.answers["q_vat_registered"]
     assert (a["values"], a["status"], a["quote"]) == ({"vat_registered": False}, "confirmed", words["unregistered_reply"])
     for _ in range(9):

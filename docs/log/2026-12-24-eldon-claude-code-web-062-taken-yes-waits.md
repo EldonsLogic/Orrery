@@ -1,0 +1,47 @@
+# Session log: web-062-taken-yes-waits
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: WEB-062
+
+## Summary
+The last small push of #955: a Yes to the VAT question that the chat took from a VAT number is replaced at a later question only after the owner's yes, and ADR-0146 says exactly what the code does.
+
+## What changed
+| Point | Before | Now |
+|---|---|---|
+| "We are not registered yet" at any question after the chat took a Yes from a VAT number | Saved at once: later the VAT number was asked again, and "I don't know" there dropped it; the plan had an "Invoice" and no VAT report | At once only as the very next message after the chat's offer, and at the question for the VAT number. At every other question it is listed and waits for a yes, with the AI, with the AI down and without it. Until then the VAT number stays and there is no plan with "Invoice" |
+| The owner refuses that change | - | The VAT question is asked: nobody had answered it. A confirmed Yes stays, as before |
+| The same words while another list waits | Saved at once | They go into the list when the AI reads them; with the AI down the list is shown again |
+| ADR-0146, points 1 and 3 | "At any question", "after a No or an open answer" | Each case by name: after a No or a usual setting the VAT question comes back; a question left unanswered stays so; the question for the commercial registration is left out; after a confirmed No the chat says "Saved" |
+
+Main at 95609db37 is merged in, in a commit of its own. Only `docs/decisions/INDEX.md` met, and `scripts/merge_bookkeeping.py` resolved it.
+
+## Results
+- Tests first: 33 cases were red on the unchanged code (27 of the 39 new ones about a taken Yes, and the six changed ones). The other 12 new ones hold what stays: the reply to the offer and the question for the VAT number.
+- After: `test_apphost_vat.py` and `test_apphost_sector.py` 314 passed; `test_apphost_free_text.py`, `test_apphost.py`, `test_apphost_origins.py` and `test_apphost_decide.py` 461 passed, and the four cases that a first version of the changed test had wrong passed in a second run.
+- Seven rules broken one at a time, each turned a test red, `not waiting and` before the kind of business included.
+- On the merge commit alone `test_apphost_vat.py` (157) and `test_apphost_sector.py` (114) passed.
+
+## Older test that changed
+Six cases of `test_a_yes_taken_from_the_vat_number_is_said_and_can_be_taken_back` say yes to the change first, because other messages come between the offer and the words: the ones without "usual settings", in English and Arabic, with the AI, with the AI down and without it. The four with "usual settings" stay as they were: there the words are the next message after the offer.
+
+## Files touched
+- services/studio: `apphost.py`, tests (`test_apphost_vat.py`, `test_apphost_sector.py`, `test_apphost_free_text.py`)
+- docs/decisions: ADR-0146
+
+## Decisions
+- [ADR-0146](../decisions/ADR-0146-invoice-instead-of-tax-invoice-in-a-plan.md) stays Proposed. The partner's yes of 2026-12-24 is recorded; it was given for the text at c8a94496. Eldon's word is pending.
+
+## Limits
+- "Not registered" right after the offer counts at once, also when the e-invoicing question stands beside the offer.
+- `agent.py:317-318` is left open: with a new country, a VAT answer equal to the old one is asked again, one question too many.
+- No accountant has checked the law in any country yet. No new sentence for the owner, in either language.
+- This push was not read again by another model on our side. No real AI call, no browser, no Docker; the full suites run on GitHub only.
+
+## Tokens or cost
+Unknown. No provider spend.
+
+## Next step
+WEB-062: Eldon's word on ADR-0146, the partner's short look at the new head, Eldon's line-by-line review, and the merge into the demo branch.

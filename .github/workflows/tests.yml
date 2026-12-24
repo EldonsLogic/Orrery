@@ -33,7 +33,7 @@ on:
       - "!web/**"
       # The demo's examples (WEB-062), compared with the product code by services/studio/tests.
       - "web/app/src/samples/**"
-      # The web's test fixtures (any JSON file with "fixture" in its path) hold real answers of the product code; its tests also read the message files (WEB-062).
+      # The web's test fixtures (any JSON file with "fixture" in its name) hold real answers of the product code; its tests also read the message files (WEB-062).
       - "web/app/src/**/*fixture*.json"
       - "web/app/messages/*.json"
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.

@@ -1,0 +1,28 @@
+/* Hidden until the page has had longer than its own 20 second limit, so that a page whose scripts run says it first. */
+.slow {
+  visibility: hidden;
+  animation: reveal 0s linear 25s forwards;
+}
+
+@keyframes reveal {
+  to {
+    visibility: visible;
+  }
+}
+
+.slow p {
+  margin: 0;
+}
+
+.slow a {
+  color: var(--color-primary);
+}
+
+.slow [lang='en'],
+:global(html[lang='en']) .slow [lang='ar'] {
+  display: none;
+}
+
+:global(html[lang='en']) .slow [lang='en'] {
+  display: block;
+}

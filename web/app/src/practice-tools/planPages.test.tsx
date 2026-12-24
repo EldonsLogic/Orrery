@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 // WEB-062, slice E2: what the assistant may do, search as one role, and the accountant's view. The service is a fake; no request leaves the
 // test. The fixture is real output of services/studio/practice (test_the_fixture_of_the_web_tests_is_real_output keeps it so).
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
@@ -12,6 +14,7 @@ import SearchPage from '../app/(app)/search/page';
 import AccountantPage from '../app/(app)/accountant/page';
 import { RouteTitle } from '../components/RouteTitle';
 import { WAIT_MS } from '../demo/api';
+import { BUSY_MS } from '../demo/patient';
 import fixture from './answers.fixture.json';
 
 const notFound = vi.hoisted(() =>
@@ -125,7 +128,7 @@ describe('what the assistant may do', () => {
     expect(host.textContent).toContain('The assistant may do or prepare76');
     const asks = fixture.tools.types.flatMap((type) => type.actions).filter((a) => a.assistant === 'asks').length;
     expect(asks).toBeGreaterThan(0);
-    expect(host.textContent).toContain(`${asks} of them need a yes from a person every time.`);
+    expect(host.textContent).toContain(`Of what the assistant may do or prepare, ${asks} need a person's yes every time.`);
     expect(host.textContent).toContain('Who may use it');
     expect([...host.querySelectorAll('details')].every((d) => d.textContent!.includes(messages.en.demoTools.says.never))).toBe(true);
     await choose('3');
@@ -302,18 +305,63 @@ describe("the accountant's view", () => {
 describe('each of the three pages', () => {
   const retryButton = () => [...host.querySelectorAll('button')].find((b) => b.textContent === messages.en.practice.error.retry)!;
 
-  it.each(everyPage)('says after a while that the $name page did not load, and offers to try again', async ({ Page }) => {
+  it.each(everyPage.flatMap((page) => (['en', 'ar'] as const).map((locale) => ({ ...page, locale }))))('says after a while that the $name page did not load, in $locale, and offers to try again', async ({ Page, locale }) => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', vi.fn((_: string, init: RequestInit) => new Promise<Response>((__, fail) => init.signal!.addEventListener('abort', () => fail(new Error('aborted'))))));
     host = document.body.appendChild(document.createElement('main'));
     root = createRoot(host);
-    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><Page /></NextIntlClientProvider>));
+    await act(async () => root!.render(<NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC"><Page /></NextIntlClientProvider>));
     await act(async () => vi.advanceTimersByTimeAsync(WAIT_MS - 1));
-    expect(retryButton()).toBeUndefined();
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(messages[locale].practice.error.retry);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     vi.useRealTimers();
-    expect(host.textContent).toContain(messages.en.practice.error.title);
-    expect(retryButton()).toBeDefined();
+    expect(host.textContent).toContain(messages[locale].practice.error.title);
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practice.error.retry);
+    expect(host.textContent).not.toContain(messages[locale].practice.slow);
+  });
+  it.each(everyPage)('has in the $name page as it is sent, before any script, a way out of "Preparing…" in both languages', ({ Page }) => {
+    const sent = document.createElement('div');
+    sent.innerHTML = renderToString(<NextIntlClientProvider locale="ar" messages={messages.ar} timeZone="UTC"><Page /></NextIntlClientProvider>);
+    expect(sent.textContent).toContain(messages.ar.practice.loading);
+    for (const l of ['ar', 'en'] as const) {
+      const note = sent.querySelector(`p[lang="${l}"]`)!;
+      expect(note.textContent).toBe(`${messages[l].practice.slow} ${messages[l].practice.error.retry}`);
+      expect(note.querySelector('a')!.getAttribute('href')).toBe('');
+    }
+  });
+  it('shows that way out only after the limit of the page itself, and in the language of the reader', () => {
+    const css = readFileSync(`${__dirname}/SlowNote.module.css`, 'utf8');
+    const after = Number(/animation: reveal 0s linear (\d+)s forwards/.exec(css)![1]);
+    expect(css).toMatch(/\.slow \{\s*visibility: hidden;/);
+    expect(after * 1000).toBeGreaterThan(WAIT_MS);
+    expect(after).toBeLessThanOrEqual(30);
+    expect(css).toMatch(/\.slow \[lang='en'\],\s*:global\(html\[lang='en'\]\) \.slow \[lang='ar'\] \{\s*display: none;/);
+    expect(css).toMatch(/:global\(html\[lang='en'\]\) \.slow \[lang='en'\] \{\s*display: block;/);
+  });
+  it('gives each try its whole time: the waits for a busy service do not cut the page off', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    // A plain answer: a real Response is read through a stream, which the faked clock does not drive.
+    const reply = (status: number, body: unknown) => {
+      const res = { status, json: async () => body, clone: () => res } as unknown as Response;
+      return res;
+    };
+    vi.stubGlobal('fetch', vi.fn((_: string, init: RequestInit) => {
+      const busy = ++tries < 3;
+      return new Promise<Response>((answer, fail) => {
+        const after = setTimeout(() => answer(reply(busy ? 429 : 200, busy ? { error: { code: 'busy' } } : fixture.tools)), WAIT_MS - 1000);
+        init.signal!.addEventListener('abort', () => (clearTimeout(after), fail(new Error('aborted'))));
+      });
+    }));
+    host = document.body.appendChild(document.createElement('main'));
+    root = createRoot(host);
+    await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><ToolsPage /></NextIntlClientProvider>));
+    await act(async () => vi.advanceTimersByTimeAsync(3 * WAIT_MS + 3 * BUSY_MS));
+    vi.useRealTimers();
+    await settle();
+    expect(tries).toBe(3);
+    expect(host.textContent).not.toContain(messages.en.practice.error.title);
+    expect(host.querySelectorAll('details').length).toBeGreaterThan(0);
   });
   it.each(everyPage)('keeps the keyboard on the heading of the $name page after "Try again"', async ({ Page }) => {
     serve(() => ({ status: 500, body: null }));

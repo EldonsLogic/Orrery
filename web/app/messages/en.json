@@ -3212,6 +3212,7 @@
     }
   },
   "practice": {
+    "slow": "This is taking longer than usual.",
     "title": "Your practice company",
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
@@ -3645,7 +3646,7 @@
     "conditional": "when one of your approval rules applies",
     "moves": "Its steps",
     "person": "only a person",
-    "needYes": "{count} of them need a yes from a person every time."
+    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time."
   },
   "demoSearch": {
     "title": "Search",

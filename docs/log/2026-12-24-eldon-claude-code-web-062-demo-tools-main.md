@@ -42,3 +42,9 @@ Line-by-line review by the founder (Tier 3), then the partner's review (WEB-062)
 - Lows: search matches names only; a service that never answers gives "did not load" with "Try again" after 20 s (all demo company calls); old results cleared on a new search; only the search's own refusal sits on the field; focus stays on the heading; browser tab titles; plainer words for Submit, Propose a Blueprint change and Query a metric on these pages; "Who approves, in order"; rules without a test now have one; `tests.yml` matches every fixture JSON.
 - L1 (ADR-0141 and search words): proposed sentence in the PR text; the ADR is not edited.
 - Checks: the two Python files 321 passed; web practice-tools, demo, practice, approvals, records, home, messages, demoPages and brandName files passed (one records expectation updated for the call's abort signal); lint and typecheck passed. main merged in (tests.yml conflict: main's pull_request trigger kept, the fixture pattern kept).
+
+## Third push: pages left on "Preparing…", and three Lows of the re-check (claude-opus-5-6)
+- Cause: the static server of the picture script (Python `http.server`, connection queue of 5) reset requests for scripts and styles. With a queue of 128: 0 resets, every page finished under 0.5 s at a machine load of 48 to 55.
+- It showed a fault in the pages: the export prerenders "Preparing…", so a lost script left it forever. `/tools/`, `/search/` and `/accountant/` now carry a note in both languages that the style sheet shows after 25 s, with a "Try again" link that needs no script (tried in a browser with every script dropped).
+- A call's 20 s limit now starts again for each try and each wait of a busy service. "31 of them" now says what the number belongs to; the workflow comment says "name".
+- Checks: the per-try test fails with a single limit; nine web test files 309 passed; lint; typecheck.

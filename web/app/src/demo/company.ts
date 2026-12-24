@@ -23,9 +23,14 @@ export async function ask<T>(path: string, init: RequestInit, read: (body: unkno
   const limit = new AbortController();
   const stop = () => limit.abort();
   init.signal?.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, WAIT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Each try, and each wait for a busy service, has the whole time: together they do not use it up.
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(stop, WAIT_MS);
+  };
   try {
-    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal });
+    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal }, arm);
     const body: unknown = await res.json().catch(() => null);
     if (res.status === 200) {
       const data = read(body);

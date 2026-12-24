@@ -1,24 +1,20 @@
 import type { ReactNode } from 'react';
-import { DemoGate, DemoNotice } from '../../demo/DemoArea';
+import { DemoArea } from '../../demo/DemoArea';
 import { ConsoleProvider } from '../console/ConsoleProvider';
-import { ConsoleShell } from '../console/ConsoleShell';
-import styles from './Shell.module.css';
+import { StaffFrame } from '../console/ConsoleShell';
+import { BrandLockup } from './BrandLockup';
 
 /**
- * The staff console in the online judge demo (WEB-062, ADR-0141): it has its own frame, so it stands behind the same
- * sign-in check as the product's screens and shows the same notice, with its own line. The console's data is made up.
+ * The staff console in the online judge demo (WEB-062, ADR-0141): inside the demo's own frame, so it stands behind the same
+ * sign-in check, shows the same notice and keeps the whole menu, with the strip that marks our team's own area. Its data is
+ * made up.
  */
 export function DemoConsole({ children }: { children: ReactNode }) {
   return (
-    <DemoGate>
+    <DemoArea brand={<BrandLockup />}>
       <ConsoleProvider>
-        <ConsoleShell>
-          <div className={styles.consoleNotices}>
-            <DemoNotice />
-          </div>
-          {children}
-        </ConsoleShell>
+        <StaffFrame>{children}</StaffFrame>
       </ConsoleProvider>
-    </DemoGate>
+    </DemoArea>
   );
 }

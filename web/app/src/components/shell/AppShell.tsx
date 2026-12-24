@@ -6,6 +6,7 @@ import { Alert, Button, Icon } from '../../ui';
 import { inertOutside } from '../../ui/inert';
 import { LoadingMark } from '../marks/LoadingMark';
 import { SideNav } from './SideNav';
+import { MenuBelow } from './MenuBelow';
 import { UserMenu } from './UserMenu';
 import { LanguageSwitch } from './LanguageSwitch';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
@@ -36,6 +37,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
   const toggle = useRef<HTMLButtonElement>(null);
   const railToggle = useRef<HTMLButtonElement>(null);
   const navWrap = useRef<HTMLDivElement>(null);
+  const navInner = useRef<HTMLDivElement>(null);
   const onChat = pathname.startsWith('/chat');
   const reportInlineAsk = useCallback((inView: boolean) => setInlineAsk(inView), []);
 
@@ -175,8 +177,8 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
           {demo ? null : <UserMenu displayName={displayName} claims={claims} />}
         </header>
         <div className={styles.body}>
-          <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
-            <div className={styles.navInner}>
+          <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={demo ? 'full' : rail ? 'expanded' : 'collapsed'}>
+            <div ref={navInner} className={styles.navInner}>
               <button
                 ref={railToggle}
                 type="button"
@@ -196,6 +198,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
                   setRail(false);
                 }}
               />
+              {demo ? <MenuBelow box={navInner} /> : null}
             </div>
           </div>
           <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} data-notice={demo || undefined} inert={drawer}>

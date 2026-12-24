@@ -644,17 +644,19 @@
       "heading": {
         "plan": "Your plan",
         "practice": "Your practice company",
-        "more": "More of the product"
+        "more": "More of the product",
+        "team": "What our own team uses"
       },
       "notice": {
         "practice": "Sample records for your plan. No real system has been built.",
         "more": "Sample company, not your plan. Nothing here is saved or sent.",
-        "console": "What our own team would use. Sample customers."
+        "team": "What our own team would use. Sample customers. Nothing here is saved or sent."
       },
       "onboarding": "Getting started",
       "console": "Staff console",
       "welcome": "Welcome back",
-      "back": "Back to Chat",
+      "email": "Email builder",
+      "below": "More pages below",
       "notSaved": "This is a sample: nothing was saved.",
       "notSent": "{name} stays in your browser: nothing was uploaded."
     },

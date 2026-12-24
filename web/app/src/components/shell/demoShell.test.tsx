@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
-import { DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
+import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { fixtureSession } from '../../lib/session';
 import { fixtureHomePort } from '../../home/port';
 import ConsoleLayout from '../../app/(staff)/console/layout';
@@ -65,18 +65,52 @@ afterEach(() => {
 });
 
 describe('menu', () => {
-  it('holds the whole product in three groups, from the page list', async () => {
-    for (const locale of ['en', 'ar'] as const) {
-      await mount(<SessionProvider initial={session}><SideNav claims={claims} onNavigate={() => undefined} /></SessionProvider>, locale);
-      const g = messages[locale].shell.group.heading;
-      expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.practice, g.more]);
-      const [plan, practice, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
-      expect(plan).toEqual(['/chat/', '/blueprint/', '/approval/']);
-      expect(practice).toEqual(['/practice/', '/approvals/', '/home/', '/records/', '/reports/', '/departments/sales/']);
-      for (const p of DEMO_PAGES.filter((x) => x.ready && x.group === 'more')) expect(more!.some((h) => demoPageOf(h) === p), p.path).toBe(true);
-      for (const h of links()) expect(demoPageOf(h)?.ready, h).toBe(true);
-      expect(await axeClean()).toEqual([]);
+  const heads = (locale: Locale) => DEMO_GROUPS.map((g) => messages[locale].shell.group.heading[g]);
+  /** The path of each menu entry in the page list, by group, as the visitor reads them from top to bottom. */
+  const menu = () => [...host.querySelectorAll('#app-nav nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => demoPageOf(a.getAttribute('href')!)?.path));
+  const wanted = () => DEMO_GROUPS.map((g) => DEMO_PAGES.filter((p) => p.ready && p.group === g).map((p) => p.path));
+  const page = (at: string) => (at.startsWith('/console') ? <ConsoleLayout><h1>page</h1></ConsoleLayout> : <DemoArea brand={null}><h1>page</h1></DemoArea>);
+
+  it.each(['en', 'ar'] as const)('is the page list: every ready page once, in its group and order (%s)', async (locale) => {
+    localStorage.setItem('platform.locale.v1', locale);
+    for (const at of ['/chat/', '/home/', '/payroll/exports/', '/console/']) {
+      path.now = at;
+      await mount(<Providers initialLocale={locale}>{page(at)}</Providers>, locale);
+      expect(menu(), at).toEqual(wanted());
+      expect([...host.querySelectorAll('#app-nav nav h2')].map((h) => h.textContent), at).toEqual(heads(locale));
+      for (const a of host.querySelectorAll('#app-nav nav a')) expect(a.textContent, a.getAttribute('href')!).not.toMatch(/^$|\w\.\w/); // its own words, no key
+      expect(host.querySelectorAll('main')).toHaveLength(1);
+      expect(await axeClean(), at).toEqual([]);
     }
+  });
+  it('needs no role to list a page, so no page of the list can be missing', async () => {
+    await mount(<SessionProvider initial={session}><div id="app-nav"><SideNav claims={{ ...claims, roles: [] }} onNavigate={() => undefined} /></div></SessionProvider>);
+    expect(menu()).toEqual(wanted());
+  });
+  it('marks one page as the open one, the closest', async () => {
+    for (const [at, open] of [['/marketing/', 'marketing'], ['/marketing/email/launch/', 'marketing/email'], ['/payroll/runs/x/', 'payroll'], ['/payroll/exports/qatar-wps/', 'payroll/exports'],
+      ['/departments/purchasing/', 'departments'], ['/console/', 'console'], ['/console/packs/', 'console/packs'], ['/records/item/', 'records'], ['/approvals/', 'approvals']] as const) {
+      path.now = at;
+      await mount(<SessionProvider initial={session}><SideNav claims={claims} onNavigate={() => undefined} /></SessionProvider>);
+      expect([...host.querySelectorAll('[aria-current=page]')].map((a) => demoPageOf(a.getAttribute('href')!)?.path), at).toEqual([open]);
+    }
+  });
+  it('says when more pages are below, and brings them into view', async () => {
+    path.now = '/chat/';
+    await mount(<Providers initialLocale="en">{page('/chat/')}</Providers>);
+    const box = host.querySelector<HTMLElement>('#app-nav nav')!.parentElement!;
+    const more = () => [...host.querySelectorAll<HTMLButtonElement>('#app-nav button')].find((b) => b.textContent === messages.en.shell.group.below);
+    expect(more()).toBeUndefined(); // everything fits
+    const by = vi.fn();
+    Object.defineProperties(box, { scrollHeight: { value: 1200 }, clientHeight: { value: 700 }, scrollBy: { value: by } });
+    const moved = (top: number) => act(async () => { box.scrollTop = top; box.dispatchEvent(new Event('scroll')); });
+    await moved(0);
+    act(() => more()!.click());
+    expect(by).toHaveBeenCalledWith(expect.objectContaining({ top: expect.any(Number) }));
+    expect(by.mock.calls[0]![0].top).toBeGreaterThan(300);
+    expect(await axeClean()).toEqual([]);
+    await moved(500);
+    expect(more()).toBeUndefined(); // the end
   });
   it('is unchanged without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
@@ -99,7 +133,6 @@ describe('the line that says whose data this is', () => {
       expect(host.textContent, url).toContain(words);
       expect(await axeClean()).toEqual([]);
     }
-    expect(host.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
     for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/', '/login/']) {
       path.now = url;
       await mount(<GroupNotice />, locale);

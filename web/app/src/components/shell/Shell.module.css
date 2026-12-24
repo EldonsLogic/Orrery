@@ -847,12 +847,69 @@
   line-height: var(--text-small-line-ar);
 }
 
-.groupBack {
-  color: var(--color-primary);
+/* The demo's menu holds the whole product: closer rows where a mouse points, and at every width with its words, never a rail
+   of icons. What is below its lower edge is announced by a button that stays there. */
+@media (pointer: fine) {
+  .navWrap[data-rail='full'] .navLink {
+    min-block-size: var(--control-sm);
+    padding-block: var(--space-0_5);
+  }
 }
 
-/* The console has no page padding for the demo notice to pull itself into. */
-.consoleNotices {
-  --main-pad-block: 0rem;
-  margin-block-end: var(--space-3);
+@media (min-width: 48rem) and (max-width: 63.9375rem) {
+  .navWrap[data-rail='full'] {
+    flex-basis: var(--sidebar-width);
+  }
+
+  .navWrap[data-rail='full'] .navInner {
+    display: block;
+    inline-size: auto;
+    overflow-y: auto;
+  }
+
+  .navWrap[data-rail='full'] .railToggle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .navWrap[data-rail='full'] .navInner {
+    scroll-behavior: smooth;
+  }
+}
+
+.menuBelow {
+  position: sticky;
+  inset-block-end: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--control-md);
+  margin-block-start: var(--space-1);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  cursor: pointer;
+}
+
+.menuBelow:hover {
+  border-color: var(--color-primary);
+}
+
+.menuBelow:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: calc(var(--focus-ring-offset) * -1);
+}
+
+@media (pointer: coarse) {
+  .menuBelow {
+    min-block-size: var(--touch-target);
+  }
 }

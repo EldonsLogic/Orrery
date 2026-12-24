@@ -27,6 +27,11 @@ describe('demo page list', () => {
     expect(demoPageOf('/settings/branding/')?.path).toBe('settings/branding');
     expect(demoPageOf('/approval/')?.group).toBe('plan');
     expect(demoPageOf('/approvals/')?.group).toBe('practice');
+    // the closest entry, whatever the order of the list
+    expect(demoPageOf('/marketing/email/launch/')?.path).toBe('marketing/email');
+    expect(demoPageOf('/marketing/emails/')?.path).toBe('marketing');
+    expect(demoPageOf('/console/packs/')?.path).toBe('console/packs');
+    expect(demoPageOf('/console/')?.group).toBe('team');
     expect(demoPageOf('/login/')).toBeUndefined();
     expect(demoPageOf('/')).toBeUndefined();
   });

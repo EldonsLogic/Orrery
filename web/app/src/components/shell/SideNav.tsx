@@ -50,21 +50,53 @@ const ICONS: Readonly<Record<string, IconName>> = {
   practice: 'workflow',
   records: 'file',
   approvals: 'statusWaiting',
+  documents: 'file',
+  'marketing/email': 'chat',
+  'payroll/exports': 'download',
+  'console/grants': 'lock',
+  'console/components': 'package',
+  'console/packs': 'upload',
+  'console/audit': 'history',
 };
 
-/** The online judge demo's menu (WEB-062): the product's own links, regrouped by demo-pages.json, in its order. */
-function demoSections(links: ReadonlyArray<NavItem>) {
-  return DEMO_GROUPS.map((id) => ({
-    id,
-    items: DEMO_PAGES.filter((p) => p.group === id && p.ready).flatMap((p) => links.filter((l) => demoPageOf(l.href) === p)),
-  })).filter((s) => s.items.length > 0);
+/**
+ * The online judge demo's menu (WEB-062): the page list, demo-pages.json, in its groups and order. It is drawn from the list
+ * alone, whatever the visitor's roles and the sample company's rights are, so a page that is served is always in it.
+ */
+function useDemoSections() {
+  const nav = useTranslations('shell.nav');
+  const group = useTranslations('shell.group');
+  const practice = useTranslations('practice');
+  const payroll = useTranslations('payroll.nav');
+  const team = useTranslations('console.nav');
+  // The entries whose word is not the menu's own (`shell.nav`) or whose address is not the page's own.
+  const own: Readonly<Record<string, Partial<NavItem>>> = {
+    practice: { label: practice('nav') },
+    records: { label: nav('sections.records') },
+    departments: { href: `/departments/${fixtureHomes[0]!.id}/` },
+    onboarding: { label: group('onboarding') },
+    'marketing/email': { label: group('email') },
+    'payroll/exports': { label: payroll('exports') },
+    console: { label: group('console') },
+    'console/grants': { label: team('grants') },
+    'console/components': { label: team('components') },
+    'console/packs': { label: team('packs') },
+    'console/audit': { label: team('audit') },
+  };
+  return () => DEMO_GROUPS.map((g) => ({
+    id: g,
+    heading: group(`heading.${g}`),
+    items: DEMO_PAGES.filter((p) => p.group === g && p.ready).map(({ path }): NavItem => {
+      const id = path.replace('settings/', '');
+      return { id, href: `/${path}/`, ...own[path], label: own[path]?.label ?? nav(id as 'chat') };
+    }),
+  }));
 }
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
   const t = useTranslations('shell.nav');
-  const tg = useTranslations('shell.group');
   const tp = useTranslations('marks.progress');
-  const tpr = useTranslations('practice');
+  const demoSections = useDemoSections();
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
@@ -97,17 +129,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };
   });
-  // Records is one link here: the types are the judge's plan's, not the sample company's. The practice company, Getting
-  // started and the staff console are not in the product's menu; the demo shows them too.
-  const sections = demo
-    ? demoSections([
-        ...product.flatMap((s) => (s.id === 'records' ? [{ id: 'records', label: t('sections.records'), href: '/records/' }] : s.items)),
-        { id: 'practice', label: tpr('nav'), href: '/practice/' },
-        { id: 'approvals', label: t('approvals'), href: '/approvals/' },
-        { id: 'onboarding', label: tg('onboarding'), href: '/onboarding/' },
-        { id: 'console', label: tg('console'), href: '/console/' },
-      ]).map((s) => ({ ...s, heading: tg(`heading.${s.id}`) }))
-    : product.map((s) => ({ ...s, heading: t(`sections.${s.id}`) }));
+  const sections = demo ? demoSections() : product.map((s) => ({ ...s, heading: t(`sections.${s.id}`) }));
   const hasRecords = demo || sections.some((s) => (s.id as string) === 'records');
   // The plan status: the current build stage, or "Live" once every stage is done.
   const step = stageProgress(buildState);
@@ -122,7 +144,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
           </h2>
           <ul className={styles.navList}>
             {s.items.map((i) => {
-              const current = isCurrent(i, pathname);
+              const current = demo ? demoPageOf(pathname) === demoPageOf(i.href) : isCurrent(i, pathname);
               return (
                 <li key={i.id}>
                   {/* data-label feeds the rail tooltip (CSS, hidden from assistive technology); the span is the accessible name. */}

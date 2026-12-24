@@ -34,6 +34,7 @@ from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
+from .online_answers import Answers, Refused
 from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
@@ -68,6 +69,7 @@ GUESSES = 100  # and after this many the right one is not either, so guesses are
 INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
                                            "192.168.0.0/16", "::/127", "fc00::/7", "fe80::/10")]
 NEXT = {"": ["plan", "approval"], "approved": ["practice", "try", "plan"]}  # the pages worth opening, by what was decided on the plan
+WAIT_FOR_AI = ("/v1/agent/stream", "/v1/demo/ask")  # they may wait seconds for the AI, so they have places of their own (pace.py)
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -167,6 +169,8 @@ class Space(DiscoveryRuntime):
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
         lock = _Answers()
         ai = SpaceAI(ledger(store, sid, lock.during(send), notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        # For a typed question to the practice company. It reads none of the answers, so it doesn't keep their lock.
+        self.choose = SpaceAI(ledger(store, sid, send, notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000).choose if send else None
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self._lock = lock
         self.busy = threading.Lock()  # one message, decision or restart at a time
@@ -478,19 +482,13 @@ def _cut(conn) -> None:
         pass  # already closed
 
 
-class Refused(Exception):
-    def __init__(self, status: int, code: str, retry_after: int = 0):
-        super().__init__(code)
-        self.status, self.code, self.retry_after = status, code, retry_after
-
-
 REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
            404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 413: "Content Too Large",
            421: "Misdirected Request", 429: "Too Many Requests", 500: "Internal Server Error",
            503: "Service Unavailable"}
 
 
-class App:
+class App(Answers):
     def __init__(self, *, origin: str, passcode: str, secret: str, store: Store, static: Path, send=None, ip_header: str = "",
                  clock=time.time, alert=None):
         url = urlsplit(origin)
@@ -518,7 +516,7 @@ class App:
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp, self._pages = page_policy(), demo_pages()
-        self._line, self.pace = online_practice.Line(), Pace()
+        self._line, self.pace, self._log = online_practice.Line(), Pace(), log
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
     def __call__(self, env, start_response):
@@ -562,6 +560,7 @@ class App:
                  ("GET", "/v1/demo/conversation"): self._conversation, ("GET", "/v1/demo/next"): self._next,
                  **{("GET", f"/v1/demo/{part}"): partial(self._practice, part) for part in online_practice.PARTS},
                  ("POST", "/v1/demo/practice/release"): self._release,
+                 ("GET", "/v1/demo/reminders"): self._reminders, ("POST", "/v1/demo/ask"): self._ask,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/demo/sign-out"): self._sign_out,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
@@ -580,7 +579,7 @@ class App:
         if sid is None:
             raise Refused(401, "signed_out")
         try:
-            with self.pace.one(sid, self._source(env), long=path == "/v1/agent/stream"):
+            with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI):
                 return route(env)
         except Busy:
             raise Refused(429, "busy", 2) from None

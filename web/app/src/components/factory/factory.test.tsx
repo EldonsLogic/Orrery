@@ -47,7 +47,7 @@ describe('component factory screens', () => {
     const ready = detail(rec('CR-0a1b2c3d4e5f6071'));
     expect(ready).toContain('visit_date');
     expect(ready).toContain('tests/unit/test_log.py');
-    expect(ready).toContain('Tenants with evidence: 3, needed: 2');
+    expect(ready).toContain('Customers with evidence: 3, needed: 2');
   });
 
   it('renders hostile text as plain text: no live markup, no raw bidi controls', () => {

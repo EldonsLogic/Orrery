@@ -18,6 +18,13 @@ vi.mock('../../lib/demoPages', async (original) => {
   return { ...real, demoPageOf: (path: string) => (/^\/(home|reports|departments)\//.test(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path)) };
 });
 
+// A busy service is asked again after a wait (demo/patient.test.ts); here the last answer comes at once.
+const patient = vi.hoisted(() => ({ calls: [] as string[] }));
+vi.mock('../../demo/patient', async (original) => ({
+  ...(await original<typeof import('../../demo/patient')>()),
+  patientFetch: (path: string, init: RequestInit) => (patient.calls.push(path), fetch(path, init)),
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
@@ -265,6 +272,13 @@ describe('when there is no answer', () => {
     expect(card().textContent).toContain('Sales this month');
   });
 
+  it('waits for a busy service by itself, as the other pages do', async () => {
+    patient.calls.length = 0;
+    serve(200, fixture.sales);
+    await sendQuestion({ text: 'x' }, 'en');
+    expect(patient.calls).toEqual(['/v1/demo/ask']);
+  });
+
   it('goes to the sign-in of the demo when the session has ended', async () => {
     serve(401, {});
     await mount();
@@ -284,7 +298,7 @@ describe('the page of an answer', () => {
   it('is a page the demo serves with the own plan or practice company, or no link', () => {
     expect(pageLink({ id: 'home' })).toEqual({ href: '/home/', name: 'home' });
     expect(pageLink({ id: 'records', type: 'sales_invoice', record: 'INV-0001' })).toEqual({ href: '/records/?type=sales_invoice&id=INV-0001', name: 'records' });
-    for (const id of ['home', 'reports', 'purchasing', 'approvals', 'blueprint'] as const) {
+    for (const id of ['home', 'reports', 'purchasing', 'approvals', 'blueprint', 'reminders'] as const) {
       const link = pageLink({ id });
       expect(link, id).not.toBeNull();
       expect(link!.href).toMatch(/^\/[a-z/]+\/$/);

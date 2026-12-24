@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { PracticeStates } from '../practice/PracticeStates';
 import { WaitingSection } from '../practice/WaitingSection';
@@ -17,7 +18,10 @@ export function ApprovalsScreen() {
         <p className={styles.intro}>{t('intro')}</p>
       </header>
       {answer?.kind === 'ready' ? (
-        <WaitingSection held={answer.data.held} approved={answer.data.approved.length} vat={answer.data.vatRegistered} desk={desk} />
+        <>
+          <WaitingSection held={answer.data.held} approved={answer.data.approved.length} vat={answer.data.vatRegistered} desk={desk} />
+          <p>{t.rich('reminders', { link: (c) => <Link href="/reminders/">{c}</Link> })}</p>
+        </>
       ) : (
         <PracticeStates answer={answer} retry={retry} />
       )}

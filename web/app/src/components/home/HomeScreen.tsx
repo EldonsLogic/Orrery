@@ -179,6 +179,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
   const t = useTranslations('home');
   const tg = useTranslations('shell.group');
   const tp = useTranslations('practiceHome');
+  const also = { ask: useTranslations('practiceAsk')('title'), reminders: useTranslations('practiceReminders')('title') };
   // The online judge demo shows a sample company (WEB-062): nothing is live, nothing can be asked about its records and
   // nothing waits for a real decision.
   const demo = onlineDemo();
@@ -299,6 +300,13 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
               <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} />
             ))}
           </ul>
+          {mine ? (
+            <p className={styles.also}>
+              {tp('also')}
+              <Link href="/ask/" className={styles.textLink}>{also.ask}</Link>
+              <Link href="/reminders/" className={styles.textLink}>{also.reminders}</Link>
+            </p>
+          ) : null}
         </section>
       ) : null}
 

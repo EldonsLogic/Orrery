@@ -48,6 +48,15 @@ describe('page title', () => {
       root = null;
     }
   });
+  it.each([['/ask/', 'practiceAsk'], ['/reminders/', 'practiceReminders'], ['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers']] as const)('names %s by its own words', async (url, block) => {
+    for (const locale of ['en', 'ar'] as const) {
+      path.now = url;
+      await mount(<RouteTitle />, locale);
+      expect(document.title).toBe(composeTitle(messages[locale][block].title, messages[locale].pwa.name));
+      act(() => root!.unmount());
+      root = null;
+    }
+  });
   it.each([['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/settings/branding/', 'branding'], ['/settings/documents/', 'documents']] as const)('names %s', async (url, route) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;

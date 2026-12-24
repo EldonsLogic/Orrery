@@ -5,6 +5,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
+import { onlineDemo } from '../../lib/live';
 import { Alert, Badge, Select, TextField } from '../../ui';
 import { byTime, contactNames, conversations, deliveryOf, filterConversations, threadOf, timeOf, type Channel, type Conversation, type Message } from './fixture';
 // The same page and card styles as the CRM screens.
@@ -84,7 +85,7 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
       <header className={own.header}>
         <h1 className={own.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('sampleNotice')}</p>
-        <p className={styles.muted}>{t('instagram')}</p>
+        {onlineDemo() ? null : <p className={styles.muted}>{t('instagram')}</p>}
       </header>
       <div className={own.filters}>
         <TextField className={own.search} type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />

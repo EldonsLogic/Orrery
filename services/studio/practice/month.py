@@ -42,8 +42,8 @@ OPEN_LABELS = {"receivables": {"en": "Money customers owe", "ar": "مبالغ م
 REASON = {"en": "Your plan leaves this for a person to approve.", "ar": "خطتك تترك الموافقة على هذا المستند لشخص."}
 NOT_POSTED = {"en": "Orders: checked against the plan's approval rules, but not entered in the books. The test month starts at the invoice.",
               "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُقيَّد في الدفاتر. يبدأ الشهر التجريبي من الفاتورة."}
-DUE_DATES = {"en": "Due dates: the plan's invoices keep payment terms in days, and the practice system doesn't work out a due date from them.",
-             "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام التجريبي لا يحسب منها تاريخ الاستحقاق."}
+BY_AGE = {"en": "Splitting what is owed by age: each invoice has its own due date, but this check compares what is owed as one total.",
+             "ar": "تقسيم المستحق حسب العمر: لكل فاتورة تاريخ استحقاقها، لكن هذا الفحص يقارن المستحق إجمالًا واحدًا."}
 SO_FAR = {"en": "Every figure we could compare matches. The rest wait for a person.",
           "ar": "كل رقم أمكنت مقارنته مطابق. والباقي ينتظر قرار شخص."}
 STILL_WAITING = {"en": "Every figure matches. Some items still wait for a person.",
@@ -251,7 +251,7 @@ def _mapping(tools: dict) -> dict:
 
 
 def _expected(sample) -> dict:
-    """The simulator's own expected totals, from the month's documents with their VAT by the invoice rule. No due date: DUE_DATES."""
+    """The simulator's own expected totals, from the month's documents with their VAT by the invoice rule. No due date: see BY_AGE."""
     unit = Decimal(10) ** -EXPONENT[sample.currency]
     with localcontext(CTX):
         docs = [SimpleNamespace(source_id=i, number=i, kind=d["kind"], currency=sample.currency, posting_date=date.fromisoformat(d["date"]),
@@ -286,7 +286,7 @@ def _compared(report: dict, port, caller: dict, sample, posted: set) -> dict:
 
 
 def _figures(view: dict, words) -> list:
-    """One row per figure. What is owed is one row, not five by age: see DUE_DATES."""
+    """One row per figure. What is owed is one row, not five by age: see BY_AGE."""
     groups: dict = {}
     for r in view["rows"]:
         groups.setdefault(metric_family(r["metric"]), []).append(r)
@@ -361,5 +361,5 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
         said = dict(STILL_WAITING)
     month = {**STAND_IN, "period": list(sample.period), "verdict": view["verdict"], "verdictLabel": said,
              "documents": report["summary"]["records"], "orders": sample.orders, "rows": _figures(view, words),
-             "warnings": warnings, "notTested": ([dict(NOT_POSTED)] if sample.orders else []) + [dict(DUE_DATES)]}
+             "warnings": warnings, "notTested": ([dict(NOT_POSTED)] if sample.orders else []) + [dict(BY_AGE)]}
     return month, held, list(approved)

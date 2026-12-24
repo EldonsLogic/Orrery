@@ -119,11 +119,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A new answer moves the reading place here. It is a heading, nothing to press, so it shows no ring. */
-.answerTitle:focus {
-  outline: none;
-}
-
 .asked {
   color: var(--color-text);
 }

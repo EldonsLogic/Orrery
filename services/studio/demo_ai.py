@@ -24,6 +24,7 @@ DEMO_TENANT = "tnt_demo_synthetic"  # the demo host's one company, `apphost.TENA
 MODEL = "claude-opus-5-5"
 PROMPT_VERSION = "web-062-3"
 MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
+CHOICE_VERSION, CHOICE_OUTPUT = "web-062-ask-1", 1000
 TIMEOUT_S = 45.0
 CHECK_S = 10.0  # the question about our key at the start; the server gives a start 30 seconds
 DEFAULT_CAP_USD, MAX_CAP_USD = 2.0, 20.0
@@ -170,6 +171,17 @@ class DemoAI:
         if result.output is None:
             raise ValueError("no complete reply")
         return _facts(json.loads(result.output), questions)
+
+    def choose(self, request: dict) -> str:
+        """The reply to a small fixed request (`practice.ask.choice_request`), as text. The model thinks before it answers and
+        both count toward the output limit, so the limit is wider than the one id it writes."""
+        result = self.router.execute(
+            GatewayContext(tenant_id=self.tenant, actor_kind="user", actor_id=self.subject, correlation_id=uuid.uuid4().hex),
+            ModelCallRequest(tier="frontier", purpose="chat", prompt_version=CHOICE_VERSION, payload=request,
+                             max_output_tokens=CHOICE_OUTPUT, min_output_tokens=CHOICE_OUTPUT))
+        if result.output is None:
+            raise ValueError("no complete reply")
+        return result.output
 
     def spent(self) -> tuple:
         """(calls, US dollars) since the host started."""

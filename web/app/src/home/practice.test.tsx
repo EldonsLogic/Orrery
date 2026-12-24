@@ -157,6 +157,16 @@ describe('the three pages of the practice company', () => {
     expect(host.textContent).not.toContain('1,234.56');
   });
 
+  it.each(['en', 'ar'] as const)('home and reports lead to the questions and the reminders, and say one thing about due dates (%s)', async (locale) => {
+    const to = (href: string) => [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')!.replace(/\/?$/, '/') === href).map((a) => a.textContent);
+    await mount(<HomeView />, locale);
+    expect(to('/ask/')).toEqual([messages[locale].practiceAsk.title]);
+    expect(to('/reminders/')).toEqual([messages[locale].practiceReminders.title]);
+    for (const [url, block] of [['aging', messages[locale].practiceHome.aging], ['approvals', messages[locale].approvals.reminders]] as const) {
+      expect(block.match(/<link>(.*)<\/link>/)![1], url).toBe(messages[locale].practiceReminders.title); // the name of the page
+    }
+    expect(messages[locale].practiceHome.aging).toMatch(locale === 'en' ? /Each invoice has its own due date/ : /لكل فاتورة تاريخ استحقاقها/);
+  });
   it.each(['en', 'ar'] as const)('reports show the plan’s own reports for the practice month (%s)', async (locale) => {
     const out = await mount(<ReportsPage />, locale);
     const p = messages[locale].practiceHome;

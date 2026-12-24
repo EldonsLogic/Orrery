@@ -20,7 +20,7 @@ LIST = json.loads((P.REPO / "web/app/demo-pages.json").read_text(encoding="utf-8
 def static(tmp_path):
     """Every page of the list, ready or not, and pages the list does not name."""
     root = tmp_path / "out"
-    for page in [*(x["path"] for x in LIST), "login", "preview", "design-system", "settings", "settings/users", "records/item", "."]:
+    for page in [*(x["path"] for x in LIST), "login", "preview", "design-system", "settings", "settings/team", "records/item", "."]:
         (root / page).mkdir(parents=True, exist_ok=True)
         (root / page / "index.html").write_text(page)
     return root
@@ -29,14 +29,14 @@ def static(tmp_path):
 def test_the_ready_pages_are_served_and_every_other_address_leads_to_the_sign_in(make):
     b = Browser(make())
     ready = [x["path"] for x in LIST if x["ready"]]
-    assert {"demo", "chat", "approval", "home", "settings/branding", "console"} <= set(ready)
+    assert {"demo", "chat", "approval", "home", "ask", "reminders", "settings/users", "settings/branding", "console"} <= set(ready)
     for page in [*ready, "records/item"]:
         r = b.call("GET", f"/{page}/")
         assert r.status == 200 and r.raw == page.encode() and "default-src 'self'" in r.headers["Content-Security-Policy"], page
         assert b.call("GET", f"/{page}").headers["Location"] == f"/{page}/"
     closed = [x["path"] for x in LIST if not x["ready"]]
-    for page in [*closed, "login", "preview", "design-system", "settings", "settings/users", "home2", "Home", "approvalx",
-                 "settings/branding2", "settings/../login", "home/../login", "settings/branding/../users", ""]:
+    for page in [*closed, "login", "preview", "design-system", "settings", "settings/team", "home2", "Home", "approvalx",
+                 "settings/branding2", "settings/../login", "home/../login", "settings/branding/../team", ""]:
         r = b.call("GET", f"/{page}/" if page else "/")
         assert (r.status, r.headers.get("Location"), r.raw) == (302, "/demo/", b""), page
 

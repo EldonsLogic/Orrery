@@ -23,7 +23,7 @@ from .reminders import MONTHS, reminders
 
 IDS = ("sales_month", "waiting", "receivables", "best_customer", "largest_order", "who_approves", "payables", "best_item", "vat_month",
        "sales_waiting", "purchases_month", "overdue", "customer_orders", "record_state")
-PAGES = ("home", "reports", "purchasing", "approvals", "records", "blueprint")
+PAGES = ("home", "reports", "purchasing", "approvals", "records", "blueprint", "reminders")
 MAX_TEXT, MAX_WORDS, NEAREST = 300, 60, 3
 
 # ----- the words a visitor may use ----------------------------------------------------------------------------------
@@ -323,6 +323,7 @@ WORDS = {
         "overdue.none_late": "No entered invoice was past its due date at the end of the month.",
         "overdue.none_entered": "No sales invoice is entered, so none can be late. An invoice counts once a person says yes.",
         "overdue.how": "Entered sales invoices that aren't fully paid and were due before the last day of the month.",
+        "overdue.ahead": "The payment reminders page can also look past the end of the month.",
         "customer_orders.title": "Sales orders of this customer", "customer_orders.none": "This customer has no sales order this month.",
         "customer_orders.some": "Each total is the one of the order's own record.", "customer_orders.how": "The sales orders of the month with this customer's name on them.",
         "customer_orders.which": "Which customer do you mean?",
@@ -376,6 +377,7 @@ WORDS = {
         "overdue.none_late": "لا توجد فاتورة مقيَّدة تجاوزت موعد سدادها في نهاية الشهر.",
         "overdue.none_entered": "لا توجد فاتورة مبيعات مقيَّدة، لذلك لا توجد فاتورة متأخرة. تُحتسب الفاتورة بعد موافقة شخص.",
         "overdue.how": "فواتير المبيعات المقيَّدة التي لم تُسدَّد بالكامل وكان موعدها قبل آخر يوم في الشهر.",
+        "overdue.ahead": "ويمكن لصفحة تذكيرات السداد أن تنظر إلى ما بعد نهاية الشهر أيضًا.",
         "customer_orders.title": "أوامر البيع لهذا العميل", "customer_orders.none": "لا يوجد أمر بيع لهذا العميل في هذا الشهر.",
         "customer_orders.some": "كل إجمالي هو المسجَّل في سجل الأمر نفسه.", "customer_orders.how": "أوامر البيع في الشهر التي تحمل اسم هذا العميل.",
         "customer_orders.which": "أي عميل تقصد؟",
@@ -547,7 +549,8 @@ def _purchases_month(k, _about):
 def _overdue(k, _about):
     made = reminders(k.plan, k.month, k.released, approved_digest=k.digest)
     rows = [k.row(d["invoice"], {"amount": d["amount"], "currency": d["currency"]}, due=d["dueDate"]) for d in made["drafts"]]
-    return k.said("overdue", {"count": len(rows)}, "overdue." + (made["empty"]["reason"] if made["empty"] else "some"), rows, page={"id": "records", "type": "sales_invoice"})
+    reason = made["empty"]["reason"] if made["empty"] else "some"
+    return k.said("overdue", {"count": len(rows)}, f"overdue.{reason}" + (" overdue.ahead" if "ahead" in made else ""), rows, page="reminders")
 
 
 def _customer_orders(k, about):
@@ -612,6 +615,12 @@ def answer(question_id: str, plan: dict, month: dict, released, lang: str, about
     k = _Company(plan, month, released, lang, approved_digest)
     made = ANSWERS[question_id](k, about)
     return _out(month, {"kind": "answer", "by": "code", "planDigest": k.digest, "question": question_id, **made})
+
+
+def open_words(text: str, month: dict) -> str:
+    """What an AI may read of words the code can't place, so that a caller can ask it before `ask`; "" when the code is sure."""
+    found = find(text, month)
+    return "" if found.topic or found.question else found.words
 
 
 def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *, approved_digest: str) -> dict:

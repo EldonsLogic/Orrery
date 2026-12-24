@@ -147,8 +147,8 @@
     "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُقيَّد في الدفاتر. يبدأ الشهر التجريبي من الفاتورة."
    },
    {
-    "en": "Due dates: the plan's invoices keep payment terms in days, and the practice system doesn't work out a due date from them.",
-    "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام التجريبي لا يحسب منها تاريخ الاستحقاق."
+    "en": "Splitting what is owed by age: each invoice has its own due date, but this check compares what is owed as one total.",
+    "ar": "تقسيم المستحق حسب العمر: لكل فاتورة تاريخ استحقاقها، لكن هذا الفحص يقارن المستحق إجمالًا واحدًا."
    }
   ]
  },

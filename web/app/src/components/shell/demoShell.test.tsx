@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// WEB-062: the online judge demo's menu in three groups, the line that says whose data a page shows, the console's gate,
+// WEB-062: the online judge demo's menu in four groups, the line that says whose data a page shows, the console's gate,
 // and the pages that read differently online. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
@@ -16,16 +16,23 @@ import { fixtureRequests } from '../../factory/fixture';
 import { actionState } from '../../factory/model';
 import { fixturePort } from '../../factory/port';
 import { ReviewActions } from '../factory/ReviewActions';
+import { conversations } from '../inbox/fixture';
+import { ConversationList } from '../inbox/InboxViews';
+import { accessFor } from '../payroll/access';
+import { ExportIndex } from '../payroll/ExportViews';
 import { RecordPageScreen } from '../records/DemoScreens';
 import { BrandingScreen } from '../settings/branding/BrandingScreen';
 import { DocumentTemplatesScreen } from '../settings/documents/DocumentTemplatesScreen';
 import { Providers } from '../Providers';
+import AskPage from '../../app/(app)/ask/page';
+import RemindersPage from '../../app/(app)/reminders/page';
 import { GroupNotice } from './GroupNotice';
 import { SessionProvider } from './SessionProvider';
 import { SideNav } from './SideNav';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
-vi.mock('next/navigation', () => ({ usePathname: () => path.now }));
+vi.mock('./BrandLockup', () => ({ BrandLockup: () => null })); // the build reads the logo file from its own folder
+vi.mock('next/navigation', () => ({ usePathname: () => path.now, notFound: () => { throw new Error('not found'); } }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const claims = { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 };
@@ -60,6 +67,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = '';
+  localStorage.clear();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -111,6 +119,22 @@ describe('menu', () => {
     expect(await axeClean()).toEqual([]);
     await moved(500);
     expect(more()).toBeUndefined(); // the end
+  });
+  it('opens the questions and the reminders only in the demo', () => {
+    expect(() => RemindersPage()).not.toThrow();
+    expect(() => AskPage()).not.toThrow();
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => RemindersPage()).toThrow('not found');
+    expect(() => AskPage()).toThrow('not found');
+  });
+  it('keeps the phone dock away from the page that is itself a place to ask', async () => {
+    const dock = () => host.querySelector(`[aria-label="${messages.en.shell.dock.label}"]`)!;
+    path.now = '/reminders/';
+    await mount(<Providers initialLocale="en"><DemoArea brand={null}><RemindersPage /></DemoArea></Providers>);
+    expect(dock().getAttribute('data-hidden')).toBeNull();
+    path.now = '/ask/';
+    await mount(<Providers initialLocale="en"><DemoArea brand={null}><AskPage /></DemoArea></Providers>);
+    expect(dock().getAttribute('data-hidden')).toBe('true');
   });
   it('is unchanged without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
@@ -235,6 +259,25 @@ describe('pages that read differently online', () => {
     await settle();
     expect(host.textContent).toContain(messages[locale].shell.group.notSaved);
     expect(host.textContent).not.toContain(c.refusedTitle);
+  });
+  it.each(['en', 'ar'] as const)('the sample pages show what they have and announce nothing for later (%s)', async (locale) => {
+    const m = messages[locale];
+    await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
+    const tiles = [...host.querySelectorAll('article')];
+    expect(tiles.length).toBeGreaterThan(1);
+    expect(tiles.every((x) => x.querySelector('a'))).toBe(true); // each one opens
+    expect(host.textContent).not.toContain(m.payroll.exports.later);
+    await mount(<ConversationList allowed rows={conversations} />, locale);
+    expect(host.textContent).toContain(m.inbox.sampleNotice);
+    expect(host.textContent).not.toContain(m.inbox.instagram);
+    await online(<DocumentTemplatesScreen />, locale);
+    await settle();
+    expect(host.textContent).not.toContain(m.documents.buyerVat.note);
+  });
+  it('the staff console says customers, in both languages', () => {
+    expect(JSON.stringify(Object.values(messages.ar.console))).not.toContain('مستأجر');
+    const words = (o: object): string[] => Object.values(o).flatMap((v) => (typeof v === 'string' ? [v.replace(/\{[^{}]*\}/g, '')] : words(v as object)));
+    expect(words(messages.en.console).filter((w) => /tenant/i.test(w))).toEqual([]);
   });
   it('keeps the sample companies only without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');

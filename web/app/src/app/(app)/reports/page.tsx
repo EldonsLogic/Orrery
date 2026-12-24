@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { demoStoreEnabled } from '../../../records/demoStore';
@@ -65,7 +66,7 @@ function PracticeReports({ data }: { data: Figures }) {
   const port = useMemo(() => createPracticeReportsPort(data, setFresh), [data]);
   const periods = useMemo(() => [data.period], [data]);
   const aging = (result: ReportResult) =>
-    result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp('aging')}</p> : null;
+    result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp.rich('aging', { link: (c) => <Link href="/reminders/">{c}</Link> })}</p> : null;
   return <ReportsView port={port} periods={periods} notice={<><WaitingCall count={fresh.waiting} /><p className={styles.muted}>{tp('everyReport')}</p></>} after={aging} />;
 }
 

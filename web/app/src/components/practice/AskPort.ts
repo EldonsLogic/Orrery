@@ -1,6 +1,7 @@
 // "Ask your practice company" of the online judge demo (WEB-062): `POST /v1/demo/ask`, same origin, proved by the session cookie.
 // The answer is what `ask()` or `answer()` in services/studio/practice/ask.py returns. It is drawn only when it has the whole shape
 // the panel reads and says of itself that it is a stand-in; amounts stay text, and a page or question outside the lists is refused.
+import { patientFetch } from '../../demo/patient';
 import { demoPageOf } from '../../lib/demoPages';
 import { CURRENCY, DAY, isMatch, isObject, isOneOf, isText, listOf } from '../../lib/liveData';
 import { recordHref } from '../../records/href';
@@ -12,7 +13,7 @@ export const QUESTIONS = [
   'sales_waiting', 'purchases_month', 'overdue', 'customer_orders', 'record_state',
 ] as const; // IDS in ask.py, in its order
 export type QuestionId = (typeof QUESTIONS)[number];
-const PAGES = ['home', 'reports', 'purchasing', 'approvals', 'records', 'blueprint'] as const;
+const PAGES = ['home', 'reports', 'purchasing', 'approvals', 'records', 'blueprint', 'reminders'] as const;
 type PageId = (typeof PAGES)[number];
 
 export type AskValue = { amount: string; currency: string } | { count: number } | { percent: string } | { text: string };
@@ -84,7 +85,7 @@ const isLocal = (v: unknown): v is Text => isObject(v) && line(v.en) && line(v.a
 /** One call to the demo's own service. Every failure is an answer the screen can show; the server's words are shown only for a plan it refused. */
 export async function askDemo<T>(path: string, ok: (v: unknown) => v is T, init: RequestInit = {}): Promise<{ kind: 'ready'; data: T } | Refusal> {
   try {
-    const res = await fetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
+    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
     const body: unknown = await res.json().catch(() => null);
     if (res.status === 200) return ok(body) ? { kind: 'ready', data: body } : { kind: 'error' };
     if (res.status === 401) return { kind: 'signedOut' };
@@ -106,11 +107,12 @@ const PATHS: Record<Exclude<PageId, 'records'>, string> = {
   purchasing: '/departments/purchasing/',
   approvals: '/approvals/',
   blueprint: '/blueprint/',
+  reminders: '/reminders/',
 };
 /** Whether the demo serves this address with the judge's own plan or practice company, and not with a sample company's data. */
 const isOwn = (path: string) => {
   const page = demoPageOf(path);
-  return page !== undefined && page.ready && page.group !== 'more';
+  return page !== undefined && page.ready && (page.group === 'plan' || page.group === 'practice');
 };
 
 /** Where the figure can be seen, or null. What waits is also on the practice page, so that page stands in for approvals. */

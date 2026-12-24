@@ -11,7 +11,6 @@ import type { Refusal } from './AskPort';
 import { readReminders, type ReminderDraft, type Reminders } from './ReminderCardPort';
 import { inLocale } from './words';
 import styles from './Ask.module.css';
-import own from './ReminderCard.module.css';
 
 type State = { kind: 'loading' } | { kind: 'ready'; data: Reminders } | Refusal;
 /** The look ahead beside the month's end: not asked for, on its way, shown, or failed (the month's end then stays). */
@@ -158,7 +157,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
       if (look?.kind === 'shown') {
         return (
           <>
-            <p ref={aheadLine} tabIndex={-1} className={`${styles.strong} ${own.ahead}`}>
+            <p ref={aheadLine} tabIndex={-1} className={styles.strong}>
               {t('lookingAhead', { day: dayText(look.data.on!, locale) })}
             </p>
             <div className={styles.actions}>

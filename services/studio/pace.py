@@ -2,8 +2,9 @@
 
 Every request of a signed-in visitor may build a plan or open a space, and Python works out one thing at a time. So each
 passes three limits: one per space, a wide one per address, because judges may sit in one room behind one address, and one for
-the whole service, which always leaves threads for `/healthz`, the pages and signing in. A chat message waits for the AI for
-seconds and costs little here, so messages have places of their own: many judges who wait for the AI keep nobody from the pages. A visitor who is over a limit of
+the whole service, which always leaves threads for `/healthz`, the pages and signing in. A chat message, or a question to the
+practice company, may wait for the AI for seconds, so these have places of their own: many judges who wait for the AI keep nobody
+from the pages. A visitor who is over a limit of
 their own is refused before anything is counted for their address, so nobody uses up the share of the people beside them."""
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from contextlib import contextmanager
 SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this many a second); requests being answered
 ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice companies that may be made or wait, so a room can still read
 ALL_AT_ONCE = 12  # of the 48 threads (Dockerfile), counting those that wait
-MESSAGES_AT_ONCE = 24  # chat messages, one per space; the other 12 threads are for `/healthz`, the pages and signing in
+MESSAGES_AT_ONCE = 24  # chat messages and questions, one per space; the other 12 threads are for `/healthz`, the pages and signing in
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
 KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
 
@@ -49,7 +50,7 @@ class Pace:
 
     @contextmanager
     def one(self, space: str, address: str, long: bool = False):
-        """A place for one request, or `Busy`. `long`: a chat message. It has limits of its own (one at a time per space, the
+        """A place for one request, or `Busy`. `long`: a chat message or a question. It has limits of its own (one at a time per space, the
         day's messages, the AI money), so it takes no place of its address and none of the pages."""
         mine, ours, message = ("space", space), ("address", address), ("message", space)
         every, most, places = ("messages", MESSAGES_AT_ONCE, (message,)) if long else ("all", ALL_AT_ONCE, (mine, ours))

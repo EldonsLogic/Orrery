@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo; the security review of that day) and need the partner's yes. Nothing is put online before all three.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. Nothing is put online before all three.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -55,19 +55,23 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    again", "Sign out" and the 30 days delete it with everything else.
    "Sign out" also ends the session: no cookie opens that space again. Its row stays without content until the 30 days are
    over, because its AI cost still counts for its address.
-7. **Screens.** Every product screen is served, in three groups, and each page names its group.
+7. **Screens.** Every product screen is served, in four groups, and each page names its group. The menu shows every page of the
+   list, on every page.
    - *Your plan*: Chat, Business blueprint, Owner approval.
-   - *Your practice company*: practice build, test month, approvals, home, records, reports, departments and questions about
-     them. Here the judge decides in the place of the plan's own approvers, and the page says so and that the decision changes
+   - *Your practice company*: practice build, test month, approvals, payment reminders, home, questions about the company,
+     records, reports and departments. Here the judge decides in the place of the plan's own approvers, and the page says so and that the decision changes
      this practice company only. These open only after this space's owner has approved the plan. Code computes them from that plan and made-up
-     sample records; the AI may only choose which question was asked. The build and the test month run on an in-memory
+     sample records; the AI may only choose which question was asked, when code cannot place the typed words, and it gets the masked
+     words and our list of questions, nothing of the company. The words of a question are not stored. A reminder is a text to
+     read and copy; nothing can send it. The build and the test month run on an in-memory
      stand-in for the engine, and every page says that no real system has been built. The checks a practice build counts are
      checks inside the practice company; they say nothing about the real system. The build tracker never shows Build,
      Simulate or Live as done.
-   - *More of the product*: screens for parts outside the plan, and our staff console, with fixed data of a made-up company,
-     marked as such. A screen of the second group stays here, with that fixed data, until its practice version is built.
+   - *More of the product*: screens for parts outside the plan, among them users and roles, with fixed data of a made-up
+     company, marked as such.
+   - *What our own team uses*: our staff console with sample customers, marked as such.
 
-   Nothing in the second or third group sends, pays, files or publishes anything or calls another service. What a visitor
+   Nothing in the last three groups sends, pays, files or publishes anything or calls another service. What a visitor
    types there stays in the browser, except decisions on practice approvals, which are kept and deleted with the space. The
    service holds one list of page addresses, `web/app/demo-pages.json`, the same one the menu is drawn from; any other address
    leads back to the sign-in page, and from there to Chat. A missing or wrong list stops the start. A result from our real
@@ -75,12 +79,12 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
 8. **Limits.** Message length, messages per space and day, new spaces per day and per address, wrong passcodes per address
    (after 10 only the right one is still taken, after 100 none for 15 minutes, so guesses are not answered without end and
    nobody can lock out judges at other addresses; judges behind one shared address can be locked out together, see the README), one message at a time per space, one practice build at a time with three more waiting (then "busy, try again"), each
-   build and each approval in it counted as one of the space's messages of the day, body size per route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
+   build, each approval in it and each typed question that the AI reads counted as one of the space's messages of the day, body size per route, and a time limit on every step that waits for a visitor: 5 seconds for headers, 15 for a body, 30 to read the
    reply. The number of requests is limited in three steps (`pace.py`): per space 60 at one moment, 2 a
    second and 3 being answered; per address 300, 10 a second and 6 with 4 more waiting, wide because judges may sit in one room; and for the whole
    service 12 of the 48 threads, so that the health check, the pages and signing in always have one. Who is over a limit of
    their own takes nothing from the people at the same address. A chat message waits for the AI for seconds, so it takes
-   a place of its own, one per space and 24 in all, and none of the pages; until the AI has answered, a page of the same judge
+   a place of its own, one per space and 24 in all, and none of the pages, and so does a question to the practice company; until the AI has answered, a page of the same judge
    that needs the answers is refused as busy and holds no place. The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
    reconnecting, stops the service for about (connections / 48) x limit: with 16 threads and without a proxy, on macOS over localhost, 160
    unfinished headers stopped it for about 50 seconds, 64 slow bodies for 60 and 64 unread 20 MB replies for 98. A host proxy

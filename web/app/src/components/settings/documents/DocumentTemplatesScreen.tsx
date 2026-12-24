@@ -145,7 +145,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             <Card as="section" aria-labelledby="documents-buyer-vat">
               <Stack>
                 <h2 id="documents-buyer-vat" className={styles.subTitle}>{t('buyerVat.title')}</h2>
-                <p className={styles.muted}>{t('buyerVat.note')}</p>
+                <p className={styles.muted}>{t(onlineDemo() ? 'buyerVat.demoNote' : 'buyerVat.note')}</p>
                 <Select label={t('buyerVat.sample')} value={sample} onChange={(e) => setSample(e.target.value as BuyerSample)}>
                   {BUYER_SAMPLES.map((s) => (
                     <option key={s} value={s}>

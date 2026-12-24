@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Spinner, TextField } from '../../ui';
 import { plainText } from '../../chat/text';
+import { InlineAskContext } from '../shell/inlineAsk';
 import { AskAnswer, AskChoices } from './AskAnswer';
 import { MAX_QUESTION, QUESTIONS, sendQuestion, type AskReply, type AskRequest, type Refusal } from './AskPort';
 import { inLocale } from './words';
@@ -29,7 +30,14 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
   const running = useRef<AbortController | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
 
+  const reportInlineAsk = useContext(InlineAskContext);
+
   useEffect(() => () => running.current?.abort(), []);
+  // This page is itself a place to ask, so the shell keeps its phone dock away for as long as it is open.
+  useEffect(() => {
+    reportInlineAsk(true);
+    return () => reportInlineAsk(false);
+  }, [reportInlineAsk]);
   useEffect(() => {
     if (shown?.kind === 'ready') title.current?.focus(); // the answer stands above the buttons that asked for it
   }, [shown]);

@@ -208,6 +208,14 @@
   font-weight: var(--text-label-weight);
 }
 
+/* Where else the month can be read, under its figures (the online judge demo). */
+.also {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-0_5) var(--space-2);
+  margin-block: var(--space-2) 0;
+}
+
 /* KPI tiles: 4, then 2, then a snap row on phones; the row scrolls, never the page. */
 .tiles {
   display: grid;

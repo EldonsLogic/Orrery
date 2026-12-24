@@ -471,7 +471,7 @@ def test_the_chat_offers_every_step_from_the_first_yes_to_the_decision(make):
     assert b.next() == ["usual"]
     assert "Your plan is ready" in b.say("usual settings") and b.next() == ["plan", "approval"]
     assert b.approve().status == 200
-    assert b.next() == ["try", "plan"]
+    assert b.next() == ["practice", "try", "plan"]
     assert Browser(b.app).call("GET", "/v1/demo/next").status == 401
 
 
@@ -491,8 +491,11 @@ def test_the_chat_never_invites_an_approval_of_a_decided_plan(make, decision, st
     assert b.conversation()["turns"][-1]["text"].endswith(words["done"])
     assert b.approve(decision=decision).status == 200
     for _ in range(2):
-        assert b.conversation()["turns"][-1] == {"role": "seshna", "text": words[f"done_{state}"]}
-        assert b.next() == (["try", "plan"] if decision == "approve" else ["plan"])
+        turns = b.conversation()["turns"]
+        assert turns[-1] == {"role": "seshna", "text": words[f"done_{state}"]}
+        assert words["done"].startswith(words["done_before"]) and any(words["done_before"] in t["text"] for t in turns)
+        assert not any(words["done"] in t["text"] for t in turns)  # nothing still asks for the decision
+        assert b.next() == (["practice", "try", "plan"] if decision == "approve" else ["plan"])
         b.app = make(Provider())
     b.send("I want a loyalty program and invoices that look different", HTTP_ACCEPT_LANGUAGE=language)  # nothing the plan can hold
     last = b.conversation()["turns"][-1]["text"]

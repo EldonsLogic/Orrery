@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import styles from '../components/chat/Chat.module.css';
 
@@ -14,12 +14,18 @@ const STEPS: Readonly<Record<string, Step>> = {
   plan: { href: '/blueprint/' },
   approval: { href: '/approval/' },
   try: { href: '/approval/' },
+  practice: { href: '/practice/' },
 };
 
-/** What the visitor can do next, below the latest message (WEB-062): the main step first. */
-export function NextSteps({ steps, onSend }: { steps: ReadonlyArray<string>; onSend: (text: string) => void }) {
+/** What the visitor can do next, below the latest message (WEB-062): the main step first. `takeFocus`: the button that
+ * started the conversation is gone, so the steps take its focus when they appear. */
+export function NextSteps({ steps, onSend, takeFocus = false }: { steps: ReadonlyArray<string>; onSend: (text: string) => void; takeFocus?: boolean }) {
   const t = useTranslations('demo.chat.next');
   const group = useRef<HTMLDivElement>(null);
+  const first = useRef(takeFocus);
+  useEffect(() => {
+    if (first.current) group.current?.focus({ preventScroll: true });
+  }, []);
   return (
     // It stays in place while the reply is on its way and takes the focus of a pressed button, so the next step is one Tab away.
     <div ref={group} role="group" aria-label={t('label')} tabIndex={-1} className={styles.next}>

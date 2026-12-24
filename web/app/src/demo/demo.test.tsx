@@ -167,8 +167,33 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
   it('opens a new chat on the example', async () => {
     const sent: string[] = [];
     await mount(<ChatScreen port={port(sent)} roles={['owner']} demo={{ turns: [], older: false }} />, locale);
+    button(d.chat.example).focus();
     await act(async () => button(d.chat.example).click());
     expect(sent).toEqual([d.chat.exampleText]);
+    expect(document.activeElement!.getAttribute('aria-label')).toBe(d.chat.next.label); // its button is gone: the next steps are one Tab away
+  });
+
+  it.each([[' ', null], ['75,000 ', null], ['10 فروع', 'auto'], ['10 branches', 'auto']])('lets only a letter decide the direction of the message box: %j', async (typed, dir) => {
+    await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [], older: false }} />, locale);
+    const box = host.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, typed);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(box.getAttribute('dir')).toBe(dir);
+  });
+
+  it.each([['sticky', '148px'], ['relative', '']])('keeps what takes the focus clear of the message box by its real height (%s)', async (position, padding) => {
+    const fits: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(f: () => void) { fits.push(f); } observe() {} disconnect() {} });
+    await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [], older: false }} />, locale);
+    const dock = host.querySelector('textarea')!.closest<HTMLElement>('section > div')!;
+    dock.style.position = position;
+    Object.defineProperty(dock, 'offsetHeight', { value: 148 });
+    act(() => fits.forEach((f) => f()));
+    expect(document.documentElement.style.scrollPaddingBlockEnd).toBe(padding);
+    act(() => root!.unmount());
+    expect(document.documentElement.style.scrollPaddingBlockEnd).toBe('');
   });
 
   it('leads from the first yes to the decision with buttons and links alone', async () => {
@@ -202,19 +227,31 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
   });
 
   it.each([
-    ['while the decision is open', ['plan', 'approval'], 1],
-    ['not once approved', ['try', 'plan'], 0],
-    ['not once rejected or sent back', ['plan'], 0],
-    ['not when the service cannot say', [], 0],
-  ])('ends the plan page with a link to the decision %s', async (_, next, links) => {
+    ['to the decision while it is open', ['plan', 'approval'], 'approval'],
+    ['to the practice company once approved', ['practice', 'try', 'plan'], 'practice'],
+    ['nowhere while that page is closed', ['try', 'plan'], null],
+    ['nowhere once rejected or sent back', ['plan'], null],
+    ['nowhere when the service cannot say', [], null],
+  ] as const)('ends the plan page with the way on: %s', async (_, next, on) => {
     const f = vi.fn<typeof fetch>(async (url) => new Response(JSON.stringify(String(url).endsWith('/next') ? { next } : { status: 'draft', blueprint: fixtureBlueprint })));
     vi.stubGlobal('fetch', f);
     await mount(<LiveBlueprint services={{ url: '', token: '', online: true }} roles={['owner']} locale={locale} />, locale);
     await vi.waitFor(() => expect(f.mock.calls.map((c) => c[0])).toContain('/v1/demo/next'));
     await act(async () => undefined);
-    const found = [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')!.startsWith('/approval'));
-    expect(found.map((a) => a.textContent)).toEqual(Array(links).fill(d.chat.next.approval));
-    if (links) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    const found = [...host.querySelectorAll('a')].filter((a) => /^\/(approval|practice)/.test(a.getAttribute('href')!));
+    expect(found.map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual(on ? [[d.chat.next[on], on]] : []);
+    if (on) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('says in one short line what this is; the facts and the help open under it, and Start again stays in view', async () => {
+    await mount(<DemoNotice />, locale);
+    const more = host.querySelector('details')!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector('summary')!.textContent).toBe(`${d.short} ${d.more}`);
+    expect(d.short.length).toBeLessThan(32); // one row beside the button on a 375 px phone
+    expect(more.textContent).toContain(d.notice);
+    expect(more.querySelector('a')!.getAttribute('href')).toBe('mailto:hello@seshna.com');
+    expect(more.contains(button(d.restart.open))).toBe(false);
   });
 
   it('asks once more before Start again deletes anything', async () => {

@@ -48,8 +48,8 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
   const t = useTranslations('blueprint');
   const td = useTranslations('demo');
   const [state, setState] = useState<State>({ status: 'loading' });
-  // The online demo only: the plan page ends on the way to the decision, while there is one to make.
-  const [toDecide, setToDecide] = useState(false);
+  // The online demo only: the plan page ends on the way on, the decision while there is one to make, then the practice company.
+  const [on, setOn] = useState<'approval' | 'practice'>();
   const { url, token, online } = services;
   useEffect(() => {
     const abort = new AbortController();
@@ -58,7 +58,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
     });
     if (online) {
       void demoNext(abort.signal).then((steps) => {
-        if (!abort.signal.aborted) setToDecide(steps.includes('approval'));
+        if (!abort.signal.aborted) setOn((['approval', 'practice'] as const).find((s) => steps.includes(s)));
       });
     }
     return () => abort.abort();
@@ -81,10 +81,10 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
           locale={locale}
           fromAnswers
           after={
-            toDecide ? (
+            on ? (
               <div>
-                <Link href="/approval/" className={cx(button.root, button.primary, button.md)}>
-                  {td('chat.next.approval')}
+                <Link href={`/${on}/`} className={cx(button.root, button.primary, button.md)}>
+                  {td(`chat.next.${on}`)}
                 </Link>
               </div>
             ) : null

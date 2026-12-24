@@ -52,6 +52,26 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   }, [online, running, count]);
   const steps = running || offer.at !== count ? [] : offer.steps;
 
+  // What takes the focus scrolls clear of the docked message box: the page's scroll padding is the box's real height,
+  // and none on a short screen, where the box is not docked.
+  const dock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = dock.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const page = document.documentElement.style;
+    const fit = () => {
+      page.scrollPaddingBlockEnd = getComputedStyle(box).position === 'sticky' ? `${box.offsetHeight}px` : '';
+    };
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    window.addEventListener('resize', fit);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', fit);
+      page.scrollPaddingBlockEnd = '';
+    };
+  }, []);
+
   // Keep the newest turn in view as it arrives: scroll the page to its end, so the last turn sits just above the docked
   // composer (instantly when the reader prefers reduced motion).
   const pinned = useRef(true);
@@ -80,6 +100,7 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   );
   // A conversation that comes back opens on its latest message.
   const returning = before.length > 0;
+  const started = useRef(false); // by the sample company's button, which goes away with the greeting
   useEffect(() => {
     if (returning) window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: 'auto' });
   }, [returning]);
@@ -100,7 +121,10 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
             <ul className={styles.prompts} aria-label={t('empty.suggestions')}>
               {prompts.map((p) => (
                 <li key={p.key}>
-                  <button type="button" className={styles.prompt} onClick={() => send(p.text)}>
+                  <button type="button" className={styles.prompt} onClick={() => {
+                      started.current = online;
+                      send(p.text);
+                    }}>
                     {p.label}
                   </button>
                 </li>
@@ -134,9 +158,9 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
           ) : null}
         </div>
         {state.errorCode ? <ChatError code={state.errorCode} /> : null}
-        {online && !empty ? <NextSteps steps={steps} onSend={send} /> : null}
+        {online && !empty ? <NextSteps steps={steps} onSend={send} takeFocus={started.current} /> : null}
       </div>
-      <div className={styles.dock}>
+      <div ref={dock} className={styles.dock}>
         <Composer ref={input} demo={demo !== undefined} mode={state.mode} running={running} hold={wait > 0} waitSeconds={state.retryAfter} onMode={setMode} onSend={send} onCancel={cancel} />
       </div>
     </section>

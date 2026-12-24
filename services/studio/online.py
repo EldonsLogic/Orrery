@@ -154,6 +154,11 @@ class Space(DiscoveryRuntime):
         self._keep(("owner", ctx.user_text), ("seshna", "\n\n".join(parts)))
         return parts
 
+    def _settled(self, text: str) -> str:
+        for words in (self.labels["en"], self.labels["ar"]):
+            text = text.replace(words["done"], words["done_before"])
+        return text
+
     def _keep(self, *turns, older: bool = False) -> None:
         """Adds messages to the conversation, phones and the like hidden, and drops the oldest over the limits. One that
         names the engine, as the reply would spell it (escaped), is left out: the page could not be answered with it."""
@@ -291,7 +296,9 @@ class Space(DiscoveryRuntime):
                 self.sent_back[state].append(seal)
             if seal:
                 session, _ = self._sessions[(self.tenant, SUBJECT)]
-                self._keep(("seshna", self.labels[session.language][f"done_{state}"]))  # the chat opens on what comes next
+                # The chat opens on what comes next, and no longer asks for a decision that was made.
+                self.talked = {**self.talked, "turns": [[who, self._settled(text)] for who, text in self.talked["turns"]]}
+                self._keep(("seshna", self.labels[session.language][f"done_{state}"]))
                 self._save()
         return status, payload
 

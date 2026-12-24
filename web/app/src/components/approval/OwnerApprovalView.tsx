@@ -417,12 +417,12 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
     </Alert>
   ) : null;
   const inChat = origins?.canCorrect ?? false;
-  /** What happened and what to do next, in place of the decision, as on an approved plan. */
+  /** What to do next, in place of the decision, as on an approved plan. The title above says what was decided. */
   const afterwards = settled && closed ? (
     <Card as="section" aria-labelledby="oa-decide" className={styles.next}>
-      <h2 id="oa-decide" className={styles.sectionTitle}>{t(status.kind === 'done' ? 'ui.done' : 'after.title')}</h2>
+      <h2 id="oa-decide" className={styles.sectionTitle}>{t('after.title')}</h2>
       {blocked}
-      <p>{settled === 'rejected' || mine ? say(`oa.state.${settled}`) : null} {t(inChat ? 'after.nextChat' : 'after.next')}</p>
+      <p>{t(inChat ? 'after.nextChat' : 'after.next')}</p>
       {inChat ? <p><Link href="/chat/" className={styles.jump}>{t('live.toChat')}</Link></p> : null}
     </Card>
   ) : null;
@@ -466,7 +466,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, coverageNot
               <Button
                 key={d.key}
                 // Once a decision's form is open, its send button is the one main button.
-                variant={d.key === 'reject' ? 'danger' : d.key === 'approve' && !deciding ? 'primary' : 'secondary'}
+                variant={d.key === 'reject' ? 'dangerQuiet' : d.key === 'approve' && !deciding ? 'primary' : 'secondary'}
                 disabled={!d.allowed || stale || sending}
                 aria-pressed={choice === d.key}
                 onClick={() => pickChoice(d.key)}

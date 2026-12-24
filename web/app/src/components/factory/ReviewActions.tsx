@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
+import { onlineDemo } from '../../lib/live';
 import { Alert, Button, Select } from '../../ui';
 import { actionState, type ActionState, type Reviewer } from '../../factory/model';
 import type { FactoryReviewPort } from '../../factory/port';
@@ -34,6 +35,8 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
   const t = useTranslations('console.factory.actions');
   const ts = useTranslations('console.factory.stepUp');
   const te = useTranslations('console.factory.errors');
+  const tg = useTranslations('shell.group');
+  const sample = onlineDemo(); // the online judge demo sends no decision (WEB-062)
   const [riskClass, setRiskClass] = useState<RiskClass>('plain');
   const [reason, setReason] = useState<RejectReason>('not_generalisable');
   const [pending, setPending] = useState<ReviewCommand | null>(null);
@@ -84,7 +87,7 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
   return (
     <section className={styles.block} aria-labelledby={`act-${record.id}`}>
       <h2 id={`act-${record.id}`}>{t('title')}</h2>
-      <p>{t('note')}</p>
+      <p>{t(sample ? 'demoNote' : 'note')}</p>
       {row(
         'attest_risk_class',
         t('attestRisk'),
@@ -112,11 +115,11 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
         </Select>,
       )}
       {pending ? (
-        <Alert tone="warning" title={ts('title')} data-testid="step-up">
-          <p>{ts('body')}</p>
+        <Alert tone="warning" title={ts(sample ? 'demoTitle' : 'title')} data-testid="step-up">
+          <p>{ts(sample ? 'demoBody' : 'body')}</p>
           <div className={styles.buttons}>
             <Button loading={busy} onClick={() => void confirm()}>
-              {ts('confirm')}
+              {ts(sample ? 'demoConfirm' : 'confirm')}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>
               {ts('cancel')}
@@ -125,7 +128,8 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
         </Alert>
       ) : null}
       {outcome === 'done' ? <Alert tone="success">{t('done')}</Alert> : null}
-      {outcome && outcome !== 'done' ? (
+      {outcome && outcome !== 'done' && sample ? <Alert tone="info">{tg('notSaved')}</Alert> : null}
+      {outcome && outcome !== 'done' && !sample ? (
         <Alert tone="danger" title={t('refusedTitle')}>
           {te.has(outcome) ? te(outcome) : te('other')}
         </Alert>

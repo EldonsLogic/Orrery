@@ -13,6 +13,15 @@ import { fixtureHomePort } from '../../home/port';
 import { reportMessages } from '../../reports/messages';
 import ReportsPage from '../../app/(app)/reports/page';
 import ConsoleLayout from '../../app/(staff)/console/layout';
+import { DemoArea } from '../../demo/DemoArea';
+import { fixtureRequests } from '../../factory/fixture';
+import { actionState } from '../../factory/model';
+import { fixturePort } from '../../factory/port';
+import { DepartmentPage } from '../departments/DepartmentPage';
+import { ReviewActions } from '../factory/ReviewActions';
+import { RecordExportScreen, RecordImportScreen } from '../records/DemoScreens';
+import { BrandingScreen } from '../settings/branding/BrandingScreen';
+import { DocumentTemplatesScreen } from '../settings/documents/DocumentTemplatesScreen';
 import { Providers } from '../Providers';
 import { GroupNotice } from './GroupNotice';
 import { HomeView } from './HomeView';
@@ -103,6 +112,19 @@ describe('the line that says whose data this is', () => {
   });
 });
 
+describe('the notice block above a page', () => {
+  it('ends with the line that says whose data this is, so a page that starts with a band starts below both', async () => {
+    path.now = '/home/';
+    await mount(<Providers initialLocale="en"><DemoArea brand={null}><h1>page</h1></DemoArea></Providers>);
+    const main = host.querySelector('main')!;
+    const line = [...main.querySelectorAll('p')].filter((p) => p.textContent === messages.en.shell.group.notice.more);
+    expect(line).toHaveLength(1);
+    expect(main.firstElementChild!.contains(line[0]!)).toBe(true);
+    expect(main.firstElementChild!.contains(main.querySelector('details'))).toBe(true);
+    expect(await axeClean()).toEqual([]);
+  });
+});
+
 describe('staff console', () => {
   const layout = <Providers initialLocale="en"><ConsoleLayout><p>inside</p></ConsoleLayout></Providers>;
   it('sends a visitor without a session to the sign-in page, and shows nothing of it', async () => {
@@ -122,7 +144,7 @@ describe('staff console', () => {
     path.now = '/console/';
     await mount(layout);
     expect(host.textContent).toContain(messages.en.demo.notice);
-    expect(host.textContent).toContain(messages.en.shell.group.notice.console);
+    expect(host.textContent!.split(messages.en.shell.group.notice.console)).toHaveLength(2); // once
     expect(host.textContent).toContain('inside');
   });
   it('asks nothing without the switch', async () => {
@@ -135,11 +157,57 @@ describe('staff console', () => {
 });
 
 describe('pages that read differently online', () => {
+  // The group line above the page says whose data it is; the page adds nothing about "your" records and saves nothing.
+  const online = async (node: ReactNode, locale: Locale = 'en') => mount(<SessionProvider initial={session}>{node}</SessionProvider>, locale);
+  const press = (name: string) => act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 20)));
+
   it('reports show the sample figures and ask no server', async () => {
-    await mount(<SessionProvider initial={session}><ReportsPage /></SessionProvider>);
-    expect(host.textContent).toContain(reportMessages.en.sampleNotice);
+    await online(<ReportsPage />);
+    expect(host.querySelector('h1')!.textContent).toBe(reportMessages.en.title);
+    for (const words of [reportMessages.en.sampleNotice, reportMessages.en.intro]) expect(host.textContent).not.toContain(words);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(fetched).not.toHaveBeenCalled();
+  });
+  it('a department has no second line about sample data', async () => {
+    await online(<DepartmentPage dept="sales" />);
+    expect(host.querySelector('h1')).toBeTruthy();
+    expect(host.textContent).not.toContain('Sample data');
+  });
+  it('import and export open for the owner who sees their buttons, and send nothing', async () => {
+    for (const locale of ['en', 'ar'] as const) {
+      await online(<RecordImportScreen entityId="customer" />, locale);
+      expect(host.textContent).not.toContain(messages[locale].records.import.noAccess);
+      expect(host.querySelector('input[type="file"]')).toBeTruthy();
+      await online(<RecordExportScreen entityId="customer" />, locale);
+      expect(host.querySelector('h1')).toBeTruthy();
+      expect(host.querySelector('p[role="alert"]')).toBeNull();
+    }
+    expect(fetched).not.toHaveBeenCalled();
+  });
+  it.each(['en', 'ar'] as const)('saving a sample setting says that nothing was saved (%s)', async (locale) => {
+    const m = messages[locale];
+    for (const [node, words] of [[<BrandingScreen key="b" />, m.branding], [<DocumentTemplatesScreen key="d" />, m.documents]] as const) {
+      await online(node, locale);
+      await settle();
+      await press(words.save);
+      await settle();
+      expect(host.textContent).toContain(m.shell.group.notSaved);
+      expect(host.textContent).not.toContain(words.saved);
+    }
+  });
+  it.each(['en', 'ar'] as const)('a staff decision is not sent, and says so without our internal words (%s)', async (locale) => {
+    const f = messages[locale].console.factory;
+    const c = f.actions;
+    const reviewer = { staffId: 'staff-reviewer-9', roles: ['owner'] as const };
+    await mount(<ReviewActions record={fixtureRequests.find((r) => actionState(r, reviewer, 'reject', 1).enabled)!} reviewer={reviewer} minTenants={1} port={fixturePort} onDone={() => undefined} />, locale);
+    await press(c.reject);
+    expect(host.textContent).toContain(f.stepUp.demoBody);
+    expect(host.textContent).not.toMatch(/ADR-|MFA/);
+    await press(f.stepUp.demoConfirm);
+    await settle();
+    expect(host.textContent).toContain(messages[locale].shell.group.notSaved);
+    expect(host.textContent).not.toContain(c.refusedTitle);
   });
   it('home shows the sample overview, with nothing that reads as live or as theirs', async () => {
     for (const locale of ['en', 'ar'] as const) {

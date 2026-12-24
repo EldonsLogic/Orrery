@@ -353,8 +353,8 @@ describe('after a rejection or a request for changes', () => {
       expect(host.querySelector('h1')!.textContent).toBe(m.after[value]);
       expect(host.querySelector('header')!.textContent).toContain(m.after.means);
       const card = host.querySelector('section[aria-labelledby="oa-decide"]')!;
-      expect(card.textContent).toContain(m.ui.done);
-      expect(card.textContent).toContain(m.state[value]);
+      expect(card.querySelector('h2')!.textContent).toBe(m.after.title);
+      for (const again of [m.ui.done, m.state[value]]) expect(host.textContent, again).not.toContain(again); // the title said it
       expect(card.textContent).toContain(m.after.nextChat);
       expect(card.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
       expect(before(card, at('oa-glance'))).toBe(true);

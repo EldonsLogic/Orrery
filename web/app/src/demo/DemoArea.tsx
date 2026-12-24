@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { AppShell } from '../components/shell/AppShell';
+import { GroupNotice } from '../components/shell/GroupNotice';
 import { SessionProvider } from '../components/shell/SessionProvider';
 import { LoadingMark } from '../components/marks/LoadingMark';
-import { Alert, Button } from '../ui';
+import { Alert, Button, Icon } from '../ui';
 import type { SessionState } from '../lib/session';
 import { demoRestart, demoSession } from './api';
 import styles from './Demo.module.css';
@@ -18,7 +19,10 @@ const OWNER: SessionState = {
   memberships: [{ tenantId: 'demo', name: '', status: 'active' }],
 };
 
-/** The line above every demo screen: made-up details only, where to get help, and Start again (asked once more first). */
+/**
+ * The block above every demo screen: one short line that this is a demo, with what is kept, for how long and where to get
+ * help under "More"; Start again (asked once more first); then the line that says whose data the page shows.
+ */
 export function DemoNotice() {
   const t = useTranslations('demo');
   const [step, setStep] = useState<'closed' | 'ask' | 'busy' | 'error'>('closed');
@@ -32,28 +36,34 @@ export function DemoNotice() {
     else setStep('error');
   };
   return (
-    <div className={styles.notice}>
-      <div className={styles.words}>
-        <p>{t('notice')}</p>
-        <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
+    <div className={styles.block}>
+      <div className={styles.notice}>
+        <details className={styles.words}>
+          <summary>
+            {t('short')} <span className={styles.more}>{t('more')}<Icon name="chevronDown" size="sm" /></span>
+          </summary>
+          <p>{t('notice')}</p>
+          <p>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
+        </details>
+        {step === 'closed' ? (
+          <Button variant="secondary" size="sm" onClick={() => setStep('ask')}>
+            {t('restart.open')}
+          </Button>
+        ) : (
+          <div role="group" aria-labelledby="demo-restart" className={styles.actions}>
+            <p id="demo-restart" role={step === 'error' ? 'alert' : undefined}>
+              {t(step === 'error' ? 'restart.error' : 'restart.ask')}
+            </p>
+            <Button variant="danger" size="sm" loading={step === 'busy'} onClick={() => void restart()}>
+              {t('restart.yes')}
+            </Button>
+            <Button ref={keep} variant="secondary" size="sm" disabled={step === 'busy'} onClick={() => setStep('closed')}>
+              {t('restart.no')}
+            </Button>
+          </div>
+        )}
       </div>
-      {step === 'closed' ? (
-        <Button variant="secondary" size="sm" onClick={() => setStep('ask')}>
-          {t('restart.open')}
-        </Button>
-      ) : (
-        <div role="group" aria-labelledby="demo-restart" className={styles.actions}>
-          <p id="demo-restart" role={step === 'error' ? 'alert' : undefined}>
-            {t(step === 'error' ? 'restart.error' : 'restart.ask')}
-          </p>
-          <Button variant="danger" size="sm" loading={step === 'busy'} onClick={() => void restart()}>
-            {t('restart.yes')}
-          </Button>
-          <Button ref={keep} variant="secondary" size="sm" disabled={step === 'busy'} onClick={() => setStep('closed')}>
-            {t('restart.no')}
-          </Button>
-        </div>
-      )}
+      <GroupNotice />
     </div>
   );
 }

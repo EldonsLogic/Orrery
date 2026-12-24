@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
-import { ExportDialog } from '../../../../../components/records/ExportDialog';
-import { fixtureCaller, fixtureData } from '../../../../../records/fixture/rows';
+import { RecordExportScreen } from '../../../../../components/records/DemoScreens';
+import { fixtureData } from '../../../../../records/fixture/rows';
 import styles from '../../../../../components/records/Records.module.css';
 
 // Static export (ADR-0022): one page per Blueprint entity from the fixture. Exports are built in the browser from the fixture.
@@ -12,7 +12,7 @@ export default async function ExportPage({ params }: { params: Promise<{ entity:
   if (!fixtureData.entities.some((e) => e.id === entity && e.kind !== 'child')) notFound();
   return (
     <div className={styles.page}>
-      <ExportDialog data={fixtureData} entityId={entity} caller={fixtureCaller} />
+      <RecordExportScreen entityId={entity} />
     </div>
   );
 }

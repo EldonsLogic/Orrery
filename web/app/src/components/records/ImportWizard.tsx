@@ -14,6 +14,7 @@ import { pick } from '../../records/labels';
 import { submitAction, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
 import { formatNumber } from '../../lib/format';
+import { onlineDemo } from '../../lib/live';
 import type { Locale } from '../../i18n';
 import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
@@ -35,6 +36,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
   const t = useTranslations('records.import');
   const te = useTranslations('records.import.errors');
   const tf = useTranslations('records.form');
+  const tg = useTranslations('shell.group');
   const locale = useLocale();
   const plan = buildImportPlan(data, entityId, caller, locale);
   const [step, setStep] = useState<Step>('upload');
@@ -221,7 +223,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
       ) : null}
       {step === 'confirm' && preview ? (
         <>
-          {result ? <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>{tf(`result.${result.status}`)}</Alert> : null}
+          {result ? <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>{onlineDemo() && result.status === 'waiting_for_gateway' ? tg('notSaved') : tf(`result.${result.status}`)}</Alert> : null}
           <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
             changes={[
               { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },

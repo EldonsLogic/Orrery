@@ -612,7 +612,9 @@
       "onboarding": "Getting started",
       "console": "Staff console",
       "welcome": "Welcome back",
-      "back": "Back to Chat"
+      "back": "Back to Chat",
+      "notSaved": "This is a sample: nothing was saved.",
+      "notSent": "{name} stays in your browser: nothing was uploaded."
     },
     "skip": "Skip to main content",
     "nav": {
@@ -1617,7 +1619,10 @@
         "title": "MFA step-up (placeholder)",
         "body": "The server will ask for a fresh MFA check before it records this decision (ADR-0047). Step-up is not wired in this screen yet, so the request goes without it and the server may refuse.",
         "confirm": "Send decision",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "demoTitle": "A fresh check of who decides",
+        "demoBody": "In real use the staff member proves again who they are before the decision counts. This sample sends nothing.",
+        "demoConfirm": "Continue"
       },
       "actions": {
         "title": "Decisions",
@@ -1651,7 +1656,8 @@
           "money_field": "A draft with a money field can never be attested plain.",
           "needs_attestation": "Approval needs a person to attest this draft's risk class first.",
           "no_generalisation": "Too few tenants with evidence and no person attested it is general."
-        }
+        },
+        "demoNote": "A button is off, with the reason under it, when this person may not act."
       },
       "reason": {
         "CRQ-001": "This request touches the ledger, tax, e-invoicing, payroll maths or audit. Only an engineer builds it, by hand",
@@ -1678,7 +1684,8 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured to trust an approval",
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
-      }
+      },
+      "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision."
     },
     "realm": {
       "label": "Staff realm",
@@ -3124,11 +3131,11 @@
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Demo. Use made-up details only: an AI service reads your messages. Your words are kept, with phone numbers and emails hidden, and deleted 30 days after your last visit. Start again deletes them now.",
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company, with phone numbers and emails hidden, and delete them 30 days after your last visit. Start again deletes them now.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
-      "ask": "Delete your answers and plan, and start again?",
+      "ask": "Delete your answers and everything made from them, and start again?",
       "yes": "Delete and start again",
       "no": "Keep them",
       "error": "That did not work. Wait a few seconds, then try again."
@@ -3150,7 +3157,8 @@
         "usualReply": "usual settings",
         "plan": "Read your plan",
         "approval": "Go to your decision",
-        "try": "Try your plan"
+        "try": "Try your plan",
+        "practice": "See your practice company"
       }
     },
     "phone": {
@@ -3161,6 +3169,8 @@
       "used": "This code was used.",
       "error": "The code could not be loaded. Reload this page.",
       "field": "Code from the test phone"
-    }
+    },
+    "short": "Demo: made-up details only",
+    "more": "More"
   }
 }

@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { fakePort } from '../../departments/fixture';
 import { createHttpDepartmentsPort } from '../../departments/httpPort';
+import { onlineDemo } from '../../lib/live';
 import { identityOf, liveDataEnabled, useListDenied } from '../../lib/liveData';
 import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
@@ -33,7 +34,7 @@ function Inner({ claims, dept }: { claims: SessionClaims; dept: DepartmentId }) 
 function Sample({ claims, dept }: { claims: SessionClaims; dept: DepartmentId }) {
   const t = useTranslations('departments');
   const port = useMemo(() => fakePort(claims.roles), [claims]);
-  return <DepartmentsView port={port} department={dept} linkable={linkable} notice={t('sampleNotice')} />;
+  return <DepartmentsView port={port} department={dept} linkable={linkable} notice={onlineDemo() ? undefined : t('sampleNotice')} />;
 }
 
 function Live({ dept }: { dept: DepartmentId }) {

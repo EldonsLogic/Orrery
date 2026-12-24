@@ -9,6 +9,8 @@ import { fixtureData } from '../../records/fixture/rows';
 import type { RecordsData } from '../../records/types';
 import { useSession } from '../shell/SessionProvider';
 import { Alert } from '../../ui';
+import { ExportDialog } from './ExportDialog';
+import { ImportWizard } from './ImportWizard';
 import { RecordForm } from './RecordForm';
 import { RecordList, RecordListSkeleton } from './RecordList';
 
@@ -51,4 +53,15 @@ export function RecordFormScreen({ entityId, recordId }: { entityId: string; rec
       <RecordForm key={`${tenantId}/${recordId ?? 'new'}`} data={data} entityId={entityId} caller={callerOf(session.claims)} recordId={recordId} scope={tenantId} />
     </>
   );
+}
+
+/** Import and export for the person who is signed in, like the list they come from. Both work inside the browser. */
+export function RecordImportScreen({ entityId }: { entityId: string }) {
+  const { session } = useSession();
+  return session.status === 'ready' ? <ImportWizard data={fixtureData} entityId={entityId} caller={callerOf(session.claims)} /> : null;
+}
+
+export function RecordExportScreen({ entityId }: { entityId: string }) {
+  const { session } = useSession();
+  return session.status === 'ready' ? <ExportDialog data={fixtureData} entityId={entityId} caller={callerOf(session.claims)} /> : null;
 }

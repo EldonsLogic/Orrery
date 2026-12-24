@@ -7,7 +7,7 @@ import { fakePort } from '../../../reports/fixture';
 import { createDemoReportsPort } from '../../../reports/demoPort';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
-import { liveServices, type LiveServices } from '../../../lib/live';
+import { liveServices, onlineDemo, type LiveServices } from '../../../lib/live';
 import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../../../lib/liveData';
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
@@ -51,7 +51,7 @@ function SamplePage({ claims }: { claims: SessionClaims }) {
   const demo = demoStoreEnabled();
   const td = useTranslations();
   const port = useMemo(() => fakePort(claims.roles), [claims]);
-  if (!demo) return <ReportsView port={port} notice={t('sampleNotice')} />;
+  if (!demo) return <ReportsView port={port} notice={onlineDemo() ? undefined : t('sampleNotice')} />;
   return <ReportsView port={port} notice={td('records.demo.reportsNote')} after={draftLine(claims.tenantId)} />;
 }
 

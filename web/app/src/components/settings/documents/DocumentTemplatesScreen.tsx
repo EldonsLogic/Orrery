@@ -24,6 +24,7 @@ import {
 } from '../../../settings/documents/port';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
 import { plainText } from '../../../factory/text';
+import { onlineDemo } from '../../../lib/live';
 import { callerOf } from '../../../lib/session';
 import { useSession } from '../../shell/SessionProvider';
 import styles from './DocumentTemplatesScreen.module.css';
@@ -53,6 +54,8 @@ export function DocumentTemplatesScreen({ portFor }: { portFor?: (tenantId: stri
 
 export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invoice' }: { port: DocumentTemplatesPort; initial: DocumentTemplatesSettings | null; initialKind?: TemplateKind }) {
   const t = useTranslations('documents');
+  const tg = useTranslations('shell.group');
+  const saved = onlineDemo() ? tg('notSaved') : t('saved'); // the online judge demo keeps nothing of it (WEB-062)
   const locale = useLocale();
   const [kind, setKind] = useState<TemplateKind>(initialKind);
   const [sample, setSample] = useState<BuyerSample>('valid');
@@ -164,7 +167,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
               </Stack>
             </Card>
           ) : null}
-          <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
+          <VisuallyHidden role="status">{status === 'saved' ? saved : ''}</VisuallyHidden>
           {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
           {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
           <div className={styles.actions}>
@@ -173,7 +176,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             </Button>
           </div>
           <div aria-live="polite">
-            {status === 'saved' ? <Alert tone="success">{t('saved')}</Alert> : null}
+            {status === 'saved' ? <Alert tone={onlineDemo() ? 'info' : 'success'}>{saved}</Alert> : null}
             {status === 'forbidden' ? <Alert tone="danger">{t('errForbidden')}</Alert> : null}
             {status === 'invalid' ? <Alert tone="danger">{t('errInvalid')}</Alert> : null}
             {status === 'failed' ? <Alert tone="danger">{t('errFailed')}</Alert> : null}

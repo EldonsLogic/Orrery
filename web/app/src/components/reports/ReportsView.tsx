@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Select, Spinner, Table, VisuallyHidden } from '../../ui';
+import { onlineDemo } from '../../lib/live';
 import { failureOf, useCooldown, type ListFailure } from '../../lib/liveData';
 import { RetryButton as Retry } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../reports/format';
@@ -160,7 +161,8 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
       {notice ? <Alert tone="info" title={notice} /> : null}
       <div className={styles.title}>
         <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
-        <p className={styles.muted}>{t('intro')}</p>
+        {/* It speaks of the visitor's own records; the online demo shows a sample company's (WEB-062). */}
+        {onlineDemo() ? null : <p className={styles.muted}>{t('intro')}</p>}
       </div>
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>

@@ -452,8 +452,6 @@
   line-height: var(--text-label-line);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--motion-ease);
-  /* A prompt that takes focus scrolls clear of the docked message box, which is about this tall with its mode line. */
-  scroll-margin-block-end: calc(var(--control-lg) * 4);
 }
 
 .prompt:hover {

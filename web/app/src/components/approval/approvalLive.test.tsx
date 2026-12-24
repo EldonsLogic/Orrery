@@ -87,7 +87,7 @@ describe('owner approval screen: review swap and pending lock', () => {
     expect(host!.querySelector('select')!.disabled).toBe(true);
     expect(host!.querySelector('input[type="text"], input:not([type])')!.hasAttribute('disabled')).toBe(true);
     await d.resolve({ ok: true });
-    expect(ui.text()).toContain(T.ui.done);
+    expect(ui.text()).toContain(T.after.rejected);
   });
 });
 

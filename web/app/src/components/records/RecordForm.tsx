@@ -3,6 +3,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, Table, TextField, type TableColumn } from '../../ui';
+import { onlineDemo } from '../../lib/live';
 import { toolFor, usable } from '../../records/access';
 import { executable, summarizeChanges, type ActionModel } from '../../records/actions';
 import { buildActivity, buildLines, groupDigits, linkedName, splitTotals, type LinesModel, type TotalLine } from '../../records/detailModel';
@@ -98,6 +99,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
   const td = useTranslations('records.demo');
   const t = useTranslations('records.form');
   const ta = useTranslations('records.actions');
+  const tg = useTranslations('shell.group');
   const locale = useLocale();
   const model = buildFormModel(data, entityId, caller, locale, recordId);
   const initial = Object.fromEntries((model?.fields ?? []).map((f) => [f.id, f.value]));
@@ -193,7 +195,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
       {model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
       {result ? (
         <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>
-          {t(`result.${result.status}`)}
+          {onlineDemo() && result.status === 'waiting_for_gateway' ? tg('notSaved') : t(`result.${result.status}`)}
           {created && result.status === 'saved_demo' ? (
             <> <a className={styles.cellLink} href={`/records/${entityId}/${result.recordId}/`}>{td('open', { id: result.recordId })}</a></>
           ) : null}

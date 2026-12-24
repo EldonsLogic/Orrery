@@ -20,7 +20,7 @@ describe('demo page list', () => {
     for (const p of DEMO_PAGES) expect([...DEMO_GROUPS, null]).toContain(p.group);
     expect(DEMO_PAGES.filter((p) => p.group === null).map((p) => p.path)).toEqual(['demo']);
     for (const out of ['login', 'reset-password', 'preview', 'design-system', 'approval/blocked']) expect(paths).not.toContain(out);
-    expect(DEMO_PAGES.filter((p) => !p.ready).map((p) => p.path)).toEqual(['practice', 'approvals']);
+    expect(DEMO_PAGES.filter((p) => !p.ready).map((p) => p.path)).toEqual(['approvals']);
   });
   it('finds the entry of an address by whole segments', () => {
     expect(demoPageOf('/records/customer/CUST-001/')?.path).toBe('records');

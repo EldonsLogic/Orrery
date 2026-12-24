@@ -412,6 +412,22 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(group().childElementCount).toBe(2);
   });
 
+  it('offers nothing of an older message while the steps of the newest are still asked for', async () => {
+    const n = d.chat.next;
+    const asks: ((r: Response) => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(() => new Promise((ok) => asks.push(ok))));
+    const answer = (next: string[]) => act(async () => asks.pop()!(new Response(JSON.stringify({ next }))));
+    const chat = createFakePort(() => [], { manual: true });
+    await mount(<ChatScreen port={chat} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
+    await answer(['confirm']);
+    await act(async () => button(n.confirm).click());
+    await act(async () => chat.emit({ type: 'text_delta', messageId: 'm1', delta: asked }));
+    await act(async () => chat.emit({ type: 'run_finished', outcome: 'done' }));
+    expect(button(n.confirm)).toBeUndefined(); // that yes was for the message before
+    await answer(['usual']);
+    expect(button(n.usual)).toBeDefined();
+  });
+
   it('offers nothing when the next steps could not be read', async () => {
     vi.stubGlobal('fetch', reply(500, {}));
     await mount(<ChatScreen port={port()} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);

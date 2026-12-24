@@ -17,8 +17,11 @@ const STEPS: Readonly<Record<string, Step>> = {
   practice: { href: '/practice/' },
 };
 
-/** What the visitor can do next, held above the message box (WEB-062): the main step first. `takeFocus`: the button that
- * started the conversation is gone, so the steps take its focus when they appear. */
+/** An answer is for the reply right above it, so that has to be read first; a page can be opened at any time. */
+export const isAnswer = (id: string): boolean => Object.hasOwn(STEPS, id) && 'say' in STEPS[id]!;
+
+/** What the visitor can do next, below the reply or held above the message box (WEB-062): the main step first.
+ * `takeFocus`: the button that started the conversation is gone, so the steps take its focus when they appear. */
 export function NextSteps({ steps, onSend, takeFocus = false }: { steps: ReadonlyArray<string>; onSend: (text: string) => void; takeFocus?: boolean }) {
   const t = useTranslations('demo.chat.next');
   const group = useRef<HTMLDivElement>(null);

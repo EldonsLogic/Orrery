@@ -464,23 +464,34 @@
   background: color-mix(in srgb, var(--color-text) 6%, var(--color-surface));
 }
 
-/* The online demo's next steps stay in sight: right above the docked message box, or at the bottom of the screen where that
-   is not docked. In the page they stand between the last message and the box, so at its end they cover nothing. */
+/* The online demo's next steps have their own place between the last message and the message box. */
 .hold {
-  position: sticky;
-  inset-block-end: var(--dock-block, max(var(--space-1), var(--safe-block-end)));
-  z-index: 4; /* below the message box */
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: var(--chat-measure);
   margin-inline: auto;
+}
+
+/* The Tab key brings a step out from behind the docked box. */
+.hold:not(.held) :is(a, button) {
+  scroll-margin-block-end: var(--dock-block, 0rem);
+}
+
+/* Held (ChatScreen.tsx), they stay in sight: right above the docked box, or at the bottom of the screen where that is not
+   docked. At the end of the page they are at their own place and cover nothing. */
+.held {
+  position: sticky;
+  inset-block-end: var(--dock-block, max(var(--space-1), var(--safe-block-end)));
+  z-index: 4; /* below the message box */
   background: var(--color-background);
 }
 
-/* The page colour goes on behind the rim of the message box, so no line of text shows between the two. */
-.hold:has(.prompt)::after {
+/* The page colour goes on behind the rim of the message box, so no line of text shows between the two. It lies behind the
+   steps, whose focus ring reaches over it. */
+.held::after {
   content: '';
   position: absolute;
+  z-index: -1;
   inset-inline: 0;
   inset-block: 100% calc(-1 * var(--space-3));
   background: var(--color-background);

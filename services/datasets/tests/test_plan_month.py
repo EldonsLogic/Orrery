@@ -189,6 +189,21 @@ def test_payments_match_their_invoice(country, registered):
     assert sorted(paid) == ["full", "full", "part"]   # two from customers, one to a supplier
 
 
+@pytest.mark.parametrize("inside", [False, True])
+@pytest.mark.parametrize("currency,coin", [("KWD", "0.001"), ("BHD", "0.001"), ("OMR", "0.001"), ("JOD", "0.001"), ("USD", "0.01")])
+@pytest.mark.parametrize("country", ["AE", "SA", "EG"])
+def test_a_payment_is_rounded_once_in_the_coins_of_the_plans_currency(country, currency, coin, inside):
+    month = sample_month(plan(country, currency=currency, answers={"q_prices_include_vat": inside}))
+    rate, amounts = Decimal(0) if inside else Decimal(RATE[country]), {p["id"]: p["amount"] for p in month["documents"]["payment"]}
+    due = {}
+    for doc in month["documents"]["sales_invoice"] + month["documents"]["purchase_invoice"]:
+        net = sum(Decimal(ln["quantity"]) * Decimal(ln["unit_price"]) for ln in doc["lines"])
+        due[doc["id"]] = net + (net * rate).quantize(Decimal(coin), ROUND_HALF_UP)
+    assert {len(n.split(".")[1]) for n in amounts.values()} == {len(coin.split(".")[1])}
+    assert (Decimal(amounts["PAY-0002"]), Decimal(amounts["PAY-0003"])) == (due["INV-0004"], due["BILL-0001"])   # paid in full, to the last coin
+    assert 0 < Decimal(amounts["PAY-0001"]) < due["INV-0003"]
+
+
 def test_prices_that_include_vat_are_not_taxed_twice():
     month = sample_month(plan("AE", answers={"q_prices_include_vat": True}))
     invoices = {i["id"]: i for i in month["documents"]["sales_invoice"]}

@@ -4,6 +4,7 @@ The real simulator plans, runs and compares; this module checks the month, turns
 the report into what a page shows. Postings the tool list keeps for a person stay held; `approved` posts exactly those."""
 from __future__ import annotations
 
+import copy
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal
@@ -21,6 +22,7 @@ MAX_POSTED = 10 ** 15                                         # minor units on o
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,63}")          # the tool list's own pattern for a record id
 QUANTITY = re.compile(r"[0-9]{1,15}(\.[0-9]{1,3})?")
 MONEY = re.compile(r"[0-9]{1,15}(\.[0-9]{1,2})?")
+MONEY_3 = re.compile(r"[0-9]{1,15}(\.[0-9]{1,3})?")           # a payment in a currency with three decimals
 RATE = re.compile(r"0(\.[0-9]{1,4})?")
 PERCENT = re.compile(r"100(\.0{1,2})?|[0-9]{1,2}(\.[0-9]{1,2})?")
 # Characters a name may not hold: control characters, line and paragraph separators, and the marks that turn text round.
@@ -169,7 +171,7 @@ def check_month(month, plan: dict) -> SimpleNamespace:
                 paid = by_id.get(d.get("against")) if isinstance(d.get("against"), str) else None
                 _need(paid and paid["kind"] in INVOICES and paid["party"] == party, where + " against")
                 doc["kind"] = shown = "payment_in" if paid["kind"] == "sales_invoice" else "payment_out"
-                amount = _number(d.get("amount"), MONEY, where + " amount")
+                amount = _number(d.get("amount"), MONEY_3 if EXPONENT[currency] == 3 else MONEY, where + " amount")
                 doc.update(total=to_minor(Decimal(amount), currency), against=d["against"])
                 rows.append({**base, "row": len(rows) + 1, "type": shown, "against": d["against"], "total": amount})
             else:
@@ -251,6 +253,17 @@ def _mapping(tools: dict) -> dict:
         "payment_in": paid("receive", "customer", "sales_invoice"), "payment_out": paid("pay", "supplier", "purchase_invoice")}
 
 
+def _in_coins(tools: dict, currency: str) -> dict:
+    """The tool list the month runs on. The plan writes every amount with two decimals, whatever its currency; where the coin has three, no
+    payment could settle an invoice, so there the amount of a payment may have three. The plan's own list stays as it is."""
+    if EXPONENT[currency] != 3:
+        return tools
+    tools = copy.deepcopy(tools)
+    for amount in (t["input_schema"]["properties"]["amount"]["properties"]["value"] for t in tools["tools"] if t["name"] == "payment.create"):
+        amount["pattern"] = amount["pattern"].replace("{1,2}", "{1,3}")
+    return tools
+
+
 def _expected(sample) -> dict:
     """The simulator's own expected totals, from the month's documents with their VAT by the invoice rule. No due date: DUE_DATES."""
     unit = Decimal(10) ** -EXPONENT[sample.currency]
@@ -318,6 +331,7 @@ def _warnings(view: dict, words) -> list:
 def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     """(month for the page, held postings, released ids in the order given)."""
     caller = {"user_id": "u_practice", "role_ids": sorted(r["id"] for r in plan["roles"])}
+    tools = _in_coins(tools, sample.currency)
     mapping = _mapping(tools)
     port = StandIn(tools, mapping, tax_rates={sample.code: sample.rate}, base_currency=sample.currency,
                    default_tax_code={k: sample.code for k in INVOICES})

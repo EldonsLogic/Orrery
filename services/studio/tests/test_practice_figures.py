@@ -46,8 +46,9 @@ def made(*args):
     return json.loads(plan), json.loads(month)
 
 
-def cents(value) -> Decimal:
-    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def cents(value, currency) -> Decimal:
+    """Rounded once, in the smallest coin of the books: 0.001 in four currencies, 0.01 in the others."""
+    return value.quantize(Decimal("0.001" if currency in ("KWD", "BHD", "OMR", "JOD") else "0.01"), rounding=ROUND_HALF_UP)
 
 
 def totals(month, kind) -> dict:
@@ -56,7 +57,7 @@ def totals(month, kind) -> dict:
     out = {}
     for doc in month["documents"][kind]:
         total = sum(Decimal(ln["quantity"]) * Decimal(ln["unit_price"]) for ln in doc["lines"])
-        tax = cents(total - total / (1 + rate)) if included else cents(total * rate)
+        tax = cents(total - total / (1 + rate) if included else total * rate, month["currency"])
         out[doc["id"]] = (total - tax, tax) if included else (total, tax)
     return out
 

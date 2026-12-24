@@ -1,6 +1,7 @@
 """WEB-050, ADR-0150: a failure in the middle, a retry, two at once. Nothing is half done and nothing is published twice."""
 import dataclasses
 import json
+import secrets
 import threading
 
 import pytest
@@ -147,11 +148,13 @@ def test_the_audit_entries_name_the_person_the_step_up_and_the_content(w):
 
 
 @pytest.mark.parametrize("first", "-_a")
-def test_every_token_id_identity_can_make_signs_and_publishes(w, first):
+def test_every_token_id_identity_can_make_signs_and_publishes(w, first, monkeypatch):
     """A token id is URL-safe base64, so it can begin with `-` or `_`, which a contract `ref` cannot."""
-    ids = {}
+    ids, make = {}, secrets.token_urlsafe
+    monkeypatch.setattr(secrets, "token_urlsafe", lambda n=32: first + make(n)[1:])
     for sid, role in ((ACC, "market_accountant"), (FDR, "founder")):
-        c = dataclasses.replace(w.claims(sid), token_id=first + "token-of-" + sid[-1])
+        c = w.claims(sid)
+        assert c.token_id[0] == first
         ids[sid] = "jti:" + c.token_id
         w.sign_as(sid, role, claims=c)
     w.publish_as(FDR, claims=c)

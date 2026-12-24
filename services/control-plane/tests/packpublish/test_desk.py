@@ -269,8 +269,11 @@ def test_no_session_a_customer_a_service_and_a_dead_session_get_nothing(w):
 
 @pytest.mark.parametrize("other", [{"realm": Realm.CUSTOMER}, {"tenant": "t_other"}, {"mfa_satisfied": False}])
 def test_claims_that_are_not_a_staff_session_with_mfa_get_nothing(w, other, monkeypatch):
-    claims = dataclasses.replace(w.claims(FDR), **other)
-    monkeypatch.setattr(w.idn, "require_human", lambda _: None)  # the desk checks it itself, too
+    claims = w.claims(FDR)
+    assert w.desk.list_drafts(claims)["drafts"]
+    for field, value in other.items():
+        object.__setattr__(claims, field, value)  # identity never mints these; the desk does not lean on that
+    monkeypatch.setattr(w.idn, "require_human", lambda _: None)
     assert code(w.desk.list_drafts, claims) == "PP-017" and code(w.desk.publish, claims, D, HEX, HEX) == "PP-017"
 
 

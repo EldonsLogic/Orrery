@@ -188,20 +188,19 @@ describe('tax invoice and receipt', () => {
     }
   });
 
-  it('offers the documents the samples hold, and says so when the UAE invoice is not one of them (CMP-046)', async () => {
+  it('offers only the documents the samples hold, without a word about one they do not', async () => {
     await mount(<DocumentSamples data={{ saudi, receipt }} />);
     expect(values()).toEqual(['saudi', 'receipt']);
-    expect(text()).toContain('The UAE tax invoice follows once its checks are done.');
+    expect(text()).not.toMatch(/UAE|Emirates/);
     await mount(<DocumentSamples data={{ saudi, uae: saudi, receipt }} />);
     expect(values()).toEqual(['saudi', 'uae', 'receipt']);
-    expect(text()).not.toContain('follows once');
     choose('uae');
     expect(doc().querySelector('.sample-band')).not.toBeNull();
   });
 
   it.each([
-    ['en', 'Preview: these examples were made in a test. A native Arabic reader has not yet checked the wording. This example was not sent to a tax authority.'],
-    ['ar', 'معاينة: أُعدّت هذه الأمثلة في اختبار. لم يراجع قارئ لغته الأم العربية صياغتها بعد. لم يُرسل هذا المثال إلى أي هيئة ضريبية.'],
+    ['en', 'Preview: these examples were made in a test. A native Arabic reader has not checked the wording. This example was not sent to a tax authority.'],
+    ['ar', 'معاينة: أُعدّت هذه الأمثلة في اختبار. لم يراجع قارئ لغته الأم العربية صياغتها. لم يُرسل هذا المثال إلى أي هيئة ضريبية.'],
   ] as const)('says above the document that it was made in a test (%s)', async (locale, note) => {
     await mount(<DocumentSamples />, locale);
     const p = [...host.querySelectorAll('p')].find((e) => e.textContent === note)!;

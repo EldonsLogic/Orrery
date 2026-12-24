@@ -3254,9 +3254,8 @@
     "total": "Total",
     "vat": "VAT",
     "qrNote": "This is the phase 1 QR code of the Saudi e-invoicing rules.",
-    "note": "Preview: these examples were made in a test. A native Arabic reader has not yet checked the wording. This example was not sent to a tax authority.",
+    "note": "Preview: these examples were made in a test. A native Arabic reader has not checked the wording. This example was not sent to a tax authority.",
     "band": "Example, not a valid tax document",
-    "uaeLater": "The UAE tax invoice follows once its checks are done.",
     "unreadable": "This example could not be shown."
   },
   "demoFiles": {

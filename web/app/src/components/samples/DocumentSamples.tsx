@@ -49,7 +49,6 @@ export function DocumentSamples({ data = documents }: { data?: Documents | null 
             ))}
           </Select>
           <p className={practice.note}>{t('note')}</p>
-          {data?.uae ? null : <p className={practice.quiet}>{t('uaeLater')}</p>}
           <div className={styles.withQr}>
             <Sheet key={kind} html={paper.html} title={t('frame', { name: t(kind) })} />
             {paper.qr ? (

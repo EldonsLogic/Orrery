@@ -156,6 +156,87 @@ def engine_accepts_step_kind(kind: Any, *, production: bool = True) -> bool:
     return kind in ENGINE_STEP_KINDS or (production is False and (kind in ENGINE_NO_WRITE_KINDS or kind in ENGINE_OPTION_KINDS))
 
 
+def _step_entity_id(step: dict[str, Any]) -> str:
+    """The entity an `entity.add` step adds, read as `execute_step` reads it."""
+    subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+    segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+    return str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
+
+
+def _engine_field_type_known(fld: Any) -> bool:
+    """True when this backend has an engine type for the field's Blueprint type (a missing type is `string`)."""
+    bp_type = fld.get("type", "string") if isinstance(fld, dict) else None
+    return isinstance(bp_type, str) and bp_type in BLUEPRINT_TO_FRAPPE_FIELDTYPE
+
+
+def _one_reference(defn: Any) -> bool:
+    """A relation definition this backend builds: a single reference (one Link field). A missing kind or cardinality is
+    the schema default (`reference`, `one`)."""
+    return isinstance(defn, dict) and defn.get("kind", "reference") == "reference" and defn.get("cardinality", "one") == "one"
+
+
+# BPL-033 (Eldon's change 2 on #917): the relation properties that turn one reference into something else. The backend
+# holds a relation as one Link field and cannot change what it is, so a step that sets either is refused.
+UNBUILT_RELATION_PROPERTIES = frozenset({"cardinality", "kind"})
+
+
+def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
+    """BPL-033: `unsupported_value_type` when the step asks for something this backend would not build, so it is refused
+    rather than applied in part with the rest ignored in silence. None when the backend builds all of it. A step that
+    only puts back what the engine still holds is let through by `FrappeRuntimeBackend._refuse_unbuilt`, which reads the
+    engine; this function reads the step alone (and `element`, the relation the adapter's record holds, when given).
+
+    - `entity.add` of an entity with no contract mapping that carries inline relations: the backend creates that type
+      itself and no adapter creates inline relations (engine-adapter.md 9.4 item 4), so nothing would hold them. (A 0.4.0
+      `relation.add` of a child table is refused too, below: this backend builds no child table yet.) On a mapped built-in
+      type they stay as they were; that case is still open (BPL-033 slice 2).
+    - `entity.add` (mapped or not) or `field.add` with a field type the backend has no engine type for (for example
+      `attachment`): the field would be dropped, or written as a plain text field.
+    - `relation.add` that is not a single reference: it is written as one Link field, which holds neither a child table,
+      nor many to many, nor many references.
+    - `relation.quarantine` of a relation that is not a single reference (the record's `element` when given, else the
+      step's definition; none at all is not shown to be one): the engine never held it, and its undo could not be built.
+    - `field.set_property` of `/type` to a type the backend has no engine type for (for example `attachment`; a step
+      with no `after` too): it would answer applied with nothing written (Eldon's D5 on #917).
+    - `relation.set_property` of `/cardinality` or `/kind`: the Link field cannot become another kind of relation.
+    - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound)."""
+    if not isinstance(step, dict):
+        return None
+    kind = step.get("kind")
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+    if kind == "entity.add":
+        fields = defn.get("fields") if isinstance(defn.get("fields"), list) else []
+        relations = defn.get("relations")
+        entity_id = _step_entity_id(step)
+        if relations and not is_contract_mapped_entity(entity_id):
+            return "unsupported_value_type"
+        if any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
+            return "unsupported_value_type"
+    elif kind == "field.add":
+        if params.get("definition") is not None and not _engine_field_type_known(defn):
+            return "unsupported_value_type"
+    elif kind == "relation.add":
+        if not _one_reference(defn):
+            return "unsupported_value_type"
+    elif kind == "relation.quarantine":
+        held = element if isinstance(element, dict) else params.get("definition")
+        if not _one_reference(held):
+            return "unsupported_value_type"
+    elif kind == "field.set_property":
+        if params.get("property") == "/type" and not _engine_field_type_known({"type": params.get("after")}):
+            return "unsupported_value_type"
+    elif kind == "relation.set_property":
+        prop = params.get("property")
+        head = prop.split("/")[1] if isinstance(prop, str) and prop.startswith("/") and len(prop) > 1 else None
+        if head in UNBUILT_RELATION_PROPERTIES:
+            return "unsupported_value_type"
+    elif kind == "report.upsert":
+        if not defn.get("entity"):
+            return "unsupported_value_type"
+    return None
+
+
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
 # "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
 # orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on
@@ -787,6 +868,63 @@ class FrappeRuntimeBackend:
         his lock on the no-write kinds outside dev and test)."""
         return engine_accepts_step_kind(kind, production=getattr(self, "_production", True) is not False)
 
+    @staticmethod
+    def unbuilt_reason(step: dict[str, Any], element: Any = None) -> str | None:
+        """The plan reason for a step this backend would only half build (`unbuilt_definition_reason`), or None."""
+        return unbuilt_definition_reason(step, element)
+
+    def _refuse_unbuilt(self, f: Any, step: dict[str, Any]) -> None:
+        """Refuse a step `unbuilt_definition_reason` names, unless it only puts back what the engine still holds (Eldon's
+        change 1 on #917; an undo or a rollback re-adds what a removal took away, on a site built before these refusals
+        or on a new one). Read on the engine, never taken from the step, and never wider than that element:
+        - `entity.add` of an entity with no contract mapping, when its type is on the engine and this adapter owns it (a
+          type an earlier step of the same plan would make is not on the engine yet): `_add_entity` then writes nothing;
+        - `report.upsert` with no entity, when that report is on the engine, disabled, on the type a report with no
+          entity was put on before (`_restorable_report`): execute then only enables it, never deploys it.
+        Anything else, a replace among them, stays refused."""
+        if not unbuilt_definition_reason(step):
+            return
+        kind = step.get("kind")
+        if kind == "entity.add":
+            entity_id = _step_entity_id(step)
+            doctype = entity_to_doctype(entity_id)
+            if not is_contract_mapped_entity(entity_id) and self._adapter_owns_doctype(f, doctype):
+                return
+        elif kind == "report.upsert" and self._restorable_report(f, step):
+            return
+        raise self._refuse("unsupported_value_type")
+
+    # A report with no entity was deployed on this type before BPL-033 (`_deploy_report`'s default).
+    _NO_ENTITY_REPORT_TYPE = "sales_order"
+
+    def _restorable_report(self, f: Any, step: dict[str, Any]) -> str | None:
+        """The engine report a no-entity `report.upsert` may enable again, or None: the report the step names exists, is
+        disabled, and sits on the type a no-entity report was deployed on. A failed read raises."""
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        rep_id = str(defn.get("id") or subject.get("id") or (segs[-1] if segs else ""))
+        row = f.db.get_value("Report", rep_id, ["ref_doctype", "disabled"]) if rep_id else None
+        if not row or int(row[1] or 0) != 1 or row[0] != entity_to_doctype(self._NO_ENTITY_REPORT_TYPE):
+            return None
+        return rep_id
+
+    def _refuse_unheld_relation(self, f: Any, step: dict[str, Any]) -> None:
+        """BPL-033 (#917 round 2): `relation.quarantine` of a reference the engine holds no field for (an inline reference
+        on a mapped type is applied with nothing built) is refused before any write: hiding it would write property
+        setters for a field that does not exist, and its undo would add a Link field the engine never held."""
+        if step.get("kind") != "relation.quarantine":
+            return
+        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        parents = subject.get("parents") if isinstance(subject.get("parents"), list) else []
+        entity_id = str(parents[0]["id"]) if parents and isinstance(parents[0], dict) else (segs[1] if len(segs) > 1 else "entity")
+        doctype = entity_to_doctype(entity_id)
+        fieldname = _sanitize_custom_fieldname(str(subject.get("id") or (segs[-1] if segs else "")))
+        if not self._doctype_exists(f, doctype) or f.get_meta(doctype).get_field(fieldname) is None:
+            raise self._refuse("unsupported_value_type")
+
     def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
@@ -802,6 +940,7 @@ class FrappeRuntimeBackend:
                 if kind == "entity.add":
                     entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                     self._refuse_protected_entity(entity_id)
+                    self._refuse_unbuilt(f, step)
                     doctype = entity_to_doctype(entity_id)
                     self._add_entity(f, dep, tenant_id, entity_id, doctype, params.get("definition") or {})
 
@@ -814,6 +953,7 @@ class FrappeRuntimeBackend:
                     parents = subject.get("parents") or []
                     entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
                     self._refuse_protected_entity(entity_id)
+                    self._refuse_unbuilt(f, step)
                     doctype = entity_to_doctype(entity_id)
                     defn = params.get("definition") or {"id": subject.get("id") or "field", "type": "string"}
                     if kind == "relation.add":
@@ -830,6 +970,8 @@ class FrappeRuntimeBackend:
                         raise (self._with_effects(exc) if made_type else exc) from None
 
                 elif kind in ("field.quarantine", "relation.quarantine"):
+                    self._refuse_unbuilt(f, step)  # BPL-033: a relation that is not one reference, before any write
+                    self._refuse_unheld_relation(f, step)  # and one the engine holds no field for
                     parents = subject.get("parents") or []
                     entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
                     doctype = entity_to_doctype(entity_id)
@@ -837,6 +979,7 @@ class FrappeRuntimeBackend:
                     self._quarantine_field(dep, tenant_id, doctype, fieldname)
 
                 elif kind in ("field.set_property", "relation.set_property"):
+                    self._refuse_unbuilt(f, step)  # BPL-033: /cardinality or /kind of a relation, before any write
                     parents = subject.get("parents") or []
                     entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
                     doctype = entity_to_doctype(entity_id)
@@ -882,8 +1025,17 @@ class FrappeRuntimeBackend:
                             dep.clear_doctype_cache(str(wf_dt))
 
                 elif kind == "report.upsert":
+                    self._refuse_unbuilt(f, step)
                     defn = params.get("definition") or {}
-                    self._deploy_report(f, dep, tenant_id, defn)
+                    restorable = self._restorable_report(f, step) if unbuilt_definition_reason(step) else None
+                    if restorable:
+                        # BPL-033: the engine still holds this report as it was; enable it, never deploy it on a type
+                        f.db.set_value("Report", restorable, "disabled", 0)
+                        if hasattr(f.db, "commit"):
+                            f.db.commit()
+                        dep.clear_doctype_cache(entity_to_doctype(self._NO_ENTITY_REPORT_TYPE))
+                    else:
+                        self._deploy_report(f, dep, tenant_id, defn)
 
                 elif kind == "report.disable":
                     rep_id = str(subject.get("id") or segs[-1])
@@ -1061,6 +1213,9 @@ class FrappeRuntimeBackend:
             except Exception as exc:
                 raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
             for step in steps:
+                if step.get("kind") not in ("entity.add", "field.add", "relation.add"):  # those: `_check_entity_refusals`
+                    self._refuse_unbuilt(f, step)  # BPL-033: every other kind, read on the engine before the first step
+                    self._refuse_unheld_relation(f, step)
                 if step.get("kind") not in ("location.upsert", "location.disable"):
                     continue
                 params = step.get("params") or {}
@@ -1121,11 +1276,13 @@ class FrappeRuntimeBackend:
             if kind == "entity.add":
                 entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                 self._refuse_protected_entity(entity_id)
+                self._refuse_unbuilt(f, step)
                 self._check_entity_add(f, entity_id, entity_to_doctype(entity_id), params.get("definition") or {}, made_types, made)
                 continue
             parents = subject.get("parents") or []
             entity_id = str(parents[0]["id"]) if parents else (segs[1] if len(segs) > 1 else "entity")
             self._refuse_protected_entity(entity_id)
+            self._refuse_unbuilt(f, step)
             doctype = entity_to_doctype(entity_id)
             defn = params.get("definition") or {"id": subject.get("id") or "field", "type": "string"}
             fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or ("rel" if kind == "relation.add" else "field")))
@@ -2197,44 +2354,54 @@ class FrappeRuntimeBackend:
                         raise FrappeBackendError("unknown_role", {"fields": ["/members/roleIds"]}, side_effect_free=True)
                     engine_roles[r] = name
 
-            for ref in sorted(target_refs):
-                rec = listed_members.get(ref)
-                if rec is None:
-                    continue
-                email = shadow_user_email(ref)
-                label = shadow_user_label(ref)
-                enabled = 1 if rec["status"] == "active" else 0
-                roles_payload = [{"role": engine_roles[r]} for r in rec.get("roleIds", [])]
+            # BPL-033 (Eldon's change 4 on #917): one transaction for every User; an engine error on any of them rolls
+            # back the ones written before it and re-raises, as `execute_step` does, so no member is left half synced.
+            try:
+                for ref in sorted(target_refs):
+                    rec = listed_members.get(ref)
+                    if rec is None:
+                        continue
+                    email = shadow_user_email(ref)
+                    label = shadow_user_label(ref)
+                    enabled = 1 if rec["status"] == "active" else 0
+                    roles_payload = [{"role": engine_roles[r]} for r in rec.get("roleIds", [])]
 
-                if hasattr(f.db, "exists") and f.db.exists("User", email):
-                    u_doc = f.get_doc("User", email)
-                    u_doc.update(
-                        {
-                            "first_name": label,
-                            "enabled": enabled,
-                            "send_welcome_email": 0,
-                            "user_type": "Website User",
-                            "roles": roles_payload,
-                        }
-                    )
-                    u_doc.save(ignore_permissions=True)
-                else:
-                    u_doc = f.get_doc(
-                        {
-                            "doctype": "User",
-                            "email": email,
-                            "username": email.split("@", 1)[0],
-                            "first_name": label,
-                            "enabled": enabled,
-                            "send_welcome_email": 0,
-                            "user_type": "Website User",
-                            "roles": roles_payload,
-                        }
-                    )
-                    u_doc.insert(ignore_permissions=True)
+                    if hasattr(f.db, "exists") and f.db.exists("User", email):
+                        u_doc = f.get_doc("User", email)
+                        u_doc.update(
+                            {
+                                "first_name": label,
+                                "enabled": enabled,
+                                "send_welcome_email": 0,
+                                "user_type": "Website User",
+                                "roles": roles_payload,
+                            }
+                        )
+                        u_doc.save(ignore_permissions=True)
+                    else:
+                        u_doc = f.get_doc(
+                            {
+                                "doctype": "User",
+                                "email": email,
+                                "username": email.split("@", 1)[0],
+                                "first_name": label,
+                                "enabled": enabled,
+                                "send_welcome_email": 0,
+                                "user_type": "Website User",
+                                "roles": roles_payload,
+                            }
+                        )
+                        u_doc.insert(ignore_permissions=True)
 
-            if hasattr(f.db, "commit"):
-                f.db.commit()
+                if hasattr(f.db, "commit"):
+                    f.db.commit()
+            except Exception:
+                if hasattr(f.db, "rollback"):
+                    try:
+                        f.db.rollback()
+                    except Exception:
+                        pass
+                raise
 
     # ------------------------------------------------------------------ probes & T36 caller impersonation
     def data_probe(self, tenant_id: str, pointer: str, value: Any = None) -> Any:

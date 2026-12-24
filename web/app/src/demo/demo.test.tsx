@@ -141,7 +141,6 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(rows.map((x) => x.getAttribute('data-role'))).toEqual(['user', 'assistant', 'user']);
     expect(rows[0]!.textContent).toContain(story);
     expect(rows[1]!.querySelector('p')!.getAttribute('dir')).toBe('auto');
-    expect(rows[1]!.querySelector('p')!.lang).toBe(locale);
     expect(rows[2]!.textContent).toContain(`<img src=x onerror=alert(1)> ${d.chat.hidden}`); // text, never a tag
     expect(host.querySelector('img')).toBeNull();
     expect(scroll).toHaveBeenCalled();

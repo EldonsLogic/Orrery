@@ -46,7 +46,9 @@ def _steps(field_id: str) -> list[dict]:
     return [
         {"kind": "field.add", "pointer": field, "subject": {"id": field_id, "parents": parents},
          "params": {"definition": {"id": field_id, "type": "string", "default": "No"}}},
-        {"kind": "relation.add", "pointer": field, "subject": {"id": field_id, "parents": parents},
+        # slice 4 (#966): a relation step's pointer is /entities/<e>/relations/<f>, or it is refused as malformed
+        {"kind": "relation.add", "pointer": f"/entities/sales_invoice/relations/{field_id}",
+         "subject": {"id": field_id, "parents": parents},
          "params": {"definition": {"id": field_id, "target": "customer"}}},
         {"kind": "field.set_property", "pointer": field, "subject": {"id": field_id, "parents": parents},
          "params": {"property": "/default", "after": "Today"}},

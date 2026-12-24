@@ -45,7 +45,7 @@ Why: the customer keeps its own business design; we keep the building blocks eve
 </div>
 
 ### I.3 Taking your data out
-> While this agreement runs, and for `[Export period]` after it ends, you may get a copy of your Customer Data and Blueprint in commonly used, machine-readable formats, at no extra charge. After that period we delete them under the data processing agreement. We keep only the records the law requires to be kept, such as issued e-invoices, for the period the law sets, and backup copies until they expire on their normal schedule.
+> While this agreement runs, and for `[Export period]` after it ends, you may get a copy of your Customer Data and Blueprint in commonly used, machine-readable formats, at no extra charge. After that period we delete them under the data processing agreement. Of these, we keep only the records the law requires to be kept, such as issued e-invoices, for the period the law sets, and backup copies for up to `[Backup period]`.
 
 Why: export is never held back to keep a customer (strategy 05; pricing: export is never gated).
 
@@ -53,7 +53,7 @@ Why: export is never held back to keep a customer (strategy 05; pricing: export 
 
 **I.3 إخراج بياناتك**
 
-لك، طوال مدة هذه الاتفاقية ولمدة `[مدة التصدير]` بعد انتهائها، أن تحصل على نسخة من بيانات العميل ومن المخطط بصيغ شائعة قابلة للقراءة آلياً دون رسوم إضافية. وبعد انقضاء تلك المدة نحذفها وفق اتفاقية معالجة البيانات. ولا نحتفظ إلا بالسجلات التي يوجب القانون حفظها، مثل الفواتير الإلكترونية الصادرة، للمدة التي يحددها القانون، وبالنسخ الاحتياطية إلى أن تنتهي مدتها وفق جدولها المعتاد.
+لك، طوال مدة هذه الاتفاقية ولمدة `[مدة التصدير]` بعد انتهائها، أن تحصل على نسخة من بيانات العميل ومن المخطط بصيغ شائعة قابلة للقراءة آلياً دون رسوم إضافية. وبعد انقضاء تلك المدة نحذفها وفق اتفاقية معالجة البيانات. ولا نحتفظ منها إلا بالسجلات التي يوجب القانون حفظها، مثل الفواتير الإلكترونية الصادرة، للمدة التي يحددها القانون، وبالنسخ الاحتياطية لمدة لا تتجاوز `[مدة النسخ الاحتياطية]`.
 
 </div>
 
@@ -147,6 +147,7 @@ Why: customers commonly ask for it; whether to offer it, and how much, is undeci
 | Blank | Question | Recommendation |
 |---|---|---|
 | `[Export period]` | How long can a customer export after the end (decision D-1 in [data retention](../security/data-retention.md))? | Long enough to cover one month-end close; state one period for all customers |
+| `[Backup period]` | How long do backups live after deletion (decision D-5 in [data retention](../security/data-retention.md))? | Short, one period for all customers |
 | `[Offer this clause?]`, `[IP indemnity cap]` | Do we offer I.9, and up to what? | Offer it, limited to the same amount as `[Liability cap]`. Ask an insurer before signing (LEG-016) |
 
 ## Differences by market

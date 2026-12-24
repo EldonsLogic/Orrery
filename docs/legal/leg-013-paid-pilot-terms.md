@@ -58,7 +58,7 @@ Why: says honestly what stage the product is at and what will be judged.
 </div>
 
 ### P.4 Your real data and books
-> We load your real data, and post real entries, only after the written conditions in the Order Form are met and you approve. Until go-live your current books and systems remain your official records. You keep them running until the end of the parallel check period in the Order Form.
+> We load your real data, and post real entries, only after the written conditions in the Order Form are met and you approve. Until go-live your current books and systems remain your official records. You keep them running for `[Parallel check period]` after go-live.
 
 Why: a pilot must not put a company's books at risk.
 
@@ -66,7 +66,7 @@ Why: a pilot must not put a company's books at risk.
 
 **P.4 بياناتك الحقيقية ودفاترك**
 
-لا نحمّل بياناتك الحقيقية ولا نرحّل قيوداً فعلية إلا بعد استيفاء الشروط المكتوبة في نموذج الطلب وموافقتك. وتظل دفاترك وأنظمتك الحالية سجلاتك الرسمية إلى حين التشغيل الفعلي. وتُبقيها عاملة حتى نهاية فترة التشغيل الموازي المحددة في نموذج الطلب.
+لا نحمّل بياناتك الحقيقية ولا نرحّل قيوداً فعلية إلا بعد استيفاء الشروط المكتوبة في نموذج الطلب وموافقتك. وتظل دفاترك وأنظمتك الحالية سجلاتك الرسمية إلى حين التشغيل الفعلي. وتُبقيها عاملة لمدة `[فترة التشغيل الموازي]` بعد التشغيل الفعلي.
 
 </div>
 
@@ -170,6 +170,7 @@ General blanks (currency, company, law, liability cap, payment days) are in the 
 | `[Pilot subscription]`, `[Subscription start]` | Is the monthly price discounted, and from when? | ADR-0005 is free-first: decide first whether a pilot pays a subscription at all. If it does, charge it from go-live. Q-405 does not say whether its discount covers the subscription; decide and write it down |
 | `[Feedback frequency]` | How often? | A short call every two weeks |
 | `[Pilot length]`, `[Pilot notice]` | How long, and how much notice? | Long enough for go-live and one month-end close; short notice on both sides |
+| `[Parallel check period]` | How long does the old system run beside ours? | One month-end close (LP11 in the [real-data checklist](../compliance/real-data-and-live-posting-checklists.md)) |
 | `[Price after pilot]` | What happens to the price? | The list price on the date of signature, held for a stated period |
 | `[AI consent text]` | What does the owner agree to? | Counsel drafts it ([counsel scope](counsel-scope-of-work.md) Q24) from Q-680 and Q-882: market, kind of data, purpose, provider, and how to withdraw. ADR-0122 (Proposed) may change it for Egypt |
 | `[Confidentiality period]` | How long? | A few years, counsel to set |

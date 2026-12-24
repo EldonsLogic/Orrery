@@ -158,7 +158,7 @@ Each recommendation is a suggestion, not a decision.
 | `[Share 1]` to `[Share 3]` | How is the fee split? | Put the larger part in the first two stages, so most of the work is paid before go-live |
 | `[Payment days]` | When is an invoice due? | A short term, and work on the next stage pauses while an invoice is overdue |
 | `[Review days]` | How long may the customer take to answer? | A few working days, the same in every contract |
-| `[Refund rule]` | What do we return if we end the setup? | Refund what was paid for the stage not yet delivered; consider refunding all of it if no usable system was delivered |
+| `[Refund rule]` | What do we return if we end the setup? Does it also apply when we end a pilot after go-live? | Refund what was paid for the stage not yet delivered; consider refunding all of it if no usable system was delivered. For a pilot ended after go-live: yes, for the subscription paid in advance |
 | `[Setup notice]` | How much notice to end a setup? | A short period, the same for both sides |
 | `[Target dates]` | Do we promise dates? | No: give estimates in the Order Form |
 | Outside providers (S.2) | At cost, or with a margin? [Pricing](../strategy/07-pricing.md) plans cost plus a small margin | A small margin, shown as one price per line |

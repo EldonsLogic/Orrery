@@ -96,7 +96,7 @@ For X.7 (decision D-5 in [data classification](../security/data-classification.m
 | L7 | Derivation runs in the tenant's region; only anonymised output leaves | X.3(a) | Saudi PDPL Art. 29 (transfer abroad only for listed purposes and conditions), URL as L1. Egypt Law 151/2020 Art. 14 (transfer abroad needs equal protection and a licence), translation as L1. Our hosting rule Q-10 and Q-880 ([open-questions](../open-questions.md)) |
 | L8 | Customer's confidential business information is protected even when no person is named | X.1, X.3(c), X.5(c) | Our own rule. Privacy laws above cover natural persons only; trade-secret and confidentiality statutes in the four markets were not read (`UNVERIFIED`) |
 | L9 | No training on tenant data, no tenant data in evaluation sets | X.5(a), X.5(b) | Our own rule: [checklist.md](checklist.md) item 7, [dpa-outline-for-counsel.md](dpa-outline-for-counsel.md) AI clause |
-| L10 | Retention: Customer Data deleted at the end; only anonymised patterns kept | X.8 | Saudi PDPL Art. 18(1) (destroy when no longer needed, or keep without identifiers), URL as L1. Egypt Art. 4(7) and 5(4), translation as L1 |
+| L10 | Retention: Customer Data deleted at the end, except the records and backups named in clause I.3; anonymised patterns kept | X.8 | Saudi PDPL Art. 18(1) (destroy when no longer needed, or keep without identifiers), URL as L1. Egypt Art. 4(7) and 5(4), translation as L1 |
 | L11 | Restricted data (payroll, HR, health, identity documents, personal bank data) is never used for reuse, even de-identified | X.3(f) | Our own rule: [data-classification.md](../security/data-classification.md) (restricted class, reuse barred without a new decision) |
 
 ## UNVERIFIED and open

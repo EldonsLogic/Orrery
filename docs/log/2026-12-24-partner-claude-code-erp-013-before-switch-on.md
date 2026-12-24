@@ -58,3 +58,17 @@ Unknown.
 
 ## Next step
 ERP-013: the README list "Before `LIVE_POSTING_ALLOWED` may change" (ADRs Accepted, the bench job, two connections with the wait measured, due dates and the UAE path, the accountant's answers, data keeping, ERP-041, the trusted entry point, the switch PR).
+
+## Fix round 1 (#1045 round 1 read, five Lows; Claude Opus 5.5)
+The brief of this round (coordinator 267), quoted for ADR-0031 condition 4:
+- Goal: "the five Lows are closed." Done means: "each fixed with a test that is red without it (show it red once), or answered with the reason."
+- Points: L1, tests for an accent case, a composed/decomposed case and an honest Arabic name that must pass; L2, the exact check if it stays small and no confirmed behaviour changes, else one README sentence; L3, the log line after IMP-BUSY names the user (the user id only) and a test that IMP-RECOVERY still gets its failure row; L4, L5, README wording.
+- Never: turn the import on, change an amount, a rounding or a total, or name the engine in a text a customer sees.
+- Limits: importer/live.py, importer/README.md, their tests and this log; about 80 changed lines; offline tests only; no git writes.
+
+- L1: tests added (`test_1045_l1_...`: "Café" read back for "Cafe", composed and decomposed both ways, an honest Arabic name that passes); red against a compare blind to accents and letter form (3) and an over-strict one (Arabic, 1). No code change: the compare was already exact.
+- L2: the exact check taken, not a README sentence: in the equal-names rule a holder with the `creation` of a record of ours and our name in other capitals gives `IMP-RECORD-CHANGED` (`_equal_names`). It only changes the code of a refusal that already happened; no existing test's expectation changed. A first, wider form (any other name with our `creation`) turned two confirmed tests red (`test_every_other_record_holding_the_name_is_refused`, whose fakes share one `creation`), so it was narrowed to capitals only (the case the review described). A rename in accents only on this path still gives `IMP-DUPLICATE` (README says so). `test_1045_l2_...`; red.
+- L3: both operator lines after `IMP-BUSY` add the user id, nothing else of the user (in the books the session user, usually an email address; the README says so); `test_1045_l3_...` (the busy line; `IMP-RECOVERY` still writes its failure row) and `test_the_failure_row_that_waits_too_...` (the other line); red for each of the three.
+- L4, L5: README wording (a new code clashes only for customers and suppliers; the web server not serving the operator log is UNVERIFIED and in point 4; stock worth 0.00 in "Also left").
+- The switch stays off; no amount, rounding or total changed; no engine name in customer text.
+- Tests: ERP-013 offline, four groups side by side: 209 + 238 (15 bench-only skipped) + 391 + 239 = 1077 passed. 7 breakages in this round, each red.

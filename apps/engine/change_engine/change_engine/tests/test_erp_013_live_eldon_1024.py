@@ -307,7 +307,7 @@ def test_the_failure_row_that_waits_too_keeps_the_first_answer_and_tells_the_ope
     error = code_of(lambda: live.record_failure("t_erp013a", "b7", "", "IMP-RECONCILE", user_id="u"))
     assert error.code == "IMP-BUSY"
     line = json.loads(site.read_text().split(" ", 2)[2])
-    assert (line["batch"], line["text"]) == ("b7", "failure row not written (IMP-RECONCILE)")
+    assert (line["batch"], line["text"], line["user"]) == ("b7", "failure row not written (IMP-RECONCILE)", "u")
     engine = Engine.__new__(Engine)
     engine.backend = live
     for first in ("IMP-RECONCILE", "IMP-RECOVERY", "IMP-WRITE"):
@@ -509,3 +509,39 @@ def test_967_low_1_an_open_amount_no_approved_line_names_says_it_names_no_row_or
     invoices = [("AR", 1, "Sales Invoice", "SA-001", "Customer", "Buyer One", "1100 - Debtors", "60.00")]
     error = code_of(live_check.check_payment_ledger, f, "Co", invoices)
     assert (error.code, error.where) == ("IMP-RECONCILE", {"list": "AR", "not_named": ["rows", "field"]})
+
+
+# -- #1045 round 1 Lows ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("ours,read_back,same", [
+    ("Cafe", "Caf\u00e9", False),  # the books match accents too: a rename that only adds one is refused
+    ("Caf\u00e9", "Cafe\u0301", False),  # composed in ours, decomposed in the books: not the same text
+    ("Cafe\u0301", "Caf\u00e9", False),
+    ("\u0645\u0624\u0633\u0633\u0629 \u0627\u0644\u0646\u0648\u0631", "\u0645\u0624\u0633\u0633\u0629 "
+     "\u0627\u0644\u0646\u0648\u0631", True)])  # an honest Arabic name, read back as written, is ours
+def test_1045_l1_the_name_read_back_must_equal_ours_in_accents_and_letter_form(live, ours, read_back, same):
+    live.frappe.db.answers["FROM `ce_import_records`"] = record(docname=ours)
+    live.frappe.db.answers[CREATION_READ] = [(STAMP, read_back)]
+    if same:
+        assert live._docname("t", "Co", "Customer", "C1") == ours
+    else:
+        assert code_of(live._docname, "t", "Co", "Customer", "C1").code == "IMP-RECORD-CHANGED"
+
+
+def test_1045_l2_our_customer_renamed_in_capitals_whose_name_is_held_gives_the_changed_record(live):
+    first, second = (business_key("Customer", {"customer_code": c, "customer_name": "Alpha"}) for c in ("C1", "C2"))
+    live.begin_batch("b1", {"Alpha": {first, second}})
+    live.frappe.db.answers["SELECT name, creation FROM `tabCustomer`"] = [("ALPHA", STAMP)]
+    live.frappe.db.answers["FROM `ce_import_records`"] = [{"docname": "Alpha", "engine_json": KEPT}]
+    error = code_of(live._equal_names, "t", "Co", "Customer", second, {"customer_name": "Alpha"}, ROW)
+    assert (error.code, error.where) == ("IMP-RECORD-CHANGED", {**ROW, "field": "customer_name"})
+
+
+def test_1045_l3_the_busy_line_names_the_user_and_imp_recovery_still_gets_its_failure_row(live, site):  # noqa: F811
+    assert live.record_failure("t_erp013a", "b7", "", "IMP-BUSY", user_id="u1") is None
+    line = json.loads(site.read_text().split(" ", 2)[2])
+    assert (line["batch"], line["user"]) == ("b7", "u1") and set(line) == {"batch", "error", "list", "rows", "text",
+                                                                          "user"}
+    live.frappe.db.calls.clear()
+    live.record_failure("t_erp013a", "b8", "", "IMP-RECOVERY", user_id="u1")
+    rows = [v for q, v in live.frappe.db.calls if q.lstrip().startswith("INSERT INTO `ce_import_failures`")]
+    assert rows == [("t_erp013a", "b8", "", "IMP-RECOVERY", "u1")]

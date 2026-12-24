@@ -523,7 +523,12 @@ engine). Capabilities come only from the trusted session; engine roles are never
   rename keeps it, a new document of the same name has another). At every use the import
   compares it: an update of a customer, supplier, item, warehouse or account, and every opening
   line that names one, read the document's `creation` with a lock; the rule for equal names
-  compares name and `creation` of every holder (a plain read, as before). A
+  compares name and `creation` of every holder (a plain read, as before); a holder with the `creation`
+  of a record of ours and our name in other capitals is our document renamed in capitals only, so the
+  reason is `IMP-RECORD-CHANGED`, not `IMP-DUPLICATE`, whatever the order of the file (#1045 L2); the
+  row named is then the row of the file that meets the name (for example a new customer of the same
+  name), not our renamed record. A rename in accents only on this path still gives `IMP-DUPLICATE`:
+  refused all the same, with the less exact reason. A
   renamed, deleted or replaced document refuses the whole import with `IMP-RECORD-CHANGED`,
   list, row, field and a plain sentence. The name read back with `creation` must equal ours
   exactly: the books find a name regardless of capitals and accents, and the engine allows a rename
@@ -532,8 +537,10 @@ engine). Capabilities come only from the trusted session; engine roles are never
   the old name back exactly; deleted, the owner sends the same record under a new code (a
   warehouse: a new name) in every list that names it, or we restore the deleted record, which
   puts its old `creation` back (`deleted_document.py:60-87`, read, not run); replaced by a new
-  document of the same name, a new code would meet that name (`IMP-DUPLICATE`), so the sentence
-  says "ask us". The update compares it after the caller's rights are checked. A record kept without `creation` (layout 1, or written
+  document of the same name, a new code for a customer or supplier would meet that name
+  (`IMP-DUPLICATE`, the site-wide name check); for an item a new code is a new name, and accounts
+  and warehouses have no such check, so a new code works there, and "ask us" in the sentence is the
+  cautious way for every kind (#1045 L4). The update compares it after the caller's rights are checked. A record kept without `creation` (layout 1, or written
   before #1024; only bench sites, as the import was never on) is refused the same way and never
   filled in: which document is ours can no longer be told, and filling it in from today's
   document could approve a stranger's record.
@@ -567,9 +574,11 @@ engine). Capabilities come only from the trusted session; engine roles are never
   the rule for a company that starts in the middle of its year (a question for Eldon).
 - **The engine's reason, for the operator (#952 M3).** Every engine refusal caught by the import
   (permission, duplicate, any other) is written as one JSON line (batch, list, rows, the
-  error's type and its text, cut at 2,000 characters) to the site's own file
+  error's type and its text, cut at 2,000 characters; when a failure row is not written, also the
+  user id the row would have held, in the books the session user, usually an email address, #1045 L3)
+  to the site's own file
   `sites/<site>/logs/change_engine_import.log`. Only the operator reads it (server file access;
-  the web server does not serve it); it rotates at 1 MB and keeps 10 files. It is a file, never
+  that the web server does not serve it is UNVERIFIED, a switch-on condition, point 4); it rotates at 1 MB and keeps 10 files. It is a file, never
   the database, so the rollback cannot take it back, and never `frappe.log_error`. The line is
   JSON with every non-ASCII sign escaped, so a line break in the engine's text cannot forge a
   log line. The text can hold names from the file (the engine's own message); whole rows,
@@ -701,8 +710,8 @@ bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (nex
    payment entries holding the company, stock the warehouse held before the opening, a site's
    own float precision, the tax flag on a company with a default tax template, and #1024's
    `creation` check and layout step, with the name read back exactly after a rename in capitals or
-   accents only (N1), `ADD COLUMN IF NOT EXISTS` on the pinned MariaDB 11.4, and a restored record
-   keeping its `creation` (N2).
+   accents only (N1), `ADD COLUMN IF NOT EXISTS` on the pinned MariaDB 11.4, a restored record
+   keeping its `creation` (N2), and that the web server does not serve the operator log (#1045 L5).
 5. A run with two connections: an opening by hand in the same seconds, and two imports at once,
    with the time the second person waits before `IMP-BUSY` measured (one or two lock waits, #1024 N3).
 6. Due dates per invoice, and a path for a company in the UAE.
@@ -717,7 +726,8 @@ Also left (not conditions of the switch): showing our customer code in the custo
 item 15; the engine's search-fields setting, site setup outside the importer, see Masters); Eldon's D4 and D13 and his points 11 and 27 are in
 (slice 2b); the other six tests of his item 50 (their text is not in this repository), his open
 answers on item 7 (similar names in different parts are not compared) and item 56 (what
-withdraw may do and who may do it).
+withdraw may do and who may do it); and the founders' answer on whether an opening may hold stock
+worth 0.00 (refused until then, `IMP-STOCK-ZERO`, #1045 L5).
 
 Run from the repository root:
 

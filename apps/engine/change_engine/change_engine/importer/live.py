@@ -43,6 +43,20 @@ DEFAULT_PARENT = {"Receivable": "default_receivable_account", "Payable": "defaul
                   "Stock": "default_inventory_account"}
 
 
+def _engine_prior(entity, doc):
+    """Our fields as the engine document holds them now: every field an update may write (FIELDS, account type,
+    parents); the account type in our words, a parent as the engine names it."""
+    prior = {field: doc.get(spec[0]) for field, spec in FIELDS[entity].items()}
+    if entity == "Account":
+        engine_type = doc.get("account_type") or ""
+        prior["account_type"] = next((ours for ours, theirs in ACCOUNT_TYPES.items() if theirs == engine_type),
+                                     engine_type)
+        prior["parent_account"] = doc.get("parent_account")
+    elif entity == "Warehouse":
+        prior["parent_warehouse"] = doc.get("parent_warehouse")
+    return prior
+
+
 class FrappeImportBackend(LiveStateStore):
     """Runs inside a site request or bench script; `session` is trusted server configuration."""
 
@@ -52,10 +66,12 @@ class FrappeImportBackend(LiveStateStore):
             import frappe as frappe_module
         super().__init__(frappe_module, bench_evidence=bench_evidence)  # the switch is checked there (L2)
         self._session = session
-        self._pending = {}
+        self._reset()
 
     def _reset(self):
         self._pending = {}  # lines held by a failed or finished transaction never reach the next one
+        self._priors = {}  # (entity, key) -> the engine document's values just before our update (item 4)
+        self._saved = []  # (doctype, name) saved in this transaction, for the search entries after the commit
 
     # -- identity and reads ---------------------------------------------------------------------------
     def identity(self) -> dict:
@@ -98,7 +114,12 @@ class FrappeImportBackend(LiveStateStore):
 
     # -- masters ----------------------------------------------------------------------------------
     def _engine_call(self, where, fn):
-        """An engine refusal becomes ours, with list and row; never an engine name or a value."""
+        """An engine refusal becomes ours, with list and row; never an engine name or a value.
+
+        B2 item 3: the engine's refusals carry no row or field we could trust (only its own message text, which
+        is never parsed or shown), so the refusal says which of the two it cannot name instead of guessing.
+        """
+        where = {**where, "not_named": ["field"] if "rows" in where else ["rows", "field"]}
         try:
             return fn()
         except ImportFailure:
@@ -135,12 +156,22 @@ class FrappeImportBackend(LiveStateStore):
             raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_account"})
         return parent
 
-    def _master_values(self, company, entity, row, where):
+    def _master_values(self, company, entity, row, where, previous=None):
+        """Engine values for a new master, or for an update of `previous` (our stored row).
+
+        B2: an update writes only what the row gives or clears (a field of `previous` the row no longer has): a
+        cleared field takes its default, or none; a field the import never gave is left as the engine has it.
+        """
+        def touched(field):
+            return previous is None or field in row or field in previous
+
         values = {}
-        for field in FIELDS[entity]:
-            if field in row or isinstance(FIELDS[entity][field][2], (tuple, str)):
+        for field, (engine_field, _, default) in FIELDS[entity].items():
+            if field in row or (isinstance(default, (tuple, str)) and touched(field)):
                 engine_field, value = self._link(entity, field, row.get(field), where)
                 values[engine_field] = value
+            elif previous is not None and field in previous:
+                values[engine_field] = None  # cleared, with no default: cleared in the engine too
         if entity == "Item":
             values["is_stock_item"] = 1
         elif entity == "Warehouse":
@@ -152,21 +183,27 @@ class FrappeImportBackend(LiveStateStore):
                     raise ImportFailure("IMP-REFERENCE", where={**where, "field": "parent_warehouse"})
                 values["parent_warehouse"] = parent[0][0]
         elif entity == "Account":
-            values.update(company=company, account_type=ACCOUNT_TYPES[row["account_type"]],
-                          parent_account=self._group_account(company, row, where))
-            values.setdefault("account_name", row.get("account_name") or row["account_number"])
+            values.update(company=company, account_type=ACCOUNT_TYPES[row["account_type"]])
+            if touched("parent_account"):
+                values["parent_account"] = self._group_account(company, row, where)
+            if touched("account_name"):
+                values["account_name"] = row.get("account_name") or row["account_number"]
         return values
 
     def _write_master(self, tenant_id, company, entity, key, row, where):
         known = self._record(tenant_id, company, entity, key)
-        values = self._master_values(company, entity, row, where)
+        values = self._master_values(company, entity, row, where,
+                                     previous=json.loads(known["row_json"]) if known else None)
         if known:  # an update of a master this importer made for this company, with its prior value audited
             def update():
                 doc = self.frappe.get_doc(DOCTYPES[entity], known["docname"])
+                # Item 4: the prior value for the audit is the engine document as read in this transaction.
+                self._priors[(entity, key)] = _engine_prior(entity, doc)
                 doc.update(values)
                 doc.save()
                 return doc.name
             name = self._engine_call(where, update)
+            self._saved.append((DOCTYPES[entity], name))
             self._run(f"UPDATE `{T}records` SET row_json=%s WHERE tenant_id=%s AND company=%s AND entity=%s "
                       "AND key_sha=%s", (canonical(row), tenant_id, company, entity, key_sha(key)))
             return name
@@ -176,6 +213,7 @@ class FrappeImportBackend(LiveStateStore):
             # one this importer did not make for this company is refused, never duplicated or shared.
             raise ImportFailure("IMP-DUPLICATE", where={**where, "field": site_wide})
         name = self._engine_call(where, lambda: self.frappe.get_doc({"doctype": DOCTYPES[entity], **values}).insert().name)
+        self._saved.append((DOCTYPES[entity], name))
         self._run(f"INSERT INTO `{T}records` VALUES (%s,%s,%s,%s,%s,%s,%s)",
                   (tenant_id, company, entity, key_sha(key), key, name, json.dumps(row, sort_keys=True,
                                                                                    ensure_ascii=False)))
@@ -209,6 +247,30 @@ class FrappeImportBackend(LiveStateStore):
     def _post_opening(self, plan):
         from .live_post import post_opening
         return post_opening(self, plan, self._pending)
+
+    def _audit_before(self, change):
+        """Item 4: for an update, the engine document's values before our write (same transaction) over our record.
+
+        Fields the engine holds for us (FIELDS) come from the engine; our own keys (codes, parent names) from
+        our record. A master made in this batch has no prior value (None)."""
+        prior = self._priors.get((change["entity"], change["key"]))
+        if change["before"] is None or prior is None:
+            return change["before"]
+        return {**change["before"], **prior}
+
+    def _after_commit(self):
+        """Item 5: the search entries of what this commit saved, queued only now (best effort, never money)."""
+        for doctype, name in self._saved:
+            try:
+                self._search_entry(self.frappe.get_doc(doctype, name))
+            except Exception:
+                return  # the books are committed; the engine's own search rebuild covers the rest
+
+    @staticmethod
+    def _search_entry(doc):
+        from frappe.utils.global_search import update_global_search
+
+        update_global_search(doc)
 
     def _before_commit(self):
         """No background job is left to start after the commit (queued with enqueue_after_commit)."""

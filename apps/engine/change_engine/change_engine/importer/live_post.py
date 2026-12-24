@@ -12,7 +12,8 @@ from __future__ import annotations
 from decimal import Decimal
 
 from .errors import ImportFailure
-from .validation import RATE_PRECISION, derived_rate
+from .live_check import check_item_reposts, check_payment_ledger
+from .validation import RATE_PRECISION, at, derived_rate
 
 CONTROL = {"Receivable", "Payable", "Stock"}
 
@@ -79,24 +80,31 @@ def post_opening(backend, plan, pending):
     uom = f.db.get_single_value("Stock Settings", "stock_uom") or "Nos"
     label = f._("Opening Invoice Item")  # the engine's own translated line text, as its opening tool uses
 
-    def docname(value, target="Account"):
-        return backend._docname(tenant, company, target, value)
+    def docname(value, target="Account", where=None):
+        try:
+            return backend._docname(tenant, company, target, value)
+        except ImportFailure as exc:  # B2 item 3: the row and field that name the missing master
+            raise (at(exc, where) if where else exc) from None
 
-    vouchers = []
+    vouchers, invoices = [], []
 
     def submit(where, doc):
         doc = backend._engine_call(where, lambda: f.get_doc(doc).insert())
         backend._engine_call(where, doc._submit)
         vouchers.append([doc.doctype, doc.name])
+        backend._saved.append((doc.doctype, doc.name))
         return doc
 
     for kind, party_target in (("AR", "Customer"), ("AP", "Supplier")):
+        party_field = "customer" if kind == "AR" else "supplier"
         for index, row in pending.get(kind, []):
             where = {"list": kind, "rows": [index]}
-            party = docname(row["customer" if kind == "AR" else "supplier"], party_target)
-            submit(where, _invoice(kind, company, row, party, docname(row["account"]), temporary, cost_center, uom,
-                                   label))
+            party = docname(row[party_field], party_target, {**where, "field": party_field})
+            account = docname(row["account"], where={**where, "field": "account"})
+            doc = submit(where, _invoice(kind, company, row, party, account, temporary, cost_center, uom, label))
+            invoices.append((kind, index, doc.doctype, doc.name, party_target, party, account, row["amount"]))
     stock = pending.get("Stock", [])
+    stock_rows = {}
     if stock:
         items = []
         # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
@@ -106,18 +114,22 @@ def post_opening(backend, plan, pending):
         for index, row in stock:
             if qty_places is None or -_dec(row["qty"]).normalize().as_tuple().exponent > qty_places:
                 raise ImportFailure("IMP-NUMBER", where={"list": "Stock", "rows": [index], "field": "qty"})
-            warehouse = docname(row["warehouse"], "Warehouse")
+            where = {"list": "Stock", "rows": [index]}
+            warehouse = docname(row["warehouse"], "Warehouse", {**where, "field": "warehouse"})
             # The engine books stock on the warehouse's account, not on the row: they must be the same account.
             booked = backend._engine_call({"list": "Stock", "rows": [index]}, lambda: _warehouse_account(f, warehouse))
-            if booked != docname(row["account"]):
+            if booked != docname(row["account"], where={**where, "field": "account"}):
                 raise ImportFailure("IMP-RECONCILE", where={"list": "Stock", "rows": [index], "field": "account"})
             rate = derived_rate(_dec(row["qty"]), _dec(row["amount"]), RATE_PRECISION,
                                 currency_precision=plan["currency_precision"])
-            items.append({"item_code": docname(row["item_code"], "Item"), "warehouse": warehouse,
-                          "qty": str(row["qty"]), "valuation_rate": str(rate)})
-        submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company, "purpose": "Opening Stock",
-                                   "posting_date": plan["posting_date"], "set_posting_time": 1,
-                                   "expense_account": temporary, "cost_center": cost_center, "items": items})
+            item = docname(row["item_code"], "Item", {**where, "field": "item_code"})
+            stock_rows[(item, warehouse)] = index
+            items.append({"item_code": item, "warehouse": warehouse, "qty": str(row["qty"]), "valuation_rate": str(rate)})
+        doc = submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company,
+                                         "purpose": "Opening Stock", "posting_date": plan["posting_date"],
+                                         "set_posting_time": 1, "expense_account": temporary,
+                                         "cost_center": cost_center, "items": items})
+        check_item_reposts(f, (doc.doctype, doc.name), stock_rows)
     tb_rows = pending.get("TrialBalance", [])
     lines = journal_lines(tb_rows, docname, temporary)
     if lines:
@@ -127,6 +139,7 @@ def post_opening(backend, plan, pending):
                                           "is_opening": "Yes", "company": company,
                                           "posting_date": plan["posting_date"], "accounts": lines})
     _check_posted(backend, company, tb_rows, docname, temporary, vouchers)
+    check_payment_ledger(f, company, invoices)
     return vouchers
 
 
@@ -170,8 +183,11 @@ def _check_posted(backend, company, tb_rows, docname, temporary, vouchers):
         WHERE company=%s AND ({match}) AND is_cancelled=0 GROUP BY account""",
                     [company, *(v for pair in pairs for v in pair)], as_dict=True)
     actual = {r["account"]: Decimal(r["net"]) for r in rows}
-    if compare_ledger(expected_ledger(tb_rows, docname, temporary), actual):
-        raise ImportFailure("IMP-RECONCILE", where={"list": "TrialBalance"})
+    wrong = compare_ledger(expected_ledger(tb_rows, docname, temporary), actual)
+    if wrong:  # B2 item 3: the approved rows of the accounts that differ; none (e.g. the temporary one): said so
+        found = sorted(index for index, row in tb_rows if docname(row["account"]) in wrong)
+        raise ImportFailure("IMP-RECONCILE", where={"list": "TrialBalance", "rows": found, "not_named": ["field"]}
+                            if found else {"list": "TrialBalance", "not_named": ["rows", "field"]})
     names = [name for _, name in vouchers] or [""]
     marks = ",".join(["%s"] * len(names))
     for doctype, field in (("Repost Item Valuation", "voucher_no"), ("Submission Queue", "ref_docname")):

@@ -22,6 +22,17 @@ MESSAGES = {
                           "Send the missing parts and post it, or withdraw it first.",
                           "توجد أرصدة افتتاحية في أجزاء تنتظر هذه الشركة، ولم يُرحَّل منها شيء. "
                           "أرسل الأجزاء الناقصة ثم رحّلها، أو اسحبها أولًا."),
+    # ERP-013 B2 item 6: opening documents entered by hand (drafts too) hold the company; never changed by us.
+    "IMP-OPENING-MANUAL": ("This company already has opening balances entered by hand (an opening journal, opening "
+                           "invoices or opening stock, drafts included). The import never changes or removes them: "
+                           "cancel or delete them in the books first.",
+                           "لدى هذه الشركة أرصدة افتتاحية أُدخلت يدويًا (قيد افتتاحي أو فواتير افتتاحية أو مخزون "
+                           "افتتاحي، بما في ذلك المسودات). لا يغيّرها الاستيراد ولا يحذفها: ألغها أو احذفها في الدفاتر أولًا."),
+    # ERP-013 B2 item 1: the engine would revalue later stock movements in the background after the commit.
+    "IMP-STOCK-LATER": ("Stock of these rows moved in these warehouses after the opening date. Posting the opening "
+                        "would change those later movements afterwards, so nothing was posted.",
+                        "تحرّك مخزون هذه الأسطر في هذه المستودعات بعد تاريخ الأرصدة الافتتاحية. ترحيلها كان سيغيّر "
+                        "تلك الحركات اللاحقة بعد ذلك، لذلك لم يُرحَّل شيء."),
     "IMP-REFERENCE": ("Unknown or inconsistent master reference.", "مرجع البيانات الأساسية غير معروف أو غير متسق."),
     "IMP-WRITE": ("Import failed; its transaction was rolled back.", "فشل الاستيراد وتم التراجع عن معاملته."),
     "IMP-RECOVERY": ("Import outcome requires operator recovery before retry.", "تتطلب نتيجة الاستيراد معالجة المشغل قبل إعادة المحاولة."),
@@ -44,6 +55,21 @@ INVISIBLE_MESSAGES = ("This cell holds an invisible sign, such as a hidden direc
                       "symbol. Retype it without that sign.",
                       "تحتوي هذه الخانة على علامة غير مرئية، مثل علامة اتجاه مخفية أو رمز يبدو فارغًا. "
                       "أعد كتابتها من دون هذه العلامة.")
+
+
+# Eldon #941 Low 3 (ERP-013 B2 item 7): a preview note, not a refusal.
+NAME_ROUTE_MESSAGES = ("This line names a record by its name. It goes to the record without a code that has this "
+                       "name, not to the record with a code and the same name.",
+                       "يذكر هذا السطر سجلًا باسمه، فيُنسب إلى السجل الذي لا رمز له بهذا الاسم، لا إلى السجل "
+                       "الذي له رمز والاسم نفسه.")
+
+# ERP-013 B2 item 3: the books refused, but did not say which row or field; added to the message, never guessed.
+NOT_NAMED_MESSAGES = {
+    ("field",): ("The books did not say which field they refused: check the whole row.",
+                 "لم تذكر الدفاتر أي حقل رفضته: راجع السطر كله."),
+    ("rows", "field"): ("The books did not say which row or field they refused: check the whole list.",
+                        "لم تذكر الدفاتر أي سطر أو حقل رفضته: راجع القائمة كلها."),
+}
 
 
 class ImportFailure(Exception):
@@ -73,6 +99,9 @@ class ImportFailure(Exception):
             en, ar = STOCK_PRICE_MESSAGES  # quantity never has currency decimals: only the price check says qty
         if self.where is not None and self.where.get("invisible") is True:
             en, ar = INVISIBLE_MESSAGES
+        not_named = NOT_NAMED_MESSAGES.get(tuple((self.where or {}).get("not_named") or ()))
+        if not_named:
+            en, ar = f"{en} {not_named[0]}", f"{ar} {not_named[1]}"
         result = {"code": self.code, "messages": {"en": en, "ar": ar},
                 "ar_review": "unreviewed_arabic"}
         if self.report_counts is not None:

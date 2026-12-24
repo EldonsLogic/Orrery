@@ -6,10 +6,16 @@ transaction (database.py:451-457), so it never runs inside an import. Keys and i
 from __future__ import annotations
 
 T = "ce_import_"
+# B2 item 8: the layout of these tables, and the business-key rules of backend.KEY_RULES_VERSION (copied here,
+# because this module may not import the importer; a test pins the two equal). Read before any use.
+SCHEMA_VERSION = "1"
+KEY_RULES_VERSION = "1"
+STORE_VERSIONS = {"schema": SCHEMA_VERSION, "key_rules": KEY_RULES_VERSION}
 _BIN = "CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 _ID = f"VARCHAR(140) {_BIN} NOT NULL"
 TABLES = {
     "lock": f"name VARCHAR(20) {_BIN} NOT NULL PRIMARY KEY",
+    "meta": f"name VARCHAR(20) {_BIN} NOT NULL PRIMARY KEY, value VARCHAR(40) {_BIN} NOT NULL",
     "records": f"""tenant_id {_ID}, company {_ID}, entity VARCHAR(20) {_BIN} NOT NULL, key_sha CHAR(64) NOT NULL,
         business_key LONGTEXT {_BIN} NOT NULL, docname {_ID}, row_json LONGTEXT NOT NULL,
         PRIMARY KEY (tenant_id, company, entity, key_sha)""",
@@ -43,4 +49,10 @@ def ensure_tables():
     for name, columns in TABLES.items():
         frappe.db.sql_ddl(f"CREATE TABLE IF NOT EXISTS `{T}{name}` ({columns}) ENGINE=InnoDB")
     frappe.db.sql(f"INSERT IGNORE INTO `{T}lock` (name) VALUES ('importer')")
+    stamped = frappe.db.sql(f"SELECT 1 FROM `{T}meta` LIMIT 1")
+    used = any(frappe.db.sql(f"SELECT 1 FROM `{T}{name}` LIMIT 1") for name in TABLES if name not in {"lock", "meta"})
+    if not stamped and not used:
+        # Only an empty store is stamped: one with rows and no versions was made by older code and stays refused.
+        for name, value in STORE_VERSIONS.items():
+            frappe.db.sql(f"INSERT INTO `{T}meta` (name, value) VALUES (%s, %s)", (name, value))
     frappe.db.commit()  # install/migrate hook, outside any import transaction

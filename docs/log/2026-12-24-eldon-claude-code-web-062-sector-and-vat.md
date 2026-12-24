@@ -26,9 +26,20 @@ A finished one stays finished, with the same plan, digest and approval; its page
 - What would leave for the AI: one more entry in the list of questions and one more id in the reply schema. The instructions are the same.
 - A need has no price: the quote lists it as a part we have no price for.
 
+## Three points from the second read of the owner's-words change
+1. Without the AI, "50 thousand", "1.5 million", "2 months", "not 3" and "3?" were stored as 50, 1.5, 2, 3 and 3. The question is asked again, in English and Arabic.
+2. A VAT number is listed in the owner's whole sentence; the other numbers in it are left out. Two older tests expected the number alone and changed: `test_a_number_that_was_taken_out_is_not_in_the_sentence_and_the_model_gets_the_same_message` and `test_a_vat_number_is_kept_and_nothing_else_is_guessed_when_the_ai_fails`.
+3. Without the AI, "yes, next year", "we left Egypt" and "anyone but the owner" are asked again.
+
+Also: while the AI is down the chat shows 50,000 and not 50,000.0.
+Every text in the tests against every question (64,575 pairs), before and after these points: 58,832 requests to the AI, none differs; every answer that code reads differently is now asked again.
+
+## Practice company (scratch merge with the QA-009 branch)
+45 plans, each with its sample month, its practice run and the run after every waiting document is approved. Registered, not sure and not answered: the whole output is the same. Not registered: the build has one part and one report less; every figure of the month is the same.
+
 ## Files touched
-- services/discovery: `questions.json` (`q_sector`), `sector_needs.json` (new), `interview/extract.py`, `interview/apply_answers.py`, `gap_analysis/analyse.py`, READMEs, tests
-- services/studio: `sector.py` (new), `apphost.py`, `origins.py`, `review.py`, `decide.py`, labels, README, tests
+- services/discovery: `questions.json` (`q_sector`), `sector_needs.json` (new), `interview/extract.py`, `interview/apply_answers.py`, `interview/free_text.py`, `gap_analysis/analyse.py`, READMEs, tests
+- services/studio: `sector.py` (new), `apphost.py`, `origins.py`, `review.py`, `decide.py`, `talk.py`, labels, README, tests
 - web/app: `components/origins/NotCovered.tsx` (new), `blueprint/notCovered.ts` (new), both live screens, messages in English and Arabic
 - docs/decisions/ADR-0139 (Proposed): the number of questions
 

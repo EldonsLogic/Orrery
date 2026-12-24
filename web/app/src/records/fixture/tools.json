@@ -816,8 +816,8 @@
       "owner"
      ],
      "labels": {
-      "ar": "اعتماد",
-      "en": "Approve"
+      "ar": "اعتماد الطلب الكبير",
+      "en": "Approve large order"
      }
     },
     {

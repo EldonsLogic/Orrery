@@ -649,7 +649,7 @@ def test_a_lost_finding_alert_does_not_stop_the_rest_of_the_job():  # L3
 
 
 def test_system_exit_in_one_job_does_not_stop_the_next():  # L4
-    s, _, alerts = _setup()
+    s, _, alerts = _setup(collector_limit_seconds=30)  # if the error were lost, the test would wait this long
 
     def leave(ctx):
         raise SystemExit(1)
@@ -657,17 +657,21 @@ def test_system_exit_in_one_job_does_not_stop_the_next():  # L4
     s.enrol("t1", "a", "R-PAY", leave)
     s.enrol("t2", "a", "R-PAY", good)
     assert s.tick() == {("t1", "a", "R-PAY"): "failed", ("t2", "a", "R-PAY"): "ok"}
-    assert len(calls) == 1 and alerts.kinds("t1") == ["job_failed"]
+    assert len(calls) == 1 and [(k, d["error"]) for k, d in alerts] == [("job_failed", "SystemExit")]
 
 
-def test_keyboard_interrupt_still_stops_the_tick():  # L4: an operator can still stop it
+def test_keyboard_interrupt_still_stops_the_tick(monkeypatch):  # L4: an operator's Ctrl-C reaches the waiting tick
     s, _, _ = _setup()
+    good, calls = _findings([])
 
-    def stop(ctx):
+    def stop(*_):
         raise KeyboardInterrupt
-    s.enrol("t1", "a", "R-PAY", stop)
+    s.enrol("t1", "a", "R-PAY", _findings([])[0])
+    s.enrol("t2", "a", "R-PAY", good)
+    monkeypatch.setattr(s._turn, "wait_for", stop)
     with pytest.raises(KeyboardInterrupt):
         s.tick()
+    assert calls == []
     assert s.lease.acquire("t1", "a", 0, 1) is not None  # the lease was released
 
 

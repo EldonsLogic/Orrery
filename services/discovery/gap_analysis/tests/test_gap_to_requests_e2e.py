@@ -67,7 +67,7 @@ def test_each_emitted_kind_is_accepted_by_the_pipeline(kind):
     assert reqs, f"analyse() emitted no {kind} request"
     assert kind in pipeline.KINDS, f"the pipeline does not accept '{kind}'"
     system = ComponentRequests(_Drafter(), _Library(), owner_github="example-owner", min_tenants=1,
-                               integrity_key=b"test-integrity-key", host_now=lambda: "2026-11-20T12:30:00Z")
+                               integrity_key=b"test-integrity-key-of-32-bytes-or-more", host_now=lambda: "2026-11-20T12:30:00Z")
     for n, g in enumerate(reqs):
         out = system.intake(g, Principal("tenant-aaa1", "discovery-agent", (), f"sess-{n}"), "2026-11-20T10:00:00Z")
         if kind in EXPECTED:

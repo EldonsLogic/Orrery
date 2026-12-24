@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, TextField } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
@@ -20,14 +20,14 @@ const isolate = (v: string): string => `\u2068${v}\u2069`; // keep untrusted tex
  * network here. All customer- or document-derived text is a React text child (never HTML); sentences are label keys.
  * Not wired to the live host until Q-544 and Q-505 are settled.
  */
-export function OwnerApprovalView(props: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null }) {
+export function OwnerApprovalView(props: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode }) {
   const v = props.view;
   // The form and its status belong to one review: a different tenant, Blueprint or digest remounts the screen, so a
   // status, a pending call's result or a choice from the earlier review can never show on the new one.
   return <ApprovalScreen key={JSON.stringify([v.tenantId, v.blueprintId, v.blueprintDigest, v.quoteDigest])} {...props} />;
 }
 
-function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null }) {
+function ApprovalScreen({ view, port, initialChoice = null, origins }: { view: ReviewModel; port: ApprovalPort; initialChoice?: DecisionKey | null; origins?: ReactNode }) {
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
   const say = (key: string, values?: Record<string, string | number>) => {
@@ -224,6 +224,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       </header>
       <div className={styles.layout}>
       <div className={styles.doc}>
+      {origins}
       {view.sections.map((s) => (
         <section key={s.id} aria-labelledby={`oa-${s.id}`} className={styles.section}>
           <h2 id={`oa-${s.id}`} className={styles.sectionTitle}>{say(s.labelKey)}</h2>

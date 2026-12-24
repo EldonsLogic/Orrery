@@ -14,7 +14,7 @@
           "rate": "0.05",
           "valid_from": "2018-01-01",
           "valid_to": null,
-          "evidence": "VERIFIED-OFFICIAL",
+          "evidence": "UNVERIFIED",
           "source": {
             "title": "Federal Decree-Law No. 8 of 2017 on Value Added Tax and its amendments, English, as published by the Ministry of Finance, marked not an official translation",
             "rate_article": "Art. 3 (p. 8): a standard rate of 5% Tax shall be imposed on any supply or Import",
@@ -22,7 +22,7 @@
             "url": "https://tax.gov.ae/Datafolder/Files/Legislation/2025/Federal%20Decree-Law%20No.%208%20of%202017%20and%20amendments%20-%20publishing%2028%2011%202025.pdf",
             "sha256": "264ef5003e5d5c79107ccf130ac60485bd6c69a06fc59957166ecbf49215f120",
             "accessed": "2026-12-24",
-            "note": "The Arabic text, the binding language, was not read: one search of tax.gov.ae and mof.gov.ae on 2026-12-24 found no link to its file. The lawyer confirms before this file may be marked reviewed (RULES 33)."
+            "note": "UNVERIFIED: the English text read is marked not an official translation, and the Arabic text, the binding language, was not read (one search of tax.gov.ae and mof.gov.ae on 2026-12-24 found no link to its file). The label may become VERIFIED-OFFICIAL only once the lawyer has read the Arabic text; the lawyer confirms before this file may be marked reviewed (RULES 33)."
           }
         }
       ]

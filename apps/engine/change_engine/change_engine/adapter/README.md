@@ -79,10 +79,12 @@ Two more rules, read on the engine at plan, at the readiness check and on execut
   order (a choice an earlier `option.add` adds counts; a choice taken away while it is the default does not pass). A
   yes/no default passes only unset, true, false, 0, 1, '0' or '1'. A `set_property` is also judged on its `before`, and
   the plan walks the stored inverse after the forward, so neither compensation nor rollback writes a default that is no
-  longer a choice. A yes/no default "on" is written as 1 (the engine reads the word "True" as 0). A restore (a
-  `field.add`, or a field of an `entity.add`, that the engine still holds) writes `hidden`, `reqd` and `read_only`,
-  never the default, so it is judged on the field the engine holds by the engine's own rule (slice 3): an older yes/no
-  default "True", which the engine reads as 0, is put back; a choice default outside the choices is still refused.
+  longer a choice. A `field.add` or `entity.add` whose field the engine still holds only puts that field back; it writes
+  no default, so its default is not judged. A yes/no default "on" is written as 1 (the engine reads the word "True" as 0).
+  The field the engine holds (for `entity.add`, under its `custom_` name or natively under the bare id) is checked by
+  the engine's own rule at plan and readiness (slice 3; the engine checks every field of the type on each save): an
+  older yes/no default "True" or "yes", which the engine reads as 0, goes back; a choice default outside the choices is
+  still refused.
 - **No undo the engine would refuse.** `field.quarantine` of a field, and `entity.quarantine` of a mapped entity with a
   field, whose type has no engine type (an older site took `/type` = `attachment` and wrote nothing) are refused at plan,
   judged on the record's element.

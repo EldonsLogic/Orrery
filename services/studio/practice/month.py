@@ -85,10 +85,7 @@ def _names(entries, where: str) -> dict:
 def _vat(total: int, rate: Decimal, included: bool) -> int:
     """VAT in minor units on a whole document: rounded once per document (the engine's rule, ADR-0125 and the ERP-014 tests),
     half away from zero (ADR-0033). The expected side only: the stand-in works its own VAT out."""
-    with localcontext(CTX):
-        if not included:
-            return round_half_up(Decimal(total) * rate)
-    share = Fraction(total) * Fraction(rate) / (1 + Fraction(rate))
+    share = Fraction(total) * Fraction(rate) / (1 + Fraction(rate) if included else 1)
     halved = (2 * abs(share.numerator) + share.denominator) // (2 * share.denominator)
     return halved if share >= 0 else -halved
 
@@ -148,6 +145,8 @@ def check_month(month, plan: dict) -> SimpleNamespace:
     _need(isinstance(tax, dict) and tax.get("code") in ("ZERO", "VAT"), "tax")
     rate = Decimal(_number(tax.get("rate"), RATE, "tax rate", zero=True))
     _need(rate == 0 if tax["code"] == "ZERO" else registered, "tax without registration")
+    planned = vat.get("defaultRatePercent") if registered else 0
+    _need(planned is None or rate * 100 == planned, "tax rate of another plan")   # both sides use this rate, so no comparison finds a wrong one
     said = month.get("prices_include_vat", included)
     _need(isinstance(said, bool) and (rate == 0 or said == included), "prices with VAT")   # the month must follow the plan
     people = {"in": _names(month.get("customers"), "customers"), "out": _names(month.get("suppliers"), "suppliers")}
@@ -334,6 +333,8 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     if (not isinstance(approved, (list, tuple)) or len(approved) > MAX_DOCS or not all(isinstance(i, str) and i in waiting for i in approved)
             or len(set(approved)) != len(approved)):
         raise PracticeError("PRACTICE-RELEASE", "approved ids")
+    if any(sample.docs[i]["against"] in postings and sample.docs[i]["against"] not in approved for i in approved):
+        raise PracticeError("PRACTICE-RELEASE", "approve the invoice before its payment")
     posted = {postings[i] for i in approved if i in postings}   # an order posts nothing: releasing it only takes it off the list
     for source in sorted(posted):
         if port.post_approved(drafts[source])["status"] != "ok":

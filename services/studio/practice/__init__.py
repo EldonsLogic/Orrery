@@ -37,7 +37,7 @@ def _run(blueprint: dict, month: dict, approved, with_build: bool) -> dict:
         # Type and place only, on the server: an error text can repeat a customer's words.
         _LOG.error("practice run failed type=%s at=%s", type(exc).__name__,
                    " > ".join(f"{f.name}:{f.lineno}" for f in traceback.extract_tb(exc.__traceback__)))
-        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from exc
+        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from None
 
 
 def practise(blueprint: dict, month: dict) -> dict:

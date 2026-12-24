@@ -70,6 +70,9 @@ jobs:
         run: python3 scripts/check_licences.py
       - name: Export allowlist check (ADR-0074 rule 5, QA-030)
         run: python3 scripts/check_export_allowlist.py
+      - name: Every dependency file is watched and audited (INF-006)
+        # Here and not only in Tests: a pull request that only adds a lockfile does not select the scripts suite.
+        run: python3 -m unittest scripts.tests.test_dependency_updates
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'

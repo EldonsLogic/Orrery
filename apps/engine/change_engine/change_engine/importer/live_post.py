@@ -1,0 +1,179 @@
+"""ERP-013 slice B: post one approved opening through the engine's own documents, then compare.
+
+Called once per apply, inside the caller's transaction, after the masters. The engine computes every
+ledger, stock and payment-ledger row; this module only fills documents with the approved figures and
+reads the ledger back. Engine documents are submitted with `_submit()`, frappe's own submit
+(document.py:1253-1255): the journal entry and stock reconciliation override `submit()` to queue above
+100 lines (journal_entry.py:191-195, stock_reconciliation.py:1326-1338; the job calls `submit()`,
+submission_queue.py:95), so here they post in the foreground of this one transaction. The opening invoice tool is never used: from 50 rows it queues and commits.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from .errors import ImportFailure
+from .validation import RATE_PRECISION, derived_rate
+
+CONTROL = {"Receivable", "Payable", "Stock"}
+
+
+def _dec(value) -> Decimal:
+    return Decimal(str(value))
+
+
+def journal_lines(tb_rows, docname, temporary):
+    """Opening entry lines: every non-control line as approved, plus the temporary account's offset.
+
+    Control lines (receivable, payable, stock) come only from their subledger documents, so the offset is
+    their net; with an approved, balanced trial balance the temporary account then nets to zero.
+    """
+    lines, control_net = [], Decimal(0)
+    for _, row in tb_rows:
+        debit, credit = _dec(row["debit"]), _dec(row["credit"])
+        if row["account_type"] in CONTROL:
+            control_net += debit - credit
+        elif debit or credit:
+            lines.append({"account": docname(row["account"]), "debit_in_account_currency": str(debit),
+                          "credit_in_account_currency": str(credit)})
+    if control_net:
+        lines.append({"account": temporary, "debit_in_account_currency": str(max(control_net, Decimal(0))),
+                      "credit_in_account_currency": str(max(-control_net, Decimal(0)))})
+    return lines
+
+
+def expected_ledger(tb_rows, docname, temporary):
+    """What the ledger must show per account for this batch: the approved net, and zero on temporary."""
+    expected = {temporary: Decimal(0)}
+    for _, row in tb_rows:
+        net = _dec(row["debit"]) - _dec(row["credit"])
+        if net:
+            expected[docname(row["account"])] = expected.get(docname(row["account"]), Decimal(0)) + net
+    return expected
+
+
+def compare_ledger(expected, actual):
+    """Return the accounts whose ledger differs from the approved figure (nothing is repaired)."""
+    accounts = set(expected) | set(actual)
+    return sorted(a for a in accounts if expected.get(a, Decimal(0)) != actual.get(a, Decimal(0)))
+
+
+def _invoice(kind, company, row, party, account, temporary, cost_center, uom, label="Opening Invoice Item"):
+    """The opening tool's own invoice shape (opening_invoice_creation_tool.py get_invoice_dict), one per row
+    with its own control account (Q-554); the importer refused two rows for one party and account."""
+    sales = kind == "AR"
+    return {"doctype": "Sales Invoice" if sales else "Purchase Invoice", "company": company,
+            "customer" if sales else "supplier": party, "debit_to" if sales else "credit_to": account,
+            "posting_date": row["posting_date"], "due_date": row["posting_date"], "set_posting_time": 1,
+            "is_opening": "Yes", "is_pos": 0, "update_stock": 0, "disable_rounded_total": 1,
+            "currency": row["currency"], "cost_center": cost_center,
+            "items": [{"item_name": label, "description": label, "qty": 1,
+                       "rate": str(row["amount"]), "uom": uom, "conversion_factor": 1, "cost_center": cost_center,
+                       "income_account" if sales else "expense_account": temporary}]}
+
+
+def post_opening(backend, plan, pending):
+    """Post the held lines; return the vouchers made. Any refusal raises and the caller rolls back."""
+    f, tenant, company = backend.frappe, plan["tenant_id"], plan["company"]
+    temporary = backend._temporary_account(company)
+    cost_center = f.db.get_value("Company", company, "cost_center")
+    uom = f.db.get_single_value("Stock Settings", "stock_uom") or "Nos"
+    label = f._("Opening Invoice Item")  # the engine's own translated line text, as its opening tool uses
+
+    def docname(value, target="Account"):
+        return backend._docname(tenant, company, target, value)
+
+    vouchers = []
+
+    def submit(where, doc):
+        doc = backend._engine_call(where, lambda: f.get_doc(doc).insert())
+        backend._engine_call(where, doc._submit)
+        vouchers.append([doc.doctype, doc.name])
+        return doc
+
+    for kind, party_target in (("AR", "Customer"), ("AP", "Supplier")):
+        for index, row in pending.get(kind, []):
+            where = {"list": kind, "rows": [index]}
+            party = docname(row["customer" if kind == "AR" else "supplier"], party_target)
+            submit(where, _invoice(kind, company, row, party, docname(row["account"]), temporary, cost_center, uom,
+                                   label))
+    stock = pending.get("Stock", [])
+    if stock:
+        items = []
+        # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
+        # Document.precision, document.py:2926-2952: the field's own, else the site's float precision, else 3).
+        # A finer quantity would post a different value and fail the compare with no row named: refused first.
+        qty_places = f.new_doc("Stock Reconciliation Item").precision("qty")
+        for index, row in stock:
+            if qty_places is None or -_dec(row["qty"]).normalize().as_tuple().exponent > qty_places:
+                raise ImportFailure("IMP-NUMBER", where={"list": "Stock", "rows": [index], "field": "qty"})
+            warehouse = docname(row["warehouse"], "Warehouse")
+            # The engine books stock on the warehouse's account, not on the row: they must be the same account.
+            booked = backend._engine_call({"list": "Stock", "rows": [index]}, lambda: _warehouse_account(f, warehouse))
+            if booked != docname(row["account"]):
+                raise ImportFailure("IMP-RECONCILE", where={"list": "Stock", "rows": [index], "field": "account"})
+            rate = derived_rate(_dec(row["qty"]), _dec(row["amount"]), RATE_PRECISION,
+                                currency_precision=plan["currency_precision"])
+            items.append({"item_code": docname(row["item_code"], "Item"), "warehouse": warehouse,
+                          "qty": str(row["qty"]), "valuation_rate": str(rate)})
+        submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company, "purpose": "Opening Stock",
+                                   "posting_date": plan["posting_date"], "set_posting_time": 1,
+                                   "expense_account": temporary, "cost_center": cost_center, "items": items})
+    tb_rows = pending.get("TrialBalance", [])
+    lines = journal_lines(tb_rows, docname, temporary)
+    if lines:
+        for line in lines:
+            line["cost_center"] = cost_center
+        submit({"list": "TrialBalance"}, {"doctype": "Journal Entry", "voucher_type": "Opening Entry",
+                                          "is_opening": "Yes", "company": company,
+                                          "posting_date": plan["posting_date"], "accounts": lines})
+    _check_posted(backend, company, tb_rows, docname, temporary, vouchers)
+    return vouchers
+
+
+def _warehouse_account(f, warehouse):
+    """The account the engine books this warehouse's stock on, read through frappe only (ADR-0080 point 2).
+
+    Same order as the pinned erpnext 15.129.2 `get_warehouse_account` (erpnext/stock/__init__.py:78-106), with
+    no stock account map passed: (1) the warehouse's own account (:79); (2) the nearest warehouse of the same
+    company whose range holds it and that has an account, `lft <= lft and rgt >= rgt`, nearest first (:80-97);
+    (3) the company's default inventory account (:99-100, :118-119). Its last guess, the company's only stock
+    account (:102-107), is not certain and is not taken: None, and the caller refuses (IMP-RECONCILE).
+    """
+    rows = f.db.sql("SELECT account, parent_warehouse, lft, rgt, company FROM `tabWarehouse` WHERE name=%s",
+                    (warehouse,), as_dict=True)
+    if len(rows) != 1:
+        return None
+    wh = rows[0]
+    if wh["account"]:
+        return wh["account"]
+    if wh["parent_warehouse"]:
+        nearest = f.db.sql("""SELECT account FROM `tabWarehouse` WHERE lft <= %s AND rgt >= %s AND company = %s
+            AND account IS NOT NULL AND IFNULL(account, '') != '' ORDER BY lft DESC LIMIT 1""",
+                           (wh["lft"], wh["rgt"], wh["company"]))
+        if nearest:
+            return nearest[0][0]
+    if wh["company"]:
+        return f.db.get_value("Company", wh["company"], "default_inventory_account") or None
+    return None
+
+
+def _check_posted(backend, company, tb_rows, docname, temporary, vouchers):
+    """Before the commit: ledger per account equals the approved trial balance; nothing waits for a job.
+
+    Only this batch's vouchers count, by type, number and company (L1): another document's ledger rows never
+    make up for a missing or wrong one.
+    """
+    f = backend.frappe
+    pairs = vouchers or [["", ""]]
+    match = " OR ".join(["(voucher_type=%s AND voucher_no=%s)"] * len(pairs))
+    rows = f.db.sql(f"""SELECT account, CAST(SUM(debit) - SUM(credit) AS CHAR) AS net FROM `tabGL Entry`
+        WHERE company=%s AND ({match}) AND is_cancelled=0 GROUP BY account""",
+                    [company, *(v for pair in pairs for v in pair)], as_dict=True)
+    actual = {r["account"]: Decimal(r["net"]) for r in rows}
+    if compare_ledger(expected_ledger(tb_rows, docname, temporary), actual):
+        raise ImportFailure("IMP-RECONCILE", where={"list": "TrialBalance"})
+    names = [name for _, name in vouchers] or [""]
+    marks = ",".join(["%s"] * len(names))
+    for doctype, field in (("Repost Item Valuation", "voucher_no"), ("Submission Queue", "ref_docname")):
+        if f.db.sql(f"SELECT 1 FROM `tab{doctype}` WHERE `{field}` IN ({marks}) LIMIT 1", names):
+            raise ImportFailure("IMP-RECOVERY")  # the engine would finish this later: not all or nothing

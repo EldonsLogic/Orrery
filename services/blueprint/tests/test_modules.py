@@ -1159,6 +1159,7 @@ def _email_schema_errors(where, text):
     from jsonschema import Draft202012Validator
     schema = json.loads((REPO / "contracts" / "blueprint.schema.json").read_text(encoding="utf-8"))
     bp = example()
+    bp["meta"]["schemaVersion"] = schema["version"]  # the sample is a 0.1.0 document (ADR-0144)
     mkt = bp["modules"]["marketing"]
     if where == "fromName":
         mkt["channels"]["email"]["sender"]["fromName"]["en"] = text

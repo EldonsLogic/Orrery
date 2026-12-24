@@ -1,6 +1,6 @@
 # Blueprint versioning and migration
 
-Status: draft. Plan row BPL-021. Code: `services/blueprint/migrate/`. Contract: [blueprint.schema.json](../../contracts/blueprint.schema.json), rules in [contracts/README.md](../../contracts/README.md), lifecycle in [build-states.md](../../contracts/build-states.md).
+Status: draft. Plan rows BPL-021 and BPL-047 (ADR-0144 Proposed). Code: `services/blueprint/validator/versions.py` (the registry), `services/blueprint/migrate/` (the chain). Versions: [blueprint-versions.json](../../contracts/blueprint-versions.json). Contract: [blueprint.schema.json](../../contracts/blueprint.schema.json), rules in [contracts/README.md](../../contracts/README.md), lifecycle in [build-states.md](../../contracts/build-states.md).
 
 ## Three kinds of version
 
@@ -21,7 +21,8 @@ These are independent. A schema migration changes the encoding of a document, no
 - The framework, not the step, sets `meta.schemaVersion` after each hop. A step may not change `meta.revision`, `meta.id` or `meta.buildState` (`MIG-STEP-002`).
 - Each hop returns a change list (JSON pointer, add, remove or replace, before and after) so a reviewer can see exactly what moved.
 - Migrating a document already at the target is a no-op (idempotent) and returns a copy.
-- When the target is the schema's current version, the result is run through the validator. A result that fails is refused (`MIG-VALID-001`); no partial output.
+- The document is checked against the schema of its own version before the first step and after every step; the result also passes the whole validator. A document that fails, or a version without a schema, is refused (`MIG-VALID-001`); no partial output.
+- Today there is one step, 0.1.0 to 0.16.0, and it changes the label only: every Blueprint carried 0.1.0 while the contract file went on to 0.15.0.
 
 ### Revision decision
 A migration does not bump `meta.revision`. The revision counts approved business changes; a re-encoding is not one, and bumping it would make the diff between revisions show a change nobody decided. The cost is that two byte-different documents can share a revision, so anything that needs to detect the difference compares `schemaVersion` as well as the revision. ADR-0057 confirms this (Q-86); a control-plane migration marker can be added later without changing the rule.
@@ -39,13 +40,13 @@ A document written for an older compatible version stays valid; the chain still 
 
 ## How a schema change must ship
 
-One PR contains all of: the schema and its `version`; the validator update; a registered migration from the previous version (even if it only sets defaults); a fixture pair (old document, expected new document) under `services/blueprint/fixtures/`; tests that run the chain, check idempotence and validate the result; an ADR for any breaking change; the updated `CURRENT_SCHEMA_VERSION`. CI should fail when the schema version moves without a new step.
+One PR contains all of: the schema and its `version`; the validator update; a registered migration from the previous version (even if it only sets defaults); a copy of the old schema file under `contracts/blueprint-versions/` with its sha256 and a new row in `blueprint-versions.json`; a fixture pair (old document, expected new document) under `services/blueprint/fixtures/` when a step changes content; tests that run the chain, check idempotence and validate the result; an ADR for any breaking change. `CURRENT_SCHEMA_VERSION` follows the list. CI fails when the schema version moves without a row, a frozen copy or a step.
 
 ## Interaction with other parts
 
-- Diff ([blueprint diff](../../services/blueprint/README.md)): diffs are between revisions of one schema version. Migrate both sides to the same version first, then diff; a diff across schema versions is refused rather than guessed. A migration does not create a diff entry in the change engine's history.
+- Diff ([blueprint diff](../../services/blueprint/README.md)): diffs are between revisions of one schema version. Migrate both sides to the same version first, then diff; a diff across schema versions is refused (`BPD-INPUT-004`) rather than guessed. A migration does not create a diff entry in the change engine's history.
 - Compiler: consumers pin the schema versions they support and the control plane refuses to route a Blueprint to a compiler that does not support its `schemaVersion` (contracts/README.md, rule 7). The platform migrates a draft before compiling; the compiler never migrates on its own.
-- Validator: loads the schema for the target version. Today there is one schema file; selecting by version is Q-89.
+- Validator and every other reader: the schema is the one the document's `meta.schemaVersion` names (`versions.schema_of`, Q-89). A missing, malformed, unknown or newer version is refused (`BP-VER-001` to `BP-VER-003`). Accepting only the current version on production paths is an open point of ADR-0144.
 - Events: a migration performed by the platform is an audited action. The event type for it is not defined yet.
 
 ## Not covered

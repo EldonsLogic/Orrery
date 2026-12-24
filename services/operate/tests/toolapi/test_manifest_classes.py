@@ -164,6 +164,7 @@ def test_contract_enums_match_policy():
 def test_schemas_accept_new_fields_and_refuse_misuse(mini):
     js = pytest.importorskip("jsonschema")
     bp_v = js.Draft202012Validator(_schema("blueprint.schema.json"))
+    mini["meta"]["schemaVersion"] = _schema("blueprint.schema.json")["version"]  # the sample is a 0.1.0 document (ADR-0144)
     wf = mini["workflows"][0]
     wf["transitions"][0]["kind"] = "advance"
     assert list(bp_v.iter_errors(mini)) == []

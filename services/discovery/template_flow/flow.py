@@ -11,17 +11,22 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import pathing, values
+_BP = str(Path(__file__).resolve().parents[2] / "blueprint")
+if _BP not in sys.path:
+    sys.path.append(_BP)
+
+from validator.versions import VersionRefused, schema_of  # noqa: E402
+
+from . import pathing, values  # noqa: E402
 from .errors import (BATCH_LIMIT, EDIT_NOOP, EDIT_SHAPE, HISTORY_CHAIN, HISTORY_LIMIT, PATH_NOT_EDITABLE, REPLAY,
                      SCHEMA, SEMANTIC, STALE, STATE, FlowError)
 from .summary import build_summary, load_questions, load_registry
 
-REPO = Path(__file__).resolve().parents[3]
-SCHEMA_PATH = REPO / "contracts" / "blueprint.schema.json"
 MAX_BATCH = 50
 MAX_HISTORY = 1000
 EDIT_KEYS = {"id", "op", "pointer", "value", "baseHash"}
@@ -70,7 +75,10 @@ class TemplateFlow:
         self._clock = clock
         self._actor = actor
         self._semantic = semantic
-        sch = schema if schema is not None else json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        try:
+            sch = schema if schema is not None else schema_of(self._bp)
+        except VersionRefused as exc:
+            raise FlowError(SCHEMA, str(exc), "/meta/schemaVersion") from None
         self._validator = jsonschema.validators.validator_for(sch)(sch)
         self._registry = registry if registry is not None else load_registry()
         self._questions = questions if questions is not None else load_questions()

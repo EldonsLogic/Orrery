@@ -8,6 +8,7 @@ Open questions are in docs/open-questions.md (Q-86 onward). Design: docs/archite
 """
 from .core import (CURRENT_SCHEMA_VERSION, Issue, MigrationResult, OperatorGrant, Registry, StepRecord, REGISTRY, migrate,
                    register)
+from . import steps  # noqa: E402,F401  registers the real chain
 
 __all__ = ["migrate", "register", "Registry", "REGISTRY", "MigrationResult", "StepRecord", "Issue",
            "OperatorGrant", "CURRENT_SCHEMA_VERSION"]

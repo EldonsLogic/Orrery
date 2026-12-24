@@ -1,4 +1,4 @@
-"""Blueprint validator for contract 1 (contracts/blueprint.schema.json v0.1.0)."""
+"""Blueprint validator for contract 1. The schema is the one the document's meta.schemaVersion names (versions.py)."""
 from .defaults import DEFAULT_PACK_LOCALES, resolve_locale
 from .report import Issue, Report, ValidationContext
 from .validate import validate

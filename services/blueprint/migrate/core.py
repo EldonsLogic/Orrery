@@ -6,7 +6,8 @@ MIG-VER-004 downgrade requested                           MIG-PATH-001 no path (
 MIG-REG-001 bad registration (malformed, not upward)      MIG-REG-002 duplicate step from a version
 MIG-STATE-001 buildState is not draft and no flag         MIG-STEP-001 step raised or returned a non-object
 MIG-STEP-002 step touched meta.revision, id or buildState MIG-STEP-003 step set meta.schemaVersion itself
-MIG-VALID-001 migrated document fails the validator at the schema's current version
+MIG-VALID-001 the document fails the schema of its own version before the first step or after a step, or the result
+  fails the validator (a version without a schema in the registry fails too)
 MIG-STATE-002 allow_non_draft is not an OperatorGrant (BPL-047, Q-87)
 MIG-STATE-003 the control plane's verifier did not accept the OperatorGrant (or no verifier was supplied)
 MIG-STATE-004 a live Blueprint is not migrated with an OperatorGrant (refused; a stricter process is needed)
@@ -18,13 +19,15 @@ MIG-GRANT-001 (ValueError) an OperatorGrant is missing or has a malformed operat
 from __future__ import annotations
 
 import copy
-import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
-CURRENT_SCHEMA_VERSION = "0.1.0"  # equals contracts/blueprint.schema.json meta.schemaVersion const
-_VER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+from ._deps import (Report, VersionRefused, check_version, current_version, known_versions, parse_version, run_schema,
+                    schema_of, validate)
+
+CURRENT_SCHEMA_VERSION = current_version()  # the last row of contracts/blueprint-versions.json (Q-88)
+_VERSION_CODES = {"missing": "MIG-INPUT-001", "malformed": "MIG-VER-001", "unknown": "MIG-VER-002", "newer": "MIG-VER-003"}
 _PROTECTED = ("revision", "id", "buildState")
 # Pre-live frozen states (contracts/blueprint.schema.json meta.buildState minus draft and live). Anything else that is
 # not "draft" is refused, never treated as a known frozen state.
@@ -115,21 +118,17 @@ class MigrationResult:
         return self.ok and not self.steps
 
 
-def parse_version(v: Any) -> tuple | None:
-    if not isinstance(v, str) or len(v) > 32:
-        return None
-    m = _VER.match(v)
-    return tuple(int(x) for x in m.groups()) if m else None
-
-
 class Registry:
     """Steps keyed by from_version. One step leaves a version, so a path is a single chain: no branches, no cycles."""
 
-    def __init__(self, latest: str = CURRENT_SCHEMA_VERSION) -> None:
+    def __init__(self, latest: str = CURRENT_SCHEMA_VERSION, known: Iterable[str] = ()) -> None:
+        """`known`: versions that exist whether or not a step names them, so a forgotten step is a gap, not an
+        unknown version."""
         if parse_version(latest) is None:
             raise ValueError("MIG-REG-001 malformed latest version")
         self._steps: dict[str, tuple[str, Callable[[dict], dict]]] = {}
         self._base_latest = latest
+        self._known = {latest, *known}
 
     def register(self, from_version: str, to_version: str):
         """Decorator. The step takes a deep copy of the document and returns the migrated document. It must not set
@@ -153,7 +152,7 @@ class Registry:
         return max(vs, key=lambda v: parse_version(v))
 
     def known(self) -> set:
-        return {self._base_latest} | set(self._steps) | {t for t, _ in self._steps.values()}
+        return self._known | set(self._steps) | {t for t, _ in self._steps.values()}
 
     def path(self, start: str, target: str):
         """Steps from start to target, or an Issue. Walks the single chain; a hop that overshoots is a gap."""
@@ -170,7 +169,7 @@ class Registry:
         return chain
 
 
-REGISTRY = Registry()
+REGISTRY = Registry(known=known_versions())
 register = REGISTRY.register  # module-level decorator on the default registry
 
 
@@ -206,9 +205,26 @@ def _fail(*issues: Issue) -> MigrationResult:
     return MigrationResult(errors=sorted(issues))
 
 
+def _invalid(doc: dict, when: str, full: bool = False) -> list:
+    """Why the document does not fit the version it names: its schema, or the whole validator for the final one."""
+    try:
+        rep = Report()
+        if full:
+            rep = validate(doc)
+        else:
+            run_schema(doc, schema_of(doc), rep)
+    except VersionRefused as exc:
+        return [Issue("MIG-VALID-001", "/meta/schemaVersion", f"{when}: {exc}")]
+    except Exception as exc:
+        return [Issue("MIG-VALID-001", "/", f"{when}: validator could not run ({type(exc).__name__})")]
+    return [Issue("MIG-VALID-001", i.path, f"{when}: {i.code}: {i.message}") for i in rep.errors]
+
+
 def migrate(blueprint: Any, target_version: str | None = None, *, allow_non_draft: "OperatorGrant | None" = None,
             grant_verifier: "Callable[[OperatorGrant], bool] | None" = None, registry: Registry | None = None, validate_result: bool = True) -> MigrationResult:
-    """Migrate a copy of `blueprint` to `target_version` (default: latest). Never mutates the input, never raises."""
+    """Migrate a copy of `blueprint` to `target_version` (default: latest). Never mutates the input, never raises. The
+    document is checked against its schema before the first step and after every step. `validate_result=False` skips
+    these checks and is for tests with made-up versions only."""
     reg = registry or REGISTRY
     try:
         return _migrate(blueprint, target_version, allow_non_draft, grant_verifier, reg, validate_result)
@@ -222,23 +238,18 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
     if allow_non_draft is not None and (type(allow_non_draft) is not OperatorGrant  # exact type: a subclass could skip the checks
                                           or _grant_problem(allow_non_draft)):  # re-validated: __post_init__ can be skipped
         return _fail(Issue("MIG-STATE-002", "/", "allow_non_draft must be a well-formed OperatorGrant issued by the control plane"))
-    meta = blueprint.get("meta") if isinstance(blueprint, dict) else None
-    if not isinstance(meta, dict) or "schemaVersion" not in meta:
-        return _fail(Issue("MIG-INPUT-001", "/meta/schemaVersion", "document has no meta.schemaVersion"))
-    start = meta["schemaVersion"]
-    if parse_version(start) is None:
-        return _fail(Issue("MIG-VER-001", "/meta/schemaVersion", "schemaVersion is not X.Y.Z"))
+    try:
+        start = check_version(blueprint, reg.known())
+    except VersionRefused as exc:
+        return _fail(Issue(_VERSION_CODES[exc.kind], "/meta/schemaVersion", str(exc)))
+    meta = blueprint["meta"]
     if target is None:
         target = reg.latest
     elif parse_version(target) is None:
         return _fail(Issue("MIG-VER-001", "/", "target version is not X.Y.Z"))
     latest = parse_version(reg.latest)
-    if parse_version(start) > latest:
-        return _fail(Issue("MIG-VER-003", "/meta/schemaVersion", f"{start} is newer than the latest known version {reg.latest}"))
     if parse_version(target) > latest:
         return _fail(Issue("MIG-VER-003", "/", f"target {target} is newer than the latest known version {reg.latest}"))
-    if start not in reg.known():
-        return _fail(Issue("MIG-VER-002", "/meta/schemaVersion", f"{start} is not a known version"))
     if target not in reg.known():
         return _fail(Issue("MIG-VER-002", "/", f"target {target} is not a known version"))
     if parse_version(target) < parse_version(start):
@@ -262,6 +273,9 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
     if isinstance(chain, Issue):
         return _fail(chain)
     doc = copy.deepcopy(blueprint)
+    problems = _invalid(doc, f"before the first step, as {start}") if validate_result else []
+    if problems:
+        return _fail(*problems)
     records = []
     for frm, to, fn in chain:
         before = copy.deepcopy(doc)
@@ -277,16 +291,11 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
             if out["meta"].get(k) != before["meta"].get(k) or (k in before["meta"]) != (k in out["meta"]):
                 return _fail(Issue("MIG-STEP-002", f"/meta/{k}", f"step {frm}->{to} changed meta.{k}"))
         out["meta"]["schemaVersion"] = to
+        problems = _invalid(out, f"after step {frm}->{to}", full=to == target) if validate_result else []
+        if problems:
+            return _fail(*problems)
         records.append(StepRecord(frm, to, tuple(diff_changes(before, out))))
         doc = out
-    if validate_result and target == CURRENT_SCHEMA_VERSION:
-        try:
-            from ._deps import validate
-            rep = validate(doc)
-        except Exception as exc:
-            return _fail(Issue("MIG-VALID-001", "/", f"validator could not run ({type(exc).__name__})"))
-        if not rep.ok:
-            return _fail(*[Issue("MIG-VALID-001", i.path, f"{i.code}: {i.message}") for i in rep.errors])
     if frozen:  # last, so a failed migration never uses up a single-use grant
         try:
             accepted = verifier is not None and verifier(allow_non_draft) is True

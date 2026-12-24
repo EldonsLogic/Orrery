@@ -7,7 +7,8 @@ The contracts are the source of truth for how the five parts of the platform tal
 
 | # | Contract | File | Version |
 |---|---|---|---|
-| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.15.0 |
+| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.16.0 |
+| - | Blueprint schema versions: every value `meta.schemaVersion` can have and its schema file, older ones in `blueprint-versions/` (ADR-0144 Proposed; negative examples `examples/invalid/blueprint-schema-version-cases.json`, tests `tests/test_blueprint_versions.py`) | [blueprint-versions.json](blueprint-versions.json) | 0.1.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.3.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.6.0 |
 | - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.4.1 |
@@ -30,7 +31,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Report and department read routes (draft, ADR-0126 Proposed, Q-895; consumers `web/app/src/reports/httpPort.ts` and `web/app/src/departments/httpPort.ts`, producer OPR-046) | [report-routes.md](report-routes.md) | 0.1.0 |
 | - | Notification and live-update stream (draft, ADR-0097 Proposed; consumer `web/app/src/updates/`, producer OPR-027, tests `services/operate/tests/agui/test_updates_contract.py`) | [updates-stream.md](updates-stream.md) | 0.1.0 |
 
-Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas).
+Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/blueprint-current-version-minimal.json](examples/blueprint-current-version-minimal.json) (the smallest Blueprint at the current version), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas; a Blueprint against the version it names).
 Compiled-artifact samples: [examples/compiled-artifact-add-field.json](examples/compiled-artifact-add-field.json), [examples/compiled-artifact-add-workflow-state.json](examples/compiled-artifact-add-workflow-state.json), [examples/compiled-artifact-remove-field.json](examples/compiled-artifact-remove-field.json) (fictional; built from the example Blueprint with bpdiff hashes).
 
 ## Rules

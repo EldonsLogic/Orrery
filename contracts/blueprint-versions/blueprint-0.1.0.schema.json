@@ -1,0 +1,1614 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:blueprint:0.15.0",
+  "version": "0.15.0",
+  "title": "Blueprint",
+  "description": "Contract 1. The typed, versioned description of one tenant's business: entities, workflows, roles, approvals, reports, integrations, compliance, i18n, branding. The Blueprint is configuration, never code. Cross-reference rules that JSON Schema cannot express (ids resolve, locales covered, contrast passes) are enforced by the Blueprint validator in Part 2 and listed in x-validator-rules.",
+  "type": "object",
+  "required": ["meta", "company", "locations", "entities", "roles", "compliance", "i18n", "branding"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "meta": { "$ref": "#/$defs/meta" },
+    "company": { "$ref": "#/$defs/company" },
+    "locations": {
+      "description": "Branches and warehouses. Referenced by role scopes.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/location" },
+      "uniqueItems": true
+    },
+    "components": {
+      "description": "Components this tenant uses, with version ranges. Entity bindings must reference ids listed here. Resolved to exact versions at compile time.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/componentUse" }
+    },
+    "entities": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/entity" }
+    },
+    "workflows": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/workflow" }
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/role" }
+    },
+    "approvals": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/approvalRule" }
+    },
+    "reports": {
+      "description": "Reports and dashboards. They reference metrics from the semantic layer by id; they never contain SQL or formulas.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/report" }
+    },
+    "integrations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/integration" }
+    },
+    "compliance": { "$ref": "#/$defs/compliance" },
+    "i18n": { "$ref": "#/$defs/i18n" },
+    "branding": { "$ref": "#/$defs/branding" },
+    "assistants": {
+      "type": "array",
+      "maxItems": 32,
+      "description": "Optional (Blueprint 0.3.0; transition allowlist 0.4.0; ADR-0043). Department-scoped chat assistants: configuration of the one chat per department. An assistant has no identity or authority of its own; it acts only with the invoking user's role and scope.",
+      "items": { "$ref": "#/$defs/assistant" }
+    },
+    "modules": { "$ref": "#/$defs/modules" }
+  },
+  "x-messaging-connectors": ["msg.meta_whatsapp", "msg.meta_messenger", "msg.sms"],
+  "x-email-connectors": ["email.ses", "email.postmark", "email.sendgrid", "email.mailgun"],
+  "x-validator-rules": [
+    "company.locale fields are optional; each omitted field resolves from compliance.countryPack. The resolved locale is stored with the compiled artifact. workingHours.periods must not overlap and weekend days must not appear in workDays.",
+    "compliance.country must equal company.country and the countryPack id must match the country.",
+    "Every id is unique within its collection and every reference (entity, role, approval, report, component, location, metric, connector) resolves.",
+    "Every localizedText covers every locale in meta.locales.",
+    "Workflow graph: exactly one initial state per workflow, every state reachable, every non-final state has an outgoing transition.",
+    "Approval rule steps reference existing roles; a role cannot approve its own submission unless selfApproval is true and the owner role holds it.",
+    "A role scope dimension must exist in locations or be 'own_records' or 'company'.",
+    "Entity component bindings reference components listed in components and satisfy the manifest's requires and engine compatibility.",
+    "Fields with computed.function may only reference functions provided by a bound component (numbers come from code).",
+    "Branding: primary and accent colours pass WCAG AA against the surfaces of BOTH themes after token resolution (see docs/architecture/theming.md); otherwise auto-adjust or reject.",
+    "Branding assets: media type, size and sanitisation fields match the stored asset record.",
+    "branding.poweredBy.show=false requires the white-label entitlement on the tenant plan.",
+    "Compliance: when compliance.eInvoicing.mode is not 'none' for country SA, documentLanguages must contain 'ar' and company.vatNumber must be set.",
+    "Assistants (ADR-0043): roles resolve and belong to the department (or are owner or general manager); the department has at least one role; tools are in the tenant's generated tool set, agent-creatable, at most R2, and every R2 tool has confirm=true; at least one invoking role may call each tool; never approve, reject, submit, cancel, amend or delete verbs, approval.decide, blueprint tools, protected bank, contact or access tools, or writes other than create, update and export on ledger- or stock-class entities, with or without a tool set; a transition tool lists its allowed transitions, none an approve, reject or reversal move or one with its own approval rule; no tool is listed twice; memory tools need a memory scope; limits are within platform and plan caps; the instructions key resolves.",
+    "Modules (ADR-0079, BPL-060): a module is on for this company only when its key is present. Its component is listed in components and provides the capability <module>.module (BP-MOD-011); every concept entity resolves and has exactly one implementing component for its concept: the module component (which provides <module>.<concept>) or, for a shared concept listed in x-module-shared-concepts, a component providing one of the listed capabilities, never both; two concepts of one module never name the same entity (BP-MOD-012); every module role resolves and holds read on each required concept entity (listing a role grants nothing; BP-MOD-013). A report metric whose id starts with a module prefix (crm., projects., manufacturing., marketing.) needs that module on and must be in the module's metric list in contracts/blueprint-modules.md (BP-MOD-014). Without a registry the capability checks give a not-checked warning.",
+    "CRM (ADR-0079, BP-MOD-015): pipeline stage ids are unique and the order is the pipeline order; open stages have strictly increasing probabilityPercent; leadSources and lostReasons ids are unique.",
+    "Projects (ADR-0079): timeline and calendar fields are date or datetime fields of the view's concept entity (BP-MOD-002). BP-MOD-016 (BPL-060, #396 review): task status and view ids are unique; every board column lists task status ids that resolve and each status sits in exactly one column of a board; visibleToRoles resolve and hold read on that entity. timesheets.invoicingComponent is listed in components and, when the registry is known, is a rigid (certified) component whose manifest provides an invoicing capability such as core.sales_invoice.* (BP-MOD-003); with no registry it gives a not-checked warning.",
+    "Manufacturing (ADR-0079): warehouses reference locations of kind warehouse, workInProgress differs from finishedGoods and scrap differs from both (BP-MOD-004); the warehouse-to-account link is set only by the certified component, never by the Blueprint. Stock moves are posted by the engine's Stock Entry (material transfer, material consumption, manufacture) and the subcontracting receipt, not by the work order or job card: Stock Entry is component-only (no concept, entity or permission in the Blueprint), Tier 3, stock-class (ADR-0037), human floor on submit and cancel (ADR-0027). The subcontracting receipt is a concept: Blueprint roles may hold submit and cancel on its entity, that role grant is the human floor (ADR-0027) for initiation only, and the certified component does the posting; the action-policy table still applies on top: submit is R2 (approval above a tenant limit) and cancelling a submitted receipt is R4 (a second, different, eligible human approves, with step-up). BP-MOD-017 (BPL-060, the validator emits an error for each of these): no Blueprint entity implements the manufacturing component outside its concepts, the rigid fields stay refused on an entity that still implements the component after its concept is unbound (BP-MOD-001 as well), subcontracting needs a listed component providing purchase orders (a not-checked warning without a registry), and submit and cancel on the subcontracting receipt entity come only from Blueprint roles (no assistant tool other than get, list, create, update or export on it, and every workflow move on it names Blueprint roles), with at least one role holding submit when subcontracting is enabled. BP-MOD-018 (Q-421): a manufacturing module whose provenance is not humanEdited and whose source is neither template nor manual is model-drafted and the validator emits an error (BP-MOD-018). Valuation, BOM costing, operating cost, scrap value and every posting are engine or certified-component logic: no Blueprint setting in this module object offers them, and no field on item, bom, their child_table rows or any other manufacturing-bound entity may declare the engine's own fields for them (valuation_rate, rm_cost_as_per, operating_cost, BOM line rate and amount; contracts/engine-rigid-fields.json, BP-MOD-001).",
+    "Marketing (ADR-0079): an enabled messaging channel names an integration that resolves, sends out (direction out or both) and whose connector is in x-messaging-connectors (BP-MOD-005). BP-MOD-006 (fail closed): a filter with a value whose audience, relation hop or field does not resolve, or that is on a phone or email field, or whose value looks like a phone number or email address, is refused; is_set and is_not_set carry no value. A presence test on a plain field id must resolve on the audience entity too (BPL-060): an undeclared field cannot be hidden, so it is refused rather than left unchecked for visibility; a dotted path, any op, hops through a declared relation or link field of the audience entity to an entity that exists. Field visibility (0.12.0, any op including presence): a filter on a computed field, a field in hiddenFields of a role in the segment's visibleToRoles, or a field whose own visibleToRoles lacks a role of the segment is refused, as is a filter when a role of the segment has no permission row on the audience entity or the hop target (a child_table target follows the parent's row); a bare relation id (no .field, any op) needs a permission row on the relation's target under the same child_table exemption, and when a relation and a link field share an id and point at different entities every segment role needs a row on both (0.14.0, #616 review Low 4 and Low 5); an unresolved audience is an error for any segment with a filter. BPL-060 (#398 review): modules.crm is on; modules.marketing.entities.campaign equals modules.crm.entities.campaign when both are set; segment ids are unique; visibleToRoles resolve (BP-MOD-019); when marketing is removed crm.campaign is rebound to the CRM component in the same change, because a shared concept owned by a module that is off has no owner (BP-MOD-012); no assistant lists a tool other than get, list or export on campaign or messaging_campaign records (BP-MOD-020). A marketing send goes only to a contact with a granted consent for that contact, channel, country and purpose marketing (DSC-022 section 6, MSG-005) and carries an unsubscribe route; a contact's own revoke (STOP) stays binding through every later tenant record until the contact's own opt-in; members without a contactRef are skipped; imports and segment membership never create consent; messaging sends use approved templates only. Campaign records are draft-only; a send is released only by an R3 approval, origin human with a required approvalId, bound to the frozen recipient list, the content hash and the schedule (any change voids it), and never agent-creatable (DSC-022 section 3, AP-MSG-03 proposed).",
+    "Marketing email (ADR-0079, BPL-066): channels.email.integration resolves to an integration whose connector is in x-email-connectors (DSC-025 ids) and whose direction is out or both (BP-MOD-007). Email templates: one variant per locale and every meta.locales locale covered; a saved block reference resolves to an emailBlocks entry of the same locale; a product block, inline or saved in emailBlocks, names a catalogue entity and fields of it of a plain display type (string, text, integer, decimal, money, percent, boolean, date, datetime, select), never a computed field or one hidden from any role, by hiddenFields or visibleToRoles (BP-MOD-008). A/B tests: variant sharePercent values sum to 100; templateId and every variant templateId resolve to an email template; winner metric clicks needs channels.email.tracking.clicks true (BP-MOD-009; opens is not a winner metric until Q-732). Send windows: from is earlier than to, and one window per country (BP-MOD-010). BPL-060: no assistant lists a tool other than get, list or export on email_campaign records (BP-MOD-020); product block fields are never contact identifier fields (BP-MOD-008); the entity bound to item implements the item concept and no other concept, so a product block shows a catalogue record (BP-MOD-021); with email templates, the platform text colour of the unsubscribe and footer blocks reaches WCAG AA 4.5:1 on both surfaces of both themes (BP-MOD-022; the renderer must also refuse a send when it does not, owed and UNVERIFIED until it exists). A marketing email goes only to a contact with a granted consent for that contact, channel email, country and purpose marketing (DSC-025 section 6, EML-004), the cross-channel STOP is proposed, not enforced yet (Q-725); it carries the RFC 8058 headers and the body unsubscribe link (EML-006); a send, and every A/B winner send, is released only by an R3 approval, origin human with a required approvalId, never agent-creatable; the engine's Email Campaign scheduler never sends a marketing email.",
+    "Module rigid zone (ADR-0079, BP-MOD-001): on an entity bound by a module concept (every modules.<key>.entities value, and every entity listing the module component with mode implements), and on every entity reached from it through child_table relations at any depth, no field id, no relation id and no component parameter key equals an engine rigid-zone field of that concept's engine record or its rows, listed in contracts/engine-rigid-fields.json (for example valuation_rate, rm_cost_as_per, billing_rate, tax_category, cost_center). A Blueprint never declares, overrides, renames or sets a default or options on those fields; the list is missing or a bound concept is not in it: refused (fail closed). Custom fields with any other name, money and percent included, are plain data: they never feed posting, valuation or tax."
+  ],
+  "x-module-shared-concepts": {
+    "crm.customer": ["core.customer.entities"],
+    "crm.campaign": ["marketing.campaign"],
+    "manufacturing.item": ["core.item.entities"]
+  },
+  "$defs": {
+    "modules": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "description": "Optional (Blueprint 0.5.0, ADR-0079). Engine-core modules this company opts into. A module is on when its key is present; absent means off. An empty object is refused: omit modules when no module is on. Each module binds its concept vocabulary to Blueprint entities and roles and names the component that implements it; settings carry configuration only, never formulas, posting or valuation logic.",
+      "properties": {
+        "crm": { "$ref": "#/$defs/crmModule" },
+        "projects": { "$ref": "#/$defs/projectsModule" },
+        "manufacturing": { "$ref": "#/$defs/manufacturingModule" },
+        "marketing": { "$ref": "#/$defs/marketingModule" }
+      }
+    },
+    "moduleRoles": {
+      "type": "object",
+      "required": ["manage"],
+      "additionalProperties": false,
+      "description": "Module role vocabulary. manage: the roles that the module's screens treat as managers; work: the roles they treat as workers; view: the roles they treat as viewers. Listing grants nothing: roles[].permissions and scope decide everything.",
+      "properties": {
+        "manage": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "work": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "view": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "moduleOption": {
+      "type": "object",
+      "required": ["id", "labels"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" }
+      }
+    },
+    "crmModule": {
+      "type": "object",
+      "description": "CRM on the engine's core CRM records plus framework records (Contact, Event, ToDo, Communication) (ADR-0076 item 20): leads, opportunities, customers, contacts, activities and the campaign link. Never the separate CRM app.",
+      "required": ["component", "entities", "roles", "pipeline", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "component": { "$ref": "#/$defs/componentId" },
+        "entities": {
+          "type": "object",
+          "required": ["opportunity", "customer"],
+          "additionalProperties": false,
+          "description": "Concept to Blueprint entity id: one entity per concept, by design. Shared concepts (x-module-shared-concepts) may be implemented by the owning component instead of the module component.",
+          "properties": {
+            "lead": { "$ref": "#/$defs/id" },
+            "opportunity": { "$ref": "#/$defs/id" },
+            "customer": { "$ref": "#/$defs/id" },
+            "contact": { "$ref": "#/$defs/id" },
+            "activity": { "$ref": "#/$defs/id" },
+            "campaign": { "$ref": "#/$defs/id" }
+          }
+        },
+        "roles": { "$ref": "#/$defs/moduleRoles" },
+        "pipeline": {
+          "type": "object",
+          "required": ["stages"],
+          "additionalProperties": false,
+          "properties": {
+            "stages": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 20,
+              "description": "Opportunity stages in pipeline order. At least one open stage, exactly one won and exactly one lost stage. An open stage has probabilityPercent strictly between 0 and 100.",
+              "items": {
+                "type": "object",
+                "required": ["id", "labels", "kind", "probabilityPercent"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "$ref": "#/$defs/id" },
+                  "labels": { "$ref": "#/$defs/localizedText" },
+                  "kind": { "enum": ["open", "won", "lost"] },
+                  "probabilityPercent": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Owner's estimate for weighted pipeline metrics; the metric itself is computed by code." }
+                },
+                "allOf": [
+                  { "if": { "properties": { "kind": { "const": "won" } } }, "then": { "properties": { "probabilityPercent": { "const": 100 } } } },
+                  { "if": { "properties": { "kind": { "const": "lost" } } }, "then": { "properties": { "probabilityPercent": { "const": 0 } } } },
+                  { "if": { "properties": { "kind": { "const": "open" } } }, "then": { "properties": { "probabilityPercent": { "minimum": 1, "maximum": 99 } } } }
+                ]
+              },
+              "allOf": [
+                { "contains": { "properties": { "kind": { "const": "open" } } } },
+                { "contains": { "properties": { "kind": { "const": "won" } } }, "maxContains": 1 },
+                { "contains": { "properties": { "kind": { "const": "lost" } } }, "maxContains": 1 }
+              ]
+            }
+          }
+        },
+        "leadSources": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/moduleOption" } },
+        "lostReasons": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/moduleOption" } },
+        "activityTypes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["call", "meeting", "visit", "email", "message", "note", "follow_up"] },
+          "description": "Activity kinds offered on leads and opportunities. message is sent only through a messaging connector integration."
+        },
+        "campaignLink": { "type": "boolean", "default": false, "description": "Leads and opportunities carry a campaign link. Needs entities.campaign." },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "allOf": [
+        { "if": { "properties": { "campaignLink": { "const": true } }, "required": ["campaignLink"] }, "then": { "properties": { "entities": { "required": ["campaign"] } } } },
+        { "if": { "properties": { "activityTypes": { "minItems": 1 } }, "required": ["activityTypes"] }, "then": { "properties": { "entities": { "required": ["activity"] } } } }
+      ]
+    },
+    "projectsModule": {
+      "type": "object",
+      "description": "Projects and boards (Blueprint 0.6.0) over the engine's core projects, tasks and timesheets. Board, timeline and calendar are view declarations over the same task records, not separate data.",
+      "required": ["component", "entities", "roles", "taskStatuses", "views", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "component": { "$ref": "#/$defs/componentId" },
+        "entities": {
+          "type": "object",
+          "required": ["project", "task"],
+          "additionalProperties": false,
+          "description": "Concept to Blueprint entity id.",
+          "properties": {
+            "project": { "$ref": "#/$defs/id" },
+            "task": { "$ref": "#/$defs/id" },
+            "timesheet": { "$ref": "#/$defs/id" },
+            "activity_type": { "$ref": "#/$defs/id" }
+          }
+        },
+        "roles": { "$ref": "#/$defs/moduleRoles" },
+        "taskStatuses": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 20,
+          "description": "The company's task statuses in order, each mapped to one engine task status. Overdue is derived by the engine from the end date and is never mapped.",
+          "items": {
+            "type": "object",
+            "required": ["id", "labels", "engineStatus"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "labels": { "$ref": "#/$defs/localizedText" },
+              "engineStatus": { "enum": ["open", "working", "pending_review", "completed", "cancelled"] }
+            }
+          },
+          "allOf": [
+            { "contains": { "properties": { "engineStatus": { "const": "open" } } } },
+            { "contains": { "properties": { "engineStatus": { "const": "completed" } } } }
+          ]
+        },
+        "views": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/projectsView" }
+        },
+        "timesheets": {
+          "type": "object",
+          "required": ["enabled"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "billable": { "type": "boolean", "default": false, "description": "Hours may be billed through a sales invoice. Needs enabled true and invoicingComponent. Rates and invoice amounts come from the engine and the certified invoicing component, never from the Blueprint." },
+            "invoicingComponent": { "$ref": "#/$defs/componentId", "description": "The certified invoicing component that bills the hours. Required when billable is true." }
+          },
+          "allOf": [
+            { "if": { "properties": { "billable": { "const": true } }, "required": ["billable"] }, "then": { "required": ["invoicingComponent"], "properties": { "enabled": { "const": true } } } }
+          ]
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "allOf": [
+        { "if": { "properties": { "timesheets": { "properties": { "enabled": { "const": true } } } }, "required": ["timesheets"] }, "then": { "properties": { "entities": { "required": ["timesheet"] } } } }
+      ]
+    },
+    "projectsView": {
+      "type": "object",
+      "required": ["id", "kind", "concept", "labels", "visibleToRoles"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["board", "timeline", "calendar", "list"] },
+        "concept": { "enum": ["task", "project"], "description": "Which module concept the view shows." },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "visibleToRoles": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" }, "description": "Rows are still limited by each viewer's scope." },
+        "board": {
+          "type": "object",
+          "required": ["columns"],
+          "additionalProperties": false,
+          "properties": {
+            "columns": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "description": "Columns in order. Moving a card to a column sets the card's task status to the column's first status.",
+              "items": {
+                "type": "object",
+                "required": ["id", "labels", "statuses"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "$ref": "#/$defs/id" },
+                  "labels": { "$ref": "#/$defs/localizedText" },
+                  "statuses": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+                }
+              }
+            },
+            "swimlanes": { "enum": ["none", "project", "assignee", "priority"], "default": "none" }
+          }
+        },
+        "timeline": {
+          "type": "object",
+          "required": ["startField", "endField"],
+          "additionalProperties": false,
+          "properties": {
+            "startField": { "$ref": "#/$defs/id" },
+            "endField": { "$ref": "#/$defs/id" },
+            "showDependencies": { "type": "boolean", "default": false }
+          }
+        },
+        "calendar": {
+          "type": "object",
+          "required": ["startField"],
+          "additionalProperties": false,
+          "properties": {
+            "startField": { "$ref": "#/$defs/id" },
+            "endField": { "$ref": "#/$defs/id" }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "board" } } }, "then": { "required": ["board"], "properties": { "concept": { "const": "task" } } }, "else": { "not": { "required": ["board"] } } },
+        { "if": { "properties": { "kind": { "const": "timeline" } } }, "then": { "required": ["timeline"] }, "else": { "not": { "required": ["timeline"] } } },
+        { "if": { "properties": { "kind": { "const": "calendar" } } }, "then": { "required": ["calendar"] }, "else": { "not": { "required": ["calendar"] } } }
+      ]
+    },
+    "manufacturingModule": {
+      "type": "object",
+      "description": "Manufacturing (Blueprint 0.7.0) on the engine's core BOM, work order, job card, routing and subcontracting records. Rigid-zone boundary: stock movements and their value post through deterministic engine logic; this object only selects which records and steps are used.",
+      "required": ["component", "entities", "roles", "warehouses", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "component": { "$ref": "#/$defs/componentId" },
+        "entities": {
+          "type": "object",
+          "required": ["item", "bom", "work_order"],
+          "additionalProperties": false,
+          "description": "Concept to Blueprint entity id. item is the inventory item master shared with stock.",
+          "properties": {
+            "item": { "$ref": "#/$defs/id" },
+            "bom": { "$ref": "#/$defs/id" },
+            "work_order": { "$ref": "#/$defs/id" },
+            "job_card": { "$ref": "#/$defs/id" },
+            "operation": { "$ref": "#/$defs/id" },
+            "workstation": { "$ref": "#/$defs/id" },
+            "routing": { "$ref": "#/$defs/id" },
+            "subcontracting_order": { "$ref": "#/$defs/id" },
+            "subcontracting_receipt": { "$ref": "#/$defs/id" }
+          }
+        },
+        "roles": { "$ref": "#/$defs/moduleRoles" },
+        "bom": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "multiLevel": { "type": "boolean", "default": true, "description": "Sub-assemblies may have their own BOM." },
+            "withOperations": { "type": "boolean", "default": false, "description": "BOMs list operations (needs operations.enabled)." }
+          }
+        },
+        "operations": {
+          "type": "object",
+          "required": ["enabled"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "description": "Operations, workstations and routings are used." },
+            "jobCards": { "type": "boolean", "default": false, "description": "Each work order operation gets a job card for time and quantity." }
+          }
+        },
+        "materialTransfer": { "enum": ["work_order", "job_card"], "default": "work_order", "description": "Raw materials move to work in progress against the work order, or per job card (needs job cards)." },
+        "batchFromWorkOrder": { "type": "boolean", "default": false, "description": "Finished goods batches are created from the work order for batch-tracked items." },
+        "warehouses": {
+          "type": "object",
+          "required": ["workInProgress", "finishedGoods"],
+          "additionalProperties": false,
+          "description": "Inventory touch points: location ids of kind warehouse; workInProgress, finishedGoods and scrap are three different warehouses. Each warehouse's ledger account is set only by the certified component.",
+          "properties": {
+            "workInProgress": { "$ref": "#/$defs/id" },
+            "finishedGoods": { "$ref": "#/$defs/id" },
+            "scrap": { "$ref": "#/$defs/id" }
+          }
+        },
+        "subcontracting": {
+          "type": "object",
+          "required": ["enabled"],
+          "additionalProperties": false,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "allOf": [
+        { "if": { "properties": { "operations": { "properties": { "enabled": { "const": true } } } }, "required": ["operations"] }, "then": { "properties": { "entities": { "required": ["operation", "workstation"] } } } },
+        { "if": { "properties": { "operations": { "properties": { "jobCards": { "const": true } }, "required": ["jobCards"] } }, "required": ["operations"] }, "then": { "properties": { "operations": { "properties": { "enabled": { "const": true } } }, "entities": { "required": ["job_card"] } } } },
+        { "if": { "properties": { "bom": { "properties": { "withOperations": { "const": true } }, "required": ["withOperations"] } }, "required": ["bom"] }, "then": { "required": ["operations"], "properties": { "operations": { "properties": { "enabled": { "const": true } } } } } },
+        { "if": { "properties": { "materialTransfer": { "const": "job_card" } }, "required": ["materialTransfer"] }, "then": { "required": ["operations"], "properties": { "operations": { "required": ["jobCards"], "properties": { "jobCards": { "const": true } } } } } },
+        { "if": { "properties": { "subcontracting": { "properties": { "enabled": { "const": true } } } }, "required": ["subcontracting"] }, "then": { "properties": { "entities": { "required": ["subcontracting_order", "subcontracting_receipt"] } } } }
+      ]
+    },
+    "marketingModule": {
+      "type": "object",
+      "description": "Marketing (Blueprint 0.8.0; email 0.9.0): segments, campaigns on the engine's core records, messaging campaigns sent only through the messaging connector (DSC-022) and email campaigns sent only through the email sending connector (DSC-025, BPL-066), with an email template library and A/B tests. Consent is not optional. The engine's Email Campaign scheduler never sends.",
+      "required": ["component", "entities", "roles", "consent", "channels", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "component": { "$ref": "#/$defs/componentId" },
+        "entities": {
+          "type": "object",
+          "required": ["campaign"],
+          "additionalProperties": false,
+          "description": "Concept to Blueprint entity id. campaign is shared with the CRM campaign link.",
+          "properties": {
+            "campaign": { "$ref": "#/$defs/id" },
+            "messaging_campaign": { "$ref": "#/$defs/id" },
+            "email_campaign": { "$ref": "#/$defs/id" }
+          }
+        },
+        "roles": { "$ref": "#/$defs/moduleRoles" },
+        "segments": {
+          "type": "array",
+          "maxItems": 50,
+          "description": "Saved audiences. Filters are guards over the audience entity (AND); no free text query.",
+          "items": {
+            "type": "object",
+            "required": ["id", "labels", "audience", "filters", "visibleToRoles"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "labels": { "$ref": "#/$defs/localizedText" },
+              "audience": { "enum": ["lead", "contact", "customer"], "description": "CRM concept the segment selects from. Consent and sends are keyed by contact (DSC-022 contactRef): a lead or customer member without a contact is skipped at send." },
+              "filters": { "type": "array", "minItems": 1, "maxItems": 10, "items": { "$ref": "#/$defs/segmentFilter" }, "description": "Guards over the audience entity (AND). At least one: a whole-audience segment states its guard explicitly. Never a recipient list: a value is one short scalar (at most 64 characters) or a flat list of at most 20 such scalars, and a filter on a contact identifier field (type phone or email) may only be is_set or is_not_set; a filter with a value fails closed when its field does not resolve and is refused when the value looks like a phone number or email address (validator BP-MOD-006)." },
+              "visibleToRoles": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" }, "description": "Roles that see the segment. Required, so absent and empty cannot differ: an empty list means nobody (#398 line-by-line item 13)." }
+            }
+          }
+        },
+        "consent": {
+          "type": "object",
+          "required": ["optInRequired", "unsubscribeRoute"],
+          "additionalProperties": false,
+          "description": "PDPL and channel rules. The consent records themselves are tenant data kept per DSC-022 section 6 (email: channel email, DSC-025 section 6), never in the Blueprint; imports and segment membership never create consent. Proposed, not enforced yet: a STOP or provider-reported opt-out on any channel also revokes purpose marketing on every other channel, email included (Q-725; a rule once DSC-025 section 6.1 states it).",
+          "properties": {
+            "optInRequired": { "const": true, "description": "A marketing send goes only to a contact with a granted consent for that contact, channel, country and purpose marketing (DSC-022 section 6; refused as MSG-005 otherwise). A utility-purpose consent never covers a marketing send." },
+            "unsubscribeRoute": { "const": true, "description": "Every message carries a way to opt out, honoured before the next send." }
+          }
+        },
+        "channels": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "At least one channel is enabled while the module is on: messaging (DSC-022) or email (DSC-025, Blueprint 0.9.0).",
+          "anyOf": [
+            { "required": ["messaging"], "properties": { "messaging": { "properties": { "enabled": { "const": true } } } } },
+            { "required": ["email"], "properties": { "email": { "properties": { "enabled": { "const": true } } } } }
+          ],
+          "properties": {
+            "messaging": {
+              "type": "object",
+              "required": ["enabled"],
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "integration": { "$ref": "#/$defs/id", "description": "Integration id whose connector is a DSC-022 messaging connector (x-messaging-connectors: msg.meta_whatsapp, msg.meta_messenger, msg.sms; msg.meta_instagram is blocked for marketing until DSC-022 Q-724 closes), sending out (direction out or both; BP-MOD-005)." },
+                "templatesOnly": { "const": true, "default": true, "description": "Marketing messages use provider-approved templates only." }
+              },
+              "if": { "properties": { "enabled": { "const": true } } },
+              "then": { "required": ["integration", "templatesOnly"] }
+            },
+            "email": {
+              "type": "object",
+              "required": ["enabled"],
+              "additionalProperties": false,
+              "description": "Blueprint 0.9.0 (BPL-066). Marketing email sent only through a DSC-025 connector. Every change here is compliance in bpdiff.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "integration": { "$ref": "#/$defs/id", "description": "Integration id whose connector is a DSC-025 email connector (x-email-connectors: email.ses, email.postmark, email.sendgrid, email.mailgun; BP-MOD-007)." },
+                "sender": {
+                  "type": "object",
+                  "required": ["fromName", "fromLocalPart", "fromDomain", "postalAddress"],
+                  "additionalProperties": false,
+                  "description": "Sender identity. fromDomain must be the connection's verified sender domain at send (DSC-025 section 4, EML-003); a dedicated marketing subdomain is recommended.",
+                  "properties": {
+                    "fromName": { "$ref": "#/$defs/localizedText", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200, "$ref": "#/$defs/headerText" }, "description": "Header-bound: no control character and no direction embedding, override or isolate in any locale (schema headerText, Blueprint 0.14.0). DSC-025 must encode it (RFC 2047, display name quoted) and refuse or strip that class at send (UNVERIFIED until DSC-025 does)." },
+                    "fromLocalPart": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+                    "fromDomain": { "type": "string", "maxLength": 253, "$ref": "#/$defs/noControlChars", "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$" },
+                    "postalAddress": { "$ref": "#/$defs/localizedText", "description": "The sender's physical address, rendered in every template footer. Required on every marketing email (fail closed): whether each phase-1 market's law or each provider requires it is UNVERIFIED (Q-731)." }
+                  }
+                },
+                "unsubscribe": {
+                  "type": "object",
+                  "required": ["oneClick", "bodyLink"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "oneClick": { "const": true, "description": "RFC 8058 List-Unsubscribe and List-Unsubscribe-Post headers on every marketing email (DSC-025 section 8, EML-006)." },
+                    "bodyLink": { "const": true, "description": "A visible unsubscribe link in the body: the template unsubscribe block." }
+                  }
+                },
+                "tracking": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Off by default; clicks is a per-tenant opt-in, opens is fixed off. Also needs the connection's trackingEnabled and trackingPolicyRef (DSC-025 section 9, AP-EML-04 proposed). No open pixel and no click rewrite for a recipient in a consent-required country without a granted tracking consent; all four phase-1 countries count as consent-required until counsel answers (Q-764, UNVERIFIED, EML-010; the existing counsel row does not cover it). Open tracking stays off until DSC-026 builds the consent gate.",
+                  "properties": {
+                    "opens": { "const": false, "default": false, "description": "Fixed off until DSC-026 builds the tracking consent gate; a later minor version widens it." },
+                    "clicks": { "type": "boolean", "default": false }
+                  }
+                },
+                "sendWindows": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "description": "Allowed send times per recipient country, local time in the tenant calendar (company.locale timezone and holidays), on working days only (weekend from company.locale.week or the country pack), never in quiet hours. Fixed times only: no AI timing. A recipient whose consent country has no window is skipped and counted.",
+                  "items": {
+                    "type": "object",
+                    "required": ["country", "from", "to"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "country": { "enum": ["SA", "AE", "EG", "QA"] },
+                      "from": { "$ref": "#/$defs/timeOfDay" },
+                      "to": { "$ref": "#/$defs/timeOfDay" }
+                    }
+                  }
+                }
+              },
+              "if": { "properties": { "enabled": { "const": true } } },
+              "then": { "required": ["integration", "sender", "unsubscribe", "sendWindows"] }
+            }
+          }
+        },
+        "emailBlocks": {
+          "type": "array",
+          "maxItems": 100,
+          "description": "Saved reusable blocks (text, image, button, product, divider) that email template variants reference. Content, not a send.",
+          "items": {
+            "type": "object",
+            "required": ["id", "labels", "locale", "block"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "labels": { "$ref": "#/$defs/localizedText" },
+              "locale": { "$ref": "#/$defs/locale" },
+              "block": { "$ref": "#/$defs/emailBlock", "not": { "properties": { "type": { "const": "saved" } }, "required": ["type"] } }
+            }
+          }
+        },
+        "emailTemplates": {
+          "type": "array",
+          "maxItems": 100,
+          "description": "Marketing email template library. Brand tokens only: no colour, font or CSS value.",
+          "items": { "$ref": "#/$defs/emailTemplate" }
+        },
+        "abTests": {
+          "type": "array",
+          "maxItems": 50,
+          "description": "A/B test plans an email campaign may use. The winner is computed by code from the declared rule; no model picks it.",
+          "items": { "$ref": "#/$defs/emailAbTest" }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "allOf": [
+        { "if": { "properties": { "channels": { "properties": { "messaging": { "properties": { "enabled": { "const": true } } } }, "required": ["messaging"] } }, "required": ["channels"] }, "then": { "properties": { "entities": { "required": ["messaging_campaign"] } } } },
+        { "if": { "properties": { "channels": { "properties": { "email": { "properties": { "enabled": { "const": true } } } }, "required": ["email"] } }, "required": ["channels"] }, "then": { "properties": { "entities": { "required": ["email_campaign"] } } } },
+        { "if": { "anyOf": [{ "required": ["emailBlocks"] }, { "required": ["emailTemplates"] }, { "required": ["abTests"] }] }, "then": { "properties": { "channels": { "required": ["email"], "properties": { "email": { "properties": { "enabled": { "const": true } } } } } } } }
+      ]
+    },
+    "emailTone": { "enum": ["primary", "accent", "text", "surface", "background"], "description": "Brand colour token role (docs/brand/tokens, --color-<role>), resolved with tenant branding in both themes. Never a colour value." },
+    "emailTextStyle": { "enum": ["display", "h1", "h2", "body", "caption"], "description": "Brand type token (docs/brand/tokens, --text-<style>-*). Never a font name or size." },
+    "httpsLink": { "type": "string", "maxLength": 2000, "$ref": "#/$defs/noControlChars", "pattern": "^https://[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?([/?#][A-Za-z0-9._~!$&'()*+,;=:@%/?#{}\\[\\]-]*)?$", "description": "Blueprint 0.14.0: an ASCII host is required (an international domain in its xn-- form), no user-info part, an optional port, then only visible ASCII URL characters: no whitespace, double quote, angle bracket, backslash, backtick, non-ASCII or invisible character. The renderer still escapes the attribute (blueprint-modules.md, rendering tenant text)." },
+    "emailBlock": {
+      "type": "object",
+      "required": ["id", "type"],
+      "description": "One block of an email template variant. Brand tokens only. Text is tenant content, untrusted for models; placeholders resolve from the marketing component's closed list (BPL-059).",
+      "oneOf": [
+        { "type": "object", "required": ["id", "type", "text"], "additionalProperties": false, "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "text" }, "text": { "type": "string", "minLength": 1, "maxLength": 2000 }, "textStyle": { "$ref": "#/$defs/emailTextStyle" }, "tone": { "$ref": "#/$defs/emailTone" } } },
+        { "type": "object", "required": ["id", "type", "asset", "alt"], "additionalProperties": false, "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "image" }, "asset": { "$ref": "#/$defs/assetRef" }, "alt": { "type": "string", "minLength": 1, "maxLength": 200 }, "href": { "$ref": "#/$defs/httpsLink" } } },
+        { "type": "object", "required": ["id", "type", "label", "href"], "additionalProperties": false, "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "button" }, "label": { "type": "string", "minLength": 1, "maxLength": 60 }, "href": { "$ref": "#/$defs/httpsLink" }, "tone": { "$ref": "#/$defs/emailTone" } } },
+        { "type": "object", "required": ["id", "type", "entity", "fields"], "additionalProperties": false, "description": "Shows one record of the entity, picked by a human on the campaign draft; values are rendered by code.", "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "product" }, "entity": { "$ref": "#/$defs/id" }, "fields": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }, "tone": { "$ref": "#/$defs/emailTone" } } },
+        { "type": "object", "required": ["id", "type"], "additionalProperties": false, "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "divider" }, "tone": { "$ref": "#/$defs/emailTone" } } },
+        { "type": "object", "required": ["id", "type", "ref"], "additionalProperties": false, "properties": { "id": { "$ref": "#/$defs/id" }, "type": { "const": "saved" }, "ref": { "$ref": "#/$defs/id", "description": "An emailBlocks id of the same locale (BP-MOD-008)." } } }
+      ]
+    },
+    "emailFixedBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The platform-rendered unsubscribe or footer block. Only the readable text colour and a small type size can be chosen, so the required link and address cannot be made invisible: tone is `text` only (never a background, surface or accent role), textStyle is `body` or `caption`. The renderer also checks contrast of the resolved colours (WCAG AA, 4.5:1) in both themes and refuses to send otherwise (blueprint-modules.md, Email).",
+      "properties": { "textStyle": { "enum": ["body", "caption"] }, "tone": { "const": "text" } }
+    },
+    "emailTemplateVariant": {
+      "type": "object",
+      "required": ["locale", "direction", "subject", "blocks", "plainText", "unsubscribe", "footer"],
+      "additionalProperties": false,
+      "properties": {
+        "locale": { "$ref": "#/$defs/locale" },
+        "direction": { "enum": ["rtl", "ltr"], "description": "Arabic is rtl, every other locale ltr." },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 150, "$ref": "#/$defs/headerText" },
+        "preheader": { "type": "string", "maxLength": 150, "$ref": "#/$defs/headerText" },
+        "blocks": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "$ref": "#/$defs/emailBlock" } },
+        "plainText": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Required plain-text part. Code appends the unsubscribe link and the footer to it." },
+        "unsubscribe": { "$ref": "#/$defs/emailFixedBlock", "description": "Required unsubscribe block. Its wording and link come from the platform (i18n), never from tenant text, so it cannot be hidden or reworded; code places it after the last block. Compliance in bpdiff." },
+        "footer": { "$ref": "#/$defs/emailFixedBlock", "description": "Required footer with the sender's name and channels.email.sender.postalAddress, rendered by code. Compliance in bpdiff." }
+      },
+      "if": { "properties": { "locale": { "pattern": "^ar(-|$)" } }, "required": ["locale"] },
+      "then": { "properties": { "direction": { "const": "rtl" } } },
+      "else": { "properties": { "direction": { "const": "ltr" } } }
+    },
+    "emailTemplate": {
+      "type": "object",
+      "required": ["id", "labels", "category", "variants", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "category": { "const": "marketing", "description": "Transactional templates belong to the documents that send them, never to this library (DSC-025 section 1)." },
+        "variants": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "description": "An Arabic (rtl) and an English (ltr) variant at least; one per locale (BP-MOD-008).",
+          "items": { "$ref": "#/$defs/emailTemplateVariant" },
+          "allOf": [
+            { "contains": { "properties": { "locale": { "const": "ar" } }, "required": ["locale"] } },
+            { "contains": { "properties": { "locale": { "const": "en" } }, "required": ["locale"] } }
+          ]
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "emailAbTest": {
+      "type": "object",
+      "required": ["id", "labels", "on", "testAudiencePercent", "variants", "winnerRule", "provenance"],
+      "additionalProperties": false,
+      "description": "A subject or content test. testAudiencePercent of the approved recipients get the variants by sharePercent (sum 100, BP-MOD-009); the rest get the winner. No model picks the winner.",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "on": { "enum": ["subject", "content"] },
+        "templateId": { "$ref": "#/$defs/id", "description": "Subject tests: the one template whose subject the variants replace." },
+        "testAudiencePercent": { "type": "integer", "minimum": 10, "maximum": 50, "description": "Fixed share of the recipients in the test (placeholder bounds, Q-732)." },
+        "variants": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["id", "sharePercent"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "sharePercent": { "type": "integer", "minimum": 1, "maximum": 99 },
+              "subject": { "$ref": "#/$defs/localizedText", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200, "$ref": "#/$defs/headerText" } },
+              "templateId": { "$ref": "#/$defs/id" }
+            }
+          }
+        },
+        "winnerRule": {
+          "type": "object",
+          "required": ["metric", "minSamplePerVariant", "decideAfterHours", "fallback", "release"],
+          "additionalProperties": false,
+          "description": "Deterministic: decideAfterHours after the test send, code compares the metric per delivered message; the highest wins when every variant has minSamplePerVariant delivered; otherwise, or on a tie, the fallback applies.",
+          "properties": {
+            "metric": { "enum": ["clicks", "conversions"], "description": "clicks needs click tracking (BP-MOD-009). conversions are leads or orders linked to the campaign, counted by code. opens is not allowed until Q-732 is answered: DSC-025 section 9 says open counts never drive a deterministic decision on their own." },
+            "minSamplePerVariant": { "type": "integer", "minimum": 100, "maximum": 100000, "description": "Placeholder floor (Q-732)." },
+            "decideAfterHours": { "type": "integer", "minimum": 1, "maximum": 72 },
+            "fallback": { "enum": ["first_variant", "hold_for_human"], "description": "first_variant: the first listed variant wins. hold_for_human: no winner send until a human picks one and approves it." },
+            "release": { "enum": ["human_approval", "preapproved_rule"], "description": "human_approval: the winner send needs its own R3 approval. preapproved_rule: the campaign's R3 approval names this rule and covers the winner send it computes; any change to the rule voids that approval." }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "if": { "properties": { "on": { "const": "subject" } }, "required": ["on"] },
+      "then": { "required": ["templateId"], "properties": { "variants": { "items": { "required": ["subject"], "not": { "required": ["templateId"] } } } } },
+      "else": { "not": { "required": ["templateId"] }, "properties": { "variants": { "items": { "required": ["templateId"], "not": { "required": ["subject"] } } } } }
+    },
+    "assistant": {
+      "type": "object",
+      "description": "ADR-0043. One department assistant. It never carries a role, scope, grant, approver or service identity: every call runs with the invoking user's own permissions, intersected with this tool list.",
+      "required": ["id", "department", "labels", "roles", "instructionsKey", "tools", "limits", "memory", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "department": {
+          "enum": ["sales", "purchasing", "warehouse", "finance", "accounting", "hr", "operations", "support"],
+          "description": "The department, named by the role function that works in it (docs/product/app-screens.md department views)."
+        },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" },
+          "description": "Role ids whose users may invoke this assistant. Being listed grants nothing: the user's own permissions still decide every call."
+        },
+        "instructionsKey": {
+          "type": "string",
+          "$ref": "#/$defs/noControlChars",
+          "pattern": "^assistants\\.[a-z][a-z0-9_]{1,63}\\.[a-z][a-z0-9_.]{1,63}$",
+          "description": "i18n key of the instruction text, never inline prose. Resolved from the platform catalog (L0) or i18n.labelOverrides (tenant text, L1, slot text only: tone and terminology, never tools, roles, limits or approvals)."
+        },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "required": ["tool"],
+            "additionalProperties": false,
+            "properties": {
+              "tool": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]{0,63}\\.[a-z][a-z0-9_]{0,63}$", "description": "Tool API name from the tenant's generated tool set." },
+              "confirm": { "type": "boolean", "default": false, "description": "The user confirms each call over the rendered payload. Required true for R2 tools." },
+              "transitions": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/id" },
+                "description": "Blueprint 0.4.0. Required on, and only allowed on, <entity>.transition tools: the transition ids this assistant may make. Never an approve, reject or reversal move; each must be agent-creatable and at most R2."
+              }
+            },
+            "if": { "properties": { "tool": { "pattern": "\\.transition$" } } },
+            "then": { "required": ["transitions"] },
+            "else": { "not": { "required": ["transitions"] } }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "required": ["perCall", "perDay"],
+          "additionalProperties": false,
+          "description": "Caps per user. The schema maxima are the platform caps; plan caps may be lower. They only restrict.",
+          "properties": {
+            "perCall": {
+              "type": "object",
+              "description": "One invocation: one user request and the tool calls it leads to.",
+              "required": ["maxToolCalls", "maxRows"],
+              "additionalProperties": false,
+              "properties": {
+                "maxToolCalls": { "type": "integer", "minimum": 1, "maximum": 20 },
+                "maxRows": { "type": "integer", "minimum": 1, "maximum": 200 }
+              }
+            },
+            "perDay": {
+              "type": "object",
+              "required": ["maxToolCalls", "maxWrites"],
+              "additionalProperties": false,
+              "properties": {
+                "maxToolCalls": { "type": "integer", "minimum": 1, "maximum": 500 },
+                "maxWrites": { "type": "integer", "minimum": 0, "maximum": 100 }
+              }
+            }
+          }
+        },
+        "memory": {
+          "type": "object",
+          "required": ["scope"],
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "enum": ["none", "session", "department"],
+              "description": "none: nothing kept; session: the user's current thread only; department: notes shared inside this tenant and department, read back as L3 and filtered by the reader's scope. Never cross-tenant."
+            },
+            "retentionDays": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Only for department scope." }
+          },
+          "allOf": [{ "if": { "properties": { "scope": { "enum": ["none", "session"] } } }, "then": { "not": { "required": ["retentionDays"] } } }]
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "id": {
+      "type": "string",
+      "$ref": "#/$defs/noControlChars",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "description": "snake_case identifier, stable for the life of the element."
+    },
+    "semver": {
+      "type": "string",
+      "$ref": "#/$defs/noControlChars",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "semverRange": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "npm-style range, for example '^1.2.0' or '>=1.2.0 <2.0.0'."
+    },
+    "locale": {
+      "type": "string",
+      "$ref": "#/$defs/noControlChars",
+      "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+      "description": "BCP 47 language tag, for example ar, ar-SA, en."
+    },
+    "localizedText": {
+      "type": "object",
+      "description": "Text per locale. ar and en are mandatory in v0.1.0.",
+      "required": ["ar", "en"],
+      "propertyNames": { "$ref": "#/$defs/locale" },
+      "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
+    "noControlChars": {
+      "description": "A string with no control character: C0 (CR, LF, TAB and NUL included), DEL, C1, U+2028 and U+2029 (Blueprint 0.12.0). Same class as connector-email params. Used inside headerText and beside every `$`-anchored pattern in this schema (Blueprint 0.14.0), because the validator runs `pattern` through Python re.search, where a plain `$` also matches before a trailing newline; written as a negated pattern for the same reason. ZWNJ and direction marks stay allowed: Arabic text needs them.",
+      "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]" }
+    },
+    "headerText": {
+      "description": "Header-bound email text (From name, subject, preheader; Blueprint 0.14.0): noControlChars; no direction embedding, override or isolate (U+202A to U+202E, U+2066 to U+2069), which can reorder a display name to spoof a sender; no other invisible format character (soft hyphen U+00AD, zero-width space U+200B, word joiner and invisible operators U+2060 to U+2064, deprecated U+206A to U+206F, BOM U+FEFF); and at least one character that is not a space or a mark. ZWNJ, ZWJ, LRM, RLM and ALM stay allowed: Arabic text needs them.",
+      "$ref": "#/$defs/noControlChars",
+      "not": { "pattern": "[\\u00ad\\u200b\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff]" },
+      "pattern": "[^\\s\\u200c-\\u200f\\u061c]"
+    },
+    "hexColour": {
+      "type": "string",
+      "$ref": "#/$defs/noControlChars",
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "provenance": {
+      "type": "object",
+      "description": "Where an element came from. The Platform Autonomy Rate is the share of elements whose source is not 'manual' and whose humanEdited is false at go-live.",
+      "required": ["source", "humanEdited"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "enum": ["template", "interview", "imported", "manual"] },
+        "ref": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Template id and version, interview turn id, or import job id. Empty for manual."
+        },
+        "humanEdited": {
+          "type": "boolean",
+          "description": "True when a person (owner or team reviewer) changed the element after the AI produced it."
+        },
+        "editedBy": {
+          "enum": ["owner", "team_reviewer", "engineer"],
+          "description": "Who made the last human edit. Absent when humanEdited is false."
+        },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": ["id", "schemaVersion", "revision", "locales", "buildState"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$", "description": "Blueprint id, one per tenant." },
+        "schemaVersion": { "const": "0.1.0" },
+        "revision": { "type": "integer", "minimum": 1, "description": "Increments on every approved change. Diffs are between revisions." },
+        "locales": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/locale" },
+          "contains": { "const": "ar" }
+        },
+        "defaultLocale": { "$ref": "#/$defs/locale" },
+        "buildState": {
+          "enum": ["draft", "owner_approved", "team_reviewed", "built_in_sandbox", "simulated", "live"],
+          "description": "See contracts/build-states.md. Stored here for convenience; the control plane is the source of truth."
+        },
+        "template": {
+          "type": "object",
+          "required": ["id", "version"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "version": { "$ref": "#/$defs/semver" }
+          }
+        },
+        "engineTarget": {
+          "type": "object",
+          "required": ["adapter"],
+          "additionalProperties": false,
+          "properties": {
+            "adapter": { "$ref": "#/$defs/id" },
+            "versionSet": { "type": "string", "maxLength": 64, "description": "Pinned engine version set id, for example 'set-2026-a'." }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "company": {
+      "type": "object",
+      "required": ["legalName", "country", "languages"],
+      "additionalProperties": false,
+      "properties": {
+        "legalName": { "$ref": "#/$defs/localizedText" },
+        "tradeName": { "$ref": "#/$defs/localizedText" },
+        "country": { "enum": ["SA", "AE", "EG", "BH", "KW", "OM", "QA"], "description": "Operating countries are SA, AE, EG and QA (no fixed launch order). Others are reserved." },
+        "crNumber": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{10}$", "description": "Commercial registration number (KSA format: 10 digits). Optional until compliance needs it. UNVERIFIED for other countries; the country pack may relax the pattern." },
+        "vatNumber": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{15}$", "description": "VAT registration number or UAE TRN, 15 digits. Optional until VAT registered." },
+        "languages": {
+          "type": "object",
+          "required": ["primary"],
+          "additionalProperties": false,
+          "properties": {
+            "primary": { "$ref": "#/$defs/locale" },
+            "secondary": { "type": "array", "items": { "$ref": "#/$defs/locale" }, "uniqueItems": true }
+          }
+        },
+        "locale": { "$ref": "#/$defs/companyLocale" },
+        "sizeBand": { "enum": ["1-9", "10-24", "25-49", "50-100", "100+"] },
+        "industry": { "$ref": "#/$defs/id" }
+      }
+    },
+    "weekday": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+    "timeOfDay": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "HH:MM, ASCII digits only (Blueprint 0.14.0; BP-MOD-010 compares times as strings)." },
+    "companyLocale": {
+      "type": "object",
+      "description": "Per-company calendar, week, hours, fiscal year, numbers and currency. Every field is optional; omitted fields take the country pack default. Dates are stored as Gregorian ISO/UTC regardless of these settings (docs/architecture/calendars-and-locale.md).",
+      "additionalProperties": false,
+      "properties": {
+        "timezone": { "type": "string", "maxLength": 64, "description": "IANA zone, for example Asia/Riyadh, Asia/Dubai, Africa/Cairo." },
+        "calendar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary": { "enum": ["gregorian", "hijri_umm_al_qura"] },
+            "secondaryDisplay": { "enum": ["none", "gregorian", "hijri_umm_al_qura"], "description": "Shown beside the primary date in lists and on documents where layout allows." }
+          }
+        },
+        "week": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "startDay": { "$ref": "#/$defs/weekday" },
+            "weekendDays": { "type": "array", "uniqueItems": true, "maxItems": 3, "items": { "$ref": "#/$defs/weekday" } }
+          }
+        },
+        "workingTime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "workDays": { "type": "array", "uniqueItems": true, "minItems": 1, "items": { "$ref": "#/$defs/weekday" } },
+            "hours": {
+              "type": "object",
+              "required": ["from", "to"],
+              "additionalProperties": false,
+              "properties": {
+                "from": { "$ref": "#/$defs/timeOfDay" },
+                "to": { "$ref": "#/$defs/timeOfDay" }
+              }
+            },
+            "reducedPeriods": {
+              "type": "array",
+              "description": "Periods with different hours, for example Ramadan. Start can be a fixed date or tied to a Hijri event so it moves each year.",
+              "items": {
+                "type": "object",
+                "required": ["id", "labels", "hours"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "$ref": "#/$defs/id" },
+                  "labels": { "$ref": "#/$defs/localizedText" },
+                  "rule": { "enum": ["ramadan", "fixed_dates"], "default": "ramadan" },
+                  "gregorianFrom": { "type": "string", "format": "date" },
+                  "gregorianTo": { "type": "string", "format": "date" },
+                  "hours": {
+                    "type": "object",
+                    "required": ["from", "to"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": { "$ref": "#/$defs/timeOfDay" },
+                      "to": { "$ref": "#/$defs/timeOfDay" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "fiscalYear": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "enum": ["gregorian", "hijri"] },
+            "startMonth": { "type": "integer", "minimum": 1, "maximum": 12 },
+            "startDay": { "type": "integer", "minimum": 1, "maximum": 31 }
+          }
+        },
+        "holidays": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "calendarRef": {
+              "type": "object",
+              "required": ["id", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z]{2}(_[a-z0-9]+)?\\.holidays$", "description": "For example sa.holidays, supplied by the country pack." },
+                "version": { "$ref": "#/$defs/semver" }
+              }
+            },
+            "overrides": {
+              "type": "array",
+              "description": "Admin overrides: add a company day off, remove a pack holiday, or move one (for example when an authority announces a different date).",
+              "items": {
+                "type": "object",
+                "required": ["action", "date"],
+                "additionalProperties": false,
+                "properties": {
+                  "action": { "enum": ["add", "remove", "move"] },
+                  "date": { "type": "string", "format": "date", "description": "Gregorian ISO date affected." },
+                  "movedTo": { "type": "string", "format": "date" },
+                  "labels": { "$ref": "#/$defs/localizedText" },
+                  "reason": { "type": "string", "maxLength": 200 }
+                },
+                "allOf": [
+                  { "if": { "properties": { "action": { "const": "move" } }, "required": ["action"] }, "then": { "required": ["movedTo"] } },
+                  { "if": { "properties": { "action": { "const": "add" } }, "required": ["action"] }, "then": { "required": ["labels"] } }
+                ]
+              }
+            }
+          }
+        },
+        "numberSystem": { "enum": ["western", "eastern_arabic"], "description": "Digit shapes in the UI. Documents may differ where law or the customer requires." },
+        "currency": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 base currency." }
+      }
+    },
+    "location": {
+      "type": "object",
+      "required": ["id", "kind", "labels"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["branch", "warehouse", "department"] },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "city": { "type": "string", "maxLength": 80 },
+        "parent": { "$ref": "#/$defs/id" }
+      }
+    },
+    "componentUse": {
+      "type": "object",
+      "required": ["id", "versionRange"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/componentId" },
+        "versionRange": { "$ref": "#/$defs/semverRange" },
+        "parameters": { "type": "object", "description": "Values for the parameters declared in the component manifest, validated against it." },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "componentId": {
+      "type": "string",
+      "$ref": "#/$defs/noControlChars",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$",
+      "description": "Dotted id, for example core.sales_invoice or compliance.zatca_sa."
+    },
+    "entity": {
+      "type": "object",
+      "required": ["id", "labels", "fields", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "pluralLabels": { "$ref": "#/$defs/localizedText" },
+        "kind": { "enum": ["master", "document", "child"], "default": "master" },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/field" }
+        },
+        "relations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/relation" }
+        },
+        "components": {
+          "description": "Component bindings: which certified components implement this entity (rigid) or extend it (configurable).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["component", "mode"],
+            "additionalProperties": false,
+            "properties": {
+              "component": { "$ref": "#/$defs/componentId" },
+              "mode": { "enum": ["implements", "extends"] },
+              "parameters": { "type": "object" }
+            }
+          }
+        },
+        "workflow": { "$ref": "#/$defs/id" },
+        "numbering": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prefix": { "type": "string", "maxLength": 12 },
+            "padding": { "type": "integer", "minimum": 1, "maximum": 10 },
+            "resetPerFiscalYear": { "type": "boolean" }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["id", "type", "labels"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "type": {
+          "enum": ["string", "text", "integer", "decimal", "money", "percent", "boolean", "date", "datetime", "select", "link", "attachment", "phone", "email"]
+        },
+        "required": { "type": "boolean", "default": false },
+        "unique": { "type": "boolean", "default": false },
+        "readOnly": { "type": "boolean", "default": false },
+        "default": {
+          "description": "A value, never an expression: a string default may not start with eval:, = or : (the engine would evaluate it). Non-string defaults stay open as before (the compiler's secret scan tests rely on that).",
+          "not": { "type": "string", "pattern": "^\\s*(eval:|=|:)" }
+        },
+        "options": {
+          "type": "array",
+          "description": "For type select.",
+          "items": {
+            "type": "object",
+            "required": ["value", "labels"],
+            "additionalProperties": false,
+            "properties": {
+              "value": { "$ref": "#/$defs/id" },
+              "labels": { "$ref": "#/$defs/localizedText" }
+            }
+          },
+          "minItems": 1
+        },
+        "target": { "$ref": "#/$defs/id", "description": "For type link: the target entity id." },
+        "precision": { "type": "integer", "minimum": 0, "maximum": 6, "description": "Decimal places for decimal, money, percent." },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "maxLength": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "computed": {
+          "type": "object",
+          "description": "Value produced by deterministic code from a bound component. The Blueprint names the function; it never contains a formula.",
+          "required": ["function", "inputs"],
+          "additionalProperties": false,
+          "properties": {
+            "function": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,4}$" },
+            "inputs": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+          }
+        },
+        "visibleToRoles": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "Empty or absent means every role with read access to the entity." }
+      },
+      "propertyNames": {
+        "description": "A Blueprint field never carries computation (AGENTS.md principle 3): no formula, expression, fetch-from, depends-on or default-expression key. additionalProperties already refuses them; this names them. computed only names a certified function and holds no formula.",
+        "not": { "enum": ["formula", "expression", "fetch_from", "fetchFrom", "fetch_if_empty", "depends_on", "dependsOn", "mandatory_depends_on", "read_only_depends_on", "default_expression", "defaultExpression", "eval", "script"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "select" } }, "required": ["type"] }, "then": { "required": ["options"] } },
+        { "if": { "properties": { "type": { "const": "link" } }, "required": ["type"] }, "then": { "required": ["target"] } }
+      ]
+    },
+    "relation": {
+      "type": "object",
+      "required": ["id", "target", "cardinality"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "target": { "$ref": "#/$defs/id" },
+        "cardinality": { "enum": ["one", "many"] },
+        "kind": { "enum": ["reference", "child_table", "many_to_many"], "default": "reference" },
+        "required": { "type": "boolean", "default": false },
+        "onDelete": { "enum": ["restrict", "cascade", "set_null"], "default": "restrict" },
+        "labels": { "$ref": "#/$defs/localizedText" }
+      }
+    },
+    "money": {
+      "type": "object",
+      "required": ["amount", "currency"],
+      "additionalProperties": false,
+      "description": "Typed money value (ADR-0084, Q-372): amount in major units as a decimal string, never a float, and its ISO 4217 currency.",
+      "properties": {
+        "amount": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^-?[0-9]{1,15}(\\.[0-9]{1,6})?$" },
+        "currency": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[A-Z]{3}$" }
+      }
+    },
+    "guard": {
+      "type": "object",
+      "required": ["field", "op"],
+      "additionalProperties": false,
+      "not": { "required": ["value", "money"] },
+      "if": { "required": ["money"] },
+      "then": { "properties": { "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte"] } } },
+      "properties": {
+        "field": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the entity, or a related field as relation.field." },
+        "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"] },
+        "value": {},
+        "money": { "$ref": "#/$defs/money", "description": "Typed threshold for a money field, used instead of value (ADR-0084). The guard holds only if the record currency equals money.currency; a different currency never passes silently. Untyped value on a money field stays valid and is read as major units of the company currency, labelled as assumed." }
+      }
+    },
+    "segmentFilter": {
+      "description": "A guard for a marketing segment: same shape as guard, but a value is one short scalar or a flat list of at most 20 short scalars, never a nested list, an object or a long string, so a segment cannot hold a recipient list (#398 round-2 review M2). is_set and is_not_set take no value; every other op needs one (#398 round-2 fix-check M1).",
+      "type": "object",
+      "required": ["field", "op"],
+      "additionalProperties": false,
+      "properties": {
+        "field": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the audience entity, or a field one hop away as owner.field, where owner is a relation id or a link field of the audience entity (BP-MOD-006)." },
+        "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"] },
+        "value": {
+          "oneOf": [
+            { "$ref": "#/$defs/segmentScalar" },
+            { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/segmentScalar" } }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "op": { "enum": ["is_set", "is_not_set"] } } },
+          "then": { "not": { "required": ["value"] }, "description": "A presence test carries no value, so none can hide personal data (#398 round-2 fix-check M1)." },
+          "else": { "required": ["value"] }
+        },
+        {
+          "if": { "properties": { "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte"] } }, "required": ["op"] },
+          "then": { "properties": { "value": { "$ref": "#/$defs/segmentScalar" } }, "description": "A comparison takes one scalar (#398 line-by-line item 17)." }
+        },
+        {
+          "if": { "properties": { "op": { "enum": ["in", "not_in"] } }, "required": ["op"] },
+          "then": { "properties": { "value": { "type": "array", "minItems": 1 } }, "description": "in and not_in take a non-empty list (#398 line-by-line item 17)." }
+        }
+      ]
+    },
+    "segmentScalar": { "type": ["string", "number", "boolean"], "maxLength": 64, "minimum": -1000000000, "maximum": 1000000000, "description": "maxLength applies to strings and the bounds to numbers, so a 12-digit phone number cannot pass as a number (#398 line-by-line item 17)." },
+    "workflow": {
+      "type": "object",
+      "required": ["id", "entity", "labels", "states", "transitions", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "entity": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "states": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["id", "labels", "kind"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "labels": { "$ref": "#/$defs/localizedText" },
+              "kind": { "enum": ["initial", "normal", "final"] },
+              "locksEditing": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "from", "to", "actionLabels", "allowedRoles"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "from": { "$ref": "#/$defs/id" },
+              "to": { "$ref": "#/$defs/id" },
+              "actionLabels": { "$ref": "#/$defs/localizedText" },
+              "allowedRoles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } },
+              "guards": { "type": "array", "items": { "$ref": "#/$defs/guard" }, "description": "All must hold (AND)." },
+              "approval": { "$ref": "#/$defs/id", "description": "Approval rule id that must be satisfied before the transition completes." },
+              "notify": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "Role ids notified." },
+              "kind": {
+                "enum": ["advance", "approve", "reject", "cancel", "reversal"],
+                "description": "Optional explicit transition kind (ADR-0037). The Tool API generator uses it in place of its structural rule for stock and ledger entities; name tokens in the transition id still only add restriction and the riskiest candidate wins, so a declared kind never lowers risk. Absent: the generator infers the kind (contracts/tool-api.md section 11)."
+              }
+            }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["company", "branch", "warehouse", "department", "own_records", "assigned_records"] },
+        "values": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "description": "Location ids for branch, warehouse or department scopes. Absent for company, own_records and assigned_records."
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "enum": ["branch", "warehouse", "department"] } }, "required": ["type"] }, "then": { "required": ["values"] } }
+      ]
+    },
+    "role": {
+      "type": "object",
+      "required": ["id", "labels", "function", "scope", "permissions", "homeView", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "function": { "enum": ["owner", "general_manager", "finance", "accounting", "sales", "purchasing", "warehouse", "hr", "operations", "support", "read_only", "custom"] },
+        "scope": { "$ref": "#/$defs/scope" },
+        "permissions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["entity", "actions"],
+            "additionalProperties": false,
+            "properties": {
+              "entity": { "$ref": "#/$defs/id" },
+              "actions": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "contains": { "const": "read" },
+                "description": "Every permission includes read; an action without read grants nothing in the runtime, so it is refused here (Eldon, #412).",
+                "items": { "enum": ["read", "create", "update", "delete", "submit", "cancel", "approve", "export"] }
+              },
+              "hiddenFields": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+              "readOnlyFields": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+            }
+          }
+        },
+        "homeView": {
+          "type": "object",
+          "required": ["layout"],
+          "additionalProperties": false,
+          "properties": {
+            "layout": { "enum": ["owner_overview", "task_list", "worklist_and_kpis", "data_entry", "custom"] },
+            "reports": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "Report or dashboard ids shown on the role's home view." },
+            "quickActions": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "Workflow transition ids offered as one-tap actions." }
+          }
+        },
+        "canUseChatActions": { "type": "boolean", "default": true, "description": "Whether the chat may act for this role. Chat always acts with the user's own permissions; this can only restrict." },
+        "isAdmin": { "type": "boolean", "default": false, "description": "May change branding and request Blueprint changes. Also counts as tenant memory admin (ADR-0091 item 2, BPL-081), but only when the role scope.type is company; the gateway must check owner or isAdmin, company scope and a fresh MFA step-up at request time. The memory-admin power applies to a role only after owner approval of the widened rights and is denied until then (ADR-0095). Maps to no engine role (ADR-0039 item 6). At least one role must be admin." },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "approvalRule": {
+      "type": "object",
+      "required": ["id", "labels", "appliesTo", "steps", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "appliesTo": {
+          "type": "object",
+          "required": ["entity", "action"],
+          "additionalProperties": false,
+          "properties": {
+            "entity": { "$ref": "#/$defs/id" },
+            "action": { "enum": ["submit", "cancel", "update", "delete", "payment", "chat_action"] }
+          }
+        },
+        "conditions": { "type": "array", "items": { "$ref": "#/$defs/guard" }, "description": "Rule applies only when all hold, for example amount above a threshold." },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["order", "approverRole", "mode"],
+            "additionalProperties": false,
+            "properties": {
+              "order": { "type": "integer", "minimum": 1 },
+              "approverRole": { "$ref": "#/$defs/id" },
+              "mode": { "enum": ["any_one", "all"] },
+              "timeoutHours": { "type": "integer", "minimum": 1, "maximum": 720 },
+              "escalateToRole": { "$ref": "#/$defs/id" }
+            }
+          }
+        },
+        "selfApproval": { "type": "boolean", "default": false },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "report": {
+      "type": "object",
+      "required": ["id", "kind", "labels", "metrics", "visibleToRoles", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["report", "dashboard"] },
+        "labels": { "$ref": "#/$defs/localizedText" },
+        "entity": { "$ref": "#/$defs/id" },
+        "metrics": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["ref"],
+            "additionalProperties": false,
+            "properties": {
+              "ref": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$", "description": "Semantic-layer metric id, for example sales.revenue." },
+              "display": { "enum": ["table", "kpi", "line", "bar", "pie"], "default": "table" },
+              "groupBy": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+            }
+          }
+        },
+        "filters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["field", "type"],
+            "additionalProperties": false,
+            "properties": {
+              "field": { "$ref": "#/$defs/id" },
+              "type": { "enum": ["date_range", "select", "link", "text", "number_range"] },
+              "default": {}
+            }
+          }
+        },
+        "visibleToRoles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" }, "description": "Rows are still limited by each viewer's scope." },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "frequency": { "enum": ["daily", "weekly", "monthly"] },
+            "deliverTo": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+            "channel": { "enum": ["in_app", "email", "whatsapp"] }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "integration": {
+      "type": "object",
+      "required": ["id", "connector", "direction", "mappings", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "connector": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*){0,2}$", "description": "Connector id from the connector registry." },
+        "tier": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Capability tier per contracts/connector-interface.md." },
+        "direction": { "enum": ["in", "out", "both"] },
+        "schedule": { "enum": ["manual", "hourly", "daily", "on_event"], "default": "manual" },
+        "mappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "target"],
+            "additionalProperties": false,
+            "properties": {
+              "source": { "type": "string", "maxLength": 200, "description": "Path in the normalised source model." },
+              "target": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$", "description": "entity.field" },
+              "transform": { "enum": ["none", "trim", "to_date", "to_decimal", "map_values", "split_name", "normalise_phone"], "default": "none" },
+              "mappingConfidence": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "compliance": {
+      "type": "object",
+      "required": ["country", "countryPack", "eInvoicing", "vat", "hijriDisplay", "documentLanguages"],
+      "additionalProperties": false,
+      "properties": {
+        "country": { "enum": ["SA", "AE", "EG", "BH", "KW", "OM", "QA"], "description": "Operating countries are SA, AE, EG and QA (no fixed launch order). Others are reserved." },
+        "countryPack": {
+          "type": "object",
+          "description": "The certified Country Pack (tax, e-invoicing, holiday calendar, work week, payroll rules, document templates, formats) this tenant runs on. Supplies defaults for every omitted company.locale field. See docs/architecture/country-packs.md.",
+          "required": ["id", "version"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z]{2}(_[a-z0-9]+)?$", "description": "For example sa, ae, eg." },
+            "version": { "$ref": "#/$defs/semver" }
+          }
+        },
+        "eInvoicing": {
+          "type": "object",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["none", "zatca_phase1", "zatca_phase2", "uae_e_invoicing", "eg_e_invoice"], "description": "UAE and Egypt values are placeholders until those regimes are confirmed (UNVERIFIED); see docs/research/03-regulations.md." },
+            "environment": { "enum": ["sandbox", "simulation", "production"], "default": "sandbox" },
+            "componentId": { "$ref": "#/$defs/componentId" }
+          }
+        },
+        "vat": {
+          "type": "object",
+          "required": ["registered"],
+          "additionalProperties": false,
+          "properties": {
+            "registered": { "type": "boolean" },
+            "defaultRatePercent": { "type": "number", "minimum": 0, "maximum": 100 },
+            "filingPeriod": { "enum": ["monthly", "quarterly"] },
+            "pricesIncludeVat": { "type": "boolean", "default": false }
+          },
+          "allOf": [
+            { "if": { "properties": { "registered": { "const": true } }, "required": ["registered"] }, "then": { "required": ["filingPeriod", "defaultRatePercent"] } }
+          ]
+        },
+        "hijriDisplay": {
+          "type": "object",
+          "description": "Legacy switch for dual-date display on documents; detailed calendar choices live in company.locale.",
+          "required": ["enabled"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "primary": { "enum": ["gregorian", "hijri"], "default": "gregorian" }
+          }
+        },
+        "documentLanguages": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/locale" }
+        },
+        "payroll": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "wpsEnabled": { "type": "boolean" },
+            "socialInsurance": { "enum": ["none", "gosi"], "description": "UNVERIFIED mapping; payroll is not v1 scope." }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "country": { "const": "SA" },
+              "eInvoicing": { "properties": { "mode": { "enum": ["zatca_phase1", "zatca_phase2"] } }, "required": ["mode"] }
+            },
+            "required": ["country", "eInvoicing"]
+          },
+          "then": { "properties": { "documentLanguages": { "contains": { "const": "ar" } } } }
+        }
+      ]
+    },
+    "i18n": {
+      "type": "object",
+      "required": ["defaultLocale"],
+      "additionalProperties": false,
+      "properties": {
+        "defaultLocale": { "$ref": "#/$defs/locale" },
+        "glossary": {
+          "type": "array",
+          "description": "Tenant terms that the AI and UI must use consistently, seeded from docs/glossary.md.",
+          "items": {
+            "type": "object",
+            "required": ["term", "translations"],
+            "additionalProperties": false,
+            "properties": {
+              "term": { "$ref": "#/$defs/id" },
+              "translations": { "$ref": "#/$defs/localizedText" },
+              "note": { "type": "string", "maxLength": 300 }
+            }
+          }
+        },
+        "labelOverrides": {
+          "type": "object",
+          "description": "Map of i18n key to localizedText, for tenant renames of standard labels.",
+          "propertyNames": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_.]{2,100}$" },
+          "additionalProperties": { "$ref": "#/$defs/localizedText" }
+        }
+      }
+    },
+    "assetRef": {
+      "type": "object",
+      "description": "Reference to an uploaded brand asset. The file lives in per-tenant storage; see docs/architecture/theming.md. The asset record, not the client, is authoritative for the fields below.",
+      "required": ["assetId", "mediaType", "bytes", "sha256", "sanitised"],
+      "additionalProperties": false,
+      "properties": {
+        "assetId": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z0-9][a-z0-9-]{7,63}$" },
+        "mediaType": { "enum": ["image/png", "image/jpeg", "image/svg+xml"] },
+        "bytes": { "type": "integer", "minimum": 1, "maximum": 2097152, "description": "Hard limit 2 MiB." },
+        "sha256": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-f0-9]{64}$" },
+        "widthPx": { "type": "integer", "minimum": 64, "maximum": 4096 },
+        "heightPx": { "type": "integer", "minimum": 64, "maximum": 4096 },
+        "sanitised": { "const": true, "description": "Set by the asset pipeline after SVG sanitisation (scripts and external references stripped) and malware scan. Blueprints referencing unsanitised assets are rejected." }
+      }
+    },
+    "branding": {
+      "type": "object",
+      "description": "Tenant workspace branding. Changeable only by roles with isAdmin, previewed before apply, versioned with the Blueprint, audited. Token layering: docs/architecture/theming.md.",
+      "required": ["displayName", "primaryColour", "poweredBy", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "displayName": { "$ref": "#/$defs/localizedText" },
+        "logo": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "onLight": { "$ref": "#/$defs/assetRef", "description": "Logo for light surfaces." },
+            "onDark": { "$ref": "#/$defs/assetRef", "description": "Logo for dark surfaces. Omit and set deriveDark to derive one." },
+            "deriveDark": { "type": "boolean", "default": true, "description": "Derive a dark-surface variant from onLight when onDark is absent." }
+          },
+          "required": ["onLight"]
+        },
+        "primaryColour": { "$ref": "#/$defs/hexColour", "description": "Subject to WCAG AA checks in both themes; may be auto-adjusted. Status colours and typography are not brandable." },
+        "accentColour": { "$ref": "#/$defs/hexColour" },
+        "favicon": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": { "enum": ["auto", "asset"], "default": "auto", "description": "auto generates the required sizes (16, 32, 48, 180, 192, 512) from the logo." },
+            "asset": { "$ref": "#/$defs/assetRef" }
+          },
+          "allOf": [
+            { "if": { "properties": { "source": { "const": "asset" } }, "required": ["source"] }, "then": { "required": ["asset"] } }
+          ]
+        },
+        "loginPage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "headline": { "$ref": "#/$defs/localizedText" },
+            "showLogo": { "type": "boolean", "default": true },
+            "backgroundAsset": { "$ref": "#/$defs/assetRef" }
+          }
+        },
+        "documentHeader": {
+          "type": "object",
+          "description": "Options for tenant-branded documents. Legally required layout and content always win over these options.",
+          "additionalProperties": false,
+          "properties": {
+            "showLogo": { "type": "boolean", "default": true },
+            "logoPosition": { "enum": ["start", "center", "end"], "default": "start", "description": "start/end are logical positions and flip in RTL." },
+            "showAddress": { "type": "boolean", "default": true },
+            "footerText": { "$ref": "#/$defs/localizedText" },
+            "accentOnDocuments": { "type": "boolean", "default": false, "description": "Use the primary colour for table headers on documents. Never applies to legally mandated elements." }
+          }
+        },
+        "poweredBy": {
+          "type": "object",
+          "required": ["show"],
+          "additionalProperties": false,
+          "properties": {
+            "show": { "type": "boolean", "description": "Show the platform mark in app chrome. false requires the white-label entitlement." }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    }
+  }
+}

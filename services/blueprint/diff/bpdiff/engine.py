@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .classify import build_op, make_labels, risk_of, summary_of
+from .errors import BpdError
 from .model import SCHEMA_ID, SPath, blueprint_hash, child_spath, eq, keys_of, validate_input
 
 Diff = dict  # JSON-serialisable; shape in diff.schema.json
@@ -28,6 +29,10 @@ def diff(a: dict, b: dict) -> Diff:
     """
     validate_input(a)
     validate_input(b)
+    va, vb = (d["meta"].get("schemaVersion") if type(d.get("meta")) is dict else None for d in (a, b))
+    if va is not None and vb is not None and not eq(va, vb):  # a new encoding is not a change anyone decided
+        raise BpdError("BPD-INPUT-004", "the two revisions name different schema versions in meta.schemaVersion; "
+                                        "migrate the older one first, then compare")
     raw: list[tuple] = []
     _walk(a, b, (), (), raw)
     ops = [build_op(kind, path, before, after, index, make_labels(path, a, b))

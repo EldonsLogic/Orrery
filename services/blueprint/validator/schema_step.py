@@ -11,9 +11,9 @@ from typing import Any, Iterator
 from jsonschema import Draft202012Validator, FormatChecker
 
 from .report import Report, ValidationContext, ptr
+from .versions import schema_of
 
-# services/blueprint/validator/schema_step.py -> repo root is three levels above the package dir.
-DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "blueprint.schema.json"
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 MAX_SCHEMA_ERRORS = 100
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -48,9 +48,10 @@ def _load(path: str) -> dict:
         return json.load(fh)
 
 
-def load_schema(ctx: ValidationContext | None = None) -> dict:
-    path = ctx.schema_path if ctx and ctx.schema_path else DEFAULT_SCHEMA_PATH
-    return _load(str(path))
+def load_schema(ctx: ValidationContext | None, blueprint: Any) -> dict:
+    """The schema of the version the document names; VersionRefused when it names none we know, also with an override."""
+    schema = schema_of(blueprint)
+    return _load(str(ctx.schema_path)) if ctx and ctx.schema_path else schema
 
 
 def run_schema(blueprint: Any, schema: dict, report: Report) -> None:

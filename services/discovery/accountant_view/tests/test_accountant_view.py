@@ -481,3 +481,14 @@ def test_subclass_records_refused():  # R7
     s_ = Sneaky(g.tenant_id, g.blueprint_digest, "numbering", "u1", "approved", g.decided_at, "")
     v = build_review(BP, [s_], tenant_id=T)
     assert v["overall"]["quarantined"] == 1 and sec(v, "numbering")["signOff"]["decision"] is None
+
+
+@pytest.mark.parametrize("version", ["0.15.0", "0.17.0", "x", None])
+def test_a_version_we_do_not_know_is_refused_with_the_field(version):
+    """The schema is the one the Blueprint names (BPL-047, ADR-0144)."""
+    b = bp()
+    b["meta"]["schemaVersion"] = version
+    with pytest.raises(AccountantViewError, match="ACV-BP-002: meta.schemaVersion"):
+        build_review(b, tenant_id=T)
+    b["meta"]["schemaVersion"] = "0.16.0"
+    assert build_review(b, tenant_id=T)

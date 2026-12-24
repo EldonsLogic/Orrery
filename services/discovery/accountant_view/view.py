@@ -11,17 +11,22 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 import jsonschema
 
+_BP = str(Path(__file__).resolve().parents[2] / "blueprint")
+if _BP not in sys.path:
+    sys.path.append(_BP)
+
+from validator.versions import VersionRefused, schema_of  # noqa: E402
+
 from .errors import AccountantViewError
 from .money import money, percent_basis_points, to_minor
 
-SCHEMA = Path(__file__).resolve().parents[3] / "contracts" / "blueprint.schema.json"
 SECTIONS = ("chart_of_accounts", "tax_vat", "e_invoicing", "approval_thresholds", "posting_rules", "numbering")
 VIEW_VERSION = "0.1.0"
-_validator = None
 
 
 # Control-plane fields written at every state transition and save (the state mirror and its timestamp); not the
@@ -51,16 +56,15 @@ def blueprint_digest(bp: dict) -> str:
 
 
 def check_blueprint(bp) -> dict:
-    global _validator
     if not isinstance(bp, dict):
         raise AccountantViewError("ACV-BP-001", "blueprint")
     try:
-        if _validator is None:
-            _validator = jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
-        bad = next(_validator.iter_errors(bp), None) is not None
+        bad = next(jsonschema.Draft202012Validator(schema_of(bp)).iter_errors(bp), None) is not None
         canonical(bp)  # NaN, lone surrogates, absurd nesting: refused with a stable code
     except RecursionError:
         raise AccountantViewError("ACV-BP-002", "blueprint too deeply nested")
+    except VersionRefused as exc:
+        raise AccountantViewError("ACV-BP-002", str(exc)) from None
     if bad:
         raise AccountantViewError("ACV-BP-002", "blueprint does not match the schema")
     return bp

@@ -20,7 +20,8 @@ def test_missing_sections_are_reported():
         bp = load_example()
         del bp[section]
         rep = validate(bp, full_ctx())
-        assert any(e.code == "BP-SCHEMA-001" for e in rep.errors), section
+        code = "BP-VER-001" if section == "meta" else "BP-SCHEMA-001"  # no meta, no version, no schema to check against
+        assert any(e.code == code for e in rep.errors), section
 
 
 def test_wrongly_typed_nested_values_never_raise():

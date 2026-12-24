@@ -40,7 +40,7 @@ from registry.store import RawManifest
 
 from . import codegen, prompts
 from .approval import (CHECK_FAILED, CID_RE, CLOCK_RE, DELEGATION_KEYS, ID_RE, INJECTION, INTERNAL, INVALID, MALFORMED,
-                       MANIFEST, MODEL_REFUSED, NO_RECORD, NOT_APPROVED, NOT_STAFF, OUTSIDE, PER_CLIENT, PERSONAL, RECORD_RE,
+                       MANIFEST, MODEL_REFUSED, NO_RECORD, NOT_APPROVED, NOT_STAFF, OUTSIDE, PER_CLIENT, PERSONAL, RECORD_RE, REF_RE,
                        REPO, RESERVED_ID, RIGID, SANDBOX, SEAL_INVALID, STAFF_REALM, SUPERSEDED, UNPROVEN, UNREADABLE, Refused,
                        _safe, approved_record, check_now, existing_names, person, record_version)  # noqa: F401
 from .errors import FacError
@@ -103,6 +103,9 @@ def request_of(r: dict) -> dict:
 def check_request(req) -> None:
     if not isinstance(req, dict) or next(REQUEST_SCHEMA.iter_errors(req), None) is not None:
         raise Refused(INVALID, "schema")
+    cid, ref = req["component_id"], req["need"]["ref"]
+    if not (ID_RE.fullmatch(req["request_id"]) and CID_RE.fullmatch(cid) and REF_RE.fullmatch(ref)):
+        raise Refused(INVALID, "schema")                          # the schema's `$` lets a line break at the end through
     text = [req["title"], req["description"]]
     if any(injection(t) or injection(fold(t)) for t in text):
         raise Refused(INJECTION, "instruction_like_text")
@@ -110,7 +113,6 @@ def check_request(req) -> None:
         raise Refused(PER_CLIENT, "per_client_wording")
     if any(personal_data(t) for t in text):
         raise Refused(PERSONAL, "personal_data_or_secret")
-    cid, ref = req["component_id"], req["need"]["ref"]
     _no_engine(*text, cid, ref)
     _deny(RIGID, *text, cid, ref)
     if policy.identifier_hits(cid) or policy.identifier_hits(ref):

@@ -29,7 +29,7 @@ READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
 DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
 ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
-RECORD_RE = re.compile(r"CR-[0-9a-f]{16}")
+REF_RE, RECORD_RE = re.compile(r"[a-z][a-z0-9_]{1,63}"), re.compile(r"CR-[0-9a-f]{16}")
 CLOCK_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
@@ -133,7 +133,11 @@ def approved_record(source, record_id) -> dict:
             or (given[-1]["by"], given[-1]["at"]) != (dec["by"], dec["at"]) \
             or not all(("approval_recorded", a["by"], a["at"]) in human for a in given[:-1]):
         raise Refused(NOT_APPROVED, "two_approvers_needed")
-    if not any(a.get("founder") is True for a in given):
+    try:
+        founders = ComponentRequests.founder_ids(source)          # today's list: a founder who left no longer counts
+    except RequestError:
+        raise Refused(NOT_APPROVED, "founder_list_unreadable")
+    if not founders & {a["by"].lower() for a in given}:
         raise Refused(NOT_APPROVED, "founder_approval_needed")
     covering = covered_by(r["need"], r["draft"]["manifest"]["id"])
     if covering:

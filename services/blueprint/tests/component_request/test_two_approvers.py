@@ -28,7 +28,7 @@ def test_one_approval_leaves_the_request_in_review():
     s = in_review()
     r = s.approve(RID, SECOND, T3)
     assert (r["status"], r["decision"]) == ("in_review", None)
-    assert [(a["by"], a["at"], a["founder"]) for a in r["approvals"]] == [("reviewer-c", T3, False)]
+    assert [(a["by"], a["at"]) for a in r["approvals"]] == [("reviewer-c", T3)]
     last = r["history"][-1]
     assert (last["event"], last["actor"], last["actor_kind"], last["to"]) == ("approval_recorded", "reviewer-c", "human", "in_review")
 
@@ -40,7 +40,6 @@ def test_the_second_approval_by_another_person_approves():
     assert r["status"] == "approved" and [a["by"] for a in r["approvals"]] == ["reviewer-c", "founder-b"]
     assert (r["decision"]["by"], r["decision"]["at"]) == ("founder-b", LATE) and r["history"][-1]["event"] == "approved"
     assert all(a["draft_digest"] == r["draft_digest"] and a["need"] == r["need"] for a in r["approvals"])
-    assert [a["founder"] for a in r["approvals"]] == [False, True]
 
 
 @pytest.mark.parametrize("again", ["reviewer-c", "Reviewer-C"])
@@ -71,6 +70,50 @@ def test_a_founder_is_someone_the_host_lists_now_never_a_role_or_a_name():
     s.approve(RID, SECOND, T3)
     listed.clear()                                                      # founder-b stopped being one in between
     refused(C.FOUNDER_NEEDED, lambda: s.approve(RID, human("founder-b", ("component_reviewer", "founder")), LATE))
+
+
+def test_a_founder_who_left_before_the_second_approval_no_longer_counts():
+    listed = ["founder-b", "founder-z"]
+    s = in_review(founders=lambda: listed)
+    s.approve(RID, REVIEWER, T3)
+    listed.remove("founder-b")
+    refused(C.FOUNDER_NEEDED, lambda: s.approve(RID, SECOND, LATE))
+    assert s.get(RID)["status"] == "in_review"
+    assert s.approve(RID, human("founder-z"), LATE)["status"] == "approved"      # a founder of today can still finish it
+
+
+# ---- an id is matched whole: a line break at its end is not another person ----------------------------------------------
+def test_a_line_break_does_not_make_a_second_person():
+    s = in_review()
+    s.approve(RID, REVIEWER, T3)
+    refused(C.NOT_HUMAN, lambda: s.approve(RID, human("founder-b\n"), LATE))
+    assert s.get(RID)["status"] == "in_review" and len(s.get(RID)["approvals"]) == 1
+
+
+@pytest.mark.parametrize("who", ["founder-a\n", "discovery-agent\n"])           # who submitted it; who asked for it
+def test_a_line_break_does_not_hide_a_person_who_may_not_approve(who):
+    s = in_review()
+    refused(C.NOT_HUMAN, lambda: s.approve(RID, human(who), T3))
+    assert s.get(RID)["approvals"] == []
+
+
+def test_every_step_that_takes_a_person_or_a_time_matches_it_whole():
+    s, _ = build()
+    refused(C.MALFORMED_INTAKE, lambda: ask(s, gap(), T0, subject="discovery-agent\n"))
+    refused(C.MALFORMED_INTAKE, lambda: ask(s, gap(), T0, tenant="tenant-aaa1\n"))
+    refused(C.BAD_CLOCK, lambda: ask(s, gap(), T0 + "\n"))
+    ask(s, gap(), T0)
+    refused(C.NOT_HUMAN, lambda: s.draft(RID, T1, Actor("agent", "drafter-x\n")))
+    s.draft(RID, T1, AGENT)
+    refused(C.NOT_HUMAN, lambda: s.submit_for_review(RID, T2, human("founder-a\n")))
+    refused(C.NOT_HUMAN, lambda: s.attest_generalisable(RID, human("attester-1\n"), T2))
+
+
+def test_evidence_with_a_line_break_does_not_count():
+    s, _ = build()
+    bad = [{"kind": "blueprint", "id": "/entities/13\n"}, {"kind": "provenance", "id": "interview:turn-013\n"}]
+    r = ask(s, gap(evidence=bad), T0)["request"]
+    assert not any(r["tenants"].values())
 
 
 @pytest.mark.parametrize("founders", [None, lambda: [], lambda: None, lambda: 1 / 0, lambda: "founder-b", lambda: ["founder-b", 5]])
@@ -107,7 +150,7 @@ def test_a_reopened_request_starts_with_no_approvals():
 
 def test_an_approval_written_into_the_store_without_the_key_is_not_counted():
     s = in_review()
-    forge(s, RID, lambda r: r["approvals"].append({"by": "reviewer-c", "at": T3, "founder": True}))
+    forge(s, RID, lambda r: r["approvals"].append({"by": "reviewer-c", "at": T3}))
     refused(C.INTEGRITY, lambda: s.approve(RID, REVIEWER, LATE))
 
 

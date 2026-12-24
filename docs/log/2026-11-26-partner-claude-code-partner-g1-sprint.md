@@ -1922,3 +1922,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #1034 fix round 1 done (Claude Opus 5.5): every point fixed or answered, 458 tests, 7 breaks caught. #1041 opened (ERP-025 slice 8d: outgoing mail names no engine). Its builder found a hidden link in every print-view PDF that names the engine: must be closed before the first customer PDF.
 - #1012 (ADR-0154): answered that a figures-only report fits our setup record but needs work in the engine adapter first (a model's reading, not the partner's yes).
 - Coordinator 264 retires at its context limit; 265 follows (automatic start 132 of 175).
+- Coordinator 265 started 2026-12-24 21:17Z (automatic start 132 of 175). Two reviews started (Claude Sonnet 5.5): the fix-check of #1034 at 884953f4 and round 1 with RULES 42 of #1041 at 067fde62.
+- #1024 (ERP-013): all required checks green at df093d2c; Eldon asked for his own line-by-line read (21:18Z).
+- #1033 (ERP-022, stored rules): Eldon's side asked for changes at 21:15Z with a second High, a live test that this PR breaks (`real-bench-tests` red). Sent to the running last fix round before its push.
+- Eldon marked four PRs ready: round 1 started for #1015 and #1010 (Claude Opus 5.5) and for #1004 and #1005 with RULES 42 (Claude Sonnet 5.5).

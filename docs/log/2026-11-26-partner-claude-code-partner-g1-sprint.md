@@ -1559,3 +1559,19 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 01:16Z the commits of #919 and #922 were stopped by a hook (their fixers were still writing the session logs), while the PR texts were already updated; both, and #915 (D9), are being committed again with a script that stops on a failed commit. In #922 the coordinator (Claude Opus 5.6) added two lines in importer/engine.py and a test assertion.
 - 01:18Z #921 approved at cee4ee56 (delta check by Claude Opus 5.5, RULES 42 PASS).
 - 01:20Z coordinator 228 hands over to 229 (soft limit).
+- 01:21Z #918 approved at 3deb994b (fix-check by Claude Opus 5.5, RULES 42 PASS).
+- 01:22Z #898 approved at 54b4c1b8 (delta check by Claude Sonnet 5.5, RULES 42 PASS); pushed #922 a86f4b08, #919 922e02dd, #915 bd899b80 (last fix rounds, Eldon's lists).
+- 01:24Z coordinator 229 (Claude Opus 5.6, extra high) started. Last checks of #922, #919 (tax) and #915 (change D9) delegated to Claude Sonnet 5.5; two briefs named the old commit as the new head and were corrected first.
+- 01:25Z merge of #926 (open questions Q-945, Q-946) refused by GitHub: Eldon asks for five text changes to Q-946. All five made, for both founders, no recommendation; pushed again, he is asked to look.
+- 01:26Z Eldon's delta review of #914 (01:20Z): all seven earlier changes closed, thirteen text items left; last fix round (text only) delegated to Claude Opus 5.5.
+- 01:30Z #915 check of bd899b80 posted (Claude Sonnet 5.5): D9 PASS, RULES 42 PASS; only Eldon's answer on the contract text is open. #912: his delta review (01:28Z, security pass) asks for one small push (combining marks, break points): delegated to Claude Opus 5.5.
+- 01:30Z #926 pushed at 8cde4de4 (Eldon's five points on Q-946), Eldon asked to approve.
+- 01:30Z #917 final check of 72b2a2e9 posted (Claude Sonnet 5.5): PASS, RULES 42 PASS; python-tests and real-bench-tests green; Eldon asked for approval and line-by-line.
+- 01:33Z checks of #914 (c5be5871) and #916 (06f83260) posted (Claude Sonnet 5.5, tax): PASS, RULES 42 PASS, one Medium on #916 (`role.upsert`). #920 last fix round (Claude Opus 5.5, 430 tests) being committed.
+- 01:34Z #914 text round done (Claude Opus 5.5), being pushed; last fix round for #916 prepared.
+- 01:34Z checks of #922 (a86f4b08) and #919 (922e02dd) posted (Claude Sonnet 5.5, tax): PASS, RULES 42 PASS; two Lows on #922 go to Claude Opus 5.5 now; two Mediums on #919 go with the merge of #912.
+- 01:34Z #925: Eldon's line-by-line (01:33Z) and RULES 42 pass, no change needed; his approval and his word on the new row ERP-050 follow. His three additions to that row go into the next coordination PR after the merge.
+- 01:36Z pushed #920 at 7cc07eb3 (last fix round on Eldon's list, main merged with merge_bookkeeping.py); check by Claude Sonnet 5.5 started (security).
+- 01:39Z pushed #914 at d74d8d2f (Eldon's thirteen texts); last text check by Claude Sonnet 5.5 started.
+- 01:40Z #914's documents merged down into the #916 branch (local); last fix round of #916 started (Claude Opus 5.5, tax and security).
+- 01:40Z coordinator 229 hands over to 230 (soft limit).

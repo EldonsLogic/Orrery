@@ -1,8 +1,10 @@
 """CMP-046 (ADR-0142): install the UAE tax invoice facts on Sales Invoice, at install or migration time.
 
 The engine runs a patch once per site and records it; a later change to the fields needs a new
-patch entry. ``migrate --skip-failing`` records a failure as skipped and runs it again at the next
-migration; meanwhile a UAE company cannot post (fail closed).
+patch entry. It is in ``never_skip_patches`` (hooks.py): ``migrate --skip-failing`` stops at a
+failure instead of passing over it. A failure after the field records were saved but before the
+table change can leave every Sales Invoice save on that site failing, any company, until the
+repair named in the error is run.
 
 Installed on every site: outside a UAE company the fields stay blank and nothing reads them. A site
 where the patch did not run refuses posting a UAE company's invoice (``uae_invoice_facts_not_installed``).

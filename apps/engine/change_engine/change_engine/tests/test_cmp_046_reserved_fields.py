@@ -56,7 +56,16 @@ def _steps(field_id: str) -> list[dict]:
         {"kind": "entity.add", "pointer": "/entities/sales_invoice", "subject": {"id": "sales_invoice"},
          "params": {"definition": {"fields": [{"id": "title", "type": "string"},
                                               {"id": field_id, "type": "string"}]}}},
+        *(_role_step(key, field_id) for key in ("hiddenFields", "readOnlyFields")),
     ]
+
+
+def _role_step(key: str, field_id: str) -> dict:
+    """A role that would move the field to a permission level, which the engine resets before posting checks."""
+    perms = [{"entity": "customer", "actions": ["read"]},
+             {"entity": "sales_invoice", "actions": ["read", "create"], key: ["title", field_id]}]
+    return {"kind": "role.upsert", "pointer": "/roles/clerk", "subject": {"id": "clerk"},
+            "params": {"definition": {"id": "clerk", "permissions": perms}}}
 
 
 class TestReservedUaeFields(unittest.TestCase):
@@ -83,6 +92,18 @@ class TestReservedUaeFields(unittest.TestCase):
         for retained in (False, True):
             with self.subTest(retained=retained):
                 self.assertEqual(backend.inspect_step_plan(TENANT, step, retained), ("blocked", "protected_subject"))
+
+    def test_plan_blocks_a_role_that_hides_or_locks_a_reserved_field(self):
+        backend = _backend()
+        for key in ("hiddenFields", "readOnlyFields"):
+            with self.subTest(key=key):
+                self.assertEqual(backend.inspect_step_plan(TENANT, _role_step(key, "uae_reverse_charge"), False),
+                                 ("blocked", "protected_subject"))
+
+    def test_a_malformed_role_is_left_to_the_role_checks(self):
+        for defn in (None, {}, {"permissions": "x"}, {"permissions": [None, {"hiddenFields": "uae_x"}]}):
+            with self.subTest(defn=defn):
+                self.assertFalse(names_reserved_field("role.upsert", {"id": "clerk"}, {"definition": defn}, []))
 
     def test_other_ids_are_not_refused_here(self):
         backend = _backend()

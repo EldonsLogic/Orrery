@@ -38,7 +38,7 @@ from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
 # Sales Invoice fields that state what Art. 59 needs and the engine does not hold, installed and
 # defaulted by ``uae_invoice_facts`` (ADR-0142). Each answer is the text "Yes" or "No" with a blank
 # option, never a tick box. The page reads the stored answer and never fills a default.
-from .uae_invoice_facts import BUYER_REGISTERED_FIELD, FLAG_FIELDS, SUPPLY_DATE_FIELD
+from .uae_invoice_facts import BUYER_REGISTERED_FIELD, FLAG_FIELDS, SUPPLY_DATE_FIELD, print_blockers
 from .uae_tax_invoice import (
     KIND,
     UaeTaxInvoiceRefused,
@@ -214,8 +214,11 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any]) -> dict[str, Any]:
         # Only the TRN the posted invoice carries: never the customer record's, read at print time
         # (ADR-0142 point 8). Posting checked it against the stated registration.
         trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
-        if registered is False and buyer["address"].get("country_code") != "AE":
-            trn = None  # a customer abroad answered not registered: a foreign VAT number is not a TRN
+        country = str(buyer["address"].get("country_code") or "")
+        if registered is False and country not in ("", "AE"):
+            # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
+            # blank country is not abroad, as at posting: the number stays and the page refuses it.
+            trn = None
         payload["buyer"] = {**buyer, "vat_number": trn, "vat_registered": registered}
     return payload
 
@@ -282,14 +285,9 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_item_discount_unsupported")
     if payload["totals"].get("apply_discount_on") == "Grand Total":
         codes.append("uae_discount_after_vat_unsupported")
-    # One date of supply cannot state an advance and the balance (Executive Regulation Art. 19) or
-    # several deliveries (Art. 59(6), (13)): refused until the lawyer says which dates to show.
-    if any(_nonzero(row, "allocated_amount") for row in _get_attr_or_key(doc, "advances") or []):
-        codes.append("uae_advance_allocated_unsupported")
-    notes = {str(note) for item in _get_attr_or_key(doc, "items") or []
-             if (note := _get_attr_or_key(item, "delivery_note"))}
-    if len(notes) > 1:
-        codes.append("uae_several_deliveries_unsupported")
+    # An advance or several deliveries: refused until the lawyer says which dates to show; the draft
+    # is warned by the same test (``uae_invoice_facts.print_blockers``).
+    codes += print_blockers(doc)
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")

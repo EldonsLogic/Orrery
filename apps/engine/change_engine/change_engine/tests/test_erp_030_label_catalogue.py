@@ -65,11 +65,11 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:4a3f4e4b47a743d497241bc4a2a3e5b0d8555a079b81f5a2f601b6417638ebaf",
-                        "sha256:985114553b1233751b95be6aff50ae850b4ccba9078bd9870d8433cfdd89ddda"),
+    "DOCUMENT_LABELS": ("sha256:e2f7b6cb3a8074e0564b6bc994047bd957f0ec38e271e872e22bcb6659dabb40",
+                        "sha256:e693c234f8e4e0bdf75bafa9ce7ff022c6e543e078a858fc5d39cef3d8b3bb95"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559).
-DOCUMENT_KEYS_HASH = "sha256:a68ffa6c04607a5b2f40d8f248f81e1a854f719c3d2c704e4d9172cef132da28"
+DOCUMENT_KEYS_HASH = "sha256:16ba91e85c49c10840279d949fa4635942d77fb75148feada0b57242b90250ae"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

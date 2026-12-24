@@ -9,7 +9,8 @@ answers code suggested. This module:
   acts only on a draft save, never on the save that posts). A default is given only where the
   system knows the answer; every answer in doubt stays blank and must be given by a person. Only
   answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
-  five are asked again when the customer changes or the invoice is an amendment;
+  five are asked again when the customer changes or the invoice is an amendment. Who answered is
+  worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
   catalogue's words.
@@ -37,7 +38,10 @@ FLAG_FIELDS = {
 ANSWER_FIELDS = (BUYER_REGISTERED_FIELD, *FLAG_FIELDS.values())
 ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # Hidden: one letter per answer, in ANSWER_FIELDS order. "c" code suggested the stored value,
-# "p" a person gave or cleared it, "-" nobody answered. Anything else reads as all "-".
+# "p" a person gave or cleared it, "-" nobody answered. Anything else reads as all "-". Read only
+# from the stored invoice: the engine (15.131.0) keeps a value a client sends for a read-only field
+# (it resets only fields on a permission level the user lacks), so the value a save carries is
+# never read and is overwritten on every save (ADR-0142 point 1).
 SOURCE_FIELD = "custom_uae_answer_source"
 _CODE, _PERSON, _NOBODY = "c", "p", "-"
 INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
@@ -125,9 +129,21 @@ def _is_note(doc: Any) -> bool:
     return bool(_get_attr_or_key(doc, "is_return")) or bool(_get_attr_or_key(doc, "is_debit_note"))
 
 
+def _address_country(fm: Any, address: Any) -> str:
+    """An Address's country, as an ISO code where the print knows one (``AE`` for the UAE), else the
+    country's name; ``""`` when there is no address, no country, or no right to read it: read with
+    the saving user's own rights (ADR-0142 point 8). Read only to choose a default or a check,
+    never printed from here."""
+    if not address or not fm.db.exists("Address", address):
+        return ""  # checked first: the rights check loads the record and fails on a missing one
+    if not fm.has_permission("Address", "read", doc=address):
+        return ""
+    return _country_to_iso(fm.db.get_value("Address", address, "country"))
+
+
 def _address_in_uae(fm: Any, address: Any) -> bool:
-    """Read only to choose a default or a check, never printed from here. Missing is not the UAE."""
-    return bool(address) and _country_to_iso(fm.db.get_value("Address", address, "country")) == "AE"
+    """Missing or unreadable is not the UAE."""
+    return _address_country(fm, address) == "AE"
 
 
 def registered_default(tax_id: Any, billing_in_uae: bool) -> str:
@@ -177,6 +193,7 @@ def _set(doc: Any, field: str, value: str) -> None:
 
 
 def _sources(doc: Any) -> dict[str, str]:
+    """The record of the stored invoice ``doc`` (the before-copy), never of the save itself."""
     raw = _raw(doc, SOURCE_FIELD)
     if len(raw) != len(ANSWER_FIELDS) or set(raw) - {_CODE, _PERSON, _NOBODY}:
         raw = _NOBODY * len(ANSWER_FIELDS)
@@ -186,8 +203,9 @@ def _sources(doc: Any) -> dict[str, str]:
 def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
     """Renew the answers code suggested; keep the ones a person gave or cleared. With ``fill`` off
     (the save that posts) a suggestion whose facts changed is only cleared, never replaced."""
-    source = _sources(doc)
-    before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
+    before = _before(doc)
+    # The stored record only; a new invoice has none, and the value the save carries is ignored.
+    source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
     # A new customer, or an amendment (the engine's Amend button copies the answers): ask all five again.
     restart = ((before is not None and _raw(before, "customer") != _raw(doc, "customer"))
                or (before is None and bool(_get_attr_or_key(doc, "amended_from"))))
@@ -201,12 +219,16 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
             _set(doc, field, "")
         elif source[field] == _CODE and before is not None and current != _raw(before, field):
             source[field] = _PERSON  # changed or cleared by a person since code wrote it
+        new = (registered_default(tax_id, billing) if field == BUYER_REGISTERED_FIELD
+               else flag_defaults(_answer(doc, BUYER_REGISTERED_FIELD), billing, delivery)[field])
+        if before is None and current and source[field] == _NOBODY:
+            # A new invoice that already carries an answer (a copy made by code, an API call): code's
+            # own suggestion stays code's, renewed and cleared like one; any other value is a person's.
+            source[field] = _CODE if current == new else _PERSON
         elif source[field] != _CODE and current:
             source[field] = _PERSON  # given by a person, in any spelling: left for the check
         if source[field] == _PERSON:
             continue
-        new = (registered_default(tax_id, billing) if field == BUYER_REGISTERED_FIELD
-               else flag_defaults(_answer(doc, BUYER_REGISTERED_FIELD), billing, delivery)[field])
         if fill:
             _set(doc, field, new)
             source[field] = _CODE if new else _NOBODY
@@ -214,6 +236,44 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
             _set(doc, field, "")
             source[field] = _NOBODY
     _set(doc, SOURCE_FIELD, "".join(source[field] for field in ANSWER_FIELDS))
+
+
+def _before(doc: Any) -> Any:
+    return doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
+
+
+def _keep_stored_source(doc: Any) -> None:
+    """Every save that skips the defaults stores the record it found, never the one it carries."""
+    if _has_fields(doc):
+        before = _before(doc)
+        _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
+
+
+def print_blockers(doc: Any) -> list[str]:
+    """Catalogue codes of what the UAE print refuses although posting allows it: one date of supply
+    cannot state an advance and the balance (Executive Regulation Art. 19) or several deliveries
+    (Art. 59(6), (13)), until the lawyer says which dates to show."""
+    from .uae_invoice_routing import _nonzero  # the router imports this module
+
+    codes = []
+    if any(_nonzero(row, "allocated_amount") for row in _get_attr_or_key(doc, "advances") or []):
+        codes.append("uae_advance_allocated_unsupported")
+    notes = {str(note) for item in _get_attr_or_key(doc, "items") or []
+             if (note := _get_attr_or_key(item, "delivery_note"))}
+    if len(notes) > 1:
+        codes.append("uae_several_deliveries_unsupported")
+    return codes
+
+
+def _warn_if_unprintable(fm: Any, doc: Any) -> None:
+    """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
+    posted but its UAE print would be refused for good (the fields lock after posting)."""
+    codes = print_blockers(doc)
+    if codes and hasattr(fm, "msgprint"):
+        from .document_labels import DOCUMENT_LABELS
+
+        fm.msgprint(" ".join([DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
+                              *(DOCUMENT_LABELS[code][1] for code in codes)]))
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -234,15 +294,17 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
-    if docstatus not in (0, 1) or _is_note(doc):
-        return
-    if not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
+    # The Company is read with the system's rights on purpose: an unreadable one would read as not
+    # in the UAE, and the checks would then be skipped (fail open).
+    if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
+        _keep_stored_source(doc)
         return
     if not _has_fields(doc):
         return  # refused at posting
     _apply_defaults(fm, doc, fill=docstatus == 0)
     if docstatus == 0:
         _warn_if_late(fm, doc)
+        _warn_if_unprintable(fm, doc)
 
 
 def _has_fields(doc: Any) -> bool:
@@ -262,10 +324,13 @@ def _as_date(value: Any) -> date | None:
         return None
 
 
-def posting_refusals(doc: Any, buyer_in_uae: bool = True) -> list[str]:
+def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
     """Catalogue codes of what the stored facts lack or contradict; empty when they may be posted.
-    ``buyer_in_uae``: the billing address is in the UAE. A customer abroad may be answered ``No``
-    with a foreign VAT number on file; the page does not print that number as a TRN."""
+    ``billing_country``: the billing address's country as ``_address_country`` reads it, ``""``
+    when unknown. Only a customer abroad (a stated country other than ``AE``) may be
+    answered ``No`` with a VAT number on file; the page does not print that number as a TRN. A
+    missing billing address, or one without a country, is not abroad: posting is refused and the
+    message asks for the address (ADR-0142 point 1)."""
     if not _has_fields(doc):
         return ["uae_invoice_facts_not_installed"]
     codes = []
@@ -283,8 +348,10 @@ def posting_refusals(doc: Any, buyer_in_uae: bool = True) -> list[str]:
         codes.append("uae_buyer_registration_missing")
     elif registered == "Yes" and not trn:
         codes.append("uae_buyer_trn_missing")
-    elif registered == "No" and trn and buyer_in_uae:
+    elif registered == "No" and trn and billing_country == "AE":
         codes.append("uae_buyer_trn_unexpected")
+    elif registered == "No" and trn and not billing_country:
+        codes.append("uae_buyer_country_needed")
     if missing_special_cases(doc):
         codes.append("uae_special_cases_missing")
     return codes
@@ -300,7 +367,7 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     fm = frappe_module or _frappe()
     if _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         return
-    codes = posting_refusals(doc, _address_in_uae(fm, _get_attr_or_key(doc, "customer_address")))
+    codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -318,4 +385,4 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "posting_refusals",
-           "registered_default"]
+           "print_blockers", "registered_default"]

@@ -941,6 +941,16 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
         self.assertNotIn("100000000000099", page)
         # A customer in the UAE answered not registered with a number on file is still refused.
         self.assertEqual(self._codes(_posted(custom_uae_buyer_vat_registered="No")), ("uae_buyer_trn_unexpected",))
+        # A missing country is not abroad (ADR-0142, D13): the number stays and is refused.
+        for country in (None, ""):
+            class _SiteWithBuyerCountry(_Site):
+                def get_doc(self, doctype, name, c=country):
+                    if doctype == "Address" and name == "BUYER":
+                        return _record(address_line1="Street 2", city="Abu Dhabi", country=c)
+                    return super().get_doc(doctype, name)
+            with self.subTest(country=country):
+                self.assertEqual(self._codes(_posted(custom_uae_buyer_vat_registered="No", tax_id="100000000000099"),
+                                             _SiteWithBuyerCountry()), ("uae_buyer_trn_unexpected",))
 
     def test_an_allocated_advance_or_several_deliveries_is_refused(self):
         # One date of supply cannot state them (Regulation Art. 19, 59(6), 59(13)): until the lawyer answers.

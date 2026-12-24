@@ -100,13 +100,22 @@ _RESERVED_FIELD_PREFIX = "custom_uae_"
 
 
 def names_reserved_field(kind: Any, subject: Any, params: Any, segs: list[str]) -> bool:
-    """Does an entity, field, relation or option step name a field id that becomes `custom_uae_*`?"""
-    if not isinstance(kind, str) or not kind.startswith(("entity.", "field.", "relation.", "option.")):
+    """Does an entity, field, relation, option or role step name a field id that becomes `custom_uae_*`? A role's
+    hiddenFields would move such a field to a permission level, which the engine resets before the posting checks
+    run; readOnlyFields is refused too, ahead of its own layout (PR #917). Workflow, report, settings and location
+    steps write no field property."""
+    if not isinstance(kind, str):
+        return False
+    if kind != "role.upsert" and not kind.startswith(("entity.", "field.", "relation.", "option.")):
         return False
     subject = subject if isinstance(subject, dict) else {}
     params = params if isinstance(params, dict) else {}
     defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
-    if kind.startswith("entity."):
+    if kind == "role.upsert":
+        perms = defn.get("permissions") if isinstance(defn.get("permissions"), list) else []
+        ids = [i for p in perms if isinstance(p, dict) for key in ("hiddenFields", "readOnlyFields")
+               if isinstance(p.get(key), list) for i in p[key]]
+    elif kind.startswith("entity."):
         ids = [fld.get("id") for fld in defn.get("fields") or [] if isinstance(fld, dict)]
     elif kind.startswith("option."):
         ids = segs[3:4]  # the field; an option's own id is a value, not a field name

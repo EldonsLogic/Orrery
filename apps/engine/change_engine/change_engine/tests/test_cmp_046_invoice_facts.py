@@ -33,16 +33,26 @@ class _Refused(Exception):
 
 
 class _Engine:
-    """Company and Address countries by name; ``throw`` raises like the engine's, ``msgprint`` is kept."""
+    """Company and Address countries by name; ``throw`` raises like the engine's, ``msgprint`` is kept.
+    ``has_permission`` answers for the saving user: an Address in ``unreadable`` may not be read, and
+    it fails on a missing record, as the engine's does."""
 
     def __init__(self, companies=None, addresses=None):
         self.rows = {("Company", k): v for k, v in (companies or {"Gulf LLC": "United Arab Emirates",
                                                                  "Riyadh Co": "Saudi Arabia"}).items()}
         self.rows.update({("Address", k): v for k, v in (addresses or {"Dubai office": "United Arab Emirates",
                                                                      "Paris office": "France",
-                                                                     "Riyadh office": "Saudi Arabia"}).items()})
-        self.db = SimpleNamespace(get_value=lambda doctype, name, field: self.rows.get((doctype, name)))
+                                                                     "Riyadh office": "Saudi Arabia",
+                                                                     "No country office": None}).items()})
+        self.db = SimpleNamespace(get_value=lambda doctype, name, field: self.rows.get((doctype, name)),
+                                  exists=lambda doctype, name: (doctype, name) in self.rows)
+        self.unreadable = set()
         self.messages = []
+
+    def has_permission(self, doctype, ptype="read", doc=None):
+        if (doctype, doc) not in self.rows:
+            raise LookupError("the engine loads the record and fails on a missing one")
+        return ptype == "read" and doc not in self.unreadable
 
     @staticmethod
     def throw(message):
@@ -181,6 +191,68 @@ class TestDefaults(unittest.TestCase):
             with self.subTest(doc=(doc.company, doc.is_return, doc.is_debit_note, doc.docstatus)):
                 self.assertEqual(set(_answers(self._fill(doc)).values()), {None})
 
+    def test_an_address_the_user_may_not_read_counts_as_unknown_and_its_answers_are_asked(self):
+        # ADR-0142 point 8 (D20): read with the saving user's own rights, never the system's.
+        self.engine.unreadable.add("Dubai office")
+        doc = self._fill(_Invoice(**{REG: "No"}, tax_id=None))
+        self.assertEqual(_answers(doc), {REG: "No", RC: "", RBB: "No", AGENT: "No", IS: ""})
+        self.assertEqual(self._fill(_Invoice()).custom_uae_buyer_vat_registered, "")
+        self.engine.unreadable.clear()
+        self.assertEqual(self._fill(_Invoice()).custom_uae_buyer_vat_registered, "Yes")
+
+    def test_a_record_of_who_answered_sent_by_the_client_is_ignored(self):
+        # ADR-0142 D9: the engine keeps a value a client sends for a read-only field, so the hook never reads it.
+        first = self._fill(_Invoice())
+        self.assertEqual(first.custom_uae_answer_source, "c-ccc")
+        # A forged "a person answered" over code's suggestions: they are still renewed when the facts change.
+        doc = self._fill(self._saved(first, shipping_address_name="Paris office", **{SOURCE: "ppppp"}))
+        self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_answer_source), ("", "c-cc-"))
+        # A forged "code suggested" over a person's answers: they are kept, never replaced by a suggestion.
+        person = self._fill(self._saved(first, **{REG: "No", IS: "Yes"}))
+        self.assertEqual(person.custom_uae_answer_source, "pcccp")
+        doc = self._fill(self._saved(person, **{SOURCE: "ccccc"}))
+        self.assertEqual((doc.custom_uae_buyer_vat_registered, doc.custom_uae_implementing_state_supply), ("No", "Yes"))
+        self.assertEqual(doc.custom_uae_answer_source, "pcccp")
+        # The save that posts: a forged "a person answered" does not keep a suggestion whose facts changed.
+        posted = self._fill(self._saved(first, docstatus=1, shipping_address_name="Paris office", **{SOURCE: "ppppp"}))
+        self.assertEqual(posted.custom_uae_implementing_state_supply, "", "cleared, so posting refuses it")
+
+    def test_a_new_invoice_with_answers_is_judged_against_code_s_own_suggestion(self):
+        # No stored record: a value equal to code's suggestion is code's; any other is a person's, whatever is sent.
+        doc = self._fill(_Invoice(**{REG: "Yes", RBB: "Yes", IS: "No", SOURCE: "ccccc"}))
+        self.assertEqual(doc.custom_uae_answer_source, "c-pcc")
+        self.assertEqual(self._fill(_Invoice(**{SOURCE: "ppppp"})).custom_uae_answer_source, "c-ccc")
+
+    def test_a_save_that_skips_the_defaults_stores_the_record_it_found(self):
+        first = self._fill(_Invoice())
+        for changes in ({"company": "Riyadh Co"}, {"is_return": 1}, {"docstatus": 2}):
+            with self.subTest(changes=changes):
+                doc = self._fill(self._saved(first, **{**changes, SOURCE: "ppppp"}))
+                self.assertEqual(doc.custom_uae_answer_source, "c-ccc")
+        self.assertEqual(self._fill(_Invoice(company="Riyadh Co", **{SOURCE: "ppppp"})).custom_uae_answer_source, "")
+
+    def test_an_advance_or_several_deliveries_warn_the_draft_and_never_refuse(self):
+        # Eldon's wish (ADR-0142): such an invoice posts and its UAE print is refused for good.
+        lead = DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1]
+        advance = [SimpleNamespace(allocated_amount=50.0)]
+        two = [SimpleNamespace(delivery_note="DN-1"), SimpleNamespace(delivery_note="DN-2")]
+        self._fill(_Invoice(advances=advance))
+        self.assertEqual(self.engine.messages,
+                         [f"{lead} {DOCUMENT_LABELS['uae_advance_allocated_unsupported'][1]}"])
+        self.engine.messages.clear()
+        self._fill(_Invoice(items=two, advances=advance))
+        self.assertEqual(self.engine.messages, [" ".join([lead, DOCUMENT_LABELS["uae_advance_allocated_unsupported"][1],
+                                                          DOCUMENT_LABELS["uae_several_deliveries_unsupported"][1]])])
+        self.engine.messages.clear()
+        for quiet in (_Invoice(advances=[SimpleNamespace(allocated_amount=0.0)]),
+                      _Invoice(items=[SimpleNamespace(delivery_note="DN-1"), SimpleNamespace(delivery_note="DN-1")]),
+                      self._saved(self._fill(_Invoice()), docstatus=1, items=two, advances=advance),
+                      _Invoice(company="Riyadh Co", items=two)):
+            self.engine.messages.clear()
+            self._fill(quiet)
+            self.assertEqual(self.engine.messages, [])
+        facts.check_before_posting(_Invoice(items=two, advances=advance, **ANSWERED), frappe_module=self.engine)
+
     def test_an_invoice_more_than_14_days_after_the_supply_is_warned_not_refused(self):
         self._fill(_Invoice(**{SUPPLY: "2026-12-06"}))
         self.assertEqual(self.engine.messages, [])
@@ -252,9 +324,20 @@ class TestPosting(unittest.TestCase):
                 self.assertEqual(self._refusal(_Invoice(**{**ANSWERED, **values})), label[code])
 
     def test_a_customer_abroad_may_be_answered_not_registered_with_a_foreign_number(self):
-        # Refused only for a customer in the UAE; the page does not print that number as a TRN.
+        # Refused for a customer in the UAE; the page does not print that number as a TRN.
         self._post(_Invoice(customer_address="Riyadh office", **{**ANSWERED, REG: "No"}))
-        self._post(_Invoice(customer_address=None, **{**ANSWERED, REG: "No"}))
+        self._post(_Invoice(customer_address="Paris office", **{**ANSWERED, REG: "No"}))
+        self.assertEqual(self._refusal(_Invoice(**{**ANSWERED, REG: "No"})),
+                         DOCUMENT_LABELS["uae_buyer_trn_unexpected"][1])
+
+    def test_a_missing_or_unreadable_billing_address_is_not_abroad_and_the_address_is_asked(self):
+        # ADR-0142 D13: no address, no country, or no right to read it.
+        self.engine.unreadable.add("Paris office")
+        for address in (None, "", "gone", "No country office", "Paris office"):
+            with self.subTest(address=address):
+                self.assertEqual(self._refusal(_Invoice(customer_address=address, **{**ANSWERED, REG: "No"})),
+                                 DOCUMENT_LABELS["uae_buyer_country_needed"][1])
+                self._post(_Invoice(customer_address=address, **{**ANSWERED, REG: "No", "tax_id": None}))
 
     def test_every_reason_is_given_at_once(self):
         message = self._refusal(_Invoice(tax_id=None, **{REG: "Yes"}))
@@ -319,7 +402,8 @@ class TestFieldsAndInstall(unittest.TestCase):
         group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
         keys = [*facts.LABEL_KEYS.values(), *facts.HELP_KEYS.values(), "uae_supply_date_after_issue",
                 "uae_invoice_facts_not_installed", "uae_invoice_late_after_supply",
-                "uae_advance_allocated_unsupported", "uae_several_deliveries_unsupported"]
+                "uae_advance_allocated_unsupported", "uae_several_deliveries_unsupported",
+                "uae_invoice_posts_but_will_not_print", "uae_buyer_country_needed"]
         for key in keys:
             with self.subTest(key=key):
                 self.assertIs(group[key]["reviewed"], False)
@@ -411,6 +495,7 @@ class TestFieldsAndInstall(unittest.TestCase):
 
     def test_install_and_migration_run_the_patch(self):
         self.assertIn(f"{patch_module.PATCH}.execute", hooks.after_install)
+        self.assertIn(patch_module.PATCH, hooks.never_skip_patches, "migrate --skip-failing must stop at it")
         lines = (CATALOGUE_PATH.parents[1] / "patches.txt").read_text(encoding="utf-8").splitlines()
         self.assertGreater(lines.index(patch_module.PATCH), lines.index("[post_model_sync]"))
 

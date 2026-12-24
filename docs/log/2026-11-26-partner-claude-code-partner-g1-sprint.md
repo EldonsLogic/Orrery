@@ -1555,3 +1555,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 01:05Z started: fix-check round 2 of Eldon's #918 at 3deb994b (Claude Opus 5.5) and a delta check of his #898 at 54b4c1b8 (Claude Sonnet 5.5).
 - 01:07Z pushed #917 at 72b2a2e9 (last fix round, on Eldon's list), fix-check by Claude Sonnet 5.5 started; pushed #914 at c5be5871 (fix round 1); #916 is being committed.
 - 01:08Z opened #926: open questions Q-945 (UAE standard VAT rate, both founders) and Q-946 (importer look-alikes, partner).
+- 01:12Z pushed #916 at 06f83260 (fix round 1, #914 merged down); check of #914 and #916 by Claude Sonnet 5.5 started (tax).
+- 01:16Z the commits of #919 and #922 were stopped by a hook (their fixers were still writing the session logs), while the PR texts were already updated; both, and #915 (D9), are being committed again with a script that stops on a failed commit. In #922 the coordinator (Claude Opus 5.6) added two lines in importer/engine.py and a test assertion.
+- 01:18Z #921 approved at cee4ee56 (delta check by Claude Opus 5.5, RULES 42 PASS).
+- 01:20Z coordinator 228 hands over to 229 (soft limit).

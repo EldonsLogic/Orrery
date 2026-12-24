@@ -183,9 +183,11 @@ class Store:
             return self._db.execute("SELECT COUNT(*) FROM spaces").fetchone()[0]
 
     def purge(self) -> list:
-        """Deletes spaces not seen for `keep_days`; the ids deleted."""
-        cut = self._now() - self.limits.keep_days * DAY
+        """Deletes spaces not seen for `keep_days`, and the counts per address of earlier days; the ids of the spaces."""
+        now = self._now()
+        cut = now - self.limits.keep_days * DAY
         with self._lock:
+            self._db.execute("DELETE FROM sources WHERE day < ?", (now // DAY,))
             gone = [r[0] for r in self._db.execute("SELECT id FROM spaces WHERE seen <= ?", (cut,))]
             self._db.execute("DELETE FROM spaces WHERE seen <= ?", (cut,))
         return gone

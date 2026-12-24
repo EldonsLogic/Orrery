@@ -393,6 +393,21 @@ def test_after_the_end_a_judge_can_still_delete_what_they_wrote_and_the_rest_goe
     assert b.call("GET", "/healthz").status == 200 and app.store._db.execute(held).fetchone() == (0,)
 
 
+def test_after_the_end_the_counts_per_address_go_too_although_nobody_signs_in(make):
+    """The notice promises it. Nobody can open a space then, so what calls `purge` is any other request, at most once an hour: the
+    host's health check, which goes on until the host is deleted."""
+    app = make(Provider())
+    Browser(app).sign_in()
+    ending(app, 0)
+    counted = lambda: [day for day, in app.store._db.execute("SELECT day FROM sources")]  # noqa: E731
+    today = app.store._now() // 86_400
+    app._purged = 0
+    assert Browser(app).call("GET", "/healthz").status == 200 and counted() == [today]  # today's count still limits the address
+    app.store._clock, app._purged = lambda: (today + 1) * 86_400, 0
+    assert Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 401
+    assert Browser(app).call("GET", "/healthz").status == 200 and counted() == []
+
+
 @pytest.mark.parametrize("day", ["", " ", "soon", "2100-1-1", "2100-02-30", "01-01-2100", "21000101", "2100-W01-1", "2100-01-01T00:00", "2100-01-01\n",
                                  "٢١٠٠-٠١-٠١", "4102444800"])
 def test_without_a_real_end_day_the_service_does_not_start(host, monkeypatch, day):

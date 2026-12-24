@@ -3,6 +3,7 @@
 // tab's sessionStorage; it is never sent. Amounts stay text; the only sum made here is a line's quantity times its price.
 import { executable } from './actions';
 import { checkCell } from './importModel';
+import type { ListModel } from './listModel';
 import type { SubmitRequest, SubmitResult } from './submitAction';
 import type { EntityDef, FieldDef, Loc, Money, RecordRow, RecordsData } from './types';
 
@@ -75,12 +76,19 @@ export function planView(plan: PlanRecords, visit: Visit, locale: string): Recor
   return { entities: plan.entities, workflows: plan.workflows, tools: plan.tools, rows };
 }
 
-/** Columns that say nothing in a list of these rows: empty in every one, or the record's own number again. */
-export const idleColumns = (data: RecordsData, type: string): ReadonlyArray<string> => {
+/**
+ * A list's columns for these rows. A column that says nothing is left out: empty or zero in every row, or the record's own number
+ * again. The total and the status follow the first date, so that they are in view when a wide list has to be scrolled.
+ */
+export function listColumns(data: RecordsData, type: string, columns: ListModel['columns']): ListModel['columns'] {
   const rows = data.rows[type] ?? [];
-  const idle = (f: FieldDef) => rows.every((r) => r[f.id] === undefined || r[f.id] === '') || rows.every((r) => r[f.id] === r.id);
-  return (rows.length ? data.entities.find((e) => e.id === type)?.fields.filter(idle) ?? [] : []).map((f) => f.id);
-};
+  const idle = (id: string) => rows.every((r) => [undefined, '', '0'].includes(r[id] as string | undefined)) || rows.every((r) => r[id] === r.id);
+  const kept = columns.filter((c) => c.kind === 'status' || !rows.length || !idle(c.id));
+  const main = kept.filter((c) => c.kind === 'status' || c.id === 'total_amount');
+  const rest = kept.filter((c) => !main.includes(c));
+  const at = rest.findIndex((c) => c.kind === 'date') + 1;
+  return at ? [...rest.slice(0, at), ...main, ...rest.slice(at)] : kept;
+}
 
 type Line = { table: string; item: FieldDef; quantity?: FieldDef; price?: FieldDef; amount?: FieldDef };
 /** The parts of a type's line table, when a line names an item: the form then takes one item and a quantity. */
@@ -132,6 +140,7 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
     const errors = [];
     for (const f of entity.fields) {
       const now = typed[f.id];
+      if (f.readOnly && !before && shown.length && shown.every((r) => r[f.id] === r.id)) row[f.id] = id; // the plan's own code of a record is its number
       if (f.readOnly || f.computed !== undefined || f.type === 'attachment' || (now === undefined && before)) continue;
       const old = before?.[f.id];
       if (before && String((is(old) ? old.value : old) ?? '') === now) continue; // unchanged: a name keeps both its languages

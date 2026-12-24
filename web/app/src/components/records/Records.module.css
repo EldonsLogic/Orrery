@@ -444,10 +444,12 @@ a.card:active {
 }
 
 .type {
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: var(--space-0_5);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
   block-size: 100%;
   box-sizing: border-box;
   padding: var(--space-2);
@@ -466,6 +468,11 @@ a.card:active {
 .type:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);
+}
+
+.typeText {
+  display: grid;
+  gap: var(--space-0_5);
 }
 
 .typeName {

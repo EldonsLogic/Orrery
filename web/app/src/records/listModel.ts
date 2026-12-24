@@ -71,12 +71,12 @@ const display = (data: RecordsData, target: EntityDef | undefined, row: RecordRo
 export const stateOf = (wf: WorkflowDef | undefined, id: string | undefined): StateDef | undefined =>
   wf?.states.find((s) => s.id === id);
 
-/** Initial states are neutral, in-progress warning, final success; a state reached by cancel or reversal is danger. */
+/** Initial states are neutral, in-progress warning (neutral when the data says that nobody is waited for), final success; a state reached by cancel or reversal is danger. */
 export function stateTone(data: RecordsData, entityId: string, wf: WorkflowDef | undefined, stateId: string | undefined): Tone {
   const st = stateOf(wf, stateId);
   if (!st) return 'neutral';
   const cancelled = data.tools.some((t) => t.entity === entityId && t.transitions?.some((x) => x.to === st.id && ['cancel', 'cancel_draft', 'reversal'].includes(x.kind)));
-  return cancelled ? 'danger' : st.kind === 'final' ? 'success' : st.kind === 'initial' ? 'neutral' : 'warning';
+  return cancelled ? 'danger' : st.kind === 'final' ? 'success' : st.kind === 'initial' || st.waits === false ? 'neutral' : 'warning';
 }
 
 export function buildListModel(data: RecordsData, entityId: string, caller: Caller, locale: string, query: ListQuery = defaultQuery): ListModel | null {

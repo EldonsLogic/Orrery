@@ -64,10 +64,10 @@ describe('menu', () => {
     for (const locale of ['en', 'ar'] as const) {
       await mount(<SessionProvider initial={session}><SideNav claims={claims} onNavigate={() => undefined} /></SessionProvider>, locale);
       const g = messages[locale].shell.group.heading;
-      // "Your practice company" has no page yet, so it has no heading either
-      expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.more]);
-      const [plan, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
+      expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual([g.plan, g.practice, g.more]);
+      const [plan, practice, more] = [...host.querySelectorAll('nav section')].map((s) => [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/')));
       expect(plan).toEqual(['/chat/', '/blueprint/', '/approval/']);
+      for (const h of practice!) expect(demoPageOf(h)?.path, h).toBe('records');
       for (const p of DEMO_PAGES.filter((x) => x.ready && x.group === 'more')) expect(more!.some((h) => demoPageOf(h) === p), p.path).toBe(true);
       for (const h of links()) expect(demoPageOf(h)?.ready, h).toBe(true);
       expect(await axeClean()).toEqual([]);
@@ -88,7 +88,7 @@ describe('menu', () => {
 describe('the line that says whose data this is', () => {
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
-    for (const [url, words] of [['/records/item/', n.more], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.console]] as const) {
+    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.console]] as const) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toContain(words);

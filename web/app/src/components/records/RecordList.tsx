@@ -13,8 +13,8 @@ import styles from './Records.module.css';
 
 export type RecordListProps = {
   data: RecordsData; entityId: string; caller: Caller; initialQuery?: Partial<ListQuery>;
-  /** Fields without a column here; search still reads them. */
-  leaveOut?: ReadonlyArray<string>;
+  /** Which columns to show and in what order; search still reads them all. */
+  arrange?: (columns: ListModel['columns']) => ListModel['columns'];
   /** What an empty list says, when it is not the general sentence. */
   noneBody?: string;
 };
@@ -30,7 +30,7 @@ function Cards({ model }: { model: ListModel }) {
   const status = by('status');
   const subtitle = model.columns.find((c) => c.id.endsWith('_name')) ?? by('link') ?? by('text');
   const date = by('date');
-  const amount = [...model.columns].reverse().find((c) => c.kind === 'money');
+  const amount = model.columns.find((c) => c.id === 'total_amount') ?? [...model.columns].reverse().find((c) => c.kind === 'money');
   const cell = (row: ListRow, id?: string) => (id ? row.cells.find((c) => c.columnId === id) : undefined);
   return (
     <ul className={styles.cards} data-layout="cards">
@@ -39,7 +39,7 @@ function Cards({ model }: { model: ListModel }) {
           <>
             <span className={styles.cardTop}>
               <span className={styles.cardId}>{row.id}</span>
-              {status ? <CellView cell={cell(row, status.id)} /> : null}
+              {status ? <CellView cell={cell(row, status.id)} /> : amount ? <span className={styles.cardDate}>{amount.label}</span> : null}
             </span>
             <span className={styles.cardBottom}>
               <span className={styles.cardMeta}>
@@ -82,12 +82,12 @@ export function RecordListSkeleton() {
   );
 }
 
-export function RecordList({ data, entityId, caller, initialQuery, leaveOut = [], noneBody }: RecordListProps) {
+export function RecordList({ data, entityId, caller, initialQuery, arrange = (c) => c, noneBody }: RecordListProps) {
   const t = useTranslations('records.list');
   const locale = useLocale();
   const [query, setQuery] = useState<ListQuery>({ ...defaultQuery, pageSize: LIST_PAGE_SIZE, ...initialQuery });
   const all = buildListModel(data, entityId, caller, locale, query);
-  const model = all && { ...all, columns: all.columns.filter((c) => !leaveOut.includes(c.id)) };
+  const model = all && { ...all, columns: arrange(all.columns) };
   if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default: no list tool for this caller
   const set = (patch: Partial<ListQuery>) => setQuery({ ...model.query, ...patch });
   const sortBy = (field: string) =>
@@ -101,7 +101,7 @@ export function RecordList({ data, entityId, caller, initialQuery, leaveOut = []
   // Intermediate totals (a document's read-only amounts before the last one, such as subtotal and tax) give way first on narrow screens.
   const entity = data.entities.find((e) => e.id === entityId);
   const amounts = entity?.kind === 'document' ? entity.fields.filter((f) => f.type === 'money' && (f.readOnly || f.computed !== undefined)).map((f) => f.id) : [];
-  const secondary = new Set(amounts.slice(0, -1));
+  const secondary = new Set(amounts.slice(0, -1).filter((id) => id !== 'total_amount'));
 
   const columns: TableColumn<ListRow>[] = [
     { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href}>{r.id}</a> : r.id) },

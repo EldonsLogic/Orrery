@@ -89,7 +89,7 @@ def company_records(blueprint: dict, month: dict, released=()) -> dict:
         if kind not in rows:
             continue
         flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
-        flows[flow["id"]] = flow
+        flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in flow["states"]]}   # for the colour of its word
         table = next((r for r in entities[kind]["relations"] if r["kind"] == "child_table"), None)
         price = "unit_cost" if table and any(f["id"] == "unit_cost" for f in entities[table["target"]]["fields"]) else "unit_price"
         for d in month["documents"].get(kind, []):

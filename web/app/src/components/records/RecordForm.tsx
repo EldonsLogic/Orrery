@@ -47,16 +47,17 @@ function Control({ f, value, onChange, t }: { f: FormField; value: string; onCha
 
 function Lines({ lines, totals, emptyText, totalsLabel }: { lines: LinesModel; totals: ReadonlyArray<TotalLine>; emptyText: string; totalsLabel: string }) {
   type Row = { key: string; cells: LinesModel['rows'][number]['cells'] };
-  const columns: TableColumn<Row>[] = lines.columns.map((c, i) => ({
+  const told = lines.columns.filter((c, i) => i === 0 || !lines.rows.length || lines.rows.some((r) => r.cells.some((x) => x.columnId === c.id && (x.text || x.money)))); // a column that is empty in every line is left out
+  const columns: TableColumn<Row>[] = told.map((c, i) => ({
     key: c.id, header: c.label, numeric: c.numeric, rowHeader: i === 0,
     render: (r) => <CellView cell={r.cells.find((x) => x.columnId === c.id)} />,
   }));
   return (
-    <Card as="section" aria-labelledby={`lines-${lines.id}`} className={styles.section}>
-      <h2 id={`lines-${lines.id}`} className={styles.sectionTitle}>{lines.title}</h2>
+    <Card as="section" className={styles.section}>
+      <h2 className={styles.sectionTitle}>{lines.title}</h2>
       <Table className={styles.linesTable} caption={lines.title} captionHidden columns={columns} rows={lines.rows as Row[]} rowKey={(r) => r.key}
         empty={<p className={styles.emptyLine}>{emptyText}</p>} />
-      {lines.rows.length ? <LineCards lines={lines} /> : null}
+      {lines.rows.length ? <LineCards lines={{ ...lines, columns: told }} /> : null}
       {totals.length ? <Totals totals={totals} label={totalsLabel} /> : null}
     </Card>
   );
@@ -203,7 +204,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
       {note ?? null}
       {!note && model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
       {result ? (
-        <Alert tone={result.status === 'refused' || result.status === 'invalid' ? 'warning' : 'info'}>
+        <Alert tone={result.status === 'refused' || result.status === 'invalid' ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
           {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? e.fieldId}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}
           {created && result.status === 'saved_demo' ? (
             <> <a className={styles.cellLink} href={recordHref(entityId, result.recordId)}>{td('open', { id: result.recordId })}</a></>

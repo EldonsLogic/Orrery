@@ -15,7 +15,7 @@ import { fixtureData } from '../../records/fixture/rows';
 import { buildFormModel } from '../../records/formModel';
 import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
-import { forgetVisit, idleColumns, lineOf, planView, readPlanRecords, readVisit, saveVisit, type PlanAnswer, type PlanRecords, type Visit, type Waiting } from '../../records/planData';
+import { forgetVisit, lineOf, listColumns, planView, readPlanRecords, readVisit, saveVisit, type PlanAnswer, type PlanRecords, type Visit, type Waiting } from '../../records/planData';
 import type { Save } from '../../records/submitAction';
 import type { Caller, EntityDef, RecordRow, RecordsData } from '../../records/types';
 import { useSession } from '../shell/SessionProvider';
@@ -76,8 +76,10 @@ function PlanTypes({ data, caller, period }: { data: RecordsData; caller: Caller
             return (
               <li key={e.id}>
                 <a className={styles.type} href={recordHref(e.id)}>
-                  <span className={styles.typeName}>{pick(e.pluralLabels, locale, e.id)}</span>
-                  <span className={styles.caption}>{t('count', { count: rows.length })}</span>
+                  <span className={styles.typeText}>
+                    <span className={styles.typeName}>{pick(e.pluralLabels, locale, e.id)}</span>
+                    <span className={styles.caption}>{t('count', { count: rows.length })}</span>
+                  </span>
                   {waiting ? <Badge tone="warning" icon={<Icon name="statusWaiting" />}>{t('waiting', { count: waiting })}</Badge> : null}
                 </a>
               </li>
@@ -148,29 +150,30 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
 
   const show = (): ReactNode => {
     if (!answer || answer.kind === 'signedOut' || session.status !== 'ready') return <RecordListSkeleton />;
-    if (answer.kind === 'notApproved') return <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>;
+    const says = (title: string, alert: ReactNode, back?: ReactNode) => <div className={styles.screen}>{back}<h1 className={styles.title}>{title}</h1>{alert}</div>;
+    if (answer.kind === 'notApproved') return says(t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
     if (answer.kind === 'refused') {
-      return <Alert tone="warning" title={t('refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p><a href="/chat/">{t('refused.link')}</a></Alert>;
+      return says(t('title'), <Alert tone="warning" title={t('refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p><a href="/chat/">{t('refused.link')}</a></Alert>);
     }
     if (!plan || !data) {
-      return (
+      return says(t('title'), (
         <Alert tone="danger" title={t('error.title')}>
           <p className={styles.body}>{t('error.text')}</p>
           <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>
         </Alert>
-      );
+      ));
     }
     const caller = callerOf(session.claims);
     if (!type) return <PlanTypes data={data} caller={caller} period={plan.period} />;
     const back = <a className={styles.back} href="/records/"><Icon name="back" />{t('all')}</a>;
     const entity = data.entities.find((e) => e.id === type && e.kind !== 'child');
-    if (!entity) return <div className={styles.screen}>{back}<Alert tone="info" title={t('noType')} /></div>;
+    if (!entity) return says(t('title'), <Alert tone="info" title={t('noType')} />, back);
     const roleNames = (ids: ReadonlyArray<string>) => plan.roles.filter((r) => ids.includes(r.id)).map((r) => pick(r.labels, locale, r.id));
     const create = toolFor(data.tools, type, 'create');
     if (!page) {
       const who = roleNames(create?.requires.roles ?? []);
       const none = usable(create, caller) ? t('none') : who.length ? t('noneOther', { who: new Intl.ListFormat(locale, { type: 'conjunction' }).format(who) }) : t('noneNobody');
-      return <div className={styles.screen}>{back}<RecordList key={type} data={data} entityId={type} caller={caller} leaveOut={idleColumns(data, type)} noneBody={none} /></div>;
+      return <div className={styles.screen}>{back}<RecordList key={type} data={data} entityId={type} caller={caller} arrange={(c) => listColumns(data, type, c)} noneBody={none} /></div>;
     }
     if (page === 'export') return <ExportDialog data={data} entityId={type} caller={caller} />;
     const save: Save = async (request) => {
@@ -182,14 +185,14 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (page === 'import') return <ImportWizard key={type} data={data} entityId={type} caller={caller} save={save} note={<Alert tone="info">{t('visit')}</Alert>} />;
     const row = data.rows[type]?.find((r) => r.id === page);
     if (!row && page !== 'new') {
-      return <div className={styles.screen}><a className={styles.back} href={recordHref(type)}><Icon name="back" />{pick(entity.pluralLabels, locale, type)}</a><Alert tone="info" title={t('noRecord')} /></div>;
+      return says(pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, <a className={styles.back} href={recordHref(type)}><Icon name="back" />{pick(entity.pluralLabels, locale, type)}</a>);
     }
-    const line = !row && !!lineOf(data, type);
+    const line = !!lineOf(data, type);
     const summed = line && entity.fields.some((f) => f.type === 'money' && f.computed !== undefined);
     const writable = buildFormModel(data, type, caller, locale, row?.id)?.saveAction !== undefined;
     const note = row?.waiting ? <HeldNote row={row} owed={entity.fields.some((f) => f.id === 'outstanding_amount')} />
       : writable ? <Alert tone="info"><p className={styles.body}>{t('visit')} {summed ? t('visitTotals') : null}</p></Alert> : undefined;
-    return <RecordForm key={`${type}/${page}/${locale}`} data={data} entityId={type} caller={caller} recordId={row?.id} save={save} note={note} line={line} />;
+    return <RecordForm key={`${type}/${page}/${locale}`} data={data} entityId={type} caller={caller} recordId={row?.id} save={save} note={note} line={line && !row} />;
   };
   /** Links between these pages change the address only, so the records are not fetched again; every other click is the browser's. */
   const follow = (e: MouseEvent) => {

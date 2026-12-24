@@ -602,7 +602,7 @@
       "masters": "People, items and prices",
       "documents": "Documents",
       "count": "{count, plural, =0 {None in the sample month} one {# record} other {# records}}",
-      "waiting": "{count, plural, one {# waits for a person} other {# wait for a person}}",
+      "waiting": "{count} waiting",
       "loading": "Preparing your practice company…",
       "notApproved": {
         "text": "Approve your plan first, and your practice company will appear here.",

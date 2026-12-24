@@ -97,6 +97,7 @@ def test_every_record_fits_the_plan_and_adds_up(name):
             assert set(r) - extra <= set(fields), r["id"]
             assert not [f for f in fields.values() if f.get("required") and f["id"] not in r], r["id"]
             assert (r.get("state") in [s["id"] for s in flow["states"]]) if flow else "state" not in r
+            assert not flow or next(s["waits"] for s in flow["states"] if s["id"] == r["state"]) == ("waiting" in r), r["id"]   # its colour
             for f, v in ((fields[k], v) for k, v in r.items() if k in fields):
                 if f["type"] == "link":
                     assert v in [x["id"] for x in out["rows"][f["target"]]], (r["id"], f["id"])

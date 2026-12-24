@@ -11,9 +11,10 @@ import { messages, type Locale } from '../i18n';
 import { buildExportModel } from './exportModel';
 import { fixtureData } from './fixture/rows';
 import { recordHref } from './href';
+import { buildListModel, stateTone } from './listModel';
 import { autoMap, buildImportPlan, validateRows } from './importModel';
 import { parseCsv } from './csv';
-import { idleColumns, planView, readPlanRecords, readVisit, type PlanRecords } from './planData';
+import { listColumns, planView, readPlanRecords, readVisit, type PlanRecords } from './planData';
 
 const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }) }));
@@ -24,13 +25,15 @@ const aed = (value: string) => ({ value, currency: 'AED' });
 const SAMPLE = both('The sample month', 'الشهر التجريبي');
 const quote = { ...fixtureData.entities.find((e) => e.id === 'sales_invoice')!, id: 'sales_quote', labels: both('Quote', 'عرض سعر'), pluralLabels: both('Quotes', 'عروض الأسعار'), workflow: undefined };
 const quoteTools = fixtureData.tools.filter((t) => t.entity === 'customer').map((t) => ({ ...t, name: t.name.replace('customer', 'sales_quote'), entity: 'sales_quote', requires: { ...t.requires, roles: t.name === 'customer.create' ? ['sales_rep'] : t.requires.roles } }));
+const code = { id: 'customer_code', type: 'string', readOnly: true, labels: both('Customer code', 'رمز العميل') };
 const customers = [
-  { id: 'CUST-001', customer_name: both('Blue Window Grocery', 'بقالة النافذة الزرقاء'), phone: '+971 000 000 0011', credit_limit: aed('50000.00'), history: [{ at: '2026-10-01', by: SAMPLE, event: 'created' }] },
-  { id: 'CUST-002', customer_name: both('Dar Al Wafa Distribution', 'دار الوفاء للتوزيع'), phone: '+971 000 000 0012', credit_limit: aed('8000.00') },
+  { id: 'CUST-001', customer_code: 'CUST-001', customer_name: both('Blue Window Grocery', 'بقالة النافذة الزرقاء'), phone: '+971 000 000 0011', credit_limit: aed('50000.00'), history: [{ at: '2026-10-01', by: SAMPLE, event: 'created' }] },
+  { id: 'CUST-002', customer_code: 'CUST-002', customer_name: both('Dar Al Wafa Distribution', 'دار الوفاء للتوزيع'), phone: '+971 000 000 0012', credit_limit: aed('8000.00') },
 ];
 const plan = {
   standIn: true, realSystemBuilt: false, planDigest: 'd1', currency: 'AED', period: ['2026-10-01', '2026-10-31'],
-  entities: [...fixtureData.entities, quote], workflows: fixtureData.workflows, tools: [...fixtureData.tools, ...quoteTools],
+  entities: [...fixtureData.entities.map((e) => (e.id === 'customer' ? { ...e, fields: [code, ...e.fields] } : e)), quote],
+  workflows: fixtureData.workflows.map((w) => ({ ...w, states: w.states.map((s) => ({ ...s, waits: s.id === 'pending_approval' })) })), tools: [...fixtureData.tools, ...quoteTools],
   roles: [{ id: 'owner', labels: both('Owner', 'المالك') }, { id: 'sales_rep', labels: both('Sales representative', 'مندوب مبيعات') }],
   rows: {
     customer: customers, sales_quote: [], sales_invoice: [],
@@ -102,6 +105,7 @@ describe('the answer of the service', () => {
       answer = reply;
       await show('', l);
       expect(host.textContent).toContain(words);
+      expect(host.querySelector('h1')!.textContent).toBe(m.title);
       expect(host.querySelector('a')?.getAttribute('href') ?? null).toBe(link);
     }
     answer = json(200, plan); // Try again
@@ -125,7 +129,7 @@ describe('the pages', () => {
     await show('', l);
     const cards = [...host.querySelectorAll('ul a')].map((a) => [a.getAttribute('href'), a.textContent]);
     expect(cards.map(([h]) => h)).toEqual(['customer', 'item', 'sales_order', 'sales_invoice', 'sales_quote'].map((e) => `/records/?type=${e}`));
-    expect(cards[2]![1]).toContain(l === 'ar' ? 'بانتظار قرار شخص' : '1 waits for a person');
+    expect(cards[2]![1]).toContain(l === 'ar' ? '1 بالانتظار' : '1 waiting');
     expect(host.textContent).toContain(l === 'ar' ? '31 أكتوبر 2026' : 'October 31, 2026');
   });
   it('shows a list, a record and its history in the language of the page, each with its own address', async () => {
@@ -135,6 +139,7 @@ describe('the pages', () => {
     await show('type=customer', 'ar');
     expect(host.textContent).toContain('بقالة النافذة الزرقاء');
     await show('type=sales_order&id=SO-0012');
+    expect([...host.querySelectorAll('[data-tone]')].map((b) => b.getAttribute('data-tone'))).toEqual(['warning', 'warning']); // the record and its history
     expect(host.textContent).toContain('Large sales order approval. Who approves: General manager, then Owner.');
     expect(host.textContent).toContain('75,001.12');
     expect([...host.querySelectorAll('ol li')].map((x) => x.textContent)).toEqual(['The sample month moved it to Pending approvalOct 26, 2026', 'The sample month created this recordOct 26, 2026']);
@@ -234,6 +239,7 @@ describe('what the visitor adds stays in this tab', () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     await show('type=customer');
     expect(host.textContent).toContain('202 records');
+    expect(readVisit('d1').customer!.at(-1)).toMatchObject({ id: 'CUST-202', customer_code: 'CUST-202' });
   });
   it('trusts nothing it finds in storage', () => {
     for (const bad of ['{', '[]', '{"planDigest":"d1","rows":[1]}', '{"planDigest":"d1","rows":{"customer":[{"x":1}],"item":7}}']) {
@@ -243,11 +249,22 @@ describe('what the visitor adds stays in this tab', () => {
   });
 });
 
-it('leaves out only the columns that say nothing, and keeps the product addresses without the switch', () => {
+it('colours a step as waiting only when a person is waited for', () => {
   const view = planView(plan, {}, 'en');
-  expect(idleColumns(view, 'item')).toEqual(['item_code']);
-  expect(idleColumns(view, 'customer')).toEqual(['vat_number']);
-  expect(idleColumns(view, 'sales_quote')).toEqual([]);
+  const flow = view.workflows[0]!;
+  expect(flow.states.map((s) => [s.id, stateTone(view, 'sales_order', flow, s.id)])).toContainEqual(['approved', 'neutral']);
+  expect(stateTone(view, 'sales_order', flow, 'pending_approval')).toBe('warning');
+});
+
+it('leaves out columns that say nothing, keeps total and status near the start, and keeps the product addresses without the switch', () => {
+  const view = planView(plan, {}, 'en');
+  const shown = (type: string, data = view) => listColumns(data, type, buildListModel(data, type, { roleIds: ['owner'] }, 'en')!.columns).map((c) => c.id);
+  expect(shown('item')).toEqual(['item_name', 'unit', 'selling_price']);
+  expect(shown('customer')).toEqual(['customer_name', 'phone', 'credit_limit']);
+  expect(shown('sales_quote')).toEqual(buildListModel(view, 'sales_quote', { roleIds: ['owner'] }, 'en')!.columns.map((c) => c.id)); // no rows: all of them
+  const branch = { id: 'branch', type: 'string', labels: both('Branch', 'الفرع') };
+  const wide = { ...view, entities: view.entities.map((e) => (e.id === 'sales_order' ? { ...e, fields: [...e.fields, branch] } : e)), rows: { ...view.rows, sales_order: view.rows.sales_order!.map((r) => ({ ...r, branch: 'hq' })) } };
+  expect(shown('sales_order', wide)).toEqual(['customer', 'order_date', 'total_amount', 'state', 'branch']);
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
   expect([recordHref('item'), recordHref('item', 'ITM-001')]).toEqual(['/records/item/', '/records/item/ITM-001/']);
 });

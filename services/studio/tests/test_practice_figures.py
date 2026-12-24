@@ -230,8 +230,8 @@ def test_home_and_the_practice_page_say_by_one_sum_what_customers_owe_in_the_end
         if waits:
             said = {k: Decimal(v) for k, v in kpi["after"].items()}
             shown = Decimal(kpi["value"]["amount"]) + Decimal(kpi.get("waiting", {"amount": "0"})["amount"])
-            assert said == {"sum": shown, "less": waits, "left": invoices - sum(payments.values())} and shown - waits == said["left"]
-            assert said["left"] == next(Decimal(r["expected"]) for r in month_page["rows"] if r["metric"] == "receivables")
+            assert said == {"sum": shown, "less": waits, "rest": invoices - sum(payments.values())} and shown - waits == said["rest"]
+            assert said["rest"] == next(Decimal(r["expected"]) for r in month_page["rows"] if r["metric"] == "receivables")
             assert Decimal(home["cash"]["waiting"]["in"]["amount"]) == waits if "cash" in home else True
         seen.add(bool(waits))
     assert seen == {True, False} and "PAY-0001" in payments

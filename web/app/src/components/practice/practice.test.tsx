@@ -91,7 +91,7 @@ describe('the request', () => {
     ['an amount that is a number', 200, changed((d) => void ((d.held[0] as { amount: unknown }).amount = 2845.8)), 'error'],
     ['a yes that is a word', 200, { ...fixture, vatRegistered: 'yes' }, 'error'],
     ['a count of the build that is not the length of its list', 200, { ...fixture, build: { ...fixture.build, steps: [{ ...fixture.build.steps[0]!, count: 2, names: { en: ['One', 'Two'], ar: ['واحد'] } }] } }, 'error'],
-    ['a sum that is no amount', 200, { ...fixture, month: { ...fixture.month, owed: { sum: '1.00', less: 'much', left: '1.00' } } }, 'error'],
+    ['a sum that is no amount', 200, { ...fixture, month: { ...fixture.month, owed: { sum: '1.00', less: 'much', rest: '1.00' } } }, 'error'],
     ['a part missing', 200, changed((d) => void delete (d as Partial<typeof d>).month), 'error'],
   ] as const)('reads %s', async (_name, status, body, kind) => {
     answer(status, body);
@@ -205,7 +205,7 @@ describe('the practice company', () => {
     const words = () => host.querySelectorAll('section')[1]!.textContent!.replace(/[\u200e\u200f]/g, '');
     await mount(locale);
     expect(words()).not.toContain(said);
-    answer(200, { ...fixture, month: { ...fixture.month, owed: { sum: '9604.68', less: '6401.93', left: '3202.75' } } });
+    answer(200, { ...fixture, month: { ...fixture.month, owed: { sum: '9604.68', less: '6401.93', rest: '3202.75' } } });
     await mount(locale);
     expect(words()).toContain(said);
   });

@@ -248,7 +248,7 @@ describe('amounts while something waits', () => {
 });
 
 describe('what customers owe in the end', () => {
-  const after = { sum: '10084.92', less: '6722.02', left: '3362.90' };
+  const after = { sum: '10084.92', less: '6722.02', rest: '3362.90' };
   const home = (part: unknown) => ({ ...data, home: { ...data.home, kpis: data.home.kpis.map((k) => (k.id === 'receivables' ? { ...k, after: part } : k)) } });
   const tile = (locale: Locale) => [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith(messages[locale].practiceHome.kpis.receivablesVat))!;
   const said = { en: 'Once you approve everything, customers owe 3,362.90: 10,084.92 less 6,722.02 of payments that wait.', ar: 'بعد موافقتك على كل شيء يبقى على العملاء 3,362.90: 10,084.92 ناقص 6,722.02 من الدفعات المنتظرة.' };

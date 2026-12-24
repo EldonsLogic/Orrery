@@ -333,8 +333,8 @@ def owed_after(sample, waiting) -> dict:
     that wait. Empty while no payment waits: then the two figures already agree."""
     paid = {i: d["total"] for i, d in sample.docs.items() if d["kind"] == "payment_in"}
     less = sum(total for i, total in paid.items() if i in waiting)
-    left = sum(d["total"] for d in sample.docs.values() if d["kind"] == "sales_invoice") - sum(paid.values())
-    return {k: minor_to_str(n, sample.currency) for k, n in (("sum", left + less), ("less", less), ("left", left))} if less else {}
+    rest = sum(d["total"] for d in sample.docs.values() if d["kind"] == "sales_invoice") - sum(paid.values())
+    return {k: minor_to_str(n, sample.currency) for k, n in (("sum", rest + less), ("less", less), ("rest", rest))} if less else {}
 
 
 def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:

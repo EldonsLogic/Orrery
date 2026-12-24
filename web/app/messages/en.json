@@ -3513,7 +3513,7 @@
       "sales_order": "Sales order",
       "sales_invoice": "Sales invoice"
     },
-    "owedAfter": "Once you approve everything, customers owe <left></left>: <sum></sum> less <less></less> of payments that wait.",
+    "owedAfter": "Once you approve everything, customers owe <rest></rest>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
       "no_approval": "No approval needed",

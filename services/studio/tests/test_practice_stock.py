@@ -294,7 +294,22 @@ def test_the_records_show_the_same_stock():
     assert {r["id"]: int(r["total_stock"]) for r in rows["item"]} == {i["id"]: sum(n for (_, x), n in pieces.items() if x == i["id"]) for i in month["items"]}
     orders, notes = {r["id"]: r for r in rows["sales_order"]}, rows["delivery_note"]
     assert len(notes) == 7 and all(n["lines"] and n["warehouse"] == orders[n["sales_order"]]["warehouse"] for n in notes)
-    assert all(orders[n["sales_order"]]["delivery_date"] == n["delivery_date"] and orders[n["sales_order"]]["customer"] == n["customer"] for n in notes)
+    assert all(orders[n["sales_order"]]["customer"] == n["customer"] for n in notes)
+
+
+@pytest.mark.parametrize("without_note", [False, True])   # without delivery notes the goods move with the approved invoice
+def test_an_order_has_a_delivery_date_once_its_goods_have_moved(without_note):
+    bp = changed({"q_sales_order_threshold": "2000", "q_po_threshold": "900"}, "ae", "AED", branches=2, **VAT)   # SO-0003 waits
+    bp = cut(bp, "delivery_note") if without_note else bp
+    month = sample_month(bp)
+    waiting = held(bp, month)
+    sent = {m["order"]: (m["date"], m["invoice"]) for m in month["stock"]["moves"] if m["kind"] == "delivery"}
+    for released in ([], ["SO-0003", "INV-0003"], waiting):
+        still = set(waiting) - set(released)
+        orders = {r["id"]: r for r in company_records(bp, month, released, approved_digest=digest_of(bp))["rows"]["sales_order"]}
+        moved = {i: day for i, (day, invoice) in sent.items() if (invoice if without_note else i) not in still}
+        assert {i: r["delivery_date"] for i, r in orders.items() if "delivery_date" in r} == moved
+        assert ("SO-0003" in moved) is bool(released)
 
 
 @pytest.mark.parametrize("gone,alone", [("delivery_note", {"delivery_alone": False}), ("purchase_receipt", {"receipt_alone": False})])

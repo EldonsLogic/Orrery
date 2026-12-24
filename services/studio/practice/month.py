@@ -344,8 +344,10 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     _need(report["status"] == "completed", "run stopped")
     if any(s["outcome"] == "held" and s["stage"] == "create" for s in report["steps"]):   # no draft, so nothing to list or release
         raise PracticeError("PRACTICE-PLAN", "run: a draft waits for a person")
+    # what does not wait counts as entered, so a step the practice system refused, parked or left out stops the month
+    _need(all(s["outcome"] in ("ok", "held") for s in report["steps"]), "a document was not taken")
     drafts = {s["sourceId"]: s["recordId"] for s in report["steps"] if s["stage"] == "create"}
-    postings = {s["sourceId"].split(":", 2)[2]: s["sourceId"] for s in report["steps"] if s["outcome"] == "held" and drafts[s["sourceId"]]}
+    postings = {s["sourceId"].split(":", 2)[2]: s["sourceId"] for s in report["steps"] if s["outcome"] == "held"}
     waiting = sorted([i for i, d in sample.docs.items() if d.get("rules")] + list(postings), key=lambda i: sample.docs[i]["date"])
     if (not isinstance(approved, (list, tuple)) or len(approved) > MAX_DOCS or not all(isinstance(i, str) and i in waiting for i in approved)
             or len(set(approved)) != len(approved)):

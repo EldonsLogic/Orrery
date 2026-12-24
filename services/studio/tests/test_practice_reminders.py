@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -11,7 +11,8 @@ from studio_testlib import REPO
 from test_practice_records import PLANS, changed, sample_month
 from services.studio.practice import PracticeError, release
 from services.studio.practice.records import company_records
-from services.studio.practice.reminders import LABEL, reminders
+from services.studio.practice.build import STAND_IN
+from services.studio.practice.reminders import LABEL, MONTHS, reminders
 from services.studio.server import ENGINE_NAME
 
 SHORT = {days: changed({"q_customer_terms": days}, vat_registered=True) for days in (0, 7, 14)}
@@ -106,11 +107,138 @@ def test_the_same_input_gives_the_same_drafts_and_changes_nothing():
     assert json.dumps([plan, month]) == before
 
 
+def day(text, plus=0):
+    return (date.fromisoformat(text) + timedelta(days=plus)).isoformat()
+
+
+def open_rows(plan, month, released):
+    """The entered sales invoices with something still open, as their records show them, the first to fall due first."""
+    rows = company_records(plan, month, released)["rows"]["sales_invoice"]
+    return sorted((r for r in rows if "waiting" not in r and Decimal(r["outstanding_amount"]["value"]) > 0), key=lambda r: (r["due_date"], r["id"]))
+
+
+def assert_drafts_are(out, rows):
+    assert [(d["invoice"], d["amount"], d["dueDate"]) for d in out["drafts"]] == [(r["id"], r["outstanding_amount"]["value"], r["due_date"]) for r in rows]
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_look_ahead_drafts_what_is_still_open_and_due_before_that_day(name):
+    plan = CASES[name]
+    month = sample_month(plan)
+    last = month["period"][1]
+    for released in ([], approved(plan, month, "sales_invoice")[:3], approved(plan, month, "sales_invoice"), approved(plan, month)):
+        out, rows = reminders(plan, month, released), open_rows(plan, month, released)
+        late = [r for r in rows if r["due_date"] < last]
+        near = [r for r in rows if r["due_date"] <= day(last, 89)]
+        assert ("ahead" in out) == (not late and bool(near)) and "on" not in out and "lookAhead" not in out
+        if "ahead" in out:
+            assert out["ahead"] == day(near[:3][-1]["due_date"], 1) and day(last) < out["ahead"] <= day(last, 90)
+            assert reminders(plan, month, released)["ahead"] == out["ahead"]
+        for on in (day(last, 1), day(last, 30), day(last, 90), *([out["ahead"]] if "ahead" in out else [])):
+            then = reminders(plan, month, released, on=on)
+            assert (then["on"], then["lookAhead"], then["asOf"]) == (on, True, last) and "ahead" not in then
+            assert_drafts_are(then, [r for r in rows if r["due_date"] < on])
+            assert (then["empty"] is None) == bool(then["drafts"])
+            for d in then["drafts"]:
+                due = date.fromisoformat(d["dueDate"])
+                assert f"{due.day} {MONTHS['en'][due.month - 1]} {due.year}" in d["text"]["en"]
+                assert f"{due.day} {MONTHS['ar'][due.month - 1]} {due.year}" in d["text"]["ar"]
+
+
+def test_usual_payment_days_leave_nothing_late_and_name_a_day_that_has_drafts():
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    ids = approved(plan, month, "sales_invoice")
+    now = reminders(plan, month, ids)
+    assert now["drafts"] == [] and now["empty"]["reason"] == "none_late"
+    then = reminders(plan, month, ids, now["ahead"])
+    assert len(then["drafts"]) >= 3 and then["empty"] is None
+
+
+def test_short_payment_days_answer_as_before():
+    plan, month = SHORT[7], sample_month(SHORT[7])
+    now = reminders(plan, month, approved(plan, month, "sales_invoice"))
+    assert now["drafts"] and set(now) == {*STAND_IN, "planDigest", "asOf", "label", "drafts", "empty"}
+
+
+def test_a_payment_that_waits_is_named_in_a_look_ahead_too():
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    payment = month["documents"]["payment"][0]
+    then = reminders(plan, month, approved(plan, month, "sales_invoice"), day(month["period"][1], 90))
+    draft = next(d for d in then["drafts"] if d["invoice"] == payment["against"])
+    assert draft["paymentsWaiting"] == [{"id": payment["id"], "amount": payment["amount"]}]
+
+
+def test_a_partly_paid_invoice_is_reminded_of_the_rest_only():
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    payment = month["documents"]["payment"][0]
+    payment["amount"] = "1.00"
+    ids = approved(plan, month)
+    row = next(r for r in open_rows(plan, month, ids) if r["id"] == payment["against"])
+    assert Decimal(row["paid_amount"]["value"]) == 1
+    draft = next(d for d in reminders(plan, month, ids, day(month["period"][1], 90))["drafts"] if d["invoice"] == row["id"])
+    assert draft["amount"] == row["outstanding_amount"]["value"] and f"{Decimal(draft['amount']):,}" in draft["text"]["en"]
+
+
+def test_nothing_entered_offers_no_look_ahead():
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    assert "ahead" not in reminders(plan, month, [])
+    then = reminders(plan, month, [], day(month["period"][1], 40))
+    assert then["drafts"] == [] and then["empty"]["reason"] == "none_entered" and then["lookAhead"] is True
+
+
+def test_nothing_falling_due_within_90_days_offers_no_look_ahead():
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    ids = approved(plan, month, "sales_invoice")
+    for invoice in month["documents"]["sales_invoice"]:
+        invoice["due_date"] = day(month["period"][1], 90)
+    assert "ahead" not in reminders(plan, month, ids)
+    for invoice in month["documents"]["sales_invoice"]:
+        invoice["due_date"] = day(month["period"][1], 89)
+    assert reminders(plan, month, ids)["ahead"] == day(month["period"][1], 90)
+
+
+@pytest.mark.parametrize("on", ["", "2026-10-31", "2026-10-01", "2027-01-30", "2026-11-31", "2026-11-5", "20261105", "2026-W45-4",
+                                "2026-11-05T00:00:00", " 2026-11-05", "2026-11-05\n", "٢٠٢٦-١١-٠٥", "soon", True, False, 0, 30, 20261105,
+                                1.5, date(2026, 11, 5), ["2026-11-05"]])
+def test_any_other_day_is_refused(on):
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    with pytest.raises(PracticeError) as refused:
+        reminders(plan, month, [], on)
+    body = refused.value.body()
+    assert body["ok"] is False and body["error"]["code"] == "PRACTICE-DATE" and set(body["error"]["message"]) == {"en", "ar"}
+
+
+@pytest.mark.parametrize("plus", [0, 61])   # the sample month is October; 61 days later it is December
+def test_a_look_ahead_crosses_the_end_of_a_month_and_of_a_year(plus):
+    plan = PLANS["ae, registered"]
+    month = sample_month(plan)
+    month["period"] = [day(d, plus) for d in month["period"]]
+    for docs in month["documents"].values():
+        for d in docs:
+            d.update({k: day(d[k], plus) for k in ("date", "due_date") if k in d})
+    ids = approved(plan, month, "sales_invoice")
+    last = month["period"][1]
+    now = reminders(plan, month, ids)
+    assert now["ahead"][:7] == {0: "2026-11", 61: "2027-01"}[plus]
+    assert_drafts_are(reminders(plan, month, ids, now["ahead"]), [r for r in open_rows(plan, month, ids) if r["due_date"] < now["ahead"]])
+    assert reminders(plan, month, ids, day(last, 90))["on"] == day(last, 90)
+    with pytest.raises(PracticeError):
+        reminders(plan, month, ids, day(last, 91))
+
+
 def fixture():
     plan, month = SHORT[7], sample_month(SHORT[7])
     invoices, usual = approved(plan, month, "sales_invoice"), PLANS["ae, registered"]
     late = sample_month(usual)
-    return {"drafts": reminders(plan, month, invoices), "none_entered": reminders(plan, month, []), "none_late": reminders(usual, late, approved(usual, late))}
+    none_late = reminders(usual, late, approved(usual, late))
+    return {"drafts": reminders(plan, month, invoices), "none_entered": reminders(plan, month, []), "none_late": none_late,
+            "look_ahead": reminders(usual, late, approved(usual, late), none_late["ahead"])}
 
 
 def fixture_text() -> str:

@@ -1,9 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Alert, Button, Spinner } from '../../ui';
+import { Alert, Button, Spinner, VisuallyHidden } from '../../ui';
 import { dayText } from '../../reports/format';
 import { recordHref } from '../../records/href';
 import { AskFigure } from './AskAnswer';
@@ -11,8 +11,11 @@ import type { Refusal } from './AskPort';
 import { readReminders, type ReminderDraft, type Reminders } from './ReminderCardPort';
 import { inLocale } from './words';
 import styles from './Ask.module.css';
+import own from './ReminderCard.module.css';
 
 type State = { kind: 'loading' } | { kind: 'ready'; data: Reminders } | Refusal;
+/** The look ahead beside the month's end: not asked for, on its way, shown, or failed (the month's end then stays). */
+type Look = null | { kind: 'working' } | { kind: 'shown'; data: Reminders } | { kind: 'back' } | { kind: 'failed'; why: Refusal };
 
 function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
   const t = useTranslations('practiceReminders');
@@ -80,14 +83,30 @@ function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
   );
 }
 
+function Drafts({ data }: { data: Reminders }) {
+  const locale = useLocale();
+  return (
+    <ul className={styles.drafts}>
+      {data.drafts.map((d) => (
+        <Draft key={d.invoice} draft={d} label={inLocale(data.label, locale)} />
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Payment reminder drafts of the online judge demo (WEB-062). Code fills a fixed text for each late invoice; a person reads and copies it.
+ * When nothing is late at the month's end, the service may name a later day, and the card can look ahead to it. That only reads.
  * `heading` is the level of the card's title.
  */
 export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2' }) {
   const t = useTranslations('practiceReminders');
   const locale = useLocale();
   const [state, setState] = useState<State>({ kind: 'loading' });
+  const [look, setLook] = useState<Look>(null);
+  const asking = useRef<AbortController | null>(null);
+  const aheadLine = useRef<HTMLParagraphElement>(null);
+  const aheadButton = useRef<HTMLButtonElement>(null);
   const load = useCallback(async (signal?: AbortSignal) => {
     const answer = await readReminders(signal);
     if (signal?.aborted) return;
@@ -99,6 +118,31 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
     void load(abort.signal);
     return () => abort.abort();
   }, [load]);
+  useEffect(() => () => asking.current?.abort(), []);
+  // the list changed under the button that was pressed: the reading place goes where the change is
+  useEffect(() => {
+    if (look?.kind === 'shown') aheadLine.current?.focus();
+    if (look?.kind === 'back') aheadButton.current?.focus();
+  }, [look]);
+
+  const lookAhead = async (on: string) => {
+    if (look?.kind === 'working') return;
+    const abort = new AbortController();
+    asking.current = abort;
+    setLook({ kind: 'working' });
+    const answer = await readReminders(abort.signal, on);
+    if (abort.signal.aborted) return;
+    if (answer.kind === 'signedOut') window.location.replace('/demo/');
+    else if (answer.kind === 'notApproved') setState(answer);
+    else if (answer.kind !== 'ready') setLook({ kind: 'failed', why: answer });
+    else if (answer.data.drafts.length) setLook({ kind: 'shown', data: answer.data });
+    else {
+      // the practice company changed since the day was named (started again elsewhere): show what is true now
+      setLook(null);
+      setState({ kind: 'loading' });
+      void load();
+    }
+  };
 
   const body = () => {
     if (state.kind === 'loading') {
@@ -109,14 +153,21 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
       );
     }
     if (state.kind === 'ready') {
-      const { drafts, empty, asOf, label } = state.data;
-      if (!empty) {
+      const { empty, asOf, ahead } = state.data;
+      if (!empty) return <Drafts data={state.data} />;
+      if (look?.kind === 'shown') {
         return (
-          <ul className={styles.drafts}>
-            {drafts.map((d) => (
-              <Draft key={d.invoice} draft={d} label={inLocale(label, locale)} />
-            ))}
-          </ul>
+          <>
+            <p ref={aheadLine} tabIndex={-1} className={`${styles.strong} ${own.ahead}`}>
+              {t('lookingAhead', { day: dayText(look.data.on!, locale) })}
+            </p>
+            <div className={styles.actions}>
+              <Button size="sm" variant="secondary" onClick={() => setLook({ kind: 'back' })}>
+                {t('backTo', { day: dayText(asOf, locale) })}
+              </Button>
+            </div>
+            <Drafts data={look.data} />
+          </>
         );
       }
       return (
@@ -134,6 +185,32 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
                 ),
               })}
             </p>
+          ) : null}
+          {ahead ? (
+            <div className={styles.actions}>
+              <Button
+                ref={aheadButton}
+                size="sm"
+                variant="secondary"
+                className={styles.retry}
+                aria-busy={look?.kind === 'working' || undefined} // stays enabled, so it keeps the focus
+                onClick={() => void lookAhead(ahead)}
+              >
+                {look?.kind === 'working' ? <Spinner decorative /> : null}
+                {t('seeAhead', { day: dayText(ahead, locale) })}
+              </Button>
+            </div>
+          ) : null}
+          {look?.kind === 'failed' ? (
+            look.why.kind === 'refused' ? (
+              <Alert tone="warning" title={t('refused')} className={styles.retry}>
+                <p>{inLocale(look.why.message, locale)}</p>
+              </Alert>
+            ) : (
+              <Alert tone="danger" title={t('error')} className={styles.retry}>
+                <p>{t('errorText')}</p>
+              </Alert>
+            )
           ) : null}
         </div>
       );
@@ -171,6 +248,13 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
     );
   };
 
+  /** What a screen reader hears when the list changes, or is about to. */
+  const said = () => {
+    if (state.kind !== 'ready' || !look || look.kind === 'failed') return null;
+    if (look.kind === 'working') return t('loading');
+    return look.kind === 'shown' ? t('nowAhead', { day: dayText(look.data.on!, locale) }) : t('nowBack', { day: dayText(state.data.asOf, locale) });
+  };
+
   return (
     <section className={styles.panel} aria-labelledby="practice-reminders">
       <header className={styles.head}>
@@ -180,6 +264,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
         <p className={styles.intro}>{t('intro')}</p>
       </header>
       {body()}
+      <VisuallyHidden role="status">{said()}</VisuallyHidden>
     </section>
   );
 }

@@ -36,3 +36,13 @@ Unknown.
 
 ## Next step
 The change that wires the demo adds `POST /v1/demo/ask` and `GET /v1/demo/reminders`, the `/ask/` page, the reminder card on the approvals page and the menu entry (WEB-062). A native reader checks the new Arabic lines.
+
+## Later the same day: the reminders look ahead (Claude Sonnet 5.6, claude-sonnet-5-6)
+The practice month ends on its last day, so with 30 payment days no invoice is late there and the reminders page was empty.
+- `reminders(plan, month, released, on=None)`: `on` is a day after the month's last day, at most 90 days later, and gives the drafts of that day if nobody paid until then. It only reads. Anything else is refused (`PRACTICE-DATE`, its own message in both languages, kept in `reminders.py`).
+- Without `on`, when nothing is late and an entered invoice falls due within 90 days, the answer names `ahead`: the day after the due date of the third such invoice, or of the last one if there are fewer.
+- The card offers "See the drafts for <date>", says above the list that it is a look ahead, and goes back. Keyboard focus and a screen reader message follow the change.
+- Route for the wiring: `GET /v1/demo/reminders?on=YYYY-MM-DD`.
+
+
+Checks of this part: `services/studio/tests` 1419 passed, 7 skipped; web lint, types, the practice folder (96) and the whole vitest suite (2104, before a last style-only line) passed; docs, hygiene, plan, lanes and secret scan clean. Pictures of the offer, the drafts, going back and a failed load in both languages at 375 and 1280 were looked at (`remind-ahead-*`), made with an online build, a scratch page that is not in the repo and a local stand-in that calls `reminders()`. No real `online.py` route, screen reader or phone was tried.

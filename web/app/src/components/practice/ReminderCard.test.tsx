@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
+import { dayText } from '../../reports/format';
 import { ReminderCard } from './ReminderCard';
 import { readReminders } from './ReminderCardPort';
 import fixture from './ReminderCard.fixture.json';
@@ -149,6 +150,82 @@ describe('no draft', () => {
   });
 });
 
+describe('looking ahead', () => {
+  const none = fixture.none_late;
+  const ahead = fixture.look_ahead;
+  const end = (locale: Locale) => dayText(none.asOf, locale);
+  const later = (locale: Locale) => dayText(none.ahead, locale);
+  const words = (locale: Locale, key: 'seeAhead' | 'lookingAhead' | 'backTo' | 'nowAhead' | 'nowBack', day: string) =>
+    messages[locale].practiceReminders[key].replace('{day}', day);
+  const announced = () => host.querySelector('section > [role="status"]')!.textContent;
+
+  it.each(['en', 'ar'] as const)('shows the drafts of the named day and comes back, in %s', async (locale) => {
+    const f = serve(200, none);
+    await mount(locale);
+    expect(host.textContent).toContain(messages[locale].practiceReminders.none_late.split('{day}')[0]);
+    expect(announced()).toBe('');
+    serve(200, ahead);
+    const asked = vi.mocked(fetch);
+    await press(words(locale, 'seeAhead', later(locale)));
+    expect(asked).toHaveBeenCalledWith(`/v1/demo/reminders?on=${none.ahead}`, expect.objectContaining({ credentials: 'same-origin' }));
+    expect(asked.mock.calls[0]![1]!.method).toBeUndefined(); // it only reads
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll('li')).toHaveLength(ahead.drafts.length);
+    const line = words(locale, 'lookingAhead', later(locale));
+    expect(document.activeElement!.textContent).toBe(line);
+    expect(host.textContent!.indexOf(line)).toBeLessThan(host.textContent!.indexOf(ahead.drafts[0]!.invoice));
+    expect(announced()).toBe(words(locale, 'nowAhead', later(locale)));
+    expect(host.textContent).not.toContain(messages[locale].practiceReminders.none_late.split('{day}')[0]);
+    expect(await axeClean()).toEqual([]);
+
+    await press(words(locale, 'backTo', end(locale)));
+    expect(asked).toHaveBeenCalledTimes(1); // the month's end is still here
+    expect(host.querySelector('li')).toBeNull();
+    expect(document.activeElement).toBe(button(words(locale, 'seeAhead', later(locale))));
+    expect(announced()).toBe(words(locale, 'nowBack', end(locale)));
+  });
+
+  it('offers no day when the service names none', async () => {
+    serve(200, { ...none, ahead: undefined }); // JSON leaves it out
+    await mount();
+    expect(host.querySelector('button')).toBeNull();
+    act(() => root?.unmount());
+    document.body.innerHTML = '';
+    serve(200, fixture.none_entered);
+    await mount();
+    expect(host.querySelector('button')).toBeNull();
+  });
+
+  it.each([
+    [409, { error: { code: 'PRACTICE-DATE', message: { en: 'That day cannot be shown.', ar: 'لا يمكن.' } } }, 'That day cannot be shown.'],
+    [500, {}, messages.en.practiceReminders.errorText],
+    [200, fixture.none_late, messages.en.practiceReminders.errorText], // a route that lost the day is not drawn as a look ahead
+  ])('stays at the month end and says why on %i %j', async (status, body, said) => {
+    serve(200, none);
+    await mount();
+    serve(status, body);
+    await press(words('en', 'seeAhead', later('en')));
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain(said);
+    expect(host.querySelector('li')).toBeNull();
+    expect(host.textContent).toContain(messages.en.practiceReminders.none_late.split('{day}')[0]);
+    expect(await axeClean()).toEqual([]);
+    serve(200, ahead);
+    await press(words('en', 'seeAhead', later('en')));
+    expect(host.querySelectorAll('li')).toHaveLength(ahead.drafts.length);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('reads the month end again when the day has no draft any more', async () => {
+    serve(200, none);
+    await mount();
+    const emptied = { ...ahead, drafts: [], empty: fixture.none_entered.empty };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => new Response(JSON.stringify(path.includes('?on=') ? emptied : fixture.none_entered))));
+    await press(words('en', 'seeAhead', later('en')));
+    await settle();
+    expect(host.textContent).toContain(messages.en.practiceReminders.none_entered);
+  });
+});
+
 describe('what it does not draw', () => {
   const edit = (change: (d: Record<string, unknown>) => void, of: keyof typeof fixture = 'drafts') => {
     const d = structuredClone(fixture[of]) as Record<string, unknown>;
@@ -161,6 +238,9 @@ describe('what it does not draw', () => {
     ['drafts beside a reason for having none', edit((d) => (d.empty = structuredClone(fixture.none_late.empty)))],
     ['a due date that is no day', edit((d) => ((d.drafts as Array<Record<string, unknown>>)[0]!.dueDate = '31.10.2026'))],
     ['an amount that is no number', edit((d) => ((d.drafts as Array<Record<string, unknown>>)[0]!.amount = 'NaN'))],
+    ['a look ahead nobody asked for', edit(() => {}, 'look_ahead')],
+    ['a day to look ahead to that is not after the month', edit((d) => (d.ahead = d.asOf), 'none_late')],
+    ['a day to look ahead to beside drafts', edit((d) => (d.ahead = '2026-11-30'))],
   ])('%s', async (_name, body) => {
     serve(200, body);
     expect(await readReminders()).toEqual({ kind: 'error' });

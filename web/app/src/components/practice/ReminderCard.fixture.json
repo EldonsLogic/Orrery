@@ -202,6 +202,85 @@
     "invoice": "INV-0001",
     "dueDate": "2026-11-05"
    }
-  }
+  },
+  "ahead": "2026-11-12"
+ },
+ "look_ahead": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "asOf": "2026-10-31",
+  "label": {
+   "en": "Draft. Nothing is sent.",
+   "ar": "مسودة. لا يُرسل أي شيء."
+  },
+  "drafts": [
+   {
+    "invoice": "INV-0001",
+    "customer": "CUST-001",
+    "partyName": {
+     "ar": "الأفق للمواد الغذائية ذ.م.م",
+     "en": "Al Ufuq Foodstuff Trading LLC"
+    },
+    "amount": "157.50",
+    "currency": "AED",
+    "dueDate": "2026-11-05",
+    "lang": "ar",
+    "subject": {
+     "en": "Reminder: invoice INV-0001",
+     "ar": "تذكير بالفاتورة INV-0001"
+    },
+    "text": {
+     "en": "Dear Al Ufuq Foodstuff Trading LLC,\n\nThis is a friendly reminder about invoice INV-0001. The open amount is AED 157.50. It was due on 5 November 2026.\n\nPlease arrange the payment. If you have already paid, please let us know.\n\nThank you,\nAl Noor Trading",
+     "ar": "السادة الأفق للمواد الغذائية ذ.م.م،\n\nنود تذكيركم بالفاتورة INV-0001. المبلغ المتبقي هو AED 157.50، وكان موعد سداده 5 نوفمبر 2026.\n\nنرجو منكم ترتيب السداد. وإذا كنتم قد سددتم المبلغ، فنرجو إبلاغنا بذلك.\n\nمع الشكر،\nالنور للتجارة"
+    },
+    "paymentsWaiting": []
+   },
+   {
+    "invoice": "INV-0002",
+    "customer": "CUST-001",
+    "partyName": {
+     "ar": "الأفق للمواد الغذائية ذ.م.م",
+     "en": "Al Ufuq Foodstuff Trading LLC"
+    },
+    "amount": "189.00",
+    "currency": "AED",
+    "dueDate": "2026-11-07",
+    "lang": "ar",
+    "subject": {
+     "en": "Reminder: invoice INV-0002",
+     "ar": "تذكير بالفاتورة INV-0002"
+    },
+    "text": {
+     "en": "Dear Al Ufuq Foodstuff Trading LLC,\n\nThis is a friendly reminder about invoice INV-0002. The open amount is AED 189.00. It was due on 7 November 2026.\n\nPlease arrange the payment. If you have already paid, please let us know.\n\nThank you,\nAl Noor Trading",
+     "ar": "السادة الأفق للمواد الغذائية ذ.م.م،\n\nنود تذكيركم بالفاتورة INV-0002. المبلغ المتبقي هو AED 189.00، وكان موعد سداده 7 نوفمبر 2026.\n\nنرجو منكم ترتيب السداد. وإذا كنتم قد سددتم المبلغ، فنرجو إبلاغنا بذلك.\n\nمع الشكر،\nالنور للتجارة"
+    },
+    "paymentsWaiting": []
+   },
+   {
+    "invoice": "INV-0003",
+    "customer": "CUST-002",
+    "partyName": {
+     "ar": "السحاب للمستلزمات المكتبية ذ.م.م",
+     "en": "Al Sahab Office Supplies LLC"
+    },
+    "amount": "1070.68",
+    "currency": "AED",
+    "dueDate": "2026-11-11",
+    "lang": "ar",
+    "subject": {
+     "en": "Reminder: invoice INV-0003",
+     "ar": "تذكير بالفاتورة INV-0003"
+    },
+    "text": {
+     "en": "Dear Al Sahab Office Supplies LLC,\n\nThis is a friendly reminder about invoice INV-0003. The open amount is AED 1,070.68. It was due on 11 November 2026.\n\nPlease arrange the payment. If you have already paid, please let us know.\n\nThank you,\nAl Noor Trading",
+     "ar": "السادة السحاب للمستلزمات المكتبية ذ.م.م،\n\nنود تذكيركم بالفاتورة INV-0003. المبلغ المتبقي هو AED 1,070.68، وكان موعد سداده 11 نوفمبر 2026.\n\nنرجو منكم ترتيب السداد. وإذا كنتم قد سددتم المبلغ، فنرجو إبلاغنا بذلك.\n\nمع الشكر،\nالنور للتجارة"
+    },
+    "paymentsWaiting": []
+   }
+  ],
+  "empty": null,
+  "on": "2026-11-12",
+  "lookAhead": true
  }
 }

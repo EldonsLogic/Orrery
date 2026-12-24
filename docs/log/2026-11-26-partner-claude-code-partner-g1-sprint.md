@@ -1530,3 +1530,10 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 00:16Z #911 (Eldon, moved to 4d8173d0 after our approval): fix-check by Claude Opus 5.5 started.
 - 00:17Z ERP-017 last small PR started (Claude Sonnet 5.5): layout date order, reserved slot names, amount decimals. Active rows 8 of 8.
 - 00:18Z #911 (Eldon) approved again at 4d8173d0 (Claude Opus 5.5, fix-check, RULES 42 PASS, 1 new Low).
+- 00:19Z #912 fix round 2 (Claude Opus 5.5) pushed at ead260b7; fix-check against Eldon's list by Claude Sonnet 5.5 running.
+- 00:24Z ERP-017 closing PR built (Claude Sonnet 5.5): 78 tests pass, 11 of 11 breaks caught; the row goes to done in it and sending moves to ERP-050; review by Claude Opus 5.5 started.
+- 00:26Z #917 fix-check by Claude Sonnet 5.5 posted at e12e2fa0: CHANGES (Eldon's list of 23:56Z mostly not met, 1 new Medium, 1 Low), RULES 42 PASS; fix round 2 of 2 on his list started (Claude Opus 5.5, security); Eldon told.
+- 00:29Z #915 leftovers built (Claude Opus 5.5: one test, one sentence, one steadier test); they wait for the contract push.
+- 00:30Z #912 fix-check by Claude Sonnet 5.5 posted at ead260b7: PASS against Eldon's list, RULES 42 PASS, 1 new Low.
+- 00:30Z #925 opened (ERP-017 closing PR, sending moves to ERP-050); review by Claude Opus 5.5 running.
+- 00:33Z coordinator 226 hands over to 227 (soft limit).

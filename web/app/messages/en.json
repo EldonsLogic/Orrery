@@ -629,6 +629,7 @@
       "visit": "What you add or change here stays in this browser tab, for this visit only. Nothing is sent to a server.",
       "visitTotals": "Line amounts, tax and totals stay empty on a document you add, because the system works them out.",
       "imported": "{count, plural, one {# record added} other {# records added}}",
+      "orderWaits": "The order behind this invoice, <order></order>, still waits for a person to approve it.",
       "held": {
         "title": "Waiting for a person",
         "who": "Who approves: {who}.",

@@ -23,6 +23,8 @@ export type RecordFormProps = {
   save?: Save;
   /** Said under the title, in place of the read-only line. */
   note?: ReactNode;
+  /** Said after the note or the read-only line. */
+  also?: ReactNode;
   /** A new record takes one line: an item and a quantity, under the name this record's lines have for it. */
   line?: { quantity?: string };
 };
@@ -104,7 +106,7 @@ function Totals({ totals, label }: { totals: ReadonlyArray<TotalLine>; label: st
   );
 }
 
-export function RecordForm({ data, entityId, caller, recordId, scope, save = submitAction, note, line }: RecordFormProps) {
+export function RecordForm({ data, entityId, caller, recordId, scope, save = submitAction, note, also, line }: RecordFormProps) {
   const td = useTranslations('records.demo');
   const t = useTranslations('records.form');
   const ta = useTranslations('records.actions');
@@ -212,6 +214,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
 
       {note ?? null}
       {!note && model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
+      {also}
       {result ? (
         <Alert ref={answer} tabIndex={-1} tone={['refused', 'invalid', 'not_kept'].includes(result.status) ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
           {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? (e.fieldId === 'demo_item' ? td('item') : e.fieldId)}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}

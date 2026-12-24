@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
-// The fixtures are real answers of `figures()` of services/studio/practice at commit 13e64c7de (branch
+// The fixtures are real answers of `figures()` of services/studio/practice at commit e4d37d769 (branch
 // web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only
 // the waiting purchase order PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late`
 // (payment terms of 7 days). The service is a fake. To write the fixture again, from the root of the repo:
@@ -484,6 +484,29 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
     await mount(dept('accounting'), locale);
     expect(figure(p.metrics.finance.cash_position)).toContain(say.made);
     expect(figure(p.metrics.finance.money_received)).not.toContain(say.made);
+  });
+
+  it('"made up" stands beside stock value, items in stock, low items and cash position on every page, and beside no other figure', async () => {
+    const four = ['inventory.stock_value', 'inventory.items_in_stock', 'inventory.low_stock_items', 'finance.cash_position'];
+    const of = (rows: ReadonlyArray<{ metric_id: string }>) => rows.filter((r) => four.includes(r.metric_id)).length;
+    const marks = () => [...host.querySelectorAll('li, tbody tr')].filter((row) => [...row.querySelectorAll('span')].some((s) => s.textContent === p.madeUp)).length;
+    let seen = 0;
+    for (const from of [data.before, data.after]) {
+      serve(from);
+      for (const [id, page] of Object.entries(from.departments.homes)) {
+        await mount(dept(id as DepartmentId), locale);
+        expect(marks(), id).toBe(of(page.figures));
+        seen += marks();
+      }
+      await mount(<ReportsPage />, locale);
+      for (const { id } of from.reports.reports) {
+        await report(id, from, locale);
+        const rows = (from.reports.results as unknown as Record<string, { rows: ReadonlyArray<{ metric_id: string }> }>)[id]!.rows;
+        expect(marks(), id).toBe(of(rows));
+        seen += marks();
+      }
+    }
+    expect(seen).toBe(12); // three on Inventory, one on Accounting, two on the stock report, before and after
   });
 
   it('home counts the late invoices as the report lists them', async () => {

@@ -19,6 +19,11 @@ Operate names its verified caller on every model call (Q-905), a run token with 
 - Bounds and a digit cap together: bounds alone let a ten-digit number be split over total and line count.
 - The platform's own audit id is left out of the `source` scan: 78 percent of 20,000 generated ids looked like an identifier.
 
+## Checks
+- GitHub, commit 57d537a28: the Operate, Blueprint, gateway and web suites passed. The one red step was the UAE invoice facts test of main (CMP-046), repaired by #995; main is merged here for that.
+- Each guard taken out once in a scratch copy, to see a test turn red: the result is in the text of PR #1004.
+- Not looked at in a browser: one more text in an existing alert, no layout change.
+
 ## Tokens or cost
 Unknown.
 

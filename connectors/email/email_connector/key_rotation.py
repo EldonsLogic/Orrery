@@ -37,7 +37,7 @@ def rehash_suppressions(store, tenant):
             continue
         address = (store.get("contacts", (tenant, chain[0].get("contactRef"))) or {}).get("address")
         proved = single_address(address) and all(
-            r["addressHashKeyId"] in keys and r.get("contactRef") == chain[0]["contactRef"]
+            r["addressHashKeyId"] in keys
             and r["addressHash"] == address_hash(keys[r["addressHashKeyId"]], address) for r in chain)
         moved = proved and store.swap_rows("suppressions", chain, [
             dict(r, addressHash=address_hash(key, address), addressHashKeyId=key_id) for r in chain])

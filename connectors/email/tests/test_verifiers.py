@@ -96,6 +96,7 @@ def test_the_published_sendgrid_sample_verifies_and_its_changed_copies_do_not():
     assert verifiers.verify_sendgrid(v["publicKey"], data, v["otherSignature"]) is False
     assert verifiers.verify_sendgrid(v["publicKey"], ("timestamp" + v["payload"]).encode(), v["signature"]) is False
     assert verifiers.verify_sendgrid(v["publicKey"], data.rstrip(b"\r\n"), v["signature"]) is False  # raw bytes count
+    assert verifiers.verify_sendgrid(pki.public_key_text(pki.rsa_key()), data, v["signature"]) is False
 
 
 # --- SendGrid through the receiver ---------------------------------------------------------------------------
@@ -380,10 +381,11 @@ def server(tmp_path, monkeypatch):
                 return
             size = {"/large": verifiers.MAX_ANSWER + 1, "/limit": verifiers.MAX_ANSWER}.get(self.path, 4)
             self.send_response(int(self.path[1:]) if self.path[1:].isdigit() else 200)
-            self.send_header("Content-Length", str(size + (1 if self.path == "/short" else 0)))
+            if self.path != "/drip-without-length":
+                self.send_header("Content-Length", str(size + (1 if self.path == "/short" else 0)))
             self.end_headers()
             try:
-                if self.path == "/drip":
+                if self.path.startswith("/drip"):
                     for _ in range(4):
                         time.sleep(0.4)
                         self.wfile.write(b"x")
@@ -424,10 +426,11 @@ def test_the_fetch_refuses_a_large_short_or_failed_answer(server, path):
     assert unavailable(server[0], path)
 
 
-def test_the_fetch_stops_a_slow_answer(server, monkeypatch):
+@pytest.mark.parametrize("path", ["/drip", "/drip-without-length"])  # without a length, a cut answer looks complete
+def test_the_fetch_stops_a_slow_answer(server, monkeypatch, path):
     monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
     start = time.monotonic()
-    assert unavailable(server[0], "/drip") and time.monotonic() - start < 1.4
+    assert unavailable(server[0], path) and time.monotonic() - start < 1.4
 
 
 def test_the_fetch_trusts_only_a_certificate_of_the_named_host(server, monkeypatch, tmp_path):

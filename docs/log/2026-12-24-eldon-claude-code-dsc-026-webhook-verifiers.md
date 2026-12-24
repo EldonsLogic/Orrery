@@ -31,6 +31,8 @@ Amazon SNS developer guide (verifying signatures, delivery retries, preparing an
 
 ## Test runs
 - GitHub, `478616dea`: 780 passed, 30 failed in the connector step, all from one fault of this change: the unsubscribe did not pass `maxEventAgeHours` to the shared path, so each valid unsubscribe answered 503. Fixed in the next commit. The same run was red in `repo-hygiene` because of a second requirements file; it was removed.
+- GitHub, `647d3e180`: the connector step is green.
+- Guard check on this machine at `647d3e180` (each guard taken out in a copy, five test files run): 49 of 53 removals turn a test red. The other four: the time limit on an answer without a length, the key type of SendGrid, the escaping of the page title (each got a test), and a second contact check in the key change that could never matter (removed).
 
 ## Tokens or cost
 Unknown.

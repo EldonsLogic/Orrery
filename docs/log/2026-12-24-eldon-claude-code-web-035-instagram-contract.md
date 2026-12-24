@@ -24,7 +24,8 @@ Messaging contract 0.3.0 opens Instagram: messages in, replies out within 24 hou
 ## Checks
 - Every messaging example on `main` gives the same verdict under the old and the new schema (19 valid, 127 invalid), so 0.3.0 only adds.
 - `check_docs.py` 0 errors, `check_repo_hygiene.py` OK.
-- The tests were written before the code. The local test queue was long, so the first run came after the code was in place; that each guard is held by a test is shown by taking the guard out (results in the next log entry of this file or in the PR).
+- The test suites ran on GitHub (PR #1006), because the local queue was long. First run: the new test file was not listed in `tests.yml`, now it is. Second run: `message.withdrawn` was missing in one list of event types in a test, fixed.
+- The tests were written before the code, but they first ran with the code in place, so a first red run was not seen. Instead each new guard was taken out of a copy of the tree, one at a time (local run): 31 of 35 turned a test red at once. Nothing held the other four (a delivery notice on Instagram, the button payload, another tenant's record, a STOP as the last standing message); each has its own test now and turns red.
 
 ## Tokens or cost
 Unknown.

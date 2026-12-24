@@ -76,7 +76,9 @@ b = T.Browser(online.App(origin=T.ORIGIN, passcode=T.PASS, secret=T.HOST_KEY, st
                          static=pathlib.Path("out").resolve(), send=T.Provider())).sign_in()
 b.to_plan()
 assert b.approve().status == 200
-assert b.call("GET", "/v1/demo/practice").status == 200
+held = b.call("GET", "/v1/demo/practice").json["held"]
+assert b.call("POST", "/v1/demo/practice/release", {"ids": [h["id"] for h in held]}).json == {"approved": len(held), "waiting": 0}
+assert all(b.call("GET", f"/v1/demo/{part}").status == 200 for part in ("records", "figures"))
 """
 
 

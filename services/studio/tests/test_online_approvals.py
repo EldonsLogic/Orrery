@@ -1,0 +1,243 @@
+"""WEB-062, ADR-0141 items 6 and 7: the judge approves what waits in their own practice company. Each rule has a test that
+fails without it. The company itself: test_online_practice.py."""
+from __future__ import annotations
+
+import time
+from decimal import Decimal
+
+import pytest
+
+from services.studio import online, online_practice
+from services.studio.online_store import DAY, Limits
+from services.studio.practice import PracticeError
+from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
+from test_online_practice import FIGURES, PATH, RECORDS, answer, approved, refused, sid
+
+RELEASE = "/v1/demo/practice/release"
+
+
+@pytest.fixture()
+def small(monkeypatch):
+    """A quick company with three items, in the place of the real one; `calls` are the ids of each calculation."""
+    calls = []
+
+    def company(plan, approved=()):
+        calls.append(list(approved))
+        return answer(plan, month={"approved": list(approved)}, held=[{"id": i} for i in ("INV-1", "INV-2", "SO-1") if i not in approved])
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: company(plan))
+    monkeypatch.setattr(online_practice, "release", lambda plan, month, ids: company(plan, ids))
+    for name in ("company_records", "figures"):
+        monkeypatch.setattr(online_practice, name, lambda plan, month, ids: answer(plan, approved=list(ids)))
+    return calls
+
+
+def release(b, *ids, **env):
+    return b.call("POST", RELEASE, {"ids": list(ids)}, **env)
+
+
+def waiting(b):
+    return [h["id"] for h in b.call("GET", PATH).json["held"]]
+
+
+def kept(b):
+    return b.app.store.practice(sid(b))
+
+
+def kpis(b):
+    return {k["id"]: k["value"] for k in b.call("GET", FIGURES).json["home"]["kpis"]}
+
+
+# ---- what an approval does
+def test_every_page_moves_together_and_agrees(make):
+    b = approved(make(Provider()))
+    first, ids = b.call("GET", PATH).json, waiting(b)
+    assert kpis(b)["sales_month"]["amount"] == "0.00" and len(ids) == 15
+    seen = []
+    for step in (["INV-0003"], ["PAY-0001", "SO-0012"], ids):
+        r = release(b, *step)
+        page, records, figures = (b.call("GET", path).json for path in (PATH, RECORDS, FIGURES))
+        done = set(page["approved"])
+        assert r.status == 200 and r.json == {"approved": len(done), "waiting": len(page["held"])}
+        assert set(step) <= done and done | {h["id"] for h in page["held"]} == set(ids) and page["build"] == first["build"]
+        rows = [row for kind in records["rows"].values() for row in kind]
+        assert {row["id"] for row in rows if row.get("waiting")} == set(ids) - done
+        assert {a["id"] for a in figures["home"]["approvals"]} == set(ids) - done and figures["waiting"] == len(ids) - len(done)
+        sales = sum(Decimal(row["total_amount"]["value"]) - Decimal(row["vat_amount"]["value"]) for row in records["rows"]["sales_invoice"] if not row.get("waiting"))
+        owed = sum(Decimal(row["outstanding_amount"]["value"]) for row in records["rows"]["sales_invoice"] if "outstanding_amount" in row)
+        now = kpis(b)
+        assert Decimal(now["sales_month"]["amount"]) == sales and Decimal(now["receivables"]["amount"]) == owed
+        seen.append(sales)
+    month = {row["metric"]: row for row in page["month"]["rows"]}
+    assert page["held"] == [] and page["month"]["verdict"] == "pass" and all(row["actual"] == row["expected"] for row in month.values())
+    assert 0 < seen[0] < seen[-1] == Decimal(month["sales_net"]["actual"]) and owed == Decimal(month["receivables"]["actual"])
+
+
+def test_the_same_id_twice_changes_nothing(make, small):
+    b = approved(make(Provider()))
+    assert release(b, "INV-1", "INV-1").json == {"approved": 1, "waiting": 2}
+    row, n = kept(b), len(small)
+    for ids in (["INV-1"], ["INV-1", "INV-1"]):
+        assert release(b, *ids).json == {"approved": 1, "waiting": 2}
+    assert kept(b) == row and len(small) == n
+    assert release(b, "INV-1", "SO-1").json == {"approved": 2, "waiting": 1} and waiting(b) == ["INV-2"]
+
+
+# ---- who may ask, and with what
+def test_it_needs_a_session_our_origin_and_our_host(make, small):
+    app = make(Provider())
+    b = approved(app)
+    assert release(Browser(app), "INV-1").status == 401
+    assert release(b, "INV-1", HTTP_ORIGIN="https://evil.test").status == 403
+    assert release(b, "INV-1", HTTP_ORIGIN=None).status == 403
+    assert release(b, "INV-1", HTTP_SEC_FETCH_SITE="cross-site").status == 403
+    assert release(b, "INV-1", HTTP_HOST="evil.test").status == 421
+    assert b.call("GET", RELEASE).status == 404
+    assert small == [] and release(b, "INV-1", HTTP_ORIGIN=ORIGIN).status == 200
+
+
+def test_only_the_plan_this_judge_approved_can_be_worked_in(make, small):
+    b = Browser(make(Provider())).sign_in()
+    assert refused(release(b, "INV-1"), 409, "not_approved")
+    b.to_plan()
+    assert refused(release(b, "INV-1"), 409, "not_approved") and small == []
+    assert b.approve().status == 200 and release(b, "INV-1").status == 200
+    b.answers()["q_branches"]["values"] = {"branches": 3}
+    assert refused(release(b, "INV-2"), 409, "not_approved")
+
+
+@pytest.mark.parametrize("ids", [["INV-9"], ["INV-1", "INV-9"], [""], ["inv-1"], ["PO-1; DROP TABLE spaces"], ["\ud800"]])
+def test_an_id_that_does_not_wait_here_approves_nothing(make, small, ids):
+    b = approved(make(Provider()))
+    assert waiting(b) == ["INV-1", "INV-2", "SO-1"]
+    row = kept(b)
+    r = release(b, *ids)
+    assert refused(r, 409, "not_waiting") and kept(b) == row and waiting(b) == ["INV-1", "INV-2", "SO-1"]
+
+
+@pytest.mark.parametrize("body", [
+    {}, [], {"ids": []}, {"ids": "INV-1"}, {"ids": {"INV-1": 1}}, {"ids": [1]}, {"ids": [None]}, {"ids": [["INV-1"]]},
+    {"ids": ["INV-1"] * (online_practice.MOST_IDS + 1)}, {"ids": ["INV-1"], "amount": "1.00"}, {"ids": ["INV-1"], "month": {}},
+    {"ids": ["INV-1"], "planDigest": "x"}, b"not json", b""])
+def test_the_browser_sends_ids_and_nothing_else(make, small, body):
+    b = approved(make(Provider()))
+    r = b.call("POST", RELEASE, body)
+    assert r.status in (400, 413) and r.json["error"]["code"] == "invalid_request" and small == []
+
+
+def test_the_body_has_the_limit_of_the_other_decisions(make, small):
+    b = approved(make(Provider()))
+    assert release(b, "x" * online.OBJECT_BYTES).status == 413 and small == []
+
+
+# ---- what is kept, and for how long
+def test_approvals_outlive_a_restart_and_newer_code(make, small, monkeypatch):
+    b = approved(make(Provider()))
+    release(b, "INV-1", "SO-1")
+    b.app.store.close()
+    b.app = make(Provider())
+    n = len(small)
+    assert waiting(b) == ["INV-2"] and len(small) == n
+    monkeypatch.setattr(online_practice, "CODE", "another version")
+    assert waiting(b) == ["INV-2"] and len(small) > n
+    assert b.call("GET", RECORDS).json["approved"] == b.call("GET", FIGURES).json["approved"] == ["INV-1", "SO-1"]
+
+
+def test_an_item_that_newer_code_no_longer_holds_is_dropped(make, small, monkeypatch):
+    b = approved(make(Provider()))
+    release(b, "INV-1", "SO-1")
+    monkeypatch.setattr(online_practice, "CODE", "another version")
+    monkeypatch.setattr(online_practice, "practise", lambda plan, month: answer(plan, held=[{"id": "INV-1"}]))
+    assert b.call("GET", PATH).json["approved"] == ["INV-1"]
+
+
+def test_a_new_approval_starts_with_nothing_approved_also_of_an_earlier_plan(make, small):
+    b = approved(make(Provider()))
+    release(b, "INV-1")
+    for branches in (3, 2):  # another plan, never opened, and back to the first one
+        b.app.store.close()
+        b.app = make(Provider())  # a fresh test phone too, whose code can be used at once
+        b.answers()["q_branches"]["values"] = {"branches": branches}
+        assert b.approve().status == 200 and kept(b) == (None,) * 4
+    assert b.call("GET", PATH).json["approved"] == [] and waiting(b) == ["INV-1", "INV-2", "SO-1"]
+
+
+def test_start_again_clears_them(make, small):
+    b = approved(make(Provider()))
+    release(b, "INV-1")
+    assert all(kept(b))
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200 and kept(b) == (None,) * 4
+    assert refused(release(b, "INV-1"), 409, "not_approved")
+
+
+def test_they_are_deleted_with_the_space_after_30_days(make, small):
+    b = approved(make(Provider()))
+    release(b, "INV-1")
+    store, now = b.app.store, time.time()
+    store._clock = lambda: now + store.limits.keep_days * DAY + 1
+    b.app._purged = 0
+    assert release(b, "INV-2").status == 401
+    assert store._db.execute("SELECT COUNT(*) FROM spaces").fetchone() == (0,)
+
+
+def test_ids_written_into_the_database_do_not_count(make, small, monkeypatch):
+    app = make(Provider())
+    a, b = approved(app), approved(app, ip="203.0.113.77")
+    release(a, "INV-1")
+    waiting(b)
+    monkeypatch.setattr(online_practice, "CODE", "another version")  # so the company is made from the stored ids
+    for ids, seal in (('["INV-1", "INV-2", "SO-1"]', kept(b)[3]), ('["INV-2"]', "0" * 64), ('["INV-2"]', None), ("[", "x"), kept(a)[2:]):
+        app.store._db.execute("UPDATE spaces SET practice = NULL, approvals = ?, approvals_seal = ? WHERE id = ?", (ids, seal, sid(b)))
+        assert b.call("GET", PATH).json["approved"] == []
+
+
+def test_one_judge_never_approves_for_another(make, small):
+    app = make(Provider())
+    a, b = approved(app), approved(app, ip="203.0.113.77")
+    assert release(a, "INV-1").status == 200
+    assert waiting(a) == ["INV-2", "SO-1"] and waiting(b) == ["INV-1", "INV-2", "SO-1"]
+
+
+# ---- load and faults
+def test_approvals_count_as_messages_of_the_day_also_when_refused(make, small):
+    b = Browser(make(Provider(), Limits(messages_per_day=6))).sign_in()
+    b.to_plan()  # three messages
+    assert b.approve().status == 200
+    assert waiting(b)  # the build is the fourth
+    assert [release(b, i).status for i in ("INV-9", "INV-1", "INV-2", "INV-2")] == [409, 200, 429, 429]
+    assert refused(release(b, "INV-2"), 429, "daily_limit") and waiting(b) == ["INV-2", "SO-1"]
+
+
+def test_it_takes_the_judges_one_lock_and_a_place_in_the_line(make, small):
+    b = approved(make(Provider()))
+    assert waiting(b)
+    space = b.app.spaces.get(sid(b))
+    with space.busy:
+        assert refused(release(b, "INV-1"), 429, "busy")
+    places = [b.app._line.place() for _ in range(1 + online_practice.WAITING)]
+    for p in places:
+        p.__enter__()
+    assert refused(release(b, "INV-1"), 429, "busy") and waiting(b) == ["INV-1", "INV-2", "SO-1"]
+    for p in places:
+        p.__exit__(None, None, None)
+    assert release(b, "INV-1").status == 200 and not space.busy.locked()
+
+
+@pytest.mark.parametrize("exc,status,code", [(PracticeError("PRACTICE-RELEASE", "post"), 409, "PRACTICE-RELEASE"), (KeyError("inside detail"), 500, "internal_error")])
+def test_a_fault_leaves_the_company_as_it_was(make, small, monkeypatch, capfd, exc, status, code):
+    b = approved(make(Provider()))
+    release(b, "INV-1")
+    row = kept(b)
+
+    def fail(*args):
+        raise exc
+    monkeypatch.setattr(online_practice, "release", fail)
+    r = release(b, "INV-2")
+    assert (r.status, r.json["error"]["code"]) == (status, code) and b"inside" not in r.raw and "inside" not in capfd.readouterr().err
+    assert kept(b) == row and waiting(b) == ["INV-2", "SO-1"] and not b.app.spaces.get(sid(b)).busy.locked()
+
+
+def test_the_log_names_no_item(make, small, capfd):
+    b = approved(make(Provider()))
+    release(b, "INV-1", "SO-1")
+    err = capfd.readouterr().err
+    assert '"event": "practice_release"' in err and "INV-1" not in err and "SO-1" not in err

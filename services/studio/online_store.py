@@ -53,7 +53,7 @@ class Store:
         self._db.executescript("""
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
                 source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0,
-                practice TEXT, practice_seal TEXT);
+                practice TEXT, practice_seal TEXT, approvals TEXT, approvals_seal TEXT);
             CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sources (day INTEGER NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, source));
@@ -129,20 +129,24 @@ class Store:
         except ValueError:
             return None, None
 
-    def keep_practice(self, sid: str, answer: str, seal: str) -> None:
-        """The one practice company of the space. It lives in the space's own row, so it is deleted with it."""
+    def keep_practice(self, sid: str, answer=None, seal=None, approvals=None, approvals_seal=None) -> None:
+        """The one practice company of the space and the ids approved in it, together or not at all; without values both are
+        deleted. They live in the space's own row, so they are deleted with it."""
         with self._lock:
-            self._db.execute("UPDATE spaces SET practice = ?, practice_seal = ? WHERE id = ?", (answer, seal, sid))
+            self._db.execute("UPDATE spaces SET practice = ?, practice_seal = ?, approvals = ?, approvals_seal = ? WHERE id = ?",
+                             (answer, seal, approvals, approvals_seal, sid))
 
     def practice(self, sid: str) -> tuple:
-        """(answer, seal), or (None, None). Untrusted: the caller checks the seal."""
+        """(answer, seal, approved ids, their seal), each None when there is none. Untrusted: the caller checks the seals."""
         with self._lock:
-            return self._db.execute("SELECT practice, practice_seal FROM spaces WHERE id = ?", (sid,)).fetchone() or (None, None)
+            row = self._db.execute("SELECT practice, practice_seal, approvals, approvals_seal FROM spaces WHERE id = ?", (sid,)).fetchone()
+        return row or (None, None, None, None)
 
     def erase(self, sid: str) -> None:
         """Deletes the answers and the practice company at once. The counts and the AI cost stay, so starting again does not reset a limit."""
         with self._lock:
-            self._db.execute("UPDATE spaces SET answers = NULL, stamp = NULL, practice = NULL, practice_seal = NULL WHERE id = ?", (sid,))
+            self._db.execute("UPDATE spaces SET answers = NULL, stamp = NULL WHERE id = ?", (sid,))
+            self.keep_practice(sid)
 
     def purge(self) -> list:
         """Deletes spaces not seen for `keep_days`; the ids deleted."""

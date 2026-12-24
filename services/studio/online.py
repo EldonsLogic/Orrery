@@ -23,6 +23,8 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -231,19 +233,43 @@ class Space(DiscoveryRuntime):
         """Ties a stored answer to this space, this plan and the code that made it, keyed with the host's secret."""
         return self._keyed("practice", self.sid, content_digest(plan), online_practice.CODE, answer)
 
+    def _approvals_seal(self, plan: dict, ids: str) -> str:
+        """Ties the approved ids to this space and this plan. Newer code still knows them, so they outlive a new version."""
+        return self._keyed("practice-approvals", self.sid, content_digest(plan), ids)
+
     def kept_practice(self, plan: dict):
         """The stored practice company of exactly this plan, or None."""
-        answer, seal = self.store.practice(self.sid)
+        answer, seal, _, _ = self.store.practice(self.sid)
         if answer and seal and hmac.compare_digest(seal.encode(), self._practice_seal(plan, answer).encode()):
             return json.loads(answer)
         return None
 
+    def _kept_approvals(self, plan: dict) -> list:
+        """The ids this judge approved in the practice company of exactly this plan."""
+        _, _, ids, seal = self.store.practice(self.sid)
+        if ids and seal and hmac.compare_digest(seal.encode(), self._approvals_seal(plan, ids).encode()):
+            return json.loads(ids)
+        return []
+
+    def _keep_practice(self, plan: dict, answer: str, approved: list) -> dict:
+        ids = json.dumps(approved)
+        if not self.closed:
+            self.store.keep_practice(self.sid, answer, self._practice_seal(plan, answer), ids, self._approvals_seal(plan, ids))
+        return json.loads(answer)
+
     def make_practice(self, plan: dict) -> tuple:
         """(the practice company, "" or the code of a refusal), stored for the next time in place of an earlier one."""
-        answer, refused = online_practice.make(plan, content_digest(plan))
-        if not self.closed:
-            self.store.keep_practice(self.sid, answer, self._practice_seal(plan, answer))
-        return json.loads(answer), refused
+        approved = self._kept_approvals(plan)
+        answer, refused = online_practice.make(plan, content_digest(plan), approved)
+        return self._keep_practice(plan, answer, approved), refused
+
+    def approve_items(self, plan: dict, made: dict, ids: list) -> tuple:
+        """(the practice company after a person approved `ids`, "" or the code of a refusal). A refusal changes nothing."""
+        approved = online_practice.approved_with(made, ids)
+        if approved == made["practice"]["approved"]:
+            return made, ""
+        answer, refused = online_practice.make(plan, content_digest(plan), approved, made["practice"])
+        return (json.loads(answer) if refused else self._keep_practice(plan, answer, approved)), refused
 
     def _live(self, blueprint: dict) -> str:
         """What the sealed log of this process says of this plan."""
@@ -292,6 +318,7 @@ class Space(DiscoveryRuntime):
             seal = self._seen(draft["blueprint"], state) if state in ("approved", *SENT_BACK) else None
             if state == "approved":
                 self.approved = seal
+                self.store.keep_practice(self.sid)  # a newly approved plan starts with a new practice company, nothing approved in it
             elif seal and seal not in self.sent_back[state]:
                 self.sent_back[state].append(seal)
             if seal:
@@ -444,7 +471,8 @@ class App:
             return self._page(path)
         route = {("POST", "/v1/demo/sign-in"): self._sign_in, ("GET", "/v1/demo/session"): self._session,
                  ("GET", "/v1/demo/conversation"): self._conversation, ("GET", "/v1/demo/next"): self._next,
-                 ("GET", "/v1/demo/practice"): self._practice,
+                 **{("GET", f"/v1/demo/{part}"): partial(self._practice, part) for part in online_practice.PARTS},
+                 ("POST", "/v1/demo/practice/release"): self._release,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,
                  ("POST", "/v1/discovery/try"): self._try,
@@ -635,26 +663,37 @@ class App:
         space = self._space(env)
         return self._json(*space.try_plan(space.principal, self._object(env)))
 
-    def _practice(self, env) -> tuple:
-        """The practice company of the plan this judge approved: the stored one, or a new one, one build at a time."""
-        space = self._space(env)
+    @staticmethod
+    def _approved_plan(space: Space) -> dict:
         plan = space.approved_plan()
         if plan is None:
             raise Refused(409, "not_approved")
-        made = space.kept_practice(plan)
+        return plan
+
+    @contextmanager
+    def _turn(self, space: Space):
+        """One calculation at a time for all judges, one place in the line for one judge, and no Start again under it."""
+        try:
+            with self._line.place() as turn:
+                self._hold(space)
+                try:
+                    with turn:
+                        yield
+                finally:
+                    space.busy.release()
+        except online_practice.Full:
+            log("practice_line_full")
+            raise Refused(429, "busy", 2) from None
+
+    def _practice(self, part: str, env) -> tuple:
+        """One part of the practice company of the plan this judge approved: from the stored one, or from a new one."""
+        space = self._space(env)
+        made = space.kept_practice(self._approved_plan(space))
         if made is None:
-            try:
-                with self._line.place() as turn:
-                    self._hold(space)  # one place for one judge, and no Start again under the build
-                    try:
-                        with turn:
-                            made = self._build(space, plan)
-                    finally:
-                        space.busy.release()
-            except online_practice.Full:
-                log("practice_line_full")
-                raise Refused(429, "busy", 2) from None
-        return self._json(409 if made.get("ok") is False else 200, made)
+            with self._turn(space):
+                plan = self._approved_plan(space)  # read again: this request may have waited behind a decision
+                made = self._build(space, plan)
+        return self._json(409, made) if made.get("ok") is False else self._json(200, made[part])
 
     def _build(self, space: Space, plan: dict) -> dict:
         self._count(space)  # so nobody can keep the service building all day
@@ -662,6 +701,30 @@ class App:
         made, refused = space.make_practice(plan)
         log("practice", space=space.sid[:8], refused=refused, ms=round((time.monotonic() - began) * 1000))
         return made
+
+    def _release(self, env) -> tuple:
+        """The judge, in the place of the plan's approvers, approves items that wait in their own practice company. The browser
+        names ids and nothing else; what an id is, and what its approval changes, comes from the company's own month."""
+        space = self._space(env)  # signed in before the body is read
+        body = self._object(env)
+        ids = body.get("ids")
+        if set(body) != {"ids"} or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
+            raise Refused(400, "invalid_request")
+        with self._turn(space):
+            plan = self._approved_plan(space)
+            made = space.kept_practice(plan) or self._build(space, plan)
+            if made.get("ok") is False:
+                return self._json(409, made)
+            self._count(space)
+            began = time.monotonic()
+            try:
+                made, refused = space.approve_items(plan, made, ids)
+            except online_practice.NotWaiting:
+                raise Refused(409, "not_waiting") from None
+            log("practice_release", space=space.sid[:8], items=len(ids), refused=refused, ms=round((time.monotonic() - began) * 1000))
+        if refused:
+            return self._json(409, made)
+        return self._json(200, {"approved": len(made["practice"]["approved"]), "waiting": len(made["practice"]["held"])})
 
     def _count(self, space: Space) -> None:
         try:

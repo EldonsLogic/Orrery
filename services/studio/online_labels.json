@@ -34,6 +34,10 @@
     "daily_limit": {
       "en": "You have reached today's limit in this demo. Try again tomorrow.",
       "ar": "بلغت الحد اليومي في هذا العرض التجريبي. حاول مرة أخرى غدًا."
+    },
+    "not_waiting": {
+      "en": "One of these items no longer waits for a decision, so nothing was approved. Load the list again and choose from it.",
+      "ar": "أحد هذه العناصر لم يعد ينتظر قرارًا، لذلك لم يُعتمد أي شيء. حمّل القائمة من جديد واختر منها."
     }
   }
 }

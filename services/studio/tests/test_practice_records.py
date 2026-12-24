@@ -35,7 +35,7 @@ def many():
         if country != "qa" or not how:   # our plans have no VAT in Qatar
             yield f"{country}, {vat}", changed({}, country, currency, branches=3, **how)
     for q in (*PARTS_OFF, "q_credit_limits", "q_reorder_levels", "q_finance_department"):
-        yield f"{q} no", changed({q: False})
+        yield f"{q} no", changed({q: False, **({"q_quotes": False} if q == "q_price_lists" else {})})   # quotes need price lists
     yield "all parts off", changed({q: False for q in (*PARTS_OFF, "q_credit_limits", "q_reorder_levels")})
     yield "low limits", changed({"q_sales_order_threshold": "500", "q_po_threshold": "900", "q_discount_threshold": "0", "q_sales_approver": "owner"})
     yield "other terms", changed({"q_customer_terms": 0, "q_supplier_terms": 90, "q_default_unit": "kg"}, languages=["en", "ar"])

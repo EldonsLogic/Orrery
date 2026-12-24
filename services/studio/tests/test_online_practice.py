@@ -1,4 +1,5 @@
-"""WEB-062, ADR-0141 item 7: the practice company of the online judge demo. Each rule has a test that fails without it."""
+"""WEB-062, ADR-0141 item 7: the practice company of the online judge demo. Each rule has a test that fails without it.
+Approving items in it: test_online_approvals.py."""
 from __future__ import annotations
 
 import json
@@ -11,9 +12,11 @@ from services.datasets.plan_month import sample_month
 from services.studio import online, online_practice
 from services.studio.online_store import DAY, Limits, Store
 from services.studio.practice import PracticeError, practise
+from services.studio.practice.figures import figures
+from services.studio.practice.records import company_records
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
 
-PATH = "/v1/demo/practice"
+PATH, RECORDS, FIGURES = PATHS = ("/v1/demo/practice", "/v1/demo/records", "/v1/demo/figures")
 
 
 @pytest.fixture()
@@ -25,11 +28,13 @@ def built(monkeypatch):
         plans.append(plan["company"]["legalName"]["en"])
         return answer(plan, n=len(plans))
     monkeypatch.setattr(online_practice, "practise", quick)
+    for name in ("company_records", "figures"):
+        monkeypatch.setattr(online_practice, name, lambda plan, month, approved: answer(plan, n=len(plans)))
     return plans
 
 
 def answer(plan, **more):
-    return {"planDigest": online.content_digest(plan), **more}
+    return {"planDigest": online.content_digest(plan), "held": [], **more}
 
 
 def approved(app, **who):
@@ -55,35 +60,52 @@ def refused(r, status, code):
 def test_the_answer_is_the_practice_company_of_the_approved_plan(make):
     b = approved(make(Provider()))
     plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
-    r = b.call("GET", PATH)
-    assert r.status == 200 and r.json == practise(plan, sample_month(plan))
-    assert r.json["realSystemBuilt"] is False and r.json["build"]["stepCount"] == 86
-    assert r.headers["Cache-Control"] == "no-store"
+    month = sample_month(plan)
+    for path, made in zip(PATHS, ({**practise(plan, month), "approved": []}, company_records(plan, month), figures(plan, month))):
+        r = b.call("GET", path)
+        assert r.status == 200 and r.json == made
+        assert r.json["realSystemBuilt"] is False and r.headers["Cache-Control"] == "no-store"
+    assert b.call("GET", PATH).json["build"]["stepCount"] == 86
+
+
+def test_one_build_answers_all_three_addresses(make, built):
+    b = approved(make(Provider()))
+    assert [b.call("GET", path).json["n"] for path in reversed(PATHS)] == [1, 1, 1] and len(built) == 1
 
 
 # ---- who may ask
-def test_it_needs_a_session_our_origin_and_our_host(make, built):
+@pytest.mark.parametrize("path", PATHS)
+def test_it_needs_a_session_our_origin_and_our_host(make, built, path):
     app = make(Provider())
     b = approved(app)
-    assert Browser(app).call("GET", PATH).status == 401
-    assert b.call("GET", PATH, HTTP_ORIGIN="https://evil.test").status == 403
-    assert b.call("GET", PATH, HTTP_SEC_FETCH_SITE="cross-site").status == 403
-    assert b.call("GET", PATH, HTTP_HOST="evil.test").status == 421
-    assert b.call("POST", PATH, {}).status == 404
+    assert Browser(app).call("GET", path).status == 401
+    assert b.call("GET", path, HTTP_ORIGIN="https://evil.test").status == 403
+    assert b.call("GET", path, HTTP_SEC_FETCH_SITE="cross-site").status == 403
+    assert b.call("GET", path, HTTP_HOST="evil.test").status == 421
+    assert b.call("POST", path, {}).status == 404
     assert built == []
-    assert b.call("GET", PATH, HTTP_ORIGIN=ORIGIN).status == 200
+    assert b.call("GET", path, HTTP_ORIGIN=ORIGIN).status == 200
 
 
-def test_it_opens_only_for_the_plan_this_judge_approved(make, built):
+@pytest.mark.parametrize("path", PATHS)
+def test_it_opens_only_for_the_plan_this_judge_approved(make, built, path):
     b = Browser(make(Provider())).sign_in()
-    assert refused(b.call("GET", PATH), 409, "not_approved")  # no plan
+    assert refused(b.call("GET", path), 409, "not_approved")  # no plan
     b.to_plan()
-    assert refused(b.call("GET", PATH), 409, "not_approved")  # a plan, no decision
+    assert refused(b.call("GET", path), 409, "not_approved")  # a plan, no decision
     assert built == [] and b.approve().status == 200
-    assert b.call("GET", PATH).status == 200
+    assert b.call("GET", path).status == 200
     b.answers()["q_branches"]["values"] = {"branches": 3}  # another answer makes another plan
-    assert refused(b.call("GET", PATH), 409, "not_approved")
+    assert refused(b.call("GET", path), 409, "not_approved")
     assert len(built) == 1
+
+
+def test_a_plan_changed_while_the_request_waited_is_not_built(make, built, monkeypatch):
+    b = approved(make(Provider()))
+    space = b.app.spaces.get(sid(b))
+    plans = [space.approved_plan(), None]  # approved when the request came, no longer when its turn came
+    monkeypatch.setattr(space, "approved_plan", lambda: plans.pop(0))
+    assert refused(b.call("GET", PATH), 409, "not_approved") and built == []
 
 
 @pytest.mark.parametrize("decision", ["reject", "request_changes"])
@@ -106,9 +128,10 @@ def test_only_the_services_own_plan_counts_and_nothing_the_browser_sends(make, b
     assert built == ["Al Noor Trading"]
 
 
-def test_an_answer_about_another_plan_is_not_shown_or_stored(make, monkeypatch):
+@pytest.mark.parametrize("name", ["practise", "company_records", "figures"])
+def test_an_answer_about_another_plan_is_not_shown_or_stored(make, built, monkeypatch, name):
     b = approved(make(Provider()))
-    monkeypatch.setattr(online_practice, "practise", lambda plan, month: {"planDigest": "0" * 64})
+    monkeypatch.setattr(online_practice, name, lambda *args: {"planDigest": "0" * 64, "held": []})
     assert b.call("GET", PATH).status == 500 and stored(b) == (None, None)
 
 
@@ -338,7 +361,7 @@ def test_the_largest_plan_fits_well_within_the_size(make):
     b.answers()["q_branches"]["values"] = {"branches": 50}
     assert b.approve().status == 200
     r = b.call("GET", PATH)
-    assert r.status == 200 and r.json["build"]["stepCount"] == 182 and len(r.raw) * 2 < online_practice.MOST
+    assert r.status == 200 and r.json["build"]["stepCount"] == 182 and len(stored(b)[0]) * 1.5 < online_practice.MOST
 
 
 # ---- the way there
@@ -353,5 +376,8 @@ def test_the_chat_offers_the_practice_company_only_when_its_page_is_open(make, m
 def test_the_store_reads_back_what_it_kept_for_one_space():
     s = Store(":memory:")
     a, b = s.open_space("a")[0], s.open_space("b")[0]
-    s.keep_practice(a, "text", "seal")
-    assert s.practice(a) == ("text", "seal") and s.practice(b) == (None, None) and s.practice("nobody") == (None, None)
+    s.keep_practice(a, "text", "seal", "[]", "seal2")
+    none = (None,) * 4
+    assert s.practice(a) == ("text", "seal", "[]", "seal2") and s.practice(b) == none and s.practice("nobody") == none
+    s.keep_practice(a)
+    assert s.practice(a) == none

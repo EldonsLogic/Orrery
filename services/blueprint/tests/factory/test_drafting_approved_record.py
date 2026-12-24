@@ -117,9 +117,9 @@ def test_record_parked_after_drafting_failures(env, tmp_path):
     refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, "status_drafting_failed", tmp_path)
 
 
-@pytest.mark.parametrize("status", ["withdrawn", "superseded"])
-def test_withdrawn_or_superseded_status(env, tmp_path, monkeypatch, status):
-    """BPL-016 has neither status today, so its store refuses the record; if it gains one, the drafter names it."""
+@pytest.mark.parametrize("status", ["superseded"])
+def test_a_status_the_store_does_not_know(env, tmp_path, monkeypatch, status):
+    """BPL-016 has no such status today, so its store refuses the record; if it gains one, the drafter names it."""
     def close(rec):
         rec["status"] = rec["history"][-1]["to"] = status
     s = store()

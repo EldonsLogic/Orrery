@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[3]
 READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
                C.INTEGRITY: (SEAL_INVALID, "wrong_key_or_changed_after_sealing"),
                C.DRAFT_TAMPERED: (SEAL_INVALID, "draft_changed_after_sealing"),
+               C.NOT_LATEST: (SEAL_INVALID, "older_copy_put_back"),
                C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
 DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
@@ -42,6 +43,15 @@ class Refused(Exception):
 def _safe(v, pattern):
     """An unvalidated request field reaches the audit record only if it already matches the schema pattern (L7)."""
     return v if isinstance(v, str) and pattern.fullmatch(v) else None
+
+
+def each(*checks):
+    """The refusals of these checks, all of them: each check returns nothing or raises `Refused`."""
+    for check in checks:
+        try:
+            check()
+        except Refused as exc:
+            yield exc
 
 
 def _raise(exc: OSError) -> None:
@@ -106,6 +116,15 @@ def covered_by(need: dict, cid: str) -> list[str]:
     return sorted(found)
 
 
+def library_problems(need: dict, cid: str):
+    """Why the library as it is now stands in the way of this need and component id, or nothing."""
+    def uncovered():
+        covering = covered_by(need, cid)
+        if covering:
+            raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
+    yield from each(uncovered)
+
+
 def approved_record(source, record_id) -> dict:
     """A copy of the sealed BPL-016 record a human approved, or Refused with the cause. The store checks the seal and the
     draft digest on every read; the status and the human decision are checked here. Fails closed on anything else."""
@@ -139,9 +158,8 @@ def approved_record(source, record_id) -> dict:
         raise Refused(NOT_APPROVED, "founder_list_unreadable")
     if not founders & {a["by"].lower() for a in given}:
         raise Refused(NOT_APPROVED, "founder_approval_needed")
-    covering = covered_by(r["need"], r["draft"]["manifest"]["id"])
-    if covering:
-        raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
+    for problem in library_problems(r["need"], r["draft"]["manifest"]["id"]):
+        raise problem
     return r
 
 

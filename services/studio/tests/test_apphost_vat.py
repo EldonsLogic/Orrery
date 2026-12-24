@@ -438,4 +438,4 @@ def test_words_at_the_question_for_the_commercial_registration_are_not_about_vat
     s.retries.pop("q_cr_number")
     s.state, s.current = "asking", "q_cr_number"
     before = dict(s.answers)
-    assert "6/35" in say(host, "our accountant has the registration") and s.answers == before  # the AI is down
+    assert "What is your commercial registration number?" in say(host, "our accountant has the registration") and s.answers == before  # the AI is down

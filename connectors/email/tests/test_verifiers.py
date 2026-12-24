@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -431,6 +432,13 @@ def test_the_fetch_stops_a_slow_answer(server, monkeypatch, path):
     monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
     start = time.monotonic()
     assert unavailable(server[0], path) and time.monotonic() - start < 1.4
+
+
+def test_an_answer_after_the_time_limit_is_refused_also_when_the_cut_looks_like_its_end(server, monkeypatch):
+    """Whether a cut connection reads as an error or as the end differs by system, so the clock is asked as well."""
+    monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
+    monkeypatch.setattr(verifiers.threading, "Timer", mock.Mock())
+    assert unavailable(server[0], "/drip-without-length")
 
 
 def test_the_fetch_trusts_only_a_certificate_of_the_named_host(server, monkeypatch, tmp_path):

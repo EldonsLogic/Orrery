@@ -185,4 +185,6 @@ reconcile(path, removals, tenant, revision)    # removals: list of element point
 - **Letter icon:** only when there is no logo or the owner chose it (`monogram_chosen`). It needs `SESHNA_FONT_CAIRO` and `fontTools`, as before.
 - **Limits** (`tokens.icons.Limits`, SEC-018 proposals): 2 MB PNG or JPEG, 200 KB SVG, each side 128 to 4096 px, at most 8:1; drawing runs in a child process with 20 s wall time, 15 s CPU and 512 MB address space (the memory cap is enforced on Linux, not on macOS). The type is read from the content; the file name and declared type are not taken. Data after the end of a PNG or JPEG, animation and broken files are refused.
 
+Needs `pip install -r services/blueprint/requirements-icons.txt` (Pillow).
+
 **Still off until SEC-006 and PLT-017:** nothing in the product calls this function. There is no upload route, no scanner and no asset storage, the scan port has no implementation (without one every logo is refused), and no tenant's browser tab shows its own icon yet. SEC-006 also owns the upload sanitiser and re-encoding, the sandboxed worker without network or filesystem access, type and name mismatch rejection, audit, rate and per-tenant concurrency limits; the child process here only bounds time, CPU and memory.

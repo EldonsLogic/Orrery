@@ -13,7 +13,7 @@ Server adapter for BRD-008: an uploaded logo (SVG, PNG, JPEG) becomes the tenant
 - `services/blueprint/tokens/vendor/`: pinned copies of the two icon tools, with the drift test
 - `services/blueprint/tests/tokens/test_tkn_icons.py`: tests
 - `web/app/messages/{en,ar}.json`: refusal messages; two favicon preview lines brought up to date
-- `services/blueprint/requirements.txt`, `scripts/licence_policy.json`, `docs/legal/licence-register.md`: Pillow 13.0.0 (MIT-CMU)
+- `services/blueprint/requirements-icons.txt`, the two workflows that install it, `scripts/licence_policy.json`, `docs/legal/licence-register.md`: Pillow 13.0.0 (MIT-CMU)
 - `services/blueprint/README.md`, `docs/PLAN.md` (BRD-008 row)
 
 ## Decisions

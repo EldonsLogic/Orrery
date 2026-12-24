@@ -213,7 +213,7 @@ jobs:
       # --- services/blueprint ---
       - name: Install dependencies (services/blueprint)
         if: steps.filter.outputs.blueprint == 'true' && !cancelled()
-        run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
+        run: pip install -r services/blueprint/requirements.txt -r services/blueprint/requirements-icons.txt "pydantic>=2"
 
       - name: Lint (services/blueprint)
         if: steps.filter.outputs.blueprint == 'true' && !cancelled()

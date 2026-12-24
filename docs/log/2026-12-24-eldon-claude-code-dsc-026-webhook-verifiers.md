@@ -29,6 +29,9 @@ The Amazon SNS and SendGrid webhooks get their real checks (both refused every r
 ## Checked at the source (2026-12-24)
 Amazon SNS developer guide (verifying signatures, delivery retries, preparing an endpoint, subscription confirmation format), SNS API (Subscribe, ConfirmSubscription), Amazon Trust Services repository, Twilio SendGrid Event Webhook security features and getting started, RFC 8058, and the providers' own libraries for the published samples. Links are in the code and the README.
 
+## Test runs
+- GitHub, `478616dea`: 780 passed, 30 failed in the connector step, all from one fault of this change: the unsubscribe did not pass `maxEventAgeHours` to the shared path, so each valid unsubscribe answered 503. Fixed in the next commit. The same run was red in `repo-hygiene` because of a second requirements file; it was removed.
+
 ## Tokens or cost
 Unknown.
 

@@ -92,7 +92,7 @@ def _apply(store, row, now):
     event_id = "unsub_" + hashlib.sha256(json.dumps([row["tokenHash"], opt_ins]).encode()).hexdigest()[:32]
     claim = store.get("recipient_claims", (row["tenantId"], row["idempotencyKey"], row["contactRef"])) or {}
     apply_event({"store": store, "tenant": row["tenantId"], "connection": row["connectionRef"], "scheme": "one_click_token",
-                 "cap": {"connectorId": row["connectorId"], "webhook": {"dedupRetentionHours": 192}}, "now": now,
-                 "sent": row, "source": "one_click_post"},
+                 "cap": {"connectorId": row["connectorId"], "webhook": {"dedupRetentionHours": 192, "maxEventAgeHours": 168}},
+                 "now": now, "sent": row, "source": "one_click_post"},
                 {"providerEventId": event_id, "providerMessageId": claim.get("providerMessageId"), "type": "unsubscribed",
                  "occurred": None, "bounceType": None, "smtpStatus": None, "recipients": []})

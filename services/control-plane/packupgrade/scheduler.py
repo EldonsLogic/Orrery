@@ -300,7 +300,8 @@ class UpgradeScheduler:
                           "stepUpRef": approval["stepUp"]["ref"], "requestId": request_id,
                           "statementDigest": statement},
              "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
-             "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "auditIds": [], "seq": 0}
+             "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "leftOnTarget": {}, "auditIds": [],
+             "seq": 0}
         audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
                                     cohorts=copy.deepcopy(windows), approvalRef=approval["ref"])
         s["seq"] = 1
@@ -328,15 +329,20 @@ class UpgradeScheduler:
 
     @_closed
     def hold(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str) -> dict:
-        """A founder or the market accountant stops all further moves, forward or back, until a founder releases
-        it."""
+        """A founder or the market accountant stops all further moves, forward or back, until a founder releases it.
+        It also replaces the schedule's own `tenant_unpinned` hold, because companies get first pins under that one
+        (ADR-0152)."""
         s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "hold", {"reasonRef": reason_ref},
-                                   ("scheduled", "rolling_back"), lambda s: self._founder(actor) or (
+                                   ("scheduled", "rolling_back", "held"), lambda s: self._founder(actor) or (
                                        actor.kind == "staff" and self._accountant(s["countryCode"], actor.subject)))
         if s is None:
             return fp
-        seq, held_from = s["seq"], s["state"]
-        audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff")
+        _check(s["state"] != "held" or s["holdReason"] == "tenant_unpinned", "PU-020")
+        seq, held_from, was = s["seq"], s["state"], {}
+        if held_from == "held":
+            held_from, was = s["heldFrom"], {"heldFor": s["holdReason"]}
+        audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff",
+                                    **was)
         s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1)
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
@@ -669,7 +675,8 @@ class UpgradeScheduler:
         longer allowed, or the mover refused permanently for a target cause, ROLLBACK_BLOCKING_CODES). Any other
         refusal or a lost answer holds the schedule, so a roll-back never retries without a person (a founder's
         release resumes it).
-        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target.
+        The schedule ends rolled_back, or rollback_blocked (final, visible) when any company of the market is still on
+        the target, also one that this schedule never moved, such as a first pin (`_left_on_target`).
         A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until the registry has settled
         that request: landed, or cancelled for good. Without its answer the schedule holds rollback_outcome_unknown
         (ADR-0093 section 6).
@@ -771,7 +778,21 @@ class UpgradeScheduler:
         if failed:
             return self._auto_hold(s, request_id, actor, "rollback_failed", ids, refusalCodes=refusals)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):
-            blocked = any(m["status"] == "rollback_blocked" for m in s["moves"].values())
+            self._left_on_target(s, request_id, actor, ids)
+            blocked = s["leftOnTarget"] or any(m["status"] == "rollback_blocked" for m in s["moves"].values())
             end = "rollback_blocked" if blocked else "rolled_back"
             ids.append(self._transition(s, request_id, actor, end, end))
         return None
+
+    def _left_on_target(self, s, request_id, actor, ids):
+        """Names every company that is still on the target although this roll-back has nothing left to move, each with
+        its own audit entry: a company that got its first pin from this pack, or that another schedule moved. One that
+        ended `rollback_blocked` has its entry already. Without a clear answer nothing ends (`PU-031`)."""
+        on = _port("PU-031", self.registry.companies_on, s["countryCode"], s["targetVersion"], s["contentDigest"])
+        _check(isinstance(on, list) and all(isinstance(t, str) and TENANT_RE.match(t) for t in on), "PU-031")
+        s["leftOnTarget"] = {}
+        for tenant in sorted(on):
+            if s["moves"].get(tenant, {}).get("status") != "rollback_blocked":
+                s["leftOnTarget"][tenant] = self._tenant_audit(s, request_id, actor, tenant, "tenant_left_on_target", 1,
+                                                               toVersion=s["targetVersion"])
+        ids.extend(s["leftOnTarget"].values())

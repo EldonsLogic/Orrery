@@ -135,7 +135,7 @@ def test_a_completed_version_that_is_no_longer_allowed_gives_nothing(r, change):
 
 def test_the_index_must_still_hold_the_approved_content(r):
     r.schedule("0.3.0", content=pack("0.3.0", note="not the published one"))
-    refused(r.pin_first(), "target_not_allowed", True)
+    refused(r.pin_first(), "target_not_allowed", False)
 
 
 @pytest.mark.parametrize("tenant, code", [("tenant-n", "follow_up_open"), ("tenant-nc", None)])
@@ -156,7 +156,7 @@ def test_the_open_schedule_that_waits_for_a_company_gives_it_its_version(r):
 
 
 @pytest.mark.parametrize("change", [
-    {"state": "scheduled", "holdReason": None}, {"holdReason": "move_failed"}, {"rosters": {}},
+    {"state": "scheduled", "holdReason": None}, {"holdReason": "move_failed"}, {"holdReason": "staff"}, {"rosters": {}},
     {"rosters": {"canary": {"tenants": ["tenant-c1"], "closed": False}}},
     {"rosters": {"general": {"tenants": ["tenant-nc"], "closed": False}}}])
 def test_an_open_schedule_that_does_not_wait_for_this_company_gives_nothing(r, change):
@@ -186,11 +186,44 @@ NOT_ABOUT_THE_APPROVAL = ("the scheduler is not moving", "the company's move", "
 
 @pytest.mark.parametrize("name", [n for n in STORED if not n.startswith(NOT_ABOUT_THE_APPROVAL)])
 def test_a_first_pin_needs_the_stored_approval_of_exactly_this_version(r, name):
+    """The same request can pass later, with another schedule, so none of these is final."""
     change, code = STORED[name]
     change(r.schedule("0.3.0"))
     before = world(r)
-    refused(r.pin_first(tenant="tenant-nc"), code, True)
-    nothing_written(r, before)
+    refused(r.pin_first(tenant="tenant-nc"), code, False)
+    only_the_refusal_written(r, before, None if code == "approval_invalid" else code)
+
+
+def refusals(r):
+    return [e for e in r.audit.entries.values() if e["action"] == "country_pack.pin.refused"]
+
+
+def only_the_refusal_written(r, before, code):
+    """No pin, row or request; and one audit entry when `code` says that something was changed or tried."""
+    entries = {k: e for k, e in r.audit.entries.items() if e["action"] != "country_pack.pin.refused"}
+    assert [r.store.pins, r.store.rows, r.store.requests, entries] == before
+    assert [e["code"] for e in refusals(r)] == ([code] if code else [])
+
+
+def test_a_refusal_that_points_to_a_changed_record_is_written_down_once(r):
+    """`pack_content_mismatch`: the bytes in the pack store are not the signed ones. Someone has to look at it."""
+    s = r.schedule("0.3.0")
+    r.packs.packs[D3] = PACKS[D2]
+    for _ in range(2):  # the same request again adds nothing
+        refused(r.pin_first(), "pack_content_mismatch", False)
+    entry, = refusals(r)
+    assert {k: entry[k] for k in ("phase", "code", "tenantId", "countryCode", "requestId", "scheduleRef")} == {
+        "phase": "refused", "code": "pack_content_mismatch", "tenantId": "tenant-n", "countryCode": "SA",
+        "requestId": "req:first-1", "scheduleRef": s["id"]}
+    assert entry["actor"]["subject"] == SVC["subject"]
+
+
+def test_a_refusal_stands_also_when_it_cannot_be_written_down(r):
+    r.schedule("0.3.0")
+    r.packs.packs[D3] = PACKS[D2]
+    r.audit.fail = True
+    refused(r.pin_first(), "pack_content_mismatch", False)
+    refused(r.pin_repo(tenant="tenant-n"), "unsigned_repo_pack", True)
 
 
 def test_settings_or_bytes_that_do_not_fit_stop_a_first_pin(r):
@@ -275,7 +308,62 @@ def test_a_sandbox_or_test_company_is_pinned_to_a_named_draft_and_moves_both_way
 def test_a_production_company_never_gets_a_repo_pin(r):
     before = world(r)
     refused(r.pin_repo(tenant="tenant-n"), "unsigned_repo_pack", True)
-    nothing_written(r, before)
+    only_the_refusal_written(r, before, "unsigned_repo_pack")
+
+
+def _row(r, country, site="production", tenant="tenant-s", rid="req:row-live"):
+    return r.reg.set_row(rid, tenant_id=tenant, country=country, site_class=site, cohort="general", actor=SVC)
+
+
+@pytest.mark.parametrize("live", ["AE", "EG", "QA"])
+def test_a_company_that_is_in_production_in_any_market_gets_no_draft(r, live):
+    """Its row in this market says sandbox, but the company has real books (review of #1008, M1; Q-835)."""
+    assert _row(r, live)["status"] == "written"
+    before = world(r)
+    refused(r.pin_repo(), "unsigned_repo_pack", True)
+    only_the_refusal_written(r, before, "unsigned_repo_pack")
+
+
+def test_a_row_of_another_market_that_is_not_valid_stops_a_draft(r):
+    _row(r, "AE", site="sandbox")
+    r.store.rows[("tenant-s", "AE")]["siteClass"] = "productoin"
+    refused(r.pin_repo(), "registry_unavailable", False)
+
+
+def test_a_company_on_a_draft_never_gets_a_production_row_in_another_market(r):
+    """The other way into the same state. Rows of different site classes alone stay possible (Q-835 is open)."""
+    r.pin_repo()
+    refused(_row(r, "AE"), "unsigned_repo_pack", True)
+    assert _row(r, "AE", site="sandbox")["status"] == "written"
+    r.store.seed_pin("tenant-s", "AE", "ae", "0.2.0", D2, PID["0.2.0"])  # signed there, so only the draft here stops it
+
+    def go_live():
+        return r.reg.set_row("req:live-1", tenant_id="tenant-s", country="AE", site_class="production",
+                             cohort="general", actor=FOUNDER)
+
+    refused(go_live(), "unsigned_repo_pack", True)
+    r.schedule("0.3.0")
+    assert r.pin_first(tenant="tenant-s")["status"] == "moved"  # it leaves the draft for the approved version
+    assert _row(r, "QA")["status"] == go_live()["status"] == "written"
+
+
+@pytest.mark.parametrize("late, code", [("goes live elsewhere", "unsigned_repo_pack"),
+                                        ("joins a rollout", "in_open_schedule")])
+def test_what_changes_during_the_audit_write_stops_a_draft_pin(r, late, code):
+    real = r.audit.write
+
+    def slow(audit_id, entry):
+        r.audit.write = real
+        real(audit_id, entry)
+        if late == "joins a rollout":
+            r.schedule("0.3.0", state="scheduled", rosters={"general": {"tenants": ["tenant-s"], "closed": False}})
+        else:
+            assert _row(r, "AE")["status"] == "written"
+
+    r.audit.write = slow
+    assert r.pin_repo()["code"] == code and r.pin("tenant-s") is None
+    assert [e["phase"] for e in r.audit.entries.values() if e.get("requestId") == "req:repo-1"][:2] == [
+        "intent", "aborted"]
 
 
 def test_the_site_class_comes_from_the_row_and_a_missing_or_bad_row_refuses(r):

@@ -63,6 +63,7 @@ class World:
             {"tenantId": "tenant-ae", "countryCode": "AE", "cohort": "canary", "siteClass": "production"},
         ])
         self.mover = FakePinMover({t: "0.2.0" for t in ("tenant-c1", "tenant-c2", "tenant-g1", "tenant-g2")})
+        self.registry.mover = self.mover
         self.trusted = FakeTrustedSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic", FDR2: "sayegh9"})
         self.stepups = FakeStepUps()
         self.sched = UpgradeScheduler(trusted=self.trusted, audit=self.audit, store=self.store, index=self.index,

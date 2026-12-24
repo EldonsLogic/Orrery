@@ -134,6 +134,19 @@ class PinRegistry:
         pin = self.store.get_pin(row["tenantId"], row["countryCode"]) if row["siteClass"] != "production" else None
         return pin is not None and pin["source"] == "repo"
 
+    def companies_on(self, country, version, content_digest) -> list:
+        """Every company of the market whose pin is exactly this signed content now, whatever put it there. Store errors
+        raise, and so does any row or pin that is not valid: a company must never be missed here."""
+        out = []
+        for r in self.store.list_rows(country):
+            if not (isinstance(r, dict) and _row_ok(r, r.get("tenantId"), country)):
+                raise ValueError("registry row not valid")
+            pin = self._pin(r)
+            if pin is not None and (pin["source"], pin["version"], pin.get("contentDigest")) == (
+                    "store", version, content_digest):
+                out.append(r["tenantId"])
+        return out
+
     def current_version(self, tenant_id, country):
         pin = self.store.get_pin(tenant_id, country)
         return None if pin is None else pin["version"]
@@ -241,6 +254,12 @@ class PinRegistry:
         _need(_row_ok(row, tenant_id, country), "registry_unavailable")
         return row
 
+    def _other_rows(self, tenant_id, country) -> list:
+        """The company's rows in the other markets, read now; one that is not valid refuses."""
+        rows = [(c, _read(self.store.get_row, tenant_id, c)) for c in COUNTRIES if c != country]
+        _need(all(r is None or _row_ok(r, tenant_id, c) for c, r in rows), "registry_unavailable")
+        return [r for _, r in rows if r is not None]
+
     def _pin(self, row):
         """The current pin the row names, or None when the company has none yet. A row and a pin that do not name each
         other refuse."""
@@ -270,7 +289,7 @@ class PinRegistry:
                 schedule_ref=None, approval_use=None, schedule_move=None, recheck=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
         fields; `pin` is the current one, None for a first. `recheck` runs between the two: what it refuses is not
-        written, and the intent gets its `aborted` entry; for a store pin it returns the newest index, read again."""
+        written, and the intent gets its `aborted` entry; for a signed pin it returns the newest index, read again."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         seq, from_version = (pin["pinSeq"] + 1, pin["version"]) if pin else (1, None)
         audit_id = self._audit_id(op, request_id, tenant_id, country, seq, secrets.token_hex(16))
@@ -288,9 +307,8 @@ class PinRegistry:
                 "actor": changed_by}
         self._audit(audit_id, {**body, "phase": "intent"})
         try:
-            follow_ups = []
-            if recheck is not None:
-                newest = recheck()
+            newest, follow_ups = recheck() if recheck is not None else None, []
+            if newest is not None:
                 new_pin["indexSeqAtPin"], follow_ups = newest["indexSeq"], newest["followUpOpen"]
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
                                   approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups))
@@ -539,7 +557,8 @@ class PinRegistry:
     def set_row(self, request_id, *, tenant_id, country, site_class, cohort, actor, schedule_ref=None) -> dict:
         """Write a tenant's registry row (site class and cohort). A cohort change, or a first `canary` row, needs
         the CMP-038 schedule ref; a production row never leaves production; only staff change the site class; moving a
-        row to production needs a current store pin. The pin itself is never set here."""
+        row to production needs a current store pin, and a company never gets a production row while it is on a draft in
+        another market. The pin itself is never set here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and site_class in SITE_CLASSES and cohort in COHORTS
@@ -556,6 +575,9 @@ class PinRegistry:
                     _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
                     pin = self._pin(prior) if site_class == "production" else {"source": "store"}
                     _need(pin is not None and pin["source"] == "store", "unsigned_repo_pack")
+            if site_class == "production" and (prior is None or prior["siteClass"] != "production"):
+                _need(not any(_read(self._on_repo_pin, r) for r in self._other_rows(tenant_id, country)),
+                      "unsigned_repo_pack")
             row_seq = (prior["rowSeq"] + 1) if prior else 1
             audit_id = self._audit_id("row", request_id, tenant_id, country, row_seq)
             row = {"v": 1, "typ": "country_pack_registry_row", "tenantId": tenant_id, "countryCode": country,

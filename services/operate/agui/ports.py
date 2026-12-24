@@ -80,6 +80,10 @@ class IdentityAdapter:
         """The same check for an open stream. A yes is not recorded one by one: it goes into `record_count`."""
         return self._principal(self._identity.verify_customer_token(token, tenant_id, repeated=True), tenant_id)
 
+    def record_count(self, principal: Principal, screens: Iterable[str], minute: int, count: int) -> None:
+        for screen in screens:
+            self._identity.record_repeated(principal.tenant_id, principal.subject, screen=screen, minute=minute, count=count)
+
     def _principal(self, claims, tenant_id: str) -> Principal:
         if claims.tenant != tenant_id:
             raise PermissionError("tenant mismatch")
@@ -90,7 +94,3 @@ class IdentityAdapter:
             raise PermissionError("role without a name")
         return Principal(tenant_id=claims.tenant, subject=claims.subject, role_ids=roles,
                          session_id=claims.token_id)
-
-    def record_count(self, principal: Principal, screens: Iterable[str], minute: int, count: int) -> None:
-        for screen in screens:
-            self._identity.record_repeated(principal.tenant_id, principal.subject, screen=screen, minute=minute, count=count)

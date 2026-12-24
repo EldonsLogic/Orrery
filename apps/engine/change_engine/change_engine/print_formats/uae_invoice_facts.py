@@ -13,9 +13,9 @@ answers code suggested. This module:
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
-  catalogue's words. Once the UAE VAT file and the VAT account file are reviewed, a taxed line
-  whose rate on the company's VAT account is not the file's standard rate on the date of supply is
-  refused too (``rate_refusals``, ADR-0142 point 3).
+  catalogue's words. Once the UAE VAT file is reviewed, a taxed line whose rate on the company's
+  VAT account is not the file's standard rate on the date of supply is refused too, and so is a
+  taxed invoice while the VAT account file is not reviewed (``rate_refusals``, ADR-0142 point 3).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -29,7 +29,7 @@ from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import item_tax_map, line_rates, named_account
+from .uae_vat_account import item_tax_map, line_rates
 from .uae_vat_rates import standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -388,11 +388,13 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     """Codes when the reviewed UAE VAT file gives a standard rate for the date of supply and the
     invoice does not carry it on the company's VAT account; otherwise empty. Each line's rate is
     read from the account the accountant named (``uae_vat_account``); nothing is computed or
-    corrected (ADR-0031). Without a usable rate, or while the account file is not signed, posting
-    is not refused here (the partner's answer Q = A, 2026-12-24): the print refuses such an invoice.
-    Once both are signed, an invoice that carries a VAT rate is refused here as at print when the
-    company's books lack the account, no row is on it, or two are. The print's comparison of the VAT
-    row's amount with the total tax is not made here."""
+    corrected (ADR-0031). Without a usable rate posting is not refused here (the partner's answer
+    Q = A, 2026-12-24): the print refuses such an invoice. With a usable rate, an invoice that
+    carries a VAT rate is refused when the account file is not signed (out of the order of the
+    partner's answer R = A, fail closed), when the company's books lack the account, no row is on
+    it, or two are. Only the account, the number of VAT rows and the line rates are checked here;
+    the line treatments, the VAT row's amount against the total tax and the lines against that
+    total are checked at print only."""
     from .uae_invoice_routing import _load_ae_pack  # the router imports this module
 
     supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
@@ -403,7 +405,7 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     except (OSError, ValueError, KeyError, TypeError, re.error):
         return []
     standard, _ = standard_rate(ref, supplied)
-    if standard is None or named_account() is None:
+    if standard is None:
         return []
     if unreadable_line_rates(doc):
         return ["uae_vat_rate_not_standard"]

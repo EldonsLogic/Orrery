@@ -32,3 +32,20 @@ Unknown.
 
 ## Next step
 Coordinator commits and opens the PR on base `cmp-046-uae-vat-print`; the accountant names the account and signs both files (ADR-0031 condition 3). CMP-046.
+
+## Fix round 1
+Fixer Claude Opus 5.5 (coordinator 254) worked through review round 1 of PR #982 (reviewer Claude Sonnet 5.5; 1 Medium, 6 Low). Nothing from Eldon on #975, #976 or #982.
+- **M1 (text).** The doc's "Posting" item now splits the checks. Posting checks the facts and, with a usable rate, the VAT account, the number of VAT rows and each line's rate. Every other refusal runs only at print. It gives four examples, among others, of invoices that post and never print: a VAT row with a blank rate and no rate on any line, a zero-rated line whose only key is freight, a fee at 7% before VAT at 5%, freight next to VAT. These were rerun with both files signed. Whether to refuse them on entry is open for the partner; nothing is built for it.
+- **L1.** A UAE credit or debit note with unreadable line rates keeps `uae_tax_note_unsupported`, as text or as a mapping. It does not reach the shared adapter.
+- **L2.** New tests for the folder guard (a link to a signed, pinned copy elsewhere), a blank VAT-row rate (`None` and `""`), a failed account read (print and posting), Arabic-Indic digits (in the file and in the Account record) and a disabled account. The disabled account still resolves, and no `disabled` filter is sent.
+- **L3.** The four labels were rewritten. Each is now true in every case it covers and says who acts. The Arabic is unreviewed. The two `DOCUMENT_LABELS` hash pins were recomputed with the test's own `_language`. The key set did not change. #970 changes the same pins.
+- **L4.** The Saudi account files are read today only by `test_cmp_006_ksa_accounts.py`. The SA pack's `coaTemplate.artifactRef` also names the chart.
+- **L5.** One sentence: the VAT row's amount must equal the total tax exactly, and the lines must match that total within one minor unit.
+- **L6.** With the VAT file signed but no signed account file, a taxed UAE invoice used to post with any rate. It is now refused at posting (`uae_vat_account_not_named`). Recorded answers it does not contradict:
+  - Q = A covers only the VAT file being unsigned.
+  - R = A puts the account first.
+
+  All four states are tested through `check_before_posting`. The states with neither file signed, or only the account file signed, are unchanged. Saudi invoices and notes are unchanged in that state. Two pinned assertions changed:
+  - the account-unsigned tail of `test_the_draft_file_does_not_stop_posting`, which moved into the four-state test;
+  - the mocked rate-only block of the `item_tax_rate` posting test.
+- Tests: `vat_rate_print` 28, `vat_rate_file` 30, `uae_tax_invoice` 103, `invoice_facts` 41, `erp_007` 48 (1 skipped) and `erp_030` 12, all OK. `check_engine_app_imports` OK. Eight distinct one-line breaks were run: the L1 line, the L6 line and six lines L2 named. Each was caught by a named test. They ran in two scratch copies, one after the other: the second was a redo of one malformed break. Both copies were deleted.

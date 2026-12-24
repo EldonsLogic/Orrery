@@ -86,13 +86,19 @@ def trust_account(case: unittest.TestCase, path: Path) -> None:
 
 
 def use_signed_vat_copy(case: unittest.TestCase, rates: list | None = None, *,
-                        account: bool = True) -> Path:
-    """Point the readers at a signed, pinned copy of the VAT file and, unless ``account`` is false,
-    of the VAT account file, for the rest of ``case``."""
+                        account: bool = True, vat_file: bool = True) -> Path:
+    """Point the readers at a signed, pinned copy of the VAT file (unpinned, so no rate, when
+    ``vat_file`` is false) and, unless ``account`` is false, of the VAT account file, for the rest
+    of ``case``."""
     folder = tempfile.TemporaryDirectory()
     case.addCleanup(folder.cleanup)
     path = signed_vat_copy(Path(folder.name), rates)
-    trust(case, path)
+    if vat_file:
+        trust(case, path)
+    else:
+        patcher = mock.patch.object(vat, "_today", return_value=TODAY)
+        patcher.start()
+        case.addCleanup(patcher.stop)
     if account:
         trust_account(case, signed_account_copy(Path(folder.name)))
     patcher = mock.patch.object(vat, "search_roots", return_value=[Path(folder.name)])
@@ -445,10 +451,54 @@ class TestTheVatAccountFile(unittest.TestCase):
             trust_account(self, signed_account_copy(self.root, **account))
             with self.subTest(account=account):
                 self.assertIsNone(acct.named_account([self.root]))
+        trust_account(self, signed_account_copy(self.root, account_number="\u0662\u0662\u0661\u0660"))
+        self.assertIsNone(acct.named_account([self.root]))  # Arabic-Indic digits: not a number here
+        path = signed_account_copy(self.root)
         path.write_bytes(b'{"status": "reviewed", "status": "draft"}')
         with mock.patch.object(acct, "PINNED_ACCOUNT_FILE",
                                ("0.1.0", hashlib.sha256(path.read_bytes()).hexdigest())):
             self.assertIsNone(acct.named_account([self.root]))
+
+    def test_a_signed_pinned_file_outside_the_folder_names_no_account(self):
+        # The folder guard: a link to a signed, pinned copy elsewhere is not read.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        trust_account(self, signed_account_copy(Path(outside.name)))
+        link = self.root / acct.ACCOUNT_FILE
+        link.parent.mkdir(parents=True)
+        link.symlink_to(Path(outside.name) / acct.ACCOUNT_FILE)
+        self.assertIsNotNone(acct.named_account([Path(outside.name)]))  # the copy itself is good
+        self.assertIsNone(acct.named_account([self.root]))
+
+
+class TestTheCompanysAccount(unittest.TestCase):
+    """The company's account is found by the named number, type and root type, inside the company."""
+
+    NAMED = {"number": "2210", "type": "Tax", "root": "Liability"}
+    ROW = {"name": "2210 - Output VAT - SC", "company": "Synthetic Co", "account_number": "2210",
+           "account_type": "Tax", "root_type": "Liability", "is_group": 0}
+
+    def _site(self, rows):
+        sent = []
+
+        def get_all(doctype, filters=None, fields=None):
+            sent.append(filters)
+            if isinstance(rows, Exception):
+                raise rows
+            return rows
+        return mock.Mock(db=mock.Mock(get_all=get_all)), sent
+
+    def test_a_disabled_account_is_still_the_account_so_old_invoices_reprint(self):
+        site, sent = self._site([{**self.ROW, "disabled": 1}])
+        self.assertEqual(acct.company_account(site, "Synthetic Co", self.NAMED), self.ROW["name"])
+        self.assertEqual(sent, [{"company": "Synthetic Co", "account_number": "2210"}])
+
+    def test_arabic_indic_digits_or_a_failed_read_give_no_account(self):
+        site, _ = self._site([{**self.ROW, "account_number": "\u0662\u0662\u0661\u0660"}])
+        self.assertIsNone(acct.company_account(site, "Synthetic Co", self.NAMED))
+        site, sent = self._site(RuntimeError("the database is gone"))
+        self.assertIsNone(acct.company_account(site, "Synthetic Co", self.NAMED))
+        self.assertEqual(len(sent), 1)  # it was read, and the failure refuses
 
 
 if __name__ == "__main__":

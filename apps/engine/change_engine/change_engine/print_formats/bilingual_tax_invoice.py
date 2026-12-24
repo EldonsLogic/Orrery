@@ -2248,8 +2248,9 @@ def _refuse_unreadable_uae_rates(doc: Any, fm: Any) -> None:
     """CMP-046: a UAE company's line rates that cannot be read are refused before the adapter, which
     would stop with an error that has no code or fall back to another rate. Checked first, so the
     Company record is read (with the user's rights, as the adapter reads it) only then; the Saudi
-    and neutral prints are unchanged."""
-    from .uae_invoice_facts import unreadable_line_rates  # imports this module
+    and neutral prints are unchanged. A credit or debit note keeps its own reason, as the router
+    gives it."""
+    from .uae_invoice_facts import _is_note, unreadable_line_rates  # imports this module
 
     company = _get_attr_or_key(doc, "company")
     if fm is None or not company or not unreadable_line_rates(doc):
@@ -2258,7 +2259,8 @@ def _refuse_unreadable_uae_rates(doc: Any, fm: Any) -> None:
     if _country_to_iso(_get_attr_or_key(record, "country")) == "AE":
         from .uae_invoice_routing import UaeInvoiceNotPrintable  # imports this module
 
-        raise UaeInvoiceNotPrintable(["uae_vat_rate_not_standard"])
+        code = "uae_tax_note_unsupported" if _is_note(doc) else "uae_vat_rate_not_standard"
+        raise UaeInvoiceNotPrintable([code])
 
 
 def render_frappe_sales_invoice_html(

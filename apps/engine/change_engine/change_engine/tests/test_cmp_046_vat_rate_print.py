@@ -15,6 +15,7 @@ from change_engine.print_formats import render_frappe_sales_invoice_html
 from change_engine.print_formats.bilingual_tax_invoice import _line_vat_rate_and_source
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_invoice_routing as routing
+from change_engine.print_formats import uae_vat_account as account
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
 from change_engine.tests.test_cmp_046_uae_tax_invoice import (
     _ENV_PATCH,
@@ -147,12 +148,17 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
         use_signed_vat_copy(self)
         good = _Site().db.get_all("Account", {"company": "Synthetic Co", "account_number": "2210"}, [])[0]
         for change in ({"company": "Other Co"}, {"account_type": "Chargeable"}, {"root_type": "Asset"},
-                       {"is_group": 1}, {"account_number": "2210 "}, None, "twice"):
+                       {"is_group": 1}, {"account_number": "2210 "},
+                       {"account_number": "\u0662\u0662\u0661\u0660"}, None, "twice", "failed"):
             site = _Site()
             rows = ([] if change is None else [good, {**good, "name": "2210 - VAT 2 - SC"}]
-                    if change == "twice" else [{**good, **change}])
-            site.db = _record(get_single_value=site.db.get_single_value,
-                              get_all=lambda *args, rows=rows, **kwargs: rows)
+                    if change == "twice" else None if change == "failed" else [{**good, **change}])
+
+            def get_all(*args, rows=rows, **kwargs):
+                if rows is None:
+                    raise RuntimeError("the database is gone")
+                return rows
+            site.db = _record(get_single_value=site.db.get_single_value, get_all=get_all)
             with self.subTest(change=change):
                 try:
                     render_frappe_sales_invoice_html(_posted(), frappe_module=site)
@@ -160,6 +166,22 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
                     self.assertEqual(exc.codes, ("uae_vat_account_not_in_books",))
                 else:
                     self.fail("printed")
+
+    def test_a_vat_row_with_a_blank_rate_reads_the_lines_under_its_account(self):
+        use_signed_vat_copy(self)
+        item = _item(item_tax_rate=f'{{"{VAT_ACCOUNT}": 5}}')
+        for blank in (None, ""):
+            with self.subTest(blank=blank):
+                doc = _posted(items=[item], taxes=[_vat_row(rate=blank)])
+                self.assertEqual(account.line_rates(doc, _Site())[:2], ([Decimal("0.05")], None))
+                self.assertEqual(self._codes(doc), "printed")
+
+    def test_a_note_with_rates_that_cannot_be_read_keeps_its_own_reason(self):
+        for raw in ('{"VAT": five}', {"A": "five"}):
+            for field in ("is_return", "is_debit_note"):
+                note = _posted(items=[_item(item_tax_rate=raw)], **{field: 1})
+                with self.subTest(raw=raw, field=field):
+                    self.assertEqual(self._codes(note), ("uae_tax_note_unsupported",))
 
     def test_an_invoice_without_any_rate_needs_no_account(self):
         # A freight row with an amount and no rate is not VAT: no account is needed, and the layout's
@@ -270,9 +292,35 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         doc = self._invoice(taxes=[_vat_row(15.0)])
         self.assertEqual(self._refusals(doc), [])
         self._post(doc)
-        use_signed_vat_copy(self, account=False)  # Q = A: an unsigned account file does not stop it
-        self.assertEqual(self._refusals(doc), [])
-        self._post(doc)
+
+    def test_the_four_states_of_the_two_files_at_posting(self):
+        # Fix round 1 of #982 (L6). Q = A: while the VAT file is unsigned posting goes on and only
+        # the print refuses. R = A: the account is named before the VAT file is signed. Was: with
+        # the VAT file signed and no usable account file, a wrong rate posted. That state is out of
+        # R = A's order, so an invoice that carries a VAT rate is refused (fail closed).
+        wrong, right = self._invoice(taxes=[_vat_row(15.0)]), self._invoice()
+        untaxed = self._invoice(items=[_item(custom_vat_category="Z")], taxes=[])
+        self.assertEqual(self._refusals(wrong), [])  # none signed: posts, as today
+        self._post(wrong)
+        use_signed_vat_copy(self, vat_file=False)  # only the account file: posts, as today
+        self.assertEqual(self._refusals(wrong), [])
+        self._post(wrong)
+        use_signed_vat_copy(self, account=False)  # only the VAT file: refused
+        for doc in (wrong, right):
+            self.assertEqual(self._refusals(doc), ["uae_vat_account_not_named"])
+            with self.assertRaises(ValueError) as caught:
+                self._post(doc)
+            self.assertIn(DOCUMENT_LABELS["uae_vat_account_not_named"][1], str(caught.exception))
+        self.assertEqual(self._refusals(untaxed), [])  # no rate anywhere needs no account, as at print
+        saudi = _Engine()
+        saudi.db.get_value = lambda doctype, name, field: "Saudi Arabia"
+        facts.check_before_posting(wrong, frappe_module=saudi)  # other countries: unchanged
+        for field in ("is_return", "is_debit_note"):  # notes: unchanged
+            self._post(self._invoice(taxes=[_vat_row(15.0)], **{field: 1}))
+        use_signed_vat_copy(self)  # both
+        self.assertEqual(self._refusals(wrong), ["uae_vat_rate_not_standard"])
+        self.assertEqual(self._refusals(right), [])
+        self._post(right)
 
     def test_no_rate_on_the_date_or_no_date_does_not_refuse_here(self):
         use_signed_vat_copy(self, [period(start="2027-01-01")])
@@ -300,6 +348,9 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         lacking = _Engine()
         lacking.db.get_all = lambda *args, **kwargs: []
         self.assertEqual(self._refusals(self._invoice(), lacking), ["uae_vat_account_not_in_books"])
+        failing = _Engine()
+        failing.db.get_all = mock.Mock(side_effect=RuntimeError("the database is gone"))
+        self.assertEqual(self._refusals(self._invoice(), failing), ["uae_vat_account_not_in_books"])
         other = _record(rate=5.0, account_head="Output VAT - OC")
         self.assertEqual(self._refusals(self._invoice(taxes=[other])), ["uae_vat_row_missing"])
         self.assertEqual(self._refusals(self._invoice(taxes=[_vat_row(), _vat_row()])),
@@ -311,21 +362,25 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
             self.assertEqual(self._refusals(self._invoice(items=zero, taxes=[freight]), engine), [])
 
     def test_an_item_tax_rate_that_cannot_be_read_is_refused_once_the_file_is_signed(self):
-        cases = (('{"VAT": five}', ["uae_vat_rate_not_standard"]), ({"VAT": "five"}, ["uae_vat_rate_not_standard"]),
-                 ('{"A": "1e999999999"}', ["uae_vat_rate_not_standard"]),  # #976 fix-check, Low
-                 ('{"A": 15, "A": 5}', ["uae_vat_rate_not_standard"]),  # #976 fix-check, Low
+        unreadable, unnamed = ["uae_vat_rate_not_standard"], ["uae_vat_account_not_named"]
+        # (raw, only the VAT file signed, both signed)
+        cases = (('{"VAT": five}', unreadable, unreadable), ({"VAT": "five"}, unreadable, unreadable),
+                 ('{"A": "1e999999999"}', unreadable, unreadable),  # #976 fix-check, Low
+                 ('{"A": 15, "A": 5}', unreadable, unreadable),  # #976 fix-check, Low
                  # changed: readable, and only the VAT account's key counts
-                 ('{"A": 5, "B": 15}', []), ({"A": 5, "B": 15}, []),
-                 (f'{{"{VAT_ACCOUNT}": 15, "B": 5}}', ["uae_vat_rate_not_standard"]))
+                 ('{"A": 5, "B": 15}', unnamed, []), ({"A": 5, "B": 15}, unnamed, []),
+                 (f'{{"{VAT_ACCOUNT}": 15, "B": 5}}', unnamed, unreadable))
         docs = [(self._invoice(items=[_record(**{**vars(_posted().items[0]), "item_tax_rate": raw})]),
-                 raw, signed) for raw, signed in cases]
-        for doc, raw, _ in docs:
+                 raw, rate_only, signed) for raw, rate_only, signed in cases]
+        for doc, raw, rate_only, _ in docs:
             with self.subTest(raw=raw):
                 self.assertEqual(self._refusals(doc), [])  # the draft file: posting goes on
                 with mock.patch.object(facts, "standard_rate", return_value=(Decimal("0.05"), None)):
-                    self.assertEqual(self._refusals(doc), [])  # the account file is a draft too
+                    # Changed in fix round 1 of #982 (L6): the VAT file signed while the account
+                    # file is a draft refuses, where it posted before.
+                    self.assertEqual(self._refusals(doc), rate_only)
         use_signed_vat_copy(self)
-        for doc, raw, signed in docs:
+        for doc, raw, _, signed in docs:
             with self.subTest(raw=raw, signed=True):
                 self.assertEqual(self._refusals(doc), signed)
 

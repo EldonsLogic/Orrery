@@ -507,6 +507,19 @@ class GatewayMeter:
     def price_book(self) -> PriceBook:
         return self._price_book
 
+    def event_ids(self) -> tuple[str, datetime]:
+        """An event id and time for a `record_call` whose event may have to be kept with an unsettled charge."""
+        return self._ulids.generate(), self._clock()
+
+    def usage_event(self, ctx: GatewayContext, usage: CallUsage, *, event_id: str,
+                    occurred_at: datetime) -> dict[str, Any]:
+        """The `meter.ai_usage` event `record_call` writes for this usage with these ids (PLT-011 slice B: kept with
+        an unsettled charge, so an owed event is sent later unchanged, and a repeat carries the same `event_id`)."""
+        rate = self._price_book.resolve(usage.model_id, usage.tier)
+        cost = compute_call_cost(rate, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+                                 cached_tokens=usage.cached_tokens)
+        return build_ai_usage_event(ctx, usage, cost, event_id=event_id, occurred_at=occurred_at)
+
     @property
     def required_layers(self) -> frozenset[str]:
         return self._required_layers
@@ -778,13 +791,13 @@ class GatewayMeter:
         without, it is charged unreserved. The router settles its own store and passes `charge_store=False`. A
         regional router's store is not the meter's and is not reached from here.
 
-        Without `enforce_budget` the spend already happened, so the event is always written. A store problem (the
-        store already latched, or a failed store write) latches it with an `UnsettledCharge` (`commit`) for an
-        operator instead of raising. A configuration gap (`policy_missing`, `layer_unbound`) is logged per missing
+        Without `enforce_budget` the spend already happened, so the event is always written. A failed store write is
+        written down as an `UnsettledCharge` (its event already out), which refuses the tenant's reservations until it
+        is settled, instead of raising. A configuration gap (`policy_missing`, `layer_unbound`) is logged per missing
         layer and the spend is charged on every layer that resolves (platform and tenant included); only the
-        missing layer stays off the store: latching would refuse every tenant on a shared store over one tenant's
-        configuration. With `enforce_budget` all of these refuse before anything is recorded, except a failed store
-        write after the event, which latches and refuses.
+        missing layer stays off the store. With `enforce_budget` all of these refuse before anything is recorded (a
+        tenant with an unsettled charge too), except a failed store write after the event, which is written down and
+        refuses.
         """
         rate = self._price_book.resolve(usage.model_id, usage.tier)
         cost = compute_call_cost(
@@ -799,9 +812,11 @@ class GatewayMeter:
         ts_dt = occurred_at or self._clock()
         event = build_ai_usage_event(ctx, usage, cost, event_id=eid, occurred_at=ts_dt)
 
-        from .budget_store import STORE_FAILURES, Attribution, UnsettledCharge  # deferred: it imports this module
+        from .budget_store import (  # deferred: it imports this module
+            Attribution, BudgetStoreUnavailable, Spend, UnsettledCharge, new_op_id)
+        import time
 
-        store, layers, hold, unplaced = self._budget_store, (), None, False
+        store, layers, hold = self._budget_store, (), None
         if charge_store and (cost.cost_micro_usd or cost.total_tokens):
             if enforce_budget:
                 layers = self.budget_layers(ctx)  # outside self._lock, which it takes
@@ -811,36 +826,36 @@ class GatewayMeter:
                     # FAIL-OPEN for this layer only: every layer that resolves is still charged. Ids only, no text.
                     _log.warning("unenforced spend not on budget layer: tenant=%s layer=%s reason=%s",
                                  ctx.tenant_id, kind, reason)
-            if layers and STORE_FAILURES.is_latched(store):
-                if enforce_budget:
-                    raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
-                                             tenant_id=ctx.tenant_id)
-                unplaced = True
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
         if layers and enforce_budget and usage.tier != "code":
-            hold = store.reserve(ctx.tenant_id, layers, cost_micro_usd=cost.cost_micro_usd,
-                                 tokens=cost.total_tokens, attribution=attribution, ttl_s=None)
+            try:  # refused for a tenant with an unsettled charge (`TenantLatched`) or a store that is out
+                hold = store.reserve(ctx.tenant_id, layers, cost_micro_usd=cost.cost_micro_usd,
+                                     tokens=cost.total_tokens, attribution=attribution, ttl_s=None)
+            except BudgetStoreUnavailable as exc:
+                raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
+                                         tenant_id=ctx.tenant_id) from exc
         try:
             record = self._record_locked(ctx, usage, cost, rate, eid, cid, event, enforce_budget)
         except BaseException:
             if hold is not None:
                 store.release(hold.hold_id, tenant_id=ctx.tenant_id)
             raise
-        if unplaced:
-            STORE_FAILURES.latch(store, UnsettledCharge("commit", ctx.tenant_id, None, cost.cost_micro_usd,
-                                                        cost.total_tokens, cid, ctx, usage))
-            return record
         if layers:
+            op_id, started = new_op_id(), time.monotonic()
             try:
                 if hold is not None:
                     store.commit(hold.hold_id, tenant_id=ctx.tenant_id, cost_micro_usd=cost.cost_micro_usd,
-                                 tokens=cost.total_tokens)
+                                 tokens=cost.total_tokens, op_id=op_id)
                 else:
                     store.charge_unreserved(ctx.tenant_id, layers, cost_micro_usd=cost.cost_micro_usd,
-                                            tokens=cost.total_tokens, attribution=attribution)
-            except Exception as exc:  # the event is out: latch so no call runs on an under-counted store
-                STORE_FAILURES.latch(store, UnsettledCharge("commit", ctx.tenant_id, hold and hold.hold_id,
-                                                            cost.cost_micro_usd, cost.total_tokens, cid, ctx, usage))
+                                            tokens=cost.total_tokens, attribution=attribution, op_id=op_id)
+            except Exception as exc:  # the event is out: written down, so no call runs on an under-counted store
+                # No estimate: this hold is never marked sent, so it ends free and a lost hold record never means
+                # that the cost was counted (the charge then waits for a person instead).
+                store.record_unsettled(UnsettledCharge(
+                    op_id, ctx.tenant_id, hold and hold.hold_id, cost.cost_micro_usd, cost.total_tokens,
+                    Spend(), () if hold else layers,
+                    attribution, False, cid, started=started, ctx=ctx, usage=usage))
                 if enforce_budget:
                     raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable",
                                              scope="store", tenant_id=ctx.tenant_id,

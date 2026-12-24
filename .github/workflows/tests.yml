@@ -318,7 +318,7 @@ jobs:
           BUDGET_PG_PORT="$(docker port plt011-pg 5432/tcp | head -n 1 | sed 's/.*://')"
           export BUDGET_PG_PORT
           timeout 90 bash -c 'until docker exec plt011-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done'
-          python3 -m unittest discover -s services/gateway/tests -p 'test_plt_011_postgres.py' -v
+          python3 -m unittest discover -s services/gateway/tests -p 'test_plt_011_postgres*.py' -v
 
       # --- services/operate ---
       - name: Install dependencies (services/operate)

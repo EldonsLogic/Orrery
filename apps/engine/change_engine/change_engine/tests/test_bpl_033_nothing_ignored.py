@@ -693,12 +693,13 @@ class TestFieldTypeWithNoEngineTypeRefused(UndoSite):
                     self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type", name)
                 self.assertEqual(engine_view(self.eng), view, name)
 
-    def test_a_known_type_is_not_refused(self) -> None:
+    def test_a_known_type_is_refused_too(self) -> None:
+        """BPL-033 slice 2 (Eldon's D21): the backend writes no type change at all (it would change the column), so a
+        change to a known type is refused at plan as well, instead of answering applied with nothing written."""
         for after in ("text", "string", "decimal"):
             with self.subTest(after):
-                self.assertIsNone(self.backend.unbuilt_reason(field_type_step(after)))
-        plan = self.call("plan", {"artifact": self.forward(field_type_step("text"), field_type_step("string", 2, "text"))})
-        self.assertNotIn("unsupported_value_type", [s.get("reasonCode") for s in plan["steps"]], plan)
+                self.assertEqual(self.backend.unbuilt_reason(field_type_step(after)), "unsupported_value_type")
+        self.assert_refused_at_plan(self.forward(field_type_step("text"), field_type_step("string", 2, "text")))
 
 
 class TestQuarantineJudgedOnTheHeldRelation(UndoSite):
@@ -736,7 +737,9 @@ class TestUnheldReferenceNotRemoved(UndoSite):
         self.assertIsNone(self.eng.get_meta("Customer").get_field("custom_owner"))
 
     def assert_failed_clean(self, out: dict, before: dict) -> None:
-        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("failed_clean", "unsupported_value_type"), out)
+        # BPL-033 slice 2: the plan reads the engine for a relation step too, so this is now refused before the readiness
+        # check (`rejected`), not by it (`failed_clean`); either way nothing is written and the site stays ready.
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", "unsupported_value_type"), out)
         self.assertEqual(engine_view(self.eng), before)
         self.assertNotIn("custom_owner", [f[1] for f in engine_view(self.eng)["fields"]])
         self.assertEqual(self.site_state(), "ready")

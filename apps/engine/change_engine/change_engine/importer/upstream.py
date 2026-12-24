@@ -99,6 +99,24 @@ def json_loads_decimal(raw: str):
     return json.loads(raw, parse_float=Decimal)
 
 
+def _same_names(entity, raw, mappings, grouped):
+    """Eldon 38 (#941): one name carried letter for letter by two or more rows of one list is a pair to show.
+
+    DSC-019 compares distinct spellings only, so equal spellings under two codes form no group there;
+    spellings that differ yet normalise equal already form an exact_key group (skipped here as `grouped`).
+    Equal names without a code never get here: they are twins, refused before (IMP-DUPLICATE).
+    Only this list's own submitted rows are read, never a stored record. Q-556: shown and refused until
+    the owner confirms (Eldon's recommendation of 2026-12-24); if his answer is "refuse", refuse here instead.
+    """
+    field = next(iter(mappings.get(entity, {}).values()), None)
+    if field is None:
+        return []
+    counts = Counter(r.get(field) for r in raw if isinstance(r, dict))
+    kind = next(iter(mappings[entity]))
+    return [(kind, "same_name", [name]) for name in sorted(
+        n for n, c in counts.items() if isinstance(n, str) and n and c >= 2 and n not in grouped)]
+
+
 def verify_upstream(datasets, meta, *, bounded_fn, canonical_fn, fail_fn):
     """Re-run DSC-019 on submitted rows with server-owned master name mappings.
 
@@ -131,16 +149,15 @@ def verify_upstream(datasets, meta, *, bounded_fn, canonical_fn, fail_fn):
                     generated, rows, allow_name_groups=True,
                     bounded_fn=bounded_fn, canonical_fn=canonical_fn, fail_fn=fail_fn,
                 )
-                for kind in ("party", "item"):
-                    for grp in generated["name_groups"][kind]:
-                        members = sorted(m["name"] for m in grp["members"])
-                        gid = hashlib.sha256(
-                            canonical_fn({"entity": entity, "rule": grp["rule"], "members": members}).encode("utf-8")
-                        ).hexdigest()
-                        detected_groups.append({
-                            "id": gid, "entity": entity, "kind": kind,
-                            "rule": grp["rule"], "members": members,
-                        })
+                found = [(kind, grp["rule"], sorted(m["name"] for m in grp["members"]))
+                         for kind in ("party", "item") for grp in generated["name_groups"][kind]]
+                found += _same_names(entity, raw, mappings, {n for _, _, members in found for n in members})
+                for kind, rule, members in found:
+                    gid = hashlib.sha256(
+                        canonical_fn({"entity": entity, "rule": rule, "members": members}).encode("utf-8")
+                    ).hexdigest()
+                    detected_groups.append({"id": gid, "entity": entity, "kind": kind,
+                                            "rule": rule, "members": members})
         return detected_groups
     except PrevalidationError:
         fail_fn("IMP-REPORT")

@@ -268,13 +268,13 @@ def test_an_answer_that_comes_too_late_counts_as_switched_off(lookup, monkeypatc
 
     def slow(*args):
         asked.append(args[-1])
-        time.sleep(0.05)
+        time.sleep(0.5)
         return quick(*args)
     monkeypatch.setattr(ks.source, lookup, slow)
-    monkeypatch.setattr(K, "LOOKUP_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(K, "LOOKUP_TIMEOUT_S", 0.2)
     rec = at_day(s, clock, 0)[0]
     assert (rec.outcome, rec.code, ports) == ("refused", "kill_switch_engaged", [])
-    assert set(asked) == {0.01 / 4}, "the source is told how long it may take: a check asks four times"
+    assert set(asked) == {0.2 / 4}, "the source is told how long it may take: a check asks four times"
 
 
 def test_a_waiting_lookup_holds_up_no_schedule_change():

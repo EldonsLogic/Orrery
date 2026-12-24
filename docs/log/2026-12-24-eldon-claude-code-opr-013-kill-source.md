@@ -33,8 +33,11 @@ OPR-013 slice: the kill switch is really read. `SourceKillSwitch` looks up the p
 - None by an agent. D-4 (agent-least-privilege section 20: the maximum age of a cached grant or kill-switch answer) stays open for the founders. This slice keeps no answer, which holds under any age they choose; a cache, if they ever allow one, belongs in the source.
 - A grant that is revoked, replaced, expired or unreadable is treated as section 8 says: slot dropped, run stopped, schedule not suspended, and the next slot runs after a renewal.
 
+## Residual risks
+- Waiting for a turn counts against the limit. When two ticks look up the same agent and the store takes more than a fraction of `LOOKUP_TIMEOUT_S`, a healthy run can be refused or failed, and the log says the source gave no answer.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-OPR-013: a real source over the flag store and the grant store (it must give up after the time it is told), the time to effect of each level (D-6, ALP-037), host wiring, the real notifier (PLT-005) and owner notification. An alert to a person when a source hangs needs an alerting port, which does not exist.
+OPR-013: a real source over the flag store and the grant store (it must give up after the time it is told), the time to effect of each level (D-6, ALP-037), host wiring, the real notifier (PLT-005) and owner notification. An alert to a person when a source hangs needs an alerting port, which does not exist. Before a real source is connected: limit unanswered lookups across agents (a tick of N due agents can cost N times `LOOKUP_TIMEOUT_S` and N threads).

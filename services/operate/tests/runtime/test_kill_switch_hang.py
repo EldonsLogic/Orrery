@@ -219,19 +219,28 @@ def test_a_stop_signal_ends_a_run_that_waits_for_the_source(hang, monkeypatch):
         h.on = True
         ctx.draft(*NOTE)
 
+    hit = threading.Event()
+
     def interrupt(*_):
-        raise KeyboardInterrupt
+        if not hit.is_set():  # raise once, however often it is sent
+            hit.set()
+            raise KeyboardInterrupt
     old = signal.signal(signal.SIGUSR1, interrupt)
     main, began = threading.main_thread().ident, time.monotonic()
 
     def send():
         if h.entered.wait(5):
-            signal.pthread_kill(main, signal.SIGUSR1)
-    threading.Thread(target=send, daemon=True).start()
+            while not hit.is_set():  # one signal can land just before the wait
+                signal.pthread_kill(main, signal.SIGUSR1)
+                hit.wait(0.05)
+    sender = threading.Thread(target=send, daemon=True)
+    sender.start()
     try:
         with pytest.raises(KeyboardInterrupt):
             at_day(s, clock, 0, agent)
     finally:
+        hit.set()
+        sender.join(5)  # no signal once the old handler is back
         signal.signal(signal.SIGUSR1, old)
     assert time.monotonic() - began < 15 and h.calls == 1, "it does not wait, and nothing is looked up again"
     assert runs(events)[-1]["type"] == "agent.run_failed" and s.period_held(OWNER, sch.id) == 0

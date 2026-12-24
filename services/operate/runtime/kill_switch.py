@@ -2,7 +2,7 @@
 ADR-0064 Proposed). `KillSource` is the store behind it (no real one here), `SourceKillSwitch` judges the three levels,
 `RunGate` is one run's check.
 
-Only the exact value `False` at every level means released: anything else, an error or an answer that took longer than
+Only the exact value `False` at every level means released: anything else, an error or no answer within
 `LOOKUP_TIMEOUT_S` counts as engaged (unreachable means engaged, ALP-036). A revoked, expired, replaced or unreadable
 grant stops the agent the same way (agent-least-privilege section 8). `agent_id` is the id the gateway sees,
 `agent_<schedule id>`, from `schedule.gateway_agent_id`. No answer is kept: the maximum age of a cached answer is an open
@@ -10,10 +10,13 @@ founder decision (agent-least-privilege section 20, D-4). Engage and release rig
 belong to the flag store (section 12), not to this module; the scheduler only reads."""
 from __future__ import annotations
 
+import logging
+import threading
 import time
 from dataclasses import dataclass
 from typing import Protocol
 
+log = logging.getLogger("kill_switch")
 LEVELS = ("platform", "tenant", "agent")
 LOOKUP_TIMEOUT_S = 2.0      # placeholder: how long one check may take, not how long an answer may be kept
 
@@ -34,7 +37,8 @@ class Grant:
 
 class KillSource(Protocol):
     """Both return what the store holds now, unconverted, raise when it cannot be read, and give up after `timeout_s`.
-    A flag nobody ever set is `False` only when the store was really read; an agent without a grant is `None`."""
+    A flag nobody ever set is `False` only when the store was really read; an agent without a grant is `None`.
+    Both are called from a thread of their own, never two at once for one agent."""
     def flag(self, level: str, tenant_id: str, agent_id: str, timeout_s: float) -> bool: ...
 
     def grant(self, tenant_id: str, agent_id: str, timeout_s: float) -> Grant | None: ...
@@ -47,22 +51,63 @@ class KillSwitch(Protocol):
 
 
 class SourceKillSwitch:
-    """The switch over an injected source: every call reads the source again."""
+    """The switch over an injected source: every call reads the source again, in a thread of its own that is waited for
+    at most `LOOKUP_TIMEOUT_S`. Lookups of one agent take turns, so a source that never returns holds one thread of that
+    agent; until it does return, the agent counts as engaged without being looked up again."""
 
     def __init__(self, source: KillSource):
         self.source = source
+        self._open: dict = {}       # (tenant, agent) -> when its running lookup is given up; removed when it returns
+        self._turn = threading.Condition()
 
     def engaged(self, tenant_id: str, agent_id: str) -> bool:
+        return self._ask(self._flags, (tenant_id, agent_id))
+
+    def grant(self, tenant_id: str, agent_id: str) -> Grant | None:
+        return self._ask(self.source.grant, (tenant_id, agent_id))
+
+    def _flags(self, tenant_id: str, agent_id: str, timeout_s: float) -> bool:
         for level in LEVELS:
-            held = self.source.flag(level, tenant_id, agent_id, LOOKUP_TIMEOUT_S)
+            held = self.source.flag(level, tenant_id, agent_id, timeout_s)
             if held is True:
                 return True
             if held is not False:
                 raise KillSwitchUnreadable(level)
         return False
 
-    def grant(self, tenant_id: str, agent_id: str) -> Grant | None:
-        return self.source.grant(tenant_id, agent_id, LOOKUP_TIMEOUT_S)
+    def _ask(self, read, ids: tuple):
+        until, out = time.monotonic() + LOOKUP_TIMEOUT_S, []
+        share = LOOKUP_TIMEOUT_S / (len(LEVELS) + 1)              # one check asks for every level and the grant
+
+        def work():
+            try:
+                answer = True, read(*ids, share)
+            except BaseException as exc:                          # a stop signal reaches the waiting thread, never this
+                answer = False, exc
+            with self._turn:
+                out.append(answer)                                # nobody reads it once the wait is over
+                del self._open[ids]
+                self._turn.notify_all()
+        with self._turn:
+            while ids in self._open:
+                left = min(until, self._open[ids]) - time.monotonic()
+                if left <= 0:
+                    raise KillSwitchUnreadable("no answer")       # logged by the lookup that is stuck
+                self._turn.wait(left)
+            self._open[ids] = until                               # before the start: a stop signal may end this wait
+            try:
+                threading.Thread(target=work, name="kill-switch-lookup", daemon=True).start()
+            except Exception:                                     # no thread to be had
+                del self._open[ids]
+                raise
+            answered = self._turn.wait_for(lambda: bool(out), until - time.monotonic())
+        if not answered:
+            log.error("kill switch lookup of %s gave no answer in time; counted as engaged", ids[1])
+            raise KillSwitchUnreadable("no answer")
+        good, answer = out[0]
+        if not good:
+            raise KillSwitchUnreadable("no answer") from answer
+        return answer
 
 
 class RunGate:
@@ -99,8 +144,9 @@ class RunGate:
         return self._judge(grant, now)
 
     def _judge(self, g, now) -> tuple | None:
-        if not (type(g) is Grant and (g.tenant_id, g.agent_id) == self._ids and type(g.version) is int
-                and g.version > 0 and type(g.active) is bool and type(g.expires_at) is int):
+        if not (type(g) is Grant and type(g.tenant_id) is str and type(g.agent_id) is str
+                and (g.tenant_id, g.agent_id) == self._ids and type(g.version) is int and g.version > 0
+                and type(g.active) is bool and type(g.expires_at) is int):
             return "grant_not_active", "unreachable"              # no grant and another tenant's grant look the same
         if self._version is None:
             self._version = g.version

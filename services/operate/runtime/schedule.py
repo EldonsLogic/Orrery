@@ -158,15 +158,17 @@ class _Meter:
     """Private wrapper around the port: forces taint, attributes committed cost to this run, enforces the deadline and
     the kill switch."""
 
-    def __init__(self, port, sch: Schedule, run_id: str, clock, deadline, gate: RunGate):
-        self._port, self._sch, self._run_id, self._clock, self.deadline = port, sch, run_id, clock, deadline
-        self._gate = gate
+    def __init__(self, port, sch: Schedule, run_id: str, clock, began, gate: RunGate):
+        self._port, self._sch, self._run_id, self._clock = port, sch, run_id, clock
+        self._began, self.deadline, self._gate = began, began + MAX_RUN_S, gate
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
 
     def check_deadline(self):
         now = self._clock()
         if not (isinstance(now, (int, float)) and math.isfinite(now) and now <= self.deadline):
             raise ScheduleRefused("run_timeout")
+        if now < self._began:                                     # before this run's start: the time is unknown
+            raise ScheduleRefused("clock_fault")
         return now
 
     def check_step(self):
@@ -700,7 +702,7 @@ class Scheduler:
             if not (isinstance(start, (int, float)) and not isinstance(start, bool) and math.isfinite(start)):
                 raise ScheduleRefused("clock_fault")
             _refuse_if_stopped(gate, max(start, now))             # switched off since the claim: the run never starts
-            meter = _Meter(port, sch, run_id, self._clock, max(start, now) + MAX_RUN_S, gate)
+            meter = _Meter(port, sch, run_id, self._clock, max(start, now), gate)
             self._audit("agent.run_started", sch, None, meter, run_id=run_id, slot=slot)
             caller = {k: principal[k] for k in ("tenant_id", "actor_kind", "actor_id", "role_ids", "on_behalf_of",
                                                 "agent_id", "run_id", "thread_id")} | {"correlation_id": run_id}
@@ -720,11 +722,11 @@ class Scheduler:
                 _RUNS.pop(token, None)
             meter.check_deadline()
             self._check_tools(sch)                                # re-check every draft at the end, too
-            with self._lock:
+            meter.check_step()                                    # stopped mid-run: no drafts reach the queue
+            with self._lock:                                      # after the lookup, which may have waited
                 cur = self._s[sid]
             if not cur.active or cur.version != sch.version:      # disabled, suspended or edited mid-run
                 raise ScheduleRefused("schedule_changed")
-            meter.check_step()                                    # stopped mid-run: no drafts reach the queue
             if any(not isinstance(d, dict) or d.get("tool") not in sch.tools for d in drafts):
                 raise ScheduleRefused("tool_not_allowed")
             drafts = [{"tool": d["tool"], "args": copy.deepcopy(d.get("args")), "tainted": True} for d in drafts]
@@ -740,6 +742,8 @@ class Scheduler:
             code = exc.code if isinstance(exc, ScheduleRefused) else (
                 "port_refused" if isinstance(exc, ModelCallRefused) else "run_failed")
             detail = exc.code if isinstance(exc, ModelCallRefused) else ""
+            if meter is not None and gate.stop is None and not isinstance(exc, HARD_STOP):
+                gate.check(now)                                   # stopped since the last step that asked (ALP-025)
             if gate.stop is not None:                             # whatever the agent raised after it was stopped
                 code, detail = gate.stop
             cost = meter.settled() if meter is not None else 0

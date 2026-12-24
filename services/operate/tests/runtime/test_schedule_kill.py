@@ -274,7 +274,7 @@ def test_an_answer_that_comes_too_late_counts_as_switched_off(lookup, monkeypatc
     monkeypatch.setattr(K, "LOOKUP_TIMEOUT_S", 0.01)
     rec = at_day(s, clock, 0)[0]
     assert (rec.outcome, rec.code, ports) == ("refused", "kill_switch_engaged", [])
-    assert set(asked) == {0.01}, "the source is told how long it may take"
+    assert set(asked) == {0.01 / 4}, "the source is told how long it may take: a check asks four times"
 
 
 def test_a_waiting_lookup_holds_up_no_schedule_change():
@@ -304,8 +304,8 @@ def test_two_ticks_at_once_drop_a_killed_slot_once():
     s, clock, events, _, ks = make()
     s.create(OWNER, **RICH)
     ks.engage("platform")
-    both, quick, out = threading.Barrier(2), ks.source.flag, []
-    ks.source.flag = lambda *a: (both.wait(5), quick(*a))[1]
+    both, quick, out = threading.Barrier(2), ks.engaged, []
+    ks.engaged = lambda *a: (both.wait(5), quick(*a))[1]              # both ticks look before either claims
     clock.t = 1000
     ticks = [threading.Thread(target=lambda: out.extend(s.tick(digest_agent)), daemon=True) for _ in range(2)]
     [t.start() for t in ticks]
@@ -336,6 +336,41 @@ def test_without_a_good_grant_the_slot_is_dropped(change, detail):
     assert (data["code"], data["detail"]) == ("grant_not_active", detail)
     ks.source.grant, ks.source.grants[key] = held, dataclasses.replace(good, version=2)
     assert at_day(s, clock, 0) == [] and at_day(s, clock, 1)[0].outcome == "completed", "dropped, and renewal restores"
+
+
+class Alike(str):
+    """A text that claims to equal every other one."""
+    def __eq__(self, other):
+        return True
+    __hash__ = str.__hash__
+
+
+@pytest.mark.parametrize("field,value", [("tenant_id", "t_beta"), ("agent_id", "agent_other")])
+def test_a_grant_whose_ids_only_claim_to_match_is_no_grant(field, value):
+    s, clock, _, ports, ks = make()
+    aid = gateway_agent_id(s.create(OWNER, **RICH).id)
+    key = (OWNER.tenant_id, aid)
+    ks.source.grants[key] = dataclasses.replace(ks.source.grant(*key, 1), **{field: Alike(value)})
+    rec = at_day(s, clock, 0)[0]
+    assert (rec.outcome, rec.code, ports) == ("refused", "grant_not_active", [])
+
+
+@pytest.mark.parametrize("step", ["complete", "draft", "end"])
+def test_a_clock_earlier_than_the_runs_start_stops_the_run(step):
+    s, clock, _, ports, ks = make()
+    sch = s.create(OWNER, **RICH)
+    after = []
+
+    def agent(ctx):
+        call(ctx)
+        ctx.draft("customer_note.create", {"text": "x"})
+        clock.t = 999
+        if step != "end":
+            call(ctx) if step == "complete" else ctx.draft("customer_note.create", {"text": "y"})
+            after.append("went on")
+    rec = at_day(s, clock, 0, agent)[0]
+    assert (rec.outcome, rec.code, rec.drafts, after) == ("failed", "clock_fault", (), []) and rec.cost > 0
+    assert len(ports[0].events) == 1 and "clock_fault" not in S.SELF_CAUSED and s.get(OWNER, sch.id).active
 
 
 def test_expiry_is_judged_when_the_run_starts_not_when_the_tick_began():
@@ -371,13 +406,13 @@ def test_a_stop_is_recorded_once_without_inside_detail(caplog):
 
     def down(level, *_):
         if level == "tenant":
-            raise ConnectionError("flag db 10.0.0.7: t_beta agent_sch_9")
+            raise ConnectionError("flag db 10.0.0.7: t_beta other_agent")
         return False
     ks.source.flag = down
     at_day(s, clock, 0)
     assert len(runs(events)) == 1 and runs(events)[0]["tenant_id"] == OWNER.tenant_id
     told = json.dumps(runs(events)) + caplog.text
-    assert not [w for w in ("10.0.0.7", "t_beta", "sch_9", "ConnectionError", "platform") if w in told]
+    assert not [w for w in ("10.0.0.7", "t_beta", "other_agent", "ConnectionError", "platform") if w in told]
 
 
 def test_two_tenants_with_the_same_agent_id_are_kept_apart():
@@ -400,3 +435,54 @@ def test_the_scheduler_needs_the_grant_lookup_too():
             return False
     with pytest.raises(TypeError):
         make(kill=FlagsOnly())
+
+
+@pytest.mark.parametrize("how", STOPS)
+@pytest.mark.parametrize("fault", ["agent", "port"])
+def test_a_stop_that_no_step_saw_is_still_what_ended_the_run(how, fault):
+    s, clock, events, ports, ks = make()
+    aid = gateway_agent_id(s.create(OWNER, **RICH).id)
+    stop, reported = STOPS[how]
+
+    def broken(*_):
+        stop(ks, aid)
+        raise RuntimeError("no connection")
+
+    def agent(ctx):
+        call(ctx)
+        if fault == "agent":
+            broken()
+        ports[0].complete = broken
+        call(ctx)
+    rec = at_day(s, clock, 0, agent)[0]
+    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", *reported, ()) and rec.cost > 0
+    assert [e["type"] for e in runs(events)] == ["agent.run_started", "agent.run_failed"]
+
+
+def test_a_stop_that_no_step_saw_never_counts_toward_suspension():
+    s, clock, events, _, ks = make()
+    sch = s.create(OWNER, **RICH)
+
+    def agent(ctx):
+        ks.engage("platform")
+        raise RuntimeError("the agent fails before its next step")
+    for day in range(S.MAX_FAILURES + 1):
+        assert at_day(s, clock, day, agent)[0].code == "kill_switch_engaged"
+        ks.release("platform")
+    assert s.get(OWNER, sch.id).active and not of(events, "agent.schedule_suspended")
+
+
+def test_a_disable_during_the_last_lookup_delivers_no_drafts():
+    s, clock, events, _, ks = make()
+    sch = s.create(OWNER, **RICH)
+    ended, quick = [], ks.source.flag
+
+    def flag(*args):
+        if ended:
+            ended.clear()
+            s.disable(OWNER, sch.id)
+        return quick(*args)
+    ks.source.flag = flag
+    rec = at_day(s, clock, 0, lambda ctx: (digest_agent(ctx), ended.append(1)))[0]
+    assert (rec.outcome, rec.code, rec.drafts) == ("failed", "schedule_changed", ()) and rec.cost > 0
+    assert not of(events, "agent.tool_proposed", "agent.run_completed")

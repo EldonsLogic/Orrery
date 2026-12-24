@@ -10,7 +10,7 @@ from packupgrade.fakes import FakeRepoPacks
 from packupgrade.firstpins import FirstPins
 from packupgrade.repopacks import RepoPackDir
 from pu_support import D2, D3, HOUR, OTHER, PACKS, SVC as SVC_ACTOR, T0, pack, stamp
-from test_live_checks import STORED, nothing_written, world
+from test_live_checks import STORED, nothing_written, signed_for, world
 from test_pinregistry import FOUNDER, PID, SVC, WINDOWS, Reg, _wired, idx, refused
 
 DRAFT = {"kind": "repo_draft", "ref": "review:pr-0001"}
@@ -104,6 +104,26 @@ def test_a_schedule_for_canary_only_gives_nothing_to_a_general_company(r):
 def test_a_schedule_of_another_market_gives_nothing(r):
     r.schedule("0.3.0", countryCode="AE")
     refused(r.pin_first(), "no_approved_version", False)
+
+
+def test_a_store_that_answers_with_another_markets_schedule_gives_nothing(r):
+    """Also when that market's accountant really approved it."""
+    s = r.schedule("0.3.0")
+    signed_for(r, s, countryCode="AE")
+    r.reg.schedules.last_completed = lambda country, cohort: copy.deepcopy(s)
+    before = world(r)
+    refused(r.pin_first(), "no_approved_version", False)
+    nothing_written(r, before)
+
+
+@pytest.mark.parametrize("change", [{"countryCode": "AE"}, {"tenantId": "tenant-x"}])
+def test_a_row_of_another_company_or_market_is_refused(r, change):
+    r.schedule("0.3.0")
+    r.store.rows[("tenant-n", "SA")].update(change)
+    refused(r.pin_first(), "registry_unavailable", False)
+    if "countryCode" in change:
+        with pytest.raises(ValueError):
+            r.reg.cohort_rows("SA", "general")
 
 
 @pytest.mark.parametrize("change", [{"withdrawn": ("0.3.0",)}, {"floor": "0.3.1"}])

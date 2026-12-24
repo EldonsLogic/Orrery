@@ -206,6 +206,33 @@ def test_an_approval_for_another_version_does_not_carry_over(r):
     refused(r.up("req:up-1", change=swap), "approval_not_bound", True)
 
 
+def signed_for(r, s, **other):
+    """Changes the stored schedule and has the accountant of its market really approve it as it is now."""
+    s.update(other)
+    a = s["approval"]
+    statement = approval_statement(s["countryCode"], s["targetVersion"], s["contentDigest"], s["publishId"],
+                                   s["cohorts"], a["ref"], a["requestId"])
+    a["stepUpRef"] = "stepup:" + statement[7:23]
+    r.reg.trusted.accountants[(s["countryCode"], ACC)] = "Fictional Accountant"
+    r.reg.stepups.add(a["stepUpRef"], ACC, stamp(T0))
+    assert r.reg.stepups.consume(a["stepUpRef"], ACC, statement)
+
+
+@pytest.mark.parametrize("other", [{"countryCode": "AE"}, {"targetVersion": "0.2.0"}, {"contentDigest": D2},
+                                   {"publishId": PID["0.2.0"]}])
+def test_a_genuine_approval_for_something_else_moves_nothing(r, other):
+    """Nothing is forged here: the approval is whole, but the call asks for another market, version or content."""
+    before = world(r)
+    refused(r.up("req:up-1", change=lambda s: signed_for(r, s, **other)), "approval_not_bound", True)
+    nothing_written(r, before)
+    assert r.up("req:up-1", change=lambda s: signed_for(r, s))["status"] == "moved"
+
+
+def test_an_accountant_who_is_also_a_founder_approves_nothing(r):
+    r.reg.trusted.founders[ACC] = "fictional-login"
+    refused(r.up("req:up-1"), "approval_invalid", True)
+
+
 def test_a_schedule_of_another_market_or_none_is_refused(r):
     refused(r.up("req:up-1", change=lambda s: s.update(countryCode="AE")), "approval_invalid", True)
     out = r.reg.check_upgrade("req:up-2", tenant_id="tenant-c1", country="SA", target_version="0.3.0",
@@ -280,6 +307,15 @@ def test_the_pin_names_the_index_it_was_last_checked_against(r):
 def test_an_index_with_an_entry_that_is_not_valid_refuses(r, bad):
     r.index.put({**idx(4), **bad})
     refused(r.up("req:up-1"), "registry_unavailable", False)
+
+
+@pytest.mark.parametrize("version", ["0.3.0", "0.2.0"])
+def test_a_withdrawn_version_is_withdrawn_also_when_it_is_still_listed_as_published(r, version):
+    back = version == "0.2.0"
+    if back:
+        r.up("req:up-1")
+    r.index.put({**idx(4), "withdrawn": idx(4, withdrawn=(version,))["withdrawn"]})
+    refused(r.back("req:back-1") if back else r.up("req:up-1"), "target_not_allowed", True)
 
 
 def test_another_index_at_the_floors_number_refuses(r):

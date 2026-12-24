@@ -43,13 +43,14 @@ COHORTS = ("canary", "general")
 # refusals that the same call can pass later: a store, audit or race problem, or something a person can still change
 TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed", "rollback_held",
              "schedule_held", "pack_content_mismatch", "overrides_not_allowed", "follow_up_open", "row_missing",
-             "pin_missing", "index_missing", "no_approved_version", "repo_pack_missing", "in_open_schedule"}
+             "pin_missing", "index_missing", "no_approved_version", "repo_pack_missing", "in_open_schedule",
+             "content_stopped"}
 
 
 class _Refused(Exception):
-    def __init__(self, code):
+    def __init__(self, code, **more):
         super().__init__(code)
-        self.code = code
+        self.code, self.more = code, more  # `more`: fields of the answer beside the code
 
 
 def _need(cond, code):
@@ -131,7 +132,7 @@ class PinRegistry:
 
     def _on_repo_pin(self, row) -> bool:
         pin = self.store.get_pin(row["tenantId"], row["countryCode"]) if row["siteClass"] != "production" else None
-        return pin is not None and pin["source"] == "repo"
+        return pin is not None and pin["source"] == "repo" and "pinSeq" in row  # without: the draft was removed
 
     def companies_on(self, country, version, content_digest) -> list:
         """Every company of the market whose pin is exactly this signed content now, whatever put it there. Store errors
@@ -147,8 +148,8 @@ class PinRegistry:
         return out
 
     def current_version(self, tenant_id, country):
-        pin = self.store.get_pin(tenant_id, country)
-        return None if pin is None else pin["version"]
+        row, pin = self.store.get_row(tenant_id, country), self.store.get_pin(tenant_id, country)
+        return None if pin is None or "pinSeq" not in row else pin["version"]
 
     # --- helpers -------------------------------------------------------------------------------------------------
 
@@ -259,10 +260,11 @@ class PinRegistry:
         return [r for _, r in rows if r is not None]
 
     def _pin(self, row):
-        """The current pin the row names, or None when the company has none yet. A row and a pin that do not name each
-        other refuse."""
+        """The current pin the row names, or None when the company has none: none yet, or its draft was removed
+        (`firstpins.remove_draft`; the store keeps that pin, no row names it). Any other row and pin that do not name
+        each other refuse."""
         pin = _read(self.store.get_pin, row["tenantId"], row["countryCode"])
-        if pin is None and "pinSeq" not in row:
+        if "pinSeq" not in row and (pin is None or isinstance(pin, dict) and pin.get("source") == "repo"):
             return None
         _need(isinstance(pin, dict) and _int(pin.get("pinSeq")) and row.get("pinSeq") == pin["pinSeq"]
               and _full(SEMVER_RE, pin.get("version")) and isinstance(pin.get("packId"), str)
@@ -286,10 +288,12 @@ class PinRegistry:
     def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
                 schedule_ref=None, approval_use=None, schedule_move=None, recheck=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
-        fields; `pin` is the current one, None for a first. `recheck` runs between the two: what it refuses is not
+        fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs between the two: what it refuses is not
         written, and the intent gets its `aborted` entry; for a signed pin it returns the newest index, read again."""
         tenant_id, country = row["tenantId"], row["countryCode"]
-        seq, from_version = (pin["pinSeq"] + 1, pin["version"]) if pin else (1, None)
+        last = pin or _read(self.store.get_pin, tenant_id, country)
+        _need(last is None or _int(last.get("pinSeq")), "registry_unavailable")
+        seq, from_version = last["pinSeq"] + 1 if last else 1, pin["version"] if pin else None
         audit_id = self._audit_id(op, request_id, tenant_id, country, seq, secrets.token_hex(16))
         new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "countryCode": country, **content,
                    "pinSeq": seq, "changeKind": kind, "changedBy": changed_by,
@@ -499,7 +503,8 @@ class PinRegistry:
         """Write a tenant's registry row (site class and cohort). A cohort change, or a first `canary` row, needs
         the CMP-038 schedule ref; a production row never leaves production; only staff change the site class; moving a
         row to production needs a current store pin, and a company never gets a production row while it is on a draft in
-        another market. The pin itself is never set here."""
+        another market. Those two refusals can pass later, so they name the market (`countryCodes`) and what helps there
+        (`ways`). The pin itself is never set here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and site_class in SITE_CLASSES and cohort in COHORTS
@@ -515,10 +520,13 @@ class PinRegistry:
                 if site_class != prior["siteClass"]:
                     _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
                     pin = self._pin(prior) if site_class == "production" else {"source": "store"}
-                    _need(pin is not None and pin["source"] == "store", "unsigned_repo_pack")
+                    if pin is None or pin["source"] != "store":
+                        raise _Refused("unsigned_repo_pack", permanent=False, countryCodes=[country], ways=["first_pin"])
             if site_class == "production" and (prior is None or prior["siteClass"] != "production"):
-                _need(not any(_read(self._on_repo_pin, r) for r in self._other_rows(tenant_id, country)),
-                      "unsigned_repo_pack")
+                drafts = [r["countryCode"] for r in self._other_rows(tenant_id, country) if _read(self._on_repo_pin, r)]
+                if drafts:
+                    raise _Refused("unsigned_repo_pack", permanent=False, countryCodes=drafts,
+                                   ways=["first_pin", "remove_draft"])
             row_seq = (prior["rowSeq"] + 1) if prior else 1
             audit_id = self._audit_id("row", request_id, tenant_id, country, row_seq)
             row = {"v": 1, "typ": "country_pack_registry_row", "tenantId": tenant_id, "countryCode": country,
@@ -536,7 +544,7 @@ class PinRegistry:
                              written={"status": "written", "rowSeq": row_seq, "auditId": audit_id},
                              conflict="row_changed")
         except _Refused as e:
-            return _refusal(e.code)
+            return {**_refusal(e.code), **e.more}
 
     def raise_floor(self, request_id, *, country, min_index_seq, actor) -> dict:
         """Raise the floor to the verified index at `min_index_seq`; its `indexDigest` is computed here from that

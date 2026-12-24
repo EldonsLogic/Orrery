@@ -95,6 +95,93 @@ def test_a_market_goes_on_after_its_accountant_changed():
     assert {m.version(t) for t in ("tenant-c1", "tenant-g1", "tenant-n")} == {"0.3.0"}
 
 
+def test_a_new_accountants_schedule_for_the_same_version_serves_canary_companies_only():
+    """What ADR-0152 says of question B (second review of #1008, N4): nothing is moved, so it stops at the canary test."""
+    m = Market()
+    m.completed("0.3.0")
+    m.w.trusted.accountants.clear()
+    m.w.trusted.accountants[("SA", ACC2)] = "Second Fictional Accountant"
+    m.company("tenant-nc", cohort="canary")
+    m.company("tenant-n")
+    sid = m.w.create("0.3.0", cohorts=m.w.cohorts((11, 13), (14, 18)), approver=ACC2)["schedule"]["id"]
+    m.w.at(11.5)
+    assert m.w.advance(sid)["schedule"]["holdReason"] == "tenant_unpinned"
+    refused(m.pin_first("tenant-n", "req:first-g"), "approval_invalid", False)
+    assert m.pin_first("tenant-nc")["toVersion"] == "0.3.0"
+    m.w.release(sid)
+    m.w.advance(sid)
+    m.w.at(14.5)
+    assert m.w.advance(sid)["schedule"]["holdReason"] == "canary_untested"
+    refused(m.pin_first("tenant-n", "req:first-g"), "approval_invalid", False)
+
+
+# --- content that a person stopped later is not handed out by an older schedule (second review, N3) -----------------
+
+STOPPED = [{"state": "rolling_back", "rollback": {}}, {"state": "rolled_back", "rollback": {}},
+           {"state": "rollback_blocked", "rollback": {}}, {"state": "held", "holdReason": "staff"},
+           {"state": "held", "holdReason": "rollback_failed", "rollback": {}}]
+
+
+@pytest.mark.parametrize("stop", STOPPED)
+def test_an_older_completed_schedule_gives_no_content_that_was_stopped_later(r, stop):  # noqa: F811
+    r.schedule("0.3.0", days=-30)
+    later = r.schedule("0.3.0", request="req:create-again", days=-5, **stop)
+    refused(r.pin_first(), "content_stopped", False)
+    assert r.pin("tenant-n") is None and r.store.commits == 0
+    later.update(state="scheduled", holdReason=None, rollback=None)
+    assert r.pin_first()["toVersion"] == "0.3.0"
+
+
+@pytest.mark.parametrize("other", [
+    {"days": -40}, {"version": "0.2.0"}, {"countryCode": "AE"}, {"state": "held", "holdReason": "move_failed", "rollback": None}])
+def test_what_was_stopped_earlier_or_elsewhere_changes_nothing(r, other):  # noqa: F811
+    r.schedule("0.3.0", days=-30)
+    r.schedule(**{"version": "0.3.0", "request": "req:create-again", "days": -5, "state": "rolled_back", "rollback": {},
+                  **other})
+    assert r.pin_first()["toVersion"] == "0.3.0"
+
+
+def test_a_stop_during_the_audit_write_stops_the_first_pin_too(r):  # noqa: F811
+    r.schedule("0.3.0", days=-30)
+    real = r.audit.write
+
+    def slow(audit_id, entry):
+        r.audit.write = real
+        real(audit_id, entry)
+        r.schedule("0.3.0", request="req:create-again", days=-5, state="held", holdReason="staff")
+
+    r.audit.write = slow
+    refused(r.pin_first(), "content_stopped", False)
+    assert r.pin("tenant-n") is None
+
+
+@pytest.mark.parametrize("answer", ["down", None, "no"])
+def test_without_a_clear_answer_about_a_stop_there_is_no_first_pin(r, answer):  # noqa: F811
+    r.schedule("0.3.0")
+
+    def stopped_after(schedule_id):
+        if answer == "down":
+            raise OSError("store down")
+        return answer
+
+    r.reg.schedules.stopped_after = stopped_after
+    refused(r.pin_first(), "registry_unavailable" if answer == "down" else "content_stopped", False)
+
+
+def test_the_accountants_stop_and_the_roll_back_reach_the_older_schedule_of_the_same_version():
+    m = Market()
+    m.completed("0.3.0")
+    m.company("tenant-n")
+    sid = m.w.create("0.3.0", cohorts=m.w.cohorts((11, 13), (14, 18)))["schedule"]["id"]
+    m.w.hold(sid, actor=staff(ACC))
+    refused(m.pin_first("tenant-n"), "content_stopped", False)
+    m.w.rollback(sid)
+    s = m.w.advance(sid)["schedule"]
+    assert (s["state"], left(m.w, s)) == ("rollback_blocked", ["tenant-c1", "tenant-g1"])
+    refused(m.pin_first("tenant-n"), "content_stopped", False)
+    assert m.r.pin("tenant-n") is None
+
+
 # --- the accountant can stop first pins (L1) ------------------------------------------------------------------------
 
 def waiting():

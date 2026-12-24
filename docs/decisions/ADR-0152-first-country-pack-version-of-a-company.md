@@ -19,15 +19,21 @@ Plan ID: CMP-047.
    - when neither does, the call is refused with the first reason, or `no_approved_version`. The company has no pin and loads no pack. The same call can pass later, with another schedule.
 
    So a completed schedule that gives nothing any more never blocks the next one. Examples: its accountant has left, its step-up can no longer be read, or the company's settings do not fit its version.
+
+   A completed schedule also gives nothing when a person stopped the same content later (`content_stopped`): a later schedule of the market for exactly that content was rolled back, is being rolled back, or is held by staff. Otherwise an older approval would go on handing out what a founder or the accountant has just stopped.
 2. **The same live checks as for any move.** The version is published, not withdrawn, at or above the floor, and has the content that the accountant approved. While its follow-up is open, only canary companies get it. The pack's bytes are the signed content, and the company's own settings are allowed by it. There is no earlier signed version, so `compatibilityRange` and `migrationRequired` have nothing to say here.
 3. **The accountant's approval is the stored one, for exactly this version.** This holds for every signed forward move and every first pin. The schedule now stores the request id of its creation. With it the registry computes again what the accountant's step-up was spent on (market, version, content, publish id, windows, approval reference, request) and compares. The approver must be that market's accountant now, and not a founder. A forward move also needs a running schedule that names this company and the version it leaves.
-4. **Repo pins are for sandbox and test companies only.** A caller names one draft that the code holds, with a review reference (`repo_draft`). It is never chosen automatically. A company with a production row in any market, or on a signed version here, never gets one. A company on a draft is outside the signed rollout. It leaves the draft through point 1, and only then can it get a production row, in this market or another. Whether one company may have rows of different site classes at all is still open (Q-835).
+4. **Repo pins are for sandbox and test companies only.** A caller names one draft that the code holds, with a review reference (`repo_draft`). It is never chosen automatically. A company with a production row in any market, or on a signed version here, never gets one. A company on a draft is outside the signed rollout. It has two ways off the draft, and only then can it get a production row, in this market or another:
+   - a first signed version (point 1);
+   - `remove_draft`: a founder takes it off the draft with a written reason, audited. This is the way out while the market has no approved version yet. The company then has no pack in this market and loads none. The contract allows this only for a sandbox or test row. One founder is enough: the pack rules ask for two people only when the signed index changes (ADR-0071 section 1.8), and one founder may even roll back a production company (Q-655).
+
+   The refusal of a production row can pass later, so it is not marked permanent. It names the market with the draft and what helps there. Whether one company may have rows of different site classes at all is still open (Q-835).
 5. **A roll-back never says that a pack is gone while a company is on it.** A first pin has no earlier version, so there is nothing to move back to. When a roll-back has no move left, the registry lists every company of the market that is still on that content, whatever put it there. If there is one, the schedule ends `rollback_blocked`, names it (`leftOnTarget`) and audits it (`tenant_left_on_target`). Such a company gets a corrected version with the next schedule; the way back is the build of Q-948.
-6. **The accountant can stop first pins.** Companies get first pins while a schedule holds itself with `tenant_unpinned`. The market's accountant or a founder may replace that hold with their own; first pins from this schedule then stop until a founder releases it.
+6. **The accountant can stop first pins.** Companies get first pins while a schedule holds itself with `tenant_unpinned`. The market's accountant or a founder may replace that hold with their own; first pins from this schedule, and from an older one with the same content, then stop until a founder releases it.
 7. **Refusals that point to a changed record are written down.** A first pin or draft pin refused for pack bytes that are not the signed ones, for an approval that is missing or does not match, or for a draft for a production company, gets one audit entry (`country_pack.pin.refused`).
 
 ## Questions A and B
-Both need the partner's yes too, so this record stays Proposed. The code refuses both cases until that yes is on record, with its link ([Q-971 and Q-972](../open-questions.md)). The limits below come from the security review of PR #1008. An answer without them is not this answer.
+Both need the partner's yes too, so this record stays Proposed. The code refuses both cases until that yes is on record, with its link ([Q-971 and Q-972](../open-questions.md)). The limits below come from the security review of PR #1008. An answer without them is not this answer. One point of question A is open and has no answer yet.
 
 ### A. May first pins count as the canary test for the very first version of a market?
 In a new market no canary company has an older version. So nothing is "moved", the schedule stops at `canary_untested` (ADR-0093 section 2), and general companies cannot start.
@@ -38,19 +44,25 @@ Limits:
 1. Only for the market's first signed version: the market has no completed schedule, and none of its companies was ever on an earlier signed version.
 2. Only pins that the registry itself made under this schedule, with this version and content, and that are still the current pin. The proof is read from the pin, not from the schedule record.
 3. The 72 hours count from the latest of these pins. The canary window of at least 24 hours stays.
-4. **A missed window.** A closed window is never opened again, and pins made under an earlier schedule never count for a new one. When the canary window closes and a canary company still has no pin, the schedule holds `cohort_incomplete`. A founder rolls it back; it ends `rollback_blocked` and names the companies that already have the version. Then there are two ways on. A new schedule for the same version counts as tested when at least one canary company gets its first pin under it. When every canary company already has the version, the market goes on with the next version: the canary companies move to it like in any upgrade, and that move is the test.
+
+**Open: a missed window.** This was limit 4 in an earlier text. The second security review found that text not safe, so it is not part of the answer above. When the canary window closes and a move is not recorded in time, the schedule holds `cohort_incomplete` and a founder rolls it back. If every canary company already has the version by then, no company is left that could test it. General companies would get no pack until a next version. If that one needs a migration, or its `compatibilityRange` does not hold the first version, they would never get one.
+- Recommended: a founder may choose a new canary company that has no pin yet, and a new schedule for the same version starts the window again for it. Its first pin under that schedule is the test. A closed window is never opened again, and pins of an earlier schedule never count.
+- No founder has answered this yet. It is not built: it is a part of question A, which the code refuses.
+- **It must be answered and built before a real store exists (CMP-054).**
 
 Known weakness: 72 hours in a company without postings test nothing. At least one canary company should be one that will post. No code can prove that today.
 
 **On the day of the partner's yes:**
-- ADR-0093 sections 2.1 and 4: the tested-canary rule gets this one exception, with the four limits.
+- ADR-0093 sections 2.1 and 4: the tested-canary rule gets this one exception, with the three limits and the answer for a missed window.
 - `scheduler.py` `_canary_tested` and `_soaked`: accept a pin that passes limits 1 and 2, and start the 72 hours at its `changedAt`. The registry gets a read-only answer that gives these pins from its own records.
 - `UpgradeStore`: a way to ask whether the market ever completed a schedule (CMP-054).
-- Tests: each limit alone keeps general closed, and the missed window runs both ways on.
+- Tests: each limit alone keeps general closed, and a market goes on after a missed window although every canary company has its pin.
 - `test_the_very_first_version_of_a_market_still_waits_for_the_founders` changes with it.
 
 ### B. Does an approval stay valid after its accountant has left?
-Today their earlier approval no longer moves a company, forward or first (`approval_invalid`). New companies of that market wait for a schedule of the new accountant, and that schedule serves them (point 1).
+Today their earlier approval no longer moves a company, forward or first (`approval_invalid`). New companies of that market wait for a schedule of the new accountant:
+- A schedule for a newer version serves them all, each when the schedule reaches its cohort (point 1).
+- A schedule for the same version serves new canary companies only. It moves no company, so it stops at `canary_untested` and never reaches the general companies. They wait for the next version, or for the answer to this question. This is the safe side: nobody gets a version that no canary company tested under the new accountant.
 
 Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
 
@@ -77,7 +89,7 @@ Limits:
 - A new company in a market with a completed schedule gets its version without a new approval. A market without one needs a schedule first.
 - The accountant's step-up of a completed schedule must stay readable until a newer schedule of that market has completed (CMP-054).
 - A company that got its first pin from a schedule is not in that schedule's list of moves. When the schedule is rolled back, this company stays on the version, and the roll-back ends `rollback_blocked` and names it (point 5).
-- A write that is already past its last check can still miss a change of the same moment: a first pin can land while a roll-back ends, and a draft pin while the company joins a rollout or gets a production row. The real stores (CMP-054) should make these checks part of the write.
+- A write that is already past its last check can still miss a change of the same moment: a first pin can land while a roll-back ends, and a draft pin while the company joins a rollout or gets a production row. The real stores (CMP-054) must make these checks part of the write. `ports.py` says which, at `put_schedule`, `commit_pin` and `put_row`.
 - The check of a company's own settings needs a public function in the partner's loader (CMP-044) and a stored source of those settings. Until both exist, only a fake answers, and the real adapter must refuse.
 
 ## Supersedes

@@ -43,6 +43,16 @@ def test_both_languages_tell_the_same_facts():
 
 
 @pytest.mark.parametrize("told", ["en", "ar"], indirect=True)
+def test_each_line_that_was_understood_quotes_its_own_sentence(told):
+    """The judge checks one fact at a time, so a line shows the sentence of its fact and no other."""
+    story, reply = [t["text"] for t in told.conversation()["turns"][:2]]
+    sentences = [s.rstrip(".") for s in re.split(r"(?<=\.)\s+", story)]
+    quotes = re.findall(r"[“«](.+?)[”»]", reply)
+    assert len(sentences) == 5 and len(quotes) == len(FACTS)
+    assert [q for q in quotes if sum(s in q or q.rstrip(".") in s for s in sentences) != 1] == []
+
+
+@pytest.mark.parametrize("told", ["en", "ar"], indirect=True)
 def test_the_company_of_the_example_is_registered_for_vat_everywhere(told):
     b = told
     plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]

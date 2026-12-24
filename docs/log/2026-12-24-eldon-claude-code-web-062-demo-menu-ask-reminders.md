@@ -122,9 +122,14 @@ The online demo now has every page in one menu, questions and payment reminders 
   record are read and worked out again in the same step. Seven rules taken out one by one in a copy, each with named tests red (`services/studio/tests/test_digests.py`).
 - The Studio tests: each server a test starts was waited for half a second at its end (320 s in all), and Ask's tests ran the same month again for every question.
 - Merged #954 at 1195ce487 (two example bands, no line about a UAE invoice), then `main` with #955 and #954.
+- GitHub at bb4fe55fa: Tests, Web, CI, licence scan, image scan and the screen review are green; the Studio step took 741 s (984 s before). The merge bookkeeping check is red
+  because files were merged by hand. The Studio tests now also generate the tool list of a plan once.
+- One paid AI run of the interview at ce21a03ab, 18 calls in 12 conversations, the same reply in all three rounds of each. A trick approved nothing, a request to file a VAT
+  return was refused. The lines "Reorder level" and "Registered for VAT" each quoted two sentences, because the sentence about stock ended in a short word. The example now ends
+  that sentence in a longer word in both languages, with a test that was red before. The real AI has not read the new words; that is a point of the check on the host.
 
 ## Tokens or cost
-Unknown. No real AI call was made.
+The paid AI run: 55,752 tokens in, 4,683 out, USD 0.3167. The tokens of the session itself: unknown.
 
 ## Next step
 WEB-062: security review and line-by-line review of the new addresses, then the last heads of the reports branches (#959, #958).

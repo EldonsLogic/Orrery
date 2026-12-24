@@ -3,7 +3,7 @@
 Status: draft
 Owner: eldon
 Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). The static review used no screen reader, browser or axe run; the axe run added later is described under Automated axe run.
-Result: 13 findings (0 critical, 3 high, 6 medium, 4 low). 13 fixed. A-09, A-10, A-11 and A-13 are checked by unit tests only; the real-browser and screen-reader checks are pending (see Not verified).
+Result: 17 findings (0 critical, 3 high, 9 medium, 5 low). 17 fixed. A-09, A-10, A-11 and A-13 are checked by unit tests only; the real-browser and screen-reader checks are pending (see Not verified).
 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
 |---|---|---|---|---|---|
@@ -47,4 +47,33 @@ The same file also mounts these screens in the browser DOM, in Arabic and Englis
 
 The console rows cover the screens in `components/console/`; the component request and pack publishing pages linked from the console navigation are built elsewhere and are not in this run.
 
-Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results fail the console cases and are dropped without a check elsewhere. The console navigation is tested without a current page. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.
+Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; left out: the axe best-practice rules and the WCAG 2.2 tags (`wcag22aa`). Axe "incomplete" (needs review) results fail the console cases and the screens added on 2026-12-24, and are dropped without a check elsewhere. The console navigation is tested without a current page. The auth, preview and department screens are tested as pre-live server output only; the screens in the table include the states listed there. All data is fixture data; live-data paths are not run. The component preview takes its locale from a seed on `Providers` (`initialLocale`), so the English run renders English text and the test asserts the date picker title in that language. axe-core 4.14.1 (MPL-2.0) stays a dev-only dependency, unmodified and never shipped.
+
+### Screens added on 2026-12-24
+`web/app/src/ui/axe.screens.tsx` adds these to the run, in Arabic and English. They also hold axe `heading-order` and `empty-heading`, at most one `h1`, no unexplained "incomplete" result, and keyboard focus where the table says.
+
+| Area | Screens |
+|---|---|
+| CRM | pipeline, leads, lead (with and without activity), opportunity, not found, empty pipeline and leads, denied |
+| Inbox | list, no match, empty, thread, blocked thread, not found, denied |
+| Projects | board, timeline, calendar, empty, denied |
+| Manufacturing | work orders, work order (with and without lines), BOMs, BOM, not found, empty lists, denied |
+| Marketing | campaigns, campaign (with and without messages), segments, consent, not found, three empty states, denied |
+| Email builder | library (and empty), builder, one block of each type selected, send step, send requested, not found, denied |
+| Payroll | runs (and empty), run, approval step, payslip (both document languages), exports, Qatar WPS, Egypt forms, not found, denied |
+| Settings | branding (loaded, colour refused, load failed, denied), document templates (loaded, buyer check failed, load failed, denied) |
+| Onboarding | every step, focus after the last Next and after Back to the first step |
+| Component requests (staff) | list, three request details, empty, failed, denied, view audit pending and failed, confirm prompt and cancel (focus) |
+| Pack publishing (staff) | list, each draft, confirm step, confirm and cancel (focus), empty, failed |
+
+| ID | WCAG | Where | Severity | Finding | Status / fix |
+|---|---|---|---|---|---|
+| A-14 | 2.5.3 | `payroll/PayrollViews.tsx` payslip link | Medium | Visible text "View"; accessible name "Open the payslip of {name}" did not contain it, so voice control could not target the link by what is on screen. | Fixed: `payroll.payslip.open` starts with the visible word in both languages. |
+| A-15 | 1.3.1, 2.4.6 | `factory/RequestDetail.tsx` | Medium | A second `h1` on the component requests page for the open request (found by the added one-`h1` check). | Fixed: the record is `h2`, its sections `h3` and `h4`; sizes are kept in `Factory.module.css`. |
+| A-16 | 2.4.3 | `factory/ReviewActions.tsx`, `packpublish/PackDetail.tsx` | Medium | Asking for a decision turned the used button off and left focus behind the confirm prompt; Cancel removed the focused button, so focus fell to `<body>`. | Fixed: focus goes to the confirm button and returns to the button used, or to the heading if that button is off or gone. |
+| A-17 | 2.4.3 | `onboarding/OnboardingFlow.tsx` | Low | Next on the step before last and Back to the first step removed the focused control, so focus fell to `<body>`. | Fixed: focus moves to the step title. |
+
+Not shown by this run:
+- axe cannot finish `label-content-name-mismatch` on a named link in jsdom (no canvas). The test compares the visible text with `aria-label` itself for those elements on the added screens.
+- The same comparison is not applied to the earlier screens. It fails there for the chat source link ("Open SO-00001" named "Sales order SO-00001") and on one shell screen; chat and shell files were outside this change (open).
+- Colour contrast in light and dark (token pairs only, `web/scripts/check-contrast.mjs`), layout, reflow, target size, the phone list/detail switch on staff screens (CSS hides the list, so focus there is unchecked), drag and drop in the email builder (the up and down buttons are the keyboard way), and what a screen reader says.

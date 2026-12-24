@@ -55,6 +55,16 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
   const confirm = () =>
     runConfirm({ port, draftId: draft.id, pending, busy, isActive: () => alive.current, setBusy, setPending, setOutcome, onDone });
 
+  // Focus follows the confirm prompt and comes back: to the button used, or to the draft's heading once that button is off.
+  const used = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const from = used.current;
+    if (pending || !from) return;
+    used.current = null;
+    (from.isConnected && !from.disabled ? from : heading.current)?.focus();
+  }, [pending]);
+
   const slotCard = (s: Slot) => {
     const id = `why-${draft.id}-${s.role}`;
     return (
@@ -69,7 +79,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
         ) : (
           <>
             <Badge tone="neutral" icon="○">{t('slot.waiting')}</Badge>
-            <Button variant="secondary" disabled={!s.canSign || pending !== null} aria-describedby={s.canSign ? undefined : id} onClick={() => { setOutcome(null); setPending({ kind: 'sign', role: s.role }); }}>
+            <Button variant="secondary" disabled={!s.canSign || pending !== null} aria-describedby={s.canSign ? undefined : id} onClick={(e) => { used.current = e.currentTarget; setOutcome(null); setPending({ kind: 'sign', role: s.role }); }}>
               {t('slot.sign', { role: t(`roles.${s.role}`) })}
             </Button>
             {s.canSign || !s.why ? null : <p id={id} className={styles.why}>{t(`slot.why.${s.why}`)}</p>}
@@ -84,7 +94,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
     <div className={styles.detail}>
       <header className={styles.block}>
         <div className={styles.head}>
-          <h2>{t('detail.heading', { country: t(`countries.${draft.country}`), version: draft.version })}</h2>
+          <h2 ref={heading} tabIndex={-1}>{t('detail.heading', { country: t(`countries.${draft.country}`), version: draft.version })}</h2>
           <Badge tone={stageTone(stage)} icon={stageIcon(stage)}>{t(`stage.${stage}`)}</Badge>
           {draft.changeKind === 'urgent' ? <Badge tone="danger" icon="!">{t('kind.urgent')}</Badge> : null}
         </div>
@@ -157,7 +167,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
               : t('publishConfirm.body', { country: t(`countries.${draft.country}`), version: draft.version })}
           </p>
           <div className={styles.buttons}>
-            <Button loading={busy} onClick={() => void confirm()}>
+            <Button autoFocus loading={busy} onClick={() => void confirm()}>
               {pending.kind === 'sign' ? t('stepUp.confirm') : t('publishConfirm.confirm')}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>{t('cancel')}</Button>
@@ -167,7 +177,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
 
       <div className={styles.block}>
         <div className={styles.buttons}>
-          <Button disabled={!pub.enabled || pending !== null} aria-describedby={pub.enabled ? undefined : publishWhyId} onClick={() => { setOutcome(null); setPending({ kind: 'publish' }); }}>
+          <Button disabled={!pub.enabled || pending !== null} aria-describedby={pub.enabled ? undefined : publishWhyId} onClick={(e) => { used.current = e.currentTarget; setOutcome(null); setPending({ kind: 'publish' }); }}>
             {t('publish')}
           </Button>
         </div>

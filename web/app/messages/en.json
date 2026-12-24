@@ -79,7 +79,7 @@
     "payslip": {
       "title": "Payslip",
       "view": "View",
-      "open": "Open the payslip of {name}",
+      "open": "View the payslip of {name}",
       "back": "Back to the {period} run",
       "language": "Payslip language",
       "languages": {

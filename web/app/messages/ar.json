@@ -79,7 +79,7 @@
     "payslip": {
       "title": "قسيمة الراتب",
       "view": "عرض",
-      "open": "فتح قسيمة راتب {name}",
+      "open": "عرض قسيمة راتب {name}",
       "back": "العودة إلى مسير {period}",
       "language": "لغة القسيمة",
       "languages": {

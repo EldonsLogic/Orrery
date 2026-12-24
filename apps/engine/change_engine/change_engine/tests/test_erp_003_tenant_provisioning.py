@@ -41,20 +41,32 @@ from provision_tenant_site import (  # noqa: E402
     INDEX_SYNC_PY,
     LEDGER_SETTINGS,
     LEDGER_SETTINGS_PY,
+    REGIONAL_SETTINGS_PY,
+    SUPPORTED_COUNTRIES,
     ProvisioningError,
     TenantConfig,
     TenantProvisioner,
     index_sync_command,
     ledger_settings_command,
     main as cli_main,
+    regional_settings_command,
 )
 
 INDEX_SYNC_OK = json.dumps({"tables": 838, "indexes_added": ["ALTER TABLE `tabX` ADD INDEX `creation`(`creation`)"],
                             "modify_not_sent": 0})
 
 
+def _regional_report(code="SA", before=None):
+    want = {"time_zone": SUPPORTED_COUNTRIES[code]["time_zone"], "country": SUPPORTED_COUNTRIES[code]["name"],
+            "language": "ar"}
+    return json.dumps({"regional_settings": {"country_code": code, "before": before or dict.fromkeys(want, ""),
+                                             "after": want, "engine_time_zone": want["time_zone"]}})
+
+
 def _bench_ok(cmd):
-    """Every bench call succeeds; the index sync and the ledger settings step print their reports."""
+    """Every bench call succeeds; the index sync, ledger and regional settings steps print their reports."""
+    if REGIONAL_SETTINGS_PY in cmd:
+        return 0, _regional_report(cmd[-1] or "SA"), ""
     if LEDGER_SETTINGS_PY in cmd:
         return 0, json.dumps({"ledger_settings": json.loads(cmd[-1])}), ""
     return (0, INDEX_SYNC_OK, "") if INDEX_SYNC_PY in cmd else (0, "OK", "")
@@ -281,7 +293,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertEqual(result["index_sync"], json.loads(INDEX_SYNC_OK))
 
         # Middle calls: bench --site <site> set-config (no python -c or frappe.conf.save)
-        cfg_calls = [cmd for cmd, _ in calls[2:-2]]
+        cfg_calls = [cmd for cmd, _ in calls[2:-3]]
         self.assertEqual(len(cfg_calls), 7)
         for cmd in cfg_calls:
             self.assertEqual(cmd[:4], ["bench", "--site", "t-dubai-logistics.localhost", "set-config"])
@@ -292,13 +304,17 @@ class TestERP003TenantProvisioning(unittest.TestCase):
 
         # Then: bench --site <site> list-apps --format json
         self.assertEqual(
-            calls[-2][0],
+            calls[-3][0],
             ["bench", "--site", "t-dubai-logistics.localhost", "list-apps", "--format", "json"],
         )
 
-        # Final call: the ERP-022 ledger settings, without secrets; the read-back values are returned
-        self.assertEqual(calls[-1], (ledger_settings_command("t-dubai-logistics.localhost", cfg.apps), {}))
+        # Then the ERP-022 ledger settings, without secrets; the read-back values are returned
+        self.assertEqual(calls[-2], (ledger_settings_command("t-dubai-logistics.localhost", cfg.apps), {}))
         self.assertEqual(result["ledger_settings"], [list(row) for row in LEDGER_SETTINGS])
+
+        # Final call: the ERP-022 regional settings the engine reads (System Settings), for the site's country
+        self.assertEqual(calls[-1], (regional_settings_command("t-dubai-logistics.localhost", "AE"), {}))
+        self.assertEqual(result["regional_settings"]["engine_time_zone"], "Asia/Dubai")
 
     def test_08_fail_closed_behaviors_and_error_secret_masking(self):
         """Missing root password, failed set-config, failed/mismatched list-apps all fail closed."""
@@ -854,6 +870,154 @@ class TestERP022LedgerSettingsOnly(unittest.TestCase):
                 self.assertEqual((code, calls), (1, []))
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             cli_main(["--json"])
+
+
+class TestERP022RegionalSettings(unittest.TestCase):
+    """ERP-022 run finding 2: the engine reads its time zone from System Settings, not site_config.json (empty there,
+    the engine falls back to Asia/Kolkata). Provisioning sets it; a site whose zone is empty or not its country's is
+    refused; an existing site gets a reported repair, or a reported refusal when it already has postings."""
+    RIYADH = {"time_zone": "Asia/Riyadh", "country": "Saudi Arabia", "language": "ar"}
+    EMPTY = dict.fromkeys(RIYADH, "")
+
+    def test_the_country_table_matches_the_engine_adapter(self):
+        source = (REPO_ROOT / "apps/engine/change_engine/change_engine/adapter/frappe_backend.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        node = next(n for n in ast.walk(tree) if isinstance(n, ast.AnnAssign)
+                    and getattr(n.target, "id", "") == "COUNTRY_DEFAULTS")
+        adapter = ast.literal_eval(node.value)
+        mine = {code.lower(): {"country": m["name"], "timezone": m["time_zone"], "language": m["default_language"],
+                               "currency": m["currency"]} for code, m in SUPPORTED_COUNTRIES.items()}
+        self.assertEqual(mine, adapter)
+
+    def test_provisioning_sets_system_settings_after_the_site_config(self):
+        calls = []
+
+        def executor(cmd, env_overrides=None):
+            calls.append(cmd)
+            if "list-apps" in cmd:
+                return 0, json.dumps({"t-acme.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), ""
+            return _bench_ok(cmd)
+        result = TenantProvisioner(TenantConfig(tenant_id="t_acme"), mariadb_root_password="x",
+                                   executor=executor).provision()
+        self.assertEqual(result["regional_settings"]["after"], self.RIYADH)
+        regional = calls.index(regional_settings_command("t-acme.localhost", "SA"))
+        self.assertGreater(regional, max(i for i, c in enumerate(calls) if "set-config" in c))
+        plan = TenantProvisioner(TenantConfig(tenant_id="t_acme")).build_provisioning_plan()
+        self.assertEqual(plan["commands"]["regional_settings"], regional_settings_command("t-acme.localhost", "SA"))
+
+    def test_provisioning_stops_unless_the_engine_reads_the_countrys_zone(self):
+        kolkata = json.loads(_regional_report())
+        kolkata["regional_settings"]["engine_time_zone"] = "Asia/Kolkata"
+        for rc, out in ((1, ""), (0, "OK"), (0, json.dumps(kolkata)), (0, _regional_report("AE"))):
+            with self.subTest(rc=rc, out=out):
+                def executor(cmd, env_overrides=None, rc=rc, out=out):
+                    if REGIONAL_SETTINGS_PY in cmd:
+                        return rc, out, ""
+                    if "list-apps" in cmd:
+                        return 0, json.dumps({"t-acme.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), ""
+                    return _bench_ok(cmd)
+                with self.assertRaisesRegex(ProvisioningError, "Regional settings failed"):
+                    TenantProvisioner(TenantConfig(tenant_id="t_acme"), mariadb_root_password="x",
+                                      executor=executor).provision()
+
+    def _run_program(self, singles, defaults=None, conf=None, posted=False, commit_works=True, expected=""):
+        """Run REGIONAL_SETTINGS_PY against a stand-in frappe; the engine's zone is what a fresh connection reads."""
+        stored, pending, destroyed = dict(singles), {}, []
+        dflt = dict(defaults if defaults is not None else singles)
+        conf = {"country_code": "SA", "language": "ar"} if conf is None else conf
+
+        def sql(query, values=None):
+            if "tabSingles" in query:
+                return [(f, v) for f, v in {**stored, **pending}.items()]
+            return [(1,)] if posted else []
+
+        def commit():
+            if commit_works:
+                stored.update(pending)
+                pending.clear()
+
+        def set_default(key, value):
+            dflt[key] = value
+        db = types.SimpleNamespace(sql=sql, commit=commit, table_exists=lambda doctype: True,
+                                   set_single_value=lambda doctype, field, value: pending.__setitem__(field, value),
+                                   set_default=set_default, get_default=lambda key: dflt.get(key))
+        fake = types.SimpleNamespace(
+            init=lambda site, sites_path: None, connect=lambda: None, db=db, clear_cache=lambda: None, conf=conf,
+            utils=types.SimpleNamespace(get_system_timezone=lambda: stored.get("time_zone") or "Asia/Kolkata"),
+            destroy=lambda: (pending.clear(), destroyed.append(1)))
+        out, error = StringIO(), None
+        argv = ["-c", *regional_settings_command("t.localhost", expected)[-3:]]
+        with mock.patch.dict(sys.modules, {"frappe": fake}), mock.patch.object(sys, "argv", argv), redirect_stdout(out):
+            try:
+                exec(compile(REGIONAL_SETTINGS_PY, "regional_settings", "exec"), {"__name__": "__main__"})  # noqa: S102
+            except SystemExit as exc:
+                error = str(exc)
+        self.assertTrue(destroyed, "the connection is always released")
+        return stored, dflt, out.getvalue(), error
+
+    def test_an_empty_site_gets_its_countrys_zone_and_reports_before_and_after(self):
+        stored, dflt, out, error = self._run_program(self.EMPTY)
+        self.assertIsNone(error)
+        self.assertEqual((stored, {k: dflt[k] for k in self.RIYADH}), (self.RIYADH, self.RIYADH))
+        report = json.loads(out)["regional_settings"]
+        self.assertEqual((report["before"], report["after"], report["engine_time_zone"]),
+                         (self.EMPTY, self.RIYADH, "Asia/Riyadh"))
+
+    def test_a_right_site_is_left_alone_and_an_owners_language_is_kept(self):
+        right = {**self.RIYADH, "language": "en"}
+        stored, _dflt, out, error = self._run_program(right, posted=True)
+        self.assertEqual((stored, error), (right, None))
+        self.assertEqual(json.loads(out)["regional_settings"]["after"], right)
+
+    def test_a_site_with_postings_is_refused_with_the_repair_it_needs(self):
+        wrong = {**self.RIYADH, "time_zone": ""}
+        stored, _dflt, out, error = self._run_program(wrong, posted=True)
+        self.assertEqual((stored, out), (wrong, ""))
+        self.assertIn("has postings", error)
+        self.assertIn("time_zone: '' -> 'Asia/Riyadh'", error)
+
+    def test_a_country_that_disagrees_with_the_site_config_or_no_country_is_refused(self):
+        for name, singles, conf in (("other country", {**self.RIYADH, "country": "Qatar"}, None),
+                                    ("no country_code", self.EMPTY, {}), ("unknown", self.EMPTY, {"country_code": "IN"}),
+                                    ("not the provisioned one", self.EMPTY, None)):
+            with self.subTest(name):
+                stored, _dflt, out, error = self._run_program(singles, conf=conf, expected="AE" if conf is None and
+                                                              singles == self.EMPTY else "")
+                self.assertEqual((stored, out), (singles, ""))
+                self.assertIn("nothing was changed", error)
+
+    def test_a_right_site_with_postings_gets_only_its_lagging_defaults_repaired_and_reported(self):
+        stored, dflt, out, error = self._run_program(self.RIYADH, defaults={}, posted=True)
+        self.assertEqual((stored, error), (self.RIYADH, None))
+        self.assertEqual({k: dflt[k] for k in self.RIYADH}, self.RIYADH)
+        self.assertEqual(json.loads(out)["regional_settings"]["defaults_before"], self.EMPTY)
+
+    def test_a_new_site_takes_the_configured_language_an_existing_one_keeps_its_own(self):
+        english = {**self.RIYADH, "language": "en"}
+        self.assertEqual(self._run_program(english, expected="SA")[0], self.RIYADH)
+        self.assertEqual(self._run_program(english)[0], english)
+
+    def test_stale_defaults_are_repaired_and_a_lost_write_fails(self):
+        stored, dflt, _out, error = self._run_program(self.RIYADH, defaults={})
+        self.assertIsNone(error)
+        self.assertEqual(dflt["time_zone"], "Asia/Riyadh")
+        _stored, _dflt, _out, error = self._run_program(self.EMPTY, commit_works=False)
+        self.assertIn("did not stick", error or "")
+
+    def test_the_repair_mode_reports_old_and_new_and_creates_nothing(self):
+        before = {**self.EMPTY, "country": "Saudi Arabia"}
+        calls, out = [], StringIO()
+
+        def run(cmd, **_kwargs):
+            inner = cmd[cmd.index("engine") + 1:]
+            calls.append(inner)
+            return subprocess.CompletedProcess(cmd, 0, _regional_report(before=before), "")
+        with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), redirect_stdout(out):
+            code = cli_main(["--regional-settings-only", "t-acme.localhost", "--compose-project", "platform-test"])
+        self.assertEqual((code, calls), (0, [regional_settings_command("t-acme.localhost")]))
+        self.assertIn("Regional      : time_zone '' -> 'Asia/Riyadh'", out.getvalue())
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            cli_main(["--regional-settings-only", "t-acme.localhost", "--country", "AE"])
 
 
 if __name__ == "__main__":

@@ -244,6 +244,73 @@ def ledger_settings_command(site_name: str, apps: List[str]) -> List[str]:
             LEDGER_SETTINGS_PY, validate_site_name(site_name), json.dumps(wanted)]
 
 
+# ERP-022 run finding 2: the engine reads its time zone from System Settings (empty after `bench new-site`, so it falls
+# back to Asia/Kolkata), never from site_config.json. This program sets the zone and country of the site's own
+# `country_code` there, and the language (outright on a new site, argv[3] = the provisioned country; on an existing
+# site only where empty, so an owner's choice is kept), also in the global defaults the desk reads, and reads them
+# back on a new connection through the engine's own time zone function. A System Settings country other than the
+# site config's stops it. On a site with postings System Settings are never changed: it stops and prints the repair
+# it needs, because a new zone changes what stored local times mean; a person decides. Defaults that only lag
+# behind right System Settings are repaired on any site. Every change is reported.
+REGIONAL_SETTINGS_PY = r"""
+import json, sys, frappe
+countries = json.loads(sys.argv[2])
+FIELDS = ("time_zone", "country", "language")
+def stored():
+    rows = dict(frappe.db.sql("SELECT field, value FROM tabSingles WHERE doctype = 'System Settings' "
+                              "AND field IN ('time_zone', 'country', 'language')"))
+    return {f: str(rows.get(f) or "") for f in FIELDS}
+def connect():
+    frappe.init(site=sys.argv[1], sites_path=".")
+    frappe.connect()
+try:
+    connect()
+    code = str(frappe.conf.get("country_code") or "")
+    if code not in countries or sys.argv[3] not in ("", code):
+        raise SystemExit(f"the site config country_code is {code!r}, wanted {sys.argv[3] or 'a supported one'}; "
+                         "nothing was changed")
+    before = stored()
+    language = str(frappe.conf.get("language") or countries[code]["default_language"])
+    want = {"time_zone": countries[code]["time_zone"], "country": countries[code]["name"],
+            "language": language if sys.argv[3] else (before["language"] or language)}
+    defaults_before = {f: str(frappe.db.get_default(f) or "") for f in FIELDS}
+    if before["country"] and before["country"] != want["country"]:
+        raise SystemExit(f"System Settings country is {before['country']!r}, the site config says {code}; nothing was changed")
+    changes = {f: v for f, v in want.items() if before[f] != v}
+    lagging = {f: v for f, v in want.items() if defaults_before[f] != v}
+    if changes:
+        for doctype in ("GL Entry", "Stock Ledger Entry"):
+            if frappe.db.table_exists(doctype) and frappe.db.sql(f"SELECT 1 FROM `tab{doctype}` LIMIT 1"):
+                raise SystemExit("the site has postings; its regional settings were not changed, a person decides: "
+                                 + ", ".join(f"{f}: {before[f]!r} -> {v!r}" for f, v in changes.items()))
+    if changes or lagging:
+        for field, value in changes.items():
+            frappe.db.set_single_value("System Settings", field, value)
+        for field, value in {**lagging, **changes}.items():
+            frappe.db.set_default(field, value)
+        if "language" in changes or "language" in lagging:
+            frappe.db.set_default("lang", want["language"])
+        frappe.db.commit()
+        frappe.clear_cache()
+        frappe.destroy()
+        connect()
+    after, engine = stored(), frappe.utils.get_system_timezone()
+    lost = [f for f in FIELDS if after[f] != want[f] or str(frappe.db.get_default(f) or "") != want[f]]
+    if lost or engine != want["time_zone"]:
+        raise SystemExit(f"regional settings did not stick: {lost}, the engine reads {engine!r}")
+    print(json.dumps({"regional_settings": {"country_code": code, "before": before, "after": after,
+                                            "defaults_before": defaults_before, "engine_time_zone": engine}}))
+finally:
+    frappe.destroy()
+"""
+
+
+def regional_settings_command(site_name: str, country: str = "") -> List[str]:
+    """The in-container command that runs REGIONAL_SETTINGS_PY on one site; `country` is the code the site must have."""
+    return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2" "$3" "$4"', "provision_tenant_site",
+            REGIONAL_SETTINGS_PY, validate_site_name(site_name), json.dumps(SUPPORTED_COUNTRIES, sort_keys=True), country]
+
+
 class ProvisioningError(Exception):
     """Raised when tenant site provisioning fails."""
 
@@ -545,6 +612,7 @@ class TenantProvisioner:
                 "set_config": set_config_cmds,
                 "list_apps": list_apps_cmd,
                 "ledger_settings": ledger_settings_command(self.config.site_name, self.config.apps),
+                "regional_settings": regional_settings_command(self.config.site_name, self.config.country),
             },
             "site_config_overrides": self._site_config_overrides(),
         }
@@ -581,6 +649,33 @@ class TenantProvisioner:
             detail = _redact_secrets(err_led or out_led or "", secrets_to_mask)[-500:]
             raise ProvisioningError(f"Ledger settings failed (code {rc_led}): {detail}")
         return ledger_settings
+
+    def _apply_regional_settings(self, site_name: str, secrets_to_mask: List[str],
+                                 country: Optional[str] = None) -> Dict[str, Any]:
+        """Run REGIONAL_SETTINGS_PY; raise unless the engine reads the zone of the site's country (ERP-022)."""
+        rc, out, err = self._run(regional_settings_command(site_name, country or ""))
+        try:
+            report = json.loads((out or "").strip().splitlines()[-1])["regional_settings"]
+            meta = SUPPORTED_COUNTRIES[report["country_code"]]
+            right = (report["after"]["time_zone"] == report["engine_time_zone"] == meta["time_zone"]
+                     and report["after"]["country"] == meta["name"] and country in (None, report["country_code"]))
+        except (IndexError, KeyError, TypeError, ValueError):
+            report, right = None, False
+        if rc != 0 or not right:
+            detail = _redact_secrets(err or out or "", secrets_to_mask)[-500:]
+            raise ProvisioningError(f"Regional settings failed (code {rc}): {detail}")
+        return report
+
+    def apply_regional_settings_only(self, site_name: str) -> Dict[str, Any]:
+        """ERP-022: check and repair an existing site's System Settings zone and country; creates nothing."""
+        site_name = validate_site_name(site_name)
+        secrets_to_mask = [self.mariadb_root_password, os.environ.get("ADMIN_PASSWORD", "")]
+        return {
+            "status": "success",
+            "site_name": site_name,
+            "regional_settings": self._apply_regional_settings(site_name, secrets_to_mask),
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
 
     def apply_ledger_settings_only(self, site_name: str) -> Dict[str, Any]:
         """ERP-022: the ledger settings again, after company setup. Creates nothing; asks the site which apps it has."""
@@ -673,6 +768,9 @@ class TenantProvisioner:
         # 4. ERP-022: the ledger settings, before anything can post; a site that does not read them back fails closed
         ledger_settings = self._apply_ledger_settings(self.config.site_name, self.config.apps, secrets_to_mask)
 
+        # 5. ERP-022: the time zone and country the engine reads (System Settings), after the site config holds country_code
+        regional_settings = self._apply_regional_settings(self.config.site_name, secrets_to_mask, self.config.country)
+
         return {
             "status": "success",
             "tenant_id": self.config.tenant_id,
@@ -687,6 +785,7 @@ class TenantProvisioner:
             "installed_apps": installed,
             "index_sync": index_sync,
             "ledger_settings": ledger_settings,
+            "regional_settings": regional_settings,
             "developer_mode": self.config.developer_mode,
             "admin_user": "Administrator",
             "admin_password": admin_password,
@@ -736,6 +835,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--ledger-settings-only", metavar="SITE",
         help="Create nothing: set the ledger settings on this existing site and read them back. Run after company setup.",
     )
+    mode.add_argument(
+        "--regional-settings-only", metavar="SITE",
+        help="Create nothing: check this existing site's System Settings time zone and country against its country_code "
+             "and repair them, printing old and new values. Run after company setup too.",
+    )
     parser.add_argument("--site-name", help="Tenant domain/site name (defaults to <tenant_id with _ as ->.localhost).")
     parser.add_argument(
         "--country", default="SA", choices=list(SUPPORTED_COUNTRIES.keys()),
@@ -769,20 +873,32 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="Print redacted execution plan without making changes.")
     parser.add_argument("--json", action="store_true", help="Output results in JSON format.")
     args = parser.parse_args(argv)
-    if args.ledger_settings_only is not None:
+    only = "ledger_settings_only" if args.ledger_settings_only is not None else (
+        "regional_settings_only" if args.regional_settings_only is not None else None)
+    if only:
         # Refused rather than ignored: the apps come from the site, and no other provisioning option has a meaning here.
-        allowed = {"ledger_settings_only", "compose_project", "compose_file", "service", "json"}
+        allowed = {only, "compose_project", "compose_file", "service", "json"}
         # argparse fills in a default only where nothing is set yet, so what is still None here was not given by the caller.
         given = parser.parse_args(argv, argparse.Namespace(**dict.fromkeys(vars(args))))
         extra = [k for k, v in vars(given).items() if k not in allowed and v is not None]
         if extra:
-            parser.error("not allowed with --ledger-settings-only: " + ", ".join("--" + k.replace("_", "-") for k in extra))
+            parser.error(f"not allowed with --{only.replace('_', '-')}: " + ", ".join("--" + k.replace("_", "-") for k in extra))
     return args
 
 
 def _print_ledger_rules(result: Dict[str, Any]) -> None:
     for doctype, field, value in result["ledger_settings"]:
         print(f"Ledger rule   : {doctype}.{field} = {value}")
+
+
+def _print_regional(result: Dict[str, Any]) -> None:
+    report = result["regional_settings"]
+    for field, value in report["after"].items():
+        old = report["before"][field]
+        print(f"Regional      : {field} {old!r} -> {value!r}" if old != value else f"Regional      : {field} = {value!r}")
+        lagged = report.get("defaults_before", {}).get(field, value)
+        if lagged != value:
+            print(f"Default       : {field} {lagged!r} -> {value!r}")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -797,6 +913,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     creds_fd: Optional[int] = None
     creds_path: Optional[Path] = None
     try:
+        if args.regional_settings_only is not None:
+            result = TenantProvisioner(
+                config=None, compose_project=compose_project, compose_file=Path(args.compose_file), service_name=args.service,
+            ).apply_regional_settings_only(args.regional_settings_only)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"=== Regional settings [SUCCESS] on {result['site_name']} ===")
+                _print_regional(result)
+            return 0
+
         if args.ledger_settings_only is not None:
             result = TenantProvisioner(
                 config=None, compose_project=compose_project, compose_file=Path(args.compose_file), service_name=args.service,
@@ -888,12 +1015,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print("Set-config cmd:", " ".join(cfg_cmd))
                 print("Verify cmd    :", " ".join(result["plan"]["commands"]["list_apps"]))
                 print("Ledger rules  :", result["plan"]["commands"]["ledger_settings"][-1])
+                print("Regional      : System Settings time_zone and country from the site's country_code (ERP-022)")
             else:
                 sync = result["index_sync"]
                 print(f"Index sync    : {sync['tables']} tables, {len(sync['indexes_added'])} indexes added")
                 for stmt in sync["indexes_added"]:
                     print(f"  {stmt}")
                 _print_ledger_rules(result)
+                _print_regional(result)
                 if "credentials_file" in result:
                     print(f"Credentials   : written to {result['credentials_file']} (mode 0600)")
                 else:

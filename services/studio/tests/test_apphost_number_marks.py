@@ -15,6 +15,7 @@ from test_apphost_try import finish_with, tried
 
 LIMIT, DISCOUNT, ORDERS = "q_sales_order_threshold", "q_discount_threshold", "q_po_threshold"
 FORM = {lang: words["number_form"] for lang, words in apphost.LABELS.items()}
+ALONE = {lang: words.get("number_alone", "?") for lang, words in apphost.LABELS.items()}
 
 
 def started(ai=None):
@@ -44,11 +45,12 @@ def talking(ai):
     srv.server_close()
 
 
-def at(srv, qid):
+def at(srv, qid, country="ae"):
     """The chat with `qid` as the last open question."""
-    say(srv, "hello")
+    if not srv.deps.runtime._sessions:
+        say(srv, "hello")
     s, iv = session(srv), srv.deps.runtime.interviewer
-    for q, values in (("q_company_name", {"name_en": "Al Noor", "name_ar": "النور"}), ("q_country", {"country": "ae"})):
+    for q, values in (("q_company_name", {"name_en": "Al Noor", "name_ar": "النور"}), ("q_country", {"country": country})):
         s.answers[q] = {"values": values, "source": "owner", "status": "confirmed", "quote": "typed"}
     iv.use_defaults(s)
     s.answers.pop(qid, None)
@@ -118,6 +120,113 @@ def test_a_clear_number_a_list_or_a_first_greeting_gets_no_such_line(plain):
     assert "1000.50" not in say(plain, "2, 3") and "1000.50" not in say(plain, "1,000.50") and s.answers[LIMIT]["values"] == {LIMIT: 1000.5}
 
 
+@pytest.mark.parametrize("text,qid,value,quote,unclear", [
+    ("I approve discounts above 2,5", DISCOUNT, 5, "5", "2,5"), ("I approve discounts above 7,5", DISCOUNT, 7, "above 7", "7,5"),
+    ("Sales orders above 50.000 need me", LIMIT, 50, "above 50", "50.000"), ("Sales orders above 1.000.000 need me", LIMIT, 1, "above 1", "1.000.000"),
+    ("Sales orders above ١٠٠٠،٥٠ need me", LIMIT, 50, "٥٠", "1000,50")])
+def test_with_the_ai_a_part_of_it_is_not_taken_either(talking, ai, text, qid, value, quote, unclear):
+    ai.on(text, [(qid, {qid: value}, quote)])
+    say(talking, "hello")
+    reply = say(talking, text)
+    assert FORM["en"].format(number=unclear) in reply and apphost.LABELS["en"]["left_out"] in reply
+    say(talking, "yes")
+    assert qid not in session(talking).answers
+
+
+def test_a_number_that_was_read_or_is_no_amount_gets_no_such_line(plain):
+    s = at(plain, "q_vat_registered")
+    s.retries.pop("q_vat_number", None)
+    say(plain, "yes")
+    assert s.current == "q_vat_number"
+    reply = say(plain, "300.000.000.000.003")
+    assert s.answers["q_vat_number"]["values"] == {"vat_number": "300000000000003"} and "1000.50" not in reply
+    s = at(plain, "q_branches")
+    for text in ("our branches are 1,2 and 3", "1,2,3", "3,4 و 5"):
+        assert "1000.50" not in say(plain, text) and "q_branches" not in s.answers
+    assert FORM["en"].format(number="2,5") in say(plain, "2,5 and 10")
+    assert FORM["en"].format(number="4,5") in say(plain, "3 shops and 4,5")
+
+
+def test_a_registration_number_in_a_sentence_gets_no_such_line(talking, ai):
+    text = "our licence is 123 456 and we have 3 branches"
+    ai.on("our licence is [pd:number] and we have 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
+    say(talking, "hello")
+    reply = say(talking, text)
+    assert apphost.LABELS["en"]["hidden_number"] in reply and "1000.50" not in reply
+    say(talking, "yes")
+    assert session(talking).answers["q_branches"]["values"] == {"branches": 3}
+    assert "1000.50" not in say(talking, "the licence number is 123 456")  # the AI is down for this one
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("typed,shown", [("50 000", "50 000"), ("50'000", "50'000"), ("1,000SAR", None), ("-5", None), ("minus 5", None), ("50 thousand", None)])
+def test_an_amount_that_was_not_read_comes_back_with_how_to_write_it(plain, talking, lang, typed, shown):
+    for srv in (plain, talking):  # without the AI, and while it is down
+        s = at(srv, LIMIT)
+        reply = say(srv, typed, locale=lang)
+        assert (FORM[lang].format(number=shown) if shown else ALONE[lang]) in reply
+        assert s.current == LIMIT and LIMIT not in s.answers
+
+
+def test_that_line_is_for_a_number_question_and_a_message_with_one_number(plain, talking, ai):
+    at(plain, LIMIT)
+    assert ALONE["en"] not in say(plain, "it depends") and ALONE["en"] not in say(plain, "why 5?")
+    at(plain, "q_sales_approver")
+    assert ALONE["en"] not in say(plain, "all 5 of us")
+    at(talking, LIMIT)
+    ai.on("We have 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
+    assert ALONE["en"] not in say(talking, "We have 3 branches")  # the AI read the message
+
+
+# ---- a currency word beside the amount
+@pytest.mark.parametrize("country,own,other", [
+    ("sa", ["SAR 1,000", "1,000 SAR", "1000 riyals", "1000 ريال", "1000 ر.س", "SR 1000"], ["AED 1,000", "$1000", "1000 دولار", "1000 dirhams", "1000 QAR", "1000 ريال قطري"]),
+    ("ae", ["AED 1,000", "1000 dirhams", "Dhs 1000", "1000 درهم", "1000 د.إ"], ["SAR 1,000", "1,000 riyals", "1000 ريال", "USD 1000", "1000€", "1000 KWD"]),
+    ("eg", ["EGP 1,000", "1000 pounds", "1000 جنيه", "LE 1000", "1000 ج.م"], ["1,000 US dollars", "1000 ريال سعودي", "£1000", "1000 pounds sterling"]),
+    ("qa", ["QAR 1,000", "QR 1000", "1000 riyals", "1000 ريال", "1000 ر.ق"], ["1000 SAR", "1000 Saudi riyals", "1000 درهم", "1000 EGP"])])
+def test_an_amount_in_another_currency_is_never_taken_as_the_companys(plain, country, own, other):
+    code = {"sa": "SAR", "ae": "AED", "eg": "EGP", "qa": "QAR"}[country]
+    for qid in (LIMIT, ORDERS):
+        for typed in own:
+            s = at(plain, qid, country)
+            say(plain, typed)
+            assert s.answers[qid]["values"] == {qid: 1000}, typed
+        for lang, words in apphost.LABELS.items():
+            for typed in other:
+                s = at(plain, qid, country)
+                assert words["other_currency"].format(currency=code) in say(plain, typed, locale=lang), typed
+                assert s.current == qid and qid not in s.answers
+
+
+@pytest.mark.parametrize("quote", ["1,000", "above USD 1,000", "Sales orders above USD 1,000 need me"])
+def test_with_the_ai_too_and_also_as_a_change(talking, ai, quote):
+    s, line = at(talking, LIMIT, "ae"), apphost.LABELS["en"]["other_currency"].format(currency="AED")
+    text = "Sales orders above USD 1,000 need me"
+    ai.on(text, [(LIMIT, {LIMIT: 1000}, quote)])
+    assert line in say(talking, text) and LIMIT not in s.answers and s.current == LIMIT
+    say(talking, "5000")
+    assert line in say(talking, text) and s.answers[LIMIT]["values"] == {LIMIT: 5000} and not s.pending
+
+
+def test_the_currency_the_owner_named_for_the_books_is_the_companys(talking, ai):
+    text = "Our books are in USD and sales orders above $1,000 need me"
+    ai.on(text, [("q_currency", {"currency": "USD"}, "USD"), (LIMIT, {LIMIT: 1000}, "above $1,000")])
+    s = at(talking, LIMIT, "ae")
+    s.answers.pop("q_currency", None)
+    say(talking, text)
+    assert s.answers[LIMIT]["values"] == {LIMIT: 1000} and s.answers["q_currency"]["values"] == {"currency": "USD"}
+
+
+def test_an_amount_said_before_the_country_is_checked_when_the_country_is_known(talking, ai):
+    say(talking, "hello")
+    s, text = session(talking), "Sales orders above 1,000 SAR need me"
+    ai.on(text, [(LIMIT, {LIMIT: 1000}, text)])
+    say(talking, text)
+    assert s.answers[LIMIT]["values"] == {LIMIT: 1000}  # nothing says yet that it is another one
+    ai.on("We are in Dubai", [("q_country", {"country": "ae"}, "in Dubai")])
+    assert apphost.LABELS["en"]["other_currency"].format(currency="AED") in say(talking, "We are in Dubai") and LIMIT not in s.answers
+
+
 # ---- a limit with a fraction
 @pytest.fixture()
 def host():
@@ -141,6 +250,7 @@ def test_the_plan_takes_the_whole_number_below_and_the_chat_says_both(host, lang
     last = say(srv, "thanks", locale=lang)
     words = apphost.LABELS[lang]
     assert words["held"] in last and words["held_limit"].format(said=typed, plan=shown) in last
+    assert {"en": "not in the draft", "ar": "ليست في المسودة"}[lang] not in last  # the draft does hold a limit, a stricter one
     row = next(r for r in draft(srv)[1]["origins"] if r["id"] == qid)
     assert (row["status"], row["value"], row["quote"]) == ("held", {"en": shown, "ar": shown}, typed)
     assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200

@@ -17,7 +17,8 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import MAX_OWNER_TEXT, NO, RUN, _norm, clean_untrusted, detect_language, number, number_copy, over, parse_deterministic
+from .extract import (MAX_OWNER_TEXT, NO, RUN, _norm, below_zero, clean_untrusted, detect_language, number, number_copy, number_spans,
+                      over, parse_deterministic)
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
@@ -98,8 +99,8 @@ def _words(text: str) -> list:
 
 
 def number_values(text: str) -> set:
-    """Every number the text states, in digits or words, but for one that can be read in two ways (`number`). A number followed by "thousand" is only the product, so a
-    value that lost its multiplier is never found."""
+    """Every number the text states, in digits or words, but for one that can be read in two ways (`number`). A number followed
+    by "thousand" is only the product, so a value that lost its multiplier is never found."""
     toks, out, i = _words(text), set(), 0
     while i < len(toks):
         t, bare = toks[i], toks[i][1:] if toks[i][:1] == "و" else ""
@@ -139,7 +140,7 @@ def day_values(text: str) -> set:
                 out.add(_PERIODS[t])
         else:
             rest.append(t)
-    return out | number_values(" ".join(rest))
+    return out | number_values(", ".join(rest))
 
 
 def _within(part: str, whole: str) -> bool:
@@ -171,7 +172,7 @@ def _word_spans(text: str) -> list:
 
 
 def _places(quote: str, text: str) -> Iterator[tuple]:
-    """(start, end) of every place where `text` has the words of `quote`."""
+    """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
     have = [w for w, _, _ in spans]
     for i in range(len(have) - len(want) + 1 if want else 0):
@@ -179,7 +180,8 @@ def _places(quote: str, text: str) -> Iterator[tuple]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
             start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            yield start, end
+            if not any(a < start < b or a < end < b for a, b in number_spans(text)):
+                yield start, end
 
 
 def _typed(text: str) -> str:
@@ -263,6 +265,8 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
         return all(_within(str(v), quote) and _within(str(v), text) for v in values.values())
     if q.type in ("integer", "number"):
         have = day_values(quote) if q.id in _TERMS else number_values(quote)
+        if q.type == "number":  # a limit: "-5" is not 5. Before a count a dash may open a line ("-3 branches")
+            have -= below_zero(text)
         return all(float(v) in have for v in values.values())
     if q.id == "q_size_band":
         return _in_band(next(iter(values.values())), quote)

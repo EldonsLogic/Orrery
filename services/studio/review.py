@@ -25,6 +25,7 @@ from .sector import needs  # noqa: E402
 PLANNED = load_price_book(Path(__file__).with_name("planned_price.json"))
 _LABELS = json.loads(Path(__file__).with_name("apphost_labels.json").read_text(encoding="utf-8"))
 BEFORE_VAT = {lang: words["price_before_vat"] for lang, words in _LABELS.items()}
+NOT_FINAL = {lang: words["price_planned"] for lang, words in _LABELS.items()}
 
 
 class _Identity:
@@ -72,12 +73,16 @@ def library() -> Registry:
 
 
 def planned_quote(blueprint: dict, gap: dict, now: int) -> dict:
-    """The quote with our planned price. The service calls a rate of 0 "no VAT applies", which nobody has decided: here the
-    price is before VAT. The amounts stay as the service worked them out, and the fingerprint covers the new words."""
+    """The quote with our planned price, in the words of the page: before VAT (the service calls a rate of 0 "no VAT applies", which
+    nobody has decided), planned and not a final offer (its warning says "not for a customer"). The amounts, the codes and the
+    status stay as the service wrote them, and the fingerprint covers the new words."""
     quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
     body = {k: v for k, v in quote.items() if k not in ("quote_id", "digest")}
     for part in body["totals"].values():
         part["tax"].update(label_key="quote.tax.before_vat", params={}, labels=BEFORE_VAT)
+    for warning in body["warnings"]:
+        if warning["key"] == "quote.warning.placeholder_prices":
+            warning["labels"] = NOT_FINAL
     sealed = digest(body)
     return {**body, "quote_id": "QTE-" + sealed[:16].upper(), "digest": sealed}
 

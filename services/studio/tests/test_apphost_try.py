@@ -146,7 +146,13 @@ def test_the_planned_price_is_the_same_and_before_vat_in_every_country(country, 
     for part in quote["totals"].values():
         assert part["tax"]["labels"] == {lang: words["price_before_vat"] for lang, words in apphost.LABELS.items()}
         assert part["tax"]["label_key"] == "quote.tax.before_vat" and part["tax"]["amount"]["minor"] == 0
+    warning = next(w for w in quote["warnings"] if w["key"] == "quote.warning.placeholder_prices")  # the pricing service's own code
+    said = {"en": ("planned", "before VAT", "not a final offer"), "ar": ("سعر مخطط له", "قبل الضريبة", "ليس عرضًا نهائيًا")}
+    for lang, parts in said.items():
+        page = json.loads((apphost.P.REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["ownerApproval"]["cost"]["planned"]
+        assert all(part in page and part in warning["labels"][lang] for part in parts)
     text = json.dumps(quote, ensure_ascii=False)
+    assert "must not be shown" not in text and "لا تصلح للعرض" not in text
     assert "No VAT applies" not in text and "لا تُطبَّق" not in text and "_none" not in text
     assert verify_quote(quote) and quote["complete"] is True and quote["unpriced"] == []
     assert {f"module:reports.{r}" for r in ("sales_overview", "stock_on_hand", "vat_summary")} <= {line["id"] for line in quote["lines"]["recurring"]}

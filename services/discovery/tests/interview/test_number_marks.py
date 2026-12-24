@@ -5,16 +5,18 @@ import time
 
 import pytest
 
+from interview import Interviewer
 from interview.catalog import load_catalog
 from interview.extract import grounded, numbers, parse_deterministic, unclear_number
-from interview.free_text import day_values, number_values, supported
+from interview.free_text import day_values, number_values, supported, tell
 
 CATALOG = load_catalog()
 LIMIT, PERCENT = CATALOG.get("q_sales_order_threshold"), CATALOG.get("q_discount_threshold")
 TERMS, BRANCHES = CATALOG.get("q_customer_terms"), CATALOG.get("q_branches")
 
 UNCLEAR = ["7,5", "1000,50", "1,000,50", "1,00", "1,0000", "12,34,567", "0,500", "1,,000", "1.000.000", "1.000,50", "50.000",
-           "٧,٥", "٧،٥", "٧٬٥", "١٠٠٠،٥٠", "۷,۵", "7,5%", "SAR 1000,50", "7,5 or 10", "10 or 7,5"]
+           "٧,٥", "٧،٥", "٧٬٥", "١٠٠٠،٥٠", "۷,۵", "7,5%", "SAR 1000,50", "7,5 or 10", "10 or 7,5",
+           "50 000", "50\u00a0000", "50\u202f000", "50'000", "50\u2019000", "1 000 000", "50 000.50", "٥٠ ٠٠٠", "50 000SAR", "above 50 000 riyals"]
 CLEAR = [("7.5", 7.5), ("1000.50", 1000.5), ("1,000", 1000), ("1,000.50", 1000.5), ("50,000", 50000), ("1,234,567.25", 1234567.25),
          ("٧٫٥", 7.5), ("١٬٠٠٠٫٥٠", 1000.5), ("٥٠،٠٠٠", 50000), ("٥٠٬٠٠٠", 50000), ("۵۰۰۰۰", 50000), ("0.125", 0.125), ("1000.125", 1000.125),
          ("50000,", 50000), ("50,000.", 50000), ("yes,5", 5), ("0", 0), ("SAR 50,000", 50000)]
@@ -40,6 +42,64 @@ def test_a_clear_number_is_read_as_typed(text, value):
 def test_the_ai_cannot_choose_a_reading_either(said, claimed):
     for q in (LIMIT, PERCENT):
         assert not grounded(q, {q.keys[0]: claimed}, said) and not supported(q, {q.keys[0]: claimed}, said, said)
+
+
+class Port:
+    """The AI, with one fact as its reply."""
+    def __init__(self, qid, values, quote):
+        self.reply = {"facts": [{"qid": qid, "values": values, "quote": quote}], "other_requests": []}
+
+    def extract(self, request):
+        return self.reply
+
+
+def told(text, q, value, quote):
+    iv = Interviewer(CATALOG)
+    s = iv.start("s1")
+    tell(iv, s, text, Port(q.id, {q.keys[0]: value}, quote))
+    return s.answers.get(q.id)
+
+
+@pytest.mark.parametrize("text,q,value,quote", [
+    ("I approve discounts above 2,5", PERCENT, 5, "5"), ("I approve discounts above 7,5", PERCENT, 7, "discounts above 7"),
+    ("Sales orders above 50.000 need me", LIMIT, 50, "above 50"), ("Sales orders above 1.000.000 need me", LIMIT, 1, "orders above 1"),
+    ("أعتمد الطلبات فوق ١٠٠٠،٥٠", LIMIT, 50, "٥٠"), ("أعتمد الطلبات فوق ١٠٠٠٫٥٠", LIMIT, 50, "50"), ("orders above ５０．０００", LIMIT, 50, "50"),
+    ("Sales orders above 75,000 need me", LIMIT, 75, "above 75"), ("orders above 1000.50", LIMIT, 1000, "above 1000"),
+    ("orders above 50 000 need me", LIMIT, 50, "above 50"), ("orders above 50 000 need me", LIMIT, 50, "above 50 000"),
+    ("orders above 50'000 need me", LIMIT, 50, "above 50"), ("we have 1,5 branches", BRANCHES, 5, "5 branches")])
+def test_the_ai_cannot_quote_a_part_of_a_number(text, q, value, quote):
+    assert told(text, q, value, quote) is None
+
+
+@pytest.mark.parametrize("text,q,value,quote", [
+    ("I approve discounts above 2.5", PERCENT, 2.5, "2.5"), ("Sales orders above 75,000, and 3 branches", LIMIT, 75000, "above 75,000"),
+    ("Sales orders above 75,000, and 3 branches", BRANCHES, 3, "3 branches"), ("orders above 50000.", LIMIT, 50000, "50000"),
+    ("أعتمد الطلبات فوق ١٠٠٠٫٥٠", LIMIT, 1000.5, "١٠٠٠٫٥٠"), ("branches: 2, warehouses: 3", BRANCHES, 2, "branches: 2,"),
+    ("CR 1010 123 456 and 3 branches", BRANCHES, 3, "3 branches"), ("orders above 1,000SAR need me", LIMIT, 1000, "above 1,000SAR")])
+def test_a_whole_number_the_ai_quotes_is_still_taken(text, q, value, quote):
+    assert told(text, q, value, quote)["values"] == {q.keys[0]: value}
+
+
+@pytest.mark.parametrize("text", ["-5", "- 5", "\u22125", "\u20135", "-٥", "minus 5", "Negative 5", "سالب ٥", "ناقص 5", "SAR -5", "-1,000.50", "above -5"])
+def test_a_number_below_zero_is_not_read_as_the_number(text):
+    for q in (LIMIT, PERCENT, TERMS, BRANCHES):
+        assert parse_deterministic(q, text) is None
+    value = 1000.5 if "1,000" in text else 5
+    assert not grounded(LIMIT, {LIMIT.id: value}, text) and told(text, PERCENT, value, text) is None
+    assert text == "- 5" or told(f"I approve discounts {text}", PERCENT, value, text) is None  # there the dash only parts the words
+
+
+def test_a_dash_that_is_no_minus_takes_nothing_away():
+    assert told("- 3 branches\n- 2 warehouses", BRANCHES, 3, "3 branches")["values"] == {"branches": 3}
+    assert told("- 5% is the largest discount", PERCENT, 5, "5% is the largest discount")["values"] == {PERCENT.id: 5}
+    assert told("-3 branches\n-orders above 5000", LIMIT, 5000, "orders above 5000")["values"] == {LIMIT.id: 5000}
+    assert told("In 2020-2025 orders above 2025 needed me", LIMIT, 2025, "above 2025")["values"] == {LIMIT.id: 2025}
+
+
+@pytest.mark.parametrize("text", ["1010 123 456", "+971 50 123 4567", "050 123 4567", "055 123 456", "3000 1234 5600 003", "we have 3 branches 120 staff",
+                                  "300012345600003 120 staff", "in 2025 500 orders", "12 3456"])
+def test_a_code_or_a_phone_number_in_groups_is_no_amount_to_write_again(text):
+    assert not unclear_number(text)
 
 
 def test_the_other_numbers_of_a_message_are_still_read():

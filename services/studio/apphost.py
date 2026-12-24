@@ -40,8 +40,8 @@ from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
-from interview.extract import number_copy, plain_yes_no, unclear_number  # noqa: E402
-from interview.free_text import REGISTRATION  # noqa: E402
+from interview.extract import asks, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from build_state.canon import content_digest  # noqa: E402
@@ -50,12 +50,13 @@ from owner_approval.errors import OwnerApprovalError  # noqa: E402
 from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
-from . import sector  # noqa: E402
+from . import currency, sector  # noqa: E402
 from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
 from .talk import Talk, _sentence, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
 from .try_plan import read_amount, try_order  # noqa: E402
 
+_LIST = re.compile(r"\d{1,2}(?:(?: ?, ?| (?:and|&|و) ?)\d{1,2}){2,}")  # "1,2 and 3"
 log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
 APP_ORIGIN = "http://localhost:3000"
@@ -150,8 +151,7 @@ class DiscoveryRuntime:
             for q in self.interviewer.catalog.questions:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
-            unclear = unclear_number(ctx.user_text)
-            if unclear:  # it is never guessed, so its question comes back until it is answered
+            if unclear_number(ctx.user_text):  # it is never guessed, so its question comes back until it is answered
                 session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
@@ -183,12 +183,13 @@ class DiscoveryRuntime:
             elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
                 parts += own
             elif self.talk:
-                parts += self.talk.reply(session, ctx.user_text, words, lang) + self._number_form(session, unclear, words)
+                parts += self.talk.reply(session, ctx.user_text, words, lang)
+                parts += self._number_form(session, asked, ctx.user_text, words, by_code=words["ai_down"] in parts and not waiting)
                 unread = words["ai_down"] in parts and not self.talk.open(session)
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, ctx.user_text).accepted
                 if unread and asked and session.current == asked:
-                    parts += [words[again(self.interviewer.catalog.get(asked))], *self._number_form(session, unclear, words)]
+                    parts += [words[again(self.interviewer.catalog.get(asked))], *self._number_form(session, asked, ctx.user_text, words, by_code=True)]
             if unread and vat and asked not in REGISTRATION and self._has_vat(session) and about_vat(ctx.user_text):
                 q, a = self.interviewer.catalog.get("q_vat_registered"), session.answers["q_vat_registered"]
                 if vat == "confirmed" and a["values"]["vat_registered"]:  # only the owner's yes to a change replaces it
@@ -203,6 +204,7 @@ class DiscoveryRuntime:
                 self._offered.add(session.id)
             if self._yes_without_vat(session) and not without_vat:
                 parts.append(words["no_vat"])
+            parts += self._other_currency(session, words)
             if sector.confirmed(session) not in (None, business) and (line := sector.fit(session, words)):
                 parts.append(line)
             self._sessions[key] = (session, ctx.thread_id)
@@ -242,11 +244,33 @@ class DiscoveryRuntime:
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
 
-    @staticmethod
-    def _number_form(session, unclear, words: dict) -> list:
-        """How to write the number that can be read in two ways; nothing when it is part of a name the owner gave."""
-        named = unclear and any(isinstance(v, str) and unclear in number_copy(v) for a in session.answers.values() for v in a["values"].values())
-        return [words["number_form"].format(number=unclear)] if unclear and not named else []
+    def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:
+        """How to write a number that was not read: one that can be read in two ways, or (`by_code`) the only one in the answer to
+        a number question. Nothing for a name or a registration number, and for a list ("1,2 and 3")."""
+        q, copy, unclear = self.interviewer.catalog.get(asked) if asked else None, number_copy(text), unclear_number(text)
+        amount = by_code and q is not None and q.type in ("integer", "number")
+        if not unclear:
+            unread = amount and asked == session.current and asked not in session.answers and len(number_spans(text)) == 1 and not asks(text)
+            return [words["number_alone"]] if unread else []
+        lists = [[int(n) for n in re.findall(r"\d+", m[0])] for m in _LIST.finditer(copy) if unclear in m[0]]
+        digits = re.sub(r"\D", "", unclear)
+        code = (asked in REGISTRATION or len(digits) > 9 or not amount and unclear not in number_copy(hide_registration(text, asked))
+                or any(digits == v for q in REGISTRATION for v in session.answers.get(q, {}).get("values", {}).values()))
+        named = any(isinstance(v, str) and unclear in number_copy(v) for a in session.answers.values() for v in a["values"].values())
+        listed = any(items == list(range(items[0], items[0] + len(items))) for items in lists)
+        return [] if code or named or listed else [words["number_form"].format(number=unclear)]
+
+    def _other_currency(self, session, words: dict) -> list:
+        """An amount the owner named in another currency is never taken as the company's: its question comes back."""
+        own = currency.of_company(session.answers)
+        changed = [q for q in MONEY if q in session.pending and currency.another(session.said.get(q, {}), own)]
+        for qid in changed:
+            self.interviewer.resolve_contradiction(session, qid, False)
+        given = [q for q in MONEY if currency.another(session.answers.get(q, {}), own)]
+        self.interviewer.ask_again(session, *given)
+        if given:
+            self.interviewer.advance(session)
+        return [words["other_currency"].format(currency=own)] if changed or given else []
 
     def _held_why(self, session, blueprint: dict, qid: str, words: dict, lang: str) -> str:
         """Why an answer waits for a person. For a limit: the owner's words, and the stricter one the plan uses until then."""

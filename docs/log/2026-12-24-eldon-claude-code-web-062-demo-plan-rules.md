@@ -110,7 +110,7 @@ RULES 42 PASS, four low points. This round changes only the word lists of `curre
 - Short everyday words beside a limit are ordinary words now: titles (VP, BM, AGM), places and airports (HQ, KSA, DXB), units (kg, pcs), forms of company (LLC, «ش.م.م»), papers and time.
 - A dotted abbreviation needs two letters: "أ. سالم" is a name, "L.E." and «د.ك» are currencies, also with a space between the letters («ر. س»). The K of "K.S.A." is no thousand here.
 - Codes of the region and of trade partners (KWD, BHD, PKR, LBP and more) are noticed anywhere in the sentence, and so are «جم», «دك», "bucks", "quid" and "forint".
-- 33 everyday sentences, among them the ten triggers the reader named: 23 were asked about their currency before, 0 now. The sample company of the demo: 0. Of 2,619 currency phrases that were asked before, only "KGS" is no longer (it is kilograms); 343 more are asked.
+- 33 everyday sentences, among them the ten triggers the reader named: 23 were asked about their currency before, 0 now. The sample company of the demo: 0. Of 2,619 currency phrases that were asked before, only "KGS" is no longer (it is kilograms); 352 more are asked.
 - Left as it is, and named in the PR text: with the AI, a currency that only another sentence names. Without the AI, a message with "K.S.A." is asked again as on `main`, because the K may be a thousand there.
 
 ### Checks of this round

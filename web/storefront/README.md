@@ -74,7 +74,7 @@ A change also needs `-H 'origin: http://demo-trading.localhost:8787'`, and the c
 4. Full schema validation of what the ports return.
 5. Who receives the order, and where: name, phone and address (`consigneeRef`, `deliveryAddressRef` in the shipping contract). A cash order cannot be shipped without them. They are personal data, so this needs storage (3) first.
 6. A confirmed cash order leaves this service only by hand-off (first contract gap below). Until then it counts toward `maxCodOrders` for good.
-7. Before a public host: a real bot check adapter; limits counted in one shared store when more than one process runs; the visitor's address from the host's own trusted header; limits measured; `LIMITS` and the `hosts` table from checked configuration.
+7. Before a public host: a real bot check adapter; a flood rule at the host's edge (a few addresses can still fill one store's minute); limits counted in one shared store when more than one process runs; the visitor's address from the host's own trusted header; limits measured; `LIMITS` and the `hosts` table from checked configuration.
 8. Egypt: stays closed until its e-receipt issuer is named (ADR-0076 item 10).
 9. Creating the shipment, label and tracking. The contract needs a signed-in human for a cash on delivery shipment (section 3), so this belongs to the merchant's side after order hand-off (WEB-049).
 

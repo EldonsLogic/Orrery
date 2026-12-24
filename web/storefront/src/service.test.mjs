@@ -760,6 +760,21 @@ test('a reply that comes after the hold ended never touches the newer order', as
   assert.equal((await shop.placeOrder(SLUG, cartId)).orderId, orderId);
 });
 
+test('a late answer to a cancellation never touches the newer order', async () => {
+  const fakes = createFakes({ stores });
+  let answer;
+  const call = (request) => (request.operation === 'release_stock' ? new Promise((resolve) => { answer = async () => resolve(await fakes.stock.call(request)); }) : fakes.stock.call(request));
+  const { shop, clock, cartId } = setup({ stock: { call } });
+  await shop.placeOrder(SLUG, cartId);
+  const cancelling = shop.cancelOrder(SLUG, cartId);
+  clock.t += 31 * 60 * 1000;
+  assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'hold_expired');
+  const { orderId } = await shop.placeOrder(SLUG, cartId);
+  await answer();
+  await cancelling;
+  assert.equal(shop.view(SLUG, cartId).order.orderId, orderId);
+});
+
 test('a port that never answers is given up on, and every answer stays a refusal', async () => {
   const never = () => new Promise(() => {});
   const hung = setup({ stock: { call: never }, portMs: 10 });

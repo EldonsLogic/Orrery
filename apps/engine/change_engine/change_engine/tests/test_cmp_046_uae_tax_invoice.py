@@ -916,6 +916,41 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
         doc = self._print(_posted(custom_uae_buyer_vat_registered="No", tax_id=None))
         self.assertEqual(verify_locked_layout(doc, KIND), [])
 
+    def test_the_buyer_trn_is_only_the_one_the_posted_invoice_carries(self):
+        # ADR-0142 point 8: never the customer record's TRN, read when the page is printed.
+        class _SiteWithCustomerTrn(_Site):
+            def get_doc(self, doctype, name):
+                if doctype == "Customer":
+                    return _record(customer_name="Sample Buyer LLC", tax_id="100000000000077")
+                return super().get_doc(doctype, name)
+        page = self._print(_posted(custom_uae_buyer_vat_registered="No", tax_id=None),
+                           _SiteWithCustomerTrn())
+        self.assertEqual(verify_locked_layout(page, KIND), [])
+        self.assertNotIn("100000000000077", page)
+        self.assertEqual(self._codes(_posted(tax_id=None), _SiteWithCustomerTrn()), ("uae_buyer_trn_missing",))
+
+    def test_a_customer_abroad_answered_not_registered_prints_without_its_foreign_number(self):
+        class _SiteWithBuyerAbroad(_Site):
+            def get_doc(self, doctype, name):
+                if doctype == "Address" and name == "BUYER":
+                    return _record(address_line1="Rue 1", city="Paris", country="France")
+                return super().get_doc(doctype, name)
+        page = self._print(_posted(custom_uae_buyer_vat_registered="No", tax_id="100000000000099"),
+                           _SiteWithBuyerAbroad())
+        self.assertEqual(verify_locked_layout(page, KIND), [])
+        self.assertNotIn("100000000000099", page)
+        # A customer in the UAE answered not registered with a number on file is still refused.
+        self.assertEqual(self._codes(_posted(custom_uae_buyer_vat_registered="No")), ("uae_buyer_trn_unexpected",))
+
+    def test_an_allocated_advance_or_several_deliveries_is_refused(self):
+        # One date of supply cannot state them (Regulation Art. 19, 59(6), 59(13)): until the lawyer answers.
+        self.assertEqual(self._codes(_posted(advances=[_record(allocated_amount=50.0)])),
+                         ("uae_advance_allocated_unsupported",))
+        self._print(_posted(advances=[_record(allocated_amount=0.0)]))
+        two = [_item(delivery_note="DN-1"), _item(delivery_note="DN-2")]
+        self.assertEqual(self._codes(_posted(items=two)), ("uae_several_deliveries_unsupported",))
+        self._print(_posted(items=[_item(delivery_note="DN-1")]))
+
     def test_a_party_without_a_name_address_or_valid_trn_is_refused(self):
         nobody = {"customer": None, "customer_name": None, "tax_id": None,
                   "customer_address": None, "custom_uae_buyer_vat_registered": "No"}

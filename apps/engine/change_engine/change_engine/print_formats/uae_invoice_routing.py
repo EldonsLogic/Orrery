@@ -209,8 +209,14 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any]) -> dict[str, Any]:
         **{flag: answer(field) for flag, field in FLAG_FIELDS.items()},
     }
     if isinstance(invoice.get("buyer"), Mapping):
-        payload["buyer"] = {**_party(invoice["buyer"]),
-                            "vat_registered": answer(BUYER_REGISTERED_FIELD)}
+        buyer = _party(invoice["buyer"])
+        registered = answer(BUYER_REGISTERED_FIELD)
+        # Only the TRN the posted invoice carries: never the customer record's, read at print time
+        # (ADR-0142 point 8). Posting checked it against the stated registration.
+        trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
+        if registered is False and buyer["address"].get("country_code") != "AE":
+            trn = None  # a customer abroad answered not registered: a foreign VAT number is not a TRN
+        payload["buyer"] = {**buyer, "vat_number": trn, "vat_registered": registered}
     return payload
 
 
@@ -276,6 +282,14 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_item_discount_unsupported")
     if payload["totals"].get("apply_discount_on") == "Grand Total":
         codes.append("uae_discount_after_vat_unsupported")
+    # One date of supply cannot state an advance and the balance (Executive Regulation Art. 19) or
+    # several deliveries (Art. 59(6), (13)): refused until the lawyer says which dates to show.
+    if any(_nonzero(row, "allocated_amount") for row in _get_attr_or_key(doc, "advances") or []):
+        codes.append("uae_advance_allocated_unsupported")
+    notes = {str(note) for item in _get_attr_or_key(doc, "items") or []
+             if (note := _get_attr_or_key(item, "delivery_note"))}
+    if len(notes) > 1:
+        codes.append("uae_several_deliveries_unsupported")
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")

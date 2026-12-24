@@ -110,8 +110,8 @@ doc_events = {
     "Scheduled Job Type": {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"},
 }
 
-# CMP-046 (ADR-0142): a UAE company's invoice gets the default answers of its tax invoice facts on
-# every save before posting, and posting refuses a missing or contradicting fact. Added to the record
+# CMP-046 (ADR-0142): a UAE company's draft invoice gets the suggested answers of its tax invoice
+# facts on every draft save; posting fills nothing and refuses a missing or contradicting fact. Added to the record
 # event hooks of Sales Invoice above, which a second "Sales Invoice" key would replace.
 doc_events["Sales Invoice"].update({
     "validate": "change_engine.print_formats.uae_invoice_facts.fill_defaults",

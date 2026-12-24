@@ -1,12 +1,18 @@
 """The facts of a UAE tax invoice on the Sales Invoice itself (CMP-046 slice 2, ADR-0142).
 
-Six fields state what Art. 59 needs and the engine does not hold. This module:
+Six fields state what Art. 59 needs and the engine does not hold; a seventh, hidden, records which
+answers code suggested. This module:
 
-* defines them, and installs them on every site (``install_fields``, from a repeatable patch);
-* fills their defaults on a UAE company's draft invoice (``fill_defaults``, a ``validate`` hook),
-  and re-derives a default the user has not changed when the fact it rests on changes;
-* checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook) and
-  refuses posting, in the label catalogue's words, when one is missing or contradicts the invoice.
+* defines them, and installs them on every site (``install_fields``, from a patch that runs once per
+  site at install or migration; run it again with ``run-patch --force`` after a failure);
+* suggests defaults on a UAE company's draft invoice (``fill_defaults``, a ``validate`` hook that
+  acts only on a draft save, never on the save that posts). A default is given only where the
+  system knows the answer; every answer in doubt stays blank and must be given by a person. Only
+  answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
+  five are asked again when the customer changes or the invoice is an amendment;
+* checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
+  posting nothing is filled: a blank or contradicting answer refuses posting, in the label
+  catalogue's words.
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -15,8 +21,9 @@ document. Nothing here computes an amount (ADR-0031). The page reads the stored 
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Mapping
+from typing import Any
 
+from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -29,12 +36,20 @@ FLAG_FIELDS = {
 }
 ANSWER_FIELDS = (BUYER_REGISTERED_FIELD, *FLAG_FIELDS.values())
 ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
+# Hidden: one letter per answer, in ANSWER_FIELDS order. "c" code suggested the stored value,
+# "p" a person gave or cleared it, "-" nobody answered. Anything else reads as all "-".
+SOURCE_FIELD = "custom_uae_answer_source"
+_CODE, _PERSON, _NOBODY = "c", "p", "-"
+INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
 # The text answers. A blank option first: blank is "nobody answered", never "No".
 ANSWER_OPTIONS = "\nYes\nNo"
-# Defaults that rest on the customer address: "No" is not assumed for a recipient that may be abroad.
-_ADDRESS_FLAGS = (FLAG_FIELDS["reverse_charge"], FLAG_FIELDS["implementing_state_supply"])
 # Each field's label key in the catalogue (Arabic unreviewed, ADR-0033).
-LABEL_KEYS = {field: f"uae_field_{field.removeprefix('custom_uae_')}" for field in ALL_FIELDS}
+LABEL_KEYS = {field: f"uae_field_{field.removeprefix('custom_uae_')}" for field in INSTALLED_FIELDS}
+HELP_KEYS = {SUPPLY_DATE_FIELD: "uae_field_supply_date_help",
+             BUYER_REGISTERED_FIELD: "uae_field_buyer_vat_registered_help"}
+# Decree-Law Art. 67(1): the tax invoice is issued within 14 days of the date of supply. Past it, a
+# warning on the draft and at posting, never a refusal (ADR-0142 point 1).
+LATE_INVOICE_DAYS = 14
 
 
 class InvoiceFactsError(Exception):
@@ -42,37 +57,56 @@ class InvoiceFactsError(Exception):
 
 
 def field_definitions() -> list[dict[str, Any]]:
-    """The six Custom Field rows for Sales Invoice, labelled in English from the catalogue."""
+    """The seven Custom Field rows for Sales Invoice, labelled in English from the catalogue."""
     from .document_labels import DOCUMENT_LABELS
 
-    common = {"no_copy": 1, "print_hide": 1, "allow_on_submit": 0, "reqd": 0, "read_only": 0}
+    # "default": None, never "": an empty-text default makes the engine plan a MODIFY of the column
+    # at the next added field, which the DDL gate refuses (storage_not_additive). None also corrects
+    # a site that already holds "".
+    common = {"no_copy": 1, "print_hide": 1, "allow_on_submit": 0, "reqd": 0, "default": None}
     rows, after = [], "posting_date"
-    for field in ALL_FIELDS:
+    for field in INSTALLED_FIELDS:
         row = {**common, "fieldname": field, "label": DOCUMENT_LABELS[LABEL_KEYS[field]][1],
-               "insert_after": after}
-        row.update({"fieldtype": "Date"} if field == SUPPLY_DATE_FIELD
-                   else {"fieldtype": "Select", "options": ANSWER_OPTIONS, "default": ""})
+               "insert_after": after, "read_only": 0, "hidden": 0}
+        if field == SUPPLY_DATE_FIELD:
+            row["fieldtype"] = "Date"
+        elif field == SOURCE_FIELD:
+            row.update({"fieldtype": "Data", "read_only": 1, "hidden": 1})
+        else:
+            row.update({"fieldtype": "Select", "options": ANSWER_OPTIONS})
+        if field in HELP_KEYS:
+            row["description"] = DOCUMENT_LABELS[HELP_KEYS[field]][1]
         rows.append(row)
         after = field
     return rows
 
 
 def install_fields(fm: Any) -> None:
-    """Create or update the fields, then check what the engine holds. Safe to run again; raises
-    ``InvoiceFactsError`` when a field is missing or differs after the write. The caller commits."""
+    """Create or update the fields, sync the table, then check what the engine holds. Safe to run
+    again; raises ``InvoiceFactsError`` when the accounting app is missing (before any write), or
+    when a field or column is missing or differs after the write. The caller commits."""
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
+    if not fm.db.table_exists("Sales Invoice"):
+        raise InvoiceFactsError("no table for Sales Invoice; the accounting app must be installed first")
     wanted = field_definitions()
     create_custom_fields({"Sales Invoice": wanted}, update=True)
+    # Every time: the field records commit before the table change, so a run whose table change
+    # failed leaves records that the next run would find and skip, with no columns.
+    fm.db.updatedb("Sales Invoice")
     fm.clear_cache(doctype="Sales Invoice")
     meta = fm.get_meta("Sales Invoice")
     for row in wanted:
         held = meta.get_field(row["fieldname"])
         if held is None:
             raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} is missing after install")
-        for key in ("fieldtype", "options", "no_copy", "allow_on_submit"):
+        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only"):
             if (getattr(held, key, None) or 0) != (row.get(key) or 0):
                 raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} has a different {key}")
+        if getattr(held, "default", None) is not None:  # "" too: see field_definitions
+            raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} has a default")
+        if not fm.db.has_column("Sales Invoice", row["fieldname"]):
+            raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} has no column")
 
 
 def _frappe() -> Any:
@@ -92,21 +126,47 @@ def _is_note(doc: Any) -> bool:
 
 
 def _address_in_uae(fm: Any, address: Any) -> bool:
-    """Read only to choose a default, never printed from here. A missing address is not the UAE."""
+    """Read only to choose a default or a check, never printed from here. Missing is not the UAE."""
     return bool(address) and _country_to_iso(fm.db.get_value("Address", address, "country")) == "AE"
 
 
-def defaults(tax_id: Any, address_in_uae: bool) -> dict[str, str]:
-    """The default answers (ADR-0142 point 1). The supply date has none: it stays blank."""
-    values = {BUYER_REGISTERED_FIELD: "Yes" if str(tax_id or "").strip() else "No"}
-    for field in FLAG_FIELDS.values():
-        values[field] = "" if field in _ADDRESS_FLAGS and not address_in_uae else "No"
-    return values
+def registered_default(tax_id: Any, billing_in_uae: bool) -> str:
+    """``Yes`` only with a TRN on file and a UAE billing address, otherwise blank (ADR-0142 point 1).
+
+    Never ``No``: no TRN on file is not proof that the buyer is not registered, and a foreign VAT
+    number can look like a TRN (a Saudi one is also 15 digits)."""
+    return "Yes" if str(tax_id or "").strip() and billing_in_uae else ""
+
+
+def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool) -> dict[str, str]:
+    """The four special cases (ADR-0142 point 1). Every answer in doubt stays blank.
+
+    * Reverse charge: ``No`` only when the buyer is answered not registered and both the billing
+      and the delivery address are in the UAE. Between two UAE registrants it is ordinary trade for
+      named goods (Decree-Law Art. 48(3), (8)); for a buyer abroad the place of supply decides.
+    * Implementing State: ``No`` only when both addresses are in the UAE (Art. 27(3), Art. 66).
+    * Raised by the buyer, agent: ``No``; a Sales Invoice is the supplier's own, and the engine has
+      no agent record for a sale.
+    """
+    domestic = billing_in_uae and delivery_in_uae
+    return {
+        FLAG_FIELDS["reverse_charge"]: "No" if buyer_answer == "No" and domestic else "",
+        FLAG_FIELDS["raised_by_buyer"]: "No",
+        FLAG_FIELDS["agent_supply"]: "No",
+        FLAG_FIELDS["implementing_state_supply"]: "No" if domestic else "",
+    }
+
+
+def _raw(doc: Any, field: str) -> str:
+    """The stored text, stripped; any other value as its text. None is blank."""
+    raw = _get_attr_or_key(doc, field) if doc is not None else None
+    return "" if raw is None else str(raw).strip()
 
 
 def _answer(doc: Any, field: str) -> str:
-    raw = _get_attr_or_key(doc, field)
-    return raw.strip() if isinstance(raw, str) and raw.strip() in ("Yes", "No") else ""
+    """``Yes`` or ``No`` exactly; any other value (``yes``, ``1``, a word in Arabic) is not an answer."""
+    raw = _raw(doc, field)
+    return raw if raw in ("Yes", "No") else ""
 
 
 def _set(doc: Any, field: str, value: str) -> None:
@@ -116,51 +176,96 @@ def _set(doc: Any, field: str, value: str) -> None:
         setattr(doc, field, value)
 
 
-def _apply_defaults(fm: Any, doc: Any) -> None:
-    new = defaults(_get_attr_or_key(doc, "tax_id"),
-                   _address_in_uae(fm, _get_attr_or_key(doc, "customer_address")))
+def _sources(doc: Any) -> dict[str, str]:
+    raw = _raw(doc, SOURCE_FIELD)
+    if len(raw) != len(ANSWER_FIELDS) or set(raw) - {_CODE, _PERSON, _NOBODY}:
+        raw = _NOBODY * len(ANSWER_FIELDS)
+    return dict(zip(ANSWER_FIELDS, raw))
+
+
+def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
+    """Renew the answers code suggested; keep the ones a person gave or cleared. With ``fill`` off
+    (the save that posts) a suggestion whose facts changed is only cleared, never replaced."""
+    source = _sources(doc)
     before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
-    old: Mapping[str, str] = {}
-    if before is not None:
-        old = defaults(_get_attr_or_key(before, "tax_id"),
-                       _address_in_uae(fm, _get_attr_or_key(before, "customer_address")))
-    for field, value in new.items():
-        current = _answer(doc, field)
-        # Blank, or still the default of the facts before this save: the user has not changed it.
-        if not current or (field in old and current == old[field]):
-            _set(doc, field, value)
+    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all five again.
+    restart = ((before is not None and _raw(before, "customer") != _raw(doc, "customer"))
+               or (before is None and bool(_get_attr_or_key(doc, "amended_from"))))
+    tax_id = _get_attr_or_key(doc, "tax_id")
+    billing = _address_in_uae(fm, _get_attr_or_key(doc, "customer_address"))
+    delivery = _address_in_uae(fm, _get_attr_or_key(doc, "shipping_address_name"))
+    for field in ANSWER_FIELDS:  # the buyer's answer first: the reverse-charge default rests on it
+        current = _raw(doc, field)
+        if restart:
+            current, source[field] = "", _NOBODY
+            _set(doc, field, "")
+        elif source[field] == _CODE and before is not None and current != _raw(before, field):
+            source[field] = _PERSON  # changed or cleared by a person since code wrote it
+        elif source[field] != _CODE and current:
+            source[field] = _PERSON  # given by a person, in any spelling: left for the check
+        if source[field] == _PERSON:
+            continue
+        new = (registered_default(tax_id, billing) if field == BUYER_REGISTERED_FIELD
+               else flag_defaults(_answer(doc, BUYER_REGISTERED_FIELD), billing, delivery)[field])
+        if fill:
+            _set(doc, field, new)
+            source[field] = _CODE if new else _NOBODY
+        elif source[field] == _CODE and new != current:
+            _set(doc, field, "")
+            source[field] = _NOBODY
+    _set(doc, SOURCE_FIELD, "".join(source[field] for field in ANSWER_FIELDS))
+
+
+def _warn_if_late(fm: Any, doc: Any) -> None:
+    """Art. 67(1): a warning, never a refusal, when the invoice is dated more than 14 days after
+    the date of supply. Nothing is changed."""
+    supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
+    posted = _as_date(_get_attr_or_key(doc, "posting_date"))
+    if supplied and posted and (posted - supplied).days > LATE_INVOICE_DAYS and hasattr(fm, "msgprint"):
+        from .document_labels import DOCUMENT_LABELS
+
+        fm.msgprint(DOCUMENT_LABELS["uae_invoice_late_after_supply"][1])
 
 
 def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
-    """``validate`` hook: fill the defaults of a UAE company's invoice before it is posted."""
+    """``validate`` hook: suggest the defaults on a UAE company's draft. The save that posts runs
+    ``validate`` with docstatus 1, and an invoice inserted already posted too: neither is filled,
+    so posting refuses a blank instead of taking an answer nobody saw (ADR-0142 point 1). On that
+    save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
-    if (_get_attr_or_key(doc, "docstatus") or 0) not in (0, 1) or _is_note(doc):
+    docstatus = _get_attr_or_key(doc, "docstatus") or 0
+    if docstatus not in (0, 1) or _is_note(doc):
         return
     if not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         return
     if not _has_fields(doc):
         return  # refused at posting
-    _apply_defaults(fm, doc)
+    _apply_defaults(fm, doc, fill=docstatus == 0)
+    if docstatus == 0:
+        _warn_if_late(fm, doc)
 
 
 def _has_fields(doc: Any) -> bool:
     meta = getattr(doc, "meta", None)
     if meta is None:
-        return isinstance(doc, dict) and all(field in doc for field in ALL_FIELDS)
-    return all(meta.has_field(field) for field in ALL_FIELDS)
+        return isinstance(doc, dict) and all(field in doc for field in INSTALLED_FIELDS)
+    return all(meta.has_field(field) for field in INSTALLED_FIELDS)
 
 
 def _as_date(value: Any) -> date | None:
-    if isinstance(value, date):
-        return value
+    """A date or a canonical ISO date text, as the print reads it; a timestamp is not a date."""
+    if value in (None, ""):
+        return None
     try:
-        return date.fromisoformat(str(value)) if value not in (None, "") else None
-    except ValueError:
+        return date.fromisoformat(canonical_date(value))
+    except (HijriDateError, TypeError, ValueError):
         return None
 
 
-def posting_refusals(doc: Any) -> list[str]:
-    """Catalogue codes of what the stored facts lack or contradict; empty when they may be posted."""
+def posting_refusals(doc: Any, buyer_in_uae: bool = True) -> list[str]:
+    """Catalogue codes of what the stored facts lack or contradict; empty when they may be posted.
+    ``buyer_in_uae``: the billing address is in the UAE. A customer abroad may be answered ``No``
+    with a foreign VAT number on file; the page does not print that number as a TRN."""
     if not _has_fields(doc):
         return ["uae_invoice_facts_not_installed"]
     codes = []
@@ -178,28 +283,39 @@ def posting_refusals(doc: Any) -> list[str]:
         codes.append("uae_buyer_registration_missing")
     elif registered == "Yes" and not trn:
         codes.append("uae_buyer_trn_missing")
-    elif registered == "No" and trn:
+    elif registered == "No" and trn and buyer_in_uae:
         codes.append("uae_buyer_trn_unexpected")
-    if any(not _answer(doc, field) for field in FLAG_FIELDS.values()):
+    if missing_special_cases(doc):
         codes.append("uae_special_cases_missing")
     return codes
 
 
+def missing_special_cases(doc: Any) -> list[str]:
+    """The special-case fields without a ``Yes`` or ``No``, in their order."""
+    return [field for field in FLAG_FIELDS.values() if not _answer(doc, field)]
+
+
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
-    """``before_submit`` hook: fill the defaults once more, then refuse posting with every reason."""
+    """``before_submit`` hook: refuse posting with every reason. Nothing is filled here."""
     fm = frappe_module or _frappe()
     if _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         return
-    if _has_fields(doc):
-        _apply_defaults(fm, doc)
-    codes = posting_refusals(doc)
+    codes = posting_refusals(doc, _address_in_uae(fm, _get_attr_or_key(doc, "customer_address")))
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
         # English only: the Arabic waits for the native review (ADR-0033), as in the router.
-        fm.throw(" ".join(DOCUMENT_LABELS[code][1] for code in dict.fromkeys(codes)))
+        words = []
+        for code in dict.fromkeys(codes):
+            text = DOCUMENT_LABELS[code][1]
+            if code == "uae_special_cases_missing":  # name each blank field
+                text += " (" + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[f]][1] for f in missing_special_cases(doc)) + ")"
+            words.append(text)
+        fm.throw(" ".join(words))
+    _warn_if_late(fm, doc)
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLY_DATE_FIELD",
-           "check_before_posting", "defaults", "field_definitions", "fill_defaults",
-           "install_fields", "posting_refusals"]
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
+           "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
+           "flag_defaults", "install_fields", "missing_special_cases", "posting_refusals",
+           "registered_default"]

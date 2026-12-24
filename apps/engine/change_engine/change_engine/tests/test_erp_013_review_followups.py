@@ -122,12 +122,21 @@ def test_all_name_text_fields_refuse_twins(backend, entity, row_base, field, bas
 
 
 @pytest.mark.parametrize("mark", ["\u200c", "\u200d", "\u200e", "\u200f", "\u061c"])
-def test_arabic_names_with_safe_marks_and_single_inner_spaces_pass(backend, mark):
+def test_arabic_names_with_marks_are_refused_and_single_inner_spaces_pass(backend, mark):
     importer = OpeningImporter(backend)
-    acct_ar = f"{mark}الصندوق الرئيسي"
-    cust_ar = f"شركة{mark} النور للتجارة"
+    # Q-556: a name carrying one of the five marks is refused; nothing is stored.
+    for entity, row in (
+        ("Account", {"account_name": f"{mark}الصندوق الرئيسي", "account_type": "Other"}),
+        ("Customer", {"customer_name": f"شركة{mark} النور للتجارة"}),
+        ("Supplier", {"supplier_name": f"مورد{mark} الخليج"}),
+        ("Item", {"item_code": "SKU-1", "item_name": f"صنف{mark} قياسي ممتاز"}),
+    ):
+        refuses(importer, batch({entity: [row]}, batch_id="marked"), "IMP-SCHEMA")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
+    acct_ar = "الصندوق الرئيسي"
+    cust_ar = "شركة النور للتجارة"
     supp_en = "Gulf Trading Partners"
-    item_ar = f"صنف{mark} قياسي ممتاز"
+    item_ar = "صنف قياسي ممتاز"
     datasets = {
         "Account": [
             {"account_name": acct_ar, "account_type": "Other"},
@@ -143,14 +152,14 @@ def test_arabic_names_with_safe_marks_and_single_inner_spaces_pass(backend, mark
     assert stored[("Account", '["account_name","Petty Cash Account"]')]["account_name"] == "Petty Cash Account"
     assert stored[("Customer", '["customer_name","شركة النور للتجارة"]')]["customer_name"] == cust_ar
     assert stored[("Supplier", '["supplier_name","Gulf Trading Partners"]')]["supplier_name"] == supp_en
-    assert stored[("Item", '["item_code","SKU-1"]')]["item_name"] == item_ar
-    # Two name-fallback keys differing only by a safe Arabic mark still collide as IMP-DUPLICATE.
+    assert stored[("Item", '["item_code","sku-1"]')]["item_name"] == item_ar
+    # A marked twin of a name is refused by the mark itself, before any key comparison.
     refuses(importer, batch({
         "Account": [
             {"account_name": "النقدية بالصندوق", "account_type": "Other"},
             {"account_name": f"{mark}النقدية بالصندوق", "account_type": "Other"},
         ],
-    }, batch_id="dup-mark"), "IMP-DUPLICATE")
+    }, batch_id="dup-mark"), "IMP-SCHEMA")
 
 
 def test_apply_mid_call_auth_revocation_logs_imp_auth_without_secrets(backend, monkeypatch):
@@ -440,7 +449,7 @@ def test_name_fields_refuse_nfc_twins_and_accept_common_arabic(backend):
         {"customer_code": "C-AR5", "customer_name": "إبراهيم"},
         {"customer_code": "C-AR6", "customer_name": "آل"},
         {"customer_code": "C-AR7", "customer_name": "شركـة النور"},
-        {"customer_code": "C-AR8", "customer_name": "شركة\u200c\u200d\u200e\u200f\u061c الأمل"},
+        {"customer_code": "C-AR8", "customer_name": "شركة الأمل"},
         {"customer_code": "C-FW", "customer_name": "Ｃａｓｈ"},
     ]
     assert apply(importer, batch({"Customer": arabic_customers}, batch_id="nfc-ok"))["status"] == "applied"

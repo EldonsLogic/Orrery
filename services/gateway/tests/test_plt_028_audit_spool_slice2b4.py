@@ -218,8 +218,8 @@ class ComparisonTests(Case):
         Path(self.db).write_bytes(old)
         s = self.start(store=fake)
         self.assert_open(s, compared=False)
-        s.write_intent("w1", "t2", FIELDS)
-        s.write_outcome("w1", OK)  # head 4 again, with other records
+        s.write_intent("w0", "t2", FIELDS)  # not `w1`, which `assert_mismatch` uses next
+        s.write_outcome("w0", OK)  # head 4 again, with other records
         self.answers(fake)
         self.assert_mismatch(s, "watermark_chain_differs")
         self.reset(s)
@@ -565,6 +565,7 @@ def _child(directory: str, point: str, down: str) -> None:
     store_module.STORE_RETRY_SECONDS = 0.0
     fake = FakeAuditStore(*[at(0, ZERO, 9, OTHER)] if mismatch else [], down=down == "down")
     fake.on_call = lambda: fake.calls[1:] and setattr(fake, "down", False)  # it answers the second time
+    base.issue_on_use().start()
     with base.roomy_volume():
         SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=base.FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS, store=fake)

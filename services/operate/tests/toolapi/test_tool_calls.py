@@ -942,9 +942,8 @@ def test_audit_caps_caller_strings(parts):
     svc, eng, auth, audit, *_ = parts
     svc.call(req(tool="x" * 5000, idempotency_key="y" * 5000, session_id="z" * 5000, role_ids=("r" * 5000,) * 500))
     for r in audit.records:
-        assert len(r.get("role_ids", [])) <= 50
-        assert all(len(str(v)) <= 300 for k, v in r.items() if k != "role_ids")
-        assert all(len(x) <= 70 for x in r.get("role_ids", []))
+        assert all(len(str(v)) <= 300 for k, v in r.items() if k != "claimed_role_ids")
+        assert len(r.get("claimed_role_ids", [])) <= 50 and all(len(x) <= 70 for x in r.get("claimed_role_ids", []))
 
 
 def test_final_audit_write_retried_once(parts):

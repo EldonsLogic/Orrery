@@ -1,6 +1,6 @@
 # Tool API
 
-Version: 0.6.0
+Version: 0.7.0
 Status: draft
 Owner: eldon
 
@@ -41,12 +41,12 @@ The generator emits these fields in addition to the format above ([ADR-0037](../
 | `requires.roles` | every tool | Sorted role ids that may call the tool (from the Blueprint permissions). |
 | `requires.scopes_by_role` | every tool | The Blueprint scope of each of those roles; the gateway applies it per caller (section 4, step 4). |
 | `requires_by_value` | `report.run`, `metric.query` | `{argument, roles: {value: [role ids]}}`: which roles may pass each enum value of `argument` (`report_id` or `metric`). |
-| `field_access` | entity tools | `{hidden_by_role: {role: [field ids]}, read_only_by_role: {role: [field ids]}}`, from `hiddenFields`, `readOnlyFields` and `visibleToRoles`. |
+| `field_access` | entity tools | `{hidden_by_role: {role: [field ids]}, read_only_by_role: {role: [field ids]}}`, from `hiddenFields`, `readOnlyFields` and `visibleToRoles`. Since 0.7.0 ([ADR-0153](../docs/decisions/ADR-0153-who-may-call-which-tool.md), Proposed) a rule on the entity of a child table's rows is listed on the parent's tools as `<relation>.<field>` (`lines.unit_price`). A rule for a field the entity does not have gives no tool set (`TAPI-REF-001`). |
 | `approval.rules`, `approval.conditional`, `approval.approver_roles`, `approval.self_approval`, `approval.agent_required` | tools with `approval` | All matching rule ids, whether any has conditions, the approver roles of their steps, whether self-approval is allowed, and whether an agent caller always needs human approval. `approval.rule` stays the first rule id. `approval.per_transition` is `true` on `transition` tools: the per-transition `approval` decides. |
 | `transitions[]` | `<entity>.transition`, `<entity>.transition_<id>` | One entry per Blueprint transition in that tool: `id`, `from`, `to`, `kind` (`advance`, `approve`, `reject`, `cancel`, `reversal`, `cancel_draft`), `labels`, `risk_class`, `agent_creatable`, `allowed_roles`, `approval`, `guards`, and the inputs the checker recomputes from: `from_state_kind`, `to_state_kind`, `approval_step`, `declared_kind` (the Blueprint `transitions[].kind` or null). The tool's `risk_class` is the riskiest transition. The `transition_id` enum lists exactly these ids. |
 
 ### 1.2 Definition set
-The stored set is `{toolApiVersion, blueprintRevision, registry, manifests, contentHash, tools}`. `toolApiVersion` is the set format, `0.2.0` since `manifests` was added. `registry` is `{source, sha256}` of the L0 registry or null; `manifests` is `{components: ["id@version"], sha256}` of the manifest risk-class declarations used, or null. The checker needs the same registry and manifests to recheck a set (`TAPI-REGISTRY-003`, `TAPI-MANIFEST-003`).
+The stored set is `{toolApiVersion, blueprintRevision, registry, manifests, contentHash, tools}`. `toolApiVersion` is the set format, `0.3.0` since `field_access` names the fields of rows; a set in an older format is refused (`TAPI-SHAPE-003`). `registry` is `{source, sha256}` of the L0 registry or null; `manifests` is `{components: ["id@version"], sha256}` of the manifest risk-class declarations used, or null. The checker needs the same registry and manifests to recheck a set (`TAPI-REGISTRY-003`, `TAPI-MANIFEST-003`).
 
 ## 2. Naming
 - Pattern `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`: `<entity or domain>.<verb>`, matched in full (a trailing newline is refused), at most 64 characters (since 0.5.0, ADR-0128). Names are unique after trimming and lower-casing (`TAPI-NAME-001`); the generator refuses a Blueprint whose tool name would be longer (`TAPI-NAME-004`).
@@ -106,7 +106,7 @@ Executed by the tool API gateway in Part 4, before anything reaches the engine:
    - Status: (The store is not built; no code reads it before its design ADR is Accepted, ADR-0060 item 15.) (Known prototype bug: CE-SEC-001.)
 3. Check `requires.permission` against the Blueprint role permissions. Failure to load roles = **deny** (fail closed). (CE-SEC-002.)
 4. Apply scope (branch, warehouse, own records) as a filter on every read and a check on every write.
-5. Check field-level `hiddenFields` and `readOnlyFields`.
+5. Check field-level `hiddenFields` and `readOnlyFields`, on the record and on the rows inside it, in arguments, filters, order and results. A field hidden by one of the caller's roles that may read the entity is hidden in every answer.
 6. Evaluate approval rules. If one matches, create a pending approval instead of executing.
 7. Check rate and budget limits.
 8. Execute against the engine with the **user's own permissions**, not a service account that can do more.
@@ -189,7 +189,7 @@ A business failure may add a `domain` block. The top-level `code`, `message_key`
 `stale_approval_state` ties to the action-policy record revision: the record changed after approval was requested, so the approval must be re-reviewed. Decision: [ADR-0036](../docs/decisions/ADR-0036-tool-api-domain-errors.md).
 
 ## 8. Audit fields (every call, success or failure)
-`audit_id`, `ts`, `tenant_id`, `user_id`, `role_ids`, `session_id`, `chat_turn_id`, `agent_id` (if any), `tool`, `tool_version`, `blueprint_revision`, `idempotency_key`, `arguments_hash` and redacted arguments, `status`, `error_code`, `approval_id`, `model_id` and `prompt_version` that proposed the call, `latency_ms`, `engine_refs` (ids of records touched). Written to the event stream as `tool.called` ([events.md](events.md)); immutable.
+`audit_id`, `ts`, `tenant_id`, `user_id`, `role_ids` (the roles loaded in section 4 step 2, empty when none were), `claimed_role_ids` (what the request said; it decides nothing), `session_id`, `chat_turn_id`, `agent_id` (if any), `tool`, `tool_version`, `blueprint_revision`, `idempotency_key`, `arguments_hash` and redacted arguments, `status`, `error_code`, `approval_id`, `model_id` and `prompt_version` that proposed the call, `latency_ms`, `engine_refs` (ids of records touched). Written to the event stream as `tool.called` ([events.md](events.md)); immutable.
 
 ## 9. Rate and budget limits
 - Per user, per tool, per tenant (token buckets). Defaults in `limits`, overridable by plan entitlements.

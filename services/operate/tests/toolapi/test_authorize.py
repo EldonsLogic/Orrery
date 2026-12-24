@@ -1,32 +1,21 @@
 """OPR-004: ways around the authorizer, tried one by one through the call service. Made-up data.
 
-Each guard in `authorize.py` and `controlplane.py` has a test here or in the table test that fails without it."""
+Each guard in `authorize.py` and `controlplane.py` has a test that fails without it: here, in `test_authorize_fields.py`,
+`test_authorize_agents.py` or in the table test."""
 import copy
 import dataclasses
 import re
 
 import pytest
-from authz_world import FLAG, World, args_for, code
+from authz_world import World, args_for, code
 
-from featureflags import FlagDef
 from identity import TenantState
 from identity.models import TenantStatus
-from toolapi.authorize import CODES, AppliedPlan, Denied, RecordFacts, ToolAuthorizer
+from toolapi.authorize import CODES, AppliedPlan, Denied, RecordFacts
 from toolapi.calls import ToolCallService
-from toolapi.controlplane import ControlPlaneAccess
 from toolapi.errors import _FORBIDDEN, refusal_text
 
 JED = ("branch_jeddah",)
-
-
-class Switch:
-    def __init__(self, answer=False):
-        self.answer = answer
-
-    def engaged(self, tenant_id, agent_id):
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
 
 
 @pytest.fixture
@@ -61,10 +50,12 @@ def move(rid, tid="cancel_draft"):
 def test_a_role_written_into_the_request_gives_nothing(w):
     r = w.call("rep", "purchase_order.list", {}, role_ids=("owner", "general_manager"))
     assert code(r) == "permission_denied" and w.data.calls == []
-    assert w.audit.records[-1]["roles_loaded"] is False
+    rec = w.audit.records[-1]
+    assert (rec["roles_loaded"], rec["role_ids"], rec["claimed_role_ids"]) == (False, [], ["owner", "general_manager"])
     ok = w.call("rep", "customer.get", {"id": "MINE"}, role_ids=("owner",))
     assert code(ok) == "ok" and "credit_limit" not in ok["result"]
-    assert w.audit.records[-1]["role_ids"] == ["sales_rep"] and w.audit.records[-1]["roles_loaded"] is True
+    rec = w.audit.records[-1]
+    assert (rec["roles_loaded"], rec["role_ids"], rec["claimed_role_ids"]) == (True, ["sales_rep"], ["owner"])
 
 
 def test_another_persons_user_id_is_refused(w):
@@ -219,20 +210,9 @@ def test_a_customer_named_on_an_order_must_be_the_callers_too(w):
 
 def test_a_record_named_in_a_line_is_checked(w):
     args = order(w)
-    args["lines"][0] = {**args["lines"][0], "item": "HERS"}
+    args["lines"][0] = {**args["lines"][0], "item": "FOREIGN"}
     r = w.call("rep", "sales_order.create", args)
     assert code(r) == "not_found" and r["error"]["details"]["fields"] == ["/lines/0/item"] and w.data.calls == []
-
-
-def test_shared_lists_are_read_whole_only_when_named_as_shared(bp, tmp_path):
-    for i, (shared, want) in enumerate((((), "not_found"), (("item", "price_list"), "ok"))):
-        (tmp_path / str(i)).mkdir()
-        world = World(bp, tmp_path / str(i), shared=shared)
-        world.member("rep", "sales_rep")
-        world.data.put("customer", "MINE", owner="rep")
-        world.data.put("item", "PEN", owner="boss")
-        args = args_for(world.tool("sales_order.create"), JED, lambda e: "PEN" if e == "item" else "MINE")
-        assert code(world.call("rep", "sales_order.create", args)) == want
 
 
 def test_only_who_holds_the_move_for_that_record_cancels(w):
@@ -288,6 +268,32 @@ def test_a_transfer_needs_both_warehouses(bp, tmp_path):
     world.data.put("stock_transfer", "ST-3")
     got = [code(world.call("keeper", "stock_transfer.get", {"id": f"ST-{i}"})) for i in (1, 2, 3)]
     assert got == ["not_found", "ok", "not_found"]
+
+
+def test_a_keeper_does_not_put_a_record_at_another_branch(bp, tmp_path):
+    """A stock note with a warehouse and a branch: the branch is the one above the keeper's own warehouse."""
+    next(r for r in bp["roles"] if r["id"] == "warehouse_keeper")["scope"]["values"] = ["wh_riyadh"]
+    fields = next(e for e in bp["entities"] if e["id"] == "stock_transfer")["fields"]
+    source = next(f for f in fields if f["id"] == "source_warehouse")
+    option = source["options"][0]
+    source["options"] = [*source["options"], {**option, "value": "hq_riyadh"}]
+    fields.append({**copy.deepcopy(source), "id": "branch", "required": False,
+                   "options": [{**option, "value": v} for v in ("hq_riyadh", "branch_jeddah")]})
+    world = World(bp, tmp_path)
+    world.member("keeper", "warehouse_keeper")
+    world.data.put("item", "PEN")
+    world.data.put("stock_transfer", "ST", places=("wh_riyadh",))
+    new = args_for(world.tool("stock_transfer.create"), ("wh_riyadh",), lambda e: "PEN")
+    change = args_for(world.tool("stock_transfer.update"), rid="ST")
+    for name, base in (("create", new), ("update", change)):
+        away = world.call("keeper", f"stock_transfer.{name}", {**base, "branch": "branch_jeddah"})
+        assert code(away) == "permission_denied" and away["error"]["details"]["fields"] == ["/branch"]
+        # a field for a warehouse that names the whole branch would take the record out of every keeper's hands
+        high = world.call("keeper", f"stock_transfer.{name}", {**base, "source_warehouse": "hq_riyadh"})
+        assert code(high) == "permission_denied" and high["error"]["details"]["fields"] == ["/source_warehouse"]
+        assert world.data.calls == []
+    for name, base in (("create", new), ("update", change)):
+        assert code(world.call("keeper", f"stock_transfer.{name}", {**base, "branch": "hq_riyadh"})) == "ok"
 
 
 def test_assigned_records(bp, tmp_path):
@@ -399,56 +405,6 @@ def test_a_report_needs_the_scope_of_the_whole_company(bp, tmp_path):
     world.member("rep", "sales_rep")
     assert code(world.call("rep", "report.run", {"report_id": "my_orders"})) == "permission_denied"
     assert why(world) == "scope_not_provable" and world.data.calls == []
-
-
-# ---- switches -----------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("flag", [None, FlagDef(FLAG, category="agent_authority"), FlagDef(FLAG, "rollout")])
-def test_the_flag_starts_off(bp, tmp_path, flag):
-    world = World(bp, tmp_path, flag=flag)
-    world.member("boss", "owner")
-    world.data.put("customer", "C")
-    assert code(world.call("boss", "customer.get", {"id": "C"})) == "permission_denied" and why(world) == "switched_off"
-
-
-@pytest.mark.parametrize("answer", ["yes", 1, None, OSError("down")])
-def test_only_an_exact_yes_of_the_flag_counts(w, answer):
-    class Flags:
-        def is_enabled(self, ctx, key):
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-
-    w.authorizer = ToolAuthorizer(access=ControlPlaneAccess(w.identity, Flags()), plans=w.plans.__getitem__, records=w.data)
-    assert code(w.make_service(w.tools).call(w.req("boss", "customer.get", {"id": "MINE"}))) == "permission_denied"
-
-
-@pytest.mark.parametrize("ports,agent_id,ok", [
-    (dict(kill_switch=Switch(), agent_may=lambda *a: True), "agent-1", True),
-    (dict(kill_switch=Switch(), agent_may=lambda *a: True), "", False),
-    (dict(kill_switch=Switch(True), agent_may=lambda *a: True), "agent-1", False),
-    (dict(kill_switch=Switch(None), agent_may=lambda *a: True), "agent-1", False),
-    (dict(kill_switch=Switch(OSError("down")), agent_may=lambda *a: True), "agent-1", False),
-    (dict(agent_may=lambda *a: True), "agent-1", False),
-    (dict(kill_switch=Switch()), "agent-1", False),
-    (dict(kill_switch=Switch(), agent_may=lambda *a: "yes"), "agent-1", False),
-    (dict(kill_switch=Switch(), agent_may=lambda *a: False), "agent-1", False)])
-def test_an_agent_needs_a_name_a_released_switch_and_its_own_grant(bp, tmp_path, ports, agent_id, ok):
-    world = World(bp, tmp_path, **ports)
-    world.member("boss", "owner")
-    world.data.put("customer", "C")
-    r = world.call("boss", "customer.get", {"id": "C"}, agent_class=True, agent_id=agent_id)
-    assert code(r) == ("ok" if ok else "permission_denied") and bool(world.data.calls) is ok
-    assert code(world.call("boss", "customer.get", {"id": "C"})) == "ok"  # the person is not stopped with the agent
-
-
-def test_an_agent_never_does_more_than_the_person_it_works_for(bp, tmp_path):
-    world = World(bp, tmp_path, kill_switch=Switch(), agent_may=lambda *a: True)
-    world.member("rep", "sales_rep")
-    world.data.put("customer", "HERS", owner="rep2")
-    kw = dict(agent_class=True, agent_id="agent-1")
-    assert code(world.call("rep", "customer.get", {"id": "HERS"}, **kw)) == "not_found"
-    assert code(world.call("rep", "payment.list", {}, **kw)) == "permission_denied"
-    assert world.audit.records[-1]["agent_id"] == "agent-1"
 
 
 # ---- the edges of the port ----------------------------------------------------------------------------------------------

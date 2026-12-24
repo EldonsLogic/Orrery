@@ -11,12 +11,14 @@ the engine, authorizer, audit sink and store are injected, so nothing here reach
 The engine port gets the caller's tenant and user, never a service identity. An engine failure is stored as the
 outcome and never re-sent (ADR-0069 4.2).
 
-Engine port duties (no port is built yet; no route may run before both hold):
-- Scope: the tool the port gets holds only the caller's roles; the port applies their `requires.scopes_by_role` to every
+Engine port duties (no port is built yet; no route may run before all hold):
+- Reads: the tool the port gets holds only the caller's roles; the port applies their `requires.scopes_by_role` to every
   read. Rows outside it refuse the whole answer here.
-- Moves: a move runs only when the record is in the move's `from` state (the narrowed `transitions[0]["from"]`)
-  and at the call's `expected_version`, checked atomically with the write; otherwise nothing is written and the port
-  raises `EngineRefused`. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
+- Writes: every write to a stored record checks, atomically with the write, that the record is still inside the caller's
+  scope and at the call's `expected_version`. A record can leave the scope between the last check here and the write.
+- Moves: a move also needs the record to be in the move's `from` state (the narrowed `transitions[0]["from"]`), in the
+  same atomic check. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
+A check that fails writes nothing and raises `EngineRefused`.
 
 Taint on a move (Q-919, interim): judged on the riskier of the move and its tool, as contract section 4.1 names tools."""
 from __future__ import annotations
@@ -88,6 +90,10 @@ def _schema_fields(tool: dict, args: dict) -> list[str]:
 
 def _cap(v, n=200):
     return v if not isinstance(v, str) or len(v) <= n else v[:n] + "..."
+
+
+def _ids(ids) -> list:
+    return [_cap(x, 64) for x in tuple(ids or ())[:50]]
 
 
 def _unknown() -> dict:
@@ -207,7 +213,7 @@ class ToolCallService:
         tool = self._tools.get(req.tool) if isinstance(req.tool, str) else None
         ahash = None
         seen: dict = {}  # for the audit record only: the caller's loaded roles, or the closed word of a denial
-        # role_ids is audit-only: anything but a list or tuple of text is refused before the engine, and the record gets none
+        # claimed roles, for the audit record only: anything but a list or tuple of text is refused, and the record gets none
         roles_ok = isinstance(req.role_ids, (list, tuple)) and all(isinstance(x, str) for x in req.role_ids)
         if not roles_ok:
             req = dataclasses.replace(req, role_ids=())
@@ -245,8 +251,9 @@ class ToolCallService:
 
     def _record(self, req, tool, resp, audit_id, ahash, t0, seen) -> dict:
         rec = {"audit_id": audit_id, "ts": t0, "tenant_id": req.tenant_id, "user_id": req.user_id,
-               "role_ids": [_cap(x, 64) for x in list(seen.get("role_ids") or req.role_ids or ())[:50]],
-               "roles_loaded": "role_ids" in seen, "denied_by": seen.get("denied_by"), "agent_id": _cap(req.agent_id, 64),
+               "role_ids": _ids(seen.get("role_ids")), "roles_loaded": "role_ids" in seen,
+               "claimed_role_ids": _ids(req.role_ids),  # what the request said about itself; it decides nothing
+               "denied_by": seen.get("denied_by"), "agent_id": _cap(req.agent_id, 64),
                "session_id": req.session_id, "tool": req.tool,
                "tool_version": (tool or {}).get("version"), "blueprint_revision": ((tool or {}).get("source") or {}).get("blueprint_revision"),
                "idempotency_key": req.idempotency_key, "arguments_hash": ahash, "agent_class": req.agent_class, "tainted": req.tainted, "status": resp["status"],
@@ -255,7 +262,7 @@ class ToolCallService:
                "reason": ((resp.get("error") or {}).get("details") or {}).get("reason"), "approval_id": None,
                "latency_ms": int((self._clock() - t0) * 1000), "replayed": bool(resp.get("replayed")),
                **_move_fields(tool, req.arguments)}
-        rec = {k: (v if k == "role_ids" else _field(v)) for k, v in rec.items()}
+        rec = {k: (v if k in ("role_ids", "claimed_role_ids") else _field(v)) for k, v in rec.items()}
         rec["record_id"] = f"{audit_id}:{resp['status']}"  # the sink is idempotent on record_id, so the retry below cannot duplicate
         for attempt in (1, 2):  # one retry; a durable spool belongs to the gateway rows (ADR-0069)
             try:

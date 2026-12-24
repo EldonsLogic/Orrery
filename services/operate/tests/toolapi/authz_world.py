@@ -97,7 +97,7 @@ class Audit:
 
 
 class World:
-    def __init__(self, bp, folder, registry=None, flag=ON, shared=(), **agent):
+    def __init__(self, bp, folder, registry=None, flag=ON, **agent):
         self.bp = bp
         made = generate_tool_api(bp, registry)
         assert made.ok, made.errors
@@ -114,7 +114,7 @@ class World:
                                    InMemoryFlagStore(AuditSealer({"k1": b"k" * 32}, "k1"), InMemoryAnchor()), self.clock)
         self.plans = {"t-a": AppliedPlan("t-a", copy.deepcopy(self.tools), copy.deepcopy(bp["locations"]))}
         self.access = ControlPlaneAccess(self.identity, self.flags, **agent)
-        self.authorizer = ToolAuthorizer(access=self.access, plans=self.plans.__getitem__, records=self.data, shared=shared)
+        self.authorizer = ToolAuthorizer(access=self.access, plans=self.plans.__getitem__, records=self.data)
         self.store = DedupStore(str(folder / "calls.sqlite"), clock=self.clock)
         self.service = self.make_service(self.tools)
         self._claims, self._keys = {}, itertools.count(1)

@@ -122,7 +122,7 @@ def test_manifests_recorded_and_checker_needs_them(bp):
     ms = [manifest({"customer": "stock"})]
     defs = generate_tool_api(bp, manifests=ms).definition_set()
     assert defs["manifests"]["components"] == ["sales.warranty@0.1.0"] and defs["manifests"]["sha256"].startswith("sha256:")
-    assert defs["toolApiVersion"] == "0.2.0"
+    assert defs["toolApiVersion"] == "0.3.0"
     assert "TAPI-MANIFEST-003" in {i.code for i in check_tool_api(defs)}
     assert "TAPI-MANIFEST-003" in {i.code for i in check_tool_api(defs, manifests=[manifest({"customer": "ledger"})])}
     plain = generate_tool_api(bp).definition_set()

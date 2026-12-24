@@ -11,8 +11,10 @@ an order). Anything unreadable or unexpected denies.
 
 A caller's roles on a tool must share one scope; differing scopes deny (RM-015: a union would fail open). Denied until
 someone can prove the scope was applied: an export with a narrower scope than the company or with hidden fields
-(ADR-0039 item 23), and every platform tool (reports, metrics, approval lists) for such a caller. Not checked here:
-hidden fields a plan sets on a child table's own entity, because the generator does not carry them into the tools."""
+(ADR-0039 item 23), and every platform tool (reports, metrics, approval lists) for such a caller.
+
+A field rule counts on the record and on the rows inside it (`lines.unit_price`). What one of the caller's roles hides
+stays hidden, whichever role gives the tool. The item list is shared: whoever may read items reads all of them (`SHARED`)."""
 from __future__ import annotations
 
 import copy
@@ -20,11 +22,17 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Callable, Mapping, Protocol
 
+from .classify import tokens
 from .result import canonical
 from .transition_call import narrow_transition
 
 CODES = ("permission_denied", "not_found", "unauthenticated")
 PLACES = ("branch", "warehouse", "department")
+# Read whole (get and list) by everybody whose role may read them, whatever their scope (ADR-0153, question 1). Price
+# lists stay out until a plan can say which prices are buying prices or one customer's own.
+SHARED = frozenset({"item"})
+_PAID = frozenset({"cost", "costs", "buying", "purchase", "purchasing", "valuation", "landed", "margin", "markup",
+                   "price", "prices"})
 
 
 class Denied(Exception):
@@ -98,21 +106,39 @@ def _leaves(schema: dict, value, at: str = ""):
         yield schema, value, at
 
 
-def _visible(value, schema: dict, hidden: frozenset):
+def _names(value, name: str = "", at: str = ""):
+    """(`lines.unit_price`, `/lines/0/unit_price`, its value) for every key in the arguments, empty ones included."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield name + k, f"{at}/{k}", v
+            yield from _names(v, f"{name}{k}.", f"{at}/{k}")
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from _names(v, name, f"{at}/{i}")
+
+
+def _visible(value, schema: dict, hidden: frozenset, at: str = ""):
     """Only what the output schema declares, without the caller's hidden fields."""
     props, items = schema.get("properties"), schema.get("items")
     if isinstance(value, dict) and isinstance(props, dict):
-        return {k: _visible(v, props[k], hidden) for k, v in value.items() if k in props and k not in hidden}
+        return {k: _visible(v, props[k], hidden, f"{at}{k}.") for k, v in value.items()
+                if k in props and at + k not in hidden}
     if isinstance(value, (list, tuple)) and isinstance(items, dict):
-        return [_visible(v, items, hidden) for v in value]
+        return [_visible(v, items, hidden, at) for v in value]
     return None if isinstance(value, (dict, list, tuple)) else value
 
 
+def _paid(tool: dict) -> set:
+    """Fields of a shared record that could tell what the company pays: money other than the selling price, a name that
+    speaks of a price or a cost, and rows (prices of one supplier or customer). The plan has no mark for them yet."""
+    return {f for f, s in tool["output_schema"]["properties"].items() if f != "selling_price" and
+            (s.get("type") == "array" or "currency" in s.get("properties", {}) or set(tokens(f)) & _PAID)}
+
+
 class ToolAuthorizer:
-    def __init__(self, *, access, plans: Callable[[str], AppliedPlan], records: RecordReader, shared=()):
-        """`access.role_ids(req)`: the caller's live roles or `Denied`. `shared`: entity ids every member who may read
-        the entity reads whole, whatever their scope (items, price lists). Empty until the founders answer (ADR-0153)."""
-        self._access, self._plans, self._records, self._shared = access, plans, records, frozenset(shared)
+    def __init__(self, *, access, plans: Callable[[str], AppliedPlan], records: RecordReader):
+        """`access.role_ids(req)`: the caller's live roles or `Denied`."""
+        self._access, self._plans, self._records = access, plans, records
 
     def authorize_call(self, req, tool: dict) -> Allowed:
         return self._decide(req, tool, None)
@@ -126,7 +152,7 @@ class ToolAuthorizer:
             plan = self._plans(req.tenant_id)
             if type(plan) is not AppliedPlan or plan.tenant_id != req.tenant_id:
                 raise Denied("plan_unreadable")
-            return _Check(req, plan, held, self._records, self._shared).run(tool, stored)
+            return _Check(req, plan, held, self._records).run(tool, stored)
         except Denied:
             raise
         except Exception:
@@ -136,8 +162,8 @@ class ToolAuthorizer:
 class _Check:
     """One decision. Nothing here outlives the call."""
 
-    def __init__(self, req, plan, held, records, shared):
-        self.req, self.plan, self.held, self.records, self.shared = req, plan, held, records, shared
+    def __init__(self, req, plan, held, records):
+        self.req, self.plan, self.held, self.records = req, plan, held, records
         self.places = {loc["id"]: loc for loc in plan.locations}
 
     def run(self, tool: dict, stored) -> Allowed:
@@ -149,15 +175,15 @@ class _Check:
         scope, entity = self.scope(mine, roles), mine["entity"]
         if entity is None:
             # reports, metrics and lists of the platform: their rows name no record that could be checked here
-            if scope != COMPANY or any(self.hides(t, roles) for t in self.plan.tools if t["entity"] is not None):
+            if scope != COMPANY or any(self.rules(t, self.held) for t in self.plan.tools if t["entity"] is not None):
                 raise Denied("scope_not_provable")
             hidden = frozenset()
         else:
             hidden = self.check_fields(mine, roles, args)
             self.check_records(mine, scope, hidden, args, stored)
-        cut = copy.deepcopy(mine)
+        cut, given = copy.deepcopy(mine), mine["requires"]["scopes_by_role"]
         cut["requires"]["roles"] = list(roles)
-        cut["requires"]["scopes_by_role"] = {r: mine["requires"]["scopes_by_role"][r] for r in roles}
+        cut["requires"]["scopes_by_role"] = {r: {"type": "company"} if self.shared(mine) else given[r] for r in roles}
         return Allowed(cut, roles, partial(self.show, mine, scope, hidden))
 
     def tool(self, name: str) -> dict:
@@ -183,21 +209,45 @@ class _Check:
         return roles
 
     def scope(self, tool: dict, roles: tuple) -> _Scope:
-        scopes = {_scope(tool["requires"]["scopes_by_role"][r]) for r in roles}
+        scopes = self.scopes(tool, roles)
+        if self.shared(tool):
+            return COMPANY
         if len(scopes) != 1:
             raise Denied("scope_conflict")
         return scopes.pop()
 
     @staticmethod
-    def hides(tool: dict, roles: tuple, rule: str = "hidden_by_role") -> set:
+    def scopes(tool: dict, roles: tuple) -> set:
+        return {_scope(tool["requires"]["scopes_by_role"][r]) for r in roles}
+
+    @staticmethod
+    def shared(tool: dict) -> bool:
+        return tool["entity"] in SHARED and tool["name"].rpartition(".")[2] in ("get", "list")
+
+    @staticmethod
+    def rules(tool: dict, roles: tuple, rule: str = "hidden_by_role") -> set:
         return {f for r in roles for f in tool["field_access"][rule].get(r, [])}
 
     def check_fields(self, tool: dict, roles: tuple, args: dict) -> frozenset:
-        hidden, fixed = self.hides(tool, roles), self.hides(tool, roles, "read_only_by_role")
-        if hidden & set(args):
+        """The fields to keep from this caller. Every role that may read the entity counts, not only those that give
+        this tool; a locked field is one that a role giving this tool may not write."""
+        hidden, fixed = self.rules(self.tool(f"{tool['entity']}.get"), self.held), self.rules(tool, roles, "read_only_by_role")
+        if self.shared(tool) and COMPANY not in self.scopes(tool, roles):
+            hidden |= _paid(self.tool(f"{tool['entity']}.get"))
+        given = list(_names(args))
+        names = {n for n, _, _ in given}
+        if tool["kind"] == "read":  # a filter or an order on a field tells its value too
+            names |= {v for n, _, v in given if n in ("filter.field", "order_by.field")}
+        if hidden & names:
             raise Denied("field_hidden")  # not named: the caller may not know the field
-        if fixed & set(args):
-            raise Denied("field_read_only", fields=[f"/{f}" for f in sorted(fixed & set(args))])
+        if fixed & names:
+            raise Denied("field_read_only", fields=[at for n, at, _ in given if n in fixed])
+        if "id" in args:
+            # rows carry no id, so a change sends them all: what this caller may not send would be lost
+            for name in hidden | fixed:
+                table, _, field = name.partition(".")
+                if field and table in args and field in tool["input_schema"]["properties"][table]["items"]["properties"]:
+                    raise Denied("rows_incomplete", fields=[f"/{table}"])
         return frozenset(hidden)
 
     def check_records(self, tool: dict, scope: _Scope, hidden: frozenset, args: dict, stored) -> None:
@@ -214,17 +264,32 @@ class _Check:
             raise Denied("record", "not_found")  # the record this key created has left the caller's scope
         leaves = list(_leaves(tool["input_schema"], args))
         self.check_links([(s["x-entity-ref"], v, at) for s, v, at in leaves if "x-entity-ref" in s])
-        typed = [(v, at) for s, v, at in leaves if set(s.get("enum") or ()) & set(self.places)]
-        self.check_place(scope, typed, new=not named)
+        typed = [(v, at, {self.places[o]["kind"] for o in s.get("enum") or () if o in self.places}) for s, v, at in leaves]
+        self.check_place(scope, [t for t in typed if t[2]], new=not named)
 
     def check_place(self, scope: _Scope, typed: list, new: bool) -> None:
         """A write never puts a record outside the caller's own scope."""
         if scope.type == "assigned_records" and new:
             raise Denied("place")  # nobody is assigned to a record that does not exist yet
         if scope.type in PLACES:
-            away = [at for v, at in typed if not self.near([v], scope.type) <= set(scope.values)]
-            if away or (new and not self.near([v for v, _ in typed], scope.type)):
+            away = [at for v, at, offers in typed if not self.own(v, scope, offers)]
+            if away or (new and not self.near([v for v, _, _ in typed], scope.type)):
                 raise Denied("place", fields=away)
+
+    def own(self, value: str, scope: _Scope, offers: set) -> bool:
+        """May a caller with this scope write this place? One with no location of the scope's kind at or above it only
+        as the branch above the caller's own, in a field that offers no location of that kind."""
+        near = self.near([value], scope.type)
+        if near:
+            return near <= set(scope.values)
+        return scope.type not in offers and any(value in self.above(v) for v in scope.values)
+
+    def above(self, place: str) -> list:
+        out = []
+        while place is not None and place not in out:
+            out.append(place)
+            place = self.places[place].get("parent")
+        return out
 
     def check_links(self, links: list) -> None:
         for entity in sorted({e for e, _, _ in links}):
@@ -232,8 +297,7 @@ class _Check:
             try:
                 reader = self.tool(f"{entity}.get")
                 roles = self.granting(reader)
-                ok = self.inside(entity, [v for v, _ in refs],
-                                 COMPANY if entity in self.shared else self.scope(reader, roles))
+                ok = self.inside(entity, [v for v, _ in refs], self.scope(reader, roles))
             except Denied:
                 ok = False
             if not ok:
@@ -266,25 +330,21 @@ class _Check:
         """For each location the nearest one of `kind` at or above it: the branch a warehouse belongs to."""
         out = set()
         for i in ids:
-            seen = set()
-            while i is not None and i not in seen:
-                seen.add(i)
-                if self.places[i]["kind"] == kind:
-                    out.add(i)
-                    break
-                i = self.places[i].get("parent")
-            else:
-                if kind == "branch":
-                    out.add(None)  # belongs to no branch: never inside a branch scope
+            of_kind = [p for p in self.above(i) if self.places[p]["kind"] == kind]
+            if of_kind:
+                out.add(of_kind[0])
+            elif kind == "branch":
+                out.add(None)  # belongs to no branch: never inside a branch scope
         return out
 
     def show(self, tool: dict, scope: _Scope, hidden: frozenset, result):
         if tool["entity"] is None:
             return result
         named = "id" in tool["input_schema"]["properties"]
-        ids = [result["id"]] if named else [r["id"] for r in result["rows"]] if tool["kind"] == "read" else []
+        listed = tool["kind"] == "read" and not named
+        ids = [result["id"]] if named else [r["id"] for r in result["rows"]] if listed else []
         if named and ids != [self.req.arguments["id"]]:
             raise Denied("result_other_record", "not_found")
         if tool["kind"] == "read" and not self.inside(tool["entity"], ids, scope):
             raise Denied("result_outside_scope", "not_found")
-        return _visible(result, tool["output_schema"], hidden)
+        return _visible(result, tool["output_schema"], frozenset(f"rows.{f}" for f in hidden) if listed else hidden)

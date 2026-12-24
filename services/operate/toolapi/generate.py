@@ -103,6 +103,10 @@ class _Gen(TransitionTools, PlatformTools):
                 if p.get("entity") not in self.entities:
                     self.err("TAPI-REF-001", f"/roles/{rid}/permissions/{j}/entity", f"unknown entity {p.get('entity')!r}")
                     continue
+                here = {x.get("id") for k in ("fields", "relations") for x in self.entities[p["entity"]].get(k) or []}
+                for f in [*(p.get("hiddenFields") or []), *(p.get("readOnlyFields") or [])]:
+                    if f not in here:  # a rule the tools could not carry would be lost without a word
+                        self.err("TAPI-REF-001", f"/roles/{rid}/permissions/{j}", f"{p['entity']!r} has no field {f!r}")
                 for a in p.get("actions") or []:
                     self.perms.setdefault((p["entity"], a), set()).add(rid)
         return not self.errors
@@ -196,18 +200,22 @@ class _Gen(TransitionTools, PlatformTools):
         return ip, ir, op, sens, sens_req
 
     def field_access(self, eid: str, roles: list[str]) -> dict:
-        entity = self.entities[eid]
+        """The plan's field rules per role, for the record (`customer`) and for the rows of each table inside it
+        (`lines.unit_price`, from the rules of the entity those rows are made of; rows hold no further rows)."""
+        parts = [("", eid)] + [(f"{r.get('id')}.", r["target"]) for r in self.entities[eid].get("relations") or []
+                               if r.get("kind") == "child_table" and r.get("target") in self.entities]
         hidden: dict[str, set] = {}
         ro: dict[str, set] = {}
         for rid in roles:
-            for p in self.roles[rid].get("permissions") or []:
-                if p.get("entity") == eid:
-                    hidden.setdefault(rid, set()).update(p.get("hiddenFields") or [])
-                    ro.setdefault(rid, set()).update(p.get("readOnlyFields") or [])
-            for f in entity.get("fields") or []:
-                vis = f.get("visibleToRoles")
-                if vis and rid not in vis:
-                    hidden.setdefault(rid, set()).add(f.get("id"))
+            for at, part in parts:
+                for p in self.roles[rid].get("permissions") or []:
+                    if p.get("entity") == part:
+                        hidden.setdefault(rid, set()).update(at + f for f in p.get("hiddenFields") or [])
+                        ro.setdefault(rid, set()).update(at + f for f in p.get("readOnlyFields") or [])
+                for f in self.entities[part].get("fields") or []:
+                    vis = f.get("visibleToRoles")
+                    if vis and rid not in vis:
+                        hidden.setdefault(rid, set()).add(f"{at}{f.get('id')}")
         return {"hidden_by_role": {k: sorted(v) for k, v in sorted(hidden.items()) if v},
                 "read_only_by_role": {k: sorted(v) for k, v in sorted(ro.items()) if v}}
 

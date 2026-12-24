@@ -21,6 +21,13 @@ def _load(path=SAMPLES[2]):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _smallest():
+    """The smallest valid document under the old label: it has no optional field, so a default a step fills in shows."""
+    doc = _load(C / "examples" / "blueprint-current-version-minimal.json")
+    doc["meta"]["schemaVersion"] = "0.1.0"
+    return doc
+
+
 def _codes(r):
     return [i.code for i in r.errors]
 
@@ -53,6 +60,13 @@ def test_an_old_sample_moves_to_the_current_version_and_only_its_label_changes(p
     again = migrate(r.blueprint)
     assert again.noop and again.blueprint == r.blueprint
     assert path.read_text(encoding="utf-8") == text
+
+
+def test_the_smallest_old_document_gains_no_field():
+    doc = _smallest()
+    r = migrate(doc)
+    assert r.ok and [c["path"] for c in r.steps[0].changes] == ["/meta/schemaVersion"]
+    assert r.blueprint == {**doc, "meta": {**doc["meta"], "schemaVersion": CURRENT_SCHEMA_VERSION}}
 
 
 # ---- a step is checked before and after ------------------------------------------------------------------------
@@ -120,6 +134,15 @@ def test_a_step_to_a_version_without_a_schema_is_refused():
     reg.register("0.1.0", "0.2.0")(lambda d: d)
     doc = _load()
     _refused(migrate(doc, "0.2.0", registry=reg), "MIG-VALID-001", doc, _load())
+
+
+def test_a_middle_version_without_a_schema_is_refused_before_the_next_step():
+    reg, ran = Registry(known=("0.1.0",)), []
+    reg.register("0.1.0", "0.2.0")(lambda d: d)
+    reg.register("0.2.0", "0.16.0")(lambda d: ran.append(1) or d)
+    doc = _load()
+    r = _refused(migrate(doc, registry=reg), "MIG-VALID-001", doc, _load())
+    assert ran == [] and r.errors[0].path == "/meta/schemaVersion" and "0.1.0->0.2.0" in r.errors[0].message
 
 
 def test_a_missing_step_refuses_and_says_where_the_chain_stops():
@@ -207,8 +230,8 @@ def _nodes(value, out):
 
 
 def _random_document(rnd):
-    """A sample with one to six random edits anywhere: some stay valid, some do not."""
-    doc = _load(rnd.choice(SAMPLES))
+    """A sample or the smallest document with one to six random edits anywhere: some stay valid, some do not."""
+    doc = rnd.choice((_smallest, *(lambda p=p: _load(p) for p in SAMPLES)))()
     for _ in range(rnd.randint(1, 6)):
         parent, key = rnd.choice(_nodes(doc, []))
         if parent is doc["meta"] and key in ("schemaVersion", "buildState") or parent is doc and key == "meta":

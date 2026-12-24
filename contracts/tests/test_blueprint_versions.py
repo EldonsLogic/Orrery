@@ -2,16 +2,12 @@
 ADR-0144 Proposed; Q-88, Q-89, Q-141). Run: python3 -m pytest contracts/tests -q (needs jsonschema)."""
 import hashlib
 import json
-import sys
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
 C = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(C / "tests"))
-from test_blueprint_modules import apply  # noqa: E402  the same case format
-
 LIST = json.loads((C / "blueprint-versions.json").read_text(encoding="utf-8"))
 ROWS = LIST["versions"]
 CURRENT = json.loads((C / "blueprint.schema.json").read_text(encoding="utf-8"))
@@ -86,6 +82,9 @@ def test_there_is_a_sample_of_every_version():
 
 @pytest.mark.parametrize("case", CASES["cases"], ids=lambda c: c["name"])
 def test_a_bad_version_is_accepted_by_no_schema(case):
-    doc = apply(json.loads((C / "examples" / CASES["base"]).read_text(encoding="utf-8")), case)
+    doc = json.loads((C / "examples" / CASES["base"]).read_text(encoding="utf-8"))
+    del doc["meta"]["schemaVersion"]
+    if "remove" not in case:
+        doc["meta"]["schemaVersion"] = case["set"]["/meta/schemaVersion"]
     for row in ROWS:
         assert not Draft202012Validator(_schema(row)).is_valid(doc), row["schemaVersion"]

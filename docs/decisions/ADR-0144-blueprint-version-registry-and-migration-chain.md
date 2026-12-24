@@ -31,6 +31,8 @@ Two facts shape the design. No document carries a version between 0.1.0 and 0.15
 ## Consequences
 - The next schema change adds, in one PR: the new version, the frozen copy and sha256 of the old file, a row in the list and a step. The contract tests fail when one is missing.
 - New drafts from the template are 0.1.0 documents until open point 1 is settled.
+- The `$schema` path in the samples is an editor hint to the current file, so an editor marks their 0.1.0 label. Platform code reads `meta.schemaVersion` only.
+- Modules that take a Blueprint already validated upstream read no schema and do not check the version themselves: the tool generator, gap analysis, quote, owner approval, metrics and the web app. The PR text lists them as still to do.
 - `compiler/rigid.py` reads the current contract for the names of module settings, not a document. It has to follow the document's version when a later contract changes them.
 - Tests: `contracts/tests/test_blueprint_versions.py`, `services/blueprint/tests/test_schema_versions.py`, `services/blueprint/tests/migrate/test_migrate_chain.py`.
 

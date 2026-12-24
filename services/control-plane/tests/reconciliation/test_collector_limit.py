@@ -216,7 +216,8 @@ def test_a_tenant_at_its_own_limit_is_refused_and_another_still_runs(night):
     full = [failed("TenantCollectorsFull", k) for k in bad[4:]]
     for first in ("CollectorTimeout", "CollectorStuck"):
         assert tick(s) == {**dict.fromkeys(bad, "failed"), good: "ok"}
-        assert alerts == [failed(first, k) for k in bad[:4]] + full
+        own = [failed(first, k) for k in bad[:4]]
+        assert alerts == (own + full if first == "CollectorTimeout" else full + own), "what failed last night is last"
         assert hang.calls == len(s._running) == CFG.max_running_collectors_per_tenant == 4
         clock.t += DAY
         alerts.clear()

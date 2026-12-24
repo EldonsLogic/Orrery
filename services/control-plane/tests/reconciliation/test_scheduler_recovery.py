@@ -225,10 +225,83 @@ def test_a_provider_that_hangs_for_many_tenants_is_waited_for_twice_a_tick():
     assert calls == ["t1", "t2"] and len(ran) == 2, "others still run"
     assert [status[k] for k in down] == ["failed"] * 5
     assert [d["error"] for _, d in alerts] == ["CollectorTimeout"] * 2 + ["ProviderDown"] * 3
+    assert [d["provider"] for _, d in alerts] == ["gateway_x"] * 5
     clock.t += 300
-    assert s.tick() == dict.fromkeys(down[2:], "failed") and calls == ["t1", "t2"], "no more threads, tick after tick"
+    assert s.tick() == dict.fromkeys(down[2:], "failed") and calls == ["t1", "t2", "t3", "t4"], "the next two"
     returned(s, go)
-    assert s.tick() == dict.fromkeys(down[2:], "ok"), "a refused start is no attempt: the next tick runs it"
+    assert s.tick() == {down[4]: "ok"}, "a refused start is no attempt: the next tick runs it"
+
+
+@pytest.mark.parametrize("hanging", [("t1", "t2"), ("t4", "t7"), ("t1", "t2", "t3")])
+def test_tenants_whose_collectors_never_return_do_not_stop_their_provider_for_the_others(hanging):
+    """Fix-check of #1023, F2: three nights, a run by hand and a restart before the third night."""
+    s, clock, alerts = _setup(collector_limit_seconds=0.5)
+    go, (good, ran) = threading.Event(), _findings([])
+    tenants = [f"t{n}" for n in range(1, 9)]
+    healthy = [t for t in tenants if t not in hanging]
+
+    def night(s, n, ticks):
+        ran.clear()
+        for m in range(ticks):
+            clock.t = NIGHT_0200 + n * DAY + m * 300
+            s.tick()
+        return sorted(c.tenant_id for c in ran)
+
+    def enrol(s):
+        for t in tenants:
+            s.enrol(t, "a", "R-PAY", (lambda ctx: go.wait(60) and []) if t in hanging else good, provider="gateway_x")
+    clock.t = NIGHT_0200
+    enrol(s)
+    assert night(s, 0, 2) == healthy, "nobody has failed before, so the first tick may meet the hanging ones first"
+    assert s.run_again(healthy[-1], "a", "R-PAY", "staff_7") == "ok", "their threads are still there"
+    assert night(s, 1, 1) == healthy
+    again = sc.Scheduler(s.config, s.journal, s.approvals, s.lease, s.ledger, alerts, clock)
+    enrol(again)
+    assert night(again, 2, 1) == healthy, "the ledger outlives the restart: those that failed last time start last"
+    go.set()
+
+
+def test_one_provider_never_holds_more_than_half_of_the_threads():
+    s, clock, alerts = _setup(collector_limit_seconds=0.5, max_running_collectors=6)
+    go, calls, (good, ran) = threading.Event(), [], _findings([])
+
+    def hangs(ctx):
+        calls.append(ctx.tenant_id)
+        go.wait(60)
+        return []
+    for n in range(1, 6):
+        s.enrol(f"t{n}", "a", "R-PAY", hangs, provider="gateway_x")
+    s.enrol("t9", "a", "R-PAY", good, provider="gateway_y")
+    for _ in range(3):
+        s.tick()
+        clock.t += 300
+    assert calls == ["t1", "t2", "t3"] and len(ran) == 1
+    assert (alerts[-1][1]["error"], alerts[-1][1]["provider"]) == ("ProviderDown", "gateway_x")
+    returned(s, go)
+    assert set(s.tick().values()) == {"ok"} and calls[3:] == ["t4", "t5"]
+
+
+def test_only_the_jobs_that_failed_start_last_not_their_tenant():
+    s, clock, _ = _setup()
+    order, down = [], [1]
+
+    def job(ctx):
+        order.append((ctx.tenant_id, ctx.module))
+        if down and (ctx.tenant_id, ctx.module) == ("t1", "R-MAP"):
+            raise ConnectionError
+        return []
+    for tenant in ("t1", "t2"):
+        for module in ("R-MAP", "R-PAY"):
+            s.enrol(tenant, "a", module, job)
+    s.tick()
+    down.clear()
+    order.clear()
+    clock.t += DAY
+    s.tick()
+    assert order == [("t1", "R-PAY"), ("t2", "R-MAP"), ("t2", "R-PAY"), ("t1", "R-MAP")]
+    clock.t += DAY
+    s.tick()
+    assert order[4:6] == [("t1", "R-MAP"), ("t2", "R-MAP")], "it succeeded, so it is in its old place"
 
 
 def test_a_provider_that_answers_too_late_each_time_is_waited_for_twice_a_tick():
@@ -295,6 +368,16 @@ def test_a_person_runs_a_job_again_the_same_day_and_is_named_in_the_journal():
     [entry] = s.journal.entries("t1", "a")
     assert (entry["key"], entry["result"], entry["person_id"]) == ("run_by_hand", "clear", "staff_7")
     assert s.tick() == {}, "tonight's run is done"
+
+
+def test_every_alert_of_a_run_by_hand_names_the_person():  # fix-check of #1023, F3
+    s, clock, alerts = _setup(max_age_seconds=0)
+    s.enrol(*KEY, _findings([rc.MISMATCH])[0])
+    s.tick()
+    assert len(alerts) == 1 and "person_id" not in alerts.pop()[1]
+    clock.t += 60
+    assert s.run_again(*KEY, "staff_7") == "ok"
+    assert [(k, d["person_id"]) for k, d in alerts] == [(rc.MISMATCH, "staff_7"), ("aged_discrepancy", "staff_7")]
 
 
 def test_a_run_by_hand_needs_a_person_a_known_job_and_the_lease():

@@ -32,16 +32,18 @@ loads while it is read is under the same limit. From the next slot until its thr
 (`CollectorStuck`). Running threads are counted per process: a second scheduler host would start the job again beside a
 stuck one (it cannot write, so nothing is written twice). With `max_running_collectors_per_tenant` threads running,
 every job of the tenant is (`TenantCollectorsFull`), with `max_running_collectors` every job of all (`CollectorsFull`);
-each further tick at the same moment can pass either by one. Jobs enrolled with the same `provider` are refused
-(`ProviderDown`) while the collectors of `max_hung_tenants_per_provider` tenants run or hang there, or were given up
-in this tick: a provider that is down holds up a tick for that many limits (or for those of one tenant that is alone
-there), and takes no more threads. A refused start is not an attempt: the next tick tries again. Only a restart ends a
-thread that never returns.
-A tick always goes on with the tenant whose jobs have taken the least time in it. So one tenant, whether its
-collectors hang or are slow, holds up another's jobs by at most one limit and one job's store calls, plus the time
-those jobs take themselves. Several such tenants add up, and the tick ends only after their last job. A tick called
-meanwhile runs the jobs behind a hung one, up to the next newly hung one, except those on the hung job's own chain,
-which wait for its lease.
+each further tick at the same moment can pass either by one. Once the collectors of `max_hung_tenants_per_provider`
+tenants were given up at one `provider` in a tick, its other jobs are refused for the rest of that tick
+(`ProviderDown`, the alert names the provider): a provider that is down holds up a tick for that many limits (or for
+those of one tenant that is alone there). A thread left from an earlier tick does not count there, so a few tenants
+whose collectors never return cannot keep the provider from the others. It counts in one more rule: the threads of one
+provider are never more than half of `max_running_collectors`, which leaves the rest to the other providers. A refused
+start is not an attempt: the next tick tries again. Only a restart ends a thread that never returns.
+Jobs whose last attempt did not succeed start after all others. Apart from that, a tick always goes on with the tenant
+whose jobs have taken the least time in it. So one tenant, whether its collectors hang or are slow, holds up another's
+jobs by at most one limit and one job's store calls, plus the time those jobs take themselves. Several such tenants
+add up, and the tick ends only after their last job. A tick called meanwhile runs the jobs behind a hung one, up to the
+next newly hung one, except those on the hung job's own chain, which wait for its lease.
 A collector given up while it asks the engine to `reconcile_unknown` may go on asking; the contract makes that safe at
 any time (business-operations section 7 rule 3).
 
@@ -56,10 +58,11 @@ Required before real collectors are connected:
 - every job enrolled with its `provider`;
 - stores and an alert channel that give up by themselves (they are called in the tick's thread without a limit here,
   because a write given up from outside could still land later);
-- in every collector: its own connection, session and client; network time limits; an error when it could not read
-  everything; no call that keeps Python's lock (for example a slow regular expression on provider text), because it
-  stops the tick and its limit too; and no `ThreadPoolExecutor`, because the process waits for its threads when it
-  exits, so a hung one would hold up the restart."""
+- in every collector: its own connection, session and client; a total time limit of its own that ends its thread (a
+  limit per network call does not stop endless paging or a slow drip); an error when it could not read everything; no
+  call that keeps Python's lock (for example a slow regular expression on provider text), because it stops the tick
+  and its limit too; and no `ThreadPoolExecutor`, because the process waits for its threads when it exits, so a hung
+  one would hold up the restart."""
 from __future__ import annotations
 
 import json
@@ -97,7 +100,7 @@ class TenantCollectorsFull(ReconcileError):
 
 
 class ProviderDown(ReconcileError):
-    """The collectors of too many tenants hang at this provider; the jobs of other providers still run."""
+    """Too many collectors hang at this provider; the jobs of other providers still run."""
 
 
 class TooManyFindings(ReconcileError):
@@ -120,7 +123,8 @@ class ScheduleConfig:
     `max_running_collectors` guards the process, not a business limit: 64 threads with the usual 8 MB of stack
     address space reserve half a gigabyte. `max_running_collectors_per_tenant` is a sixteenth of it and must be below
     it, so one tenant can never use up the threads of all. `max_hung_tenants_per_provider`: one
-    tenant's collectors may hang because of its own data; when a second tenant's hang too, it is the provider.
+    tenant's collectors may hang because of its own data; when a second tenant's hang in the same tick, it is taken for
+    the provider, and the others wait for the next tick.
     `max_findings` guards the journal: a job over it fails and alerts, so the collector must read a smaller window.
     `missed_check_limit_seconds`: the watch reads one small table, and it must end well before it is called again."""
     cadence_seconds: int = 24 * HOUR
@@ -235,10 +239,10 @@ class RunContext:
     state: JournalState  # what the run read; the collector gets no journal, so it cannot append around the checks
 
 
-# In a thread of its own. A real one sets its own network timeouts. It opens its own connection, session and client and
-# shares none with another job: a collector that was given up runs on beside the next one, which may belong to another
-# tenant. It raises when it could not read everything (a page limit, a cut answer). Its findings are plain JSON values:
-# lists, and dicts with text keys; an answer with a tuple or a number as a key is refused.
+# In a thread of its own. A real one ends by itself, within a total time limit of its own. It opens its own connection,
+# session and client and shares none with another job: a collector that was given up runs on beside the next one, which
+# may belong to another tenant. It raises when it could not read everything (a page limit, a cut answer). Its findings
+# are plain JSON values: lists, and dicts with text keys; an answer with a tuple or a number as a key is refused.
 Collector = Callable[[RunContext], list]
 
 
@@ -337,22 +341,31 @@ class Scheduler:
         status, slot_now = {}, self._now()  # the slot every job of this tick runs for, however late it starts
         slot, jobs, hung = self.config.cadence_seconds, {}, {}
         for key in self.due(slot_now):
-            jobs.setdefault(key[0], []).append(key)
-        turns = [(0.0, tenant_id) for tenant_id in jobs]  # a heap: the time a tenant's jobs took in this tick
+            jobs.setdefault((self._failed_before(key), key[0]), []).append(key)
+        # a heap: jobs that failed before come last, and the time the tenant's jobs took in this tick
+        turns = sorted((failed, 0.0, tenant_id) for failed, tenant_id in jobs)
         while turns:
             if self._now() // slot > slot_now // slot + 1:  # two slots on, a newer attempt reads as a step back
                 self._alert("tick_overran", {})  # the rest is left to a current tick; `check_missed` covers a loss
                 break
-            (used, tenant_id), began = heappop(turns), monotonic()
-            key = jobs[tenant_id].pop(0)
+            (failed, used, tenant_id), began = heappop(turns), monotonic()
+            key = jobs[failed, tenant_id].pop(0)
             status[key] = self._contained(key, slot_now, hung)
-            if jobs[tenant_id]:
-                heappush(turns, (used + monotonic() - began, tenant_id))
+            if jobs[failed, tenant_id]:
+                heappush(turns, (failed, used + monotonic() - began, tenant_id))
         return status
+
+    def _failed_before(self, key: tuple[str, str, str]) -> bool:
+        try:
+            last = self.ledger.last_attempt(key)
+            return last is not None and self.ledger.last_success(key) != last
+        except Exception:
+            return True  # its run reads the row again, and fails
 
     def run_again(self, tenant_id: str, account: str, module: str, person_id: str) -> str:
         """Run one job now because a person asked for it (after a provider was down, for example), under the same
-        lease, limits and checks as in a tick, and as this slot's run. The journal and any alert name the person. The
+        lease, limits and checks as in a tick, and as this slot's run. Every alert names the person, and so does the
+        journal once the collector has answered; a run that failed before that names the person in its alert only. The
         caller takes `person_id` from the verified session and checks the permission; nothing calls this yet."""
         key = (tenant_id, account, module)
         if key not in self._collectors or not _id_ok(person_id):
@@ -364,6 +377,8 @@ class Scheduler:
         """One run and its status; whatever goes wrong in it is an alert of this job only. `hung` holds, for each
         provider, the tenants whose collector was given up in this tick."""
         detail = {"tenant_id": key[0], "account": key[1], "module": key[2]}
+        if key in self._providers:
+            detail["provider"] = self._providers[key]
         if person_id is not None:
             detail["person_id"] = person_id
         try:
@@ -385,8 +400,9 @@ class Scheduler:
         with self._turn:
             if key in self._running:
                 raise CollectorStuck("an earlier collector of this job is still running")
-            tenants = hung.get(provider, set()) | {k[0] for k in self._running if self._providers.get(k) == provider}
-            if provider is not None and len(tenants) >= cfg.max_hung_tenants_per_provider:
+            running = sum(self._providers.get(k) == provider for k in self._running)
+            if provider is not None and (len(hung.get(provider, ())) >= cfg.max_hung_tenants_per_provider
+                                         or 2 * running >= cfg.max_running_collectors):
                 raise ProviderDown("collectors of this provider hang")
             if len(self._running) >= cfg.max_running_collectors:
                 raise CollectorsFull("too many collectors are still running")
@@ -439,7 +455,7 @@ class Scheduler:
                              "person_id": person_id})
 
         def alert(kind: str, detail: dict) -> None:  # a lost alert never stops the rest of the job's journal
-            if not self._alert(kind, detail):
+            if not self._alert(kind, detail if person_id is None else {**detail, "person_id": person_id}):
                 lost.append(kind)
         run_job(tenant_id, account, module, findings, state, now, fenced,
                 FencedApprovals(self.approvals, fenced, tenant_id), alert, cfg.max_age_seconds)

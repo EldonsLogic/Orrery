@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-opus-5-6 (author; no advisor, no sub-agents
 Plan IDs: PLT-038
 
 ## Summary
-The last part of PLT-038 on fakes: an event refused for good becomes a dead letter that holds up its own record only, `R-OUTBOX` reports waiting events, dead letters and sequence gaps per tenant, and the review findings of this row that were still open on main are closed. The row goes to `done` with this PR.
+The last part of PLT-038 on fakes: an event refused for good becomes a dead letter that holds up its own record only, `R-OUTBOX` reports waiting events, dead letters and sequence gaps per tenant, and the review findings of this row that were still open on main are closed. The row stays `doing` until the partner has named the row that takes the engine outbox (round 3).
 
 ## Brief (ADR-0031 condition 4)
 From Eldon's coordinator session, shortened: finish PLT-038. An audit found one rest, `R-OUTBOX` (record-ownership.md 4.5 and 6.4). Check each audit statement against main. Tests first, on fakes and made-up data. (1) An event refused for good goes to a dead letter with reason, time and tenant; later events of other records go on; it never overtakes an earlier event of the same record; a passing fault is tried again and never dead-lettered. (2) The job reports the age of the oldest waiting event, dead letters and sequence gaps per tenant, under the time limit of #937. (3) Nothing of one tenant reaches another, no payload in logs, fail closed when a store does not answer. Rules as named constants with their source; a number that is a founder's choice gets a careful default and becomes a question in the PR. Only this plan row may change, to `done` if its whole scope is met. Draft PR only.
@@ -75,6 +75,26 @@ Checks of round 2:
 - After that case and one for the hourly check were added: 231 passed, and the broken rule without a test is caught.
 - The whole control-plane suite runs on CI only.
 - The first green run had one red case, a wrong expectation of mine: a job enrolled tonight is not missed tonight.
+
+## Round 3: the check of a8f37c98a (Claude Sonnet 5.6: 2 Medium, 2 Low, RULES 42 passed)
+Brief, shortened: close the four points in one push, main merged; record the answers to questions 5 and 6 on the general word.
+
+| Finding | What was done | Test |
+|---|---|---|
+| F1 the row said `done` before the partner's answer | `doing`, with what is left in the row and in record-ownership 4.5 | none, text |
+| F2 two tenants whose collectors never return kept their provider from all others for good | The two-tenant rule counts only collectors given up in this tick; jobs whose last attempt did not succeed start last, per job and not per tenant; the alert names the provider; the list before real collectors asks for a total time limit | `test_tenants_whose_collectors_never_return_do_not_stop_their_provider_for_the_others` (three nights, a run by hand, a restart), `test_only_the_jobs_that_failed_start_last_not_their_tenant` |
+| F3 a run by hand | Every alert of it names the person; the text says where a failed run is named | `test_every_alert_of_a_run_by_hand_names_the_person` |
+| F4 | README and 4.5 say "Eldon's side, partner pending" | none, text |
+
+One difference from the review's smallest fix: it asked to count a hung thread in the slot it started in. Then the others would still be refused for the whole first night, when nobody has failed before and the hanging tenants may come first. So it counts in its tick only, and the others run at the next tick. In exchange a provider that is really down could collect two more threads at every tick, up to the limit of all tenants. Hence one more rule without a new number: one provider holds at most half of `max_running_collectors` (`test_one_provider_never_holds_more_than_half_of_the_threads`). With 4 threads for each tenant that takes eight tenants, so a few cannot cause it.
+
+Questions 5 and 6 (record-ownership section 8 point 11 (e) and (f)): the placeholders stay until they can be measured on a host; the engine outbox may stay outside `R-OUTBOX` once the partner has named the row that takes it. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+
+Checks of round 3:
+- The new and changed cases against the code of a8f37c98a first (Python 3.11, macOS): 8 failed, 229 passed; the case with the three nights is among them.
+- With the change: 237 passed, and again three times. One older case compared the order of the alerts of a second night and was changed with the rule: a check that failed last night comes last.
+- 13 rules broken one at a time on a copy, from a green start: each made a test fail.
+- The whole control-plane suite runs on CI only.
 
 ## Tokens or cost
 Unknown.

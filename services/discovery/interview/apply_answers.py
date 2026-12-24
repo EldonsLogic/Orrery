@@ -1,6 +1,7 @@
 """Put the owner's interview answers into the draft Blueprint (WEB-062). Pure code: no model call, no network.
 
-`instantiate()` takes the company answers; this takes the rest (`draft_input()["interview"]`, without the defaults).
+`instantiate()` takes the company answers; this takes the rest: `usual_settings()`, then what the owner answered
+(`draft_input()["interview"]`, without the defaults).
 Each answer is applied, or returned in `held` for a person: never dropped. Elements are found by id, not by position,
 because `instantiate()` adds and removes elements. Credit notes, stock tracking, delivery notes, purchasing documents and
 the e-invoicing environment are never removed or changed here: tax records and the ledger depend on them.
@@ -160,6 +161,14 @@ KEEP: dict[str, Any] = {"q_credit_notes": True, "q_delivery_notes": True, "q_pur
 
 # Read after the others, whichever was asked first: "no" to price lists depends on the answer about quotes.
 LAST = ("q_price_lists",)
+
+
+def usual_settings(catalog) -> dict:
+    """{question id: usual setting} of the questions answered here, for the ones the owner left to us. The template
+    differs from the interview in one of them (it has reorder levels, the usual setting is No). A setting that names a
+    rule ("all_roles", "country_pack") is not a value: the template and the country pack already follow it."""
+    return {q.id: q.default for q in catalog.questions
+            if q.fills_by == "interview" and q.type != "text" and q.default not in (None, "country_pack")}
 
 
 def apply_answers(blueprint: dict, answers: dict) -> Applied:

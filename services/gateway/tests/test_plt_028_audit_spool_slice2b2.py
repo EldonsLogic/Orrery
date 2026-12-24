@@ -375,10 +375,12 @@ class PathRTests(Case):
         s.write_intent("w1", "t1", FIELDS)
         s.begin_read("r1", "t1")
         before = dict(s._ledger.units), dict(s._ledger.in_flight)
-        for call in (lambda: self.put(s, "b1"), lambda: self.put(s, "w1"), lambda: s.begin_read("b1", "t1"),
-                     lambda: s.write_intent("b1", "t1", FIELDS),
-                     lambda: s.write_read_outcome("b1", "t1", FIELDS, OK),
-                     lambda: s.write_security_refusal("b1", "t1", "caller_mismatch", {})):
+        for audit_id, call in (("b1", lambda: self.put(s, "b1")), ("w1", lambda: self.put(s, "w1")),
+                               ("b1", lambda: s.begin_read("b1", "t1")),
+                               ("b1", lambda: s.write_intent("b1", "t1", FIELDS)),
+                               ("b1", lambda: s.write_read_outcome("b1", "t1", FIELDS, OK)),
+                               ("b1", lambda: s.write_security_refusal("b1", "t1", "caller_mismatch", {}))):
+            s._ledger.issued.add(audit_id)  # as if issued again (two equal random ids, Q-925 (a)): these checks refuse
             with self.assertRaises(RecordRefused):
                 call()
         self.assertEqual((dict(s._ledger.units), dict(s._ledger.in_flight)), before)
@@ -467,12 +469,18 @@ class FlushTests(Case):
         self.assertEqual((self.ids(), s.audit_drop_count), (["a1", "b0", "b1"], 0))
 
     def test_an_id_already_in_the_file_does_not_hold_back_the_others(self) -> None:
+        """Q-925 (a): in the same run path R refuses the used id; after a restart (or a clash of two issued ids) TX9
+        still drops it and writes the others."""
         s = self.start()
         s.write_read_outcome("dup", "t1", FIELDS, OK)
+        with self.assertRaises(RecordRefused):
+            self.put(s, "dup")
+        s = self.restart(s)
         for audit_id in ("a1", "dup", "a2"):
             self.assertIs(self.put(s, audit_id), True)
         self.assertEqual(s.flush_batch(), 3)
-        self.assertEqual((self.ids(), s.audit_drop_count, s.buffered_units()), (["dup", "a1", "a2"], 1, {}))
+        # None: the aggregate that the first run's `close()` wrote, with the count of the refused `dup`
+        self.assertEqual((self.ids(), s.audit_drop_count, s.buffered_units()), (["dup", None, "a1", "a2"], 1, {}))
         self.assertEqual(s.pages[-1][0], "buffered_record_dropped")
         self.assertIn("'dup'", s.pages[-1][1])
         self.assert_mirror(s)
@@ -655,6 +663,7 @@ def _child(directory: str, point: str) -> None:
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
     armed: list[int] = []
+    base.issue_on_use().start()
     with base.roomy_volume():
         s = SpoolFile.start(directory, stream="tenant", instance_id=base.INSTANCE, keys=base.FakeKeys(),
                             environment="test", test_hook=hook, clock=lambda: TS)

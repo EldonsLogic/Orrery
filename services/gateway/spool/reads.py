@@ -83,7 +83,8 @@ class ReadCalls:
         return found
 
     def _main_file_lost(self, how: str) -> NoReturn:
-        """Pages once, until the file is found whole again. The writer goes on: whether it should stop is Q-927 (5)."""
+        """Pages once, until the file is found whole again.
+        A read stops nothing for this; the next write does (Q-927 (5))."""
         if not self._main_file_paged:
             self._main_file_paged = True
             self._page("main_file_lost", f"{self.stream}: {how}")
@@ -265,7 +266,13 @@ class ReadCalls:
             raise SpoolError(f"the WAL is not truncated: {why}")
 
     def _truncate_once(self) -> str | None:
-        """None: done. Never waits for a reader, because every write would wait too (5.4)."""
+        """None: done. Never waits for a reader, because every write would wait too (5.4). The truncation is a write:
+        the check of every write (Q-927 (5)) runs first, or a gone file would only be retried by the read, and again
+        before and after the checkpoint."""
+        with self._writer_lock:
+            why = self._truncate_check() if self.state == STATE_SERVING and self._conn is not None else None
+        if why is not None:
+            return why
         try:  # the file at the path is still this writer's: its own connection would not notice
             self._read("truncate_wal", lambda conn: None)
         except SpoolNotServing:
@@ -275,13 +282,9 @@ class ReadCalls:
         with self._read_lock, self._writer_lock:  # no read connection is open
             if self.state != STATE_SERVING or self._conn is None or self._stopping:  # others stay as found (7.3, 7.4)
                 raise SpoolNotServing(f"{self.stream} spool is {'closing' if self._stopping else self.state}")
-            try:
-                found = self._find_main_file()
-            except SpoolError as exc:
-                return str(exc)
-            if (found.st_dev, found.st_ino) != self._main_file_id:  # replaced since the read: as in a read
-                self._stop_writer(STATE_FENCED, "main_file_replaced")
-                raise EpochFenced(f"{self.stream}: another file is at the path of this writer's file")
+            why = self._truncate_check()
+            if why is not None:
+                return why
             try:
                 self._conn.execute(f"PRAGMA busy_timeout={WAL_TRUNCATE_BUSY_TIMEOUT_MS}")
                 try:
@@ -294,7 +297,19 @@ class ReadCalls:
                     self._stop_writer(STATE_CORRUPT, f"truncate_wal:{name}")
                     raise SpoolCorrupt(f"truncate_wal: {name}") from exc
                 return name
-        return None if (busy, log) == (0, 0) else f"busy = {busy}, log = {log}"
+            why = self._truncate_check()
+        return why if why is not None or (busy, log) == (0, 0) else f"busy = {busy}, log = {log}"
+
+    def _truncate_check(self) -> str | None:
+        """With the writer lock held: a file that is gone, cut or replaced stops the writer and raises; one that cannot
+        be looked at is retried, as before."""
+        try:
+            self._check_main_file("truncate_wal")
+        except SpoolNotServing:
+            raise
+        except SpoolError as exc:
+            return str(exc)
+        return None
 
     def _truncate_wait(self, seconds: float) -> None:
         """`close()` ends it early. A file that stopped is seen when it ends. The next attempt then raises."""

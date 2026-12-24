@@ -101,10 +101,31 @@
   min-inline-size: 0;
 }
 
-.block h1,
 .block h2,
-.block h3 {
+.block h3,
+.block h4 {
   margin: 0;
+}
+
+/* Heading levels sit under the page title; the sizes stay as designed. */
+.block .recordTitle {
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .block .recordTitle {
+  line-height: var(--text-h2-line-ar);
+}
+
+/* h3 and h4 keep the browser's default heading sizes on purpose: no token matches both. */
+.block h3 {
+  font-size: 1.5em;
+}
+
+.block h4 {
+  font-size: 1.17em;
 }
 
 .note {

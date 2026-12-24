@@ -52,7 +52,7 @@ Every step after the principal check fails closed with one of the contract's sev
 - Fallback only on transport failure: timeout, connection error, provider 5xx, 429 or overload. Never on a refusal, a filter block or a schema failure (that is a result, not an outage).
 - The next entry must be the same tier or stronger, admitted by evals, and allowed by the tenant's region policy. **No silent downgrade** to a weaker tier, shorter context or skipped filter (ALP-034).
 - Each fallback ends the previous hold as contract §6.3 says (committed if the provider may have billed, released if it received nothing), reserves again at the new entry's price (contract §6.5), is logged (`fallback_from`, reason class), sets `fallback_used` and counts toward the cap of at most 3 attempts per call (contract §7).
-- Chain exhausted: return `model_unavailable` (`chain_exhausted`), no partial answer; `reservation_released: false` if any attempt was charged. Per-provider circuit breaker (open after N consecutive failures, half-open probe) so one outage does not burn every tenant's latency budget.
+- Chain exhausted: return `model_unavailable` (`chain_exhausted`), no partial answer; `reservation_released: false` if any attempt was charged or a release was not confirmed. Per-provider circuit breaker (open after N consecutive failures, half-open probe) so one outage does not burn every tenant's latency budget.
 - PLT-010 (G3) later adds regional endpoint selection and licence-checked proxy evaluation on top of this chain; nothing here pre-builds it.
 
 ### 3.3 Budgets and hard caps (fail closed)

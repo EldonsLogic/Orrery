@@ -152,8 +152,12 @@ class SharedSuiteTests(PgCase):
     def test_random_histories_end_the_same_on_both_stores(self) -> None:
         rng = random.Random(11)
         clock = port_tests.FakeClock()
-        local = LocalBudgetStore(clock=clock)
-        other = _ClockedStore(clock=clock)
+        # PostgreSQL ages holds by the fake steps plus real elapsed time, the local store by the fake steps only. Steps
+        # are whole thousands of seconds and the TTL and retention sit 500 s off that grid, so real time under 500 s
+        # cannot move a hold across either boundary on one store only.
+        ttl_s, retention_s = 29_500, 3_600_500
+        local = LocalBudgetStore(clock=clock, released_retention_s=retention_s)
+        other = _ClockedStore(clock=clock, released_retention_s=retention_s)
         self.addCleanup(other.close)
         stores = (local, other)
         holds: list[tuple[str, tuple[str, str]]] = []
@@ -185,7 +189,7 @@ class SharedSuiteTests(PgCase):
             seen[op] = seen.get(op, 0) + 1
             if op == "reserve":
                 a, b = both(lambda i, s: s.reserve(tenant, layers, cost_micro_usd=cost, tokens=tokens,
-                                                   attribution=who, ttl_s=30))
+                                                   attribution=who, ttl_s=ttl_s))
                 if hasattr(a, "hold_id") and hasattr(b, "hold_id"):
                     holds.append((tenant, (a.hold_id, b.hold_id)))
                     a = b = "held"
@@ -207,7 +211,7 @@ class SharedSuiteTests(PgCase):
             elif op == "headroom":
                 a, b = both(lambda i, s: s.headroom(tenant, layers))
             elif op == "time":
-                clock.now += rng.choice((3, 10, 31))
+                clock.now += rng.choice((3_000, 10_000, 31_000))
                 continue
             else:
                 continue
@@ -674,6 +678,13 @@ class SliceATests(PgCase):
                 with self.assertRaises(BudgetStoreUnavailable):
                     store.mark_sent(hold.hold_id, tenant_id="t_a")
                 self.assertEqual(DB.count("sent_at IS NOT NULL"), 0)
+
+    def test_a_hold_with_no_layers_is_marked_sent(self) -> None:
+        # #915 L5: with no layer the lock loop runs zero times, which sets FOUND to false; `mark_sent` keeps its own.
+        store = self.open()
+        hold = self.hold(store, layers=())
+        store.mark_sent(hold.hold_id, tenant_id="t_a")  # a refusal raises HoldNotFound
+        self.assertEqual(DB.count("sent_at IS NOT NULL"), 1)
 
     def test_migration_0002_runs_once_on_version_1_only(self) -> None:
         import asyncpg

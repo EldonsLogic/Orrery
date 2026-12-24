@@ -48,8 +48,9 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 # missing right, the wrong region) fails at once.
 _RETRY_STATES = ("08", "40", "53", "57", "55P03", "25006")
 # Errors after which the other idle connections are likely dead too (Eldon's #888 L1): no SQLSTATE (a broken socket,
-# our own time limit), connection failures, and a server shutting down or restarting. 57014 (a statement cancelled
-# by its time limit) is not one of them: it ends only its own connection.
+# or our own time limit on a full attempt), connection failures, and a server shutting down or restarting. 57014 (a
+# statement cancelled by its time limit) is not one of them: it ends only its own connection. Nor is our own clock on a
+# last attempt cut short by the deadline, which can end before the server's limit does (Eldon's #915 D9).
 _DEAD_SERVER_STATES = ("08", "57P01", "57P02", "57P03")
 # A login that can do more than run the eight functions is a deployment mistake: refuse to work with it. It may be a
 # member of gateway_budget_runtime only (so not of the owner role or pg_read_all_data, whether inherited or not), and
@@ -104,8 +105,9 @@ class _Database:
         end, pause = time.monotonic() + deadline_s, 0.05
         while True:
             try:
-                async with asyncio.timeout(min(self._attempt_s, max(0.0, end - time.monotonic()))):
-                    return await self._once(sql, args)
+                limit_s = min(self._attempt_s, max(0.0, end - time.monotonic()))
+                async with asyncio.timeout(limit_s):
+                    return await self._once(sql, args, limit_s >= self._attempt_s)
             except Exception as exc:
                 # Name and code only: driver text can carry a host, a user or row values.
                 state = getattr(exc, "sqlstate", None)
@@ -120,7 +122,8 @@ class _Database:
             await asyncio.sleep(pause)
             pause = min(pause * 2, 1.0)
 
-    async def _once(self, sql: str, args: Sequence[Any]) -> list[Any]:
+    async def _once(self, sql: str, args: Sequence[Any], full: bool) -> list[Any]:
+        """One attempt. `full`: it had the whole attempt limit, so a live server answers by its own limit."""
         async with self._slots:
             conn = self._idle.pop() if self._idle else await self._connect()
             try:
@@ -128,7 +131,11 @@ class _Database:
             except BaseException as exc:
                 conn.terminate()  # its state is unknown: never reused
                 state = getattr(exc, "sqlstate", None)
-                if state is None or str(state).startswith(_DEAD_SERVER_STATES):
+                if state is None:
+                    # Cancelled on a shortened attempt: our clock, not the server, ended it, so the others are kept.
+                    if full or not isinstance(exc, asyncio.CancelledError):
+                        self._drop_idle()  # silent on a full attempt, or a broken socket: the others are dead too
+                elif str(state).startswith(_DEAD_SERVER_STATES):
                     self._drop_idle()  # after a database restart the others are dead too
                 raise
             self._idle.append(conn)

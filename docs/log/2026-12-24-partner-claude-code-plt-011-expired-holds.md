@@ -58,3 +58,18 @@ Fixer: Claude Opus 5.5, builder sub-agent. Two advisor calls.
 - Change 4, L4: 0002 header and README give the deploy order: stop every gateway of the region, run 0002, start the new version.
 - Change 5, M2: Q-923 recorded as answered by both founders (#888 comments 7886183238 and 7886270679); ADR-0138 decision 4 lists limits (a) to (e) and the slice B notes; the ADR's L2 consequence now says the work belongs to PLT-011.
 - Contract text (sections 5, 6.3, 8, header, contracts/README.md): not edited; Eldon's wording goes in only after his yes, in this PR. No merge before it.
+
+## Round 2 leftovers (fix-check L5, L6, the random-history flake)
+Fixer: Claude Opus 5.5, builder sub-agent. One advisor call. No behaviour change.
+- L5: new PostgreSQL test marks a hold that has no layers. With `FOUND` in place of the `v_found :=` line (scratch copy) it fails with "hold is unknown"; with the real code it passes.
+- L6: model-gateway.md 3.2 now says `reservation_released: false` also when a release was not confirmed.
+- Flake: `test_random_histories_end_the_same_on_both_stores` compared a PostgreSQL store, which ages holds by the fake clock plus real time, with the local store, which uses the fake clock only. Test-only fix: fake steps are whole thousands of seconds and the TTL (29,500 s) and retention (3,600,500 s) sit 500 s off that grid, so real time under 500 s cannot cross a boundary on one store only. With a 12 ms sleep per step (scratch copy) the old test failed 3 of 3 and the new one passed 3 of 3; with 50 ms it also passed.
+- Tests: PostgreSQL 17.12 in our own container (removed after): `test_plt_011_postgres` 113 OK; local PLT-011 suites 109 OK.
+
+## Eldon's delta review, change D9 (idle connections after our own shorter clock)
+Fixer: Claude Opus 5.5, builder sub-agent. Two advisor calls.
+- `_run` keeps `limit_s` and passes `limit_s >= self._attempt_s` to `_once` as `full` (positionally, so the PostgreSQL test that wraps `_once` with `*args` still works). `_once` with no SQLSTATE drops the idle connections only when `full or not isinstance(exc, asyncio.CancelledError)`: his two lines as written. The failed connection is still terminated every time; SQLSTATE 08 and 57P01-57P03 still drop the others; nothing charged, released or reported changes.
+- New server-free tests (`IdleConnectionTests` in `test_plt_011_budget_store.py`): two healthy idle stand-ins survive a blocked call at 2.0/4.0, 0.3/0.5 and 2.0/15.0, while every connection that ran is terminated; a full attempt with no answer drops them; a broken socket, 57P01 or 08006 drops them even on a shortened attempt; a cancelled attempt drops them only when full; 57014 keeps them.
+- Broken on purpose in a scratch copy: the old rule (blocked-call test, all three pairs, and the cancel test), `full` always false (full-attempt test), `full` always true (blocked-call test), `full` alone without the second arm (dead-socket test), no SQLSTATE branch for 08/57P01 (dead-socket test), no terminate (all five tests).
+- Known limits, unchanged in kind: a cancel from the caller's own time limit looks the same inside `_once` and follows `full`; waiting for a slot can still use up a full attempt; with `deadline_s` below `attempt_timeout_s` no attempt is full, so a silent server keeps the idle connections until a later error drops them.
+- Tests: PostgreSQL 17.12 in our own container (removed after): `test_plt_011_postgres` 113 OK; local PLT-011 suites 114 OK.

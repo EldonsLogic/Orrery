@@ -191,13 +191,13 @@ def _relation_step(
     pointer = f"/entities/{pointer_entity}/relations/{rid}"
     if kind == "relation.add":
         phase, impact, ddl = 5, "data_shape", "additive"
-        params = {"definition": {"id": rid, "target": "item", "kind": "many_to_one", "labels": {"en": rid, "ar": rid}}}
+        params = {"definition": {"id": rid, "target": "item", "kind": "reference", "labels": {"en": rid, "ar": rid}}}
     elif kind == "relation.set_property":
         phase, impact, ddl = 6, "cosmetic", "none"
         params = {"property": "/labels/en", "before": rid, "after": rid + "2"}
     else:  # relation.quarantine
         phase, impact, ddl = 15, "destructive", "none"
-        params = {"definition": {"id": rid, "target": "item", "kind": "many_to_one", "labels": {"en": rid, "ar": rid}}}
+        params = {"definition": {"id": rid, "target": "item", "kind": "reference", "labels": {"en": rid, "ar": rid}}}
     return {"seq": seq, "phase": phase, "kind": kind, "subject": {"kind": "relation", "id": rid, "parents": ps},
             "pointer": pointer, "impact": impact, "ddlImpact": ddl, "reversible": True,
             "params": params, "sourceOps": [pointer]}
@@ -560,8 +560,10 @@ class TestWhitespaceEntityIdsRefusedAtPlan(TestOwnEntityGrantsAgreeAcrossBackend
                 result = self._plan(adapter, [_report(1, "rep_ok", "sales_order")], f"idemp_f3_rep_ok_{name}")
                 self.assertEqual(result["steps"][0]["disposition"], "ok", result)
             with self.subTest(case="report_omitted_entity", adapter=name):
+                # BPL-033: the engine adapter blocks a report with no entity (it used to put it on Sales Order in silence).
                 result = self._plan(adapter, [_report(1, "rep_no_ent")], f"idemp_f3_rep_noent_{name}")
-                self.assertEqual(result["steps"][0]["disposition"], "ok", result)
+                want = ("ok", None) if name == "in_memory" else ("blocked", "unsupported_value_type")
+                self.assertEqual((result["steps"][0]["disposition"], result["steps"][0].get("reasonCode")), want, result)
 
     def test_workflow_and_report_refusal_writes_nothing_to_engine(self) -> None:
         for kind_name, builder in (("workflow", _workflow), ("report", _report)):

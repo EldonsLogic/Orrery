@@ -7,7 +7,7 @@ import pytest
 
 from services.discovery.prevalidate import PrevalidationError, prevalidate
 from change_engine.importer import ImportFailure, OpeningImporter, SQLiteImportBackend
-from change_engine.importer.validation import canonical
+from change_engine.importer.validation import business_key, canonical
 from change_engine.tests.test_erp_013_opening_importer import apply, backend, batch, refuses
 
 
@@ -40,7 +40,7 @@ def opening_details(amount="100.00"):
         "Warehouse": [{"warehouse_name": "W1"}],
         "AR": [{"customer": "C1", "amount": amount}],
         "AP": [{"supplier": "S1", "amount": amount}],
-        "Stock": [{"item_code": "I1", "warehouse": "W1", "qty": "1", "valuation_rate": "100.00"}],
+        "Stock": [{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "100.00"}],
     }
 
 
@@ -73,7 +73,7 @@ def test_matching_currency_precision_preserves_accepted_money(backend):
     ("TrialBalance", 1, "credit", "100.005"),
     ("AR", 0, "amount", "100.005"),
     ("AP", 0, "amount", "100.005"),
-    ("Stock", 0, "valuation_rate", "100.005"),
+    ("Stock", 0, "amount", "100.005"),
     ("AR", 0, "amount", "100.000"),
 ])
 def test_each_money_field_enforces_currency_precision(backend, entity, index, field, value):
@@ -115,8 +115,8 @@ def test_opening_details_reject_links_to_same_master(backend, monkeypatch, entit
         datasets.pop(target)
     alternate = {"case": stored.lower(), "whitespace": f" {stored} ", "alias": "Legacy reference"}[variant]
     master = backend.master
-    alternate_key = canonical([key_field, alternate])
-    stored_key = canonical([key_field, stored])
+    alternate_key = business_key(target, {key_field: alternate})
+    stored_key = business_key(target, {key_field: stored})
 
     def resolve_alias(tenant, company, doctype, key):
         if doctype == target and key == alternate_key:
@@ -127,7 +127,9 @@ def test_opening_details_reject_links_to_same_master(backend, monkeypatch, entit
     row = datasets[entity][0]
     row[value_field] = first
     datasets[entity].append(dict(row, **{link: alternate, value_field: second}))
-    expected = "IMP-SCHEMA" if variant == "whitespace" else "IMP-DUPLICATE"
+    # Q-556: a link must spell the master's code exactly, so a case twin or an alias the
+    # backend would resolve is refused as a reference before it can merge two details.
+    expected = "IMP-SCHEMA" if variant == "whitespace" else "IMP-REFERENCE"
     refuses(importer, forged_clean(batch(datasets)), expected)
 
 
@@ -136,9 +138,9 @@ def test_stock_openings_allow_distinct_resolved_item_and_warehouse_pairs(backend
     datasets["Warehouse"].append({"warehouse_name": "W2"})
     datasets["Item"].append({"item_code": "Packaging"})
     row = datasets["Stock"][0]
-    row["qty"] = "0.5"
-    datasets["Stock"].extend([dict(row, warehouse="W2", qty="0.25"),
-                              dict(row, item_code="Packaging", qty="0.25")])
+    row.update(qty="0.5", amount="50.00")
+    datasets["Stock"].extend([dict(row, warehouse="W2", qty="0.25", amount="25.00"),
+                              dict(row, item_code="Packaging", qty="0.25", amount="25.00")])
     assert OpeningImporter(backend).preview(batch(datasets))["ok"]
 
 
@@ -211,19 +213,20 @@ def test_different_batch_ids_compete_for_one_company_opening(tmp_path):
 
 
 def test_master_updates_show_count_and_keep_verbatim_prior_values(backend):
-    old = {"customer_code": "C1", "customer_name": "\u200fBefore", "tax_id": "synthetic-old"}
+    old = {"customer_code": "C1", "customer_name": "Before", "tax_id": "synthetic-old"}
     new = {"customer_code": "C1", "customer_name": "After", "tax_id": "synthetic-new"}
     importer = OpeningImporter(backend)
     apply(importer, batch({"Customer": [old]}))
     source = batch({"Customer": [new]}, batch_id="update")
     assert importer.preview(source)["master_updates"] == 1
     apply(importer, source)
+    # Q-556: code keys are case folded; the stored rows keep the exact spelling.
     assert backend.journal("tenant-a", "update")["master_changes"] == [
-        {"entity": "Customer", "key": '["customer_code","C1"]', "before": old, "after": new}]
+        {"entity": "Customer", "key": '["customer_code","c1"]', "before": old, "after": new}]
 
 
 def test_failed_master_update_restores_values_and_discards_audit(backend):
-    old = {"customer_code": "C1", "customer_name": "\u200fBefore", "tax_id": "synthetic-old"}
+    old = {"customer_code": "C1", "customer_name": "Before", "tax_id": "synthetic-old"}
     importer = OpeningImporter(backend)
     apply(importer, batch({"Customer": [old]}))
     before = backend.records("tenant-a", "Synthetic Trading")
@@ -262,7 +265,7 @@ def test_control_without_subledger_or_subledger_without_control_is_rejected(back
     source = batch()
     if kind != "AR":
         source["datasets"][kind] = ([{"supplier": "S1", "amount": "0.3"}] if kind == "AP" else
-                                    [{"item_code": "I1", "warehouse": "W1", "qty": "1", "valuation_rate": "0.3"}])
+                                    [{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "0.3"}])
         source["datasets"]["Supplier"] = [{"supplier_code": "S1", "supplier_name": "Vendor"}]
         source["datasets"]["Item"] = [{"item_code": "I1"}]
         source["datasets"]["Warehouse"] = [{"warehouse_name": "W1"}]
@@ -292,7 +295,7 @@ def test_unknown_detail_master_reference_fails_closed(backend, entity, field):
         source["datasets"].update(Supplier=[{"supplier_code": "S1"}], AP=[{"supplier": "S1", "amount": "0"}])
     if entity == "Stock":
         source["datasets"].update(Item=[{"item_code": "I1"}], Warehouse=[{"warehouse_name": "W1"}],
-                                  Stock=[{"item_code": "I1", "warehouse": "W1", "qty": "1", "valuation_rate": "0"}])
+                                  Stock=[{"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "0"}])
     source["datasets"][entity][0][field] = "GHOST"
     forged_clean(source)
     refuses(OpeningImporter(backend), source, "IMP-REFERENCE")

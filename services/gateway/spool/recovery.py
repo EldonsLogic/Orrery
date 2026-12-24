@@ -1,6 +1,7 @@
 """PLT-028 slice 1: recovery step 4 of docs/specs/gateway-audit-spool.md 4.4 (verification), read-only.
 
-Order (N7): every key-free check first (column binding, key sequence, open rows against their intents, seq
+Order (N7): every key-free check first (column binding, key sequence, open rows against their intents, the keys in
+`used_keys`, seq
 contiguity and head, then `usage`), then the checks that need keys (chain, `row_mac`) under every key that
 loads. A failure in either is a local-volume failure (`failed_closed`) even when another key is missing; only a
 file whose sole fault is an unloadable key gets `key_missing`. A `usage` mismatch alone is reported for rewrite.
@@ -211,6 +212,15 @@ def _verify(conn: sqlite3.Connection, ring: KeyRing, instance_id: str, stream: s
     for row in records:
         if row["phase"] == "intent" and row["audit_id"] not in outcome_ids and row["audit_id"] not in open_ids:
             raise _Fail(f"open_row_missing:{row['audit_id']}")
+
+    # Q-925, option (a), this check (P, Q-938): every key a row or the checkpoint names was recorded as used when it
+    # became active, and a `key_rotation` record names one too. A key missing there could be made active again once
+    # its rows are pruned.
+    used = {key_id for (key_id,) in conn.execute("SELECT key_id FROM used_keys")}
+    named = {row["key_id"] for row in records} | {row["key_id"] for row in open_rows} | {checkpoint["active_key_id"]}
+    named |= {bodies[row["seq"]][KEY_ROTATION_NEW_KEY_FIELD] for row in records if row["phase"] == "key_rotation"}
+    if not named <= used:
+        raise _Fail("key_not_in_used_keys")
 
     recomputed = recompute_usage(records, open_rows)
     usage_ok = recomputed == usage

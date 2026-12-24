@@ -466,6 +466,16 @@ def test_the_owner_is_shown_the_whole_sentence_around_the_quoted_words(iv, text,
     assert shown(s.answers["q_vat_registered"]) == want
 
 
+@pytest.mark.parametrize("mark", ["\u0670", "\u0653", "\u0654", "\u0655"], ids=["small alef", "madda", "hamza above", "hamza below"])
+@pytest.mark.parametrize("but", ["ل{}كن", "ول{}كن"])
+def test_a_but_written_with_any_mark_is_still_shown(iv, but, mark):
+    text = f"نحن مسجلون في الضريبة حاليًا. {but.format(mark)} ليس كلنا"
+    s, _ = run(iv, Port(fact("q_vat_registered", True, "مسجلون في الضريبة", "vat_registered")), text)
+    assert shown(s.answers["q_vat_registered"]) == text
+    # a word with that mark ends a sentence as any other does, and a short one does not
+    assert [m[1] for m in free_text._STOP.finditer(f"مسجل{mark}ون. لسنا د{mark}. أحمد 1.5 بل")] == [f"مسجل{mark}ون"]
+
+
 EXAMPLE = {  # the example of the online demo: each sentence with words from it that a fact may quote
     "en": [("We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people.",
             ["Al Noor Trading", "in Dubai", "a wholesale company", "two branches", "40 people"]),
@@ -489,8 +499,10 @@ def test_each_fact_of_the_example_is_shown_in_its_own_sentence(lang):
             assert (before + words + after).removesuffix(".") == sentence.removesuffix("."), quote
 
 
-@pytest.mark.parametrize("text", ["مَ" * 50_000, ("م" + "َ" * 5) * 16_667, "م" + "َ" * 100_000, "موظفًا. " + "مَ" * 50_000, "موظفًا. لَا " * 9_000],
-                         ids=["a mark on every letter", "five marks on every letter", "one letter", "as the next word", "many sentences"])
+@pytest.mark.parametrize("text", ["مَ" * 50_000, ("م" + "َ" * 5) * 16_667, "م" + "َ" * 100_000, "موظفًا. " + "مَ" * 50_000, "موظفًا. لَا " * 9_000,
+                                  "م\u0670" * 50_000, "م" + "\u0670" * 100_000, "موظفًا. " + "م\u0655" * 50_000],
+                         ids=["a mark on every letter", "five marks on every letter", "one letter", "as the next word", "many sentences",
+                              "a small alef on every letter", "one letter with small alefs", "a hamza on every letter of the next word"])
 def test_a_long_word_with_many_vowel_marks_is_read_fast(text):
     start = time.perf_counter()
     list(free_text._STOP.finditer(text[:20_000]))  # first a part: a slow rule fails here and not after minutes

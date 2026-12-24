@@ -29,6 +29,7 @@ Unknown.
 
 ## Re-check (reviewer claude-sonnet-5-6 at 4a4bc8d10: passed)
 QA-009, small points closed by claude-sonnet-5-6: the trace of a fault in a practice run is logged on the server, the refusal is unchanged; VAT inside a price rounds a half away from zero on a negative total too (no month can reach one). Tests first, both failed on the old code.
+Line-by-line points (claude-sonnet-5-6): the server log of a practice fault holds only the error type and the place (test failed first); the README, the package docstring and two test remarks now match the code.
 
 ## Open
 - Two answers are refused by the template before there is a plan, and the chat asks again: languages without Arabic, and "registered for VAT" in Qatar.

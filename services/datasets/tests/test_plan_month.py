@@ -35,7 +35,7 @@ def plan(country="AE", registered=True, answers=None, **base):
 
 
 def total(doc, rate, per_line=False):
-    """The document total with tax, rounded once per document (dataset rule) or per line (the simulator's way)."""
+    """The document total with tax, rounded once per document (dataset rule) or per line (a site set to round each line)."""
     nets = [Decimal(ln["quantity"]) * Decimal(ln["unit_price"]) for ln in doc["lines"]]
     taxed = nets if per_line else [sum(nets)]
     return sum(nets) + sum((n * Decimal(rate)).quantize(CENT, ROUND_HALF_UP) for n in taxed)
@@ -176,7 +176,7 @@ def test_payments_match_their_invoice(country, registered):
         assert payment["party"] == invoice["party"] and payment["date"] >= invoice["date"]
         amount = Decimal(payment["amount"])
         if amount == total(invoice, rate):
-            assert amount == total(invoice, rate, per_line=True)  # the simulator leaves no cent open
+            assert amount == total(invoice, rate, per_line=True)  # no cent stays open, whichever way VAT is rounded
             paid.append("full")
         else:
             assert 0 < amount < total(invoice, rate)

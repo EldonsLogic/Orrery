@@ -568,7 +568,7 @@ def test_a_fault_on_the_way_is_a_plain_error_that_names_its_kind(fault, monkeypa
     assert (e.value.code, e.value.where, e.value.__cause__) == ("PRACTICE-PLAN", f"run: {type(fault).__name__}", fault)
 
 
-def test_the_log_keeps_the_trace_of_a_fault_and_the_refusal_does_not(monkeypatch, caplog):
+def test_the_log_keeps_the_kind_and_place_of_a_fault_without_its_text(monkeypatch, caplog):
     def fails(*a):
         raise KeyError("inside-detail")
     monkeypatch.setattr(practice, "run_month", fails)
@@ -579,7 +579,8 @@ def test_the_log_keeps_the_trace_of_a_fault_and_the_refusal_does_not(monkeypatch
     assert not any(word in said for word in ("inside-detail", "Traceback", "fails", ".py"))
     logged = [r for r in caplog.records if r.name == "services.studio.practice"]
     assert [r.levelname for r in logged] == ["ERROR"]
-    assert "Traceback" in caplog.text and "in fails" in caplog.text and "inside-detail" in caplog.text
+    assert "type=KeyError at=" in caplog.text and "fails:" in caplog.text   # the kind and the place
+    assert "inside-detail" not in caplog.text   # an error text can repeat a customer's words
 
 
 def test_the_practice_run_leaves_the_import_path_of_other_suites_alone():

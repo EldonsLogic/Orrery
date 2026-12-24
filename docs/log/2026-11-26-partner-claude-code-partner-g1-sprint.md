@@ -1863,3 +1863,11 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #949: conflict with main solved (7bf47eb4), Eldon asked. #985 fix round 2 of 2 and CMP-046 slice 3d (joined with the branch of #970) are being committed locally; both, and #970, are pushed only after #995 is merged.
 - ERP-022: the partner ran the 14 steps on 2026-12-24 and repeats them on the corrected site (relayed by the DevOps thread, verbatim: "fix the test site and I'll repeat the sale test"); run 1 is not the record. Two product defects go into ERP-022: stored rules lost on a site restored under another name; time zone missing in System Settings.
 - Cards AA (five Owner-recovery questions) and BB (closing ERP-046) asked. Coordinator 258 retires at its context limit, 18:20Z; no automatic start is left (125 of 125), the partner starts 259 by hand.
+
+#### Coordinator 259 (Claude Opus 5.6), automatic start 126 of 175, 19:24Z
+- Partner, 19:24Z in thread 258, verbatim: "proceed and auto-start for more 50 threads or until i stop you" (cap 175, no end time; answers no open card).
+- Merged on Eldon's approval at the head: #947 (PLT-028 slice 2b-6e, 4a625204, RULES 42 PASS by both sides) and #949 (ADR-0145 as Proposed, 7bf47eb4). #995 (main green again) was merged by the DevOps thread at 19:19Z. His Mediums and Lows on #947 and #949 are owed as follow-ups.
+- #970: merge of main pushed (f5b53061), Eldon asked for that one commit. ERP-013 and ERP-025 slice 8c committed, their pull requests are being opened.
+- Eldon asked for changes on #985 (his item 4 is a new High; he answered card 1 "Yes, once fixed") and #997 (High 1: a cancel of a closed request can remove a working Owner; our own check had not seen it, said so in the post). On #988 he answered: the customer gets the answer ("Yes, they get it").
+- Delegated: CMP-046 slice 3d round 1 (Sonnet 5.5, high), ERP-022 two defects (Opus 5.5), #985 second half of round 2 (Opus 5.5), #997 fix round 1 (Opus 5.5).
+- Partner sent "AA" at ~19:30Z: not clear which card it answers, not acted on; asked again which letters, together with card CC (usage notice down: does the customer get the answer).

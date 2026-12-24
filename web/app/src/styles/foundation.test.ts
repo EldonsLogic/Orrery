@@ -120,6 +120,10 @@ describe('controls', () => {
     expect(button).toContain('var(--touch-target)');
     expect(button).toContain('outline: var(--focus-ring-width) solid var(--color-primary)');
   });
+  it('shows the ring of the controls on a title or line that the reading place moves to', () => {
+    expect(read('./foundation.css')).toMatch(/:where\(\[tabindex='-1'\]\):focus-visible \{\s*outline: var\(--focus-ring-width\) solid var\(--color-primary\);\s*outline-offset: var\(--focus-ring-offset\);/);
+    expect(read('../components/practice/Ask.module.css')).not.toMatch(/outline: (none|0)/);
+  });
   it('gives inputs the md height and the control radius', () => {
     expect(control).toContain('min-block-size: var(--control-md)');
     expect(control).toContain('border-radius: var(--radius-sm)');

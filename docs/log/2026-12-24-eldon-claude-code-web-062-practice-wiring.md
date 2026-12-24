@@ -20,6 +20,9 @@ In the online judge demo, everything under "Your practice company" now comes fro
 - `web/app/demo-pages.json`: approvals, home, reports and departments belong to the practice company.
 - Tests: `services/studio/tests/test_online_approvals.py`, `test_online_limits.py` (new), `web/app/src/components/approvals/approvals.test.tsx`, `web/app/src/demo/patient.test.ts` (new), and the tests of the files above.
 
+- After the reviews of the records and the figures (24 December): `web/app/src/records/`, `web/app/src/home/`, `components/practice/WaitingSection.tsx`, `services/studio/practice/{figures,records}.py` and their tests. Names head the records, every amount says which side of VAT it is on, long amounts fit their tile, an item that belongs to another names it, a payment waits for its invoice.
+- Merged: `qa-009-practice-company` at 4cd972607. The service passes the digest stored at the approval to every part of the practice company.
+
 ## Decisions
 - ADR-0141 (still Proposed): item 6 says what is stored for the approvals and what signing out does, item 7 which pages belong to the practice company, item 8 the limits on requests.
 - A chat message takes no place of its address in the limits, because it waits for the AI for seconds and judges may share one address.

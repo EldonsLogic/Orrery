@@ -41,15 +41,16 @@ A second, separate host, `services/studio/online.py`. The local host (`apphost.p
    as approved, rejected or sent back for changes, and a plan that was rejected or sent back can never be approved again; a
    rejection holds at any price, as in the product's flow. A changed answer makes another plan, which needs a decision of its
    own, and a mark written into the database without the secret does not count. The mark shows how the product behaves; it
-   is not evidence of who decided.
+   is not evidence of who decided. Beside the latest approval stands the digest of the plan it was given on, covered by the
+   same mark.
    The practice company (item 7) is one more stored answer per space, at most 400,000 characters, for all its pages together:
    the build steps, the made-up month, what waits for a person, its records, and the figures of home, reports and
-   departments. It is made on the server from the plan the space's owner approved, never from anything the browser sends,
-   and comes back only for exactly that plan and to the space's own cookie. A seal keyed with the host's secret ties the
+   departments. It is made on the server from the plan the space's owner approved, never from anything the browser sends:
+   each part compares the plan with the digest stored at the approval and refuses any other. It comes back only for exactly that plan and to the space's own cookie. A seal keyed with the host's secret ties the
    stored text to the space, the plan and the version of the code.
    Beside it are stored the numbers of the documents the judge approved in it, for example `INV-0003`, with a seal of their
    own for this space and plan: no time, no name and no amount. The browser sends such numbers and nothing else; the server
-   takes only those its own month holds for a person, and works out every page again from the month and this one list, so no
+   takes only those its own month holds for a person, a payment only with or after its invoice, and works out every page again from the month and this one list, so no
    two pages can disagree. A newly approved plan starts with an empty list. All of it lives in the space's own row, so "Start
    again", "Sign out" and the 30 days delete it with everything else.
    "Sign out" also ends the session: no cookie opens that space again. Its row stays without content until the 30 days are

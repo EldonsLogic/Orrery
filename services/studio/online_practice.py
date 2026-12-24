@@ -77,9 +77,10 @@ def _company(plan: dict, month: dict, digest: str, approved, before) -> dict:
 
 
 def make(plan: dict, digest: str, approved=(), before=None) -> tuple:
-    """(the answer as text, "" or the code of a refusal). `plan` is the service's own copy and `digest` the one of the
-    owner's approval, never worked out from this `plan`; the month is made here too. `approved` are the ids a person approved so far and `before` the practice part of the
-    same plan, when there is one. A refusal is an answer: the same plan would be refused again."""
+    """(the answer as text, "" or the code of a refusal). `plan` is the service's own copy and `digest` the one of the owner's
+    approval, never worked out from this `plan`; the month is made here too. `approved` are the ids a person approved so far
+    and `before` the practice part of the same plan, when there is one. A refusal is an answer: the same plan would be
+    refused again."""
     try:
         month = sample_month(plan)
         first = _company(plan, month, digest, approved, before)

@@ -244,7 +244,8 @@ class Space(DiscoveryRuntime):
                 f["detail"] = mask(f["detail"])
             data["said"] = {k: mask(v) for k, v in data["said"].items()}
             self.store.save(self.sid, {"session": data, "thread": thread, **self.talked,
-                                       "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None, **self.sent_back}, self._stamps.get(session.id))
+                                       "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None,
+                                       **self.sent_back}, self._stamps.get(session.id))
 
     def _seen(self, blueprint: dict, state: str = "approved") -> str:
         """What the owner read and decided on, sealed with the host's secret for this space: a value written into the
@@ -260,7 +261,8 @@ class Space(DiscoveryRuntime):
     def approved_plan(self):
         """The plan as the answers make it now, when this judge approved exactly that plan; otherwise None."""
         draft = self.draft(self.principal)
-        return draft["blueprint"] if draft["status"] == "draft" and self._approved(draft["blueprint"]) and self._given(draft["blueprint"]) else None
+        plan = draft["blueprint"] if draft["status"] == "draft" else None
+        return plan if plan and self._approved(plan) and self._given(plan) else None
 
     def _given(self, plan: dict) -> str:
         """The digest that an approval of this judge was given on, when it is the one of `plan`; otherwise "", which the practice

@@ -349,7 +349,7 @@ def derived_rate(qty, amount, rate_precision, *, currency_precision):
     """Q-551: unit rate derived from the stated line value at the engine's rate precision.
 
     Rounds half up (ADR-0033); the engine's rate precision and rounding are UNVERIFIED
-    until the bench run, so callers pass the precision in. No code calls this yet.
+    until the bench run, so callers pass the precision in. Preview calls it for every Stock row.
     qty and amount must be finite Decimals (qty above zero, amount not negative).
     The engine books qty x rate, so a rate whose booked value at currency precision
     does not give the stated value back is refused (IMP-PRECISION): totals reconcile exactly.
@@ -368,7 +368,12 @@ def derived_rate(qty, amount, rate_precision, *, currency_precision):
     return rate
 
 
-def _reconcile_controls(rows, tb_account_keys, detail_accounts):
+# Eldon D20: decimals the engine keeps for a unit price. UNVERIFIED: the bench proof of the
+# engine's price decimals belongs to the posting slice; about 9 are needed (2 refused 89 percent).
+RATE_PRECISION = 9
+
+
+def _reconcile_controls(rows, tb_account_keys, detail_accounts, currency_precision):
     """Verify exact TB balance and per-account control reconciliation."""
     with localcontext(Context(prec=128)):
         totals = {k: Decimal(0) for k in ("debit", "credit", "ar", "ap", "stock")}
@@ -388,9 +393,14 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts):
         for control, entity in (("ar", "AR"), ("ap", "AP"), ("stock", "Stock")):
             controls_for_type = tb_controls[control]
             detail_totals, detail_counts = {}, {}
-            for row, acct_key in zip(rows.get(entity, []), detail_accounts[entity]):
+            for idx, (row, acct_key) in enumerate(zip(rows.get(entity, []), detail_accounts[entity]), 1):
                 if acct_key is None or acct_key not in controls_for_type:
                     fail("IMP-RECONCILE")
+                if entity == "Stock":
+                    try:  # a check only: the price is never stored or hashed here
+                        derived_rate(row["qty"], row["amount"], RATE_PRECISION, currency_precision=currency_precision)
+                    except ImportFailure as exc:
+                        raise ImportFailure(exc.code, where={"list": "Stock", "rows": [idx]}) from None
                 val = row["amount"]  # Q-551: the stated line value is authoritative, never qty * rate
                 totals[control] += val
                 detail_totals[acct_key] = detail_totals.get(acct_key, Decimal(0)) + val
@@ -406,12 +416,28 @@ def _reconcile_controls(rows, tb_account_keys, detail_accounts):
         return totals, reconciliations
 
 
-def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
-            confirm_distinct=None, pending_plan_hash=None):
-    """Validate a complete batch and return canonical plan material plus totals."""
+def dataset_rows(dataset):
+    """The rows of one list. DSC-019's optional rows/sheet wrapper is accepted without leaking sheet names."""
+    if isinstance(dataset, dict):
+        if set(dataset) - {"rows", "sheet"} or "rows" not in dataset:
+            fail()
+        dataset = dataset["rows"]
+    if not isinstance(dataset, (list, tuple)):
+        fail()
+    return dataset
+
+
+def part_rows(source):
+    """Rows of a stored part, counted as the overall check counts them (Eldon 26); no other check."""
+    return sum(len(dataset_rows(d)) for d in source["datasets"].values())
+
+
+def _parse(source, max_rows, currency_lookup, *, part=False):
+    """Phase A: shape, context, text and exact numbers of one batch or one part. No master reads."""
     bounded(source)
     required = {"tenant_id", "company", "batch_id", "posting_date", "currency", "datasets", "prevalidation"}
-    if not isinstance(source, dict) or required - source.keys() or source.keys() - required - {"currency_precision"}:
+    optional = {"currency_precision"} | ({"part"} if part else set())
+    if not isinstance(source, dict) or required - source.keys() or source.keys() - required - optional:
         fail()
     meta = {key: text(source[key]) for key in ("tenant_id", "company", "batch_id", "posting_date", "currency")}
     try:
@@ -434,13 +460,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
         fail()
     rows, submitted_rows, row_clears, raw_rows, counts = {}, {}, {}, [], {}
     for entity, dataset in sorted(datasets.items()):
-        # DSC-019's optional rows/sheet wrapper is accepted without leaking sheet names.
-        if isinstance(dataset, dict):
-            if set(dataset) - {"rows", "sheet"} or "rows" not in dataset:
-                fail()
-            dataset = dataset["rows"]
-        if not isinstance(dataset, (list, tuple)):
-            fail()
+        dataset = dataset_rows(dataset)
         if len(raw_rows) + len(dataset) > max_rows:
             fail("IMP-LIMIT")
         rows[entity], submitted_rows[entity], row_clears[entity], counts[entity] = [], [], [], len(dataset)
@@ -480,8 +500,11 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
             raw_rows.append(raw)
     if not raw_rows:
         fail()
-    changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
-    totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts)
+    return meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts
+
+
+def _upstream(source, datasets, raw_rows, meta):
+    """Phase C: the supplied DSC-019 report and the server rerun, within the per-entity limits."""
     report = check_report(source["prevalidation"], raw_rows, allow_name_groups=True)
     detected_groups = verify_upstream(datasets, meta)
     upstream_names = {
@@ -494,8 +517,32 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                 fail("IMP-REPORT")
     if report["findings"] and not detected_groups:
         fail("IMP-REPORT")
+    return report, detected_groups
+
+
+def _one_part_digest(meta, submitted_rows, report):
     source_material = {**meta, "datasets": submitted_rows, "prevalidation": report, "version": 2}
-    source_digest = hashlib.sha256(canonical(source_material).encode("utf-8")).hexdigest()
+    return hashlib.sha256(canonical(source_material).encode("utf-8")).hexdigest()
+
+
+def one_part_source_digest(source, max_rows, currency_lookup):
+    """The one-part source digest that prepare() computes, from phases A and C only.
+
+    No master reads and no price check: apply uses it to know an exact retry of a posted batch (N2).
+    """
+    meta, datasets, _, submitted_rows, _, raw_rows, _ = _parse(source, max_rows, currency_lookup)
+    report, _ = _upstream(source, datasets, raw_rows, meta)
+    return meta, _one_part_digest(meta, submitted_rows, report)
+
+
+def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
+            confirm_distinct=None, pending_plan_hash=None):
+    """Validate a complete batch and return canonical plan material plus totals."""
+    meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(source, max_rows, currency_lookup)
+    changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
+    totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts, meta["currency_precision"])
+    report, detected_groups = _upstream(source, datasets, raw_rows, meta)
+    source_digest = _one_part_digest(meta, submitted_rows, report)
     plan = {**meta, "datasets": rows, "prevalidation": report, "version": 2,
             "master_changes": changes, "references": references, "source_digest": source_digest}
     pending_hash = hashlib.sha256(canonical(plan).encode("utf-8")).hexdigest()
@@ -536,3 +583,94 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                   "owner_confirmed_distinct": confirmed_ids,
                   "master_updates": len(master_update_fields),
                   "master_update_fields": master_update_fields}
+
+
+# Q-550 (a): one opening claim in several parts. A part is a batch with `part: {"number": n, "of": N}`.
+MAX_PARTS = 40  # 10,000 claim rows at most 250 rows per list and part
+
+
+def part_header(source):
+    """The part number and count of one part (2 <= N <= MAX_PARTS, 1 <= n <= N); IMP-SCHEMA otherwise."""
+    header = source.get("part") if isinstance(source, dict) else None
+    if (type(header) is not dict or set(header) != {"number", "of"}
+            or type(header["number"]) is not int or type(header["of"]) is not int
+            or not 2 <= header["of"] <= MAX_PARTS or not 1 <= header["number"] <= header["of"]):
+        fail()
+    return header["number"], header["of"]
+
+
+def stage_part(source, max_rows, currency_lookup):
+    """Prevalidate one part on its own (phases A and C, per-entity limits as today) and fingerprint it.
+
+    References, twins across parts and reconciliation wait for the overall check. A part whose
+    rerun finds near-duplicate name groups is refused here: owner confirmation of a part is not built.
+    """
+    number, of = part_header(source)
+    meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(source, max_rows, currency_lookup, part=True)
+    report, detected_groups = _upstream(source, datasets, raw_rows, meta)
+    if detected_groups:
+        raise ImportFailure("IMP-REPORT", report_counts={
+            "quarantined": 0, "owner_review": sum(len(g["members"]) for g in detected_groups),
+            "findings": len(detected_groups), "duplicate_groups": len(detected_groups)})
+    material = {**meta, "part": {"number": number, "of": of}, "datasets": submitted_rows,
+                "prevalidation": report, "version": 3}
+    digest = hashlib.sha256(canonical(material).encode("utf-8")).hexdigest()
+    return {"meta": meta, "number": number, "of": of, "digest": digest,
+            "rows": rows, "clears": row_clears, "counts": counts}
+
+
+def _part_pointer(exc, offsets):
+    """Turn claim-wide row numbers of a twin or a refused row into part numbers and rows within that part."""
+    where = dict(exc.duplicate if exc.duplicate is not None else exc.where)
+    pointers = []
+    for row in where["rows"]:
+        part, start = max((p, s) for p, s in offsets[where["list"]] if s < row)
+        pointers.append((part, row - start))
+    where["rows"], where["parts"] = [r for _, r in pointers], [p for p, _ in pointers]
+    if exc.duplicate is not None:
+        return ImportFailure("IMP-DUPLICATE", duplicate=where)
+    return ImportFailure(exc.code, where=where)
+
+
+def prepare_parts(parts, max_rows, lookup, currency_lookup):
+    """Overall check of a complete claim: every part again, then one check over all rows together.
+
+    `parts` holds the stored part sources in part order. Each part's fingerprint is recomputed
+    here from its content, never read from storage. The merged rows then go through the same
+    twin, reference, balance and reconciliation checks as a one-part batch, and one plan hash
+    covers every row and every part fingerprint.
+    """
+    merged, clears, counts, offsets, digests, meta0 = {}, {}, {}, {}, [], None
+    for position, source in enumerate(parts, 1):
+        staged = stage_part(source, max_rows, currency_lookup)
+        meta0 = meta0 or staged["meta"]
+        if staged["meta"] != meta0 or staged["number"] != position or staged["of"] != len(parts):
+            fail("IMP-CONFLICT")
+        digests.append(staged["digest"])
+        for entity, entity_rows in staged["rows"].items():
+            offsets.setdefault(entity, []).append((position, len(merged.get(entity, []))))
+            merged.setdefault(entity, []).extend(entity_rows)
+            clears.setdefault(entity, []).extend(staged["clears"][entity])
+            counts[entity] = counts.get(entity, 0) + staged["counts"][entity]
+    if sum(counts.values()) > max_rows:
+        fail("IMP-LIMIT")
+    if not any(merged.get(entity) for entity in OPENING_FIELDS):
+        fail()  # a claim in parts is an opening: masters alone go in one batch
+    try:
+        changes, references, master_update_fields, tb_keys, detail_accounts = master_context(merged, clears, lookup)
+        totals, reconciliations = _reconcile_controls(merged, tb_keys, detail_accounts, meta0["currency_precision"])
+    except ImportFailure as exc:
+        if exc.duplicate is None and exc.where is None:
+            raise
+        raise _part_pointer(exc, offsets) from None
+    source_digest = hashlib.sha256(canonical({**meta0, "parts": digests, "version": 3}).encode("utf-8")).hexdigest()
+    plan = {**meta0, "datasets": merged, "parts": digests, "version": 3,
+            "master_changes": changes, "references": references, "source_digest": source_digest}
+    digest = hashlib.sha256(canonical(plan).encode("utf-8")).hexdigest()
+    plan["pending_plan_hash"] = digest
+    return plan, {"ok": True, "errors": [], "company": meta0["company"],
+                  "posting_date": meta0["posting_date"], "currency": meta0["currency"],
+                  "parts": len(digests), "name_check": "per_part", "counts": counts,
+                  "totals": {k: format(v, "f") for k, v in totals.items()},
+                  "reconciliations": reconciliations, "plan_hash": digest, "owner_confirmed_distinct": [],
+                  "master_updates": len(master_update_fields), "master_update_fields": master_update_fields}

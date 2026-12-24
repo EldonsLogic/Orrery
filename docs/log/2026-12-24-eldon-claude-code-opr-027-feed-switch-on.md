@@ -39,6 +39,9 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 - main merged.
 - Checked locally: the agui tests (366 passed), and each of the 17 guards of these fixes taken out once: every one turns a test red. The measurement of a slow identity service stands in the log of #1013: with four places 4 of 10 streams failed at 0.7 s, now none.
 
+## A red check at 015970a58
+- `python-tests` failed in `test_a_company_whose_services_all_hang_stays_below_the_limit_of_the_process`, new in that push: it expected exactly 31 stuck calls, which needs 16 threads to start within 50 ms. On GitHub it was 29. The limit held, the test was wrong. It now asserts the limit, which holds at any speed. The other new tests that leaned on a short time (threads at one moment, a healthy call with a limit of 50 ms) are changed in the same way. No product code changed.
+
 ## Tokens or cost
 Unknown.
 

@@ -166,9 +166,9 @@ def until(condition, seconds=5):
 
 
 def test_calls_at_the_same_moment_hold_no_more_threads_than_the_places_of_their_key(hang):
-    calls, ran = BoundedCalls(), []
+    calls, ran = BoundedCalls(places=4), []
     out = within(5, lambda: together(calls, ("t", "a"), 20, lambda: ran.append(1) or hang(), 0.2))
-    assert out == [CallRefused] * 20 and len(ran) == calls.stuck() == 16
+    assert out == [CallRefused] * 20 and len(ran) == calls.stuck() == 4
     assert within(2, lambda: together(calls, ("t", "a"), 1, hang, 5)) == [CallRefused]  # no waiting: too many are stuck
 
 
@@ -181,18 +181,24 @@ def test_four_stuck_calls_of_a_key_are_enough_to_refuse_the_next(hang):
 
 
 def test_a_company_whose_services_all_hang_stays_below_the_limit_of_the_process(hang):
+    """15 stuck calls do not refuse the tenant yet, and then every step thread asks at the same moment. How many of
+    those 16 get in before the first is stuck depends on the machine: never more than 31 in all. Without the limit
+    each further kind adds at least the four after which a kind is refused."""
     calls = BoundedCalls()
-    together(calls, ("t_sick", "first"), 15, hang, 0.05)
-    for kind in range(6):  # as many as there are, each asked by every step thread at the same moment
+    for n in range(15):
+        together(calls, ("t_sick", f"before{n // 4}"), 1, hang, 0.01)
+    assert calls.stuck() == 15
+    for kind in range(6):
         together(calls, ("t_sick", kind), 16, hang, 0.05)
-    assert calls.stuck() == 31
+    assert 16 <= calls.stuck() <= 31
+    assert within(2, lambda: together(calls, ("t_sick", "new"), 1, hang, 5)) == [CallRefused]
 
 
 def test_other_tenants_are_served_however_many_calls_of_some_tenants_hang(hang):
     calls = BoundedCalls()
-    for tenant in range(3):
+    for tenant in range(8):  # at least four each
         together(calls, (f"t_sick{tenant}", "verify"), 16, hang, 0.05)
-    assert calls.stuck() == 48  # more than the limit of the process
+    assert calls.stuck() >= 32  # the limit of the process
     for tenant in range(20):
         assert together(calls, (f"t_{tenant}", "verify"), 16, lambda: "ok", 5) == ["ok"] * 16
 
@@ -221,11 +227,11 @@ def test_every_step_thread_finds_a_place_at_once(where, threads):
         cfg = cfg_for(FakeFeed(), step_workers=threads)
 
         def ask():
-            cfg.ask("verify", "t_acme", 2, met.wait)
+            cfg.ask("verify", "t_acme", 10, met.wait)
     else:
         store = MemoryStore()
         emit(store, "thread")
-        feed = OutboxNotificationFeed(store, lambda t, e: met.wait() and None, resolve_seconds=2)
+        feed = OutboxNotificationFeed(store, lambda t, e: met.wait() and None, resolve_seconds=10)
 
         def ask():
             feed.read_page(SALES, ALL, "0", 10)
@@ -240,9 +246,9 @@ def test_every_step_thread_finds_a_place_at_once(where, threads):
 
 def test_ten_streams_of_one_company_all_finish_when_its_identity_service_is_slow(make):
     deps, _ = make()
-    cfg = cfg_for(FakeFeed(), call_seconds=1.5, poll_seconds=0, max_streams_per_subject=10)
+    cfg = cfg_for(FakeFeed(), call_seconds=2, poll_seconds=0, max_streams_per_subject=10)
     streams, verify = [updates(deps, cfg=cfg, polls=1) for _ in range(10)], deps.verifier.verify
-    deps.verifier.verify = lambda *a: time.sleep(0.9) or verify(*a)
+    deps.verifier.verify = lambda *a: time.sleep(1.1) or verify(*a)
 
     async def last_frame(res):
         return [f async for f in res.body.aiter()][-1]

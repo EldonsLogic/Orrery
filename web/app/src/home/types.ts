@@ -9,6 +9,8 @@ export type KpiId = 'sales_month' | 'receivables' | 'awaiting_approval' | 'cash'
 export type Kpi = {
   id: KpiId;
   value: Money | { count: number };
+  /** WEB-062: what is not in the value yet because a person has not decided. */
+  waiting?: Money;
   /** Signed percent against last month; the word (up, down) comes from i18n, never colour alone. */
   change?: number;
   /** Items that need attention, shown with the warning icon and a word. */

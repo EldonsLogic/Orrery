@@ -3192,7 +3192,7 @@
     },
     "approvals": {
       "title": "Waiting for a person",
-      "intro": "Made-up documents of your practice company. None is entered until a person says yes."
+      "intro": "Made-up documents of your practice company. None goes ahead until a person says yes."
     },
     "loading": "Preparing your practice figures…",
     "notApproved": "Approve your plan first. Then the figures of your practice company appear here.",
@@ -3208,6 +3208,7 @@
       "inventory": "Your plan keeps stock.",
       "accounting": "Invoices and payments of the practice month."
     },
+    "alsoWaiting": "{amount} more waits for a person",
     "stock": "The practice month does not count stock, so there are no stock figures.",
     "aging": "The practice month has no due dates, so what is owed is one total, not split by age.",
     "absent": "Your plan has nothing for this department: {name}.",
@@ -3242,6 +3243,8 @@
     },
     "states": {
       "waiting": "Waiting for a person",
+      "approved": "Approved",
+      "no_approval": "No approval needed",
       "entered": "Entered"
     },
     "queues": {

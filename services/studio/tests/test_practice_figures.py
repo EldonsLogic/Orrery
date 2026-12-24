@@ -96,6 +96,14 @@ def check_agreement(plan, month, released):
     # sales: Home = sales department = report = entered invoices; with the waiting ones it is the month's row
     assert Decimal(kpis["sales_month"]["amount"]) == want["sales"] == Decimal(sales[metric])
     assert Decimal(sales.get("sales.waiting", "0")) == want["sales_waiting"]
+    home_waiting = next(k for k in out["home"]["kpis"] if k["id"] == "sales_month").get("waiting", {"amount": "0"})
+    assert Decimal(home_waiting["amount"]) == want["sales_waiting"]
+    assert Decimal(kpis["sales_month"]["amount"]) + Decimal(home_waiting["amount"]) == Decimal(rows["sales_net"]["expected"])
+    for home in homes.values():   # an order is never "entered"
+        for record in home["recent"]:
+            order = record["entity"] in ("sales_order", "purchase_order")
+            assert record["state"] in ({"waiting", "approved", "no_approval"} if order else {"waiting", "entered"})
+            assert (record["state"] == "approved") is (order and record["id"] in released)
     assert want["sales"] + want["sales_waiting"] == want["sales_all"] == Decimal(rows["sales_net"]["expected"])
     overview = by_metric(out["reports"]["results"]["sales_overview"]["rows"])
     assert overview[metric] == sales[metric] and overview["sales.order_count"] == sales["sales.order_count"]
@@ -160,10 +168,10 @@ def test_vat_in_the_price_is_taken_out_of_sales():
     check_agreement(plan, month, [h["id"] for h in practise(plan, month)["held"]])
 
 
-@pytest.mark.parametrize("answer", ["q_purchase_orders", "q_track_stock", "q_delivery_notes", "q_credit_notes"])
+@pytest.mark.parametrize("answer", ["q_quotes", "q_purchase_orders", "q_track_stock", "q_delivery_notes", "q_credit_notes"])
 def test_a_no_answer_in_the_interview_still_gives_figures(answer):
     plan, month = made("ae", "AED", False, ((answer, False),))
-    out = figures(plan, month, [h["id"] for h in practise(plan, month)["held"]])
+    out = figures(plan, month, [h["id"] for h in release(plan, month, [])["held"]])
     ids = {e["id"] for e in plan["entities"]}
     metrics = {r["metric_id"] for h in out["departments"]["homes"].values() for r in h["figures"]}
     assert ("sales.order_count" in metrics) is ("sales_order" in ids)

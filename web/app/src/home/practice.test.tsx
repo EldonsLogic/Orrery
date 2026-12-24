@@ -91,6 +91,33 @@ describe('the three pages of the practice company', () => {
     expect(await axeClean()).toEqual([]);
   });
 
+  it('a first visit, with nothing approved, shows what waits beside the sales', async () => {
+    const kpis = data.home.kpis.map((k) => (k.id === 'sales_month' ? { ...k, value: { amount: '0.00', currency: 'AED' }, waiting: { amount: '9604.68', currency: 'AED' } } : k));
+    fetched.mockImplementation(async () => answer({ ...data, home: { ...data.home, kpis } }));
+    const out = await mount(<HomeView />);
+    expect(out).toContain('9,604.68 AED more waits for a person');
+  });
+
+  it('Refresh reads the figures again, and says so when it cannot', async () => {
+    await mount(<DepartmentPage dept="sales" />);
+    const press = async () => {
+      await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === 'Refresh figures')!.click());
+      await settle();
+    };
+    const homes = data.departments.homes;
+    const changed = { ...homes.sales, figures: homes.sales.figures.map((f) => (f.unit === 'money' ? { ...f, value: '1234.56' } : f)) };
+    fetched.mockImplementation(async () => answer({ ...data, waiting: 0, departments: { ...data.departments, homes: { ...homes, sales: changed } } }));
+    const before = fetched.mock.calls.length;
+    await press();
+    expect(fetched.mock.calls.length).toBe(before + 1);
+    expect(host.textContent).toContain('1,234.56');
+    expect(host.textContent).toContain('Nothing waits for a person.');
+    fetched.mockImplementation(async () => answer({}, 500));
+    await press();
+    expect(host.querySelector('[role="alert"], [role="status"]')).toBeTruthy();
+    expect(host.textContent).not.toContain('1,234.56');
+  });
+
   it.each(['en', 'ar'] as const)('reports show the plan’s own reports for the practice month (%s)', async (locale) => {
     const out = await mount(<ReportsPage />, locale);
     const p = messages[locale].practiceHome;
@@ -110,7 +137,8 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.line);
     expect(out).toContain(p.metrics.sales.revenue_net);
     expect(out).toContain(p.queues.sales_invoices_waiting);
-    expect(out).toContain(p.states.entered);
+    expect(out).toContain(p.states.no_approval);
+    expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
     expect(host.querySelector('a[href^="/records"]')).toBeNull();
     onlyFigures();

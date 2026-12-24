@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from . import release
 from .build import STAND_IN, check_plan, checked_output
-from .month import check_month
+from .month import ORDERS, check_month
 from simulator.money import minor_to_str  # type: ignore  # noqa: E402
 
 DEPARTMENT_ROLES = {"sales": ("owner", "general_manager", "branch_sales_manager", "sales_rep", "accountant"),
@@ -111,7 +111,16 @@ def _department_figures(books: _Books) -> dict:
     return out
 
 
-def _departments(books: _Books, plan: dict) -> dict:
+def _state(document: str, kind: str, waiting: set, released: set) -> str:
+    """An order is never entered in the books: a person approved it, or the plan asks no one."""
+    if document in waiting:
+        return "waiting"
+    if kind in ORDERS:
+        return "approved" if document in released else "no_approval"
+    return "entered"
+
+
+def _departments(books: _Books, plan: dict, released: set) -> dict:
     roles = {r["id"] for r in plan["roles"]}
     figures = _department_figures(books)
     waiting = {h["id"] for h in books.held}
@@ -125,9 +134,11 @@ def _departments(books: _Books, plan: dict) -> dict:
             count = sum(1 for h in books.held if h["kind"] == kind)
             if count and DEPARTMENT_OF[kind] == dept:
                 attention.append({"key": key, "entity": "payment" if kind.startswith("payment") else kind, "count": count})
-        recent = [{"entity": "payment" if d["kind"].startswith("payment") else d["kind"], "id": i, "title": i,
-                   "state": "waiting" if i in waiting else "entered", "state_key": "waiting" if i in waiting else "entered"}
-                  for i, d in sorted(mine, key=lambda pair: (pair[1]["date"], pair[0]), reverse=True)[:RECENT]]
+        recent = []
+        for i, d in sorted(mine, key=lambda pair: (pair[1]["date"], pair[0]), reverse=True)[:RECENT]:
+            state = _state(i, d["kind"], waiting, released)
+            entity = "payment" if d["kind"].startswith("payment") else d["kind"]
+            recent.append({"entity": entity, "id": i, "title": i, "state": state, "state_key": state})
         homes[dept] = {"id": dept, "visibleToRoles": [r for r in DEPARTMENT_ROLES[dept] if r in roles],
                        "figures": figures[dept], "attention": attention, "quick": [], "recent": recent}
     return {"departments": list(homes), "homes": homes}
@@ -184,6 +195,8 @@ def _home(books: _Books) -> dict:
     if "sales_invoice" in books.has:
         kpis = [{"id": "sales_month", "value": money(books.net("sales_invoice"))},
                 {"id": "receivables", "value": money(books.owed("sales_invoice", "payment_in"))}]
+        if books.of("sales_invoice", False):   # beside what is entered, so that a first visit does not read as no sales
+            kpis[0]["waiting"] = money(books.net("sales_invoice", False))
     kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
     return {"asOf": books.period[1], "kpis": kpis,
             "approvals": [{"id": h["id"], "kind": h["kind"], "ref": h["id"], "party": h["partyName"],
@@ -198,4 +211,4 @@ def figures(plan: dict, month: dict, released=()) -> dict:
     return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,
                            "period": {"period": books.period[1][:7], "as_of": books.period[1]}, "waiting": len(books.held),
                            "home": _home(books), "reports": _reports(books, checked),
-                           "departments": _departments(books, checked)})
+                           "departments": _departments(books, checked, set(released))})

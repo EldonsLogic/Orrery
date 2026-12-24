@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { createPracticeDepartmentsPort } from '../../departments/demoPort';
 import { fakePort } from '../../departments/fixture';
@@ -59,7 +59,8 @@ function Practice({ dept }: { dept: DepartmentId }) {
 function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
   const t = useTranslations('departments');
   const tp = useTranslations('practiceHome');
-  const port = useMemo(() => createPracticeDepartmentsPort(data), [data]);
+  const [fresh, setFresh] = useState(data);
+  const port = useMemo(() => createPracticeDepartmentsPort(data, setFresh), [data]);
   if (!data.departments.departments.includes(dept)) {
     return (
       <section className={styles.page} aria-labelledby="departments-title">
@@ -70,7 +71,7 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
       </section>
     );
   }
-  const note = dept === 'inventory' ? tp('stock') : tp('waiting', { count: data.waiting });
+  const note = dept === 'inventory' ? tp('stock') : tp('waiting', { count: fresh.waiting });
   // No links: the record screens do not show these documents.
   return (
     <div className={dept === 'inventory' ? practiceStyles.stock : practiceStyles.departments}>

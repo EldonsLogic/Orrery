@@ -3,7 +3,7 @@
 Date: 2026-12-24
 Author: eldon
 Tool and model: claude-code, Claude Sonnet 5.6 (`claude-sonnet-5-6`)
-Plan IDs: WEB-062 (screens of WEB-006, WEB-025)
+Plan IDs: WEB-062
 
 ## Summary
 Home, Reports and Departments can show the judge's own practice company (demo package E). `figures(plan, month, released)`
@@ -21,6 +21,7 @@ computes them in code; the web reads `GET /v1/demo/figures`, which the wiring wo
 - Change of the product, in every mode: money on Home shows the exact amount with its currency's decimals; the approval
   list knows invoices, bills and payments, shows an unknown kind as a waiting item, and says nothing waits only at zero.
 - Sales are shown before VAT, as the month's own row is; what customers and suppliers owe includes VAT.
+- Home shows waiting sales beside entered ones; an order is never called entered; Refresh reads the figures again.
 - The pages switch to the practice company only when `demo-pages.json` lists them in the group `practice`.
 
 ## Tokens or cost

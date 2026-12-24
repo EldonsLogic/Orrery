@@ -17,6 +17,10 @@
     "value": {
      "amount": "9594.58",
      "currency": "AED"
+    },
+    "waiting": {
+     "amount": "10.10",
+     "currency": "AED"
     }
    },
    {
@@ -478,8 +482,8 @@
       "entity": "sales_order",
       "id": "SO-0013",
       "title": "SO-0013",
-      "state": "entered",
-      "state_key": "entered"
+      "state": "no_approval",
+      "state_key": "no_approval"
      },
      {
       "entity": "sales_order",
@@ -492,15 +496,15 @@
       "entity": "sales_order",
       "id": "SO-0011",
       "title": "SO-0011",
-      "state": "entered",
-      "state_key": "entered"
+      "state": "no_approval",
+      "state_key": "no_approval"
      },
      {
       "entity": "sales_order",
       "id": "SO-0010",
       "title": "SO-0010",
-      "state": "entered",
-      "state_key": "entered"
+      "state": "no_approval",
+      "state_key": "no_approval"
      }
     ]
    },
@@ -572,8 +576,8 @@
       "entity": "purchase_order",
       "id": "PO-0002",
       "title": "PO-0002",
-      "state": "entered",
-      "state_key": "entered"
+      "state": "no_approval",
+      "state_key": "no_approval"
      },
      {
       "entity": "purchase_order",

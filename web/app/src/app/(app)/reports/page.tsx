@@ -60,11 +60,12 @@ function PracticePage() {
 
 function PracticeReports({ data }: { data: Figures }) {
   const tp = useTranslations('practiceHome');
-  const port = useMemo(() => createPracticeReportsPort(data), [data]);
+  const [fresh, setFresh] = useState(data);
+  const port = useMemo(() => createPracticeReportsPort(data, setFresh), [data]);
   const periods = useMemo(() => [data.period], [data]);
   const aging = (result: ReportResult) =>
     result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp('aging')}</p> : null;
-  return <ReportsView port={port} periods={periods} notice={`${tp('line')} ${tp('waiting', { count: data.waiting })}`} after={aging} />;
+  return <ReportsView port={port} periods={periods} notice={`${tp('line')} ${tp('waiting', { count: fresh.waiting })}`} after={aging} />;
 }
 
 /** This tab's draft orders for the month of the sales figure on screen (WEB-062). */

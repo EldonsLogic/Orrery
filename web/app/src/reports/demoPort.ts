@@ -18,4 +18,5 @@ export const createDemoReportsPort = (live: LiveServices): ReportsPort =>
   });
 
 /** The online demo's practice company (WEB-062): the same adapter, answered from figures already read. */
-export const createPracticeReportsPort = (data: Figures): ReportsPort => createHttpReportsPort({ fetch: practiceFetch(data) });
+export const createPracticeReportsPort = (data: Figures, onFresh?: (data: Figures) => void): ReportsPort =>
+  createHttpReportsPort({ fetch: practiceFetch(data, onFresh) });

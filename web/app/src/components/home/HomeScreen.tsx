@@ -57,6 +57,7 @@ export function Sparkline({ values }: { values: ReadonlyArray<number> }) {
 
 function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: NumberingSystem; label?: string }) {
   const t = useTranslations('home.kpis');
+  const tp = useTranslations('practiceHome');
   const up = (kpi.change ?? 0) >= 0;
   return (
     <li className={styles.tile}>
@@ -74,6 +75,7 @@ function KpiTile({ kpi, locale, ns, label }: { kpi: Kpi; locale: Locale; ns: Num
         )}
       </div>
       <div className={styles.tileFoot}>
+        {kpi.waiting ? <span className={styles.caption}>{tp('alsoWaiting', { amount: `${figureText(exact(kpi.waiting), locale, ns)} ${kpi.waiting.currency}` })}</span> : null}
         {kpi.change !== undefined ? (
           <>
             <Badge tone={up ? 'success' : 'danger'} icon={<Icon name={up ? 'arrowUp' : 'arrowDown'} />}>

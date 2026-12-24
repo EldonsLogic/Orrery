@@ -14,7 +14,8 @@ export const FIGURES_PATH = '/v1/demo/figures';
 export const practiceOn = (path: string) => onlineDemo() && demoPageOf(path)?.group === 'practice';
 
 export type Waiting = { id: string; kind: string; ref: string; party: LocalText; amount: { amount: string; currency: string }; reason: LocalText };
-export type PracticeKpi = { id: 'sales_month' | 'receivables' | 'awaiting_approval'; value: { amount: string; currency: string } | { count: number } };
+type Exact = { amount: string; currency: string };
+export type PracticeKpi = { id: 'sales_month' | 'receivables' | 'awaiting_approval'; value: Exact | { count: number }; waiting?: Exact };
 export type Figures = {
   vatRegistered: boolean;
   currency: string;
@@ -36,7 +37,7 @@ const isLocal = (v: unknown): v is LocalText => isObject(v) && isText(v.en, 600)
 const isMoney = (v: unknown) => isObject(v) && isMatch(v.amount, /^-?\d{1,18}(\.\d{1,6})?$/) && isMatch(v.currency, CURRENCY);
 const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const isKpi = (v: unknown): v is PracticeKpi =>
-  isObject(v) && isObject(v.value) &&
+  isObject(v) && isObject(v.value) && (v.waiting === undefined || isMoney(v.waiting)) &&
   (v.id === 'awaiting_approval' ? isCount(v.value.count) : (v.id === 'sales_month' || v.id === 'receivables') && isMoney(v.value));
 const isWaiting = (v: unknown): v is Waiting =>
   isObject(v) && isText(v.id, 64) && isText(v.kind, 64) && isText(v.ref, 64) && isLocal(v.party) && isMoney(v.amount) && isLocal(v.reason);
@@ -71,15 +72,34 @@ export async function readFigures(signal?: AbortSignal): Promise<FiguresAnswer> 
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-const own = (all: Record<string, unknown>, key: string, code: string) => (Object.hasOwn(all, key) ? json(all[key]) : json({ code }, 403));
 
-/** The read routes of reports and departments, answered from figures already read: no further request leaves the page. */
-export function practiceFetch(data: Figures): typeof fetch {
+/**
+ * The read routes of reports and departments, answered from the figures. The first answer for a report or department is
+ * the one the page loaded with; asking again (Refresh, or coming back to it) reads the figures again.
+ */
+export function practiceFetch(first: Figures, onFresh?: (data: Figures) => void): typeof fetch {
+  let data = first;
+  const served = new Set<string>();
+  const one = async (key: string, pick: () => Record<string, unknown>, unknown: string, failed: string) => {
+    const at = key.slice(key.indexOf(' ') + 1);
+    if (served.has(key)) {
+      const answer = await readFigures();
+      if (answer.kind === 'signedOut') return json({ code: 'denied' }, 401);
+      if (answer.kind !== 'ready') return json({ code: failed }, 503);
+      data = answer.data;
+      onFresh?.(data);
+    }
+    served.add(key);
+    return Object.hasOwn(pick(), at) ? json(pick()[at]) : json({ code: unknown }, 403);
+  };
   return async (path, init) => {
     const at = String(path);
     if (at === REPORTS_PATH) return json({ reports: data.reports.reports });
-    if (at === RUN_PATH) return own(data.reports.results, String((JSON.parse(String(init?.body)) as { report_id?: unknown }).report_id), 'RPT-005');
     if (at === DEPARTMENTS_PATH) return json({ departments: data.departments.departments });
-    return own(data.departments.homes, at.slice(DEPARTMENTS_PATH.length + 1), 'DEP-001');
+    if (at === RUN_PATH) {
+      const id = String((JSON.parse(String(init?.body)) as { report_id?: unknown }).report_id);
+      return one(`report ${id}`, () => data.reports.results, 'RPT-005', 'RPT-007');
+    }
+    return one(`department ${at.slice(DEPARTMENTS_PATH.length + 1)}`, () => data.departments.homes, 'DEP-001', 'DEP-003');
   };
 }

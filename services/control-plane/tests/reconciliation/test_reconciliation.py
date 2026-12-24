@@ -1,5 +1,6 @@
 import re
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -105,7 +106,7 @@ def test_relay_keeps_failed_rows_pending_and_resend_is_idempotent():
             tx.emit(ev(i))
     sink = Sink(fail=1)
     assert outbox.relay(store, sink, lambda *a: alerts.append(a)) == 0  # never skips ahead of a failed row
-    assert alerts == [("outbox_send_failed", {"service": "seshna.mappings", "tenant_id": T,
+    assert alerts == [("outbox_send_failed", {"service": "seshna.mappings", "tenant_id": T, "event_id": "ev1",
                                               "error": "ConnectionError"})]
     assert [r["event"]["event_id"] for r in store.pending()] == ["ev1", "ev2"]
     assert outbox.relay(store, sink, NOOP) == 2 and store.pending() == []
@@ -138,6 +139,26 @@ def test_consumer_handles_each_tenant_event_once():
     assert handled == [ev(1), ev(1, tenant="ten_2")]
     with pytest.raises(ValueError):
         dedup({"event_id": "e"})
+
+
+def test_a_handler_may_hand_on_another_event_and_a_failed_one_is_handled_again():  # partner N5, #692
+    handled, fail = [], [RuntimeError]
+
+    def handle(event):
+        handled.append(event["event_id"])
+        if event["event_id"] == "ev1":
+            assert not dedup(ev(1)), "it is being handled"
+            dedup(ev(2))
+        if event["event_id"] == "ev3" and fail:
+            raise fail.pop()
+    dedup, done = outbox.Deduplicator(handle), []
+    worker = threading.Thread(target=lambda: done.append(dedup(ev(1))), daemon=True)
+    worker.start()
+    worker.join(30)
+    assert done == [True] and handled == ["ev1", "ev2"]
+    with pytest.raises(RuntimeError):
+        dedup(ev(3))
+    assert dedup(ev(3)) and not dedup(ev(3))
 
 
 # --- classification -------------------------------------------------------------------------------------------
@@ -274,6 +295,25 @@ def test_reference_we_never_issued_gets_no_proposal():  # partner M4
     assert f["result"] == "mismatch" and "proposal_id" not in f
 
 
+def test_a_declined_capture_under_a_reference_we_never_issued_is_a_mismatch():  # partner N5, #692
+    declined = [fact("c3", "r3", ok=False)]
+    assert classify(declined, {}, {}, attempts={})[0]["result"] == "mismatch"
+    assert classify(declined, {}, {}, attempts={"r3": "failed"})[0]["result"] == "no_effect"
+
+
+@pytest.mark.parametrize("bad", [dict(amount=-1), dict(ccy="egp"), dict(at="0")])
+def test_a_bad_field_on_a_mapped_record_is_one_finding(bad):  # partner N5, #692
+    got = classify([fact("c1", "r1", **bad)], {"r1": "rec_1", "r2": "rec_2"},
+                   {**REC1, "rec_2": rc.EngineRecord("rec_2", 5, "EGP", 0)})
+    assert [(f["result"], f["key"]) for f in got][1:] == [("missing_at_provider", "engine:rec_2")]
+    assert got[0]["result"] == "mismatch" and "engine_ref" not in got[0]
+
+
+def test_a_reference_that_cannot_be_looked_up_is_a_mismatch_for_that_fact_only():
+    got = classify([fact("c1", ["r1"]), fact("c2", "r1")], {"r1": "rec_1"}, REC1)
+    assert [f["result"] for f in got] == ["mismatch", "matched"]
+
+
 @pytest.mark.parametrize("attempt", ["created", "unknown"])
 def test_no_proposal_while_the_attempt_is_unsettled(attempt):  # partner M4
     approvals, alerts = FakeApprovals(), []
@@ -319,6 +359,21 @@ def test_changed_amount_on_a_reported_fact_is_a_mismatch():  # partner M5
         assert run(journal, [fact("c3", "r3", amount=9000)], {}, {}, now, approvals, alerts)[0]["result"] == "mismatch"
     assert len(alerts) == 3
     assert run(journal, [fact("c3", "r3")], {}, {}, 50, approvals, alerts)[0]["result"] == "missing_in_engine"
+
+
+def test_a_part_of_an_amount_that_was_not_final_yet_is_matched():  # review of #1023, M2
+    journal, alerts, mapped = FakeJournal(), [], {"r1": "rec_1"}
+    engine = {"rec_1": rc.EngineRecord("rec_1", 900, "EGP", 0)}
+    first = [fact("c1", "r1", amount=1000, final=False, at=10)]
+    [f] = rc.classify(T, A, first, mapped, engine, {"r1": "applied"}, 10, 60, 0, rc.read_state(journal, T, A))
+    rc.run_job(T, A, "payments", [f], rc.JournalState(0), 10, journal, FakeApprovals(), NOOP, 10**9)
+    assert f["result"] == "pending"
+    for now in (100, 200):
+        [f] = run(journal, [fact("c1", "r1", amount=900, at=10)], mapped, engine, now, alerts=alerts, max_age=0)
+        assert f["result"] == "matched"
+    assert alerts == [] and rc.read_state(journal, T, A).claims == {"rec_1": "capture:c1"}
+    [f] = run(journal, [fact("c1", "r1", amount=1000, at=10)], mapped, engine, 300)
+    assert f["result"] == "mismatch", "the first final amount counts"
 
 
 def test_only_missing_in_engine_opens_a_proposal():  # partner M8
@@ -398,7 +453,8 @@ def test_engine_side_discrepancy_clears_once_the_fact_matches():
 # --- unknown business-operation outcomes and aged alerts -------------------------------------------------------
 def run_ops(journal, keys, answer, now, alerts, max_age):
     state = rc.read_state(journal, T, A)
-    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(T, A, keys, answer), state, now, journal,
+    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(T, A, "business_operations", keys, state,
+                                                                               answer), state, now, journal,
                FakeApprovals(), lambda *a: alerts.append(a), max_age)
 
 
@@ -426,7 +482,7 @@ def test_unknown_operations_and_aged_alerts():
                                            ("in_progress", "pending"), ("unknown", "unknown_outcome"),
                                            ("not_found", "unknown_outcome")])
 def test_unknown_outcome_status_map(status, result):
-    assert rc.unknown_outcome_findings(T, A, ["k"], lambda k: status)[0]["result"] == result
+    assert rc.unknown_outcome_findings(T, A, "ops", ["k"], EMPTY, lambda k: status)[0]["result"] == result
 
 
 @pytest.mark.parametrize("status,stored", [(None, "unexpected"), ("Completed", "unexpected"), ({}, "unexpected"),
@@ -438,7 +494,7 @@ def test_unexpected_answer_is_a_discrepancy_for_that_key_only(status, stored):  
         if status is ConnectionError:
             raise ConnectionError("detail that must not be journaled")
         return status
-    got = rc.unknown_outcome_findings(T, A, ["bad", "ok"], answer)
+    got = rc.unknown_outcome_findings(T, A, "ops", ["bad", "ok"], EMPTY, answer)
     assert [(f["key"], f["result"], f["status"]) for f in got] == [
         ("op:bad", "unknown_outcome", stored), ("op:ok", "settled", "completed")]
 

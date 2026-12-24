@@ -121,7 +121,7 @@ def test_a_second_tick_runs_the_jobs_behind_a_hung_one(night):
     first = threading.Thread(target=s.tick, daemon=True)
     first.start()
     assert hang.entered.wait(PATIENCE)
-    assert tick(s) == {AFTER[0]: "overlap_refused", AFTER[1]: "ok", AFTER[2]: "ok"}
+    assert tick(s) == {HUNG: "not_due", AFTER[0]: "overlap_refused", AFTER[1]: "ok", AFTER[2]: "ok"}
     hang.go.set()
     first.join(PATIENCE)
     assert len(calls) == 3 and all(s.ledger.last_success(k) == NIGHT_0200 for k in (HUNG, *AFTER))
@@ -252,7 +252,7 @@ def test_a_tenant_with_many_shorter_jobs_cannot_stay_first(monkeypatch):
         s.enrol("t1", f"b{n}", "R-PAY", job("t1", 59))
     for n in range(3):
         s.enrol("t2", f"b{n}", "R-PAY", job("t2", 60))
-    s.tick()
+    tick(s)
     assert order == ["t1", "t2", "t1", "t2", "t1", "t2", "t1", "t1"]
 
 

@@ -3,8 +3,9 @@ letters, and gaps in the event store's sequence. One scheduler job per source an
 that hangs or fails is a failed job of its own (lease, time limit and alerts of `scheduler.py`).
 
 Every run journals its figures, also when nothing is wrong, so a solved problem ends in the journal. Only counts,
-times and event-store codes leave a source, never an event. An answer that cannot be read is a failed check, never
-"nothing found". Not seen here: events lost from the end of the sequence (a restore), which leave no gap."""
+times and event-store codes leave a source, never an event; the codes stand in the journal, not in the alert. An
+answer that cannot be read is a failed check, never "nothing found". Not seen here: events lost from the end of the
+sequence (a restore), which leave no gap, and the engine outbox, which gives counts but no age (4.5)."""
 from __future__ import annotations
 
 from collections import Counter
@@ -16,7 +17,8 @@ from .scheduler import HOUR, Collector, RunContext, Scheduler
 
 MODULE = "R-OUTBOX"
 EVENT_STORE = "event_store"  # the writer of fact S8 (owners.py); the chain of the sequence check
-# Placeholder until founder point 8.1 (record-ownership.md section 8): short, so it errs toward an extra alert.
+# Kept until the first real event store (record-ownership.md section 8 point 11). The check runs hourly before the first
+# customer, nightly until then: hourly takes a `Scheduler` of its own with its own run ledger (4.5).
 MAX_WAIT_SECONDS = HOUR
 
 
@@ -38,8 +40,9 @@ def enrol(scheduler: Scheduler, tenant_id: str, sources: Iterable[OutboxSource],
     if any(s.tenant_id != tenant_id for s in sources):
         raise ReconcileError("outbox of another tenant")
     for source in sources:
-        scheduler.enrol(tenant_id, source.service, MODULE, waiting_check(source, max_wait_seconds))
-    scheduler.enrol(tenant_id, EVENT_STORE, MODULE, sequence_check(events))
+        scheduler.enrol(tenant_id, source.service, MODULE, waiting_check(source, max_wait_seconds),
+                        provider=source.service)
+    scheduler.enrol(tenant_id, EVENT_STORE, MODULE, sequence_check(events), provider=EVENT_STORE)
 
 
 def _finding(ctx: RunContext, key: str, result: str, **figures: int) -> dict:

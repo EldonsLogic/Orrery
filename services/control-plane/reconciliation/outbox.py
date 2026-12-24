@@ -7,9 +7,11 @@ sections 3.2 and 4; PLT-038). In-memory fake: a real store does the same in one 
   acknowledged it; the sink must append idempotently on `event_id` (the events MemoryStore does).
 - Order holds per record (section 4.4). An event the sink refuses holds up the later events of its own record and no
   other. After `MAX_REFUSALS` refusals it is a dead letter and still holds its record up, until `requeue` puts it back
-  in its old place. Nothing calls `requeue` yet: who may release or drop a dead letter is a founder decision.
+  in its old place. Nothing calls `requeue` yet. Its caller lets support staff only release one, with an entry in the
+  audit log; dropping one is not built and needs a second person (record-ownership.md section 8 point 11).
 - Any other fault is one of the event store, not of the event: the run ends, every row stays as it is and the next
-  run tries again. `outbox_check.py` (R-OUTBOX) reports what waits too long.
+  run tries again. So an event that always makes the store fail without a refusal code holds up the whole outbox: the
+  alert names it, and `outbox_check.py` (R-OUTBOX) reports what waits too long.
 - Delivery is at least once; consumers drop a (tenant, `event_id`) they have already handled."""
 from __future__ import annotations
 
@@ -155,7 +157,8 @@ def relay(store: ServiceStore, sink: EventSink, on_alert: Callable[[str, dict], 
             except Exception as exc:
                 code = getattr(exc, "code", None)
                 if not isinstance(code, str) or not REFUSAL.fullmatch(code):
-                    alerts.append(("outbox_send_failed", {**own, "error": type(exc).__name__}))
+                    alerts.append(("outbox_send_failed", {**own, "event_id": event["event_id"],
+                                                          "error": type(exc).__name__}))
                     break
                 held.add(record)
                 dead = code != CAUSE_NOT_STORED and store.refuse(row, code)
@@ -172,11 +175,11 @@ def relay(store: ServiceStore, sink: EventSink, on_alert: Callable[[str, dict], 
 
 
 class Deduplicator:
-    """Consumer side: handle each (tenant, event_id) once, one at a time. A real consumer stores the seen ids with
-    its own effect, in the same transaction."""
+    """Consumer side: handle each (tenant, event_id) once, one at a time; a handler may hand on further events. A real
+    consumer stores the seen ids with its own effect, in the same transaction."""
 
     def __init__(self, handle: Callable[[dict], None]) -> None:
-        self._handle, self._seen, self._lock = handle, set(), threading.Lock()
+        self._handle, self._seen, self._lock = handle, set(), threading.RLock()
 
     def __call__(self, event: dict) -> bool:
         eid, tenant = event.get("event_id"), event.get("tenant_id")
@@ -185,6 +188,10 @@ class Deduplicator:
         with self._lock:
             if (tenant, eid) in self._seen:
                 return False
-            self._handle(event)
-            self._seen.add((tenant, eid))
+            self._seen.add((tenant, eid))  # before the handler, so one that hands the same event back ends here
+            try:
+                self._handle(event)
+            except BaseException:
+                self._seen.discard((tenant, eid))  # not handled: it is taken again
+                raise
             return True

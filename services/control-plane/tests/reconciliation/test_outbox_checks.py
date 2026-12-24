@@ -142,7 +142,8 @@ def test_the_number_of_refusals_is_the_one_of_the_engine_outbox():
 def test_a_passing_fault_is_tried_again_and_never_a_dead_letter(fault, name):
     store, sink = store_with(ev("a1"), ev("b1", "r2")), Sink(a1=fault)
     alerts = relay(store, sink, 3 * TIMES)
-    assert alerts == [("outbox_send_failed", {"service": SERVICE, "tenant_id": T1, "error": name})] * 3 * TIMES
+    assert alerts == [("outbox_send_failed", {"service": SERVICE, "tenant_id": T1, "event_id": "a1",
+                                              "error": name})] * 3 * TIMES
     assert dead(store) == [] and sink.got == [], "the event store is down: nothing else is sent into it"
     sink.bad = {"a1": Refused("EVS-DATA-001")}
     relay(store, sink, TIMES - 1)
@@ -277,6 +278,29 @@ def test_a_recent_event_is_no_alert_and_a_solved_problem_ends():
     clock.t += 3 * DAY
     s.tick()
     assert alerts == [], "and it is not alerted as an old discrepancy either"
+
+
+def test_it_can_run_every_hour_in_a_scheduler_of_its_own():  # record-ownership.md section 8 point 11 (b)
+    s, clock, alerts = checks((T1, [store_with(ev("a1"), at=NIGHT_0200)]), cadence_seconds=3600, lease_ttl_seconds=1800)
+    for _ in range(3):
+        assert set(s.tick().values()) == {"ok"} and s.tick() == {}
+        clock.t += 3600
+    assert [(k, d["oldest_seconds"]) for k, d in alerts] == [("outbox_aged", 7200)], "an hour is allowed, two are not"
+    assert s.check_missed() == []
+
+
+@pytest.mark.parametrize("hanging, healthy", [("event_store", SERVICE), (SERVICE, "event_store")])
+def test_a_store_that_hangs_for_every_tenant_is_waited_for_twice(hanging, healthy, monkeypatch):
+    go, events, tenants = threading.Event(), Gaps(), [f"t_{n}" for n in range(5)]
+    if hanging == SERVICE:
+        monkeypatch.setattr(outbox.ServiceStore, "report", lambda _: go.wait(60) and [])
+    else:
+        events.gaps = lambda tenant_id: go.wait(60) and []
+    s, _, alerts = checks(*((t, [store_with(tenant=t)]) for t in tenants), events=events, collector_limit_seconds=0.5)
+    status = s.tick()
+    go.set()
+    assert [status[(t, healthy, "R-OUTBOX")] for t in tenants] == ["ok"] * 5
+    assert sorted(d["error"] for _, d in alerts) == ["CollectorTimeout"] * 2 + ["ProviderDown"] * 3
 
 
 def test_a_problem_that_stays_is_alerted_as_aged():

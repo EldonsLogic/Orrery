@@ -42,6 +42,40 @@ The engine outbox (ERP-009, partner's lane) lets later events of a record pass i
 - Draft PR #1023. The whole control-plane suite runs on CI only (the Mac is loaded): every check green at 456774182, the edited test files included. The commit after it changes this log and the test command in the README (it needs `jsonschema` and `referencing` now).
 - `check_docs.py` (0 errors, 1 old warning), `check_repo_hygiene.py`, `check_plan_independence.py`, `check_lanes.py`: OK.
 
+## Round 2: the review of 93ab61b87 (Claude Sonnet 5.6: 3 Medium, 4 Low, RULES 42 passed)
+Brief, shortened: close every finding in this pull request, so that the row is really done; of the "next slice" list in Eldon's review of #937 do what belongs to this row, point 3 in any case, each with a test; what belongs to another open row goes into that row's text; no new row; say when the change passes 1,000 lines without tests.
+
+| Finding | What was done | Test |
+|---|---|---|
+| M1 engine outbox | Said in record-ownership 3.1 rule 5 and 4.5 and in the PR, with the question to the partner; the partner's code and row are not touched | none, text |
+| M2 amount that was not final | The first amount counts from final facts only | `test_a_part_of_an_amount_that_was_not_final_yet_is_matched` |
+| L1, L3 | README and the module text say that the reasons stand in the journal; 4.5 says that a cut at the end of the sequence is not seen | none, text |
+| L2 | `outbox_send_failed` names the event; README and the module text say that such an event holds up the whole outbox | the two existing cases of a passing fault |
+| L4 (N5 of #692) | A declined capture under a reference never issued is a mismatch; a bad field gives one finding, not two; a handler of the de-duplicator may hand on another event | three new cases in `test_reconciliation.py` |
+
+M3, the list of #937 (tests in `test_scheduler_recovery.py` unless named):
+1. Own connection: README and the comment at `Collector`. No collector exists that a test could check; DSC-023 (first real connector, open, Eldon's) now has to meet the list and test it.
+2. Stop and restart: the run ledger knows whether an attempt ended; a run that was cut off runs once more in the same night when its lease is free, also under a new scheduler on the same stores; never a third time. SIGTERM belongs to the program around `tick`, which does not exist yet: it is in the list.
+3. Settled operation: the journal state carries the open operations per module, and `unknown_outcome_findings` asks for them too.
+4. `max_findings`; the other conditions are in the list.
+5. `check_missed` has its own time limit, the alert `missed_check_failed` and a sign of life.
+6. Limit per provider, counted in tenants: one tenant whose own data makes its collectors hang must not stop the provider for the others.
+7. `run_again` with the name of the person, in the journal and in any alert.
+8. The numbers are in record-ownership section 8 point 1.
+9 was done in round 1. 10: the message names both settings; the case at line 255 of `test_collector_limit.py` uses `tick(s)`; the rest was done in round 1.
+
+New placeholders for the founder: 2 tenants per provider, 10,000 findings, 60 seconds for the watch.
+
+The four questions to the founders in the PR (record-ownership section 8 point 11, and 4.5 for whoever builds the host and the staff screen; no new row, because no open row wires a scheduler host): (a) an alert when an event waits longer than one hour, kept until the first real event store; (b) the check runs hourly before the first customer, nightly until then; (c) support staff may release a dead letter, with an entry in the audit log, and a second person approves dropping one; (d) five refusals. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+
+Checks of round 2:
+- The new and changed cases against the code of 93ab61b87 first (Python 3.11, macOS): 48 failed, 181 passed. 11 of the 48 fail only because `unknown_outcome_findings` takes two more arguments now.
+- With the change: 229 passed, and again four times.
+- 47 rules broken one at a time on a copy, from a green start: 46 made a test fail. The other one (a reference that cannot be looked up) had no test; it has one now.
+- After that case and one for the hourly check were added: 231 passed, and the broken rule without a test is caught.
+- The whole control-plane suite runs on CI only.
+- The first green run had one red case, a wrong expectation of mine: a job enrolled tonight is not missed tonight.
+
 ## Tokens or cost
 Unknown.
 

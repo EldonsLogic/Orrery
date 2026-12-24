@@ -5,7 +5,9 @@ Menu (what the model sees): tools the caller's roles may use, `agent_creatable`,
 and, when an assistant is configured (ADR-0043), listed there with `confirm: true` for every R2 tool and not refused by
 `authority.tool_refusal`. Classification (what happens to a call): run | propose | needs_approval | refused. A
 transition call is checked against the chosen transition's own risk, flags and `allowed_roles`, and, for an
-assistant, against its `transitions` list and the ADR-0043 refusals (`authority.py`)."""
+assistant, against its `transitions` list and the ADR-0043 refusals (`authority.py`). A write whose
+`approval.agent_required` is not exactly false, on the tool or on the chosen move (the stricter counts, Q-918), is
+proposed to a person, never run (Tool API contract 4.1)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -51,6 +53,13 @@ def _roles_ok(d: dict, role_ids: set) -> bool:
     return isinstance(req, list) and bool(role_ids & set(req))
 
 
+def _needs_person(risk: str, *parts) -> bool:
+    """`approval.agent_required` of the tool and of the move. A write needs an exact false from each; a read stops on an
+    exact true (one without an approval block is still refused by the call service)."""
+    flags = [p["approval"].get("agent_required") if isinstance(p.get("approval"), dict) else None for p in parts]
+    return True in flags if risk == "R0" else any(f is not False for f in flags)
+
+
 def _text(d: dict) -> str:
     desc = d.get("description")
     if isinstance(desc, str):
@@ -76,7 +85,7 @@ class Allowlist:
             return Decision("refused", None, "unknown_tool")
         if name in AGENT_FORBIDDEN_TOOLS:
             return Decision("refused", _risk(d), "forbidden")
-        risk = _risk(d)
+        risk, parts = _risk(d), [d]
         if risk is None:
             return Decision("refused", None, "unclassified")  # unknown never means plain
         if self.assistant is not None:
@@ -98,7 +107,7 @@ class Allowlist:
             roles_t = t.get("allowed_roles")
             if not isinstance(roles_t, list) or not set(self.role_ids) & set(roles_t):
                 return Decision("refused", _risk(t), "not_allowed")  # the chosen move's own roles
-            risk = _risk(t)
+            risk, parts = _risk(t), [d, t]
         if not _roles_ok(d, set(self.role_ids)):
             return Decision("refused", risk, "not_allowed")
         if _RANK[risk] >= _RANK["R3"]:
@@ -107,6 +116,8 @@ class Allowlist:
             return Decision("refused", risk, "not_allowed")
         if risk == "R2" or (risk == "R1" and tainted):  # a tainted value is never submitted without a human
             return Decision("propose", risk, "tainted" if risk == "R1" else "confirm")
+        if _needs_person(risk, *parts):
+            return Decision("propose", risk, "agent_required")
         return Decision("run", risk)
 
 
@@ -133,5 +144,5 @@ def resolve_allowlist(tool_defs, role_ids, assistant: AssistantConfig | None = N
             continue
         schema = d.get("input_schema")
         out.menu[name] = ToolSpec(name, _text(d), schema if isinstance(schema, dict) else {}, risk,
-                                  "propose" if risk == "R2" else "run")
+                                  "propose" if risk == "R2" or _needs_person(risk, d) else "run")
     return out

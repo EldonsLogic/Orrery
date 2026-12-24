@@ -82,6 +82,7 @@ class ServiceFilterTests(unittest.TestCase):
             ('services/blueprint/events/evstream.py', ('gateway', 'operate', 'engine', 'discovery', 'studio', 'evals')),
             ('services/datasets/generator.py', ('studio',)),
             ('services/control-plane/identity.py', ('operate',)),
+            ('services/discovery/templates/trading-distribution/blueprint.template.json', ('operate',)),
             ('components/core/trading_ar/pack.py', ('studio', 'engine')),
         ):
             selected = self.select(path + '\n')

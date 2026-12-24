@@ -15,7 +15,7 @@ CALLER = Caller("t_acme", "u_1", ("sales",), "s1")
 
 def tool(name, risk="R0", roles=("sales",), agent=True, **kw):
     d = {"name": name, "entity": None, "risk_class": risk, "agent_creatable": agent, "requires": {"roles": list(roles)},
-         "description": f"{name} tool", "input_schema": {"type": "object"}}
+         "description": f"{name} tool", "input_schema": {"type": "object"}, "approval": {"agent_required": False}}
     d.update(kw)
     return d
 
@@ -26,7 +26,8 @@ DEFS = [
     tool("customer.update_bank_details", "R4", agent=False), tool("approval.decide", "R3", agent=False),
     tool("owner_only.get", roles=("owner",)),
     tool("sales_order.transition", "R2", transitions=[
-        {"id": "deliver", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"]},
+        {"id": "deliver", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"],
+         "approval": {"agent_required": False}},
         {"id": "approve_large", "kind": "approve", "risk_class": "R2", "agent_creatable": False,
          "allowed_roles": ["sales"]}]),
 ]

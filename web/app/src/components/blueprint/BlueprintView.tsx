@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Card, Icon, Mark } from '../../ui';
 import { buildBlueprintView } from '../../blueprint/summary';
@@ -40,7 +41,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, locale, decide, canDecide = false }: { view: View; proposal?: ProposalView | null; locale: string; decide?: DecisionPort; canDecide?: boolean }) {
+export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -313,6 +314,7 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
           </nav>
         </div>
         <div className={styles.doc}>
+          {view.scope === 'all' ? origins : null}
           {p ? <ModulesSection p={p} n={num(0)} /> : null}
           {p ? <GapsSection p={p} n={num(1)} /> : null}
           {view.sections.map((s, i) => (

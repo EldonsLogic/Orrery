@@ -14,6 +14,7 @@ from identity import (IdentityError, PrincipalKind, StaffIdentity,
 from identity.repository import AUDITED
 from identity.agent_tokens import (AgentGrant, AgentRunConfig, InMemoryAgentGrants,
                                    issue_run_token, verify_run_token)
+from identity.run_registry import AgentRun, InMemoryAgentRuns
 
 ISSUER = "https://workload.example.test"
 SIGNER = TestOnlyHmacSha256Signer(b"r" * 32, "run-1")
@@ -24,8 +25,19 @@ def _cfg(runtime="svc-runtime"):
                           signer=SIGNER, runtime_staff_id=runtime)
 
 
+def _run(w, **over):
+    """The run row the runtime's start would have written for `_mint`'s defaults."""
+    row = dict(tenant_id="t-a", run_id="run_1", runtime_id="svc-runtime", agent_id="agt_1",
+               grant_id="gr_1", grant_version=1, on_behalf_of="p-owner",
+               obo_session_version=w.repo.get_membership("p-owner", "t-a").session_version,
+               thread_id=None, started_at=w.clock())
+    return AgentRun(**{**row, **over})
+
+
 def _world():
     w = World()
+    w.runs = InMemoryAgentRuns()
+    w.runs.start(_run(w))
     w.idn.workload_issuers = frozenset({ISSUER})
     for sid, wid in (("svc-runtime", "wl-runtime"), ("svc-other", "wl-other")):
         w.repo.put_staff(StaffIdentity(sid, sid, kind=PrincipalKind.SERVICE, workload_id=wid))
@@ -40,13 +52,14 @@ def _service_token(w, sid="svc-runtime", wid="wl-runtime"):
     return w.idn.issue_service_token(sid, workload=wl, auth_time=w.clock()).access_token
 
 
-def _mint(w, grants, caller, cfg=None, **over):
+def _mint(w, grants, caller, cfg=None, runs=None, **over):
     args = dict(tenant="t-a", agent_id="agt_1", grant_id="gr_1", grant_version=1,
                 run_id="run_1", on_behalf_of="p-owner",
                 obo_session_version=w.repo.get_membership("p-owner", "t-a").session_version,
                 thread_id=None)
     args.update(over)
-    return issue_run_token(w.idn, cfg or _cfg(), grants, caller_token=caller, **args)
+    return issue_run_token(w.idn, cfg or _cfg(), grants, runs or w.runs, caller_token=caller,
+                           **args)
 
 
 def _code(fn):
@@ -141,7 +154,8 @@ def test_caller_check_runs_before_grant_and_principal_checks():
 def test_runtime_still_bound_by_grant_and_session_version():
     w, grants = _world()
     tok = _service_token(w)
-    assert _code(lambda: _mint(w, grants, tok, grant_version=2)) == "IDN-077"
+    w.runs.start(_run(w, run_id="run_2", grant_version=2))
+    assert _code(lambda: _mint(w, grants, tok, run_id="run_2", grant_version=2)) == "IDN-077"
     sv = w.repo.get_membership("p-owner", "t-a").session_version
     w.idn.revoke_sessions("p-owner", "t-a", "logout")
     assert _code(lambda: _mint(w, grants, tok, obo_session_version=sv)) == "IDN-009"
@@ -151,7 +165,8 @@ def test_runtime_still_bound_by_grant_and_session_version():
 def test_bad_identity_or_config_refused():
     w, grants = _world()
     tok = _service_token(w)
-    assert _code(lambda: issue_run_token(object(), _cfg(), grants, caller_token=tok,
+    assert _code(lambda: issue_run_token(object(), _cfg(), grants, w.runs,
+                                         caller_token=tok,
                                          tenant="t-a", agent_id="agt_1", grant_id="gr_1",
                                          grant_version=1, run_id="r", on_behalf_of="p-owner",
                                          obo_session_version=1, thread_id=None)) == "IDN-051"
@@ -163,9 +178,10 @@ def test_bad_identity_or_config_refused():
 def test_mint_audit_detail_names_grant_person_thread_and_expiry():
     w, grants = _world()
     caller = _service_token(w)
-    token, exp = _mint(w, grants, caller, thread_id="th_9")
+    w.runs.start(_run(w, run_id="run_9", thread_id="th_9"))
+    token, exp = _mint(w, grants, caller, run_id="run_9", thread_id="th_9")
     detail = _last_mint_event(w).detail
-    for part in ("agent=agt_1", "run=run_1", "grant=gr_1", "gver=1", "obo=p-owner",
+    for part in ("agent=agt_1", "run=run_9", "grant=gr_1", "gver=1", "obo=p-owner",
                  "thread=th_9", f"exp={exp}"):
         assert part in detail.split(), part
     assert token not in detail and caller not in detail

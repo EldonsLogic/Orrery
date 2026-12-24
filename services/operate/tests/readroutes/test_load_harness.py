@@ -1,7 +1,6 @@
 """OPR-046: the load harness at a tiny size. It checks counting, grading, refusals and slots; no speed is asserted.
 
-Two cases hold a loader until every slot is taken, under `lh.STUCK_LIMIT_S`: a runner too slow to start all 16
-slot threads within that time would fail them."""
+One case needs all 16 slots taken within the route's own time limit, as every measured run or home cell does."""
 import time
 
 import pytest
@@ -34,12 +33,12 @@ def test_a_cell_that_does_not_fill_the_caps_stops_with_an_error(what):
 
 
 def test_a_cell_with_a_time_limit_no_call_meets_fails_and_counts_every_refusal(monkeypatch):
-    world = lh.World(20, time_limit_s=lh.STUCK_LIMIT_S)
+    world = lh.World(20)
     load = world.load
 
     def slow(tenant):
         events = load(tenant)  # returns once every slot is taken
-        time.sleep(lh.STUCK_LIMIT_S + 0.5)
+        time.sleep(lh.TIME_LIMIT_S + 0.5)
         return events
     monkeypatch.setattr(world, "load", slow)
     cell = lh.measure(world, "home accounting", waves=1)
@@ -55,6 +54,33 @@ def test_a_cell_whose_loader_fails_is_invalid_never_pass(world, what, code):
         world.error = None
     assert cell["verdict"] == "INVALID"
     assert dict(cell["codes"]) == {f"{code} before the time limit": lh.PROCESS}
+
+
+def test_a_failed_load_is_invalid_also_when_its_call_took_the_time_limit(monkeypatch):
+    world = lh.World(20)
+
+    def one_late_failure(*_):
+        world.error = OSError("store down")
+        code = world.ask("home sales")[1]  # a real failed load, answered with the time-out's own code
+        world.error = None
+        world.slots.drain()
+        return [SERVED] * 19 + [(5.0, 503, code, 5.0)]  # the call as a whole took the limit
+    monkeypatch.setattr(lh, "wave", one_late_failure)
+    cell = lh.measure(world, "home sales", waves=1)
+    assert dict(cell["codes"]) == {"served": 19, "DEP-003": 1} and cell["verdict"] == "INVALID"
+
+
+def test_the_stuck_loader_probe_does_not_depend_on_how_soon_the_work_starts(monkeypatch):
+    world = lh.World(20)
+    monkeypatch.setattr(lh, "STUCK_LIMIT_S", 0.2)
+    submit = world.slots.submit
+
+    def late(tenant, fn):
+        return submit(tenant, lambda: (time.sleep(0.4), fn())[1])  # every slot thread starts after the limit
+    monkeypatch.setattr(world.slots, "submit", late)
+    got = lh.probe_slot_caps(world)
+    assert (got["held_after_timeouts"], got["held_at_end"], got["next_call"]) == (lh.PROCESS, 0, "served")
+    assert lh.core.Deadline.__name__ == "Deadline"  # the product's own deadline is back
 
 
 def test_a_cell_with_one_slot_left_free_stops_with_an_error(monkeypatch):

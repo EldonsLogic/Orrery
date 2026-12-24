@@ -168,7 +168,7 @@ describe('the check on the built export', () => {
       { 'ar/legal/terms/index.html': '' },
       { 'en/legal/index.html': '' },
       { 'sitemap-en.xml': '<loc>https://seshna.com/en/legal/dpa/</loc>' },
-      { 'en/contact/index.html': `<p>${sentence('en').replaceAll('\u2019', '&#x27;')}</p>` },
+      { 'en/contact/index.html': `<p>${sentence('en')}</p>` },
       { '_next/static/a.js': `x=${JSON.stringify(sentence('ar')).replace(/[\u0600-\u06FF]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}` },
       { '_next/static/b.js': `s="${DRAFT}"` },
     ] as Record<string, string>[]) expect(checkExport(output(files)), Object.keys(files)[0]).not.toEqual([]);

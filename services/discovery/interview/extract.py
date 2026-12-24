@@ -153,6 +153,13 @@ _NOT = re.compile(r"(?:^| )(?:not|never|cannot|no longer|(?:is|are|do|does|did|w
                   r"|غير(?! الي )|لا [نيت][^\W_]+)(?= |$)|^(?:(?:احنا|نحن) )?ما [نيت]")
 _ONLY = re.compile(r"(?:^| )(?:only|just|outside|فقط|بس|الا|سوي|خارج)(?= |$)")  # "we don't sell outside Egypt" is Egypt
 
+# "We left Egypt", "anyone but the owner", and "outside" without a "not" beside it.
+_AWAY = re.compile(r"(?:^| )(?:left|leaving|moved from|closed|except|excluding|(?<!no one )(?<!nobody )(?<!none )but|تركنا|غادرنا|خرجنا|اغلقنا|قفلنا"
+                   r"|عدا|باستثناء)(?= |$)")
+_OUTSIDE = re.compile(r"(?:^| )(?:outside|خارج|الا|سوي)(?= |$)")
+# A yes or a no beside one of these is about another time.
+_NOT_NOW = re.compile(r"(?:^| )(?:next|soon|almost|progress|pending|was|were|قريبا?|بعدين|(?:ال)?(?:جاي|قادم)[هة]?)(?= |$)")
+
 
 def _says(text: str, name: str) -> bool:
     """The text states the option `name`: not in a question ("Do you support Egypt?") and not beside a "not" ("not the
@@ -163,7 +170,8 @@ def _says(text: str, name: str) -> bool:
         if m := _name_in(name).search(n):
             rest = n[m.end():]
             n = n[:m.end()] + ("" if rest.startswith((" not ", " مش ", " مو ")) else rest)
-            parts.append(not (asked and asks(part)) and not (_NOT.search(n) and not _ONLY.search(n)))
+            unsaid = not _ONLY.search(n) if _NOT.search(n) else _OUTSIDE.search(n)
+            parts.append(not (asked and asks(part)) and not unsaid and not _AWAY.search(n))
     return any(parts) or not parts and bool(_name_in(name).search(_norm(text)))
 
 
@@ -208,7 +216,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
     toks = n.split()
     if q.type == "boolean" and (whole := plain_yes_no(text)) is not None:
         return {q.keys[0]: whole}
-    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n):
+    if q.type == "boolean" and 0 < len(toks) <= 3 and not asks(text) and not _NO_ANSWER.search(n) and not _NOT_NOW.search(n):
         yes, no = any(t in YES for t in toks), any(t in NO for t in toks)
         if yes != no and not (yes and _NOT.search(n.replace("why not", ""))):  # "not correct", "yes, not really"
             return {q.keys[0]: yes}

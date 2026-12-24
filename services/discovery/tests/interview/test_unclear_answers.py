@@ -34,3 +34,22 @@ def test_a_number_beside_a_scale_a_period_or_a_question_is_asked_again(qid, text
     ("q_discount_threshold", "10%", 10), ("q_discount_threshold", "not more than 10 percent", 10), ("q_discount_threshold", "لا يزيد عن 10", 10)])
 def test_a_plain_number_is_read_as_before(qid, text, value):
     assert read(qid, text) == value
+
+
+@pytest.mark.parametrize("qid,text", [
+    *(("q_vat_registered", x) for x in ("yes, next year", "yes, soon", "yes, almost", "yes, in progress", "yes we were", "نعم قريبا", "نعم بعدين",
+                                         "نعم السنة الجاية", "نعم الشهر القادم", "no, next year")),
+    *(("q_country", x) for x in ("we left Egypt", "leaving Egypt", "we moved from Egypt", "all but Egypt", "everywhere except Egypt", "we closed in Egypt",
+                                  "outside Egypt", "تركنا مصر", "غادرنا مصر", "خرجنا من مصر", "ما عدا مصر", "خارج مصر")),
+    *(("q_sales_approver", x) for x in ("anyone but the owner", "everyone except the accountant", "أي شخص إلا المالك", "الكل ما عدا المحاسب"))])
+def test_a_yes_for_later_and_a_name_that_is_left_out_are_asked_again(qid, text):
+    assert read(qid, text) is None
+
+
+@pytest.mark.parametrize("qid,text,value", [
+    ("q_vat_registered", "yes", True), ("q_vat_registered", "yes we do", True), ("q_vat_registered", "نعم مسجلين", True), ("q_vat_registered", "no", False),
+    ("q_country", "we are in Egypt", "eg"), ("q_country", "we moved to Egypt", "eg"), ("q_country", "only Egypt", "eg"),
+    ("q_country", "we don't sell outside Egypt", "eg"), ("q_country", "لا نبيع إلا في مصر", "eg"), ("q_country", "Egypt, we left Dubai", "eg"),
+    ("q_sales_approver", "only the owner", "owner"), ("q_sales_approver", "no one but the owner", "owner")])
+def test_a_plain_yes_or_name_is_read_as_before(qid, text, value):
+    assert read(qid, text) == value

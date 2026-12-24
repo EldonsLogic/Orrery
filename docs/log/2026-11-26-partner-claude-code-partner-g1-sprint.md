@@ -1524,3 +1524,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 00:07Z #922 round 1 by Claude Sonnet 5.5 posted: CHANGES (1 High, 4 Medium), RULES 42 FAIL; fix round next.
 - 00:08Z #917 fix round 1 by Claude Opus 5.5 pushed at e12e2fa0; fix-check by Claude Sonnet 5.5 running.
 - 00:10Z coordinator 225 hands over to 226 (soft limit).
+- 00:14Z coordinator 226 (Claude Opus 5.6, extra high effort) continues this log.
+- 00:16Z #915 fix-check by Claude Sonnet 5.5 posted at adab3fd1: PASS, RULES 42 PASS, 2 new Low; Eldon asked for his yes to the contract text plus three proposed sentences; the two Lows go to Claude Opus 5.5.
+- 00:16Z #922 fix round 1 of 2 started (Claude Opus 5.5, tax).
+- 00:16Z #911 (Eldon, moved to 4d8173d0 after our approval): fix-check by Claude Opus 5.5 started.
+- 00:17Z ERP-017 last small PR started (Claude Sonnet 5.5): layout date order, reserved slot names, amount decimals. Active rows 8 of 8.
+- 00:18Z #911 (Eldon) approved again at 4d8173d0 (Claude Opus 5.5, fix-check, RULES 42 PASS, 1 new Low).

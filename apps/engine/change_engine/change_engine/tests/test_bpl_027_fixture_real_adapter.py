@@ -488,6 +488,58 @@ def fingerprint() -> dict:
         return {t: f.db.count(t) for t in FINGERPRINT_TABLES}
 
 
+def compile_revision(bp: dict, base: dict) -> dict:
+    """The incremental artifact from ``base`` to ``bp`` with the real BPL-004 compiler (BPL-039: it carries its compiled
+    inverse), retargeted to this adapter like ``compile_for_adapter``, inverse included, and resealed."""
+    compile_blueprint, Registry = _import_compiler()
+    reg = Registry.from_manifests(
+        [json.loads(p.read_text(encoding="utf-8")) for p in sorted((SERVICES_BP_DIR / "fixtures" / "registry").glob("*.json"))]
+    )
+    result = compile_blueprint(bp, reg, json.loads(MAPPING.read_text(encoding="utf-8")), environment="sandbox", base=base)
+    if not result.ok:
+        raise AssertionError([str(e) for e in result.errors])
+    art = copy.deepcopy(result.artifact)
+    art["engineTarget"] = {"adapter": ADAPTER_ID, "versionSet": art["engineTarget"]["versionSet"]}
+    if art.get("inverse"):
+        art["inverse"]["engineTarget"] = dict(art["engineTarget"])
+    return seal(art)
+
+
+def next_revision(bp: dict) -> dict:
+    bp = copy.deepcopy(bp)
+    bp["meta"]["revision"] += 1
+    return bp
+
+
+# Engine rows that show what an apply left (BPL-027 test_09 to test_12), keyed so that a row saved again with the same
+# content keeps its key: child rows (report roles, permission rules) by their content, the rest by name.
+_VOLATILE = {"modified", "creation", "modified_by", "owner", "_user_tags", "_comments", "_assign", "_liked_by", "idx"}
+_ROW_KEYS = {"Custom Field": ("name",), "Property Setter": ("name",), "Report": ("name",),
+             "Has Role": ("parenttype", "parent", "role"), "Custom DocPerm": ("parent", "role", "permlevel", "if_owner")}
+
+
+def engine_rows() -> dict:
+    with site_db() as f:
+        out = {}
+        for table, key in _ROW_KEYS.items():
+            filters = {"parenttype": "Report"} if table == "Has Role" else None
+            for row in f.get_all(table, filters=filters, fields=["*"]):
+                k = (table,) + tuple(str(row.get(x)) for x in key)
+                out[k] = tuple(sorted((c, str(v)) for c, v in row.items() if c not in _VOLATILE and (table != "Has Role" or c != "name")))
+        return out
+
+
+def rows_changed(before: dict, after: dict) -> dict:
+    return {"added": sorted(set(after) - set(before)), "removed": sorted(set(before) - set(after)),
+            "changed": sorted(k for k in set(before) & set(after) if before[k] != after[k])}
+
+
+def column_on_engine(f, doctype: str, column: str) -> bool:
+    """Read from the database's own catalogue, not the engine's cached table description."""
+    return bool(f.db.sql("select count(*) from information_schema.columns where table_schema = database() "
+                         "and table_name = %s and column_name = %s", (f"tab{doctype}", column))[0][0])
+
+
 class TestBpl027Offline(unittest.TestCase):
     """Runs everywhere: the skip is explicit and the expected read-back is derived from the fixture."""
 
@@ -1049,6 +1101,233 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             self.assertFalse(meta_field.reqd)
             self.assertIn("custom_delivery_notes", f.db.get_table_columns("Customer"))  # soft quarantine keeps data
 
+    # ------------------------------------------------------------------ BPL-027 c245: a failed apply, the owner's diff, a report
+    FWD_APPROVALS = {"changeApproved": "01J00000000000000000000010", "gateApproved": "01J00000000000000000000011",
+                     "teamReviewed": "01J00000000000000000000012"}
+    BACK_APPROVALS = {"rollbackApproved": "01J00000000000000000000060", "gateApproved": "01J00000000000000000000061"}
+
+    def _field_adds(self, fields: list[tuple[str, str]], rev_digit: str) -> dict:
+        """A hand-built forward artifact from the applied v1 (like test_08) adding each (entity, field) as a text field, with
+        its inverse quarantining them in reverse order."""
+        v1_rev = self.art["blueprint"]["target"]
+        v2_rev = {"hash": "sha256:" + rev_digit * 64, "revision": v1_rev["revision"] + 1}
+
+        def step(seq, ent, fid, kind, phase, impact, ddl):
+            pointer = f"/entities/{ent}/fields/{fid}"
+            return {"seq": seq, "phase": phase, "kind": kind, "pointer": pointer, "impact": impact, "ddlImpact": ddl,
+                    "subject": {"kind": "field", "id": fid, "parents": [{"kind": "entity", "id": ent}]}, "reversible": True,
+                    "params": {"definition": {"id": fid, "type": "string", "labels": {"en": fid, "ar": "حقل تجريبي"}}},
+                    "sourceOps": [pointer]}
+
+        def art(kind, base, target, steps, check, inverse=None):
+            impact = steps[0]["impact"]
+            counts = dict.fromkeys(("cosmetic", "config", "data_shape", "destructive", "compliance", "access", "branding"), 0)
+            counts[impact] = len(steps)
+            return seal({
+                "artifactSchema": "0.1.0", "kind": kind, "compiler": self.art["compiler"],
+                "blueprint": {"id": self.art["blueprint"]["id"], "base": base, "target": target, "diffHash": "sha256:" + "3" * 64},
+                "engineTarget": self.art["engineTarget"], "components": self.art["components"], "steps": steps,
+                "skippedOps": [], "postConditions": [{"id": f"pc_{i:03d}", "check": check, "pointer": s["pointer"]}
+                                                     for i, s in enumerate(steps, 1)],
+                "risk": {"counts": counts, "total": len(steps), "maxImpact": impact, "needsDdlPlanGate": False,
+                         "touchesCompliance": False, "touchesAccess": False, "touchesLedgerOrTax": False,
+                         "requiresTeamReview": False, "irreversibleSteps": 0},
+                "inverse": inverse,
+            })
+
+        back = [step(i, e, fid, "field.quarantine", 15, "destructive", "none") for i, (e, fid) in enumerate(reversed(fields), 1)]
+        fwd = [step(i, e, fid, "field.add", 5, "data_shape", "additive") for i, (e, fid) in enumerate(fields, 1)]
+        return art("forward", v1_rev, v2_rev, fwd, "exists", art("inverse", v2_rev, v1_rev, back, "quarantined"))
+
+    def _run(self, art: dict, key: str, approvals: dict | None = None) -> dict:
+        plan = self.plan(art)
+        self.assertIn(plan["verdict"], ("auto_approved", "needs_gate_approval"), plan)
+        res = self.call("apply", {"idempotencyKey": key, "artifact": art, "planToken": plan["planToken"],
+                                  "approvals": approvals or self.FWD_APPROVALS})
+        self.assertTrue(res["ok"], res)
+        return res["result"]
+
+    def _rollback(self, fwd: dict, key: str) -> dict:
+        rb = self.call("rollback", {"idempotencyKey": key, "forwardArtifact": fwd, "reason": "owner_request",
+                                    "approvals": self.BACK_APPROVALS})
+        self.assertTrue(rb["ok"], rb)
+        self.assertEqual(rb["result"]["status"], "applied", rb)
+        self.assertEqual(rb["result"]["exportHash"], self.state["applied"]["exportHash"], "rollback did not reach v1")
+        return rb["result"]
+
+    def test_09_engine_refuses_the_second_step_first_is_put_back_and_the_site_stays_usable(self) -> None:
+        """Probe section 3, steps 1 to 4, with the engine's own refusal: a hand-made Supplier field whose default is not
+        one of its choices (written straight to the table, as a migration that skips the check would) makes the engine
+        refuse every new Supplier field at its own validation (frappe CustomField.on_update, validate_fields_for_doctype),
+        after the row insert and before any DDL (the error is `engine_unavailable`, not our DDL gate's `plan_rejected`). Step 1 (Customer) applied, step 2 (Supplier) refused: the guarded writer
+        rolls the row back and verifies the baseline (ABSENT_ABSENT_BASELINE_VERIFIED, BPL-033 slice 1), so the apply
+        compensates step 1. The site is ready, the export hash and the engine rows are as before apart from the hidden
+        field step 1 left (quarantine, as test_08), and once the hand field is fixed a new change applies and rolls back."""
+        self.need("applied")
+        hand = "Supplier-custom_hand_stage"
+        with site_db() as f:
+            doc = f.get_doc({"doctype": "Custom Field", "dt": "Supplier", "fieldname": "custom_hand_stage", "label": "Hand stage",
+                             "fieldtype": "Select", "options": "open\nwon", "default": "lead"})
+            doc.set_new_name()
+            doc.db_insert()  # no validation: the hand-made state the engine itself then refuses to save past
+            f.db.commit()
+            # with its column as the engine would define it, so the DDL plan of the next Supplier field is that field alone
+            # and passes our gate (without it the gate refuses first, storage_not_additive: our refusal, not the engine's)
+            f.db.sql_ddl("alter table `tabSupplier` add column `custom_hand_stage` varchar(140) default 'lead'")
+            f.clear_cache(doctype="Supplier")
+            self.assertEqual(doc.name, hand)
+        before, hash_before = engine_rows(), self.state["applied"]["exportHash"]
+        fwd = self._field_adds([("customer", "fail_a"), ("supplier", "fail_b")], "4")
+        out = self._run(fwd, "idemp_bpl027_c245_fail_native")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
+        self.assertEqual(out["error"]["code"], "engine_unavailable", out)
+        self.assertEqual(out["exportHash"], hash_before)
+        changed = rows_changed(before, engine_rows())
+        self.assertEqual((changed["removed"], changed["changed"]), ([], []), changed)
+        self.assertTrue(changed["added"] and all(k[0] in ("Custom Field", "Property Setter") and k[1].startswith("Customer-custom_fail_a")
+                                                 for k in changed["added"]), changed)
+        with site_db() as f:
+            self.assertTrue(f.get_meta("Customer").get_field("custom_fail_a").hidden, "step 1 was not put back")
+            self.assertTrue(column_on_engine(f, "Customer", "custom_fail_a"))  # soft quarantine keeps the column
+            self.assertFalse(f.db.exists("Custom Field", "Supplier-custom_fail_b"))
+            self.assertFalse(column_on_engine(f, "Supplier", "custom_fail_b"))
+            # the owner fixes the hand field; the next change applies on the same type and rolls back to v1
+            f.db.delete("Custom Field", {"name": hand})
+            f.db.commit()
+            f.clear_cache(doctype="Supplier")
+        good = self._field_adds([("supplier", "fail_c")], "5")
+        out = self._run(good, "idemp_bpl027_c245_after_fail")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        with site_db() as f:
+            self.assertTrue(column_on_engine(f, "Supplier", "custom_fail_c"))
+        self._rollback(good, "idemp_bpl027_c245_after_fail_back")
+
+    def test_09b_a_refusal_injected_at_the_engine_insert_call_compensates_the_same_way(self) -> None:
+        """Probe section 3 as written: the engine's own `get_doc` (the real one, in this process) raises for the second
+        Custom Field before its row is written. Injected, so this proves the adapter's handling of a refusal at that call,
+        not an engine rule; test_09 is the engine's own refusal."""
+        self.need("applied")
+        import frappe  # type: ignore[import-not-found]
+
+        target = ("Customer", _sanitize_custom_fieldname("fail_e"))
+        real, fired = frappe.get_doc, []
+
+        def get_doc(*args, **kwargs):
+            payload = args[0] if args else None
+            if isinstance(payload, dict) and payload.get("doctype") == "Custom Field" and (payload.get("dt"), payload.get("fieldname")) == target:
+                fired.append(target)
+                raise RuntimeError("injected engine refusal")
+            return real(*args, **kwargs)
+
+        before, hash_before = engine_rows(), self.state["applied"]["exportHash"]
+        fwd = self._field_adds([("customer", "fail_d"), ("customer", "fail_e")], "6")
+        with mock.patch.object(frappe, "get_doc", get_doc):
+            out = self._run(fwd, "idemp_bpl027_c245_fail_injected")
+        self.assertEqual(fired, [target], "the refusal did not fire exactly once")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(out["exportHash"], hash_before)
+        changed = rows_changed(before, engine_rows())
+        self.assertEqual((changed["removed"], changed["changed"]), ([], []), changed)
+        self.assertTrue(changed["added"] and all(k[1].startswith("Customer-custom_fail_d") for k in changed["added"]), changed)
+        with site_db() as f:
+            self.assertTrue(f.get_meta("Customer").get_field("custom_fail_d").hidden)
+            self.assertFalse(f.db.exists("Custom Field", "Customer-custom_fail_e"))
+            self.assertFalse(column_on_engine(f, "Customer", "custom_fail_e"))
+
+    def test_10_the_owner_sees_the_change_the_blueprint_diff_names_and_the_engine_holds_exactly_it(self) -> None:
+        """Owner diff on the bench: a compiled second revision (customer.city becomes required). The preview's `delta`,
+        the Blueprint diff (services/blueprint/diff, run on its own) and the compiled steps name the same change; after the
+        apply the engine holds that one change and nothing else, and the compiled inverse takes it away again."""
+        self.need("applied")
+        from bpdiff import diff as blueprint_diff  # type: ignore[import-not-found]  # on the path via _import_compiler
+
+        v2 = next_revision(self.bp)
+        next(f for e in v2["entities"] if e["id"] == "customer" for f in e["fields"] if f["id"] == "city")["required"] = True
+        fwd = compile_revision(v2, self.bp)
+        self.assertEqual(fwd["blueprint"]["base"], self.art["blueprint"]["target"])
+        ops = blueprint_diff(self.bp, v2)["ops"]
+        self.assertEqual([(o["op"], o["code"], o["pointer"]) for o in ops],
+                         [("add", "BPD-FIELD-REQUIRED-CHANGED", "/entities/customer/fields/city/required"),
+                          ("replace", "BPD-META-CHANGED", "/meta/revision")])
+        self.assertEqual(fwd["skippedOps"], [{"pointer": "/meta/revision", "reason": "meta"}])  # no step for the revision
+        self.assertEqual([(s["kind"], s["pointer"], s["sourceOps"]) for s in fwd["steps"]],
+                         [("field.set_property", "/entities/customer/fields/city", ["/entities/customer/fields/city/required"])])
+        preview = self.call("preview", {"artifact": fwd})
+        self.assertTrue(preview["ok"], preview)
+        delta = preview["result"]["delta"]
+        self.assertEqual(delta, [{"change": "replace", "pointer": "/entities/customer/fields/city", "property": "/required"}])
+        self.assertEqual([r["pointer"] + r["property"] for r in delta], [o["pointer"] for o in ops if o["subject"]["kind"] != "meta"])
+        before = engine_rows()
+        out = self._run(fwd, "idemp_bpl027_c245_owner_diff", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self.assertEqual(out["exportHash"], preview["result"]["predictedExportHash"])
+        after = engine_rows()
+        changed = rows_changed(before, after)
+        self.assertEqual(changed, {"added": [("Property Setter", "Customer-custom_city-reqd")], "removed": [], "changed": []})
+        setter = dict(after[("Property Setter", "Customer-custom_city-reqd")])
+        self.assertEqual((setter["doc_type"], setter["field_name"], setter["property"], setter["value"]), ("Customer", "custom_city", "reqd", "1"))
+        with site_db() as f:
+            self.assertEqual(int(f.get_meta("Customer").get_field("custom_city").reqd), 1)
+        self._rollback(fwd, "idemp_bpl027_c245_owner_diff_back")
+        self.assertEqual(engine_rows(), before, "the compiled inverse left the engine different from v1")
+
+    def test_11_a_report_made_by_hand_is_refused_and_left_as_it_was(self) -> None:
+        """A compiled revision that adds a report under an id the engine already holds as a report this adapter did not
+        make (in another module, or in ours with no deployment of ours) is refused before any write; the hand report keeps
+        every value, `modified` and its roles included."""
+        self.need("applied")
+        for rid, module in (("hand_margin", "Selling"), ("hand_margin_ce", "Change Engine")):
+            with self.subTest(module=module):
+                with site_db() as f:
+                    f.get_doc({"doctype": "Report", "report_name": rid, "ref_doctype": "Sales Invoice", "report_type": "Report Builder",
+                               "is_standard": "No", "module": module, "roles": [{"role": "Accounts User"}]}).insert(ignore_permissions=True)
+                    f.db.commit()
+                    held = f.get_doc("Report", rid).as_dict()
+                before = engine_rows()
+                v4 = next_revision(self.bp)
+                v4["reports"].append({**copy.deepcopy(next(r for r in v4["reports"] if r["id"] == "receivables_aging")), "id": rid})
+                fwd = compile_revision(v4, self.bp)
+                self.assertEqual([(s["kind"], s["pointer"]) for s in fwd["steps"]], [("report.upsert", f"/reports/{rid}")])
+                out = self._run(fwd, f"idemp_bpl027_c245_hand_report_{rid}", self.FWD_APPROVALS)
+                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+                self.assertEqual((out["error"]["code"], out["error"].get("details")), ("plan_rejected", {"stepSeq": 1, "reasonCode": "protected_subject"}), out)
+                self.assertEqual(out["exportHash"], self.state["applied"]["exportHash"])
+                self.assertEqual(engine_rows(), before, "a refused report changed the engine")
+                with site_db() as f:
+                    self.assertEqual(f.get_doc("Report", rid).as_dict(), held)
+
+    def test_12_an_update_of_our_report_by_a_second_revision_applies_and_reads_back(self) -> None:
+        """Slice 4's report compare on the real engine: the report row read at the start and read again under a lock just
+        before the write must compare equal, or every update of an existing report is refused (`report_changed`). Both raw
+        reads are printed, so a refusal names its values in the same run. Last in the class: a failed update can leave the
+        site held for recovery."""
+        self.need("applied")
+        rid = "receivables_aging"
+        with site_db() as f:
+            first = f.get_doc("Report", rid).as_dict()["modified"]
+            locked = f.db.get_value("Report", rid, ["name", "modified"], for_update=True)[1]
+            f.db.rollback()
+        reads = f"as_dict modified={first!r} ({type(first).__name__}); for_update modified={locked!r} ({type(locked).__name__})"
+        print(f"BPL-027 c245 report compare: {reads}")
+        v3 = next_revision(self.bp)
+        rep = next(r for r in v3["reports"] if r["id"] == rid)
+        rep["visibleToRoles"] = [r for r in rep["visibleToRoles"] if r != "auditor"]
+        fwd = compile_revision(v3, self.bp)
+        self.assertEqual([(s["kind"], s["pointer"]) for s in fwd["steps"]], [("report.upsert", f"/reports/{rid}")])
+        before = engine_rows()
+        out = self._run(fwd, "idemp_bpl027_c245_report_update", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), {"out": out, "reads": reads})
+        want = sorted(engine_role_name(r) for r in rep["visibleToRoles"])
+        with site_db() as f:
+            self.assertEqual(sorted(r.role for r in f.get_doc("Report", rid).roles), want)
+        changed = rows_changed(before, engine_rows())
+        self.assertEqual(changed["added"], [])
+        self.assertEqual(changed["removed"], [("Has Role", "Report", rid, engine_role_name("auditor"))])
+        self.assertTrue(all(k == ("Report", rid) for k in changed["changed"]), changed)
+        self._rollback(fwd, "idemp_bpl027_c245_report_update_back")
+        with site_db() as f:
+            self.assertEqual(sorted(r.role for r in f.get_doc("Report", rid).roles), self.expected["reports"][rid]["roles"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -196,6 +196,13 @@ def without_unbuilt(bp: dict) -> dict:
     return bp
 
 
+# The raw fixture's steps the plan refuses as unsupported_value_type, in plan order (BPL-033, Eldon's change 3 on #917):
+# purchase_invoice for its attachment field, credit_note, sales_quote and stock_transfer for their inline child tables on
+# an own type, stock_on_hand for its missing entity. The offline twin is in test_bpl_033_nothing_ignored.
+RAW_FIXTURE_REFUSED = ["/entities/credit_note", "/entities/purchase_invoice", "/entities/sales_quote",
+                       "/entities/stock_transfer", "/reports/stock_on_hand"]
+
+
 def apply_ready(bp: dict) -> dict:
     return without_unbuilt(without_unenforceable_constraints(without_attachments(bp)))
 
@@ -893,7 +900,7 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self.assertEqual(raw["verdict"], "rejected")
         bad = [s for s in raw["steps"] if s["disposition"] != "ok" and s.get("reasonCode") == "unsupported_value_type"]
         seqs = {s["seq"]: s["pointer"] for s in self.art_raw["steps"]}
-        self.assertEqual([seqs[s["seq"]] for s in bad], ["/entities/purchase_invoice"])
+        self.assertEqual([seqs[s["seq"]] for s in bad], RAW_FIXTURE_REFUSED)
         self.state["provisioned"] = True
 
     def test_01b_plan_allows_mapped_purchasing_grants_and_refuses_unmapped_builtins(self) -> None:

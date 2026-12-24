@@ -1,18 +1,22 @@
 """BPL-033 slice 1: a step the real adapter cannot build in full is refused with a clear code, never half applied in silence.
 
 1. `entity.add` of an entity with no contract mapping that carries inline relations: the adapter makes that type itself
-   and creates no inline relation (engine-adapter.md 9.3 item 4), so the step is refused (`unsupported_value_type`) at
-   plan, at the readiness check and on the execute path. On a mapped built-in type nothing changes yet (ADP-C-034 applies
-   the contract sample's `sales_order.lines`); that case stays open in BPL-033.
+   and creates no inline relation (engine-adapter.md 9.4 item 4), so the step is refused (`unsupported_value_type`) at
+   plan, at the readiness check and on the execute path. On a mapped built-in type nothing changes yet (the step applies
+   and the engine holds nothing for the list); that case stays open for slice 2.
 2. `entity.add` of an entity with no contract mapping and a field type the adapter cannot build (for example
    `attachment`): refused, never created without that field.
 3. `relation.add` that is not a single reference (`child_table`, `many_to_many`, or `cardinality: many`): refused, never
-   written as a plain Link.
+   written as a plain Link. Nor can one reference be made into something else afterwards: `relation.set_property` of
+   `/cardinality` or `/kind` is refused, and so is `relation.quarantine` of a relation that is not one reference
+   (Eldon's change 2 on #917).
 4. `report.upsert` with no `entity`: refused, never deployed on Sales Order.
-5. `sync_members` with a lost idempotency key changes no engine User (the store's checks run before the engine call).
-6. An undo (compensation after a failed step) still puts back what the engine already held before the step, even when a
-   new plan may no longer add it (legacy sites built before these refusals): only the stored inverse's restore of exactly
-   the definition the site held before that step, inside the adapter's own compensation. Nothing else can claim it.
+5. `sync_members` with a lost idempotency key changes no engine User (the store's checks run before the engine call); an
+   engine error on one User rolls back the ones before it (Eldon's change 4).
+6. An undo or a rollback still puts back what the engine holds (Eldon's change 1): the plan skips the refusal for a
+   restore of what the record retained, and the backend lets the step through only when the engine still holds the
+   element, read on the engine: an own type the adapter made (nothing is written), or a no-entity report held disabled
+   on its old type (it is only enabled). Anything else fails closed, and the engine is read back after every run.
 7. `field.add` with a type the backend has no engine type for is refused at readiness and execute, not written as Data.
 Offline, on the simulated engine. Synthetic data only.
 """
@@ -24,6 +28,7 @@ import unittest
 from unittest import mock
 
 from change_engine.adapter import ADAPTER_ID, ChangeEngineAdapter, FrappeBackendError, make_frappe_adapter
+from change_engine.adapter.simulated_frappe import SimulatedDocument
 from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (
@@ -116,7 +121,7 @@ class TestRefusedNotIgnored(unittest.TestCase):
         """Controls: an empty relations list, a mapped type's inline relation (unchanged, still open), a single reference
         relation and a supported unmapped entity all apply."""
         plan = [entity_step(1, with_relations(entity("customer", ("vat_number", "string")))),
-                # records today's behaviour on a mapped type (still open in BPL-033, ADP-C-034); flip when it is decided
+                # records today's behaviour on a mapped type (still open, BPL-033 slice 2); flip when it is decided
                 entity_step(5, with_relations(entity("sales_order", ("memo", "string")), child_lines("sales_order_line"))),
                 entity_step(2, with_relations(entity("widget", ("note", "string")))),
                 relation_step(3, "customer", reference("item")),
@@ -237,7 +242,7 @@ class TestSyncMembersLostKeyWritesNoEngineUser(unittest.TestCase):
         self.assertIsNone(store.idem_status("t_alpha", "sync_members", "sync_bpl033_key_0003"))
 
 
-# ---------------------------------------------------------------- undo of what a legacy site already holds (review High 1)
+# ---------------------------------------------------------------- undo and rollback of what the engine holds (Eldon change 1)
 TARGET = {"adapter": ADAPTER_ID, "versionSet": "set-example"}
 APPROVALS = {"changeApproved": "01J00000000000000000000010", "gateApproved": "01J00000000000000000000011"}
 WAREHOUSE = {"id": "wh_a", "kind": "warehouse", "labels": LABELS}
@@ -287,28 +292,46 @@ LEGACY_REPORT = report(None)
 LEGACY_WIDGET = with_relations(entity("widget", ("note", "string")), child_lines("item"), reference("customer"))
 LEGACY_LINES = child_lines("item")
 CUSTOMER = with_relations(entity("customer", ("vat_number", "string")))
-CASES = {  # name: (legacy artifacts' steps, the removal in the forward artifact, its restore in the stored inverse)
-    "report with no entity": (
-        [[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]],
-        full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11),
-        full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)),
-    "unmapped entity with inline relations": (
-        [[full_step(3, "entity.add", "/entities/widget", LEGACY_WIDGET, 4, impact="data_shape", ddl="additive")]],
-        full_step(1, "entity.quarantine", "/entities/widget", LEGACY_WIDGET, 16, impact="destructive"),
-        full_step(2, "entity.add", "/entities/widget", LEGACY_WIDGET, 4, impact="data_shape", ddl="additive")),
-    "child-table relation": (
-        [[full_step(3, "entity.add", "/entities/customer", CUSTOMER, 4, impact="data_shape", ddl="additive")],
-         [full_step(1, "relation.add", "/entities/customer/relations/lines", LEGACY_LINES, 5, impact="data_shape",
-                    ddl="additive", parent="customer")]],
-        full_step(1, "relation.quarantine", "/entities/customer/relations/lines", LEGACY_LINES, 15,
-                  impact="destructive", parent="customer"),
-        full_step(2, "relation.add", "/entities/customer/relations/lines", LEGACY_LINES, 5, impact="data_shape",
-                  ddl="additive", parent="customer")),
-}
+WIDGET = with_relations(entity("widget", ("note", "string")))  # buildable today: an own type with no inline relation
+OWNER = {"id": "owner", "target": "customer", "cardinality": "one", "kind": "reference", "labels": LABELS}
+WIDGET_HELD = with_relations(entity("widget", ("note", "string")), OWNER)  # the record after relation.add of OWNER
+PURCHASE_ORDER = with_relations(entity("purchase_order", ("memo", "string")), child_lines("purchase_order_line"))
+
+
+def entity_add(definition: dict, seq: int = 3) -> dict:
+    return full_step(seq, "entity.add", f"/entities/{definition['id']}", definition, 4, impact="data_shape", ddl="additive")
+
+
+def entity_quarantine(definition: dict) -> dict:
+    return full_step(1, "entity.quarantine", f"/entities/{definition['id']}", definition, 16, impact="destructive")
+
+
+def relation(kind: str, entity_id: str, definition: dict, seq: int = 1) -> dict:
+    phase, impact, ddl = (5, "data_shape", "additive") if kind == "relation.add" else (15, "destructive", "none")
+    return full_step(seq, kind, f"/entities/{entity_id}/relations/{definition['id']}", definition, phase, impact=impact,
+                     ddl=ddl, parent=entity_id)
+
+
+def engine_view(eng) -> dict:
+    """What the engine holds, read on the engine (not the adapter's record): every type, every custom field as the type's
+    meta shows it (type, hidden, mandatory), every property setter, and every report with its type and state."""
+    site = eng.current_site_db()
+    fields = []
+    for row in site.rows.get("tabCustom Field", {}).values():
+        meta_field = eng.get_meta(row["dt"]).get_field(row["fieldname"])
+        fields.append((row["dt"], row["fieldname"], getattr(meta_field, "fieldtype", None),
+                       int(getattr(meta_field, "hidden", 0) or 0), int(getattr(meta_field, "reqd", 0) or 0)))
+    return {"types": sorted(set(site.doctype_meta) | set(site.rows.get("tabDocType", {}))),
+            "fields": sorted(fields),
+            "setters": sorted((r.get("doc_type"), r.get("field_name"), r.get("property"), str(r.get("value")))
+                              for r in site.rows.get("tabProperty Setter", {}).values()),
+            "reports": sorted((name, r.get("ref_doctype"), int(r.get("disabled") or 0))
+                              for name, r in site.rows.get("tabReport", {}).items())}
 
 
 class UndoSite(unittest.TestCase):
-    """A simulated site and the helpers to build a legacy site and a forward artifact that fails after a removal."""
+    """A simulated site, the helpers to build it (before these refusals with `old_code`, or today), and a forward artifact
+    whose second step fails after the removal under test."""
 
     def setUp(self) -> None:
         self.adapter = make_frappe_adapter(simulated=True, test_hooks=True)
@@ -319,29 +342,33 @@ class UndoSite(unittest.TestCase):
             "siteClass": "sandbox", "countryPack": "sa"})
         self.assertTrue(res["ok"], res)
 
-    def run_artifact(self, art: dict, key: str, operation: str = "apply") -> dict:
-        if operation == "apply":
-            plan = self.adapter.call("plan", bpl027.ctx(), {"artifact": art})
-            self.assertTrue(plan["ok"], plan)
-            inp = {"artifact": art, "planToken": plan["result"]["planToken"], "approvals": APPROVALS}
-        else:
-            inp = {"forwardArtifact": art, "reason": "owner_request",
-                   "approvals": {"rollbackApproved": "01J00000000000000000000060"}}
-        res = self.adapter.call(operation, bpl027.ctx(), {"idempotencyKey": key, **inp})
+    def call(self, op: str, inp: dict) -> dict:
+        res = self.adapter.call(op, bpl027.ctx(), inp)
         self.assertTrue(res["ok"], res)
         return res["result"]
 
+    def run_artifact(self, art: dict, key: str, operation: str = "apply") -> dict:
+        if operation == "apply":
+            plan = self.call("plan", {"artifact": art})
+            inp = {"artifact": art, "planToken": plan["planToken"], "approvals": APPROVALS}
+        else:
+            inp = {"forwardArtifact": art, "reason": "owner_request",
+                   "approvals": {"rollbackApproved": "01J00000000000000000000060"}}
+        return self.call(operation, {"idempotencyKey": key, **inp})
+
     def legacy_site(self, artifacts: list, old_code: bool = True) -> None:
-        """Apply each list of steps as one artifact (revisions 1, 2, ...), the first after a warehouse and a role."""
+        """Apply each list of steps as one artifact (revisions 1, 2, ...), the first after a warehouse and a role. Each
+        artifact after the first carries the plain inverse, so it can be rolled back (`self.built`)."""
         setup = [full_step(1, "location.upsert", "/locations/wh_a", WAREHOUSE, 3),
                  full_step(2, "role.upsert", "/roles/viewer", role("viewer", "customer"), 7, impact="access")]
-        self.revision = 0
+        self.revision, self.built = 0, []
         for steps in artifacts:
             art = artifact((setup if self.revision == 0 else []) + steps, target=self.revision + 1,
                            base=revision(self.revision) if self.revision else None)
             with OLD_CODE if old_code else contextlib.nullcontext():
                 out = self.run_artifact(art, f"idemp_bpl033_undo_legacy_{self.revision}")
             self.assertEqual(out["status"], "applied", out)
+            self.built.append(art)
             self.revision += 1
 
     def forward(self, removal: dict, restore: dict) -> dict:
@@ -351,118 +378,393 @@ class UndoSite(unittest.TestCase):
                         base=revision(self.revision), target=8, inverse=inverse)
 
     def site_state(self) -> str:
-        return self.adapter.call("site_status", bpl027.ctx(), {})["result"]["state"]
+        return self.call("site_status", {})["state"]
 
     def report_row(self) -> tuple:
         return tuple(self.eng.db.get_value("Report", "stock_on_hand", col) for col in ("ref_doctype", "disabled"))
 
-class TestUndoPutsBackWhatTheEngineHeld(UndoSite):
-    def test_a_failed_step_after_a_removal_compensates_and_puts_it_back(self) -> None:
-        """The engine is read back where the removal wrote to it (the report, the relation's field). Quarantining an
-        unmapped entity writes nothing on the engine, so that case checks the outcome only."""
-        for name, (legacy, removal, restore) in CASES.items():
-            with self.subTest(name):
-                self.setUp()
-                self.legacy_site(legacy)
-                self.adapter.fault("execute", step_seq=2)
-                out = self.run_artifact(self.forward(removal, restore), "idemp_bpl033_undo_forward")
-                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
-                self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
-                self.assertEqual(self.site_state(), "ready")
-                if name == "child-table relation":
-                    field = self.eng.get_meta("Customer").get_field("custom_lines")
-                    self.assertIsNotNone(field, name)
-                    self.assertFalse(field.hidden, "the restored relation is still hidden on the engine")
-
-    def test_the_report_is_enabled_again_on_its_old_type(self) -> None:
-        legacy, removal, restore = CASES["report with no entity"]
-        self.legacy_site(legacy)
-        self.assertEqual(self.report_row(), ("Sales Order", 0))
+    def assert_compensated(self, fwd: dict, before: dict) -> None:
+        """A later step fails: the result says compensated, and the engine holds exactly what it held before the apply."""
         self.adapter.fault("execute", step_seq=2)
-        out = self.run_artifact(self.forward(removal, restore), "idemp_bpl033_undo_forward")
-        self.assertEqual(out["status"], "compensated", out)
-        self.assertEqual(self.report_row(), ("Sales Order", 0))
-
-    def test_a_replaced_definition_is_put_back(self) -> None:
-        """The forward step replaces the legacy report with a buildable one; its undo restores the old definition."""
-        legacy, _removal, restore = CASES["report with no entity"]
-        self.legacy_site(legacy)
-        replace = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
-        self.adapter.fault("execute", step_seq=2)
-        out = self.run_artifact(self.forward(replace, restore), "idemp_bpl033_undo_forward")
+        out = self.run_artifact(fwd, "idemp_bpl033_undo_forward")
         self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
-        self.assertEqual(self.report_row(), ("Sales Order", 0), "the engine report is back on its old type")
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
+        self.assertEqual(engine_view(self.eng), before, "compensated, but the engine differs from before the apply")
 
-    def test_a_stored_inverse_with_another_definition_is_refused(self) -> None:
-        """The undo may restore only what the site held before the step: another definition fails closed."""
-        legacy, removal, restore = CASES["report with no entity"]
-        self.legacy_site(legacy)
-        other = copy.deepcopy(restore)
-        other["params"]["definition"]["labels"] = {"en": "other", "ar": "other"}
-        self.adapter.fault("execute", step_seq=2)
-        out = self.run_artifact(self.forward(removal, other), "idemp_bpl033_undo_forward")
-        self.assertEqual((out["status"], out["site"]["state"]), ("recovery_required", "recovery_required"), out)
-        self.assertEqual(self.report_row(), ("Sales Order", 1), "the refused restore wrote nothing")
-
-    def test_a_rollback_that_needs_the_restore_fails_clean(self) -> None:
-        """Rollback is a new plan of the inverse: it may not add such a definition, so it is refused before any write."""
-        legacy, removal, restore = CASES["report with no entity"]
-        self.legacy_site(legacy)
-        fwd = self.forward(removal, restore)
+    def assert_rolled_back(self, fwd: dict, before: dict) -> None:
+        """The apply finishes; its rollback is applied, and the engine holds exactly what it held before the apply."""
         self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_undo_forward")["status"], "applied")
-        self.assertEqual(self.report_row(), ("Sales Order", 1))
         out = self.run_artifact(fwd, "idemp_bpl033_undo_rollback", operation="rollback")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self.assertEqual(engine_view(self.eng), before, "rolled back, but the engine differs from before the apply")
+
+    def assert_refused_at_plan(self, art: dict, operation: str = "apply") -> None:
+        """Refused before any write: nothing applied, the engine unchanged, the site still ready."""
+        before = engine_view(self.eng)
+        if operation == "apply":
+            plan = self.call("plan", {"artifact": art})
+            blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
+            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "unsupported_value_type")]), plan)
+            self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(art, f"idemp_bpl033_refused_{operation}", operation=operation)
         self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", "unsupported_value_type"), out)
-        self.assertEqual(self.report_row(), ("Sales Order", 1))
+        self.assertEqual(engine_view(self.eng), before)
         self.assertEqual(self.site_state(), "ready")
 
-    def test_outside_the_adapter_undo_the_restore_is_refused(self) -> None:
-        """The engine holding the same definition is not enough: a direct step, a copy of the granted step, or a plan
-        that re-adds it is refused."""
-        legacy, removal, restore = CASES["report with no entity"]
-        self.legacy_site(legacy)
-        with self.assertRaises(FrappeBackendError) as direct:
+
+class TestEldonsUndoCases(UndoSite):
+    """Eldon's change 1 on #917: each case through plan, apply and rollback, with a rollback and with a later step that
+    fails. An undo passes only when it puts back what the engine still holds (read on the engine); the engine is read
+    back after each run. Legacy sites were built before these refusals (`OLD_CODE`)."""
+
+    # --- 1. a list removed: refused at plan (change 2), so nothing is written that the engine never held (our New 1)
+    def test_list_removed_on_a_legacy_site(self) -> None:
+        self.legacy_site([[entity_add(CUSTOMER)], [relation("relation.add", "customer", LEGACY_LINES)]])
+        self.assert_refused_at_plan(self.forward(relation("relation.quarantine", "customer", LEGACY_LINES),
+                                                 relation("relation.add", "customer", LEGACY_LINES, seq=2)))
+
+    def test_list_removed_on_a_legacy_site_by_a_rollback(self) -> None:
+        """Rolling back the old artifact that added the list removes it: refused before any write."""
+        self.legacy_site([[entity_add(CUSTOMER)], [relation("relation.add", "customer", LEGACY_LINES)]])
+        self.assert_refused_at_plan(self.built[1], operation="rollback")
+
+    def test_purchase_order_lines_removed_on_a_new_site(self) -> None:
+        """The trading template's `purchase_order.lines`: the mapped type is applied with its list (still open, slice 2),
+        and the engine holds no field for it. Removing the list is refused; no `custom_lines` appears anywhere."""
+        self.legacy_site([[], [entity_add(PURCHASE_ORDER)]], old_code=False)
+        lines = child_lines("purchase_order_line")
+        self.assert_refused_at_plan(self.forward(relation("relation.quarantine", "purchase_order", lines),
+                                                 relation("relation.add", "purchase_order", lines, seq=2)))
+        self.assertNotIn("custom_lines", [f[1] for f in engine_view(self.eng)["fields"]])
+
+    def test_purchase_order_rolled_back_on_a_new_site(self) -> None:
+        """Rolling back the artifact that added the mapped type with its list: applied, the list leaves nothing behind."""
+        self.legacy_site([[]], old_code=False)
+        fwd = artifact([entity_add(PURCHASE_ORDER, seq=1)], base=revision(1), target=2)
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_po_forward")["status"], "applied")
+        out = self.run_artifact(fwd, "idemp_bpl033_po_rollback", operation="rollback")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        view = engine_view(self.eng)
+        self.assertEqual([f for f in view["fields"] if f[0] == "Purchase Order"],
+                         [("Purchase Order", "custom_memo", "Data", 1, 0)], "the added field is hidden, nothing else")
+        self.assertNotIn("custom_lines", [f[1] for f in view["fields"]])
+
+    # --- 2. an own type with a reference removed
+    def test_own_type_with_a_reference_removed_on_a_legacy_site(self) -> None:
+        self.legacy_site([[entity_add(LEGACY_WIDGET)]])
+        fwd = self.forward(entity_quarantine(LEGACY_WIDGET), entity_add(LEGACY_WIDGET, seq=2))
+        self.assert_compensated(fwd, engine_view(self.eng))
+
+    def test_own_type_with_a_reference_rolled_back_on_a_legacy_site(self) -> None:
+        self.legacy_site([[entity_add(LEGACY_WIDGET)]])
+        fwd = self.forward(entity_quarantine(LEGACY_WIDGET), entity_add(LEGACY_WIDGET, seq=2))
+        self.assert_rolled_back(fwd, engine_view(self.eng))
+
+    def new_site_widget(self) -> dict:
+        """Today's way to the same shape: the own type, then one reference (a Link field on the engine)."""
+        self.legacy_site([[entity_add(WIDGET)], [relation("relation.add", "widget", OWNER)]], old_code=False)
+        self.assertEqual(self.eng.get_meta("Widget").get_field("custom_owner").fieldtype, "Link")
+        return self.forward(entity_quarantine(WIDGET_HELD), entity_add(WIDGET_HELD, seq=2))
+
+    def test_own_type_with_a_reference_removed_on_a_new_site(self) -> None:
+        fwd = self.new_site_widget()
+        self.assert_compensated(fwd, engine_view(self.eng))
+
+    def test_own_type_with_a_reference_rolled_back_on_a_new_site(self) -> None:
+        fwd = self.new_site_widget()
+        self.assert_rolled_back(fwd, engine_view(self.eng))
+
+    # --- 3. the stock_on_hand report (no entity) removed
+    def test_stock_on_hand_removed(self) -> None:
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        self.assertEqual(self.report_row(), ("Sales Order", 0))
+        fwd = self.forward(full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11),
+                           full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10))
+        self.assert_compensated(fwd, engine_view(self.eng))
+        self.assertEqual(self.report_row(), ("Sales Order", 0))
+
+    def test_stock_on_hand_rolled_back(self) -> None:
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        fwd = self.forward(full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11),
+                           full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10))
+        self.assert_rolled_back(fwd, engine_view(self.eng))
+        self.assertEqual(self.report_row(), ("Sales Order", 0))
+
+
+class TestUndoNeverClaimsWhatTheEngineDoesNotHold(UndoSite):
+    """The undo pass is read on the engine and never wider than the element it holds; anything else fails closed."""
+
+    def legacy_report(self) -> dict:
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        return full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+
+    def test_a_replace_of_a_report_with_no_entity_is_refused_at_plan(self) -> None:
+        """Moving the legacy report to Customer could not be undone (its restore would deploy a report with no entity), so
+        a later failure would lock the site: the replace is refused before any write instead."""
+        restore = self.legacy_report()
+        replace = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+        self.assert_refused_at_plan(self.forward(replace, restore))
+        self.assertEqual(self.report_row(), ("Sales Order", 0))
+
+    def test_a_report_with_an_entity_can_still_be_replaced(self) -> None:
+        """Control: a report with an entity is replaced and its undo puts the old one back on the engine."""
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)]], old_code=False)
+        before = engine_view(self.eng)
+        fwd = self.forward(full_step(1, "report.upsert", "/reports/stock_on_hand", report("supplier"), 10),
+                           full_step(2, "report.upsert", "/reports/stock_on_hand", report("customer"), 10))
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(fwd, "idemp_bpl033_undo_forward")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(self.report_row(), ("Customer", 0))
+        self.assertEqual(engine_view(self.eng)["reports"], before["reports"])
+
+    def test_a_stored_inverse_with_another_definition_is_refused(self) -> None:
+        """The record would put back the retained definition while the engine ran the inverse's own (here on Customer)."""
+        restore = self.legacy_report()
+        other = copy.deepcopy(restore)
+        other["params"]["definition"]["entity"] = "customer"
+        self.adapter.fault("execute", step_seq=2)
+        removal = full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)
+        out = self.run_artifact(self.forward(removal, other), "idemp_bpl033_undo_forward")
+        self.assertEqual((out["status"], out["site"]["state"]), ("recovery_required", "recovery_required"), out)
+        self.assertEqual(self.report_row(), ("Sales Order", 1), "nothing was deployed on Customer")
+
+    def test_a_report_with_no_entity_is_enabled_only_when_held_disabled_on_its_old_type(self) -> None:
+        restore = self.legacy_report()
+        refused = {
+            "the report is enabled (a replace, not an undo)": lambda: None,
+            "the report is on another type": lambda: self.eng.db.set_value("Report", "stock_on_hand", "ref_doctype", "Customer"),
+            "the engine has no such report": lambda: self.eng.current_site_db().rows["tabReport"].pop("stock_on_hand"),
+        }
+        for name, change in refused.items():
+            with self.subTest(name):
+                self.setUp()
+                self.legacy_report()
+                if name != "the report is enabled (a replace, not an undo)":
+                    self.eng.db.set_value("Report", "stock_on_hand", "disabled", 1)
+                change()
+                before = engine_view(self.eng)
+                with self.assertRaises(FrappeBackendError) as ready:
+                    self.backend.check_ready(bpl027.TENANT, [restore])
+                with self.assertRaises(FrappeBackendError) as ran:
+                    self.backend.execute_step(bpl027.TENANT, restore)
+                for err in (ready.exception, ran.exception):
+                    self.assertEqual(err.details.get("reasonCode"), "unsupported_value_type", name)
+                self.assertEqual(engine_view(self.eng), before, f"{name}: nothing deployed")
+        self.setUp()
+        self.legacy_report()
+        self.eng.db.set_value("Report", "stock_on_hand", "disabled", 1)
+        view = engine_view(self.eng)
+        with mock.patch.object(self.backend, "_deploy_report", side_effect=AssertionError("a restore never deploys")):
+            self.backend.check_ready(bpl027.TENANT, [restore])
             self.backend.execute_step(bpl027.TENANT, restore)
-        self.assertEqual(direct.exception.details.get("reasonCode"), "unsupported_value_type")
-        with self.backend.restoring(restore):
-            with self.assertRaises(FrappeBackendError) as copied:
-                self.backend.execute_step(bpl027.TENANT, copy.deepcopy(restore))
-            with self.assertRaises(FrappeBackendError) as ready:
-                self.backend.check_ready(bpl027.TENANT, [restore])
-        self.assertEqual(copied.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertEqual(self.report_row(), ("Sales Order", 0), "held disabled on its old type: enabled, nothing else")
+        view["reports"] = [(n, t, 0 if n == "stock_on_hand" else d) for n, t, d in view["reports"]]
+        self.assertEqual(engine_view(self.eng), view)
+
+    def test_an_own_type_restore_needs_the_type_on_the_engine_and_owned_by_the_adapter(self) -> None:
+        step = entity_add(LEGACY_WIDGET, seq=1)
+        for name, prepare in {
+            "no such type": lambda eng: None,
+            "a type the adapter did not make": lambda eng: eng.add_doctype("Widget", module="Selling", custom=0),
+        }.items():
+            with self.subTest(name):
+                self.setUp()
+                if name != "no such type":
+                    site = self.eng.current_site_db()
+                    site.rows.setdefault("tabDocType", {})["Widget"] = {"name": "Widget", "custom": 0, "module": "Selling"}
+                    site.doctype_meta["Widget"] = {"issingle": 0, "fields": []}
+                before = engine_view(self.eng)
+                with self.assertRaises(FrappeBackendError) as ready:
+                    self.backend.check_ready(bpl027.TENANT, [step])
+                with self.assertRaises(FrappeBackendError) as ran:
+                    self.backend.execute_step(bpl027.TENANT, step)
+                for err in (ready.exception, ran.exception):
+                    self.assertEqual(err.details.get("reasonCode"), "unsupported_value_type", name)
+                self.assertEqual(engine_view(self.eng), before, name)
+
+    def test_a_restore_made_earlier_in_the_same_plan_is_not_held(self) -> None:
+        """Readiness: a type an earlier step of the plan would make is not on the engine yet, so it is not held."""
+        self.legacy_site([[]], old_code=False)
+        with self.assertRaises(FrappeBackendError) as ready:
+            self.backend.check_ready(bpl027.TENANT, [entity_add(WIDGET, seq=1), entity_add(LEGACY_WIDGET, seq=2)])
         self.assertEqual(ready.exception.details.get("reasonCode"), "unsupported_value_type")
 
+    def test_a_new_plan_never_adds_it(self) -> None:
+        """The plan skips the check only for a restore of what the record retained; a new report with no entity stays
+        blocked."""
+        self.legacy_site([[entity_add(LEGACY_WIDGET)]])
+        plan = self.call("plan", {"artifact": artifact([full_step(1, "report.upsert", "/reports/other",
+                                                                   {**LEGACY_REPORT, "id": "other"}, 10)],
+                                                       base=revision(1), target=2)})
+        self.assertEqual([(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"],
+                         [(1, "unsupported_value_type")])
 
-class TestUndoGrantConditions(unittest.TestCase):
-    """Each condition of the undo grant on its own (some cannot be reached through apply today: kept as a second line)."""
 
-    def test_each_condition_is_needed(self) -> None:
-        from change_engine.adapter.engine import _MISSING
+# ---------------------------------------------------------------- Eldon's change 2: the walk-around
+def relation_property(entity_id: str, rel_id: str, prop: str, before, after, seq: int = 1) -> dict:
+    step = full_step(seq, "relation.set_property", f"/entities/{entity_id}/relations/{rel_id}", {}, 6, parent=entity_id)
+    step["params"] = {"property": prop, "before": before, "after": after}
+    return step
 
-        adapter = make_frappe_adapter(simulated=True, test_hooks=False)
-        held = report(None)
-        entry = {"executed": True, "held": held,
-                 "step": {"kind": "report.disable", "pointer": "/reports/stock_on_hand"}}
-        undo = {"kind": "report.upsert", "pointer": "/reports/stock_on_hand", "params": {"definition": copy.deepcopy(held)}}
 
-        def granted(entry_, undo_, counterpart=object()) -> bool:
-            return not isinstance(adapter._undo_restore(entry_, undo_, counterpart), contextlib.nullcontext)
+class TestWalkAroundRefused(UndoSite):
+    """Add one reference, then make it something else: refused at plan, at readiness and on execute, before any write."""
 
-        self.assertTrue(granted(entry, undo))
-        self.assertTrue(granted({**entry, "step": {**entry["step"], "kind": "report.upsert"}}, undo))  # a replace
-        refused = {
-            "no stored inverse": (entry, undo, None),
-            "step not run": ({**entry, "executed": False}, undo, object()),
-            "nothing held before": ({**entry, "held": _MISSING}, undo, object()),
-            "undo is a removal": (entry, {**undo, "kind": "report.disable"}, object()),
-            "another kind of element": (entry, {**undo, "kind": "role.upsert"}, object()),
-            "another pointer": (entry, {**undo, "pointer": "/reports/other"}, object()),
-            "another definition": (entry, {**undo, "params": {"definition": report("customer")}}, object()),
-            "no params": (entry, {**undo, "params": None}, object()),
-        }
-        for name, (entry_, undo_, counterpart) in refused.items():
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add(CUSTOMER)], [relation("relation.add", "customer", reference("item"))]], old_code=False)
+
+    def test_cardinality_and_kind_are_refused_everywhere(self) -> None:
+        for prop, before, after in (("/cardinality", "one", "many"), ("/kind", "reference", "child_table"),
+                                    ("/kind", "reference", "many_to_many"), ("/cardinality", "one", "one")):
+            with self.subTest(f"{prop} {after}"):
+                step = relation_property("customer", "owner", prop, before, after)
+                self.assert_refused_at_plan(self.forward(step, relation_property("customer", "owner", prop, after, before, 2)))
+                view = engine_view(self.eng)
+                for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                              lambda: self.backend.execute_step(bpl027.TENANT, step)):
+                    with self.assertRaises(FrappeBackendError) as err:
+                        check()
+                    self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+                self.assertEqual(engine_view(self.eng), view)
+                self.setUp()
+
+    def test_other_relation_properties_still_plan(self) -> None:
+        inverse = artifact([relation_property("customer", "owner", "/labels/en", "y", "x")], kind="inverse",
+                           base=revision(self.revision + 1), target=self.revision)
+        plan = self.call("plan", {"artifact": artifact([relation_property("customer", "owner", "/labels/en", "x", "y")],
+                                                       base=revision(self.revision), target=self.revision + 1,
+                                                       inverse=inverse)})
+        self.assertEqual([s["disposition"] for s in plan["steps"]], ["ok"], plan)
+
+    def test_quarantine_of_one_reference_still_applies(self) -> None:
+        inverse = artifact([relation("relation.add", "customer", reference("item"))], kind="inverse",
+                           base=revision(self.revision + 1), target=self.revision)
+        fwd = artifact([relation("relation.quarantine", "customer", reference("item"))], base=revision(self.revision),
+                       target=self.revision + 1, inverse=inverse)
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_quarantine_ref")["status"], "applied")
+        self.assertEqual(self.eng.get_meta("Customer").get_field("custom_owner").hidden, 1)
+
+
+class TestQuarantineJudgedOnTheHeldRelation(UndoSite):
+    def test_a_step_that_calls_a_held_list_a_reference_is_blocked(self) -> None:
+        """The plan judges the relation the record holds, not only what the step says it is."""
+        self.legacy_site([[entity_add(CUSTOMER)], [relation("relation.add", "customer", LEGACY_LINES)]])
+        disguised = relation("relation.quarantine", "customer", {**reference("item"), "id": "lines"})
+        self.assert_refused_at_plan(self.forward(disguised, relation("relation.add", "customer", LEGACY_LINES, seq=2)))
+
+    def test_readiness_and_execute_refuse_a_quarantine_that_is_not_one_reference(self) -> None:
+        self.legacy_site([[entity_add(CUSTOMER)], [relation("relation.add", "customer", LEGACY_LINES)]])
+        for name, defn in (("child table", LEGACY_LINES), ("no definition", None),
+                           ("many references", {**reference("item"), "id": "lines", "cardinality": "many"})):
             with self.subTest(name):
-                self.assertFalse(granted(entry_, undo_, counterpart))
+                step = relation("relation.quarantine", "customer", LEGACY_LINES)
+                step["params"] = {} if defn is None else {"definition": defn}
+                view = engine_view(self.eng)
+                for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                              lambda: self.backend.execute_step(bpl027.TENANT, step)):
+                    with self.assertRaises(FrappeBackendError) as err:
+                        check()
+                    self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type", name)
+                self.assertEqual(engine_view(self.eng), view, name)
+
+
+class TestUnheldReferenceNotRemoved(UndoSite):
+    """A mapped type built with an inline reference: the engine holds no field for it. Removing it would write property
+    setters for that field, and its undo would add a Link field the engine never held (round 2 New 1, for a reference)."""
+
+    CUSTOMER_WITH_OWNER = with_relations(entity("customer", ("vat_number", "string")), OWNER)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[], [entity_add(self.CUSTOMER_WITH_OWNER)]], old_code=False)
+        self.assertIsNone(self.eng.get_meta("Customer").get_field("custom_owner"))
+
+    def assert_failed_clean(self, out: dict, before: dict) -> None:
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("failed_clean", "unsupported_value_type"), out)
+        self.assertEqual(engine_view(self.eng), before)
+        self.assertNotIn("custom_owner", [f[1] for f in engine_view(self.eng)["fields"]])
+        self.assertEqual(self.site_state(), "ready")
+
+    def test_removed_with_a_later_step_that_fails(self) -> None:
+        before = engine_view(self.eng)
+        fwd = self.forward(relation("relation.quarantine", "customer", OWNER),
+                           relation("relation.add", "customer", OWNER, seq=2))
+        self.adapter.fault("execute", step_seq=2)
+        self.assert_failed_clean(self.run_artifact(fwd, "idemp_bpl033_unheld_forward"), before)
+
+    def test_removed_by_a_rollback(self) -> None:
+        before = engine_view(self.eng)
+        wh_b = {**WAREHOUSE, "id": "wh_b"}
+        inverse = artifact([full_step(1, "relation.quarantine", "/entities/customer/relations/owner", OWNER, 15,
+                                      impact="destructive", parent="customer"),
+                            full_step(2, "location.disable", "/locations/wh_b", wh_b, 17)],
+                           kind="inverse", base=revision(self.revision + 1), target=self.revision)
+        fwd = artifact([full_step(1, "location.upsert", "/locations/wh_b", wh_b, 3)], base=revision(self.revision),
+                       target=self.revision + 1, inverse=inverse)
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_unheld_apply")["status"], "applied")
+        before = engine_view(self.eng)
+        self.assert_failed_clean(self.run_artifact(fwd, "idemp_bpl033_unheld_rollback", operation="rollback"), before)
+
+    def test_readiness_and_execute_refuse(self) -> None:
+        step = relation("relation.quarantine", "customer", OWNER)
+        before = engine_view(self.eng)
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertEqual(engine_view(self.eng), before)
+
+
+# ---------------------------------------------------------------- Eldon's change 4: sync_members rolls back
+class TestSyncMembersRollsBackOnAnEngineError(unittest.TestCase):
+    def test_the_second_user_fails_and_the_first_is_rolled_back(self) -> None:
+        """The simulated engine has no real transaction, so the order of calls is checked: the first User is written, the
+        second raises, then a rollback and no commit, and the error is raised again (as engine_unavailable, by the
+        session)."""
+        eng = engine()
+        backend = backend_for(eng)
+        backend.execute_step(TENANT, role_step(role("viewer", "customer")))
+        listed = {ref: {"status": "active", "roleIds": ["viewer"]} for ref in ("m_aaaaaaaa", "m_bbbbbbbb")}
+        calls: list[str] = []
+        real_insert = SimulatedDocument.insert
+
+        def insert(doc, *a, **k):
+            if doc.doctype == "User":
+                calls.append("insert " + str(doc.username))
+                if len(calls) == 2:
+                    raise RuntimeError("engine error on the second user")
+            return real_insert(doc, *a, **k)
+
+        with mock.patch.object(SimulatedDocument, "insert", insert), \
+                mock.patch.object(eng.db, "rollback", lambda: calls.append("rollback")), \
+                mock.patch.object(eng.db, "commit", lambda: calls.append("commit")):
+            with self.assertRaises(FrappeBackendError) as err:
+                backend.sync_members(TENANT, [{"memberRef": r} for r in listed], "delta", listed)
+        self.assertEqual(err.exception.code, "engine_unavailable")
+        self.assertIsInstance(err.exception.__cause__, RuntimeError, "the engine error is raised again, not swallowed")
+        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(calls[2], "rollback", calls)
+        self.assertNotIn("commit", calls)
+
+
+# ---------------------------------------------------------------- Eldon's change 3: the bench test's expectation
+class TestRawFixtureRefusedInStepOrder(UndoSite):
+    def test_the_raw_fixture_is_refused_on_exactly_these_in_this_order(self) -> None:
+        """Offline twin of test_bpl_027_fixture_real_adapter test_01: the raw fixture (attachments kept), in plan order."""
+        art = bpl027.compile_for_adapter(bpl027.load_fixture())
+        self.adapter = make_frappe_adapter(simulated=True, test_hooks=False)
+        res = self.adapter.call("provision_site", bpl027.ctx(), {
+            "idempotencyKey": "idemp_bpl033_raw_fixture", "engineTarget": art["engineTarget"],
+            "blueprintId": art["blueprint"]["id"], "siteClass": "sandbox", "countryPack": "sa"})
+        self.assertTrue(res["ok"], res)
+        raw = self.call("plan", {"artifact": art})
+        self.assertEqual(raw["verdict"], "rejected")
+        bad = [s for s in raw["steps"] if s["disposition"] != "ok" and s.get("reasonCode") == "unsupported_value_type"]
+        seqs = {s["seq"]: s["pointer"] for s in art["steps"]}
+        self.assertEqual([seqs[s["seq"]] for s in bad], bpl027.RAW_FIXTURE_REFUSED)
 
 
 # ---------------------------------------------------------------- review Low 4 and Low 6

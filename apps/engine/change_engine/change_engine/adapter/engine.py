@@ -7,7 +7,6 @@ tests only), step journaling, and additive-only non-destructive schema state.
 """
 from __future__ import annotations
 
-import contextlib
 import copy
 import hashlib
 import json
@@ -1507,9 +1506,21 @@ class ChangeEngineAdapter:
                 return "blocked", "subject_exists", ddl
 
             # BPL-033: a step the engine backend would build only in part (an inline relation, a relation that is not one
-            # reference, a report with no entity) is blocked here, so the plan does not promise what apply refuses.
-            unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
-            unbuilt_code = unbuilt(step) if callable(unbuilt) else None
+            # reference, a report with no entity) is blocked here, so the plan does not promise what apply refuses. A
+            # restore of what the record retained (equal definition, checked above) is judged on the engine at readiness
+            # instead, where the backend lets through only what the engine still holds (Eldon's change 1 on #917).
+            unbuilt_code = self._unbuilt_code(step) if held is None else None
+            if (
+                unbuilt_code is None
+                and held is None
+                and kind == "report.upsert"
+                and isinstance(elem, dict)
+                and elem != defn
+                and self._unbuilt_code({**step, "params": {**params, "definition": elem}})
+            ):
+                # BPL-033 (#917 round 2): replacing a report the record holds with no entity (a legacy site) could not be
+                # undone (its restore would deploy a report with no entity), so a later failure would lock the site.
+                unbuilt_code = "unsupported_value_type"
             reason = ("blocked", unbuilt_code) if unbuilt_code else None
             reason = reason or (
                 self._storage_reason(segs, defn)
@@ -1525,18 +1536,30 @@ class ChangeEngineAdapter:
         elif kind.endswith((".quarantine", ".disable")):
             if elem is _MISSING:
                 return "blocked", "subject_missing", ddl
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: judged on the element the record holds
+            if unbuilt_code:
+                return "blocked", unbuilt_code, ddl
             if kind == "role.disable":
                 members = self.store.get_members(site.tenant_id)
                 if any(segs[1] in m["roleIds"] and m["status"] == "active" for m in members.values()):
                     return "blocked", "subject_in_use", ddl
         elif kind != "settings.set" and elem is _MISSING:
             return "blocked", "subject_missing", ddl
+        if kind.endswith("set_property"):
+            unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: /cardinality or /kind of a relation
+            if unbuilt_code:
+                return "blocked", unbuilt_code, ddl
 
         if ddl == "semantic":
             return "gated", "storage_not_additive", ddl
         if support == "gated":
             return "gated", "protected_subject", ddl
         return "ok", None, ddl
+
+    def _unbuilt_code(self, step: dict[str, Any], element: Any = None) -> str | None:
+        """BPL-033: the engine backend's reason for a step it would build only in part (`unbuilt_reason`), or None."""
+        unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
+        return unbuilt(step, element if isinstance(element, dict) else None) if callable(unbuilt) else None
 
     @staticmethod
     def _order_is_active(trial: SiteRecord | None, step: dict[str, Any]) -> bool:
@@ -2055,7 +2078,6 @@ class ChangeEngineAdapter:
                 "step": step,
                 "executed": False,
                 "before": self._read_prop(site, step),
-                "held": self._held_element(site, step),
             }
             journal.append(entry_j)
             if self._take_fault("deadline", seq):
@@ -2159,39 +2181,6 @@ class ChangeEngineAdapter:
         return _MISSING if cur is _MISSING else copy.deepcopy(cur)
 
     @staticmethod
-    def _held_element(site: SiteRecord, step: dict[str, Any]) -> Any:
-        """A copy of the element the site holds at the step's pointer before the step runs (BPL-033), or _MISSING. Kept
-        only for the steps whose stored undo can restore a definition: a removal, an add or an upsert."""
-        if step["kind"] == "settings.set" or not step["kind"].endswith((".quarantine", ".disable", ".add", ".upsert")):
-            return _MISSING
-        found = _walk(site.config, _cfg_segs(step["pointer"]))
-        return _MISSING if found is _MISSING else copy.deepcopy(found)
-
-    def _undo_restore(self, entry: dict[str, Any], undo: dict[str, Any], counterpart: dict[str, Any] | None):
-        """BPL-033 (review High 1 on #917): the context the undo step runs in. A site built before the engine backend
-        refused some definitions (a report with no entity, an inline relation on an unmapped entity, a child-table
-        relation) still holds them; undoing a step that removed or replaced one must be able to put it back, though no
-        plan may add it now. The backend waives that one refusal (`restoring`) only when all of these hold, else the
-        refusal stands and compensation fails closed: the undo comes from the stored inverse (`counterpart`), it is an
-        add or upsert on the same pointer as the step it undoes, and its definition equals what the site held at that
-        pointer before that step ran. Nothing in a plan, step or artifact can open it."""
-        restoring = getattr(self.frappe_backend, "restoring", None) if self.frappe_backend is not None else None
-        held = entry.get("held", _MISSING)
-        if not (
-            callable(restoring)
-            and counterpart is not None
-            and entry.get("executed")
-            and held is not _MISSING
-            and undo["kind"].endswith((".add", ".upsert"))
-            and undo["kind"].rsplit(".", 1)[0] == entry["step"]["kind"].rsplit(".", 1)[0]
-            and undo["pointer"] == entry["step"]["pointer"]
-            and isinstance(undo.get("params"), dict)
-            and undo["params"].get("definition") == held
-        ):
-            return contextlib.nullcontext()
-        return restoring(undo)
-
-    @staticmethod
     def _undo_for(entry: dict[str, Any], counterpart: dict[str, Any] | None, used: set[int]) -> dict[str, Any]:
         step = entry["step"]
         if counterpart is not None:
@@ -2237,8 +2226,12 @@ class ChangeEngineAdapter:
                         guard()
                     self.store.append_journal(site.tenant_id, entry["artifactId"], entry["seq"], "compensate")
                     undo = self._undo_for(entry, counterpart, used)
-                    with self._undo_restore(entry, undo, counterpart):
-                        self._exec(site, undo, persist_storage=True, guard=guard)
+                    retained = site.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
+                    if retained is not None and retained["definition"] != (undo.get("params") or {}).get("definition"):
+                        # BPL-033 (#917 round 2): the record would put back the retained definition while the engine ran
+                        # the undo's own; the two could differ with an equal export hash, so a human decides.
+                        raise RuntimeError("stored inverse differs from the retained definition at " + undo["pointer"])
+                    self._exec(site, undo, persist_storage=True, guard=guard)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"

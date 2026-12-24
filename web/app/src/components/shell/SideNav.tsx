@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
@@ -64,6 +65,15 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
   const demo = onlineDemo();
+  // A menu longer than the window scrolls to the page that is open, so it always shows where you are.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const box = nav.current?.parentElement;
+    const link = nav.current?.querySelector('[aria-current="page"]');
+    if (!box || !link) return;
+    const [seen, open] = [box.getBoundingClientRect(), link.getBoundingClientRect()];
+    if (open.bottom > seen.bottom || open.top < seen.top) box.scrollTop += open.top - seen.top - seen.height / 2;
+  }, [pathname]);
   const product = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
     const extra: NavItem[] = [
@@ -97,7 +107,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const live = step >= BUILD_STAGES.length;
   const stage = BUILD_STAGES[Math.min(step, BUILD_STAGES.length - 1)]!;
   return (
-    <nav aria-label={t('label')} className={styles.nav}>
+    <nav ref={nav} aria-label={t('label')} className={styles.nav}>
       {sections.map((s) => (
         <section key={s.id} aria-labelledby={`nav-${s.id}`} className={styles.navSection}>
           <h2 id={`nav-${s.id}`} className={styles.navHeading}>

@@ -185,6 +185,19 @@ describe('pages that read differently online', () => {
     }
     expect(fetched).not.toHaveBeenCalled();
   });
+  it('an import ends on what happened, in place of the dialog, and the focus is there', async () => {
+    const m = messages.en.records;
+    await online(<RecordImportScreen entityId="customer" />);
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: [Object.assign(new File([''], 'c.csv', { type: 'text/csv' }), { text: async () => 'Customer name\nTest Co\n' })] });
+    await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })));
+    await settle();
+    for (const name of [m.import.next, m.import.next, m.confirm.confirm]) await press(name);
+    await settle();
+    expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+    expect(document.activeElement!.textContent).toBe(messages.en.shell.group.notSaved);
+    expect(fetched).not.toHaveBeenCalled();
+  });
   it.each(['en', 'ar'] as const)('saving a sample setting says that nothing was saved (%s)', async (locale) => {
     const m = messages[locale];
     for (const [node, words] of [[<BrandingScreen key="b" />, m.branding], [<DocumentTemplatesScreen key="d" />, m.documents]] as const) {

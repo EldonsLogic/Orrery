@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Icon, Table, VisuallyHidden, type TableColumn } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -48,6 +48,10 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
   const [over, setOver] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
   const hintId = useId();
+  const answer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (result) answer.current?.focus();
+  }, [result]);
   const entity = data.entities.find((e) => e.id === entityId);
   const back = entity ? (
     <a className={styles.back} href={`/records/${entityId}/`}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a>
@@ -221,17 +225,25 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
           </div>
         </Card>
       ) : null}
-      {step === 'confirm' && preview ? (
-        <>
-          {result ? <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>{onlineDemo() && result.status === 'waiting_for_gateway' ? tg('notSaved') : tf(`result.${result.status}`)}</Alert> : null}
-          <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
-            changes={[
-              { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },
-              ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
-            ]}
-            sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
-            busy={busy} onConfirm={() => void confirm()} onCancel={() => setStep('preview')} />
-        </>
+      {step === 'confirm' && preview && !result ? (
+        <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
+          changes={[
+            { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },
+            ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
+          ]}
+          sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
+          busy={busy} onConfirm={() => void confirm()} onCancel={() => setStep('preview')} />
+      ) : null}
+      {/* The answer takes the place of the dialog, which would cover it, and the focus with it. */}
+      {step === 'confirm' && result ? (
+        <Card className={styles.stepCard}>
+          <Alert ref={answer} tabIndex={-1} tone={result.status === 'refused' ? 'warning' : 'info'}>
+            {onlineDemo() && result.status === 'waiting_for_gateway' ? tg('notSaved') : tf(`result.${result.status}`)}
+          </Alert>
+          <div className={styles.stepActions}>
+            <Button variant="secondary" onClick={reset}>{t('back')}</Button>
+          </div>
+        </Card>
       ) : null}
     </div>
   );

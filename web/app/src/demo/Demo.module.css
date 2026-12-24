@@ -71,6 +71,13 @@
   color: var(--color-primary);
 }
 
+/* Phones: once open, the facts take the whole row. */
+@media (max-width: 30rem) {
+  .words[open] {
+    flex-basis: 100%;
+  }
+}
+
 /* Phones: the arrow alone, so the line and Start again keep one row; the word stays for assistive technology. */
 @media (max-width: 30rem) {
   .moreWord {

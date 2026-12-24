@@ -73,7 +73,7 @@ After the approval, `POST /v1/discovery/try` says who must approve a sales order
 
 `web/app/demo-pages.json` is the one list of pages, used by the menu and by the service: an entry opens its address and what is below it, only with `"ready": true`. Every other address leads to `/demo/`. A missing or wrong list stops the start.
 
-`GET /v1/demo/practice` answers the practice company of the approved plan: exactly `practise(plan, sample_month(plan))`, see the next paragraph (`online_practice.py`). The plan and the month are the service's own; nothing in the request counts. Built once per space and plan, about half a second each, one at a time with three more waiting. Stored with the space (at most 60,000 characters, sealed for this space, plan and code version) and deleted with it: at once with "Start again", else 30 days after the last visit. The checks it counts are checks inside the practice company, not on a real system.
+`GET /v1/demo/practice` answers the practice company of the approved plan: exactly `practise(plan, sample_month(plan))`, see "Practice company" above (`online_practice.py`). The plan and the month are the service's own; nothing in the request counts. Built once per space and plan, about half a second each, one at a time with three more waiting. Stored with the space (at most 60,000 characters, sealed for this space, plan and code version) and deleted with it: at once with "Start again", else 30 days after the last visit. The checks it counts are checks inside the practice company, not on a real system.
 
 | Answer | When | Body |
 |---|---|---|
@@ -84,8 +84,6 @@ After the approval, `POST /v1/discovery/try` says who must approve a sales order
 | 429 `daily_limit` | the space's messages of the day are used up; a build counts as one | same shape |
 
 Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and the passcode belong in the host's secret store.
-
-**Practice company (`practice/`).** `practise(blueprint, month)` builds an approved plan on the in-memory stand-in and runs a made-up month (`services/datasets/plan_month.py`) through the plan's own tool list with the real simulator. It returns the build steps by kind, the checks, what was left out, the month's figures and what waits for a person. `release(blueprint, month, approved_ids)` gives the same month with exactly those items released. Code only: no AI, network, clock, file write or environment switch, and no team review, go-live or build state. It is no evidence about a real system, and every part of the output says so (`standIn`, `realSystemBuilt`). Each call makes its own objects and keeps nothing. A plan or month it can't use raises `PracticeError`; show `body()`, log `where`.
 
 ### The container
 

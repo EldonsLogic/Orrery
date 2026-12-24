@@ -73,7 +73,7 @@ def test_a_function_that_forgets_its_company_still_finds_only_its_own_rows(w):
 def test_a_consent_row_cannot_be_edited_deleted_or_revoked_twice(w):
     w.link(P1, A)
     for sql in ("DELETE FROM channels.consent", "UPDATE channels.consent SET text_version = 'v9', revoked_at = 1",
-                "UPDATE channels.consent SET language = 'en'"):
+                "UPDATE channels.consent SET language = 'en'", "UPDATE channels.consent SET revoked_by = 'x'"):
         with pytest.raises(Exception, match="only added, or revoked once"):
             w.db.admin(sql)
     w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn")
@@ -104,41 +104,66 @@ def test_a_sealed_number_moved_to_another_person_does_not_open(w):
         w.binding(P2)
 
 
-def test_a_withdrawal_waits_for_a_confirm_that_is_running_and_wins(w):
-    """The confirm holds its opt-in row; the withdrawal arrives meanwhile and must end what the confirm writes."""
+def overlapping(w, first, args, second):
+    """Runs the statement `first` in a transaction that stays open until the call `second` waits for it, then commits.
+    Answers what both said. Two calls that only start together would meet like this by luck."""
     import asyncio
 
     import asyncpg
 
-    oid, _ = w.coded(P1, A)
-    vault = AddressVault(XorBox(), channels_pg.KEY)
-
-    async def confirm_slowly(started, go_on):
+    async def hold(started, go_on):
         conn = await asyncpg.connect(**w.db.login())
-        tx = conn.transaction()
-        await tx.start()
-        answer = await conn.fetchval("SELECT channels.opt_in_confirm('t1','u1',$1,$2,'c-slow','notifications',1,$3,5,0)",
-                                     oid, vault.code(oid, "123456"), NOW)
-        started.set()
-        await asyncio.to_thread(go_on.wait, 60)
-        await tx.commit()
+        async with conn.transaction():
+            said.append(await conn.fetchval(first, *args))
+            started.set()
+            await asyncio.to_thread(go_on.wait, 60)
         await conn.close()
-        return answer
 
-    started, go_on, answers = threading.Event(), threading.Event(), []
-    confirm = threading.Thread(target=lambda: answers.append(asyncio.run(confirm_slowly(started, go_on))))
-    confirm.start()
+    said, also, started, go_on = [], [], threading.Event(), threading.Event()
+    one = threading.Thread(target=lambda: asyncio.run(hold(started, go_on)))
+    two = threading.Thread(target=lambda: also.append(second()))
+    one.start()
     assert started.wait(60)
-    stop = threading.Thread(target=lambda: w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn"))
-    stop.start()
+    two.start()
     blocked = "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'"
-    end = time.monotonic() + 9
+    end = time.monotonic() + 8
     while not w.db.admin(blocked, w.db.name)[0][0] and time.monotonic() < end:
         time.sleep(0.02)
     go_on.set()
-    confirm.join(60)
-    stop.join(60)
-    assert answers == ["ok"] and w.binding() is None and w.consent().revoked_at == NOW
+    one.join(60)
+    two.join(60)
+    return said[0], also[0]
+
+
+def test_a_withdrawal_waits_for_a_confirm_that_is_running_and_wins(w):
+    oid, _ = w.coded(P1, A)
+    code = AddressVault(XorBox(), channels_pg.KEY).code(oid, "123456")
+    said, _ = overlapping(
+        w, "SELECT channels.opt_in_confirm('t1', 'u1', $1, $2, 'c-slow', 'notifications', 1, $3, 5, 0)",
+        (oid, code, NOW), lambda: w.s.opt_ins.close("t1", "u1", "whatsapp", "withdrawn"))
+    assert said == "ok" and w.binding() is None and w.consent().revoked_at == NOW
+
+
+def test_a_stop_waits_for_a_confirm_that_is_running_and_wins(w):
+    oid, _ = w.coded(P1, A)
+    code = AddressVault(XorBox(), channels_pg.KEY).code(oid, "123456")
+    said, stopped = overlapping(
+        w, "SELECT channels.opt_in_confirm('t1', 'u1', $1, $2, 'c-slow', 'notifications', 1, $3, 5, 0)",
+        (oid, code, NOW), lambda: w.s.opt_ins.stop("whatsapp", A))
+    assert (said, stopped) == ("ok", [("t1", "u1")]) and w.binding() is None and w.consent().revoked_at == NOW
+
+
+def test_the_last_unit_goes_to_one_of_two_sends_that_overlap(w):
+    w.db.admin("INSERT INTO channels.tenant_setting VALUES ('t1', true, true, 2)")
+    assert w.s.spend.reserve("t1", "a", 1) is True
+    assert overlapping(w, "SELECT channels.budget_reserve('t1', 'b', 1, '2026-12')", (),
+                       lambda: w.s.spend.reserve("t1", "c", 1)) == (True, False)
+
+
+def test_a_link_opened_twice_at_once_opens_once(w):
+    w.s.inbox.put("t1", "u1", "e1", "run_failed", 1, "h1", 60)
+    assert overlapping(w, "SELECT status FROM channels.link_open('t1', 'u1', 'h1', $1)", (NOW,),
+                       lambda: w.s.inbox.open(P1, "h1")) == ("ok", ("used", None))
 
 
 def test_a_company_of_another_region_is_refused_before_anything_is_sent(w):
@@ -245,8 +270,11 @@ def test_a_remote_server_needs_a_verified_name(monkeypatch):
     assert tried == [good, good]  # one call, tried twice
 
 
-@pytest.mark.parametrize("args", [{**GOOD, "password": ""}, {**GOOD, "dsn": "postgres://x"},
-                                  {k: v for k, v in GOOD.items() if k != "host"}])
+LOCAL = {**GOOD, "host": "127.0.0.1"}  # needs no TLS, so that nothing else refuses it
+
+
+@pytest.mark.parametrize("args", [{**LOCAL, "password": ""}, {**LOCAL, "dsn": "postgres://x"},
+                                  {k: v for k, v in LOCAL.items() if k != "host"}])
 def test_settings_that_are_not_complete_never_reach_the_driver(monkeypatch, args):
     asyncpg = pytest.importorskip("asyncpg")
     monkeypatch.setattr(asyncpg, "connect", lambda **kw: pytest.fail("connected"))

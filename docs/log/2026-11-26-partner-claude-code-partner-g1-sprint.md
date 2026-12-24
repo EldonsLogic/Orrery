@@ -1808,3 +1808,4 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - BPL-033 slice 5b (the owner adds a field): builder running, Opus 5.5.
 - CMP-046 slice 3c = #982 (the accountant names the VAT account; draft file, unsigned): built by Opus 5.5, round 1 is next. Two cards for the partner: U (companies whose books lack the approved account number) and V (freight or fees next to the VAT).
 - Coordinator 253 retires at its context limit about 14:51Z; 254 carries on in this log.
+- 14:56Z: coordinator 254 started (automatic start 121 of 125). Started: round 1 of #982 (Sonnet 5.5, tax), fix round 1 of #979 (Opus 5.5, security), round 1 of Eldon's #959 (the online demo's figures, server part) and #958 (its pages), both by Sonnet 5.5; he marked them ready at 13:39Z. BPL-033 slice 5b still builds.

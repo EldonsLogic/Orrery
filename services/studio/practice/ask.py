@@ -279,9 +279,9 @@ def find(text: str, month: dict) -> Found:
         question, person = "record_state", papers[0] if len(papers) == 1 else None
     elif question not in (None, "customer_orders", "receivables"):
         person = None
-    # The mask reads the text as typed, so it comes first; then the names and numbers of our records go too, and every sign.
+    # The mask reads the text as typed, so it comes first; then the names and numbers of our records go too, every other digit and every sign.
     masked, *_ = _take_names(_plain(re.sub(r"\[pd:\w+\]", " hidden ", mask(text))), month)
-    readable = " ".join(masked) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
+    readable = re.sub(r"\d+", "number", " ".join(masked)) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, _nearest(c, person), readable, missing)
 
 

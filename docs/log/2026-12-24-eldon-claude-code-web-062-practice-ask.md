@@ -24,7 +24,12 @@ Packages H and I of the online judge demo, as new files that another change moun
 - `ask.py` is longer than the 500-line guide because the brief names one file; about a third is the two languages' texts.
 
 ## Checks
-TODO
+- `services/studio/tests`: 1373 passed before the last two small changes of `ask.py`; after them its two new files again: 456 passed.
+- Web: whole vitest suite 2094 passed (this folder 86), script tests 273 passed, lint, types and the normal build clean. An online build with both parts on scratch pages also passed; the scratch pages are not in the repo.
+- Docs, hygiene, plan independence, lanes and secret scan: clean.
+- Phrasings: 290 in the tests. On a second list of 81, written after the rules, the code was right in 78, unsure in 3 and wrong in none; the same writer made both lists.
+- Pictures in both languages at 375 and 1280 were looked at. Fixed from them: amounts keep their column when a name is long; no ring round the heading of an answer.
+- No real AI call was made.
 
 ## Tokens or cost
 Unknown.

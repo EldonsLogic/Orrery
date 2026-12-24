@@ -3,6 +3,7 @@ that every figure is the one Home, Reports and the records show. The expected su
 from __future__ import annotations
 
 import json
+import random
 import re
 from decimal import Decimal
 from functools import lru_cache
@@ -183,9 +184,9 @@ def test_the_ai_is_not_asked_when_the_code_knows():
 
 def test_the_ai_gets_masked_words_and_the_ids_only():
     chooser = Chooser("none")
-    A.ask("Is business good? Al Khaima, call +971 50 123 4567 or a@b.example, sales to CUST-004 \u202eabc", PLAN, MONTH, [], "en", chooser)
+    A.ask("Is business good? Al Khaima, call +971 50 123 4567 or a@b.example, sales to CUST-004 xINV-0003x \u0663\u0664 \u202eabc", PLAN, MONTH, [], "en", chooser)
     (text, ids), = chooser.seen
-    assert ids == A.IDS and "good" in text
+    assert ids == A.IDS and "good" in text and not DIGITS.search(text)
     for never in ("971", "4567", "a@b", "khaima", "Khaima", "CUST-004", "\u202e"):
         assert never not in text
     request = A.choice_request(text, ids)
@@ -194,6 +195,15 @@ def test_the_ai_gets_masked_words_and_the_ids_only():
     sent = json.dumps(request, ensure_ascii=False)
     for never in [h["amount"] for h in release(PLAN, MONTH, [])["held"]] + [c["name"]["en"] for c in MONTH["customers"]] + [i["name"]["ar"] for i in MONTH["items"]]:
         assert never not in sent
+
+
+def test_random_words_never_break_the_reader():
+    pick = random.Random(7)
+    words = [w for ws in A.LEXICON.values() for w in ws.split()] + ["INV-0003", "Khaima", "<b>", "\u202e", "9" * 30, "\u0663", "\ud800", "\u0640" * 20, "'s", "\x00", "a@b.example", "+971501234567"]
+    for _ in range(1500):
+        text = pick.choice(["", " "]).join(pick.choice(words) for _ in range(pick.randint(0, 40)))[:300]
+        found = A.find(text, MONTH)
+        assert found.question in (None, *A.IDS) and len(found.near) == len(A.IDS) and "@" not in found.words and not DIGITS.search(found.words), ascii(text)
 
 
 @pytest.mark.parametrize("says", ["none", "", "sales", "SALES_MONTH", " sales_month", "sales_month, payables", "drop table", None, 7, True, ["sales_month"], {"id": "sales_month"},

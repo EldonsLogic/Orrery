@@ -133,12 +133,12 @@ def test_with_the_ai_a_part_of_it_is_not_taken_either(talking, ai, text, qid, va
     assert qid not in session(talking).answers
 
 
-def test_a_number_that_was_read_or_is_no_amount_gets_no_such_line(plain):
-    s = at(plain, "q_vat_registered")
+def test_a_number_that_was_read_or_is_no_amount_gets_no_such_line(plain, talking):
+    s = at(talking, "q_vat_registered")
     s.retries.pop("q_vat_number", None)
-    say(plain, "yes")
+    say(talking, "yes")
     assert s.current == "q_vat_number"
-    reply = say(plain, "300.000.000.000.003")
+    reply = say(talking, "300.000.000.000.003")
     assert s.answers["q_vat_number"]["values"] == {"vat_number": "300000000000003"} and "1000.50" not in reply
     s = at(plain, "q_branches")
     for text in ("our branches are 1,2 and 3", "1,2,3", "3,4 و 5"):

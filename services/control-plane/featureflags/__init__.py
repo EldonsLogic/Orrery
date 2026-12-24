@@ -12,8 +12,9 @@ from .evaluator import Decision, FlagEvaluator, bucket
 from .labels import label, missing
 from .model import (AuditRecord, FlagDef, FlagState, KillState, Proposal, Registry,
                     TenantAuditView)
+from .stepup import approve_binding, propose_binding, release_binding
 from .store import AuditSealer, InMemoryAnchor, InMemoryFlagStore
 
 __all__ = ["AuditRecord", "AuditSealer", "InMemoryAnchor", "Proposal", "TenantAuditView", "Decision", "EvalContext", "FlagAdmin", "FlagDef", "FlagError",
            "FlagEvaluator", "FlagState", "InMemoryFlagStore", "KillState", "Registry",
-           "bucket", "label", "missing"]
+           "approve_binding", "bucket", "label", "missing", "propose_binding", "release_binding"]

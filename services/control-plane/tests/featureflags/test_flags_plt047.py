@@ -44,6 +44,7 @@ def test_same_human_approver_is_refused_and_does_not_burn(w, setup):
     # the proposal is still live for a genuinely different person
     w.roles.held.add(("s-4", "platform_admin"))
     row(w, "s-4")
+    w.enrol("s-4")
     w.admin.approve(w.fresh("s-4"), p.proposal_id)
     assert on(w)
 
@@ -126,36 +127,36 @@ def test_expired_proposal_is_expired_for_everyone(w):
 
 
 # -- partner review of #629, Medium 2 and Low 7 ------------------------------------
-def _never_asks(w, real, pid, now, not_by, ask):
-    return real(pid, now, not_by=not_by, same_human=lambda p: False)
+def _never_asks(w, real, pid, now, not_by, ask, pay):
+    return real(pid, now, not_by=not_by, same_human=lambda p: False, pay=pay)
 
 
-def _ignores_the_answer(w, real, pid, now, not_by, ask):
+def _ignores_the_answer(w, real, pid, now, not_by, ask, pay):
     ask(w.store._proposals[pid])
-    return real(pid, now, not_by=not_by, same_human=lambda p: False)
+    return real(pid, now, not_by=not_by, same_human=lambda p: False, pay=pay)
 
 
-def _asks_about_another_proposal(w, real, pid, now, not_by, ask):
+def _asks_about_another_proposal(w, real, pid, now, not_by, ask, pay):
     ask(dataclasses.replace(w.store._proposals[pid], proposer="s-3"))
-    return real(pid, now, not_by=not_by, same_human=lambda p: False)
+    return real(pid, now, not_by=not_by, same_human=lambda p: False, pay=pay)
 
 
-def _asks_twice_keeps_the_false(w, real, pid, now, not_by, ask):
+def _asks_twice_keeps_the_false(w, real, pid, now, not_by, ask, pay):
     p = w.store._proposals[pid]
     ask(p)  # True: the approver is the proposer's person
     row(w, "s-2")  # the link is gone before the second question
     ask(p)  # False now; the earlier True must still refuse
-    return real(pid, now, not_by=not_by, same_human=lambda q: False)
+    return real(pid, now, not_by=not_by, same_human=lambda q: False, pay=pay)
 
 
-def _asks(w, real, pid, now, not_by, ask):
-    return real(pid, now, not_by=not_by, same_human=ask)
+def _asks(w, real, pid, now, not_by, ask, pay):
+    return real(pid, now, not_by=not_by, same_human=ask, pay=pay)
 
 
 def _store_that(w, fake):
     real = w.store.take_proposal
-    w.store.take_proposal = lambda pid, now, not_by=None, same_human=None: fake(
-        w, real, pid, now, not_by, same_human)
+    w.store.take_proposal = lambda pid, now, not_by=None, same_human=None, pay=None: fake(
+        w, real, pid, now, not_by, same_human, pay)
 
 
 @pytest.mark.parametrize("fake", [_never_asks, _ignores_the_answer, _asks_about_another_proposal,

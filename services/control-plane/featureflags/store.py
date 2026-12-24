@@ -73,7 +73,6 @@ class InMemoryFlagStore:
         self._denials: deque = deque(maxlen=MAX_DENIALS)
         self._pins: dict = {}
         self._proposals: dict = {}
-        self._stepups: dict = {}
         self._once: set = set()  # sealed-event keys already written
         self._gap_seq = None  # first record not yet anchored (engage during an anchor outage)
         self._ahead = None  # (length, head) of a refused write the anchor may hold
@@ -229,6 +228,7 @@ class InMemoryFlagStore:
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)
+            body.setdefault("step_ups", ())
             seal = self._sealer.seal(self._sealer.current, body)
             record = AuditRecord(seal=seal, **body)
             # build the new kill value before the anchor write, so nothing between the anchor write
@@ -312,6 +312,7 @@ class InMemoryFlagStore:
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)
+            body.setdefault("step_ups", ())
             record = AuditRecord(seal=self._sealer.seal(self._sealer.current, body), **body)
             self._anchor_write(len(self._audit) + 1, record.seal)
             self._audit.append(record)
@@ -344,7 +345,7 @@ class InMemoryFlagStore:
         except FlagError:
             return False
 
-    # --- denials, proposals, step-ups ---------------------------------
+    # --- denials, proposals --------------------------------------------
     def note_denial(self, entry: dict) -> None:
         self._denials.append(entry)
 
@@ -369,16 +370,18 @@ class InMemoryFlagStore:
                 raise FlagError("FLG-003")
             self._proposals[p.proposal_id] = p
 
-    def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None):
+    def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None, pay=None):
         """Single use: the proposal is removed whether or not the caller then
         succeeds, so an approval can never be replayed. An expired proposal is removed
         and is None for every caller. `same_human(proposal)` (PLT-047) is required and
         asked before removal: True raises FLG-012 (`same_person`); an error, a bad
         value or a missing check raises FLG-012 (`link_lookup`). Either way the
         proposal stays live, so an account of the proposer's own person can neither
-        approve nor burn it. This in-memory store asks under its lock; a real store
-        reads the proposal, asks identity outside any transaction, then removes it
-        with a compare-and-set on the row it read."""
+        approve nor burn it. `pay(proposal)` (SEC-026) then spends the approver's step-up
+        ticket for it, last before removal: if it raises, the error goes out unchanged and
+        the proposal stays live. This in-memory store asks both under its lock; a real store
+        reads the proposal, asks outside any transaction, then removes it with a
+        compare-and-set on the row it read."""
         with self._lock:
             self._check()
             p = self._proposals.get(proposal_id) if isinstance(proposal_id, str) else None
@@ -393,6 +396,8 @@ class InMemoryFlagStore:
                 same = None
             if same is not False:
                 raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
+            if pay is not None:
+                pay(p)
             del self._proposals[proposal_id]
             return p
 
@@ -402,16 +407,6 @@ class InMemoryFlagStore:
         accompany a proposal could not be written."""
         with self._lock:
             self._proposals.pop(proposal_id, None)
-
-    def consume_step_up(self, subject, auth_time, now, ttl) -> bool:
-        """A step-up (subject and sign-in time) pays for one change only."""
-        with self._lock:
-            self._check()
-            self._stepups = {k: e for k, e in self._stepups.items() if e > now}
-            if (subject, auth_time) in self._stepups:
-                return False
-            self._stepups[(subject, auth_time)] = now + ttl
-            return True
 
     # --- pinned flag categories (sealed config) -------------------------
     def _pin_seal(self, key_id, flag_key, category):

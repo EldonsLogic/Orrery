@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from featureflags import FlagError
+from featureflags import FlagError, approve_binding
 from featureflags.model import AuditRecord
 
 K = "ui.new_viewer"
@@ -62,16 +62,11 @@ def test_engage_needs_staff_but_no_step_up_or_role(w):
     assert w.admin.engage_kill(old, "platform", "incident").new is True
 
 
-def test_non_money_flag_release_still_needs_a_fresh_step_up_spent_once(w):
-    s = w.staff()
-    w.admin.engage_kill(s, "flag", "incident", key=K)
-    w.admin.engage_kill(s, "flag", "incident", key="ui.dark_default")
-    w.clock.advance(1000)
-    old = w.staff(auth_time=w.clock() - 900)
-    assert code(lambda: w.admin.release_kill(old, "flag", "all clear", key=K)) == "FLG-011"
-    fresh = w.fresh()
+def test_non_money_flag_release_by_one_person_needs_a_step_up_ticket(w):
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    fresh = w.fresh()  # a sign-in a moment ago is no ticket
+    assert code(lambda: w.admin.release_kill(fresh, "flag", "all clear", key=K, step_up_ticket=None)) == "FLG-011"
     assert w.admin.release_kill(fresh, "flag", "all clear", key=K).new is False
-    assert code(lambda: w.admin.release_kill(fresh, "flag", "clear", key="ui.dark_default")) == "FLG-011"
 
 
 MONEY = "pay.run_batching"
@@ -134,13 +129,10 @@ def test_release_proposal_fails_closed(w, level, kw, kind):
     w.admin.engage_kill(w.staff(), level, "incident", **kw)
     # proposer needs the role
     assert code(lambda: w.admin.propose(w.fresh("s-3"), kind, "clear", **kw)) == "FLG-013"
-    # a stale step-up cannot propose or approve
-    w.clock.advance(1000)
-    old = w.staff("s-1", auth_time=w.clock() - 900)
-    assert code(lambda: w.admin.propose(old, kind, "clear", **kw)) == "FLG-011"
+    # no step-up ticket: cannot propose or approve
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), kind, "clear", step_up_ticket=None, **kw)) == "FLG-011"
     p = w.admin.propose(w.fresh("s-1"), kind, "clear", **kw)
-    old2 = w.staff("s-2", auth_time=w.clock() - 900)
-    assert code(lambda: w.admin.approve(old2, p.proposal_id)) == "FLG-011"
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id, None)) == "FLG-011"
     assert w.store.kill_state().flags or w.store.kill_state().tenants
     # agents and customers cannot propose
     assert code(lambda: w.admin.propose("agent:x", kind, "clear", **kw)) == "FLG-010"
@@ -187,13 +179,14 @@ def test_platform_release_is_propose_approve_bound_and_single_use(w):
     w.admin.engage_kill(w.staff(), "platform", "incident again")
     assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"
     assert w.store.kill_state().platform is True
-    # one approver session cannot release three times
-    s2 = w.fresh("s-2")
+    # one approver ticket cannot release twice
     p2 = w.admin.propose(w.fresh("s-1"), "release_platform_kill", "second clear")
-    w.admin.approve(s2, p2.proposal_id)
+    s2 = w.fresh("s-2")
+    ticket = w.ticket(s2, approve_binding(p2))
+    w.admin.approve(s2, p2.proposal_id, ticket)
     w.admin.engage_kill(w.staff(), "platform", "incident 3")
     p3 = w.admin.propose(w.fresh("s-1"), "release_platform_kill", "third clear")
-    assert code(lambda: w.admin.approve(s2, p3.proposal_id)) == "FLG-011"
+    assert code(lambda: w.admin.approve(s2, p3.proposal_id, ticket)) == "FLG-011"
 
 
 def test_platform_release_needs_the_role_and_nothing_to_release_is_refused(w):
@@ -974,7 +967,7 @@ def _refused_release_world(w, dropped):
     else:
         _took_then_unreadable(w)  # never healed: the store's own refused write stays in the anchor
     s = w.fresh("s-3")
-    release = lambda: w.admin.release_kill(s, "flag", "all clear", key=MONEY)
+    release = lambda: w.admin.release_kill(s, "flag", "all clear", key=MONEY, step_up_ticket=None)  # refused earlier
     assert code(release) == "FLG-050"
     if dropped:
         anchor.fail_set = False

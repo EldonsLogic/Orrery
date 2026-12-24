@@ -101,6 +101,7 @@ class AuditRecord:
     old: object  # bool, int or None
     new: object
     reason: str
+    step_ups: tuple  # log references of the step-up tickets spent, proposer's first (`stepup.ticket_ref`)
     key_id: str
     prev_seal: str
     seal: str  # HMAC over the record and prev_seal (keyed, see store.AuditSealer)
@@ -129,3 +130,4 @@ class Proposal:
     proposer: str
     expires_at: int
     bound: object = None  # (flag state or None, kill epoch) it was proposed against
+    step_up: Optional[str] = None  # log reference of the proposer's spent ticket

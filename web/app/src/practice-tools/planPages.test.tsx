@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+// WEB-062, slice E2: what the assistant may do, search as one role, and the accountant's view. The service is a fake; no request leaves the
+// test. The fixture is real output of services/studio/practice (test_the_fixture_of_the_web_tests_is_real_output keeps it so).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
+import { messages, type Locale } from '../i18n';
+import ToolsPage from '../app/(app)/tools/page';
+import SearchPage from '../app/(app)/search/page';
+import AccountantPage from '../app/(app)/accountant/page';
+import fixture from './answers.fixture.json';
+
+const notFound = vi.hoisted(() =>
+  vi.fn(() => {
+    throw new Error('NEXT_NOT_FOUND');
+  }),
+);
+vi.mock('next/navigation', () => ({ notFound }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement;
+const replace = vi.fn();
+type Reply = { status: number; body: unknown };
+const serve = (answer: (path: string, sent: { role?: string; text?: string }) => Reply) => {
+  const f = vi.fn(async (path: string, init?: RequestInit) => {
+    const { status, body } = answer(path, init?.body ? JSON.parse(String(init.body)) : {});
+    return new Response(JSON.stringify(body), { status });
+  });
+  vi.stubGlobal('fetch', f);
+  return f;
+};
+const ok = (body: unknown) => () => ({ status: 200, body });
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+async function mount(page: ReactNode, locale: Locale = 'en') {
+  host = document.body.appendChild(document.createElement('main'));
+  root = createRoot(host);
+  await act(async () => root!.render(<NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">{page}</NextIntlClientProvider>));
+  await settle();
+}
+const choose = async (value: string) => {
+  const select = host.querySelector('select')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await settle();
+};
+const type = async (value: string) => {
+  const input = host.querySelector('input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  await settle();
+};
+const axeClean = async () =>
+  (await axe.run(document.body, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } })).violations.map((v) => v.id);
+const PAGES = { tools: { page: ToolsPage, body: fixture.tools }, search: { page: SearchPage, body: fixture.search.owner }, accountant: { page: AccountantPage, body: fixture.accountant } };
+const everyPage = Object.entries(PAGES).map(([name, { page: Page, body }]) => ({ name, Page, body }));
+
+beforeEach(() => {
+  vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+  vi.stubGlobal('location', { ...window.location, replace });
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+  replace.mockReset();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe.each(everyPage)('the $name page', ({ name, Page, body }) => {
+  it('is there in the online demo only', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => (Page as () => ReactNode)()).toThrow('NEXT_NOT_FOUND');
+  });
+  it.each(['en', 'ar'] as const)('has one main heading and no accessibility fault in %s', async (locale) => {
+    serve(ok(body));
+    await mount(<Page />, locale);
+    const block = { tools: 'demoTools', search: 'demoSearch', accountant: 'demoAccountant' }[name] as 'demoTools';
+    expect([...host.querySelectorAll('h1')].map((h) => h.textContent)).toEqual([messages[locale][block].title]);
+    expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
+    for (const d of host.querySelectorAll('details')) d.open = true;
+    expect(await axeClean()).toEqual([]);
+  });
+  it.each([
+    ['is not marked as a stand-in', { ...body, standIn: false }],
+    ['misses its list', { ...body, types: undefined, hits: undefined, sections: undefined }],
+    ['is empty', null],
+  ])('draws nothing of an answer that %s', async (_, broken) => {
+    serve(ok(broken));
+    await mount(<Page />);
+    expect(host.querySelectorAll('li, dl, details')).toHaveLength(0);
+    expect(host.textContent).toContain(messages.en.practice.error.title);
+  });
+  it('sends a visitor without an approved plan to the approval, and a signed-out one to the sign-in', async () => {
+    serve(() => ({ status: 409, body: { error: { code: 'not_approved' } } }));
+    await mount(<Page />);
+    expect(host.querySelector('a[href^="/approval"]')).not.toBeNull();
+    act(() => root!.unmount());
+    serve(() => ({ status: 401, body: {} }));
+    await mount(<Page />);
+    expect(replace).toHaveBeenCalledWith('/demo/');
+  });
+});
+
+describe('what the assistant may do', () => {
+  it('starts with the figures of the plan and with what only a person may do', async () => {
+    const f = serve(ok(fixture.tools));
+    await mount(<ToolsPage />);
+    expect(f).toHaveBeenCalledWith('/v1/demo/tools', expect.objectContaining({ credentials: 'same-origin', redirect: 'error' }));
+    expect([...host.querySelectorAll('dl')[0]!.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['91', '83', '8']);
+    expect(host.textContent).toContain('the plan you approved for Al Noor Trading');
+    expect(host.querySelectorAll('details')).toHaveLength(8);
+    expect(host.textContent).toContain('This is a list of the rights in your plan. Nothing runs from this page, and the part that applies these rights in a finished system is not built.');
+    expect(host.textContent).toContain('The assistant may use83');
+    expect(host.textContent).toContain('Some status changes also have steps that only a person may do, such as approving a large order. Choose “All actions” to see them.');
+    expect([...host.querySelectorAll('details')].every((d) => d.textContent!.includes(messages.en.demoTools.says.never))).toBe(true);
+    await choose('3');
+    expect(host.querySelectorAll('details')).toHaveLength(fixture.tools.levels[3]!);
+    expect(host.querySelector('option[value="3"]')!.textContent).toBe(`Risk 3 of 4 (${fixture.tools.levels[3]})`);
+    const first = host.querySelector('details')!;
+    expect(first.querySelector('summary')!.textContent).toContain('Risk 3 of 4');
+    expect(first.querySelector('summary + div')!.textContent).toContain(messages.en.demoTools.level['3']);
+    expect(host.textContent).toContain('The assistant may prepare it. Nothing happens until a person confirms.');
+    const orders = [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith('Sales order'))!;
+    expect(orders.textContent).toContain('General manager, when one of your approval rules applies');
+    expect(orders.textContent).toContain('Approve large order (only a person)');
+    await choose('all');
+    expect(host.querySelectorAll('details')).toHaveLength(91);
+    expect(host.querySelector('form, button')).toBeNull(); // nothing runs from this page
+  });
+  it('speaks of steps for people only when the plan has one inside an action of the assistant', async () => {
+    const types = fixture.tools.types.map((type) => ({ ...type, actions: type.actions.map((a) => ({ ...a, moves: a.moves.map((m) => ({ ...m, person: false })) })) }));
+    serve(ok({ ...fixture.tools, types }));
+    await mount(<ToolsPage />);
+    expect(host.querySelectorAll('details')).toHaveLength(8);
+    expect(host.textContent).not.toContain('Some status changes');
+  });
+  it.each([
+    ['the counts do not add up', { ...fixture.tools, total: 92 }],
+    ['the assistant is given more than its actions say', { ...fixture.tools, assistant: 84 }],
+    ['an action names a role that is not there', { ...fixture.tools, roles: fixture.tools.roles.slice(0, 2) }],
+  ])('draws nothing when %s', async (_, broken) => {
+    serve(ok(broken));
+    await mount(<ToolsPage />);
+    expect(host.querySelectorAll('dl, details')).toHaveLength(0);
+  });
+});
+
+describe('search as one role', () => {
+  const byRole = (_: string, sent: { role?: string; text?: string }): Reply =>
+    sent.text === 'zz' ? { status: 409, body: { ok: false, error: { code: 'PRACTICE-SEARCH', message: { en: 'Type more.', ar: 'اكتب المزيد.' } } } }
+    : { status: 200, body: sent.text === 'Blue Window' ? fixture.search.nothing : sent.role === 'purchasing' ? fixture.search.purchasing : fixture.search.owner };
+
+  it.each(['en', 'ar'] as const)('starts with an example, and another role sees something else, in %s', async (locale) => {
+    const f = serve(byRole);
+    await mount(<SearchPage />, locale);
+    const example = messages[locale].demoSearch.example;
+    expect(host.querySelector('input')!.value).toBe(example);
+    expect(JSON.parse(f.mock.calls[0]![1]!.body as string)).toEqual({ role: 'owner', text: example });
+    expect(host.querySelectorAll('a[href*="type=customer"]')).toHaveLength(2);
+    await choose('purchasing');
+    expect(JSON.parse(f.mock.calls[1]![1]!.body as string)).toEqual({ role: 'purchasing', text: example });
+    expect(host.querySelectorAll('a[href*="type=customer"]')).toHaveLength(0);
+    expect(host.querySelectorAll('a[href*="type=supplier"]')).toHaveLength(1);
+  });
+  it('sends the words in the body only, and keeps them out of every address and store', async () => {
+    const f = serve(byRole);
+    await mount(<SearchPage />);
+    await choose('purchasing');
+    await type('Blue Window');
+    expect(f.mock.calls.every(([path]) => path === '/v1/demo/search')).toBe(true);
+    expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ role: 'purchasing', text: 'Blue Window' });
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, window.location.href])).not.toContain('Blue');
+    expect(host.textContent).toContain(messages.en.demoSearch.nothing);
+  });
+  it('says in the words of the service what to change, and drops the old results', async () => {
+    serve(byRole);
+    await mount(<SearchPage />);
+    await type('zz');
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Type more.');
+    expect(host.querySelectorAll('li')).toHaveLength(0);
+    expect(await axeClean()).toEqual([]);
+  });
+  it('says that there may be more when the search stops at 20', async () => {
+    const hit = fixture.search.owner.hits[0]!;
+    serve(ok({ ...fixture.search.owner, hits: Array.from({ length: 20 }, (_, i) => ({ ...hit, id: `CUST-${i}` })) }));
+    await mount(<SearchPage />);
+    expect(host.querySelector('[role="status"]')!.textContent).toBe('The first 20 results. Type more of the name to narrow them.');
+  });
+  it('follows the language until the visitor types, and keeps the chosen role', async () => {
+    const f = serve(byRole);
+    await mount(<SearchPage />, 'ar');
+    const inLanguage = async (locale: Locale) => {
+      await act(async () => root!.render(<NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC"><SearchPage /></NextIntlClientProvider>));
+      await settle();
+    };
+    const sent = () => JSON.parse(f.mock.calls.at(-1)![1]!.body as string);
+    await choose('purchasing');
+    await inLanguage('en');
+    expect(host.querySelector('input')!.value).toBe(messages.en.demoSearch.example);
+    expect(sent()).toEqual({ role: 'purchasing', text: messages.en.demoSearch.example });
+    await type('Blue Window');
+    await inLanguage('ar');
+    expect(host.querySelector('input')!.value).toBe('Blue Window');
+    expect(sent()).toEqual({ role: 'purchasing', text: 'Blue Window' });
+  });
+  it('drops the results of the old role at once when the role changes', async () => {
+    serve(ok(fixture.search.owner));
+    await mount(<SearchPage />);
+    expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    await choose('purchasing');
+    expect(host.querySelectorAll('li')).toHaveLength(0);
+  });
+  it('draws nothing when the answer is for another role than the one asked for', async () => {
+    serve(ok(fixture.search.purchasing));
+    await mount(<SearchPage />);
+    expect(host.querySelectorAll('li')).toHaveLength(0);
+  });
+});
+
+describe("the accountant's view", () => {
+  it('shows the parts of the plan, read only, and says that nobody signs', async () => {
+    const f = serve(ok(fixture.accountant));
+    await mount(<AccountantPage />);
+    expect(f.mock.calls[0]![0]).toBe('/v1/demo/accountant');
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(fixture.accountant.sections.map((s) => s.title.en));
+    expect(host.textContent).toContain('These are starting values of the plan, and nobody has checked them. Before a company puts in real data, an accountant checks and signs its tax and account settings. In this demo nobody signs.');
+    expect(host.textContent).toContain('Seshna does not send invoices to a tax authority.');
+    expect(host.textContent).toContain('An accountant checks a company\'s list of accounts before it uses real data.');
+    expect(host.textContent).toContain('Total above AED 50,000.00');
+    expect(host.textContent).toContain('No answer within 48 hours: it goes to Owner.');
+    expect(host.querySelector('form, button, input, textarea, select')).toBeNull();
+  });
+});

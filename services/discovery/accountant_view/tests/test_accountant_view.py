@@ -481,3 +481,19 @@ def test_subclass_records_refused():  # R7
     s_ = Sneaky(g.tenant_id, g.blueprint_digest, "numbering", "u1", "approved", g.decided_at, "")
     v = build_review(BP, [s_], tenant_id=T)
     assert v["overall"]["quarantined"] == 1 and sec(v, "numbering")["signOff"]["decision"] is None
+
+
+def _percent_cond(value):
+    b = _with_cond("discount", "gt", value)
+    b["entities"][2]["fields"].append({"id": "discount", "type": "percent", "labels": {"ar": "خ", "en": "Discount"}})
+    return b
+
+
+@pytest.mark.parametrize("typed, points", [("10", 1000), ("12.5", 1250), ("0", 0), ("100", 10000)])
+def test_a_percent_typed_in_the_interview_reads_as_the_same_number(typed, points):
+    assert cond(_percent_cond(typed)) == {"field": "discount", "op": "gt", "kind": "percent_bp", "value": points}
+
+
+@pytest.mark.parametrize("typed", ["101", "-1", "12.345", "1e1", "10%", " 10", "", "NaN", "\u0661\u0660"])
+def test_a_text_that_is_not_a_percent_is_still_refused(typed):
+    assert code(build_review, _percent_cond(typed), tenant_id=T) == "ACV-MONEY-004"

@@ -3607,5 +3607,66 @@
     "usageVerdict": "Refused",
     "usageWhy": "The {asked} more would pass the plan's limit, so none of them was counted.",
     "unreadable": "This example could not be shown."
+  },
+  "demoTools": {
+    "title": "What Seshna may do",
+    "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4.",
+    "list": "This is a list of the rights in your plan. Nothing runs from this page, and the part that applies these rights in a finished system is not built.",
+    "total": "Actions in your plan",
+    "assistant": "The assistant may use",
+    "people": "Only a person may do",
+    "levels": "Risk levels",
+    "level": {
+      "0": "Reads only",
+      "1": "Adds, changes or exports a record",
+      "2": "Moves stock, cancels a document or exports financial documents",
+      "3": "Writes to the books, sends goods or documents out, moves money or decides an approval",
+      "4": "Closes or reverses what was entered, or changes contact details, bank details or the plan"
+    },
+    "actions": "Actions",
+    "show": "Show",
+    "showPeople": "Only a person may do ({count})",
+    "showAll": "All actions ({count})",
+    "showLevel": "Risk {level} of 4 ({count})",
+    "shown": "Actions shown: {count}. Open one to see who may do it and who approves it.",
+    "levelOf": "Risk {level} of 4",
+    "says": {
+      "reads": "The assistant may read this for a person whose role allows it.",
+      "does": "The assistant may do this for a person whose role allows it.",
+      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
+      "never": "Only a person may do this. The assistant can't."
+    },
+    "roles": "Who may do it",
+    "someRoles": "Who may do one or more of its steps",
+    "approvers": "Who approves it",
+    "conditional": "when one of your approval rules applies",
+    "moves": "Its steps",
+    "person": "only a person",
+    "steps": "Some status changes also have steps that only a person may do, such as approving a large order. Choose “All actions” to see them."
+  },
+  "demoSearch": {
+    "title": "Search",
+    "intro": "Search the made-up names in your practice company, in Arabic or English.",
+    "example": "Distribution",
+    "text": "Part of a name",
+    "role": "Search as",
+    "roleNote": "This role sees only what your plan allows.",
+    "send": "Search",
+    "sees": "What this role may find here",
+    "found": "Results for this role: {count}",
+    "results": "Results",
+    "nothing": "Nothing found for this role. Try another name or another role.",
+    "matched": "Found in",
+    "first": "The first {count} results. Type more of the name to narrow them."
+  },
+  "demoAccountant": {
+    "title": "For your accountant",
+    "intro": "What the plan you approved for {company} sets for your books.",
+    "signs": "These are starting values of the plan, and nobody has checked them. Before a company puts in real data, an accountant checks and signs its tax and account settings. In this demo nobody signs.",
+    "applies": "Applies to",
+    "when": "When",
+    "always": "Every time",
+    "steps": "Who approves",
+    "later": "No answer within {hours} hours: it goes to {role}."
   }
 }

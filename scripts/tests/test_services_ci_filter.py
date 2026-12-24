@@ -126,7 +126,34 @@ class ServiceFilterTests(unittest.TestCase):
         """INF-006: a required check that a filter, a condition or a skipped job hides would block the merge for ever."""
         self.assertEqual(self.triggers()[0].strip(), '')
         job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
-        self.assertNotRegex(job, r'(?m)^    (if|needs):')
+        self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
+
+    def test_code_moved_into_the_documentation_selects_its_suite(self):
+        """INF-006: git reports a moved file by its new path only, unless told otherwise."""
+        with tempfile.TemporaryDirectory() as temp:
+            def git(*args):
+                return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'diff.renames=true', *args],
+                    cwd=temp, text=True, capture_output=True, check=True).stdout.strip()
+            old, new = Path(temp, 'services/gateway/metering.py'), Path(temp, 'docs/metering.py')
+            old.parent.mkdir(parents=True)
+            new.parent.mkdir()
+            old.write_text('RATE = 1\n' * 20)
+            git('init', '-q')
+            git('add', '-A')
+            git('commit', '-q', '-m', 'one')
+            base = git('rev-parse', 'HEAD')
+            git('mv', str(old), str(new))
+            git('commit', '-q', '-m', 'two')
+            head = git('rev-parse', 'HEAD')
+            for event in ('pull_request', 'push'):
+                with self.subTest(event=event):
+                    output = Path(temp, f'output-{event}')
+                    result = subprocess.run(['bash', '-c', filter_script()], cwd=temp, text=True, capture_output=True,
+                        env={**os.environ, 'EVENT_NAME': event, 'BASE_SHA': base, 'HEAD_SHA': head, 'PUSH_BEFORE': base,
+                             'PUSH_AFTER': head, 'GITHUB_OUTPUT': str(output)})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
+                    self.assertEqual((selected['gateway'], selected['scripts']), ('true', 'false'))
 
     def test_a_change_without_code_selects_no_suite(self):
         """INF-006: these pull requests now start the job, and it must stay short for them."""

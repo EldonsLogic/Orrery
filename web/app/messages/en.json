@@ -3065,7 +3065,7 @@
       "inventory": {
         "stock_value": "Value of stock, at cost price",
         "items_in_stock": "Items in stock",
-        "low_stock_items": "Items at or below their reorder level"
+        "low_stock_items": "Items at or below their reorder level, once the goods still to deliver are taken off"
       }
     },
     "entities": {
@@ -3171,7 +3171,9 @@
       "reports": "Reports",
       "reminders": "Payment reminders"
     },
-    "goodsInvoiced": "Goods count once a person approves their invoice."
+    "goodsInvoiced": "Goods count once a person approves their invoice.",
+    "figureBeforeVat": "Before VAT",
+    "madeUp": "Made up"
   },
   "approvals": {
     "title": "Approvals",

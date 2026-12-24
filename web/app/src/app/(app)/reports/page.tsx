@@ -8,7 +8,7 @@ import { createDemoReportsPort, createPracticeReportsPort } from '../../../repor
 import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
 import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
-import { BrokenPart, Beside, PracticeTables } from '../../../components/practice/PracticeParts';
+import { BrokenPart, Beside, MadeUp, PracticeTables } from '../../../components/practice/PracticeParts';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
 import { WaitingCall } from '../../../components/practice/WaitingCall';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
@@ -78,7 +78,12 @@ function PracticeReports({ data }: { data: Figures }) {
   const broken = (id: string) => waitingOf(waiting, id) === 'broken';
   const beside = (result: ReportResult, row: ResultRow) => {
     const found = waitingOf(waiting, result.report_id);
-    return found && found !== 'broken' ? <Beside amount={found[row.metric_id]} currency={row.currency} /> : null;
+    return (
+      <>
+        <MadeUp metric={row.metric_id} vat={fresh.vatRegistered} />
+        {found && found !== 'broken' ? <Beside amount={found[row.metric_id]} currency={row.currency} /> : null}
+      </>
+    );
   };
   const after = (result: ReportResult) => {
     const found = tablesOf(tables, result.report_id, fresh.names);

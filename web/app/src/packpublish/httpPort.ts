@@ -22,9 +22,11 @@ const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const MAX_VALUE = 1_100_000; // a pack file is at most 1 MiB
+/** The contract's `limits`: the desk saves nothing beyond them. A note is counted in characters, not in UTF-16 units. */
+export const LIMITS = { noteCharacters: 200, evidence: 100, changes: 10_000 };
 
 const isValue = (v: unknown, there: boolean) => (there ? isText(v, MAX_VALUE) : v === null);
-const isEvidence = (e: unknown): e is PackDraft['evidence'][number] => isObject(e) && isMatch(e.id, REF) && isMatch(e.sha256, DIGEST) && isText(e.note);
+const isEvidence = (e: unknown): e is PackDraft['evidence'][number] => isObject(e) && isMatch(e.id, REF) && isMatch(e.sha256, DIGEST) && isText(e.note, 2 * LIMITS.noteCharacters) && [...e.note].length <= LIMITS.noteCharacters;
 const isSignOff = (s: unknown): s is PackDraft['signOffs'][number] =>
   isObject(s) && isOneOf(s.role, SIGN_ROLES) && isMatch(s.signerId, REF) && isText(s.signerName) && isMatch(s.signedAt, TIME);
 const isChange = (c: unknown): c is Record<string, string> =>
@@ -38,7 +40,7 @@ function draftOf(v: unknown): PackDraft | null {
     isMatch(v.baseVersion, VERSION) && isMatch(v.baseDigest, DIGEST) && typeof v.basePublished === 'boolean' && isMatch(v.statementDigest, DIGEST) &&
     (v.changeKind === 'urgent' ? isMatch(v.reviewRef, REF) : v.changeKind === 'scheduled' && v.reviewRef === null) &&
     isOneOf(v.status, ['draft', 'published', 'withdrawn']) && (v.publishedAt === null || isMatch(v.publishedAt, TIME)) &&
-    (v.myRole === null || isOneOf(v.myRole, SIGN_ROLES)) && listOf(v.evidence, isEvidence) && listOf(v.signOffs, isSignOff, 2) && listOf(v.changes, isChange, 10_000);
+    (v.myRole === null || isOneOf(v.myRole, SIGN_ROLES)) && listOf(v.evidence, isEvidence, LIMITS.evidence) && listOf(v.signOffs, isSignOff, 2) && listOf(v.changes, isChange, LIMITS.changes);
   if (!ok) return null;
   const { publishedAt, changes, ...rest } = v as unknown as Omit<PackDraft, 'changes'> & { changes: ReadonlyArray<Record<string, string>> };
   const shown = changes.map(({ file, path, op, before, after, class: kind }) => ({ path: file, field: path, op, before, after, class: kind }));
@@ -85,7 +87,7 @@ export function createHttpPort(opts: HttpOptions = {}): PackPublishPort {
       if (!a.ok) return { ok: false, code: early(a.code) };
       const me = isObject(a.body) ? a.body.me : null;
       const raw = isObject(a.body) ? a.body.drafts : null;
-      const drafts = Array.isArray(raw) && raw.length <= 1000 ? raw.map(draftOf) : [null];
+      const drafts = Array.isArray(raw) ? raw.map(draftOf) : [null];
       // One bad part refuses all: half a list could hide a change that somebody is about to sign.
       if (!isObject(me) || !isMatch(me.staffId, REF) || drafts.includes(null)) return { ok: false, code: 'unavailable' };
       return { ok: true, me: { staffId: me.staffId }, drafts: drafts as PackDraft[] };

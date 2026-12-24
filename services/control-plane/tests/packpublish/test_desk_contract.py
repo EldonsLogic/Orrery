@@ -6,6 +6,7 @@ from pathlib import Path
 from desk_support import ACC, D, FDR, DeskWorld
 from pp_support import bundle
 
+from packpublish import desk
 from packpublish.canon import canonical
 from packpublish.errors import CODES
 from packpublish.routes import _STATUS
@@ -37,6 +38,11 @@ def example():
 
 def test_the_contract_example_is_what_the_desk_answers():
     assert json.loads(FILE.read_text(encoding="utf-8"))["example"] == json.loads(json.dumps(example()))
+
+
+def test_the_contract_names_the_limits_of_the_desk():
+    limits = json.loads(FILE.read_text(encoding="utf-8"))["limits"]
+    assert limits == {"noteCharacters": desk.MAX_NOTE, "evidence": desk.MAX_EVIDENCE, "changes": desk.MAX_CHANGES}
 
 
 def test_the_contract_lists_every_code_the_routes_can_answer():

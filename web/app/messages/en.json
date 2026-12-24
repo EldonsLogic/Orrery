@@ -1739,7 +1739,9 @@
         "pack": "Pack",
         "from": "Version",
         "kind": "Type of change",
-        "publishedAt": "Published"
+        "publishedAt": "Published",
+        "baseDigest": "Fingerprint of version {version}",
+        "statementDigest": "Fingerprint of this draft"
       },
       "countries": {
         "SA": "Saudi Arabia",
@@ -1764,7 +1766,9 @@
         "review": "Follow-up review reference:"
       },
       "evidence": {
-        "title": "Evidence"
+        "title": "Evidence",
+        "check": "You sign each file with its fingerprint. Before you sign, check that it is the fingerprint of the file you read.",
+        "fingerprint": "File fingerprint:"
       },
       "diff": {
         "title": "What changes",

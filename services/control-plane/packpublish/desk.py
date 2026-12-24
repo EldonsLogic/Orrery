@@ -25,7 +25,7 @@ from .workflow import Actor, PackPublisher, _check, _derive_id, _port, _stamp
 
 COUNTRIES = ("SA", "AE", "EG", "QA")
 DRAFT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # one path segment of a gateway route
-MAX_NOTE = 200
+MAX_NOTE, MAX_EVIDENCE, MAX_CHANGES = 200, 100, 10_000  # contracts/pack-publish-routes.json `limits`; the screen refuses more
 _TICKET_REFUSED = {"IDN-065": "PP-013", "IDN-064": "PP-032"}  # any other identity code: the session itself
 
 
@@ -35,15 +35,14 @@ def _note_ok(v) -> bool:
 
 
 def _actor(claims) -> Actor:
-    """The token id as a contract `ref`: identity's ids are URL-safe base64 and can begin with `-` or `_`, a `ref` cannot."""
-    return Actor(claims.subject, "jti:" + claims.token_id)
+    return Actor(claims.subject, claims.token_id)
 
 
 class PackDesk:
     def __init__(self, *, publisher: PackPublisher, drafts, identity, step_up, refusals, viewer_role: str | None = None):
         """`identity` is the IdentityService, `refusals(dict)` the platform security stream (best effort).
-        `viewer_role` names the staff role that may read every draft and do nothing else; None (the default, until the
-        founders answer the question in ADR-0150) lets nobody read but the people on the roster."""
+        `viewer_role` names the staff role that may read every draft and do nothing else, each read logged first; None
+        (the default, until both founders have said yes to `platform_admin`, ADR-0150 item 3) lets only signers read."""
         self.pub, self.drafts, self.idn = publisher, drafts, identity
         self.step_up, self.refusals, self.viewer_role = step_up, refusals, viewer_role
 
@@ -87,11 +86,14 @@ class PackDesk:
         _check(any(self._role(c, staff) for c in COUNTRIES), "PP-017")
         return False
 
-    def _different_people(self, a, b) -> None:
-        """By identity's own rule (links, shared verified channels), not by comparing two ids."""
-        same = _port("PP-032", self.idn.same_human_as_any, a, (b,))
-        _check(same is not True, "PP-011")
-        _check(same is False, "PP-032")
+    def _different_people(self, signers: dict) -> None:
+        """The accountant among `signers` (role -> staff id) is no founder under another account: not the one who signs
+        here and not any other. By identity's own rule (links, shared verified channels), not by comparing two ids."""
+        if "market_accountant" in signers:
+            founders = {*_port("PP-032", self.idn.repo.founder_ids), *(i for r, i in signers.items() if r == "founder")}
+            same = _port("PP-032", self.idn.same_human_as_any, signers["market_accountant"], founders)
+            _check(same is not True, "PP-011")
+            _check(same is False, "PP-032")
 
     # --- the draft -------------------------------------------------------------------------------------------------
     def _open(self, claims, draft_id):
@@ -129,10 +131,14 @@ class PackDesk:
 
     # --- the acts ---------------------------------------------------------------------------------------------------
     def list_drafts(self, claims) -> dict:
-        with self._noted("list", claims, None, None, []):
+        with self.noted("list", claims, None, None, []):
             staff = self._person(claims)
             reads_all, out, indexes = self._reads_all(staff), [], {}
-            for row in _port("PP-031", self.drafts.all):
+            rows = _port("PP-031", self.drafts.all)
+            if reads_all:
+                read = [{"draftId": r.draft_id, "seq": r.seq} for r in rows]
+                self._audit("drafts_read", f"{claims.token_id}:{self.pub.clock()}:{read}", claims, drafts=read)
+            for row in rows:
                 country = row.draft.country
                 role = self._role(country, staff)
                 if role or reads_all:
@@ -161,17 +167,16 @@ class PackDesk:
         staff, role, row = self._open(claims, draft_id)
         _check(self._landed(row.draft, self._index(row.draft.country)) is None, "PP-024")
         standing = self._standing(row)
-        for s in standing:
-            if s.record["signerId"] != staff.staff_id:
-                self._different_people(staff.staff_id, s.record["signerId"])
-                _check(s.record["role"] != role, "PP-016")
+        others = {s.record["role"]: s.record["signerId"] for s in standing if s.record["signerId"] != staff.staff_id}
+        _check(role not in others, "PP-016")
+        self._different_people({**others, role: staff.staff_id})
         return staff, role, row, standing
 
     def sign_off(self, claims, draft_id, digest, ticket, signature: dict | None = None) -> dict:
         """One person's sign-off, in the role the roster gives them. `digest` is the one the browser made its ticket
         for: a draft that changed since is refused before the ticket is spent."""
         spent = []
-        with self._noted("sign_off", claims, draft_id, ticket, spent):
+        with self.noted("sign_off", claims, draft_id, ticket, spent):
             staff, role, row, standing = self._to_sign(claims, draft_id)
             binding = sign_off_binding(row, role)
             _check(digest == binding[2], "PP-020")
@@ -192,52 +197,66 @@ class PackDesk:
 
     def _to_publish(self, claims, draft_id):
         _, _, row = self._open(claims, draft_id)
-        landed = self._landed(row.draft, self._index(row.draft.country))
-        if landed:
-            _check(landed[0] == "published", "PP-021")
-            return row, (), landed[1]
+        done = self._published(row.draft)
+        if done:
+            return row, (), done
         standing = self._standing(row)
-        self.pub.check_publish(row.draft, [s.record for s in standing], _actor(claims))
-        self._different_people(*(s.record["signerId"] for s in standing))
+        try:
+            self.pub.check_publish(row.draft, [s.record for s in standing], _actor(claims))
+        except PublishError:
+            done = self._published(row.draft)  # the other signer's publish can land between the two looks
+            if done:
+                return row, (), done
+            raise
+        self._different_people({s.record["role"]: s.record["signerId"] for s in standing})
         return row, standing, None
+
+    def _published(self, d):
+        """The publish id of exactly this content, or None. A withdrawn version has none; `check_publish` refuses it."""
+        landed = self._landed(d, self._index(d.country))
+        return landed[1] if landed and landed[0] == "published" else None
 
     def publish(self, claims, draft_id, digest, ticket) -> dict:
         """Publishes the draft both people signed. One of the two asks, with a ticket of their own."""
         spent = []
-        with self._noted("publish", claims, draft_id, ticket, spent):
+        with self.noted("publish", claims, draft_id, ticket, spent):
             row, standing, done = self._to_publish(claims, draft_id)
+            if not done:
+                binding = publish_binding(row, standing)
+                _check(digest == binding[2], "PP-020")
+                ref = self._spend(claims, ticket, binding, spent)["assertionRef"]
+                again = self._to_publish(claims, draft_id)
+                done = again[2]
+                _check(again == (row, () if done else standing, done), "PP-025")
             if done:  # a retry, or the other signer was first
                 return {"status": "published", "publishId": done, "replayed": True}
-            binding = publish_binding(row, standing)
-            _check(digest == binding[2], "PP-020")
-            ref = self._spend(claims, ticket, binding, spent)["assertionRef"]
-            _check(self._to_publish(claims, draft_id) == (row, standing, None), "PP-025")
             try:
                 # one ticket is one try: its own request id, so its own audit entry and publish id
                 out = self.pub.publish("packs.publish:" + ref, row.draft, [s.record for s in standing],
-                                       _actor(claims), step_up_ref=ref)
+                                       _actor(claims), draft_id=draft_id, step_up_ref=ref)
                 return {"status": "published", "publishId": out["record"]["publishId"], "replayed": False}
             except PublishError as e:
-                if e.code != "PP-041":
-                    raise
-            # the commit gave no clear answer (or the other signer won): the index knows
+                refused = e
+            # the commit gave no clear answer, or the other signer was first: the index knows
             try:
-                landed = self._landed(row.draft, self._index(row.draft.country))
+                done = self._published(row.draft)
             except Exception:
-                landed = None
-            _check(landed and landed[0] == "published", "PP-041")
-            return {"status": "published", "publishId": landed[1], "replayed": True}
+                raise PublishError("PP-041") from None
+            if done:
+                return {"status": "published", "publishId": done, "replayed": True}
+            raise refused
 
     def save_draft(self, claims, draft_id, *, expected_seq: int, notes: dict, **proposal) -> int:
         """Prepares a draft or replaces the one at `expected_seq`, which drops its sign-offs. `proposal` goes to
         `PackPublisher.draft`, so the diff people sign is always computed here. No route calls this (ADR-0150 item 8)."""
-        with self._noted("save_draft", claims, draft_id, None, []):
+        with self.noted("save_draft", claims, draft_id, None, []):
             staff = self._person(claims)
             draft = self.pub.draft(**proposal)
             _check(self._role(draft.country, staff) is not None, "PP-010")
             _check(isinstance(draft_id, str) and DRAFT_ID.fullmatch(draft_id) and type(expected_seq) is int
                    and expected_seq >= 0 and isinstance(notes, dict) and all(map(_note_ok, notes.values()))
-                   and set(notes) == {e["id"] for e in draft.evidence_refs}, "PP-001")
+                   and set(notes) == {e["id"] for e in draft.evidence_refs} and len(draft.evidence_refs) <= MAX_EVIDENCE
+                   and len(draft.changes) <= MAX_CHANGES, "PP-001")
             old = _port("PP-031", self.drafts.get, draft_id)
             if old is not None:
                 _check(old.draft.country == draft.country and old.draft.pack_id == draft.pack_id, "PP-001")
@@ -261,12 +280,12 @@ class PackDesk:
         spent.append(True)
         return mfa
 
-    def _audit(self, action, key, claims, row, **more) -> None:
-        """Written before the change it names; without it there is no change."""
-        d = row.draft
-        entry = {"action": f"country_pack.{action}", "at": _stamp(self.pub.clock()), "draftId": row.draft_id,
-                 "countryCode": d.country, "packId": d.pack_id, "version": d.version, **more,
-                 "actor": {"kind": "staff", "subject": claims.subject, "tokenId": _actor(claims).token_id}}
+    def _audit(self, action, key, claims, row=None, **more) -> None:
+        """Written before the change or the read it names; without it there is neither."""
+        about = {} if row is None else {"draftId": row.draft_id, "countryCode": row.draft.country,
+                                        "packId": row.draft.pack_id, "version": row.draft.version}
+        entry = {"action": f"country_pack.{action}", "at": _stamp(self.pub.clock()), **about, **more,
+                 "actor": {"kind": "staff", "subject": claims.subject, "tokenId": _actor(claims).token_ref}}
         _port("PP-030", self.pub.audit.write, "audit:" + _derive_id(key, action), entry)
 
     def _save(self, expected_seq, row) -> None:
@@ -278,7 +297,7 @@ class PackDesk:
             _check(_port("PP-041", self.drafts.get, row.draft_id) == row, "PP-041")
 
     @contextlib.contextmanager
-    def _noted(self, action, claims, draft_id, ticket, spent):
+    def noted(self, action, claims, draft_id, ticket, spent):
         """Every refusal leaves one note with the ticket's reference and whether it was spent. An error nobody expected
         is refused as an unknown outcome."""
         try:

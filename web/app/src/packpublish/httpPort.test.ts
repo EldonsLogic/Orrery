@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import contract from '../../../../contracts/pack-publish-routes.json';
 import { messages } from '../i18n';
-import { CODES, createHttpPort, packsLive, publishBinding, signOffBinding } from './httpPort';
+import { CODES, createHttpPort, LIMITS, packsLive, publishBinding, signOffBinding } from './httpPort';
 import { outcomeMessageKey } from './model';
 import type { PackDraft } from './types';
 
@@ -61,6 +61,15 @@ describe('the list', () => {
     ['no list', { me: list.me }],
   ])('refuses the whole list for %s', async (_, body) => {
     expect(await server({ body }).port.list()).toEqual({ ok: false, code: 'unavailable' });
+  });
+  it('has the limits of the contract, and counts a note in characters', async () => {
+    expect(LIMITS).toEqual(contract.limits);
+    const e = list.drafts[0].evidence[0];
+    const many = (n: number, note: string) => changed({ evidence: Array.from({ length: n }, (_, i) => ({ ...e, id: `evidence:${i}`, note })) });
+    expect((await load(many(100, '\u{1F4C4}'.repeat(200)))).drafts[0].evidence).toHaveLength(100);
+    for (const body of [many(101, 'x'), many(1, '\u{1F4C4}'.repeat(201)), many(1, 'x'.repeat(201))]) {
+      expect(await server({ body }).port.list()).toEqual({ ok: false, code: 'unavailable' });
+    }
   });
   it('keeps the refusal code of the server and never its text', async () => {
     expect(await server({ status: 403, body: { code: 'PP-017', message: 'x' } }).port.list()).toEqual({ ok: false, code: 'PP-017' });

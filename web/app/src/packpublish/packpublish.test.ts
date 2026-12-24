@@ -166,7 +166,7 @@ describe('confirm click (item 3)', () => {
     const errors = messages[l].console.packs.errors as Record<string, string>;
     expect(errors[outcomeMessageKey('unavailable', errors)]).toBe(errors.unavailable);
   });
-  it.each(['PP-016', 'PP-020', 'PP-024', 'PP-025', 'PP-041'])('%s means the list is old or the outcome is not known: it is read again', async (code) => {
+  it.each(['PP-016', 'PP-020', 'PP-021', 'PP-024', 'PP-025', 'PP-041'])('%s means the list is old or the outcome is not known: it is read again', async (code) => {
     const h = confirmHarness({ ...okPort(), publish: async () => ({ ok: false, code }) });
     await h.run();
     expect(h.state.outcome).toEqual({ kind: 'error', code });

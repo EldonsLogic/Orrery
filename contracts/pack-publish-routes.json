@@ -86,6 +86,11 @@
       "PP-041"
     ]
   },
+  "limits": {
+    "noteCharacters": 200,
+    "evidence": 100,
+    "changes": 10000
+  },
   "digest": "Lowercase hex SHA-256 over the UTF-8 bytes of a compact JSON array, written in services/control-plane/packpublish/stepup.py. bindings are [action, target, digest]. The sign-off digests are the ones before anyone signed; sign-offs do not change them.",
   "example": {
     "list": {

@@ -6,8 +6,9 @@ export const FIXTURE_NOW_ISO = '2026-01-15T09:30:00Z';
 export type FakeMe = { staffId: string; roles: ReadonlyArray<SignRole> };
 export const FIXTURE_ME: FakeMe = { staffId: 'staff-fixture-1', roles: ['founder'] };
 
-const NO_DIGEST = `sha256:${'0'.repeat(64)}`; // the in-memory port signs nothing
-const ev = (id: string, note: string) => ({ id, note, sha256: NO_DIGEST });
+/** An invented fingerprint: the in-memory port has no files and signs nothing. */
+const digestOf = (of: string) => `sha256:${Array.from({ length: 32 }, (_, i) => ((of.charCodeAt(i % of.length) * 31 + i * 47) % 256).toString(16).padStart(2, '0')).join('')}`;
+const ev = (id: string, note: string) => ({ id, note, sha256: digestOf(id) });
 const acc = (signedAt: string) => ({ role: 'market_accountant' as const, signerId: 'staff-sample-acc-1', signerName: 'Sample Accountant', signedAt });
 const fnd = (signedAt: string) => ({ role: 'founder' as const, signerId: 'staff-sample-fnd-2', signerName: 'Sample Founder', signedAt });
 
@@ -48,5 +49,5 @@ const samples: ReadonlyArray<Sample> = [
 ];
 
 export const fixtureDrafts: ReadonlyArray<PackDraft> = samples.map((d) => ({
-  ...d, baseDigest: NO_DIGEST, basePublished: true, statementDigest: NO_DIGEST, myRole: FIXTURE_ME.roles[0], changes: d.changes.map((c) => ({ ...c, op: 'changed' as const })),
+  ...d, baseDigest: digestOf(d.packId + d.baseVersion), basePublished: true, statementDigest: digestOf(d.id), myRole: FIXTURE_ME.roles[0], changes: d.changes.map((c) => ({ ...c, op: 'changed' as const })),
 }));

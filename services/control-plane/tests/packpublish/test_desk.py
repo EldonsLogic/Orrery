@@ -101,6 +101,21 @@ def test_accounts_joined_after_both_signed_do_not_publish(w):
     w.both_sign()
     w.link(FDR, ACC)
     assert code(w.publish_as, FDR) == "PP-011" and w.index() is None
+    w.repo.founder_ids = lambda: ()  # a list that lags behind: the one who signs here still counts as a founder
+    assert code(w.publish_as, FDR) == "PP-011" and w.index() is None
+
+
+@pytest.mark.parametrize("join", ["link", "share_channel"])
+def test_an_account_of_any_founder_is_never_the_accountant(w, join):
+    """Else two founders publish alone: one as founder, the other through a second account on the accountant roster."""
+    getattr(w, join)(FDR2, ACC)
+    assert code(w.sign_as, ACC, "market_accountant") == "PP-011" and w.row().sign_offs == ()
+
+
+def test_an_accountant_account_joined_to_another_founder_after_signing_does_not_publish(w):
+    w.both_sign()
+    w.link(FDR2, ACC)
+    assert code(w.publish_as, FDR) == "PP-011" and code(w.publish_as, ACC) == "PP-011" and w.index() is None
 
 
 def test_a_second_person_of_the_same_role_does_not_sign_over_the_first(w):
@@ -256,8 +271,23 @@ def test_a_viewer_role_only_reads():
     w.staff_roles.held[OTHER] = {"platform_admin"}
     assert w.view(OTHER)["myRole"] is None
     assert code(w.sign_as, OTHER, "founder") == "PP-010" and code(w.publish_as, OTHER) == "PP-010"
+    assert code(w.save, OTHER, seq=1) == "PP-010" and w.row().seq == 1
     w.idn.staff_roles = None  # the role store is away: signers go on, the role gives nothing
     assert code(w.desk.list_drafts, w.claims(OTHER)) == "PP-017" and w.view(FDR)["myRole"] == "founder"
+
+
+def test_each_read_by_the_viewer_role_is_logged_first():
+    w = DeskWorld(viewer_role="platform_admin")
+    w.save()
+    w.staff_roles.held[OTHER] = {"platform_admin"}
+    reads = lambda: [e for e in w.audit.entries.values() if e["action"] == "country_pack.drafts_read"]  # noqa: E731
+    w.view(FDR)
+    assert reads() == []  # a signer reads what they sign
+    w.view(OTHER)
+    w.view(OTHER)
+    assert [(e["actor"]["subject"], e["drafts"]) for e in reads()] == [(OTHER, [{"draftId": D, "seq": 1}])] * 2
+    w.audit.fail = True
+    assert code(w.desk.list_drafts, w.claims(OTHER)) == "PP-030" and w.view(FDR)["id"] == D
 
 
 def test_no_session_a_customer_a_service_and_a_dead_session_get_nothing(w):

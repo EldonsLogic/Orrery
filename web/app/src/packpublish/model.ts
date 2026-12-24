@@ -19,7 +19,7 @@ export async function performAction(port: PackPublishPort, draft: PackDraft, act
 }
 
 /** Refusals that say the list on screen is old, or that nobody knows yet whether the act went through: read it again. */
-const READ_AGAIN = ['PP-016', 'PP-020', 'PP-024', 'PP-025', 'PP-041'];
+const READ_AGAIN = ['PP-016', 'PP-020', 'PP-021', 'PP-024', 'PP-025', 'PP-041'];
 
 type ConfirmDeps = {
   port: PackPublishPort; draft: PackDraft; code?: string; pending: PendingAction | null; busy: boolean;

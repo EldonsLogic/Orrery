@@ -71,7 +71,9 @@ class DraftConflict(Exception):
 
 
 class DraftStore(Protocol):
-    """Drafts waiting for their sign-offs (ADR-0150). A published draft stays; its row is not written again."""
+    """Drafts waiting for their sign-offs (ADR-0150). A published draft stays; its row is not written again. The desk
+    asks the index before it saves, but a publish can commit in between: the real store (CMP-054) refuses a `put` over a
+    row whose version and content the index holds, in the same transaction, with `DraftConflict`."""
 
     def get(self, draft_id: str) -> Optional[DraftRow]: ...
     def all(self) -> list: ...

@@ -2,6 +2,7 @@
 import dataclasses
 import json
 import secrets
+import sys
 import threading
 
 import pytest
@@ -87,8 +88,7 @@ def test_a_version_withdrawn_before_the_answer_is_not_called_published(w):
     def lands_and_is_withdrawn(*a):
         commit(*a)
         idx = w.index()
-        gone = idx["published"].pop()
-        idx["withdrawn"].append({"version": gone["version"], "contentDigest": gone["contentDigest"], "reasonRef": "r:1"})
+        idx["withdrawn"].append({**idx["published"].pop(), "reasonRef": "r:1"})  # the list it is in decides, not its id
         w.store.indexes["SA"] = canonical(idx)
         raise TimeoutError
     w.store.commit_publish = lands_and_is_withdrawn
@@ -104,6 +104,101 @@ def test_a_store_that_wrote_nothing_can_be_tried_again_with_a_new_code(w):
     assert code(w.desk.publish, *call) == "PP-013"  # the first code is used up
     out = w.publish_as(FDR)
     assert out["replayed"] is False and list(w.store.records) == [out["publishId"]]
+
+
+WHERE = {  # the last step the second signer has done when the first one's publish lands
+    "nothing": ("pub", "check_publish", 1), "first look": ("step_up", "spend", 1), "code": ("pub", "check_publish", 2),
+    "second look": ("pub", "publish", 1), "audit entry": ("store", "commit_publish", 1),
+}
+
+
+@pytest.mark.parametrize("where", sorted(WHERE))
+def test_both_signers_hear_published_wherever_the_first_one_lands(w, where):
+    """Two real threads: the second signer is held at one step until the first has published."""
+    w.both_sign()
+    part, name, nth = WHERE[where]
+    holder = {"pub": w.pub, "step_up": w.desk.step_up, "store": w.store}[part]
+    real, seen, held, go = getattr(holder, name), [], threading.Event(), threading.Event()
+
+    def wait_here(*a, **k):
+        if threading.current_thread().name == "second":
+            seen.append(1)
+            if len(seen) == nth:
+                held.set()
+                assert go.wait(10)
+        return real(*a, **k)
+    setattr(holder, name, wait_here)
+    calls, out = {"first": publish_call(w, FDR), "second": publish_call(w, ACC)}, {}
+
+    def ask(who):
+        try:
+            out[who] = w.desk.publish(*calls[who])
+        except PublishError as e:
+            out[who] = e.code
+    first, second = (threading.Thread(target=ask, args=(n,), name=n) for n in ("first", "second"))
+    second.start()
+    assert held.wait(10)
+    first.start()
+    first.join(10)
+    go.set()
+    second.join(10)
+    assert out == {"first": {"status": "published", "publishId": w.index()["published"][0]["publishId"], "replayed": False},
+                   "second": {**out["first"], "replayed": True}}
+    assert len(w.index()["published"]) == 1 and len(w.store.records) == 1
+
+
+def test_two_signers_racing_freely_both_hear_published_once():
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(40):
+            w = DeskWorld()
+            w.save()
+            w.both_sign()
+            calls, start, out = [publish_call(w, FDR), publish_call(w, ACC)], threading.Barrier(2, timeout=10), []
+
+            def ask(call, w=w, start=start, out=out):
+                start.wait()
+                try:
+                    out.append(w.desk.publish(*call))
+                except PublishError as e:
+                    out.append(e.code)
+            threads = [threading.Thread(target=ask, args=(c,)) for c in calls]
+            [t.start() for t in threads]
+            [t.join(15) for t in threads]
+            ids = [e["publishId"] for e in w.index()["published"]]
+            assert len(ids) == 1 and list(w.store.records) == ids
+            assert [(o["status"], o["publishId"]) for o in out] == [("published", ids[0])] * 2, out
+            assert sorted(o["replayed"] for o in out) == [False, True]
+    finally:
+        sys.setswitchinterval(before)
+
+
+def test_a_draft_changed_and_published_meanwhile_is_not_called_the_one_that_was_asked_for(w):
+    w.both_sign()
+    call, spend = publish_call(w), w.desk.step_up.spend
+
+    def then(*a):
+        out = spend(*a)
+        w.desk.step_up.spend = spend
+        w.save(seq=w.row().seq, edits=[])
+        w.both_sign()
+        w.publish_as(FDR)
+        return out
+    w.desk.step_up.spend = then
+    assert code(w.desk.publish, *call) == "PP-025" and len(w.index()["published"]) == 1
+
+
+def test_a_refused_publish_with_the_index_away_is_an_unknown_outcome(w):
+    w.both_sign()
+    read = w.store.latest_index
+
+    def refuse(*_a, **_k):
+        w.store.latest_index = boom
+        raise PublishError("PP-021")
+    w.pub.publish = refuse
+    assert code(w.publish_as, FDR) == "PP-041"
+    w.store.latest_index = read
 
 
 def test_two_signers_publishing_at_once_publish_once(w):
@@ -144,7 +239,7 @@ def test_the_audit_entries_name_the_person_the_step_up_and_the_content(w):
         (ACC, "market_accountant", refs[0]), (FDR, "founder", refs[1])]
     assert all(e["statementDigest"] == w.row().draft.statement_digest and e["draftId"] == D for e in signed)
     pub = next(e for e in w.audit.entries.values() if e["action"] == "country_pack.publish")
-    assert pub["actor"]["subject"] == FDR and pub["stepUpRef"].startswith("stepup:") and pub["stepUpRef"] not in refs
+    assert pub["draftId"] == D and pub["actor"]["subject"] == FDR and pub["stepUpRef"].startswith("stepup:") and pub["stepUpRef"] not in refs
 
 
 @pytest.mark.parametrize("first", "-_a")
@@ -263,6 +358,7 @@ def test_the_other_signer_leaving_while_the_code_is_checked_stops_the_publish(w)
     (lambda w: setattr(w.repo, "get_staff", boom), "PP-032"),
     (lambda w: setattr(w.trusted, "founder_login", boom), "PP-032"),
     (lambda w: setattr(w.idn, "same_human_as_any", boom), "PP-032"),
+    (lambda w: setattr(w.repo, "founder_ids", boom), "PP-032"),
     (lambda w: setattr(w.idn, "same_human_as_any", lambda *_: None), "PP-032"),
     (lambda w: setattr(w.desk.step_up, "spend", boom), "PP-032"),
     (lambda w: setattr(w.drafts, "get", boom), "PP-031"),
@@ -307,6 +403,15 @@ def test_a_draft_needs_a_plain_id_and_one_note_per_evidence_item(w, kw):
     assert code(w.save, **{"draft_id": "x-1", **kw}) == "PP-001"
 
 
+def test_a_draft_stays_inside_the_limits_the_screen_reads(w):
+    e = [{"id": f"evidence:sa:{i:03}", "sha256": "sha256:" + "ab" * 32} for i in range(101)]
+    n = {x["id"]: "\U0001F4C4" * 200 for x in e}
+    assert code(w.save, draft_id="x-1", evidence_refs=e, notes=n) == "PP-001"
+    w.save(draft_id="x-1", evidence_refs=e[:100], notes={x["id"]: n[x["id"]] for x in e[:100]})
+    many = [{"file": "pack.json", "path": f"k{i}", "op": "set", "value": "v"} for i in range(10_001)]
+    assert code(w.save, draft_id="x-2", edits=many) == "PP-001"
+
+
 def test_a_draft_is_saved_only_over_the_one_that_was_read(w):
     tried = w.actions()
     assert code(w.save, seq=0) == "PP-025" and code(w.save, seq=5) == "PP-025" and w.row().seq == 1
@@ -325,7 +430,10 @@ def test_only_a_signer_of_the_country_prepares_a_draft(w):
                                  b'{"digest":"a","ticket":"' + b"x" * 20000 + b'"}'])
 def test_a_request_that_is_not_the_agreed_shape_is_refused(w, raw):
     for call in (w.routes.sign_off, w.routes.publish):
+        w.refused.clear()
         assert call(w.claims(FDR), D, raw) == (400, {"code": "PP-001"})
+        (n,) = w.refused
+        assert (n["code"], n["subject"], n["draftId"], n["stepUpRef"], n["stepUpSpent"]) == ("PP-001", FDR, D, None, False)
 
 
 def test_the_answer_carries_a_code_and_nothing_else(w):

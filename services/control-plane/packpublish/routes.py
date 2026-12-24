@@ -48,8 +48,12 @@ class PackRoutes:
     def list(self, claims) -> tuple:
         return _answer(lambda: self.desk.list_drafts(claims))
 
+    def _body(self, action, claims, draft_id, raw) -> tuple:
+        with self.desk.noted(action, claims, draft_id, None, []):  # a body that cannot be read leaves a note, too
+            return _read(raw)
+
     def sign_off(self, claims, draft_id, raw) -> tuple:
-        return _answer(lambda: self.desk.sign_off(claims, draft_id, *_read(raw)))
+        return _answer(lambda: self.desk.sign_off(claims, draft_id, *self._body("sign_off", claims, draft_id, raw)))
 
     def publish(self, claims, draft_id, raw) -> tuple:
-        return _answer(lambda: self.desk.publish(claims, draft_id, *_read(raw)[:2]))
+        return _answer(lambda: self.desk.publish(claims, draft_id, *self._body("publish", claims, draft_id, raw)[:2]))

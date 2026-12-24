@@ -118,6 +118,10 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
           <dd><Code v={draft.baseVersion} /> <span aria-hidden="true" className={styles.arrow}>→</span> <Code v={draft.version} /></dd>
           <dt>{t('detail.kind')}</dt>
           <dd>{t(`kind.${draft.changeKind}`)}</dd>
+          <dt>{t('detail.baseDigest', { version: draft.baseVersion })}</dt>
+          <dd><Code v={draft.baseDigest} /></dd>
+          <dt>{t('detail.statementDigest')}</dt>
+          <dd><Code v={draft.statementDigest} /></dd>
           {draft.publishedAt ? (<><dt>{t('detail.publishedAt')}</dt><dd>{fmt(draft.publishedAt)}</dd></>) : null}
         </dl>
       </header>
@@ -131,9 +135,14 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
 
       <section className={styles.block} aria-labelledby={`ev-${draft.id}`}>
         <h3 id={`ev-${draft.id}`}>{t('evidence.title')}</h3>
+        {draft.status === 'draft' ? <p className={styles.note}>{t('evidence.check')}</p> : null}
         <ul className={styles.evidence}>
           {draft.evidence.map((e) => (
-            <li key={e.id} className={styles.evItem}><span><P v={e.note} max={200} /></span><span className={styles.note}><Code v={e.id} /></span></li>
+            <li key={e.id} className={styles.evItem}>
+              <span><P v={e.note} max={200} /></span>
+              <span className={styles.note}><Code v={e.id} /></span>
+              <span className={styles.note}>{t('evidence.fingerprint')} <Code v={e.sha256} /></span>
+            </li>
           ))}
         </ul>
       </section>

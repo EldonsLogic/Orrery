@@ -108,6 +108,10 @@ The online demo now has every page in one menu, questions and payment reminders 
   the interview; Start again and Sign out stand in view on every page, and "More" shows its word.
 - Every page of the demo says once that its data is made up. Where the page says it itself, the line above only names whose data it is; a test opens all pages with their
   sub-pages in both languages and counts.
+- Merged `main` at 291992503, #955 at 2707623cd, #959 at 9afc09bc1 and #958 at 6912d6f69. The example of the chat says in one sentence that the company keeps a minimum stock,
+  so a judge sees what runs low until the order to the supplier is approved. Ask has a question for it: each low item with what is left and its reorder level.
+- `test_ten_judges_in_one_room_are_never_refused` failed once on GitHub: ten pages at the same moment took longer than the two seconds a request waits for a place there. The
+  test now checks the places alone; the two seconds have tests of their own.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

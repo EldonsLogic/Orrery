@@ -19,6 +19,7 @@ FACTS = {  # question: the value, and the words of the story that say it, in bot
     "q_vat_registered": ("true", "We are registered for VAT", "نحن مسجلون في ضريبة القيمة المضافة"),
     "q_sales_order_threshold": ("75000", "Any sales order above 75,000 needs my approval", "أي طلب بيع فوق 75,000 يحتاج موافقتي"),
     "q_sales_approver": ("owner", "needs my approval, I'm the owner", "يحتاج موافقتي، فأنا المالك"),
+    "q_reorder_levels": ("true", "We keep a minimum stock for each item", "لكل صنف لدينا حد أدنى للمخزون"),
     "q_customer_terms": ("45", "Customers pay within 45 days", "ويدفع العملاء خلال 45 يومًا"),
 }
 STORY = {lang: json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]["exampleText"] for lang in ("en", "ar")}
@@ -50,6 +51,22 @@ def test_the_company_of_the_example_is_registered_for_vat_everywhere(told):
     assert figures["vatRegistered"] is True and "vat_summary" in [r["id"] for r in figures["reports"]["reports"]]
     tax = next(s for s in b.call("GET", "/v1/demo/accountant").json["sections"] if s["title"]["en"] == "Tax and VAT")
     assert tax["rows"][0] == {"label": {"en": "VAT registered", "ar": "مسجّل في ضريبة القيمة المضافة"}, "value": {"en": "Yes", "ar": "نعم"}}
+
+
+@pytest.mark.parametrize("told", ["en", "ar"], indirect=True)
+def test_the_example_shows_what_runs_low_until_the_order_to_the_supplier_is_approved(told):
+    """Three pages say it with the same numbers: the Inventory page, Ask and, for the order that waits, Approvals."""
+    b, lang = told, "en" if "Al Noor Trading" in told.conversation()["turns"][0]["text"] else "ar"
+    assert b.approve().status == 200
+    low = lambda: [r for t in b.call("GET", "/v1/demo/figures").json["departments"]["tables"].get("inventory", []) for r in t["rows"]]  # noqa: E731
+    asked = lambda: b.call("POST", "/v1/demo/ask", {"question": "low_stock", "lang": lang}).json  # noqa: E731
+    before, said = low(), asked()
+    assert before and said["figure"] == {"count": len(before)} and [r["value"]["count"] for r in said["rows"]] == [r[1] for r in before] and said["page"] == {"id": "inventory"}
+    page = b.call("GET", "/v1/demo/practice").json
+    assert any(h["id"].startswith("PO-") for h in page["held"])
+    assert b.call("POST", "/v1/demo/practice/release", {"ids": [h["id"] for h in page["held"]], "planDigest": page["planDigest"]}).status == 200
+    after = asked()
+    assert low() == [] and after["figure"] == {"count": 0} and after["rows"] == [] and after["text"] != said["text"]
 
 
 @pytest.mark.parametrize("told", ["en"], indirect=True)

@@ -142,7 +142,8 @@ def test_a_failed_request_gives_its_place_back(make, monkeypatch):
     assert [a.call("GET", "/v1/discovery/draft").status for _ in range(5)] == [500] * 5 and not app.pace._inside
 
 
-def test_ten_judges_in_one_room_are_never_refused(make):
+def test_ten_judges_in_one_room_are_never_refused(make, monkeypatch):
+    monkeypatch.setattr(pace, "PATIENCE", 60.0)   # the rule is about places; how long a page takes depends on the machine that runs this test
     app = make(Provider())
     judges = [Browser(app).sign_in() for _ in range(10)]
     for j in judges:

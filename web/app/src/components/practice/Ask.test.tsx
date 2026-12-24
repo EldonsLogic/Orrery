@@ -295,6 +295,18 @@ describe('stock, bank and until when', () => {
     expect(links()).toEqual(['/departments/inventory/']);
   });
 
+  it.each(['en', 'ar'] as const)('names each low item with what is left, which can be less than nothing, and its reorder level (%s)', async (locale) => {
+    const short = { ...fixture.low, rows: [...fixture.low.rows, { ...fixture.low.rows[0]!, label: 'Promised twice', value: { count: -1200 }, level: 1500 }] };
+    serve(200, short);
+    await mount(locale);
+    await ask('x');
+    const lines = [...card().querySelectorAll('li')].map((li) => li.textContent!.replace(/[\u200e\u200f]/g, ''));
+    for (const [i, r] of short.rows.entries()) expect(lines[i]).toBe(`${r.label}${r.value.count}${messages[locale].practiceAsk.level.replace('{count}', String(r.level))}`);
+    expect(short.rows.length).toBe(4);
+    expect(links()).toEqual(['/departments/inventory/']);
+    expect(await axeClean()).toEqual([]);
+  });
+
   it('shows the bank and the cash box apart, and what still waits', async () => {
     serve(200, fixture.bank);
     await mount();

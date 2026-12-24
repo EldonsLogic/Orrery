@@ -86,6 +86,10 @@ HEARD = {
     "record_state": "what is the status of an order|state of an invoice|حالة طلب",
     "stock_on_hand": "How much stock do we have?|how much stock is left|what is in stock|inventory|stock value|what is in the warehouse|stock on hand|invntory|"
                      "المخزون|كم المخزون|كم لدينا في المخزون|ما الموجود في المستودع|قيمة المخزون|كم stock عندنا",
+    "low_stock": "What is running low?|what's running low|which items are running low|low stock|items low in stock|what do we need to reorder|what should we restock|"
+                 "are we short of anything|what is almost out of stock|any shortages|which products are low|reorder level|"
+                 "ما الذي يوشك على النفاد؟|الأصناف التي أوشكت على النفاد|أصناف منخفضة|ما الناقص في المخزون|نواقص المخزون|حد إعادة الطلب|ما الأصناف الناقصة|"
+                 "أي أصناف مخزونها منخفض|stock منخفض",
     "bank_balance": "How much money is in the bank?|how much cash do we have|bank balance|cash balance|what is our balance|how much money do we have|money in the bank|"
                     "كم رصيد البنك|كم في البنك|كم النقد لدينا|رصيد الصندوق|كم عندنا كاش|كم الفلوس في البنك|كم bank balance",
     "sales_by_customer": "Sales by customer|sales per customer|how much did each customer buy|customer sales|which customers did we sell to|revenue by client|"
@@ -614,8 +618,12 @@ def test_the_figures_are_those_of_home_reports_and_records(name, lang):
             assert {r["label"]: r["value"]["count"] for r in got["stock_on_hand"]["rows"]} == pieces and pieces
             assert got["stock_on_hand"]["figure"]["amount"] == dept["inventory.stock_value"]
             assert sum(bool(r["note"]) for r in got["stock_on_hand"]["rows"]) == dept.get("inventory.low_stock_items", 0)
+            # what runs low is the table of the Inventory page, line by line, with the numbers that make it so
+            low = [dict(zip([c["id"] for c in t["columns"]], r)) for t in page["departments"]["tables"].get("inventory", []) for r in t["rows"]]
+            assert [(r["label"], r["value"]["count"], r["level"]) for r in got["low_stock"]["rows"]] == [(page["names"][c["item"]][lang], c["left"], c["reorder_level"]) for c in low]
+            assert got["low_stock"]["figure"] == ({"count": len(low)} if "inventory.low_stock_items" in dept else None)
         else:
-            assert got["stock_on_hand"]["figure"] is None and not got["stock_on_hand"]["rows"]
+            assert all(got[q]["figure"] is None and not got[q]["rows"] for q in ("stock_on_hand", "low_stock"))
         cash = page["home"]["cash"]
         assert got["bank_balance"]["figure"] == cash["value"] and cash["value"]["amount"] == dept["finance.cash_position"]
         assert [r["value"] for r in got["bank_balance"]["rows"]] == [cash["bank"], cash["cash"], *[cash["waiting"][k] for k in ("in", "out") if k in cash.get("waiting", {})]]
@@ -625,7 +633,7 @@ def test_the_figures_are_those_of_home_reports_and_records(name, lang):
         known |= {v["value"] for rs in rows.values() for r in rs for v in r.values() if isinstance(v, dict) and "value" in v} | set(vat_rows.values()) | {no_wait["amount"]}
         limits = {Decimal(str(c.get("value"))) for r in plan["approvals"] for c in r.get("conditions", [])}
         for question, out in got.items():
-            if question in ("best_customer", "best_item", "receivables", "payables", "sales_by_customer", "sales_by_branch", "owed_until", "stock_on_hand", "bank_balance"):
+            if question in ("best_customer", "best_item", "receivables", "payables", "sales_by_customer", "sales_by_branch", "owed_until", "stock_on_hand", "low_stock", "bank_balance"):
                 continue
             for n in numbers(out):
                 assert n in known or Decimal(n) in limits or out["figure"] == {"count": int(n)}, (question, n)
@@ -780,7 +788,7 @@ def A_FIXTURE(held):
             "best": said("best customer", "en", held), "state": said("INV-0003"), "chosen": said("is business good", "en", (), lambda *_: "sales_month"),
             "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("give me the phone of Al Khaima"),
             "one_customer": said("sales to Al Khaima"), "one_item": said("stock of Notebook A5"), "vat_ar": said("كم الضريبة", "ar", held),
-            "stock": said("how much stock do we have"), "bank": said("bank balance"), "until": said("when do customers have to pay", "en", held)}
+            "stock": said("how much stock do we have"), "low": said("what is running low"), "low_after": said("what is running low", "ar", held), "bank": said("bank balance"), "until": said("when do customers have to pay", "en", held)}
 
 
 def fixture_text() -> str:

@@ -627,7 +627,7 @@
     "question": "receivables"
    },
    {
-    "question": "best_customer"
+    "question": "low_stock"
    }
   ]
  },
@@ -932,7 +932,7 @@
     "value": {
      "count": 696
     },
-    "note": "At or below its reorder level, once the goods still to deliver are taken off"
+    "note": "At or below its reorder level after orders"
    },
    {
     "what": "",
@@ -948,7 +948,7 @@
     "value": {
      "count": 802
     },
-    "note": ""
+    "note": "At or below its reorder level after orders"
    },
    {
     "what": "",
@@ -964,7 +964,7 @@
     "value": {
      "count": 100
     },
-    "note": ""
+    "note": "At or below its reorder level after orders"
    },
    {
     "what": "",
@@ -975,6 +975,80 @@
     "note": ""
    }
   ],
+  "page": {
+   "id": "inventory"
+  },
+  "about": null
+ },
+ "low": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "low_stock",
+  "title": "Items low in stock",
+  "figure": {
+   "count": 3
+  },
+  "text": "After orders, these items are at or below their reorder level. The quantity beside each is what is left.",
+  "how": "What is left is what you have on hand, less what customers ordered and have not received yet, plus what you ordered from suppliers and have not received yet. An order that waits for a person does not count. The Inventory page shows the same list.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Corrugated box M",
+    "value": {
+     "count": 2774
+    },
+    "note": "",
+    "level": 2774
+   },
+   {
+    "what": "",
+    "label": "Ballpoint pens blue",
+    "value": {
+     "count": 1652
+    },
+    "note": "",
+    "level": 1652
+   },
+   {
+    "what": "",
+    "label": "Copy paper pallet",
+    "value": {
+     "count": 143
+    },
+    "note": "",
+    "level": 143
+   }
+  ],
+  "page": {
+   "id": "inventory"
+  },
+  "about": null
+ },
+ "low_after": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "low_stock",
+  "title": "أصناف مخزونها منخفض",
+  "figure": {
+   "count": 0
+  },
+  "text": "بعد الأوامر، لا يوجد صنف عند حد إعادة الطلب أو أقل.",
+  "how": "المتبقي هو المتوفر لديك، ناقص ما طلبه العملاء ولم يُسلَّم بعد، زائد ما طلبته من الموردين ولم يصل بعد. ولا يُحتسب أمر ينتظر قرار شخص. وتعرض صفحة المخزون القائمة نفسها.",
+  "rows": [],
   "page": {
    "id": "inventory"
   },

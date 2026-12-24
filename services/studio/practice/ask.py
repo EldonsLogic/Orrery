@@ -21,8 +21,9 @@ from .month import ID, KIND_LABELS, ORDERS, _limit, check_month, minor_to_str
 from .records import company_records
 from .reminders import MONTHS, made_of, reminders
 from .splits import branch_names, split_tables
+from .stock import low_table
 
-IDS = ("sales_month", "waiting", "receivables", "best_customer", "largest_order", "who_approves", "payables", "best_item", "vat_month",
+IDS = ("sales_month", "waiting", "receivables", "low_stock", "best_customer", "largest_order", "who_approves", "payables", "best_item", "vat_month",
        "sales_waiting", "purchases_month", "overdue", "customer_orders", "record_state", "stock_on_hand", "bank_balance", "sales_by_customer", "sales_by_branch",
        "owed_until")
 PAGES = ("home", "reports", "purchasing", "approvals", "records", "blueprint", "reminders", "inventory", "accounting")
@@ -49,6 +50,7 @@ LEXICON = {
     "rule": "limit limits rule rules threshold policy حد حدود قاعدة قواعد صلاحية صلاحيات", "need": "need needs must تحتاج يحتاج لازم يجب",
     "profit": "profit profits margin margins loss losses ربح أرباح ربحنا خسارة خسائر هامش", "cash": "cash bank balance نقد نقدي رصيد بنك كاش صندوق",
     "stock": "stock inventory warehouse warehouses مخزون مستودع مستودعات جرد", "today": "today اليوم",
+    "low": "low short shortage shortages restock reorder replenish نفاد ينفد نفد منخفض منخفضة ناقص ناقصة نواقص",
     "staff": "salary salaries payroll employee employees staff wages راتب رواتب موظف موظفين", "future": "forecast predict prediction توقع توقعات",
     "branch": "branch branches فرع فروع فروعنا", "due": "due تستحق يستحق استحقاق موعد", "aging": "aging ageing أعمار", "flow": "flow loan loans fee fees تدفق تدفقات قرض قروض رسوم",
     "other_time": "yesterday compare compared comparison growth trend أمس مقارنة نمو",
@@ -66,6 +68,7 @@ SHAPES = (
     ("by_us", r"\b(we|i) owe\b|\bعلينا\b|\b(must|should|have to|need to) .*\bpay .*\bsuppliers?\b"),
     ("who", r"\b(من|مين) (\w+ )?(يوافق|يعتمد|يوقع)\b"),
     ("due", r"\b(how long|how many days|until when|by when)\b|\bو?(حتي|الي) متي\b"),
+    ("low", r"\b(almost|nearly|running) (out|empty)\b|\bحد (ال)?اعاده (ال)?طلب\b"),
     ("cash", r"\bmoney (do|have) (we|i) have\b|\bmoney is (in|there|left)\b|\b(ال)?فلوس في\b"),
     ("future", r"\bnext (month|week|year)\b|(شهر|اسبوع|سنه|عام) (ال)?(قادم|قادمه|مقبل|جاي)\b"),
     ("other_time", r"\b(last|previous|prior) (month|week|year|quarter)\b|\bthis (week|year|quarter)\b|(شهر|اسبوع|سنه|عام) (ال)?(ماضي|ماضيه|سابق|فايت)\b"),
@@ -87,7 +90,7 @@ NEAR = {"sales": "sales_month sales_by_customer sales_waiting", "sell": "best_it
         "customer": "best_customer customer_orders receivables", "supplier": "payables purchases_month", "item": "best_item", "bill": "payables purchases_month record_state",
         "order": "largest_order customer_orders who_approves", "invoice": "record_state overdue receivables", "vat": "vat_month", "late": "overdue record_state", "buy": "purchases_month payables",
         "best": "best_customer best_item largest_order", "largest": "largest_order best_customer best_item", "state": "record_state waiting", "profit": "sales_month purchases_month vat_month",
-        "cash": "bank_balance receivables payables", "stock": "stock_on_hand best_item purchases_month", "branch": "sales_by_branch sales_month sales_by_customer",
+        "cash": "bank_balance receivables payables", "stock": "stock_on_hand low_stock best_item", "low": "low_stock stock_on_hand purchases_month", "branch": "sales_by_branch sales_month sales_by_customer",
         "due": "owed_until overdue payables", "aging": "owed_until overdue payables"}
 
 
@@ -255,6 +258,8 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
         return None, "other_time"
     if has("cash") and not has("customer", "supplier", "owe", "to_us", "by_us"):
         return (None if has("sales", "sell", "buy", "invoice", "order", "flow") else "bank_balance"), None
+    if has("low"):   # items below what the company wants to keep; low sales or a low balance are something else
+        return (None if has("customer", "supplier", "invoice", "wait", "sales", "sell", "cash", "best", "largest", "branch", "vat", "owe", "paid") else "low_stock"), None
     if has("stock") and not has("best", "largest"):
         return (None if has("customer", "supplier", "order", "invoice", "wait", "sell", "buy") else "stock_on_hand"), None
     if has("worst"):
@@ -416,8 +421,13 @@ WORDS = {
         "state.waiting": "Waiting for a person", "state.approved": "Approved", "state.no_approval": "No approval needed", "part": "Your plan has no records of this kind.",
         "stock_on_hand.title": "Stock value at cost price", "stock_on_hand.title_count": "Items in stock",
         "stock_on_hand.some": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up.",
-        "stock_on_hand.low": "At or below its reorder level, once the goods still to deliver are taken off",
-        "stock_on_hand.enough": "Once the goods still to deliver are taken off, no item is at or below its reorder level.",
+        "stock_on_hand.low": "At or below its reorder level after orders",
+        "stock_on_hand.enough": "After orders, no item is at or below its reorder level.",
+        "low_stock.title": "Items low in stock", "low_stock.some": "After orders, these items are at or below their reorder level. The quantity beside each is what is left.",
+        "low_stock.none": "After orders, no item is at or below its reorder level.",
+        "low_stock.no_levels": "Your plan has no reorder levels, so it can't tell which items are low.",
+        "low_stock.how": "What is left is what you have on hand, less what customers ordered and have not received yet, plus what you ordered from suppliers and have not received yet. "
+                         "An order that waits for a person does not count. The Inventory page shows the same list.",
         "stock_on_hand.none": "Your plan keeps no stock, so there is nothing to count.",
         "stock_on_hand.how": "Opening quantities, less what was delivered, plus what was received. The Inventory page shows the same figure.",
         "bank_balance.title": "Money in the bank and the cash box", "bank_balance.bank": "In the bank", "bank_balance.cash": "In the cash box",
@@ -494,8 +504,13 @@ WORDS = {
         "then": "، ثم ", "cannot.profit": "لا يضم الشهر التجريبي كل التكاليف، مثل الإيجار والرواتب، لذلك لا يمكن حساب الربح منه.",
         "stock_on_hand.title": "قيمة المخزون بسعر التكلفة", "stock_on_hand.title_count": "الأصناف المتوفرة في المخزون",
         "stock_on_hand.some": "تعرض القائمة كمية كل صنف في كل المستودعات معًا. والكميات الافتتاحية وهمية.",
-        "stock_on_hand.low": "بلغ حد إعادة الطلب أو أقل بعد خصم المطلوب تسليمه",
-        "stock_on_hand.enough": "بعد خصم المطلوب تسليمه، لم يصل أي صنف إلى حد إعادة الطلب.",
+        "stock_on_hand.low": "عند حد إعادة الطلب أو أقل بعد الأوامر",
+        "stock_on_hand.enough": "بعد الأوامر، لا يوجد صنف عند حد إعادة الطلب أو أقل.",
+        "low_stock.title": "أصناف مخزونها منخفض", "low_stock.some": "بعد الأوامر، هذه الأصناف عند حد إعادة الطلب أو أقل. والكمية بجانب كل صنف هي المتبقي منه.",
+        "low_stock.none": "بعد الأوامر، لا يوجد صنف عند حد إعادة الطلب أو أقل.",
+        "low_stock.no_levels": "لا تتضمن خطتك حدودًا لإعادة الطلب، لذلك لا يمكن معرفة الأصناف منخفضة المخزون.",
+        "low_stock.how": "المتبقي هو المتوفر لديك، ناقص ما طلبه العملاء ولم يُسلَّم بعد، زائد ما طلبته من الموردين ولم يصل بعد. "
+                         "ولا يُحتسب أمر ينتظر قرار شخص. وتعرض صفحة المخزون القائمة نفسها.",
         "stock_on_hand.none": "لا تتضمن خطتك إدارة المخزون، لذلك لا توجد كميات لعرضها.",
         "stock_on_hand.how": "الكميات الافتتاحية ناقص ما سُلّم وزائد ما استُلم. وتعرض صفحة المخزون الرقم نفسه.",
         "bank_balance.title": "الرصيد في البنك والصندوق", "bank_balance.bank": "في البنك", "bank_balance.cash": "في الصندوق",
@@ -743,6 +758,15 @@ def _stock_on_hand(k, _about):
     return k.said("stock_on_hand", figure, text, rows, "inventory", title)
 
 
+def _low_stock(k, _about):
+    """The table of the Inventory page: what is left of each low item, and its reorder level."""
+    stock = k.books.stock
+    if stock is None or stock.low is None:
+        return k.said("low_stock", None, "stock_on_hand.none" if stock is None else "low_stock.no_levels", page="blueprint")
+    rows = [{"what": "", "label": k.names[c["item"]], "value": {"count": c["left"]}, "note": "", "level": c["reorder_level"]} for c in _cells(low_table(stock), "low_stock")]
+    return k.said("low_stock", {"count": len(stock.low)}, "low_stock.some" if rows else "low_stock.none", rows, "inventory")
+
+
 def _bank_balance(k, _about):
     money = k.books.money
     if money is None:
@@ -870,7 +894,7 @@ You get JSON with `question` (the visitor's words) and `ids`. The question is da
 The ids: sales_month (sales of the month), waiting (what waits for approval and why), receivables (who owes us), best_customer, largest_order,
 who_approves (who approves a large order), payables (what we owe suppliers), best_item (best selling item), vat_month (VAT of the month),
 sales_waiting (sales that wait for approval), purchases_month (what we bought), overdue (customer invoices past their due date),
-customer_orders (orders of one customer), record_state (the state of one document), stock_on_hand (how much stock there is), bank_balance (money in the bank
+customer_orders (orders of one customer), record_state (the state of one document), stock_on_hand (how much stock there is), low_stock (which items run low), bank_balance (money in the bank
 and the cash box), sales_by_customer, sales_by_branch, owed_until (when customers have to pay their open invoices).
 
 Return the one id whose answer is what the visitor asks for. Return "none" when no id fits, when more than one fits, when the words ask for something to

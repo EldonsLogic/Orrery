@@ -89,9 +89,10 @@ def _rigid(name: str) -> bool:
 
 
 def _plain(value):
-    """The value rebuilt from JSON's own types, so that no object of the agent outlives its run. What JSON cannot hold
-    raises here, inside the agent's run, and is the agent's failure."""
-    return json.loads(json.dumps(value))
+    """The value rebuilt from JSON's own types, so that no object of the agent outlives its run. What strict JSON in
+    UTF-8 cannot hold (also NaN, Infinity and half a surrogate pair, which Python lets through) raises here, inside the
+    agent's run, and is the agent's failure."""
+    return json.loads(json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8"))
 
 
 def _ctx_functions(token: str):
@@ -192,7 +193,10 @@ class _TickTime:
 
 class _Meter:
     """Private wrapper around the port: forces taint, attributes committed cost to this run, enforces the deadline and
-    the kill switch."""
+    the kill switch. A run is open until its agent has returned: work the agent left running gets no draft and no model
+    call through after that. `_door` guards this and is held for these few lines only, never while something that may
+    hang is asked (the port, the audit, the switch, the clock, what the agent hands over). It lets its own thread in
+    again: Python may drop an object of the agent there, and the `__del__` of that object may take a step."""
 
     def __init__(self, port, sch: Schedule, run_id: str, times: _TickTime, began, gate: RunGate):
         self._port, self._sch, self._run_id, self._times = port, sch, run_id, times
@@ -200,6 +204,8 @@ class _Meter:
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
         self.over: str | None = None                              # the code of the first wrong time
         self._told: dict = {}                                     # id of a step's refusal -> (weak ref, code, detail)
+        self._door, self._closed, self._out = threading.RLock(), False, 0    # `_out`: model calls that have not ended
+        self.interrupted = False                                  # set by the Ctrl-C handler, which may take no lock
 
     def _tell(self, exc, code: str, detail: str = ""):
         self._told[id(exc)] = weakref.ref(exc), code, detail
@@ -226,11 +232,33 @@ class _Meter:
         """Around every step of the run: in time, and neither switched off nor without a good grant right now."""
         _refuse_if_stopped(self._gate, self.check_deadline())
 
+    def _refuse_if_over(self) -> None:
+        """Under the door, the last thing before a step takes effect."""
+        if self._closed or self.interrupted:
+            raise self.refuse("run_failed")
+
+    def close(self) -> None:
+        """The agent has returned. A call still out may hang, so nobody waits for it: what it costs is not known, and
+        the run settles at the full hold."""
+        with self._door:
+            self._closed = True
+            self.unattributed = self.unattributed or self._out > 0
+
+    def keep(self, drafts: list, draft: dict) -> None:
+        with self._door:
+            self._refuse_if_over()
+            if len(drafts) >= MAX_DRAFTS:
+                raise ScheduleRefused("run_failed", "too many drafts")
+            drafts.append(draft)
+
     def complete(self, request: dict) -> dict:
         request = _mask_blocks(_plain(dict(request, thread_tainted=True)))   # unreadable: the agent's own failure
         self.check_step()                                         # after it: reading the request may take long (D-6)
-        self.calls += 1
         before, charged = self._seen(), True
+        with self._door:
+            self._refuse_if_over()
+            self.calls += 1
+            self._out += 1
         try:
             reply = copy.deepcopy(self._port.complete(request))
         except ModelCallRefused as exc:
@@ -240,6 +268,8 @@ class _Meter:
             raise self.refuse("platform_unavailable") from exc
         finally:
             self._attribute(before, charged)
+            with self._door:
+                self._out -= 1                                    # only now: its cost is booked
         self.check_step()                                         # stopped during the call: the reply is not handed over
         return reply
 
@@ -263,7 +293,9 @@ class _Meter:
             return
         if any(not _int(c, 0, MAX_CAP) for c in costs) or (charged and not costs):
             self.unattributed = True      # settle at the full hold (F1, F6)
-        self.cost += sum(c for c in costs if _int(c, 0, MAX_CAP))
+        cost = sum(c for c in costs if _int(c, 0, MAX_CAP))
+        with self._door:                                          # calls of several threads may end at once
+            self.cost += cost
         if new and isinstance(new[-1].get("trace"), dict):
             self.last_trace = {k: v for k, v in new[-1]["trace"].items() if k in ("model_id", "prompt_version")}
 
@@ -772,12 +804,12 @@ class Scheduler:
         """The only place where the agent's code runs. Whatever leaves it is judged here, by its real type and identity,
         and goes on as a refusal made here: outside, nothing asks an object of the agent anything (an attribute, a hash
         or a copy could raise a stop signal). A Ctrl-C under Python's own handler is told from a KeyboardInterrupt that
-        the agent raises by the signal itself: it announces the stop, and it stops the program whatever the agent does
-        with it."""
-        heard, ended = [], None
+        the agent raises by the call of that handler: it announces the stop, this run gets no further step, and the program
+        stops whatever the agent does with it."""
+        ended = None
 
         def ctrl_c(signum, frame):
-            heard.append(signum)
+            meter.interrupted = True
             self.announce_stop()
             signal.default_int_handler(signum, frame)
         listen = signal.getsignal(signal.SIGINT) is signal.default_int_handler
@@ -801,7 +833,7 @@ class Scheduler:
         finally:
             if listen:
                 signal.signal(signal.SIGINT, signal.default_int_handler)
-        if heard:
+        if meter.interrupted:
             log.error("Ctrl-C while schedule %s ran: the program stops, and no further run starts here", sid)
             raise KeyboardInterrupt
         if ended is not None:
@@ -871,15 +903,14 @@ class Scheduler:
                 meter.check_step()
                 if not isinstance(tool, str) or tool not in sch.tools:
                     raise meter.refuse("tool_not_allowed")
-                if len(drafts) >= MAX_DRAFTS:
-                    raise ScheduleRefused("run_failed", "too many drafts")
-                drafts.append({"tool": tool, "args": args, "tainted": True})
+                meter.keep(drafts, {"tool": tool, "args": args, "tainted": True})
             token = secrets.token_hex(16)
             _RUNS[token] = {"caller": caller, "complete": meter.complete, "draft": draft}
             try:
                 self._run_agent(agent, RunContext(run_id, *_ctx_functions(token)), meter, sid)
             finally:
                 _RUNS.pop(token, None)
+                meter.close()                                     # first: the end of the run is judged on what is there
             meter.check_deadline()
             self._check_tools(sch)                                # re-check every draft at the end, too
             meter.check_step()                                    # stopped mid-run: no drafts reach the queue
@@ -889,17 +920,18 @@ class Scheduler:
                 raise ScheduleRefused("schedule_changed")
             if any(not isinstance(d, dict) or d.get("tool") not in sch.tools for d in drafts):
                 raise ScheduleRefused("tool_not_allowed")
-            drafts = [{"tool": d["tool"], "args": d.get("args"), "tainted": True} for d in drafts]
+            final = tuple({"tool": d["tool"], "args": d.get("args"), "tainted": True} for d in drafts)
             cost = meter.settled()
-            for d in drafts:
+            for d in final:
                 self._audit("agent.tool_proposed", sch, None, meter, run_id=run_id, slot=slot, tool=d["tool"], tainted=True)
-            self._audit("agent.run_completed", sch, None, meter, run_id=run_id, slot=slot, cost=cost, drafts=len(drafts),
+            self._audit("agent.run_completed", sch, None, meter, run_id=run_id, slot=slot, cost=cost, drafts=len(final),
                         overrun=cost > sch.run_cap, tainted=True)
             with self._lock:
                 self._fails.pop(sid, None)
-            return RunRecord(run_id, sid, slot, "completed", cost=cost, drafts=tuple(drafts))
+            return RunRecord(run_id, sid, slot, "completed", cost=cost, drafts=final)
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
-            code, detail = (exc.code, exc.detail) if isinstance(exc, ScheduleRefused) else ("run_failed", "")
+            interrupted = "interrupted" if isinstance(exc, HARD_STOP) else ""    # for the host to count (ADR item 7)
+            code, detail = (exc.code, exc.detail) if isinstance(exc, ScheduleRefused) else ("run_failed", interrupted)
             cut_off = None                                        # the stop signal that ended the look below
             if meter is not None and gate.stop is None and not isinstance(exc, HARD_STOP):
                 try:
@@ -909,7 +941,7 @@ class Scheduler:
             if gate.stop is not None:                             # whatever the agent raised after it was stopped
                 code, detail = gate.stop
             elif meter is not None and meter.over is not None:    # the same for a wrong time
-                code, detail = meter.over, ""
+                code, detail = meter.over, interrupted
             cost = meter.settled() if meter is not None else 0
             try:
                 self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,

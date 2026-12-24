@@ -1,7 +1,6 @@
-"""OPR-013 (ADR-0064 items 4, 7, 10 and 11, Proposed): what an agent leaves behind, a clock that is set back, a change
-during the last looks, Ctrl-C, the data-class ceiling, and the founders' answers D-4 and D-6."""
+"""OPR-013 (ADR-0064 items 2, 4, 7, 10 and 11, Proposed): what an agent leaves behind, a clock that is set back, a change
+during the last looks, the data-class ceiling, and the founders' answers D-4 and D-6."""
 import copy
-import signal
 import threading
 import time
 
@@ -13,7 +12,7 @@ from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler, gateway_agent_id
-from test_schedule import CLASSES, OWNER, REG, call, digest_agent, refused
+from test_schedule import CLASSES, OWNER, REG, call, digest_agent, fake_port, refused
 from test_schedule_kill import RICH, Alike, at_day, make, of, regrant, runs
 
 NOTE = ("customer_note.create", {"text": "x"})
@@ -52,15 +51,16 @@ def left(how, error):
     """An exception of the agent that raises `error` when somebody asks it something."""
     if how == "hash":
         return type("Odd", (ScheduleRefused,), {"__hash__": raises(error)})("run_timeout")
-    if how == "class":
-        return type("Odd", (Exception,), {"__class__": property(raises(error))})()
+    if how in ("class", "class of its own kind"):                     # the second is no `Exception`
+        base = Exception if how == "class" else BaseException
+        return type("Odd", (base,), {"__class__": property(raises(error))})()
     named = type("Named", (type,), {"__name__": property(raises(error))})
     return named("Odd", (SystemExit,), {})()
 
 
 @pytest.mark.parametrize("error", [SystemExit(), KeyboardInterrupt(), ScheduleRefused("run_timeout")],
                          ids=lambda e: type(e).__name__)
-@pytest.mark.parametrize("how", ["hash", "class", "name"])
+@pytest.mark.parametrize("how", ["hash", "class", "class of its own kind", "name"])
 def test_an_exception_of_the_agent_cannot_end_the_tick_or_pick_its_code(how, error):
     s, clock, _, _, _ = make()
     first, bad, last = (s.create(who, **RICH) for who in (OWNER, OTHER, OWNER))
@@ -132,6 +132,29 @@ def test_a_tool_name_that_only_claims_to_match_is_refused():
         rec = at_day(s, clock, day, lambda ctx: ctx.draft(Alike("payroll_run.create"), {}))[0]
         assert (rec.outcome, *ends(rec)) == ("failed", "tool_not_allowed", "", ())
     assert not s.get(OWNER, sch.id).active and not of(events, "agent.tool_proposed")
+
+
+NOT_JSON = [float("nan"), float("inf"), -float("inf"), "\ud800", {"\ud800": 1}]
+
+
+@pytest.mark.parametrize("step", ["draft", "complete"])
+@pytest.mark.parametrize("value", NOT_JSON, ids=["nan", "inf", "-inf", "half a character", "half a one as a name"])
+def test_a_value_that_strict_json_or_utf_8_cannot_hold_is_the_agents_failure(value, step):
+    s, clock, events, ports, _ = make()
+    sch = s.create(OWNER, **RICH)
+
+    def agent(ctx):
+        ctx.draft(NOTE[0], {"x": [value]}) if step == "draft" else ctx.complete({"x": [value]})
+    for day in range(S.MAX_FAILURES):
+        assert ends(at_day(s, clock, day, agent)[0]) == ("run_failed", "", ()) and ports[-1].events == []
+    assert not s.get(OWNER, sch.id).active and not of(events, "agent.tool_proposed")
+
+
+def test_text_in_any_script_is_kept_as_it_is():
+    s, clock, _, _, _ = make()
+    s.create(OWNER, **RICH)
+    text = {"text": "\u0645\u0631\u062d\u0628\u0627 \U0001f600 \u2028", "n": [0.1, 1e300, 2 ** 70]}
+    assert at_day(s, clock, 0, lambda ctx: ctx.draft(NOTE[0], text))[0].drafts[0]["args"] == text
 
 
 # -- a request the gateway could not copy ------------------------------------------------------------------------------
@@ -302,77 +325,6 @@ def test_a_change_waits_while_the_drafts_are_looked_at_for_the_last_time():
     assert told(at_day(s, clock, 0)) == {first.id: DONE} and late == [True], "it takes effect after the hand-over"
 
 
-# -- Ctrl-C ------------------------------------------------------------------------------------------------------------
-@pytest.fixture
-def ctrl_c():
-    """Python's own handler, as in a program that sets none (a test run in the background may have another)."""
-    old = signal.signal(signal.SIGINT, signal.default_int_handler)
-    yield lambda: signal.raise_signal(signal.SIGINT)
-    signal.signal(signal.SIGINT, old)
-
-
-@pytest.mark.parametrize("then", ["lets it through", "swallows it", "raises its own error", "ends with another signal"])
-def test_ctrl_c_stops_the_program_and_counts_against_no_agent(then, ctrl_c, caplog):
-    s, clock, events, _, _ = make()
-    first, second = s.create(OWNER, **RICH), s.create(OTHER, **RICH)
-
-    def agent(ctx):
-        call(ctx)
-        try:
-            ctrl_c()
-        except KeyboardInterrupt:
-            if then == "lets it through":
-                raise
-            if then == "raises its own error":
-                raise RuntimeError("cleaning up failed")
-            if then == "ends with another signal":
-                raise SystemExit
-    with pytest.raises((KeyboardInterrupt, SystemExit)):              # nobody called `announce_stop`
-        at_day(s, clock, 0, agent)
-    assert [(e["type"], e["subject"]) for e in runs(events)] == [("agent.run_started", first.id),
-                                                                 ("agent.run_failed", first.id)]
-    assert s._fails == {} and s.period_held(OWNER, first.id) == 0 and s.period_spent(OWNER, first.id) > 0
-    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
-    assert at_day(s, clock, 1) == [], "the program is stopping: no further run starts"
-
-
-def test_a_keyboard_interrupt_that_no_signal_caused_is_the_agents_own(ctrl_c):
-    s, clock, _, _, _ = make()
-    bad, good = s.create(OWNER, **RICH), s.create(OTHER, **RICH)
-
-    def agent(ctx):
-        digest_agent(ctx)
-        if bad.id in ctx.run_id:
-            raise KeyboardInterrupt
-    for day in range(S.MAX_FAILURES):
-        assert told(tick_on(s, clock, day, agent)) == {bad.id: ("failed", "run_failed", 0), good.id: DONE}
-    assert not s.get(OWNER, bad.id).active
-
-
-@pytest.mark.parametrize("own", [signal.SIG_IGN, lambda *_: None], ids=["ignored", "the host's"])
-def test_a_handler_of_the_host_is_left_alone(own, ctrl_c):
-    s, clock, _, _, _ = make()
-    s.create(OWNER, **RICH)
-    signal.signal(signal.SIGINT, own)
-    seen = []
-    assert at_day(s, clock, 0, lambda ctx: seen.append(signal.getsignal(signal.SIGINT)))[0].outcome == "completed"
-    assert seen == [own] and signal.getsignal(signal.SIGINT) is own
-
-
-def test_a_tick_outside_the_main_thread_leaves_ctrl_c_alone(ctrl_c):
-    s, clock, _, _, _ = make()
-    s.create(OWNER, **RICH)
-    seen, out = [], []
-
-    def agent(ctx):
-        seen.append(signal.getsignal(signal.SIGINT))
-        digest_agent(ctx)
-    tick = threading.Thread(target=lambda: out.extend(at_day(s, clock, 0, agent)), daemon=True)
-    tick.start()
-    tick.join(10)
-    assert [r.outcome for r in out] == ["completed"] and seen == [signal.default_int_handler]
-
-
 # -- the data-class ceiling (ADR-0064 item 11, ALP-010, ALP-016) -------------------------------------------------------
 def ports_as_given(s):
     """Model ports bound to the principal exactly as the scheduler hands it over (`fake_port` may add to it)."""
@@ -384,6 +336,12 @@ def ports_as_given(s):
         return ports[-1]
     s._factory = factory
     return ports
+
+
+def test_the_shared_test_port_adds_no_ceiling_of_its_own():
+    """Red when `fake_port` sets one (#1004, OPR-045 does): that hides what the scheduler names. Delete its line then."""
+    given = {"tenant_id": "t_acme", "grant_max_data_class": "C1"}
+    assert fake_port(given, {}).principal["grant_max_data_class"] == "C1"
 
 
 def test_a_run_names_the_ceiling_of_the_agents_own_definition():

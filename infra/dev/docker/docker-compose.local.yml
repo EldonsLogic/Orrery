@@ -35,6 +35,15 @@ x-engine-build: &engine_build # keep in step with the engine service (a test com
   networks: [data, redis_internal]
 
 services:
+  # The headless database flags plus one packet size for the server, the dump and the load (foundation_recovery.PACKET).
+  mariadb:
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --skip-innodb-read-only-compressed
+      - --max-allowed-packet=1G
+
   # Liveness only: the anonymous ping through the WSGI guard (the image has no curl). It fails until the site
   # exists; foundation.py creates the site, then waits for this.
   engine:
@@ -44,9 +53,11 @@ services:
       timeout: 6s
       retries: 4
       start_period: 60s
+      start_interval: 3s
 
   # One worker for the default, short and long queues, through the entrypoint's SEC-021 `worker` command.
-  # Healthy while this container's worker is registered in the queue Redis. The real job test is `status`.
+  # Healthy while its worker process runs (so the entrypoint has finished) and is registered in the queue Redis;
+  # a registration alone could be left by a killed worker. The real job test is `status`.
   worker:
     <<: *engine_build
     command: ["worker"]
@@ -54,11 +65,12 @@ services:
     stop_grace_period: 60s # let a running job finish before the stop
     mem_limit: 1536m # idle 68 MiB (docker stats, INF-019 run); each job forks from it and reports can take hundreds of MiB
     healthcheck:
-      test: ["CMD", "env/bin/python", "-c", "import json, socket, redis, rq; r = redis.Redis.from_url(json.load(open('sites/common_site_config.json'))['redis_queue'], socket_timeout=3); assert any(w.hostname == socket.gethostname() for w in rq.Worker.all(connection=r))"]
+      test: ["CMD", "env/bin/python", "-c", "import glob, json, socket, redis, rq; assert any(b'frappe\\0worker' in open(p, 'rb').read() for p in glob.glob('/proc/[0-9]*/cmdline')); r = redis.Redis.from_url(json.load(open('sites/common_site_config.json'))['redis_queue'], socket_timeout=3); assert any(w.hostname == socket.gethostname() for w in rq.Worker.all(connection=r))"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 60s
+      start_interval: 3s
 
   # Exactly one scheduler: its lock file sits in this container, so a second copy would not be stopped.
   # Started through run_bench_command so the SEC-021 sinks load first. init: the sleeping Python gets SIGTERM.
@@ -74,3 +86,4 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+      start_interval: 3s

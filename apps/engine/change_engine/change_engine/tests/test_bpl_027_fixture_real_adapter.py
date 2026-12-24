@@ -29,6 +29,7 @@ from change_engine.adapter.mapping import (
     BLUEPRINT_TO_FRAPPE_FIELDTYPE,
     ENGINE_NAME_PREFIX,
     _sanitize_custom_fieldname,
+    is_contract_mapped_entity,
     engine_role_name,
     engine_state_name,
     entity_to_doctype,
@@ -166,8 +167,44 @@ def without_unenforceable_constraints(bp: dict) -> dict:
     return bp
 
 
+def without_unbuilt(bp: dict) -> dict:
+    """BPL-033: the engine backend refuses what it would only half build (`unbuilt_definition_reason`): inline relations
+    on an entity with no contract mapping (an 0.1.0 or 0.3.0 artifact carries the fixture's child tables there, and no
+    adapter creates them: credit_note, sales_quote, stock_transfer) and a report with no entity (stock_on_hand: its metric
+    is not bound to an engine report). Adapted in memory like the attachment type above, until the adapter builds child
+    tables on its own types and a stock report binding exists: such relations are dropped and such a report is removed with every
+    reference to it. Relations on mapped built-in types stay (still open in BPL-033)."""
+    bp = copy.deepcopy(bp)
+    for ent in bp["entities"]:
+        if not is_contract_mapped_entity(ent["id"]):
+            ent.pop("relations", None)
+    gone = {r["id"] for r in bp["reports"] if not r.get("entity")}
+    bp["reports"] = [r for r in bp["reports"] if r["id"] not in gone]
+
+    def scrub(node):
+        if isinstance(node, dict):
+            for key, val in node.items():
+                if key == "reports" and isinstance(val, list) and all(isinstance(x, str) for x in val):
+                    node[key] = [x for x in val if x not in gone]
+                else:
+                    scrub(val)
+        elif isinstance(node, list):
+            for val in node:
+                scrub(val)
+
+    scrub(bp)
+    return bp
+
+
+# The raw fixture's steps the plan refuses as unsupported_value_type, in plan order (BPL-033, Eldon's change 3 on #917):
+# purchase_invoice for its attachment field, credit_note, sales_quote and stock_transfer for their inline child tables on
+# an own type, stock_on_hand for its missing entity. The offline twin is in test_bpl_033_nothing_ignored.
+RAW_FIXTURE_REFUSED = ["/entities/credit_note", "/entities/purchase_invoice", "/entities/sales_quote",
+                       "/entities/stock_transfer", "/reports/stock_on_hand"]
+
+
 def apply_ready(bp: dict) -> dict:
-    return without_unenforceable_constraints(without_attachments(bp))
+    return without_unbuilt(without_unenforceable_constraints(without_attachments(bp)))
 
 
 def with_unmapped_builtin_role(bp: dict) -> dict:
@@ -863,7 +900,7 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self.assertEqual(raw["verdict"], "rejected")
         bad = [s for s in raw["steps"] if s["disposition"] != "ok" and s.get("reasonCode") == "unsupported_value_type"]
         seqs = {s["seq"]: s["pointer"] for s in self.art_raw["steps"]}
-        self.assertEqual([seqs[s["seq"]] for s in bad], ["/entities/purchase_invoice"])
+        self.assertEqual([seqs[s["seq"]] for s in bad], RAW_FIXTURE_REFUSED)
         self.state["provisioned"] = True
 
     def test_01b_plan_allows_mapped_purchasing_grants_and_refuses_unmapped_builtins(self) -> None:

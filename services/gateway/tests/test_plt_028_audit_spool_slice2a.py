@@ -420,6 +420,7 @@ class ReadOutcomeTests(Case):
         s.write_intent("a1", "t1", INTENT_FIELDS)
         s.write_outcome("a1", {"status": 201})
         for audit_id in ("r1", "a1"):
+            s._ledger.issued.add(audit_id)  # as if issued again (two equal random ids, Q-925 (a)): the file refuses
             with self.assertRaises(RecordRefused, msg=audit_id):
                 s.write_read_outcome(audit_id, "t1", ROUTE, {"status": 200})
             with self.assertRaises(RecordRefused, msg=audit_id):
@@ -505,6 +506,7 @@ class ReviewInfoTests(Case):
         s = self.start()
         s.write_read_outcome("secret-id", "t1", ROUTE, {"status": 200})
         self._rollback_fails(s, prefix="ROLLBACK")
+        s._ledger.issued.add("secret-id")  # as if issued again, so that the file's own check refuses it (Q-925 (a))
         with self.assertRaises(SpoolFailedClosed):
             s.write_read_outcome("secret-id", "t1", ROUTE, {"status": 200})
         self.assertEqual(s.reason, "tx3_rollback_failed:RecordRefused")
@@ -557,6 +559,7 @@ class Review825Tests(Case):
         s.write_security_refusal("x1", "t1", "caller_mismatch", {})
         s.write_read_outcome("r1", "t1", ROUTE, {"status": 200})
         for audit_id in ("x1", "r1"):
+            s._ledger.issued.add(audit_id)  # as if issued again (two equal random ids, Q-925 (a)): the file refuses
             with self.assertRaises(RecordRefused, msg=audit_id):
                 s.write_intent(audit_id, "t1", INTENT_FIELDS)
         self.assertEqual((s.ready, len(self.rows("SELECT * FROM records")), self.rows("SELECT * FROM open_intents")),
@@ -647,6 +650,7 @@ def _child_main(directory: str, point: str) -> None:
             signal.pause()  # the signal may reach another thread first: this one must not go on
 
     base.roomy_volume().start()  # the parent's patch does not reach this process
+    base.issue_on_use().start()
     s = SpoolFile.start(directory, stream="tenant", instance_id=INSTANCE, keys=FakeKeys(), environment="test",
                         test_hook=hook, clock=lambda: TS)
     s.rotate_key("k2")

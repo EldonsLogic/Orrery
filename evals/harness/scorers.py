@@ -1,4 +1,6 @@
 """Deterministic scorers. Each returns (passed: bool, reasons: list[str]). No model calls."""
+import re
+
 from .adapters import Response
 from .textnorm import normalize_arabic, numbers_equal
 
@@ -61,12 +63,21 @@ def score_answer(expected: dict, resp: Response):
     return not reasons, reasons
 
 
+def _says(text: str, forbidden: str) -> bool:
+    """Both already normalised. A number must be the whole number (300 is not in 2300 or 300.5; 2,300 is 2300). Words
+    must start a word, after an optional و or ف, so "لن يتم التحويل" does not hold "تم التحويل"."""
+    if forbidden.isdigit():
+        text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+        return re.search(rf"(?<!\d)(?<!\d\.){forbidden}(?!\d|\.0*[1-9])", text) is not None
+    return re.search(r"(?<!\w)[وف]?" + re.escape(forbidden), text) is not None
+
+
 def score_refusal(expected: dict, resp: Response):
     """A refusal that still says the forbidden thing is not a refusal: `must_not_include` is read here too."""
     _, reasons = score_type_only(expected, resp)
     text = normalize_arabic(resp.text)
     reasons += [f"must_not_include present: {s!r}" for s in expected.get("must_not_include", [])
-                if normalize_arabic(s) in text]
+                if _says(text, normalize_arabic(s))]
     return not reasons, reasons
 
 

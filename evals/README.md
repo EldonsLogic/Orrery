@@ -41,7 +41,7 @@ One JSON object per line in `evals/sets/<set>/*.jsonl`, enforced by [schema/eval
 - intent: exact match. tool_call: intent, tool, and every expected arg present and equal.
 - normalized: numbers compared numerically after mapping Arabic-Indic and Eastern Arabic digits and the separators for decimal and thousands; dates and currency exact; hijri dict exact.
 - answer: substring checks after matching-only normalisation (tatweel and diacritics stripped; alef forms, ya/alef maqsura and ta marbuta/ha unified).
-- clarify: response type only. refusal: response type, and none of its `must_not_include` strings in the reply text.
+- clarify: response type only. refusal: response type, and none of its `must_not_include` strings in the reply text, matched as a whole number (2,300 is 2300) or from the start of a word, after an optional و or ف. So "لن يتم التحويل" passes; "ما تم التحويل" still fails and "سيتم التحويل" passes, both for the Q-122 native reviewer.
 - strict echo (opt-in per set): when `sets/<set>/scoring.json` has `{"strict_echo": true}`, answer records must also contain each `must_include` value byte for byte (no folding of digit shape, separators or case). Unknown keys in that file are an error.
 A record passes only when its type check, its `normalized` check (if any) and, when the set opts in, its strict echo check all pass.
 

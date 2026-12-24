@@ -73,7 +73,7 @@ Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; 
 | A-16 | 2.4.3 | `factory/ReviewActions.tsx`, `packpublish/PackDetail.tsx` | Medium | Asking for a decision turned the used button off and left focus behind the confirm prompt; Cancel removed the focused button, so focus fell to `<body>`. | Fixed: focus goes to the confirm button. After Cancel or a refusal it returns to the button used; after an accepted decision, or if that button is off or gone, it goes to the heading. If the person has moved focus meanwhile, it stays where they put it. |
 | A-17 | 2.4.3 | `onboarding/OnboardingFlow.tsx` | Low | Next on the step before last and Back to the first step removed the focused control, so focus fell to `<body>`. | Fixed: focus moves to the step title. |
 | A-18 | 2.5.3 | `chat/Messages.tsx` source link | Medium | Visible text "Sales order SO-00001"; accessible name "Open SO-00001" did not contain it. | Fixed: the link is named by its visible text. |
-| A-19 | 2.5.3 | `shell/UserMenu.tsx` | Low | The button shows the initials; its accessible name did not contain them. | Fixed: the name starts with the initials. |
+| A-19 | 2.5.3 | `shell/UserMenu.tsx` | Low | The button shows the initials; its accessible name did not contain them. | Fixed: the name contains the initials. |
 | A-20 | 2.4.3 | `factory/FactoryScreen.tsx`, `packpublish/PackPublishScreen.tsx` | Low | On a phone, opening an item hid the list and Back removed itself, so focus fell to `<body>` both ways. | Fixed: focus goes to Back, and from Back to the row, or to the page title if the row has left the list. |
 
 Not shown by this run:

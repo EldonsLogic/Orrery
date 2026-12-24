@@ -8,6 +8,9 @@ import { messages, type Locale } from '../../i18n';
 import { FIXTURE_NOW } from '../../console/fixture';
 import type { StaffClaims } from '../../console/types';
 import { ConsoleProvider } from '../console/ConsoleProvider';
+import { fixturePort, type FactoryReviewPort } from '../../factory/port';
+import { FIXTURE_ME } from '../../packpublish/fixture';
+import { createFakePort, type PackPublishPort } from '../../packpublish/port';
 import { PackPublishScreen } from '../packpublish/PackPublishScreen';
 import { FactoryScreen } from './FactoryScreen';
 
@@ -60,5 +63,54 @@ describe.each(['en', 'ar'] as const)('list and detail focus (%s)', (l) => {
     expect(row.isConnected).toBe(false);
     await press(button(messages[l].console.factory.detail.back));
     expect(document.activeElement).toBe(document.querySelector('h1'));
+  });
+
+  // `later` answers every list call after the first; by default it never comes, so the used button is still there when the answer lands
+  const listOnce = <T,>(first: () => Promise<T>, later: () => Promise<T>) => { let n = 0; return () => (n++ === 0 ? first() : later()); };
+  const never = () => new Promise<never>(() => {});
+  const requests = (wait: Promise<void>, later: FactoryReviewPort['list'] = never) =>
+    <FactoryScreen port={{ list: listOnce(fixturePort.list, later), act: async () => { await wait; return { ok: true }; } }} />;
+  const packs = (wait: Promise<void>, later: PackPublishPort['list'] = never) => {
+    const port = createFakePort();
+    return <PackPublishScreen port={{ ...port, list: listOnce(port.list, later), signOff: async (id, role) => { await wait; return port.signOff(id, role); } }} />;
+  };
+  const down = async () => ({ ok: false as const, code: 'unavailable' });
+  describe.each([
+    ['component requests', requests, 'h3[tabindex="-1"]', async () => ({ ok: true as const, minTenants: 2, requests: [] }), messages[l].console.factory],
+    ['pack publishing', packs, 'h2[tabindex="-1"]', async () => ({ ok: true as const, me: FIXTURE_ME, drafts: [] }), messages[l].console.packs],
+  ] as const)('%s: an accepted decision', (_, screen, heading, empty, words) => {
+    const decide = async (later?: () => Promise<never>) => {
+      let answer!: () => void;
+      await mount(screen(new Promise<void>((r) => { answer = r; }), later), l);
+      await press(rows()[0]!);
+      await press(document.querySelector<HTMLElement>('section section button:not(:disabled)')!);
+      await press(document.querySelector<HTMLElement>('[data-testid="step-up"] button, [data-testid="confirm"] button')!);
+      return () => act(async () => answer());
+    };
+    it('moves focus to the heading', async () => {
+      await (await decide())();
+      expect(document.activeElement).toBe(document.querySelector(heading));
+    });
+    it('leaves focus where the person moved it meanwhile', async () => {
+      const answer = await decide();
+      act(() => rows()[1]!.focus());
+      await answer();
+      expect(document.activeElement).toBe(rows()[1]);
+    });
+    it('moves focus to the title when the item is no longer listed', async () => {
+      await (await decide(empty as () => Promise<never>))();
+      expect(document.activeElement).toBe(document.querySelector('h1'));
+    });
+    it('keeps focus through a failed reload and "try again", and Back still finds the row', async () => {
+      let up = false;
+      const all = screen === requests ? fixturePort.list : createFakePort().list;
+      await (await decide((async () => (up ? all() : down())) as () => Promise<never>))();
+      expect(document.activeElement).toBe(document.querySelector('h1'));
+      up = true;
+      await press(button(words.error.retry));
+      expect(document.activeElement).toBe(button(words.detail.back));
+      await press(button(words.detail.back));
+      expect(document.activeElement).toBe(rows()[0]);
+    });
   });
 });

@@ -18,6 +18,8 @@ The axe run covers CRM, inbox, projects, manufacturing, marketing, email builder
 ## Review fix round
 Review by claude-opus-5-6; its M1 to M5 and L1 to L4 applied by claude-sonnet-5-6: record title style, focus after a sign-off and after "Back to the list", label-in-name on the chat source link and user button, and stricter axe cases. Keyboard focus checked in Chromium, en and ar, 375 and 1280, light and dark.
 
+Fix round check by Claude Opus 5.6; its tested patch (focus after a decision, tests for it) and the A-19 wording taken in by claude-sonnet-5-6.
+
 ## Decisions
 - None
 

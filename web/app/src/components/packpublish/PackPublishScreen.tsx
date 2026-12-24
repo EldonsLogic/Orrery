@@ -37,6 +37,11 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
     opened.current = null;
     (row.isConnected ? row : title.current)?.focus();
   }, [selected]);
+  // A reload that fails, or no longer lists the open item, removes the detail that held focus.
+  useEffect(() => {
+    if (selected === null || load === 'loading' || (load.ok && load.drafts.some((x) => x.id === selected))) return;
+    if (document.activeElement === document.body) title.current?.focus();
+  }, [load, selected]);
 
   // Only the newest list call may set state, and none starts or lands after cleanup (also for reloads from a button or onDone).
   const loader = useMemo(() => createReloader(() => port.list(), setLoad), [port]);
@@ -57,7 +62,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
       return (
         <Alert tone="danger" title={t('error.title')}>
           <p>{te.has(load.code) ? te(load.code) : te('other')}</p>
-          <Button variant="secondary" onClick={() => { setLoad('loading'); reload(); }}>{t('error.retry')}</Button>
+          <Button variant="secondary" onClick={() => { title.current?.focus(); setLoad('loading'); reload(); }}>{t('error.retry')}</Button>
         </Alert>
       );
     const open = load.drafts.find((d) => d.id === selected) ?? null;
@@ -72,7 +77,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
                 const stage = stageOf(d);
                 return (
                   <li key={d.id}>
-                    <button type="button" className={styles.item} aria-current={d.id === selected ? 'true' : undefined} onClick={(e) => { opened.current = e.currentTarget; setSelected(d.id); }}>
+                    <button type="button" className={styles.item} aria-current={d.id === selected ? 'true' : undefined} ref={(el) => { if (el && d.id === selected) opened.current = el; }} onClick={() => setSelected(d.id)}>
                       <span className={styles.itemTop}>
                         <span className={styles.itemTitle}>{t(`countries.${d.country}`)}</span>
                         <bdi dir="ltr" className={styles.code}>{plainText(d.version, 40)}</bdi>

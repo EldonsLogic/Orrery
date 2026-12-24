@@ -39,6 +39,11 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
     opened.current = null;
     (row.isConnected ? row : title.current)?.focus();
   }, [selected]);
+  // A reload that fails, or no longer lists the open item, removes the detail that held focus.
+  useEffect(() => {
+    if (selected === null || load === 'loading' || (load.ok && load.requests.some((x) => x.id === selected))) return;
+    if (document.activeElement === document.body) title.current?.focus();
+  }, [load, selected]);
 
   const reload = useCallback(() => {
     let live = true;
@@ -71,7 +76,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
       return (
         <Alert tone="danger" title={t('error.title')}>
           <p>{te.has(load.code) ? te(load.code) : te('other')}</p>
-          <Button variant="secondary" onClick={() => { setLoad('loading'); reload(); }}>
+          <Button variant="secondary" onClick={() => { title.current?.focus(); setLoad('loading'); reload(); }}>
             {t('error.retry')}
           </Button>
         </Alert>
@@ -96,7 +101,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
             <ul className={styles.list} aria-label={t('list.caption')}>
               {rows.map((r) => (
                 <li key={r.id}>
-                  <button type="button" className={styles.item} aria-current={r.id === selected ? 'true' : undefined} onClick={(e) => { opened.current = e.currentTarget; setSelected(r.id); }}>
+                  <button type="button" className={styles.item} aria-current={r.id === selected ? 'true' : undefined} ref={(el) => { if (el && r.id === selected) opened.current = el; }} onClick={() => setSelected(r.id)}>
                     <span className={styles.itemTop}>
                       <bdi dir="ltr">{plainText(r.id, 40)}</bdi>
                       <Badge tone={statusTone(r.status)}>{t.has(`status.${r.status}`) ? t(`status.${r.status}`) : plainText(r.status, 40)}</Badge>

@@ -290,23 +290,3 @@ def aged_discrepancies(entries: list[dict], now: int, max_age_seconds: int) -> l
                 since.pop(f"engine:{e['engine_ref']}", None)
     return [{"key": k, "result": latest[k]["result"], "since": t, "age": now - t}
             for k, t in sorted(since.items()) if now - t > max_age_seconds]
-
-
-def run_nightly(jobs: Iterable[tuple[str, str, str, Callable[[], int]]],
-                on_alert: Callable[[str, dict], None]) -> dict[tuple[str, str, str], str]:
-    """Run each (tenant, account, module) job on its own: one failing, or a failing alert channel, never stops
-    the others. Replaced by `scheduler.Scheduler.tick` (lease, fence, run ledger); not for new callers, and removed
-    with its tests in a later slice."""
-    status = {}
-    for tenant_id, account, module, job in jobs:
-        try:
-            job()
-            status[(tenant_id, account, module)] = "ok"
-        except Exception as exc:
-            status[(tenant_id, account, module)] = "failed"
-            try:
-                on_alert("job_failed", {"tenant_id": tenant_id, "account": account, "module": module,
-                                        "error": type(exc).__name__})
-            except Exception:
-                status[(tenant_id, account, module)] = "failed_alert_lost"
-    return status

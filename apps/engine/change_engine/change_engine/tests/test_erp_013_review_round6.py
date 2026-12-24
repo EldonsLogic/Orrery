@@ -153,18 +153,18 @@ def test_ordinary_ascii_codes_clean_links_and_arabic_names_still_pass(backend):
     datasets = {
         "Customer": [{
             "customer_code": "CUST-01",
-            "customer_name": "\u200fشركة النور\u200e للتجارة",
+            "customer_name": "شركة النور للتجارة",
             "customer_group": "All Customer Groups",
             "territory": "الرياض",
         }],
         "Supplier": [{
             "supplier_code": "SUP-01",
-            "supplier_name": "\u061cمورد الخليج",
+            "supplier_name": "مورد الخليج",
             "supplier_group": "موردون محليون",
         }],
         "Item": [{
             "item_code": "SKU-100",
-            "item_name": "صنف\u200c قياسي",
+            "item_name": "صنف قياسي",
             "item_group": "البضائع",
             "stock_uom": "Nos",
         }],
@@ -183,18 +183,18 @@ def test_ordinary_ascii_codes_clean_links_and_arabic_names_still_pass(backend):
     assert apply(importer, source)["status"] == "applied"
     stored = {r["entity"]: r["row"] for r in backend.records("tenant-a", "Synthetic Trading")
               if r["entity"] in ("Customer", "Supplier", "Item")}
-    assert stored["Customer"]["customer_name"] == "\u200fشركة النور\u200e للتجارة"
+    assert stored["Customer"]["customer_name"] == "شركة النور للتجارة"
     assert stored["Customer"]["territory"] == "الرياض"
-    assert stored["Supplier"]["supplier_name"] == "\u061cمورد الخليج"
-    assert stored["Item"]["item_name"] == "صنف\u200c قياسي"
+    assert stored["Supplier"]["supplier_name"] == "مورد الخليج"
+    assert stored["Item"]["item_name"] == "صنف قياسي"
     # Formula prefixes on strict fields still return IMP-FORMULA, not IMP-SCHEMA.
     refuses(importer, batch({"Customer": [{"customer_code": " =SUM(1)"}]}), "IMP-FORMULA")
     refuses(importer, batch({"Customer": [{"customer_code": "＝1+1"}]}), "IMP-FORMULA")
-    # Name-only masters differing only by a format mark still collide as IMP-DUPLICATE.
+    # A name-only master twin carrying a format mark is refused by the mark (Q-556).
     refuses(importer, batch({"Customer": [
         {"customer_name": "شركة الفجر"},
         {"customer_name": "شركة الفجر\u200f"},
-    ]}), "IMP-DUPLICATE")
+    ]}), "IMP-SCHEMA")
 
 
 @pytest.mark.parametrize("twin", [
@@ -233,7 +233,7 @@ def test_warehouse_name_accepts_ordinary_ascii_and_clean_arabic(backend, warehou
         ],
         "Item": [{"item_code": "I1"}],
         "Warehouse": [{"warehouse_name": warehouse_name}],
-        "Stock": [{"item_code": "I1", "warehouse": warehouse_name, "qty": "1", "valuation_rate": "100.00"}],
+        "Stock": [{"item_code": "I1", "warehouse": warehouse_name, "qty": "1", "amount": "100.00"}],
     }
     source = batch(datasets)
     assert importer.preview(source)["ok"]

@@ -1,11 +1,13 @@
 """WEB-062: every interview answer changes the draft Blueprint or is reported as held. None is dropped silently."""
 import itertools
 import json
+from pathlib import Path
 
 import pytest
 from instantiate import DEFAULT_TEMPLATE, instantiate
 from interview import load_catalog
-from interview.apply_answers import apply_answers
+from interview.apply_answers import apply_answers, usual_settings
+from registry import Registry
 from validator import ValidationContext, validate
 
 NOW = "2026-12-21T10:00:00Z"
@@ -13,6 +15,9 @@ BASE = {"name_ar": "شركة اختبار", "name_en": "Sample Trading", "countr
         "vat_number": "300000000000003", "branches": 2}
 OPTIONAL = ("q_finance_department", "q_quotes", "q_price_lists", "q_stock_transfers", "q_credit_limits",
             "q_reorder_levels")
+LIBRARY = Path(__file__).resolve().parents[3] / "blueprint"
+PARTS = Registry.from_manifests([json.loads(p.read_text(encoding="utf-8")) for folder in ("fixtures/registry", "library/reports")
+                                 for p in sorted((LIBRARY / folder).glob("*.json"))]).as_validation_context_registry()
 
 
 def base(**over):
@@ -28,14 +33,15 @@ def by_id(items, ident):
 
 
 def errors(bp):
-    return validate(bp, ValidationContext()).errors
+    """With the component library, as the compiler validates: a part another part needs may not be gone."""
+    return validate(bp, ValidationContext(registry=PARTS)).errors
 
 
 @pytest.mark.parametrize("qid,value", [
     ("q_size_band", "25-49"), ("q_sales_order_threshold", 75000.0), ("q_discount_threshold", 5),
     ("q_po_threshold", 20000), ("q_sales_approver", "owner"), ("q_customer_terms", 45), ("q_supplier_terms", 60),
     ("q_default_unit", "kg"), ("q_prices_include_vat", True), ("q_vat_filing", "quarterly"),
-    ("q_hijri_display", False), *((q, False) for q in OPTIONAL)])
+    ("q_hijri_display", False), *((q, False) for q in OPTIONAL if q != "q_price_lists")])
 def test_one_answer_changes_the_draft_and_keeps_it_valid(qid, value):
     out = run({qid: value})
     assert out.applied == (qid,) and out.held == ()
@@ -91,7 +97,48 @@ def test_any_mix_of_unused_parts_stays_valid(country):
     for size in range(1, len(OPTIONAL) + 1):
         for mix in itertools.combinations(OPTIONAL, size):
             out = apply_answers(start, dict.fromkeys(mix, False))
-            assert out.held == () and errors(out.blueprint) == errors(start), mix
+            waits = ("q_price_lists",) if "q_price_lists" in mix and "q_quotes" not in mix else ()
+            assert out.held == waits and errors(out.blueprint) == errors(start) == [], mix
+
+
+@pytest.mark.parametrize("answers", [{"q_price_lists": False}, {"q_price_lists": False, "q_quotes": True},
+                                     {"q_quotes": True, "q_price_lists": False}])
+def test_no_price_lists_waits_for_a_person_while_quotes_need_them(answers):
+    out = run(answers)
+    assert out.held == ("q_price_lists",) and out.blueprint == base()   # quotes stay, and nothing is dropped unseen
+    assert out.applied == tuple(q for q in answers if q == "q_quotes")
+
+
+def test_no_quotes_and_no_price_lists_go_together_in_either_order():
+    one, other = run({"q_quotes": False, "q_price_lists": False}), run({"q_price_lists": False, "q_quotes": False})
+    assert one.blueprint == other.blueprint and one.held == other.held == () and errors(one.blueprint) == []
+    assert '"price_list"' not in json.dumps(one.blueprint) and '"sales.price_list"' not in json.dumps(one.blueprint)
+    assert one.applied == ("q_quotes", "q_price_lists") and other.applied == ("q_price_lists", "q_quotes")   # as they were given
+
+
+def closed_answers():
+    """Every answer to a yes/no question or a choice that this module takes."""
+    return [(q.id, v) for q in load_catalog().questions if q.fills_by == "interview" and q.type in ("boolean", "choice")
+            for v in (q.option_values() or [True, False])]
+
+
+@pytest.mark.parametrize("country", ["sa", "ae", "eg", "qa"])
+def test_every_closed_answer_gives_a_plan_the_library_accepts(country):
+    company = {**BASE, "country": country, "vat_registered": country != "qa"}
+    if country != "sa":
+        company.pop("vat_number")
+    start = instantiate(DEFAULT_TEMPLATE, company, now=NOW)
+    for qid, value in closed_answers():
+        assert errors(apply_answers(start, {qid: value}).blueprint) == [], (qid, value)
+
+
+def test_the_order_of_two_answers_makes_no_difference():
+    start = base()
+    changing = [a for a in closed_answers() if apply_answers(start, dict([a])).blueprint != start or a == ("q_price_lists", False)]
+    assert len(changing) > 15
+    for a, b in ((a, b) for a, b in itertools.combinations(changing, 2) if a[0] != b[0]):
+        one, other = apply_answers(start, dict([a, b])), apply_answers(start, dict([b, a]))
+        assert one.blueprint == other.blueprint and set(one.held) == set(other.held), (a, b)
 
 
 @pytest.mark.parametrize("qid,value", [
@@ -120,3 +167,12 @@ def test_yes_keeps_the_template_part_and_the_input_is_not_modified():
 
 def test_an_unknown_question_is_held_not_ignored():
     assert run({"q_new": "x"}).held == ("q_new",)
+
+
+def test_the_usual_settings_change_only_the_reorder_levels_of_the_template():
+    """The template has reorder levels and the interview's usual setting is No; every other usual setting is the template's."""
+    usual = usual_settings(load_catalog())
+    assert usual["q_reorder_levels"] is False and usual["q_customer_terms"] == 30
+    assert not {"q_roles", "q_warehouses", "q_branch_manager_scope", "q_vat_filing", "q_hijri_display"} & set(usual)
+    out = run(usual)
+    assert out.held == () and out.blueprint == run({"q_reorder_levels": False}).blueprint != base()

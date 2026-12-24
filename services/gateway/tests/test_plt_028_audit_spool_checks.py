@@ -245,7 +245,7 @@ class TamperTests(Case):
             with self.subTest(name):
                 self.assert_failed_closed(self._tampered_start(open_row, tamper), reason)
         corrupt = {
-            "schema_version": ("UPDATE owner SET schema_version = 2", "schema_version"),
+            "schema_version": ("UPDATE owner SET schema_version = 1", "schema_version"),
             "owner_stream": ("UPDATE owner SET stream = 'preauth'", "owner_instance_or_stream"),
         }
         for name, (statement, reason) in corrupt.items():

@@ -268,7 +268,7 @@ def _relation_step(
     ptr = f"/entities/{pointer_entity}/relations/{rid}" if pointer is None else pointer
     if kind == "relation.add":
         phase, impact, ddl = 5, "data_shape", "additive"
-        defn: dict = {"id": rid, "kind": "many_to_one", "labels": {"en": rid, "ar": rid}}
+        defn: dict = {"id": rid, "kind": "reference", "labels": {"en": rid, "ar": rid}}  # BPL-033: the schema value
         if target is not _OMIT:
             defn["target"] = target
         params: dict = {"definition": defn}
@@ -277,7 +277,7 @@ def _relation_step(
         params = {"property": "/labels/en", "before": rid, "after": rid + "2"}
     else:  # relation.quarantine
         phase, impact, ddl = 15, "destructive", "none"
-        defn = {"id": rid, "kind": "many_to_one", "labels": {"en": rid, "ar": rid}}
+        defn = {"id": rid, "kind": "reference", "labels": {"en": rid, "ar": rid}}
         if target is not _OMIT:
             defn["target"] = target
         params = {"definition": defn}
@@ -1148,21 +1148,29 @@ class TestEntityAddInlineTargets(_AdapterPlanBase):
                         res,
                     )
 
-        # Positive control: entity.add with valid inline link field, string field, and relation plans ok.
-        good = _entity(
-            1,
-            "widget",
-            fields=[
-                {"id": "ref_item", "type": "link", "target": "item", "labels": {"en": "Item", "ar": "Item"}},
-                {"id": "note", "type": "string", "labels": {"en": "Note", "ar": "Note"}},
-            ],
-            relations=[
-                {"id": "rel_cust", "target": "customer", "kind": "many_to_one", "labels": {"en": "Cust", "ar": "Cust"}},
-            ],
-        )
+        # Positive control: entity.add with valid inline link field, string field, and relation plans ok on the in-memory
+        # adapter. The engine adapter blocks the inline relation itself (BPL-033: it creates no inline relation, so it
+        # refuses one rather than apply the entity without it); without the relation it plans ok there too.
+        def good(relations):
+            return _entity(
+                1,
+                "widget",
+                fields=[
+                    {"id": "ref_item", "type": "link", "target": "item", "labels": {"en": "Item", "ar": "Item"}},
+                    {"id": "note", "type": "string", "labels": {"en": "Note", "ar": "Note"}},
+                ],
+                relations=relations,
+            )
+
+        rel_cust = {"id": "rel_cust", "target": "customer", "kind": "reference", "labels": {"en": "Cust", "ar": "Cust"}}
         for name, adapter in self._adapters():
             with self.subTest(control="valid_inline", adapter=name):
-                res = self._plan_on_customer(adapter, [good], f"idemp_ent_ok_{name}")
+                res = self._plan_on_customer(adapter, [good([rel_cust])], f"idemp_ent_ok_{name}")
+                want = ("ok", None, "auto_approved") if name == "in_memory" else ("blocked", "unsupported_value_type", "rejected")
+                self.assertEqual((res["steps"][0]["disposition"], res["steps"][0].get("reasonCode"), res["verdict"]), want, res)
+        for name, adapter in self._adapters():
+            with self.subTest(control="valid_inline_no_relation", adapter=name):
+                res = self._plan_on_customer(adapter, [good([])], f"idemp_ent_ok_norel_{name}")
                 self.assertEqual(res["steps"][0]["disposition"], "ok", res)
                 self.assertEqual(res["verdict"], "auto_approved", res)
 

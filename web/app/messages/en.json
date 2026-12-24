@@ -79,7 +79,7 @@
     "payslip": {
       "title": "Payslip",
       "view": "View",
-      "open": "Open the payslip of {name}",
+      "open": "View the payslip of {name}",
       "back": "Back to the {period} run",
       "language": "Payslip language",
       "languages": {
@@ -1919,8 +1919,7 @@
       "unknown": "Something went wrong. Try again."
     },
     "sources": {
-      "label": "Sources",
-      "open": "Open {record}"
+      "label": "Sources"
     },
     "tools": {
       "list": "List {entity}",
@@ -2045,6 +2044,63 @@
       "reset-password": "Reset password",
       "projects": "Projects",
       "inbox": "Inbox"
+    }
+  },
+  "planOrigins": {
+    "title": "Where each line came from",
+    "intro": "Beside each answer from our interview are your own words from the chat. What you did not talk about is marked as assumed. The rest of the plan is our usual setup for a trading company.",
+    "correct": "To change or confirm a line, say it in the chat.",
+    "approving": "Check the assumed lines before you approve the plan.",
+    "unavailable": "The list of where each line came from could not be loaded. Reload this page before you decide.",
+    "quote": "You said: <q>“{words}”</q>",
+    "noWords": "You told us this in the chat.",
+    "assumed": "Assumed, please confirm",
+    "held": "A person needs to add this. The plan does not show it yet.",
+    "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
+    "missing": "Not given yet",
+    "inPlan": "In the plan now: <v>{value}</v>",
+    "countryUsual": "The usual setting for your country",
+    "group": {
+      "said": "From your words",
+      "held": "For a person to add",
+      "assumed": "Assumed, please confirm",
+      "missing": "Not given yet"
+    },
+    "line": {
+      "q_company_name": "Company name",
+      "q_country": "Country",
+      "q_languages": "Languages",
+      "q_currency": "Currency",
+      "q_cr_number": "Commercial registration number",
+      "q_size_band": "Number of staff",
+      "q_branches": "Number of branches",
+      "q_warehouses": "Warehouses",
+      "q_finance_department": "Separate finance department",
+      "q_roles": "Roles in the company",
+      "q_branch_manager_scope": "Branch run by the branch sales manager",
+      "q_sales_order_threshold": "Sales orders need approval above",
+      "q_discount_threshold": "Discounts need approval above",
+      "q_po_threshold": "Purchase orders need approval above",
+      "q_sales_approver": "Who approves large sales orders",
+      "q_quotes": "Quotes before sales orders",
+      "q_delivery_notes": "Delivery notes",
+      "q_credit_notes": "Credit notes for returns",
+      "q_customer_terms": "Days customers have to pay",
+      "q_credit_limits": "Credit limit for each customer",
+      "q_purchase_orders": "Purchase orders to suppliers",
+      "q_goods_receipts": "Goods received before the supplier invoice",
+      "q_supplier_terms": "Days you have to pay suppliers",
+      "q_stock_tracking": "Stock tracked by warehouse",
+      "q_default_unit": "Usual unit for items",
+      "q_reorder_levels": "Reorder level for each item",
+      "q_stock_transfers": "Stock moved between warehouses",
+      "q_price_lists": "Different price lists for customers",
+      "q_prices_include_vat": "Prices include VAT",
+      "q_vat_registered": "Registered for VAT",
+      "q_vat_number": "VAT number",
+      "q_vat_filing": "VAT return",
+      "q_einvoice_environment": "E-invoicing mode",
+      "q_hijri_display": "Hijri date beside the Gregorian date"
     }
   },
   "ownerApproval": {
@@ -2829,5 +2885,74 @@
       "ar": "العربية",
       "en": "English"
     }
+  },
+  "settingsUsers": {
+    "title": "Users and roles",
+    "intro": "Who works in this company, and what each role may see and do. Branches and departments come with the role.",
+    "sample": "These are sample people. You can preview a role change, but you cannot save one yet.",
+    "noAccess": {
+      "title": "You do not have access",
+      "body": "Only an administrator of this workspace can see users and roles. Ask an administrator."
+    },
+    "loading": "Loading users and roles…",
+    "failed": "Users and roles could not be loaded. Try again.",
+    "retry": "Try again",
+    "empty": {
+      "title": "No people yet",
+      "body": "Nobody has been added to this workspace. The roles below are ready for them."
+    },
+    "people": "People",
+    "roles": "What each role may do",
+    "rolesNote": "This is what a person may do themselves. The assistant can prepare such work, but a person decides on anything that touches the books or tax.",
+    "you": "You",
+    "status": {
+      "active": "Active",
+      "invited": "Invited, not joined yet",
+      "suspended": "Suspended"
+    },
+    "role": "Role",
+    "noRole": "No role",
+    "unknownRole": "Unknown role: {ids}",
+    "department": "Department",
+    "where": "Scope",
+    "asRole": "As {role}: {scope}",
+    "twoRoles": "With two roles, what they may do adds up. A field that either role hides or locks stays hidden or locked.",
+    "change": {
+      "open": "Preview a role change",
+      "openFor": "Preview a role change for {name}",
+      "label": "Role to preview",
+      "choose": "Choose a role",
+      "result": "As {role}: {scope}",
+      "replaces": "As {role} instead of {now}: {scope}",
+      "see": "See what this role may do",
+      "unsaved": "Preview only. Nothing is saved or changed.",
+      "self": "Nobody can change their own role. An owner asks for the change, and another owner or administrator approves it.",
+      "second": "An owner asks for a role change, and another owner or administrator must approve it.",
+      "lastAdmin": "This is the last administrator. After this change, nobody could manage the workspace."
+    },
+    "admin": "Administrator",
+    "holders": "Held by {names}.",
+    "nobody": "Nobody has this role yet.",
+    "groups": {
+      "see": "May see",
+      "alone": "May do on their own",
+      "approval": "May do only with an approval"
+    },
+    "none": {
+      "see": "Nothing.",
+      "alone": "Nothing on their own.",
+      "approval": "Nothing here waits for an approval."
+    },
+    "hidden": "Cannot see: {fields}.",
+    "readOnly": "Cannot change: {fields}.",
+    "can": "Can {actions}.",
+    "step": "Step “{step}”, when the status is {from}.",
+    "posts": "Can issue them for good. This writes to the books and tax.",
+    "aboveLimit": "Above the company's limit, the owner must also approve.",
+    "othersOnly": "Only for someone else’s request.",
+    "mustApprove": "{approvers} must approve.",
+    "secondPerson": "A second person must approve.",
+    "notOwn": "Nobody approves their own.",
+    "mayNeed": "May need an approval."
   }
 }

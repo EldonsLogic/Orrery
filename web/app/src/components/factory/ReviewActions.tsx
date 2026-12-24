@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Button, Select } from '../../ui';
 import { actionState, type ActionState, type Reviewer } from '../../factory/model';
@@ -40,6 +40,20 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<'done' | string | null>(null);
 
+  // Focus follows the confirm prompt and comes back: to the button used, or to the heading once that button is off.
+  // It goes to the prompt itself, never to its confirm button: a held Enter key would repeat onto that button and send.
+  const prompt = useRef<HTMLDivElement>(null);
+  const used = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (pending) return prompt.current?.focus();
+    const from = used.current;
+    if (!from) return;
+    used.current = null;
+    if (document.activeElement !== document.body) return;
+    (outcome === 'done' || from.disabled ? heading.current : from)?.focus();
+  }, [pending, outcome]);
+
   const state = (a: ReviewAction): ActionState => actionState(record, reviewer, a, minTenants, a === 'attest_risk_class' ? riskClass : undefined);
   const ask = (action: ReviewAction) => {
     setOutcome(null);
@@ -69,7 +83,7 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
     return (
       <div className={styles.action}>
         {extra}
-        <Button variant={variant} disabled={!s.enabled || pending !== null} aria-describedby={s.enabled ? undefined : id} onClick={() => ask(action)}>
+        <Button variant={variant} disabled={!s.enabled || pending !== null} aria-describedby={s.enabled ? undefined : id} onClick={(e) => { used.current = e.currentTarget; ask(action); }}>
           {label}
         </Button>
         {s.enabled ? null : (
@@ -83,7 +97,7 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
 
   return (
     <section className={styles.block} aria-labelledby={`act-${record.id}`}>
-      <h2 id={`act-${record.id}`}>{t('title')}</h2>
+      <h3 id={`act-${record.id}`} ref={heading} tabIndex={-1}>{t('title')}</h3>
       <p>{t('note')}</p>
       {row(
         'attest_risk_class',
@@ -112,8 +126,8 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
         </Select>,
       )}
       {pending ? (
-        <Alert tone="warning" title={ts('title')} data-testid="step-up">
-          <p>{ts('body')}</p>
+        <Alert tone="warning" ref={prompt} role="dialog" tabIndex={-1} aria-labelledby={`ask-${record.id}`} aria-describedby={`ask-body-${record.id}`} title={<span id={`ask-${record.id}`}>{ts('title')}</span>} data-testid="step-up">
+          <p id={`ask-body-${record.id}`}>{ts('body')}</p>
           <div className={styles.buttons}>
             <Button loading={busy} onClick={() => void confirm()}>
               {ts('confirm')}

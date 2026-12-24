@@ -79,12 +79,13 @@ jobs:
           set -euo pipefail
           ALL=0
           CHANGED=""
+          # --no-renames: a moved file counts at its old path too, or moving code into docs/ would select no suite.
 
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
             if ! MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA"); then
               echo "::warning::git merge-base failed; failing closed by running all suites"
               ALL=1
-            elif ! CHANGED=$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA"); then
+            elif ! CHANGED=$(git diff --no-renames --name-only "$MERGE_BASE" "$HEAD_SHA"); then
               echo "::warning::git diff failed; failing closed by running all suites"
               ALL=1
             elif [ -z "$CHANGED" ]; then
@@ -95,7 +96,7 @@ jobs:
                && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
                && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             # push to main: only the paths changed by the pushed commits
-            if ! CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER"); then
+            if ! CHANGED=$(git diff --no-renames --name-only "$PUSH_BEFORE" "$PUSH_AFTER"); then
               echo "::warning::git diff failed; failing closed by running all suites"
               ALL=1
             elif [ -z "$CHANGED" ]; then

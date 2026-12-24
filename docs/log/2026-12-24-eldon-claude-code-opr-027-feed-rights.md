@@ -48,6 +48,9 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 - Identity service of one tenant, ten streams, limit 2 s. Failed streams of the ten with four places: 0 at 0.1 s, 4 at 0.7 s, 10 at 2 s. With a place for every step thread: 0, 0 and 10. At most 10 calls were stuck. The other tenants: 95 of 100 events within 2.43 s.
 - Load measurement again: all five cells pass, 95 of 100 events within 2.20 to 3.04 s, longest silence 4.1 s.
 
+## A red check on #1003
+- The test came in from #1003 and is fixed there (its log says how). Here the load test no longer looks for a stuck call in a window of 0.1 s; the cells whose service never answers check that column instead. No product code changed.
+
 ## Tokens or cost
 Unknown.
 

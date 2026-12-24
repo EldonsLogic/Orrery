@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon in chat ("Approve the plan", 2026-12-21); the partner's agreement, the line-by-line review and the security review are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943; the ground in item 11 needs a founder's decision. Nothing is put online before the partner's agreement, both reviews and that decision.
+Approved by: Eldon in chat ("Approve the plan", 2026-12-21) and on 2026-12-24 items 3, 4, 5, 10 and 11, the ground in item 11 included ([comment on #943](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8027976365)); the partner's agreement, the line-by-line review and the security review of the service are pending (Tier 3). Item 7, the practice company and signing out in item 6 and the limits on requests in item 8 were written on 2026-12-24 (the whole product in the demo, with reminders and questions; the security review of that day) and need the partner's yes. The end day (item 3) and people's data (item 11) came after the partner's first review of #943. Nothing is put online before the partner's agreement and both reviews.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -37,7 +37,7 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
 5. **AI (extends ADR-0139 beyond this machine, for this host only).** The same adapter, metered router, masking and prompt; a typed question to the practice
    company (item 7) has a short prompt of its own.
    A stored ledger reserves the worst-case cost of each call before it is sent: 0.25 US dollars per space, 1 for all spaces
-   one address opened on one day, 3 per day and 50 in total. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
+   one address opened on one day, 3 per day and 50 in total. Eldon also sets a monthly limit at the provider; that is a setting there, outside our code. A crash or an unclear failure leaves the reservation charged. At a limit the interview goes on without the AI.
    The ledger takes only whole amounts, a space it knows and a reservation that is still open. A cost above its reservation
    counts in full. A full disk or any other database error means that the call is not sent.
    For a hosted use, ADR-0139 asks for our gateway service, a data processing
@@ -138,7 +138,7 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
       platform logs is UNVERIFIED.
     - *Notice:* it comes before the passcode on the sign-in page, so before the first word. It says in Arabic and English what
       is kept, where and for how long, how to delete it, what the AI provider may keep, and whom to write to: hello@seshna.com.
-    - *Ground (proposed; a founder must decide it before the host goes online):* the judge reads the notice and chooses to go on.
+    - *Ground (decided by Eldon on 2026-12-24):* the judge reads the notice before the passcode and chooses to go on.
     - *Law:* which law applies, and whether this ground and the copy at the provider are allowed under it, is UNVERIFIED; no
       counsel has answered. What the repo has: [the PDPL of Saudi Arabia and of the UAE](../compliance/data-protection-and-residency.md),
       [Egypt's Law 151 of 2020 and Qatar's Law 13 of 2016](../compliance/data-protection-egypt-qatar.md),
@@ -159,7 +159,7 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
   header is checked, because the limits per visitor count by that address. The service refuses to start on a public address
   without that setting, and refuses every sign-in, with a message to a founder, when the header holds no usable visitor address.
   The last entry of the header counts: it is the one the host's own proxy added. IPv6 visitors count per /48 network.
-- On the end day sign-in and the AI stop by themselves (item 3). Then one founder (proposed: Eldon) deletes the host, its disk
+- On the end day sign-in and the AI stop by themselves (item 3). Then Eldon deletes the host, its disk
   and its backups, the AI key and the passcode.
 
 ## Supersedes

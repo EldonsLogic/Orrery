@@ -69,6 +69,7 @@ The online demo now has every page in one menu, questions and payment reminders 
   service's tests too, because they compare those files.
 - Rules broken on purpose and red: a late write after Start again (company, AI answer), the pace of the plan pages, extra keys and a large body of a search, a
   plan other than the approved one, the list of what is missing worked out each time.
+- ADR-0141: Eldon's answers of 2026-12-24 (comment on #943): items 3, 4, 5, 10 and 11, the ground, the monthly limit at the provider, and who deletes the host.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

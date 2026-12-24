@@ -19,6 +19,7 @@ Fix round 1 for PR #993 (INF-019 slice 2, merged as approved): the review findin
 - Site files hashed on the site volume (read-only container, no network) while the engine is stopped; the manifest holds those hashes and the backup fails if the archives differ.
 - `site.json` keeps only `encryption_key`; other settings are named and left out at backup, and refused at restore. A `site.json` that is not JSON, or wrong types under `apps`, is a plain refusal before anything is created.
 - Missing tests added (pipe exit code and timeout, version check inside restore, settings check, busy check in backup, empty tables, private folder, archive against manifest). README: indexes, schema and AUTO_INCREMENT only through the dump's hash; restore only your own backups.
+- Found when the PR was prepared (Claude Opus 5.6): the handlers for SIGTERM and SIGHUP were not put back after a backup, and the test for it passed only because an earlier test had left them changed. Both corrected.
 - Found live: the engine's image id from `compose ps` can be gone after a rebuild; the hashing uses the container's image tag.
 
 ## Corrections to the earlier log (2026-12-24-partner-claude-code-inf-019-restore-drill.md)

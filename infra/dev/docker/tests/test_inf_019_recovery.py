@@ -164,6 +164,8 @@ class BackupTests(Base):
             self.assertEqual(self.restarted, [["worker", "scheduler"] if rows is RUNNING else ["worker"]])
 
     def test_sigterm_and_sighup_take_the_same_clean_path_as_ctrl_c(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP):  # not what an earlier test left behind
+            self.addCleanup(signal.signal, sig, signal.signal(sig, signal.SIG_DFL))
         before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         for sig in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(sig=sig), self.assertRaises(KeyboardInterrupt):

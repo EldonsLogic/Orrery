@@ -361,18 +361,18 @@ def backup(project, timeout):
         first = exc
         raise
     finally:
-        with uninterruptible():
-            if not done:
-                shutil.rmtree(part, ignore_errors=True)
-            try:
+        try:
+            with uninterruptible():
+                if not done:
+                    shutil.rmtree(part, ignore_errors=True)
                 clock.step(f"engine{''.join(', ' + n for n in was)} started again", restart, project, env, was, timeout)
-            except Exception as exc:
-                before = "interrupted" if isinstance(first, KeyboardInterrupt) else first
-                raise f.Failure(f"Starting the stack again failed: {exc}\nThe engine, worker or scheduler may be stopped: "
-                                f"run start.{f' The backup itself had failed before: {before}' if first else ''}") from None
-            finally:
-                for sig, handler in old.items():
-                    signal.signal(sig, handler)
+        except Exception as exc:
+            before = "interrupted" if isinstance(first, KeyboardInterrupt) else first
+            raise f.Failure(f"Starting the stack again failed: {exc}\nThe engine, worker or scheduler may be stopped: "
+                            f"run start.{f' The backup itself had failed before: {before}' if first else ''}") from None
+        finally:  # after uninterruptible(), which puts back the handlers it found
+            for sig, handler in old.items():
+                signal.signal(sig, handler)
         clock.total()
 
 

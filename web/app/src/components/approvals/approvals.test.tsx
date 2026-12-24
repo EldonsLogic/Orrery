@@ -216,6 +216,8 @@ describe('the decision', () => {
     ['no answer comes', () => { throw new TypeError('offline'); }],
     ['the answer makes no sense', () => reply({ ok: true })],
     ['the service says yes and its list does not', () => reply({ approved: 15, waiting: 0 })],
+    ['the list is of another plan', () => { company = { ...first, planDigest: 'another', approved: ids }; return reply({ approved: 15, waiting: 0 }); }],
+    ['the list holds only some of them', () => { company = { ...first, approved: ids.slice(1) }; return reply({ approved: 14, waiting: 1 }); }],
   ] as const)('claims nothing when %s and the list does not show the approval', async (_name, lost) => {
     onRelease = lost;
     await mount();
@@ -252,6 +254,29 @@ describe('the decision', () => {
     await press(w.said.refresh);
     expect(host.querySelectorAll('tbody tr')).toHaveLength(0);
     expect(host.textContent).toContain(w.empty);
+  });
+  const enter = (on: HTMLElement, repeat: boolean) => on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }));
+  it('takes a held Enter as one press: a repeat does nothing, on an item that stays listed too', async () => {
+    onRelease = () => reply({ approved: 15, waiting: 0 }); // the list does not show it, so the button stays
+    await mount();
+    await press('Approve Supplier invoice BILL-0001');
+    for (const name of ['Approve Supplier invoice BILL-0001', m.waiting.approveAll, m.waiting.said.refresh]) {
+      expect(enter(button(name), true)).toBe(false); // the browser makes no click of it
+      expect(enter(button(name), false)).toBe(true);
+    }
+  });
+  it('keeps Refresh off while an approval is on its way', async () => {
+    onRelease = () => reply({ approved: 15, waiting: 0 });
+    await mount();
+    await press('Approve Supplier invoice BILL-0001');
+    expect(button(m.waiting.said.refresh).disabled).toBe(false);
+    let done!: () => void;
+    onRelease = () => new Promise((r) => (done = () => r(reply({ approved: 15, waiting: 0 }))));
+    await press('Approve Supplier invoice BILL-0001');
+    expect(button(m.waiting.said.refresh).disabled).toBe(true);
+    await act(async () => done());
+    await settle();
+    expect(button(m.waiting.said.refresh).disabled).toBe(false);
   });
   it('leads to the sign-in page when the session has ended', async () => {
     const replace = vi.fn();
@@ -299,6 +324,40 @@ describe('whose records these are', () => {
       expect(host.textContent!.split(said)).toHaveLength(2); // once
       expect(host.textContent!.indexOf(said)).toBeLessThan(host.textContent!.indexOf(messages[locale].practice.waiting.title));
     }
+  });
+});
+
+describe('names that come from the plan', () => {
+  const hostile = (t: { en: string; ar: string }) => ({ en: `\u202e${t.en}\u2066`, ar: `\u202b${t.ar}\u2069` });
+  const controls = /[\u202a-\u202e\u2066-\u2069]/;
+
+  it.each(['en', 'ar'] as const)('lose their direction signs and stand apart in a sentence (%s)', async (locale) => {
+    company = {
+      ...first,
+      held: waits.map((h) => ({ ...h, label: hostile(h.label), partyName: hostile(h.partyName), reason: hostile(h.reason), approvers: h.approvers.map(hostile), against: h.id === 'INV-0001' ? 'SO-0012' : h.against })),
+    };
+    await mount(<ApprovalsScreen />, locale);
+    const said = () => [host.textContent!, ...[...host.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label')!)];
+    expect(said().filter((s) => controls.test(s))).toEqual([]);
+    for (const id of ['beside-SO-0012', 'beside-INV-0001', 'beside-PAY-0001']) expect(host.querySelector(`#${id} bdi`)!.textContent).toMatch(/\d/);
+    expect(host.querySelector(`[data-group="rules"]`)!.closest('section')!.textContent).toContain(messages[locale].practice.waiting.only);
+    const w = messages[locale].practice.waiting;
+    const decide = [...host.querySelectorAll('button')].find((b) => b.textContent === w.approveAll)!.parentElement!;
+    expect(decide.querySelector('p bdi')).not.toBeNull();
+    const invoice = locale === 'en' ? 'Approve Sales invoice INV-0003' : w.approveItem.replace('{item}', 'فاتورة مبيعات INV-0003');
+    await press(invoice);
+    expect(host.querySelector('[role="status"] bdi')!.textContent).toContain('INV\u20110003');
+  });
+  it.each([
+    ['an amount with more decimals than money has', { amount: `1.${'0'.repeat(101)}` }],
+    ['an amount of 19 digits', { amount: '1'.repeat(19) }],
+    ['a number of 65 signs', { id: 'X'.repeat(65) }],
+    ['a name of 601 signs', { partyName: { en: 'n'.repeat(601), ar: 'n' } }],
+  ])('draws nothing of a list with %s', async (_name, bad) => {
+    company = { ...first, held: [{ ...waits[0]!, ...bad }] };
+    await mount();
+    expect(button(m.waiting.approveAll)).toBeUndefined();
+    expect(button(m.error.retry)).toBeTruthy();
   });
 });
 

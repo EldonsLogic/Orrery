@@ -11,6 +11,8 @@ import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { HomeView } from '../components/shell/HomeView';
 import { SessionProvider } from '../components/shell/SessionProvider';
+import { DepartmentsMessages, DepartmentsView } from '../components/departments/DepartmentsView';
+import { ReportsMessages, ReportsView } from '../components/reports/ReportsView';
 import { DEPARTMENTS_PATH } from '../departments/httpPort';
 import { practiceFetch, practiceOn, readFigures, type Figures } from './practice';
 import data from './practice.fixture.json';
@@ -252,6 +254,38 @@ describe('a read that takes too long', () => {
     const again = serve(path, { signal: abort.signal });
     abort.abort();
     expect((await again).status).toBe(503);
+  });
+});
+
+describe('two reads of the figures at once', () => {
+  it('never puts an older answer over a newer one', async () => {
+    const fresh: number[] = [];
+    const serve = practiceFetch(data as unknown as Figures, (d) => fresh.push(d.waiting));
+    const paths = [`${DEPARTMENTS_PATH}/sales`, `${DEPARTMENTS_PATH}/sales`];
+    await serve(paths[0]!); // the figures the page loaded with
+    const sent: Array<(r: Response) => void> = [];
+    fetched.mockImplementation(() => new Promise<Response>((done) => sent.push(done)));
+    const older = serve(paths[0]!);
+    const newer = serve(paths[1]!);
+    const waiting = (n: number) => answer({ ...data, waiting: n, home: { ...data.home, approvals: data.home.approvals.slice(0, n) } });
+    sent[1]!(waiting(1));
+    await newer;
+    sent[0]!(waiting(2));
+    expect((await older).status).toBe(200);
+    expect(fresh).toEqual([1]);
+  });
+});
+
+describe('an empty notice', () => {
+  const none = new Promise<never>(() => undefined); // the frame of the page is enough
+  it.each([
+    ['reports', (notice?: string) => <ReportsMessages><ReportsView port={{ list: () => none, run: () => none }} notice={notice} /></ReportsMessages>],
+    ['departments', (notice?: string) => <DepartmentsMessages><DepartmentsView port={{ list: () => none, home: () => none }} notice={notice} /></DepartmentsMessages>],
+  ] as const)('draws nothing on %s', async (_name, page) => {
+    await mount(page());
+    const without = host.innerHTML.replace(/(id|for|aria-[a-z]+by)="[^"]*"/g, '');
+    await mount(page(''));
+    expect(host.innerHTML.replace(/(id|for|aria-[a-z]+by)="[^"]*"/g, '')).toBe(without);
   });
 });
 

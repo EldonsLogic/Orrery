@@ -654,6 +654,14 @@
   overflow-wrap: anywhere;
 }
 
+/* In the wide table the name column keeps a smallest width, so that only a run longer than it breaks inside a word. */
+@container (min-width: 40rem) {
+  .table.entries td.party > bdi {
+    display: block;
+    min-inline-size: 7rem;
+  }
+}
+
 @media (forced-colors: active) {
   .note {
     border-inline-start-color: CanvasText;

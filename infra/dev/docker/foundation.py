@@ -32,6 +32,7 @@ SITE = "foundation.localhost"
 TICK_WINDOW = 600  # "All" scheduled jobs run every few minutes; a newer tick than this proves it is ticking
 SECRETS = {"DB_ROOT_PASSWORD": 32, "ADMIN_PASSWORD": 32, "REDIS_PASSWORD": 32, "ENGINE_INTERNAL_TOKEN": 48}  # bytes
 REDACT = set()
+DETACHED = False  # True while a backup restarts the stack: its commands run in their own session (no terminal Ctrl-C)
 
 # Runs inside the engine container (python - MODE). Secrets come from the container environment, never argv.
 PROBE = r'''
@@ -187,7 +188,8 @@ def stack_env(values):
 
 def run(argv, env=None, timeout=120, stdin=None):
     try:
-        return subprocess.run(argv, env=env, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+        return subprocess.run(argv, env=env, input=stdin, capture_output=True, text=True, timeout=timeout, check=False,
+                              start_new_session=DETACHED)
     except FileNotFoundError as exc:
         raise Failure(f"The {argv[0]} command was not found. Install Docker Engine with Compose v2.") from exc
     except subprocess.TimeoutExpired as exc:
@@ -442,6 +444,17 @@ def stop(project):
     say(f"Stopped project {project}; its data volumes are kept.")
 
 
+INTERRUPTED = {
+    "start": "Interrupted. A site creation or database update already running in the engine goes on: wait a few "
+             "minutes, then run start again.",
+    "backup": "Interrupted. The backup removes its unfinished folder and starts again what it stopped; it says so if "
+              "that fails (then run start). Interrupted at the very end, the backup may be complete: a folder it named "
+              "above is complete and valid. After a hard kill (SIGKILL) nothing is cleaned: run start.",
+    "restore": "Interrupted. A load already running in a container goes on for a while. The restored copy must not be "
+               "used: remove it (README.md, section 4, Backup and restore).",
+}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("start", "stop", "status", "backup", "restore"))
@@ -472,10 +485,7 @@ def main(argv=None):
         say(f"ERROR: {exc}", err=True)
         return 2
     except KeyboardInterrupt:
-        say("Interrupted. A site creation, database update or restore step already running in a container goes on: "
-            "wait a few minutes, then run start again. An interrupted backup leaves no finished folder and has started "
-            "again what it stopped; an interrupted restore leaves a copy that must not be used (README.md, section 4).",
-            err=True)
+        say(INTERRUPTED.get(args.command, INTERRUPTED["start"]), err=True)
         return 130
     return 0
 

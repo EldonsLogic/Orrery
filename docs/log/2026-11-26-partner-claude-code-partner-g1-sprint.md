@@ -1889,3 +1889,7 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - ERP-022, stored rules of a restored site: the decision record and the plain reason are being finished by Claude Opus 5.5.
 - Correction: children misreport their own effort level. Measured from the process flags: builders run at medium, security reviews at high. The card asked at 20:05Z (DD) rested on their reports and is withdrawn.
 - Coordinator 261 retires at its context limit (20:12Z); 262 follows (automatic start 129 of 175).
+- Coordinator 262 starts (20:10Z). The two background pushes of 261 died with its session (the log was committed, not pushed; the ERP-022 stored-rules change only staged): both done again. From now on a coordinator waits for its background pushes before it retires.
+- #1025: the rerun of 19:58Z still tested the old stacked base (GitHub had not renewed the merge copy: 2368a11f into f5b53061), so `python-tests` failed on the same ten tests that #995 repaired. Not merged. Closed and reopened at the same head 20:13Z; the merge copy now has today's main (f204dfe9) as its parent.
+- #1030 round 1 with RULES 42 (Claude Sonnet 5.5, high): no Blocker, no High, one new Medium, eight Lows; PASS for the text as Proposed. Posted 20:12Z; fix round 1 by Claude Opus 5.5 runs.
+- Plan-edit PR prepared: Eldon's points of #991 on the CMP-046 row and Q-960; new rows Q-963 (his five questions on Owner recovery), Q-964 (his answer on the one repair without a way back), Q-965 (his answer on mail that no person sent).

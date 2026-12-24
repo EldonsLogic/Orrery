@@ -31,8 +31,13 @@ def _get(items: list, ident: str) -> dict:
     raise _Held(ident)
 
 
-def _number(v: Any) -> Any:
-    return int(v) if isinstance(v, float) and v.is_integer() else v
+def _number(v: Any, field: str) -> Any:
+    """A whole number: the plan holds no fractions (its digest refuses them), so a person takes over anything else."""
+    if isinstance(v, float):
+        if not v.is_integer():
+            raise _Held(field)
+        return int(v)
+    return v
 
 
 def _drop_shortcuts(role: dict, transitions: set) -> None:
@@ -44,11 +49,12 @@ def _drop_shortcuts(role: dict, transitions: set) -> None:
 def _limit(approval: str, flow: str, field: str) -> Callable:
     """The approval and the workflow guards hold the same limit: they move together or the draft contradicts itself."""
     def put(bp: dict, v: Any) -> None:
+        whole = _number(v, field)
         conditions = _get(bp["approvals"], approval)["conditions"]
         guards = [g for t in _get(bp["workflows"], flow)["transitions"] for g in t.get("guards", [])]
         for rule in (*conditions, *guards):
             if rule["field"] == field:
-                rule["value"] = _number(v)
+                rule["value"] = whole
     return put
 
 
@@ -58,7 +64,7 @@ def _default(field: str, *entities: str) -> Callable:
             f = _get(_get(bp["entities"], ident)["fields"], field)
             if "max" in f and v > f["max"]:  # the interview accepts longer terms than the field does
                 raise _Held(field)
-            f["default"] = _number(v)
+            f["default"] = _number(v, field)
     return put
 
 

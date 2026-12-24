@@ -30,11 +30,11 @@ def test_a_line_shows_the_owners_words_and_the_rest_is_assumed(host):  # noqa: F
     got = rows(host)
     for qid, _values, quote in FACTS:
         assert (got[qid]["status"], got[qid]["quote"]) == ("said", quote)
-    assert got["q_sales_order_threshold"]["value"]["en"] == "75,000"
+    assert got["q_sales_order_threshold"]["value"]["en"] == "AED\u00a075,000"
     assert got["q_country"]["value"] == {"en": "United Arab Emirates", "ar": "الإمارات العربية المتحدة"}
-    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "100,000", "ar": "100,000"}}
+    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "AED\u00a0100,000", "ar": "AED\u00a0100,000"}}
     assert got["q_cr_number"] == {"id": "q_cr_number", "status": "missing", "value": None}
-    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] is None  # the country decides
+    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] == {"en": "AED", "ar": "AED"}  # the country decides
     assert "q_vat_filing" not in got  # not registered for VAT: the plan has no such line
 
 
@@ -53,7 +53,7 @@ def test_a_correction_after_the_draft_turns_an_assumed_line_into_the_owners_word
     say(host, words)
     say(host, "yes")
     row = rows(host)["q_po_threshold"]
-    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "20,000", words)
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "AED\u00a020,000", words)
 
 
 def test_a_changed_answer_shows_the_new_words(host, ai):  # noqa: F811
@@ -261,7 +261,7 @@ def test_every_question_is_read_from_the_plan():
     result = plan(ANSWERS)
     got = {r["id"]: r for r in origins(CATALOG, said(ANSWERS), result.blueprint, result.held)}
     assert result.held == () and {q: got[q]["status"] for q in {**ANSWERS, **COMPANY}} == dict.fromkeys({**ANSWERS, **COMPANY}, "said")
-    assert got["q_sales_order_threshold"]["value"]["en"] == "USD 7,000" and got["q_discount_threshold"]["value"]["en"] == "5%"
+    assert got["q_sales_order_threshold"]["value"]["en"] == "USD\u00a07,000" and got["q_discount_threshold"]["value"]["en"] == "5%"
     assert got["q_warehouses"]["status"] == "assumed" and "Branch 3 warehouse" in got["q_warehouses"]["value"]["en"]
     assert {r["status"] for r in got.values()} <= set(STATUSES)
 

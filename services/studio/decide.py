@@ -27,10 +27,11 @@ from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
 from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
 from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
-from quote import default_price_book, generate_quote  # noqa: E402
+from quote import generate_quote  # noqa: E402
 from registry import Registry  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
+from .review import PLANNED  # noqa: E402
 from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
 
@@ -134,10 +135,10 @@ class Approvals:
     def __init__(self, blueprint: dict, demo, clock=None, known: bool = True):
         clock = clock or (lambda: int(time.time()))
         now = clock()
-        self.blueprint = blueprint
+        self.blueprint, self.tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
         gap = analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox", needs(blueprint, known))
-        quote = generate_quote(blueprint, gap, default_price_book(), now=datetime.fromtimestamp(now, timezone.utc))
+        quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
         late = _Late()
         self.machine = BuildStateMachine(
             identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=_valid, reviews=_Refuse(),
@@ -152,6 +153,10 @@ class Approvals:
 
     def review(self, claims: StepUp) -> dict:
         return self.flow.review(claims, tenant_id=claims.access.tenant, blueprint_id=self.blueprint_id)
+
+    def approved(self) -> bool:
+        """The flow's own record says that the owner approved exactly this plan."""
+        return self.flow.status(self.tenant, self.blueprint_id)["state"] == "approved"
 
     def decide(self, claims: StepUp, body: dict) -> dict:
         return self.flow.decide(

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from build_state.canon import content_digest
 from instantiate import DEFAULT_TEMPLATE, instantiate
 from interview import load_catalog
 from interview.apply_answers import apply_answers, usual_settings
@@ -68,6 +69,20 @@ def test_a_limit_moves_the_approval_and_every_workflow_guard_together():
     assert {g["value"] for g in guards if g["field"] == "total_amount"} == {75000}
     assert {g["value"] for g in guards if g["field"] == "discount_percent"} == {5}
     assert "75000.0" not in json.dumps(bp)
+
+
+@pytest.mark.parametrize("qid,value", [("q_sales_order_threshold", 1000.5), ("q_sales_order_threshold", 0.01), ("q_po_threshold", 99999.99),
+                                       ("q_discount_threshold", 7.5), ("q_customer_terms", 30.5)])
+def test_a_number_with_a_fraction_goes_to_a_person_and_leaves_the_plan_as_it_was(qid, value):
+    """The digest of a plan refuses a float, so one float would stop the review and every decision."""
+    out = run({qid: value})
+    assert (out.applied, out.held) == ((), (qid,)) and out.blueprint == base()
+    assert content_digest(out.blueprint) == content_digest(base())
+
+
+def test_a_whole_number_that_came_as_a_float_is_in_the_plan_as_a_whole_number():
+    bp = run({"q_sales_order_threshold": 75000.0, "q_customer_terms": 45.0}).blueprint
+    assert content_digest(bp) and type(by_id(bp["approvals"], "large_sales_order_approval")["conditions"][0]["value"]) is int
 
 
 def test_when_only_the_owner_approves_no_other_role_can_approve():

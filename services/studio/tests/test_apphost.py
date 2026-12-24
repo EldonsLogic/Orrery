@@ -296,7 +296,11 @@ def test_the_finished_interview_shows_on_the_owner_review_without_decisions(host
     assert [s["id"] for s in view["sections"]] == ["summary", "cost", "gaps", "simulation"]
     assert view["canDecide"] is False and not any(d["allowed"] for d in view["decisions"])
     assert view["blockers"] == [] and view["history"] == []
-    assert view["state"]["value"] == "awaiting" and view["sections"][1]["placeholderPrices"] is True
+    assert view["state"]["value"] == "awaiting"
+    # the price is one planned sentence; no other amount leaves the host
+    assert view["sections"][1] == {"id": "cost", "labelKey": "oa.section.cost", "plannedKey": "oa.cost.planned"}
+    assert "placeholder" not in json.dumps(view) and '"minor"' not in json.dumps(view)
+    assert view["currency"] == {"Saudi Arabia": "SAR", "UAE": "AED", "Egypt": "EGP", "Qatar": "QAR"}[country]
 
 
 @pytest.mark.parametrize("token", [None, "wrong" * 8])

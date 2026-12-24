@@ -42,6 +42,7 @@ from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import plain_yes_no  # noqa: E402
 from interview.free_text import REGISTRATION  # noqa: E402
+from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from build_state.canon import content_digest  # noqa: E402
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -51,8 +52,9 @@ from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
 from . import sector  # noqa: E402
 from .origins import origins, vat_open  # noqa: E402
-from .review import owner_view  # noqa: E402
+from .review import for_screen, owner_view  # noqa: E402
 from .talk import Talk, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
+from .try_plan import read_amount, try_order  # noqa: E402
 
 log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
@@ -275,6 +277,9 @@ class DiscoveryRuntime:
             said["q_vat_registered"] = vat["values"]["vat_registered"]
         result = apply_answers(blueprint, {**usual_settings(self.interviewer.catalog), **said})
         blueprint, held = result.blueprint, tuple(q for q in result.held if q in said)  # a person sees only what was said
+        company = blueprint["company"]
+        if not company["locale"].get("currency") and company["country"] in MARKET_CURRENCY:  # the owner named none: the country's own
+            company["locale"]["currency"] = MARKET_CURRENCY[company["country"]]
         if said.get(sector.SECTOR) == sector.OTHER:  # in the plan, but only a person can say what such a business needs
             held = (sector.SECTOR, *held)
         text = json.dumps(blueprint, ensure_ascii=False)
@@ -315,13 +320,33 @@ class DiscoveryRuntime:
         except IdentityError:
             raise SessionExpired() from None
 
+    @staticmethod
+    def _read(draft: dict) -> tuple:
+        """What a decision is about: the plan, and whether the kind of business is known. That changes the gaps, also where the plan stays the same."""
+        return content_digest(draft["blueprint"]), sector.told(draft["notCovered"])
+
     def _world(self, draft: dict) -> Approvals:
-        known = sector.told(draft["notCovered"])  # it changes the gaps, also where the plan stays the same
-        key = content_digest(draft["blueprint"]), known
+        key = self._read(draft)
         with self._lock:
             if key not in self._worlds:
-                self._worlds[key] = Approvals(draft["blueprint"], self.identity, known=known)
+                self._worlds[key] = Approvals(draft["blueprint"], self.identity, known=key[1])
             return self._worlds[key]
+
+    def try_plan(self, p: Principal, body: dict) -> tuple:
+        """(status, payload). Who must approve an order or a discount, only on the plan the owner approved: a
+        changed answer makes another plan, which has to be approved first. Nothing is stored or built."""
+        draft = self.draft(p)
+        world = None
+        if draft["status"] == "draft":
+            with self._lock:
+                world = self._worlds.get(self._read(draft))
+        with self._deciding_lock:
+            if world is None or not world.approved():
+                return 409, {"error": {"code": "not_approved"}}
+        asked = read_amount(body)
+        if asked.refused:
+            return 400, {"error": {"code": asked.refused}}
+        return 200, {"ok": True, **try_order(draft["blueprint"], asked)}
 
     def review(self, p: Principal) -> dict:
         draft = self.draft(p)
@@ -329,9 +354,9 @@ class DiscoveryRuntime:
             return draft
         beside = {"status": "review", **{k: draft[k] for k in ("origins", "canCorrect", "notCovered")}}
         if not self._deciding():
-            return {**beside, "view": owner_view(draft["blueprint"], p, sector.told(draft["notCovered"]))}
+            return {**beside, "view": for_screen(owner_view(draft["blueprint"], p, sector.told(draft["notCovered"])), draft["blueprint"])}
         with self._deciding_lock:
-            return {**beside, "view": self._world(draft).review(StepUp(self._session()))}
+            return {**beside, "view": for_screen(self._world(draft).review(StepUp(self._session())), draft["blueprint"])}
 
     def decision(self, p: Principal, body: dict) -> tuple:
         """(status, payload). One fresh TOTP step-up per decision: the ticket is minted for exactly this request, checked
@@ -489,8 +514,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.rfile.read(int(length))
 
-    def _decision(self, host, raw: bytes):
-        # a decision only from the app's own origin (a missing Origin is refused too) on a loopback socket
+    def _write(self, host, raw: bytes, call):
+        # a decision, or an order tried, only from the app's own origin (a missing Origin is refused too) on a loopback socket
         if self.headers.get("Origin") != self.server.origin or self.server.server_address[0] not in ("127.0.0.1",):
             return self._json(403, {"error": {"code": "forbidden"}})
         try:
@@ -499,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if type(body) is not dict:
             return self._json(400, {"error": {"code": "invalid_request"}})
-        self._owner_call(host, lambda p: self.server.deps.runtime.decision(p, body))
+        self._owner_call(host, lambda p: call(p, body))
 
     def do_POST(self):
         # The body is read before anything is refused: closing on an unread body resets the connection, and the client can
@@ -512,7 +537,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == "/v1/discovery/decision":
-            return self._decision(host, raw)
+            return self._write(host, raw, self.server.deps.runtime.decision)
+        if path == "/v1/discovery/try":
+            return self._write(host, raw, self.server.deps.runtime.try_plan)
         if path == "/v1/reports/run":
             if self.headers.get("Origin") != self.server.origin:  # a missing Origin is refused too
                 return self._json(403, {"error": {"code": "forbidden"}})

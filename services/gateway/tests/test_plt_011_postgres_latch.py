@@ -7,6 +7,7 @@ every test is skipped; with REQUIRE_PG_TESTS=1 (CI) that is an error. How to run
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 from pathlib import Path
 import sys
@@ -139,9 +140,11 @@ class LatchProcessTests(base.PgCase):
             store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=1, op_id=charge.charge_id)
         with self.assertLogs("gateway.budget_postgres", "ERROR") as logs:
             store.record_unsettled(charge)  # kept in this process: the database cannot take it
-        self.assertIn(f"id={charge.charge_id}", logs.output[0])
+        self.assertIn(f"charge={charge.charge_id} reason=kept_in_process", logs.output[0])
         with self.assertRaises(TenantLatched):
             self.hold(store, cost=1)
+        # L4: an operator still sees it while the database is out.
+        self.assertEqual([c.charge_id for c in store.settle_unsettled("t_a")], [charge.charge_id])
         self.assertEqual((db().unsettled(), db().totals("tenant", "t_a", "t_a")), (0, ([0, 0], [40, 1])))
         port[0] = db().port  # the database is back
         self.hold(store, cost=1, tenant="t_b", layers=(pg.layer("tenant", "t_b", cost=100),))
@@ -349,19 +352,26 @@ class LatchSqlTests(base.PgCase):
         import asyncpg
 
         store = self.open()
-        stuck = UnsettledCharge(new_op_id(), "t_a", "hold_gone", 41, 1, Spend(40, 1))
+        stuck = UnsettledCharge(new_op_id(), "t_a", "hold_gone", 41, 1, Spend(40, 1), event_due=True,
+                                event={"event_id": "e_1"})
         store.record_unsettled(stuck)
         self.assertEqual([c.stage for c in store.settle_unsettled("t_a")], ["stuck"])
 
         async def as_gateway():
             conn = await asyncpg.connect(**db().login(), ssl=False)
             try:
-                return await conn.fetchval("SELECT gateway_budget.write_off($1)", stuck.charge_id)
+                return await conn.fetchval("SELECT gateway_budget.write_off($1, 'ops', 'billed')", stuck.charge_id)
             finally:
                 await conn.close()
         with self.assertRaises(asyncpg.InsufficientPrivilegeError):
             asyncio.run(as_gateway())
-        self.assertEqual(db().admin("SELECT gateway_budget.write_off($1)", stuck.charge_id)[0][0], True)
+        for who, why in (("", "billed"), ("ops", " "), (None, "billed")):  # L7: who decided and why are required
+            with self.assertRaisesRegex(asyncpg.RaiseError, "who decided and why"):
+                db().admin("SELECT gateway_budget.write_off($1, $2, $3)", stuck.charge_id, who, why)
+        self.assertEqual(db().admin("SELECT gateway_budget.write_off($1, 'ops_1', 'billed by hand')",
+                                    stuck.charge_id)[0][0], True)
+        self.assertEqual(list(db().admin("SELECT written_off_by, written_off_reason, event FROM "
+                                         "gateway_budget.unsettled")[0]), ["ops_1", "billed by hand", None])
         self.assertEqual(store.settle_unsettled("t_a"), ())
         self.hold(store)
         self.assertEqual(db().totals("tenant", "t_a", "t_a")[0], [0, 0])  # a write-off charges nothing
@@ -376,12 +386,17 @@ class LatchSqlTests(base.PgCase):
         self.assertEqual([r[0] for r in db().admin("SELECT cost FROM gateway_budget.unsettled")], [5])
         with self.assertRaises(TenantLatched):  # the refused one is kept in this process: still refused here
             self.hold(store)
+        writes, real = [], store._write
+        store._write = lambda c, d: (writes.append(c.tenant_id), real(c, d))[1]
+        self.hold(store, (base.layer("tenant", "t_b", cost=100),), tenant="t_b")
+        self.assertEqual(writes, [])  # refused for its content: other tenants never try it again
 
     def test_a_record_naming_another_tenants_hold_is_refused_by_the_database(self) -> None:
         store = self.open()
         hold = self.hold(store, cost=40)
-        with self.assertLogs("gateway.budget_postgres", "ERROR"):  # kept in the recording process only
+        with self.assertLogs("gateway.budget_postgres", "ERROR") as logs:  # kept in the recording process only
             store.record_unsettled(UnsettledCharge(new_op_id(), "t_b", hold.hold_id, 50, 1, Spend(40, 1)))
+        self.assertIn("reason=refused_by_store", logs.output[-1])  # its content, not an outage
         self.assertEqual(db().unsettled("true"), 0)
 
     def test_a_replay_that_fails_stays_due(self) -> None:
@@ -421,6 +436,116 @@ class LatchSqlTests(base.PgCase):
         self.assertEqual(db().admin("SELECT version FROM gateway_budget.schema_version", database=name)[0][0], 3)
         with self.assertRaisesRegex(asyncpg.RaiseError, "not at version 2"):
             db().admin(third, database=name, script=True)
+
+
+    # Fix round 1 of #971 (review c248).
+    def test_a_record_refused_for_its_content_refuses_its_tenant_only_and_costs_others_nothing(self) -> None:
+        # M2 second half: a NUL the first check did not see (built past it here) is refused by the database.
+        store = self.open()
+        bad = UnsettledCharge(new_op_id(), "t_a", None, 5, 1, layers=TENANT, charge_due=False, event_due=True,
+                              event={"x": "a\x00b"})
+        with self.assertLogs("gateway.budget_postgres", "ERROR") as logs:
+            store.record_unsettled(bad)
+        self.assertIn(f"charge={bad.charge_id} reason=refused_by_store", logs.output[-1])
+        with self.assertLogs("gateway.budget_postgres", "ERROR") as logs:  # a value the driver cannot send
+            store.record_unsettled(dataclasses.replace(bad, charge_id=new_op_id(), cost_micro_usd=1.5, event=None))
+        self.assertIn("reason=refused_by_store", logs.output[-1])
+        # A charge of another tenant kept while the database was out goes in after the refused ones are passed by.
+        later = UnsettledCharge(new_op_id(), "t_c", None, 5, 1, layers=TENANT, charge_due=False, event_due=True)
+        real = store._write
+        store._write = lambda c, d: (_ for _ in ()).throw(BudgetStoreUnavailable("out"))
+        with self.assertLogs("gateway.budget_postgres", "ERROR"):
+            store.record_unsettled(later)
+        store._write = real
+        with self.assertRaises(TenantLatched):
+            self.hold(store)
+        self.assertEqual(db().unsettled("tenant_id = 't_c'"), 1)
+        writes = []
+        store._write = lambda c, d: (writes.append(c.tenant_id), real(c, d))[1]
+        for _ in range(3):
+            self.hold(store, (base.layer("tenant", "t_b", cost=100),), tenant="t_b")
+        self.assertEqual(writes, [])  # never tried for another tenant
+        with self.assertRaises(TenantLatched):
+            self.hold(store)
+        self.assertEqual(writes, ["t_a", "t_a"])  # its own tenant's calls try its two refused charges again
+        self.assertIn(bad.charge_id, [c.charge_id for c in store.settle_unsettled("t_a")])  # L4: listed
+        self.assertEqual(db().unsettled("tenant_id = 't_a'"), 0)
+        with self.assertLogs("gateway.budget_postgres", "ERROR") as logs:
+            store.close()
+        self.assertIn(f"charge={bad.charge_id} reason=lost_at_close", "".join(logs.output))
+
+    def test_a_settled_row_of_another_tenant_is_an_odd_answer(self) -> None:
+        from gateway import budget_postgres
+        row = {"tenant_id": "t_b", "late": False, "charge_due": True, "event_due": False, "hold_missing": False}
+        with self.assertRaises(BudgetStoreUnavailable):
+            budget_postgres._unsettled(row, "t_a")
+
+    def test_an_owed_event_is_emptied_in_the_database_when_written(self) -> None:
+        store = self.open()
+        c = UnsettledCharge(new_op_id(), "t_a", None, 5, 1, layers=TENANT, charge_due=False, event_due=True,
+                            event={"event_id": "e_1"})
+        store.record_unsettled(c)
+        store.record_unsettled(dataclasses.replace(c, charge_id=new_op_id(), charge_due=True, event_due=False))
+        self.assertEqual(db().unsettled("event IS NOT NULL"), 1)
+        self.assertTrue(store.mark_event_written("t_a", c.charge_id))
+        self.assertEqual(db().unsettled("event IS NOT NULL"), 0)
+        import asyncpg
+        with self.assertRaises(asyncpg.CheckViolationError):  # the table itself never keeps an event not owed
+            db().admin("UPDATE gateway_budget.unsettled SET event = '{}' WHERE NOT event_due")
+
+    def test_a_record_locks_its_hold_record_so_a_sweep_running_meanwhile_keeps_it(self) -> None:
+        # L2: without FOR KEY SHARE in record_unsettled the sweep cannot see the uncommitted row and prunes the record.
+        import asyncio
+
+        store = self.open()
+        hold = self.hold(store, cost=40)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=40, tokens=1, op_id="op_landed")
+        db().advance(7200)
+
+        async def run() -> None:
+            first, second = await db().connect(), await db().connect()
+            try:
+                async with first.transaction():
+                    await first.fetch("SELECT gateway_budget.record_unsettled('r1', 'op_landed', 't_a', $1, 40, 1, 40, "
+                                      "1, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, true, false, NULL, "
+                                      "'0'::interval)", hold.hold_id)
+                    await second.fetch("SET lock_timeout = '2s'")
+                    await second.fetch("SELECT gateway_budget.sweep('r1', '5 minutes')")
+            finally:
+                await first.close()
+                await second.close()
+        asyncio.run(run())
+        self.assertEqual(db().count(f"hold_id = '{hold.hold_id}'"), 1)
+        self.assertEqual(store.settle_unsettled("t_a"), ())  # replays to the stored answer: nothing more is owed
+
+    def test_rows_that_keep_failing_never_starve_the_rest(self) -> None:
+        # L7: 100 rows whose replay always raises (their id already names another request, put in by hand) sort first
+        # by id; the good one is still replayed on the next settle, because rows tried longest ago go first.
+        db().admin("INSERT INTO gateway_budget.hold (hold_id, tenant_id, cost, tokens, expires_at, state, ended_at, "
+                   "request) SELECT 'op_0' || lpad(n::text, 3, '0'), 't_a', 0, 0, 'infinity', 'released', now(), '[]' "
+                   "FROM generate_series(1, 100) n")
+        db().admin("INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, cost, tokens, est_cost, est_tokens, "
+                   "kinds, ids, max_cost, max_tokens, late, charge_due, event_due) SELECT 'op_0' || lpad(n::text, 3, "
+                   "'0'), 't_a', 1, 1, 0, 0, '{tenant}', '{t_a}', '{100}', '{NULL}', false, true, false "
+                   "FROM generate_series(1, 100) n")
+        store = self.open()
+        good = UnsettledCharge("op_zz", "t_a", None, 7, 1, layers=TENANT)
+        store.record_unsettled(good)
+        self.assertEqual(len(store.settle_unsettled("t_a")), 101)  # the first 100 tried, all failed
+        self.assertEqual(len(store.settle_unsettled("t_a")), 100)  # then the good one, which lands
+        self.assertEqual(db().totals("tenant", "t_a", "t_a")[0], [7, 1])
+
+    def test_records_kept_for_due_charges_never_stop_the_prune(self) -> None:
+        # L7: 1000 old records the trigger keeps no longer fill the prune's 1000 rows, so a newer one is still pruned.
+        db().admin("INSERT INTO gateway_budget.hold (hold_id, tenant_id, cost, tokens, expires_at, state, ended_at, "
+                   "sent_at, request) SELECT 'h_' || n, 't_a', 0, 0, now() - interval '3 hours', 'released', "
+                   "now() - interval '3 hours' + make_interval(secs => n), NULL, '[]' FROM generate_series(0, 1000) n")
+        db().admin("INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, hold_id, cost, tokens, est_cost, "
+                   "est_tokens, late, charge_due, event_due) SELECT 'op_' || n, 't_a', 'h_' || n, 1, 1, 1, 1, false, "
+                   "true, false FROM generate_series(0, 999) n")
+        self.open().sweep()
+        self.assertEqual((db().count("hold_id = 'h_1000'"), db().count("true")), (0, 1000))
 
 
 if __name__ == "__main__":

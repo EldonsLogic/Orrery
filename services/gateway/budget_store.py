@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from collections import OrderedDict
 import heapq
 import itertools
+import logging
 import secrets
 import threading
 import time
@@ -26,6 +27,8 @@ from typing import Any, Callable, Mapping
 
 from .metering import BudgetLayer, BudgetPolicy, BudgetRefusedError, GatewayMeteringError
 from .pricing import require_non_negative_int
+
+_log = logging.getLogger(__name__)
 
 
 class BudgetStoreUnavailable(GatewayMeteringError):
@@ -235,6 +238,9 @@ class LocalBudgetStore(BudgetStore):
         self.alerts: list[OverrunAlert] = []
         self._unsettled: dict[str, UnsettledCharge] = {}  # due charges by charge id; a settled one is dropped
         self._settling = threading.Lock()  # one settler at a time, so an operation is replayed once
+        # Operation id -> (request, outcome), as PostgreSQL keeps a hold's `op_id`: a repeat gets the first answer.
+        self._ops: OrderedDict[str, tuple[tuple[Any, ...], CommitOutcome]] = OrderedDict()
+        self._latch_log = LatchLog(_log)
 
     def reserve(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int, tokens: int,
                 attribution: Attribution, ttl_s: float | None) -> Hold:
@@ -244,6 +250,7 @@ class LocalBudgetStore(BudgetStore):
             raise ValueError("ttl_s must be positive")
         if self._due(tenant_id) and self.settle_unsettled(tenant_id):
             raise TenantLatched("the tenant has an unsettled charge")
+        self._latch_log.clear(tenant_id)
         with self._lock:
             now = self._clock()
             self._sweep_locked(now)
@@ -297,7 +304,10 @@ class LocalBudgetStore(BudgetStore):
                           op_id: str | None = None) -> CommitOutcome:
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
+        request = ("charge", tenant_id, layers, cost_micro_usd, tokens, attribution, late)
         with self._lock:
+            if op_id is not None and op_id in self._ops:
+                return self._repeat_locked(op_id, request)
             keys = tuple(_layer_key(tenant_id, layer) for layer in layers)
             for key in keys:
                 self._layers.setdefault(key, _LayerState())
@@ -305,7 +315,21 @@ class LocalBudgetStore(BudgetStore):
                             tuple(layer.policy for layer in layers), attribution,
                             state="released" if late else "open")  # a zero hold: nothing held to end
             self._holds[hs.hold.hold_id] = hs
-            return self._commit_locked(hs, cost_micro_usd, tokens, self._clock())
+            return self._keep_op_locked(op_id, request, self._commit_locked(hs, cost_micro_usd, tokens, self._clock()))
+
+    def _repeat_locked(self, op_id: str, request: tuple[Any, ...]) -> CommitOutcome:
+        first, outcome = self._ops[op_id]
+        if first != request:
+            raise ValueError("operation id already used")
+        return outcome  # its alerts were raised the first time
+
+    def _keep_op_locked(self, op_id: str | None, request: tuple[Any, ...], outcome: CommitOutcome) -> CommitOutcome:
+        if op_id is not None:
+            self._ops[op_id] = (request, outcome)
+            for old in list(itertools.islice(self._ops, max(0, len(self._ops) - self._max_released))):
+                if old not in self._unsettled:  # an operation still due keeps its answer, as a due hold its record
+                    del self._ops[old]
+        return outcome
 
     def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
         with self._lock:
@@ -317,17 +341,19 @@ class LocalBudgetStore(BudgetStore):
 
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int,
                op_id: str | None = None) -> CommitOutcome:
-        # `op_id` is not kept: a commit here either ends its hold or raises before any change, so its outcome is known.
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
+        request = ("commit", hold_id, tenant_id, cost_micro_usd, tokens)
         with self._lock:
+            if op_id is not None and op_id in self._ops:
+                return self._repeat_locked(op_id, request)
             now = self._clock()
             self._sweep_locked(now)  # an unsent hold past its TTL is released before its commit is judged
             hs = self._holds.get(hold_id)
             # Checked before any state change; the same error for unknown, ended and other-tenant holds.
             if hs is None or hs.state not in ("open", "released", "charged") or hs.hold.tenant_id != tenant_id:
                 raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
-            return self._commit_locked(hs, cost_micro_usd, tokens, now)
+            return self._keep_op_locked(op_id, request, self._commit_locked(hs, cost_micro_usd, tokens, now))
 
     def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:
         h = hs.hold
@@ -390,7 +416,11 @@ class LocalBudgetStore(BudgetStore):
 
     def record_unsettled(self, charge: UnsettledCharge) -> None:
         with self._lock:
-            self._unsettled.setdefault(charge.charge_id, charge)
+            new = charge.charge_id not in self._unsettled
+            # The event only while it is owed (ADR-0138 decision 4): it carries actor and correlation ids.
+            self._unsettled.setdefault(charge.charge_id, charge if charge.event_due else replace(charge, event=None))
+        if new:
+            self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
 
     def _due(self, tenant_id: str) -> bool:
         with self._lock:
@@ -420,7 +450,9 @@ class LocalBudgetStore(BudgetStore):
                     else:
                         self._unsettled[c.charge_id] = replace(c, charge_due=not done, hold_missing=not done)
             with self._lock:
-                return tuple(c for c in self._unsettled.values() if c.tenant_id == tenant_id)
+                left = tuple(c for c in self._unsettled.values() if c.tenant_id == tenant_id)
+            self._latch_log.tell(tenant_id, left)
+            return left
 
     def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
         with self._lock:
@@ -428,7 +460,7 @@ class LocalBudgetStore(BudgetStore):
             if c is None or c.tenant_id != tenant_id or not c.event_due:
                 return False
             if c.charge_due:
-                self._unsettled[charge_id] = replace(c, event_due=False)
+                self._unsettled[charge_id] = replace(c, event_due=False, event=None)
             else:
                 del self._unsettled[charge_id]
             return True
@@ -568,6 +600,30 @@ class UnsettledCharge:
     def stage(self) -> str:
         """`stuck` (an administrator decides), `commit` (the cost is not in the store yet) or `meter` (event owed)."""
         return "stuck" if self.hold_missing else "commit" if self.charge_due else "meter"
+
+
+class LatchLog:
+    """Error log of a tenant's unsettled charges, ids and a fixed reason code only (never amounts, names or caller
+    text): each charge and reason once per latch, so a refused tenant is not logged once per call. A reservation that
+    goes through clears the tenant, so a later latch is logged again."""
+
+    def __init__(self, log: logging.Logger) -> None:
+        self._log = log
+        self._lock = threading.Lock()
+        self._told: dict[str, set[tuple[str, str]]] = {}
+
+    def tell(self, tenant_id: str, charges: tuple[UnsettledCharge, ...], reason: str | None = None) -> None:
+        with self._lock:
+            told = self._told.setdefault(tenant_id, set()) if charges else set()
+            new = [(c.charge_id, reason or c.stage) for c in charges if (c.charge_id, reason or c.stage) not in told]
+            told.update(new)
+        for charge_id, why in new:
+            self._log.error("unsettled budget charge, tenant refused until it is settled: tenant=%s charge=%s "
+                            "reason=%s", tenant_id, charge_id, why)
+
+    def clear(self, tenant_id: str) -> None:
+        with self._lock:
+            self._told.pop(tenant_id, None)
 
 
 def new_op_id() -> str:

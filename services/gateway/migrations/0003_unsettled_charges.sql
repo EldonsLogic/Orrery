@@ -38,9 +38,13 @@ CREATE TABLE gateway_budget.unsettled (
   charge_due boolean NOT NULL,
   event_due boolean NOT NULL,
   hold_missing boolean NOT NULL DEFAULT false,  -- record gone, the operation may have landed: an operator decides
-  event jsonb,  -- the meter.ai_usage event owed, built before the first attempt (no prompt or output text)
+  -- The meter.ai_usage event, only while it is owed (no prompt or output text; it holds actor and correlation ids).
+  event jsonb CHECK (event IS NULL OR event_due),
   recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  written_off_at timestamptz
+  tried_at timestamptz,  -- last replay, so rows that keep failing go last and never starve the others
+  written_off_at timestamptz,
+  written_off_by text,  -- who decided by hand, and why (write_off)
+  written_off_reason text
 );
 CREATE INDEX unsettled_due ON gateway_budget.unsettled (tenant_id, charge_id) WHERE charge_due OR event_due;
 CREATE INDEX unsettled_hold ON gateway_budget.unsettled ((coalesce(hold_id, charge_id))) WHERE charge_due;
@@ -74,25 +78,26 @@ BEGIN
   IF coalesce(p_charge_id, '') = '' OR coalesce(p_tenant, '') = ''
      OR num_nulls(p_cost, p_tokens, p_est_cost, p_est_tokens, p_late, p_charge_due, p_event_due, p_age) > 0
      OR least(p_cost, p_tokens, p_est_cost, p_est_tokens) < 0 OR NOT (p_charge_due OR p_event_due) THEN
-    RAISE EXCEPTION 'bad unsettled charge';
+    RAISE EXCEPTION 'bad unsettled charge' USING ERRCODE = '22023';  -- content, never an outage (budget_postgres)
   END IF;
   IF p_hold_id IS NULL THEN
     PERFORM gateway_budget.check_layers(p_kinds, p_ids, p_max_cost, p_max_tokens);
   ELSIF num_nonnulls(p_kinds, p_ids, p_max_cost, p_max_tokens) > 0 THEN
-    RAISE EXCEPTION 'bad unsettled charge';
+    RAISE EXCEPTION 'bad unsettled charge' USING ERRCODE = '22023';
   END IF;
   INSERT INTO gateway_budget.unsettled (charge_id, tenant_id, hold_id, cost, tokens, est_cost, est_tokens, kinds, ids,
       max_cost, max_tokens, agent_id, grant_id, late, call_id, charge_due, event_due, event)
     VALUES (p_charge_id, p_tenant, p_hold_id, p_cost, p_tokens, p_est_cost, p_est_tokens, p_kinds, p_ids, p_max_cost,
-            p_max_tokens, p_agent, p_grant, p_late, p_call_id, p_charge_due, p_event_due, p_event)
+            p_max_tokens, p_agent, p_grant, p_late, p_call_id, p_charge_due, p_event_due,
+            CASE WHEN p_event_due THEN p_event END)
     ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN
     SELECT * INTO STRICT u FROM gateway_budget.unsettled x WHERE x.charge_id = p_charge_id;
     IF (u.tenant_id, u.hold_id, u.cost, u.tokens, u.est_cost, u.est_tokens, u.kinds, u.ids, u.max_cost, u.max_tokens,
-        u.agent_id, u.grant_id, u.late, u.call_id, u.event)
+        u.agent_id, u.grant_id, u.late, u.call_id)
        IS DISTINCT FROM (p_tenant, p_hold_id, p_cost, p_tokens, p_est_cost, p_est_tokens, p_kinds, p_ids, p_max_cost,
-                         p_max_tokens, p_agent, p_grant, p_late, p_call_id, p_event) THEN
-      RAISE EXCEPTION 'charge id already used';
+                         p_max_tokens, p_agent, p_grant, p_late, p_call_id) THEN
+      RAISE EXCEPTION 'charge id already used' USING ERRCODE = '22023';
     END IF;
     due := u.charge_due OR u.event_due;
     RETURN;
@@ -100,15 +105,18 @@ BEGIN
   -- Locks the hold record against a concurrent prune until this row is visible to the trigger above.
   SELECT x.tenant_id INTO v_owner FROM gateway_budget.hold x WHERE x.hold_id = coalesce(p_hold_id, p_charge_id)
     FOR KEY SHARE;
-  IF FOUND AND v_owner <> p_tenant THEN RAISE EXCEPTION 'the hold belongs to another tenant'; END IF;
+  IF FOUND AND v_owner <> p_tenant THEN
+    RAISE EXCEPTION 'the hold belongs to another tenant' USING ERRCODE = '22023';
+  END IF;
   IF NOT FOUND AND p_hold_id IS NULL AND p_charge_due AND p_age >= interval '4 minutes' THEN
     UPDATE gateway_budget.unsettled x SET hold_missing = true WHERE x.charge_id = p_charge_id;
   END IF;
   due := true;
 END $$;
 
--- Replays the tenant's due operations (at most 100 per call) with their original ids, oldest id first, each in its own
--- subtransaction (one that fails stays due and the next is still tried), then returns the tenant's rows still due.
+-- Replays the tenant's due operations (at most 100 per call, those tried longest ago first, so rows that keep failing
+-- never starve the rest) with their original ids, each in its own subtransaction (one that fails stays due and the next
+-- is still tried), then returns the tenant's rows still due. The ids are picked without a lock, then locked in id order.
 -- Everything is locked first in the global order (these rows, then their holds, then their layers by rank, as sweep
 -- does), so a replay never takes a hold after a layer. Two callers queue on the row lock; the second finds the row no
 -- longer due. No hold record for a commit: within the estimate nothing more is owed (the hold was committed by this
@@ -121,7 +129,10 @@ BEGIN
   SELECT coalesce(array_agg(x.charge_id), '{}') INTO v_ids
     FROM (SELECT y.charge_id FROM gateway_budget.unsettled y
           WHERE y.tenant_id = p_tenant AND y.charge_due AND NOT y.hold_missing
-          ORDER BY y.charge_id LIMIT 100 FOR UPDATE) x;
+            AND y.charge_id = ANY (ARRAY(SELECT z.charge_id FROM gateway_budget.unsettled z
+                                         WHERE z.tenant_id = p_tenant AND z.charge_due AND NOT z.hold_missing
+                                         ORDER BY z.tried_at NULLS FIRST, z.charge_id LIMIT 100))
+          ORDER BY y.charge_id FOR UPDATE) x;
   PERFORM FROM gateway_budget.hold h
     WHERE h.hold_id IN (SELECT coalesce(y.hold_id, y.charge_id) FROM gateway_budget.unsettled y
                         WHERE y.charge_id = ANY (v_ids))
@@ -150,6 +161,7 @@ BEGIN
       v_status := 'failed';
       RAISE WARNING 'unsettled charge % stays due: sqlstate %', u.charge_id, SQLSTATE;
     END;
+    UPDATE gateway_budget.unsettled x SET tried_at = clock_timestamp() WHERE x.charge_id = u.charge_id;
     IF v_status = 'ok' OR (v_status = 'not_found' AND u.cost <= u.est_cost AND u.tokens <= u.est_tokens) THEN
       UPDATE gateway_budget.unsettled x SET charge_due = false WHERE x.charge_id = u.charge_id;
     ELSIF v_status = 'not_found' THEN
@@ -165,18 +177,61 @@ CREATE FUNCTION gateway_budget.event_written(p_region text, p_tenant text, p_cha
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
 BEGIN
   PERFORM gateway_budget.check_region(p_region);
-  UPDATE gateway_budget.unsettled x SET event_due = false
+  UPDATE gateway_budget.unsettled x SET event_due = false, event = NULL
     WHERE x.charge_id = p_charge_id AND x.tenant_id = p_tenant AND x.event_due;
   done := FOUND;
 END $$;
 
--- Administrators only, after deciding a charge by hand (README): never granted to the gateway's role.
-CREATE FUNCTION gateway_budget.write_off(p_charge_id text, OUT done boolean) LANGUAGE plpgsql
+-- Administrators only, after deciding a charge by hand (README): never granted to the gateway's role. Who decided and
+-- why are required and kept with the row.
+CREATE FUNCTION gateway_budget.write_off(p_charge_id text, p_by text, p_reason text, OUT done boolean) LANGUAGE plpgsql
 SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
 BEGIN
-  UPDATE gateway_budget.unsettled x SET charge_due = false, event_due = false, written_off_at = clock_timestamp()
+  IF coalesce(btrim(p_by), '') = '' OR coalesce(btrim(p_reason), '') = '' THEN
+    RAISE EXCEPTION 'write_off needs who decided and why';
+  END IF;
+  UPDATE gateway_budget.unsettled x SET charge_due = false, event_due = false, event = NULL,
+      written_off_at = clock_timestamp(), written_off_by = p_by, written_off_reason = p_reason
     WHERE x.charge_id = p_charge_id AND (x.charge_due OR x.event_due);
   done := FOUND;
+END $$;
+
+-- As in 0002, except that the prune skips the records the trigger above keeps, so 1000 of them never stop it.
+CREATE OR REPLACE FUNCTION gateway_budget.sweep(p_region text, p_retention interval) RETURNS SETOF text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, gateway_budget, pg_temp AS $$
+DECLARE l record; v_now timestamptz; v_ids text[]; v_sent text[];
+BEGIN
+  PERFORM gateway_budget.check_region(p_region);
+  DELETE FROM gateway_budget.hold d WHERE d.hold_id IN (
+    SELECT x.hold_id FROM gateway_budget.hold x
+    WHERE x.state <> 'open' AND x.ended_at < clock_timestamp() - greatest(p_retention, interval '5 minutes')
+      AND NOT EXISTS (SELECT FROM gateway_budget.unsettled u WHERE coalesce(u.hold_id, u.charge_id) = x.hold_id
+                      AND u.charge_due)
+    ORDER BY x.ended_at LIMIT 1000 FOR UPDATE SKIP LOCKED);
+  v_now := clock_timestamp();
+  SELECT coalesce(array_agg(x.hold_id), '{}'), coalesce(array_agg(x.hold_id) FILTER (WHERE x.sent_at IS NOT NULL), '{}')
+    INTO v_ids, v_sent
+    FROM (SELECT y.hold_id, y.sent_at FROM gateway_budget.hold y WHERE y.state = 'open' AND y.expires_at <= v_now
+          ORDER BY y.expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) x;
+  FOR l IN SELECT * FROM (SELECT DISTINCT y.kind, y.owner_id, y.layer_id FROM gateway_budget.hold_layer y
+                          WHERE y.hold_id = ANY (v_sent)) z
+           ORDER BY gateway_budget.lock_rank(z.kind), z.owner_id, z.layer_id LOOP
+    PERFORM gateway_budget.lock_layer(l.kind, l.owner_id, l.layer_id);
+  END LOOP;
+  UPDATE gateway_budget.layer x SET spent_cost = x.spent_cost + s.c, spent_tokens = x.spent_tokens + s.t
+    FROM (SELECT y.kind, y.owner_id, y.layer_id, sum(y.cost) AS c, sum(y.tokens) AS t
+          FROM gateway_budget.hold_layer y WHERE y.hold_id = ANY (v_sent) GROUP BY 1, 2, 3) s
+    WHERE x.kind = s.kind AND x.owner_id = s.owner_id AND x.layer_id = s.layer_id;
+  INSERT INTO gateway_budget.attribution AS a (tenant_id, dim, id, cost, tokens)
+    SELECT x.tenant_id, d.dim, d.id, sum(x.cost), sum(x.tokens)
+    FROM gateway_budget.hold x CROSS JOIN LATERAL (VALUES ('agent', x.agent_id), ('grant', x.grant_id)) AS d (dim, id)
+    WHERE x.hold_id = ANY (v_sent) AND d.id IS NOT NULL GROUP BY 1, 2, 3
+    ON CONFLICT (tenant_id, dim, id) DO UPDATE SET cost = a.cost + excluded.cost, tokens = a.tokens + excluded.tokens;
+  -- Charged: they stop counting as held. The rows stay for a late commit, which locks their layers.
+  UPDATE gateway_budget.hold_layer y SET expires_at = x.expires_at FROM gateway_budget.hold x
+    WHERE x.hold_id = y.hold_id AND y.hold_id = ANY (v_sent);
+  RETURN QUERY UPDATE gateway_budget.hold d SET state = 'expired', ended_at = v_now WHERE d.hold_id = ANY (v_ids)
+    RETURNING d.hold_id;
 END $$;
 
 -- The gateway's role may no longer call reserve itself: it reserves through this check of the tenant's latch, with the

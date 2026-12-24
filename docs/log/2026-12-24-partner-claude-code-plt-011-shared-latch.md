@@ -24,6 +24,14 @@ PLT-011 slice B: an operation the gateway could not finish after dispatch (a fai
 - `services/gateway/__init__.py` is outside this slice's paths, so `TenantLatched` and `new_op_id` are imported from `gateway.budget_store`; exporting them from the package is a one-line follow-up.
 - Every new check was broken on purpose in a scratch copy (23 breaks, rerun on the final code), all caught; one row lock was not broken on purpose (the operation id already makes a double replay harmless).
 
+## Fix round 1 (review c248 on #971, fixer Claude Opus 5.5 for coordinator 249, two advisor calls)
+- M1: one ids-only error log helper (`LatchLog`) for both stores: tenant, charge id and a fixed reason code, once per charge and reason per latch, cleared when a reservation goes through. The admin query for latched tenants is in the README.
+- M2: `_require_short_str` refuses NUL and lone surrogates (every text that reaches the store passes through it). A record the database still refuses for its content (SQLSTATE class 22 or 23, or a value the driver cannot send) is kept for its own tenant only and is no longer tried on other tenants' calls; the content refusals in `record_unsettled` carry SQLSTATE 22023.
+- M3: deferred to slice C, written in the README and ADR-0138 (needs a new return shape and a durable "alert owed" mark).
+- M4: the stored event is kept only while it is owed and emptied by `event_written` and `write_off`; the repeat comparison no longer includes it; ADR-0138 names what is stored and for how long.
+- L1 refuse an enforced `code` call of a latched tenant; L2 tests for the four survivors; L3 the in-process store keeps operation ids; L4 `close()` logs, `settle_unsettled` lists unwritten charges; L5, L6 texts; L7 settle picks rows tried longest ago first, the sweep prune skips kept records, `write_off` needs who and why.
+- Tests at the fix head (own PostgreSQL 17.12 container, CI digest, 512 MB): `test_plt_011_postgres*.py` 153 OK, `test_plt_011*.py` 286 OK, whole gateway suite 805 OK (none skipped, 1 expected failure), Operate gateway tests 20 passed. 41 one-line breaks: 40 caught, 1 redundant second guard survives (the router builds the event only when owed). Repo checks OK.
+
 ## Tokens or cost
 Unknown.
 

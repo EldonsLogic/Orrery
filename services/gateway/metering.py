@@ -135,6 +135,10 @@ def validate_tenant_id(tenant_id: object) -> str:
 def _require_short_str(name: str, value: object, *, max_len: int = 256) -> str:
     if not isinstance(value, str) or not value or len(value) > max_len:
         raise ValueError(f"{name} must be a non-empty string up to {max_len} chars")
+    if "\x00" in value or not value.isprintable() and any("\ud800" <= ch <= "\udfff" for ch in value):
+        # A NUL or a lone surrogate cannot be stored (PostgreSQL refuses both), so it is refused here, at the first
+        # check, before anything is reserved or sent. The value is never echoed.
+        raise ValueError(f"{name} must not contain NUL or a lone surrogate")
     return value
 
 
@@ -827,6 +831,14 @@ class GatewayMeter:
                     _log.warning("unenforced spend not on budget layer: tenant=%s layer=%s reason=%s",
                                  ctx.tenant_id, kind, reason)
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
+        if layers and enforce_budget and usage.tier == "code":
+            try:  # no hold for `code`, but a tenant with an unsettled charge is refused all the same
+                latched = bool(store.settle_unsettled(ctx.tenant_id))
+            except BudgetStoreUnavailable:
+                latched = True
+            if latched:
+                raise BudgetRefusedError("budget store unavailable", reason="meter_unavailable", scope="store",
+                                         tenant_id=ctx.tenant_id)
         if layers and enforce_budget and usage.tier != "code":
             try:  # refused for a tenant with an unsettled charge (`TenantLatched`) or a store that is out
                 hold = store.reserve(ctx.tenant_id, layers, cost_micro_usd=cost.cost_micro_usd,

@@ -35,6 +35,7 @@ from .budget_store import (
     CommitOutcome,
     Hold,
     HoldNotFound,
+    LatchLog,
     OverrunAlert,
     Spend,
     TenantLatched,
@@ -76,6 +77,12 @@ _ROLE_CHECK = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (curren
                 'commit_hold', 'charge_unreserved', 'release_hold', 'headroom', 'sweep', 'attribution_of', 'mark_sent',
                 'record_unsettled', 'settle_due', 'event_written'))"""
 _LAYERS = "${}::text[], ${}::text[], ${}::bigint[], ${}::bigint[]"
+# Refused for what was sent (a data or integrity error, or a value the driver cannot encode), never for an outage.
+_CONTENT_STATES = ("22", "23")
+
+
+class _Refused(BudgetStoreUnavailable):
+    """The database answered and refused this record for its content: trying it again changes nothing."""
 
 
 class _Database:
@@ -118,13 +125,14 @@ class _Database:
                 # Name and code only: driver text can carry a host, a user or row values.
                 state = getattr(exc, "sqlstate", None)
                 failure = f"{type(exc).__name__}/{state}"
-                retry = (str(state).startswith(_RETRY_STATES) if state is not None
-                         else not isinstance(exc, (ValueError, TypeError, LookupError, ImportError,
-                                                   BudgetStoreUnavailable)))
+                refused = isinstance(exc, _Refused)
+                retry = not refused and (str(state).startswith(_RETRY_STATES) if state is not None
+                                         else not isinstance(exc, (ValueError, TypeError, LookupError, ImportError,
+                                                                   BudgetStoreUnavailable)))
             # Raised outside the except block, so the driver's error is not chained to ours.
             if not retry or time.monotonic() + pause >= end:
                 _log.warning("budget store call failed: op=%s error=%s", op, failure)
-                raise BudgetStoreUnavailable("budget store unavailable")
+                raise _Refused("refused") if refused else BudgetStoreUnavailable("budget store unavailable")
             await asyncio.sleep(pause)
             pause = min(pause * 2, 1.0)
 
@@ -137,6 +145,9 @@ class _Database:
             except BaseException as exc:
                 conn.terminate()  # its state is unknown: never reused
                 state = getattr(exc, "sqlstate", None)
+                if (str(state).startswith(_CONTENT_STATES) if state is not None
+                        else isinstance(exc, (ValueError, TypeError))):
+                    raise _Refused(f"{type(exc).__name__}/{state}") from None  # the other connections are fine
                 if state is None:
                     # Cancelled on a shortened attempt: our clock, not the server, ended it, so the others are kept.
                     if full or not isinstance(exc, asyncio.CancelledError):
@@ -227,8 +238,17 @@ class PostgresBudgetStore(BudgetStore):
         # PLT-028 seam: the audit spool will write each one to disk in `record_unsettled` and replay it on start.
         self._pending: dict[str, UnsettledCharge] = {}
         self._pending_lock = threading.Lock()
+        # Pending charges the database refused for their content: only their own tenant's calls try them again, so
+        # one bad record never costs every other tenant a failed write.
+        self._refused: set[str] = set()
+        self._latch_log = LatchLog(_log)
 
     def close(self) -> None:
+        with self._pending_lock:
+            lost = tuple(self._pending.values())
+        for charge in lost:  # never written to the store: lost with this process (README)
+            _log.error("unsettled budget charge lost at close, never written to the store: tenant=%s charge=%s "
+                       "reason=lost_at_close", charge.tenant_id, charge.charge_id)
         self._db.close()
 
     def _check_tenant(self, tenant_id: str) -> None:
@@ -262,6 +282,7 @@ class PostgresBudgetStore(BudgetStore):
                 break
             if settled or self._settle(tenant_id):  # settled once, then asked once more
                 raise TenantLatched("the tenant has an unsettled charge")
+        self._latch_log.clear(tenant_id)  # not latched: a later latch is logged again
         if row["status"] == "held" and row["hold_id"] == hold_id and isinstance(row["expires_at"], datetime):
             return Hold(hold_id, tenant_id, cost_micro_usd, tokens, row["expires_at"].timestamp())
         if (row["status"] != "exceeded" or row["scope"] not in columns[0]
@@ -355,19 +376,28 @@ class PostgresBudgetStore(BudgetStore):
         with self._pending_lock:  # pending from the start: this process refuses the tenant while the write runs
             self._pending.setdefault(charge.charge_id, charge)
         try:
-            self._write(charge, self._deadline_s)
+            due = self._write(charge, self._deadline_s)
+        except _Refused:
+            with self._pending_lock:
+                self._refused.add(charge.charge_id)
+            self._latch_log.tell(charge.tenant_id, (charge,), "refused_by_store")
+            return
         except Exception:
-            _log.error("unsettled budget charge kept in this process until the store takes it: tenant=%s id=%s",
-                       charge.tenant_id, charge.charge_id)
+            self._latch_log.tell(charge.tenant_id, (charge,), "kept_in_process")
             return
         with self._pending_lock:
             self._pending.pop(charge.charge_id, None)
+        if due:
+            self._latch_log.tell(charge.tenant_id, (charge,), "recorded")
 
-    def _write(self, c: UnsettledCharge, deadline_s: float) -> None:
-        layers = _columns(c.layers) if c.hold_id is None else (None, None, None, None)
-        _amounts(c.cost_micro_usd, c.tokens)
-        _amounts(c.estimate.cost_micro_usd, c.estimate.tokens)
-        event = None if c.event is None else json.dumps(c.event, sort_keys=True)
+    def _write(self, c: UnsettledCharge, deadline_s: float) -> bool:
+        try:  # a value that cannot be sent is this record's fault, not an outage
+            layers = _columns(c.layers) if c.hold_id is None else (None, None, None, None)
+            _amounts(c.cost_micro_usd, c.tokens)
+            _amounts(c.estimate.cost_micro_usd, c.estimate.tokens)
+            event = None if c.event is None else json.dumps(c.event, sort_keys=True)
+        except Exception:
+            raise _Refused("unsendable") from None
         age = timedelta(seconds=max(0.0, time.monotonic() - c.started))  # since the operation was first tried
         row = self._one("record", "SELECT * FROM gateway_budget.record_unsettled($1, $2, $3, $4, $5, $6, $7, "
                         f"$8, {_LAYERS.format(9, 10, 11, 12)}, $13, $14, $15, $16, $17, $18, $19::jsonb, $20)",
@@ -376,15 +406,23 @@ class PostgresBudgetStore(BudgetStore):
                          c.call_id, c.charge_due, c.event_due, event, age), deadline_s)
         if not isinstance(row["due"], bool):
             raise _odd("record")
+        return row["due"]
 
-    def _flush(self, tenant_id: str) -> None:
+    def _flush(self, tenant_id: str, refuse: bool = True) -> tuple[UnsettledCharge, ...]:
         """Writes what the database did not take yet, before any reservation; refuses this tenant if one of its own is
-        still not written. One reservation waits for at most one failed write: the failed charge goes last."""
+        still not written (or, with `refuse=False`, returns them). While the database is out a reservation waits for
+        at most one failed write: the failed charge goes last. A charge refused for its content is tried again only
+        for its own tenant (each of them, once per call of that tenant)."""
         with self._pending_lock:
-            pending = list(self._pending.values())
+            pending = [c for c in self._pending.values()
+                       if c.tenant_id == tenant_id or c.charge_id not in self._refused]
         for charge in pending:
             try:
                 self._write(charge, self._deadline_s)
+            except _Refused:
+                with self._pending_lock:
+                    self._refused.add(charge.charge_id)
+                continue  # the database is up: the next one may still go in
             except Exception:
                 with self._pending_lock:
                     if self._pending.pop(charge.charge_id, None) is not None:
@@ -392,19 +430,32 @@ class PostgresBudgetStore(BudgetStore):
                 break
             with self._pending_lock:
                 self._pending.pop(charge.charge_id, None)
+                self._refused.discard(charge.charge_id)
         with self._pending_lock:
-            if any(c.tenant_id == tenant_id for c in self._pending.values()):
-                raise TenantLatched("an unsettled charge of the tenant is not written down yet")
+            own = tuple(c for c in self._pending.values() if c.tenant_id == tenant_id)
+        if own and refuse:
+            self._latch_log.tell(tenant_id, own, "not_written")
+            raise TenantLatched("an unsettled charge of the tenant is not written down yet")
+        return own
 
     def _settle(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
         rows = self._db.call("settle", "SELECT * FROM gateway_budget.settle_due($1, $2)", (self.region, tenant_id),
                              self._settle_s)
-        return tuple(_unsettled(row, tenant_id) for row in rows)
+        left = tuple(_unsettled(row, tenant_id) for row in rows)
+        self._latch_log.tell(tenant_id, left)  # `stuck`, `meter` (event owed) or `commit` (the replay failed)
+        return left
 
     def settle_unsettled(self, tenant_id: str) -> tuple[UnsettledCharge, ...]:
+        """As the port says; the tenant's charges this process has not written yet come first, so an operator sees
+        them, also while the database is out."""
         self._check_tenant(tenant_id)
-        self._flush(tenant_id)
-        return self._settle(tenant_id)
+        own = self._flush(tenant_id, refuse=False)
+        try:
+            return own + self._settle(tenant_id)
+        except BudgetStoreUnavailable:
+            if own:
+                return own
+            raise
 
     def mark_event_written(self, tenant_id: str, charge_id: str) -> bool:
         self._check_tenant(tenant_id)

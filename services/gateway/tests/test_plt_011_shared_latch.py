@@ -7,6 +7,7 @@ operation, so the cost lands once. Every test that calls `self.store(` also runs
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 import sys
 import unittest
@@ -26,6 +27,11 @@ from gateway import (  # noqa: E402
     Attribution,
     BudgetRefusedError,
     BudgetStoreUnavailable,
+    CallUsage,
+    LocalBudgetStore,
+    ModelCallRefused,
+    ModelCallRequest,
+    ProviderResponse,
     Spend,
 )
 from gateway.budget_store import TenantLatched, UnsettledCharge, new_op_id  # noqa: E402
@@ -133,6 +139,57 @@ class UnsettledStoreTests(StoreHooks, unittest.TestCase):
         self.reserve(store)
 
 
+    # Fix round 1 of #971 (review c248).
+    def test_a_commit_that_landed_and_lost_its_answer_is_settled_once_above_the_estimate(self) -> None:
+        # L3: both stores keep the operation id, so the replay gets the first answer instead of a missing hold.
+        store = self.store()
+        hold = self.sent(store)
+        op = new_op_id()
+        store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=5, op_id=op)  # landed, answer lost
+        store.record_unsettled(owed(hold, charge_id=op))
+        self.assertEqual(store.settle_unsettled("t_a"), ())
+        self.assertEqual(self.totals(store, TENANT), ([50, 5], [0, 0]))
+        with self.assertRaises((ValueError, BudgetStoreUnavailable)):  # the same id with another amount
+            store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=51, tokens=5, op_id=op)
+        self.reserve(store)
+
+    def test_the_event_is_kept_only_while_it_is_owed_and_a_repeat_does_not_depend_on_it(self) -> None:
+        # M4: a stuck charge keeps its row, so what is stored with it can be read back.
+        store = self.store()
+        event = {"event_id": "e_1", "actor": {"id": "agent_x"}}
+        paid = UnsettledCharge(new_op_id(), "t_a", "hold_gone_1", 41, 4, Spend(40, 4), attribution=WHO, event=event)
+        store.record_unsettled(paid)
+        owes = dataclasses.replace(paid, charge_id=new_op_id(), hold_id="hold_gone_2", event_due=True)
+        store.record_unsettled(owes)
+        left = {c.charge_id: c.event for c in store.settle_unsettled("t_a")}
+        self.assertEqual(left, {paid.charge_id: None, owes.charge_id: event})
+        self.assertTrue(store.mark_event_written("t_a", owes.charge_id))
+        store.record_unsettled(owes)  # a late repeat of the first record: no error, no new latch reason
+        self.assertEqual(sorted((c.charge_id, c.event, c.event_due) for c in store.settle_unsettled("t_a")),
+                         sorted([(paid.charge_id, None, False), (owes.charge_id, None, False)]))
+
+    def test_each_latch_is_logged_once_with_ids_only(self) -> None:
+        # M1: recorded, then the refused reservation once (not once per call); a new latch logs again.
+        store = self.store()
+        c = owed(cost=987_654, charge_due=False, event_due=True)
+        with self.assertLogs("gateway", "ERROR") as logs:
+            store.record_unsettled(c)
+            for _ in range(3):
+                with self.assertRaises(TenantLatched):
+                    self.reserve(store)
+        self.assertEqual([line.rsplit("reason=", 1)[1] for line in logs.output], ["recorded", "meter"])
+        self.assertTrue(all(f"tenant=t_a charge={c.charge_id}" in line for line in logs.output))
+        self.assertNotIn("987654", "".join(logs.output))
+        store.mark_event_written("t_a", c.charge_id)
+        self.reserve(store)
+        self.assertNotIn("t_a", store._latch_log._told)  # cleared once a reservation goes through
+        with self.assertLogs("gateway", "ERROR") as logs:
+            store.record_unsettled(dataclasses.replace(c, charge_id=new_op_id()))
+            with self.assertRaises(TenantLatched):
+                self.reserve(store)
+        self.assertEqual(len(logs.output), 2)
+
+
 class UnsettledRouterTests(StoreHooks, unittest.TestCase):
     def test_a_commit_with_an_unknown_outcome_is_counted_once(self) -> None:
         for landed in (False, True):
@@ -161,6 +218,131 @@ class UnsettledRouterTests(StoreHooks, unittest.TestCase):
                 self.assertEqual(other.execute(_ctx(), _req(5, 5)).output, "ok:t_a")  # settled first, once
                 self.assertEqual(self.totals(store, TENANT)[0], [20, 20])
                 self.assertEqual((len(events), other.unsettled_charges(store, "t_a")), (3, ()))
+
+
+    def failing(self, store, name: str, times: int = 1):
+        real, left = getattr(store, name), [times]
+
+        def op(*args, **kw):
+            if left[0] and (kw.get("tenant_id") or args[0]) == "t_a":
+                left[0] -= 1
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(*args, **kw)
+        setattr(store, name, op)
+
+    def test_a_failed_charge_without_a_hold_lands_on_every_layer(self) -> None:
+        # L2: the record of a charge without a hold carries its layers, so the replay charges each one, not only
+        # attribution. A zero-estimate `code` call that reports usage is such a charge.
+        store = self.store()
+        self.failing(store, "charge_unreserved")
+        router = _regional(_regional_meter([]), store, _transport(3, 4))
+        code = ModelCallRequest(tier="code", purpose="build", payload={})
+        with self.assertRaises(BudgetRefusedError):
+            router.execute(_ctx(), code)
+        self.assertEqual(router.unsettled_charges(store, "t_a"), ())
+        for key in (("platform",), TENANT):  # a `code` call costs nothing here: its tokens count
+            with self.subTest(layer=key[0]):
+                self.assertEqual(self.totals(store, key)[0], [0, 7])
+
+    def test_a_failed_commit_owes_its_event_only_when_the_event_was_not_written(self) -> None:
+        # L2: commit fails and the event is written: free once settled. Both fail: the event stays owed.
+        for meter_fails in (False, True):
+            with self.subTest(meter_fails=meter_fails):
+                store = self.store()
+                self.failing(store, "commit")
+                events: list = []
+                meter = _regional_meter(events)
+                if meter_fails:
+                    real_record, left = meter.record_call, [1]
+
+                    def record_call(*args, **kw):
+                        if left[0]:
+                            left[0] -= 1
+                            raise OSError("event sink down")
+                        return real_record(*args, **kw)
+                    meter.record_call = record_call
+                router = _regional(meter, store, _transport(5, 5))
+                with self.assertRaises(BudgetRefusedError):
+                    router.execute(_ctx(), _req(5, 5))
+                left_over = router.unsettled_charges(store, "t_a")
+                self.assertEqual([c.stage for c in left_over], ["meter"] if meter_fails else [])
+                self.assertEqual(self.totals(store, TENANT)[0], [10, 10])  # the cost landed once either way
+
+
+class RecordCallLatchTests(unittest.TestCase):
+    def test_an_enforced_code_call_of_a_latched_tenant_is_refused(self) -> None:
+        # L1: no hold for `code`, but the docstring promises a refusal, as the old code gave for every tier.
+        events: list = []
+        meter = _regional_meter(events)
+        usage = CallUsage(model_id="synthetic-code", tier="code", purpose="build", input_tokens=3, output_tokens=0)
+        meter.record_call(_ctx(), usage)
+        meter.budget_store.record_unsettled(owed(charge_due=False, event_due=True))
+        with self.assertRaises(BudgetRefusedError) as err:
+            meter.record_call(_ctx(), usage)
+        self.assertEqual((err.exception.reason, len(events)), ("meter_unavailable", 1))
+        meter.record_call(_ctx("t_b"), usage)  # another tenant is not stopped
+        meter.budget_store.settle_unsettled = lambda tenant_id: (_ for _ in ()).throw(BudgetStoreUnavailable("x"))
+        with self.assertRaises(BudgetRefusedError):  # a store that cannot tell refuses too
+            meter.record_call(_ctx("t_b"), usage)
+
+    def test_a_failed_unenforced_charge_keeps_its_layers_for_the_replay(self) -> None:
+        # L2: `record_call` without a hold writes the layers into the record, so the replay charges each one.
+        meter = _regional_meter([])
+        store = meter.budget_store
+        real, left = store.charge_unreserved, [1]
+
+        def charge(*args, **kw):
+            if left[0]:
+                left[0] -= 1
+                raise BudgetStoreUnavailable("budget store unavailable")
+            return real(*args, **kw)
+        store.charge_unreserved = charge
+        usage = CallUsage(model_id="synthetic-mid", tier="mid", purpose="agent", input_tokens=3, output_tokens=0)
+        meter.record_call(_ctx(), usage, enforce_budget=False)
+        self.assertEqual(store.settle_unsettled("t_a"), ())
+        for key in (("platform",), TENANT):
+            self.assertEqual(store._layers[key].spent[1], 3)
+
+    def test_an_operation_still_due_keeps_its_answer_past_the_memory_bound(self) -> None:
+        # L3: the in-process store prunes old operation ids, never one whose charge is still due.
+        store = LocalBudgetStore(max_released_holds=1)
+        hold = store.reserve("t_a", LAYERS, cost_micro_usd=40, tokens=4, attribution=WHO, ttl_s=60)
+        store.mark_sent(hold.hold_id, tenant_id="t_a")
+        store.commit(hold.hold_id, tenant_id="t_a", cost_micro_usd=50, tokens=5, op_id="op_a")
+        store.record_unsettled(owed(hold, charge_id="op_a"))
+        store.charge_unreserved("t_b", LAYERS_B, cost_micro_usd=1, tokens=1, attribution=WHO, op_id="op_b")
+        store.charge_unreserved("t_b", LAYERS_B, cost_micro_usd=1, tokens=1, attribution=WHO, op_id="op_c")
+        self.assertEqual(store.settle_unsettled("t_a"), ())  # not stuck: the first answer was kept
+
+
+class UnstorableTextTests(unittest.TestCase):
+    def test_a_nul_or_a_lone_surrogate_is_refused_before_anything_is_reserved_or_sent(self) -> None:
+        # M2: PostgreSQL could never store them, so they are refused at the first check.
+        for field in ("tool", "prompt_version", "audit_id", "agent_id"):
+            for bad in ("a\x00b", "a\ud800b"):
+                with self.subTest(field=field, bad=repr(bad)):
+                    calls: list = []
+                    store = LocalBudgetStore()
+                    router = _regional(_regional_meter([]), store, _transport(1, 1, calls))
+                    with self.assertRaises(ModelCallRefused) as err:
+                        router.execute(_ctx(), dataclasses.replace(_req(5, 5), **{field: bad}))
+                    self.assertEqual((err.exception.code, calls), ("invalid_request", []))
+                    self.assertEqual(store.attribution("t_a").held_by_agent, {})
+        # After dispatch: a provider model id with a NUL is an unusable reply, charged at the hold once, no content.
+        events: list = []
+        store = LocalBudgetStore()
+        router = _regional(_regional_meter(events), store,
+                           lambda route, req, ctx: ProviderResponse("x", 1, 1, model_id="m\x00"))
+        with self.assertRaises(ModelCallRefused) as err:
+            router.execute(_ctx(), _req(5, 5))
+        self.assertEqual((err.exception.reservation_released, len(events)), (False, 1))
+        self.assertEqual((store._layers[TENANT].spent, router.unsettled_charges(store, "t_a")), ([10, 10], ()))
+        calls = []
+        router = _regional(_regional_meter([]), store, _transport(1, 1, calls))
+        for bad in ("c\x00", "c\udfff"):
+            with self.assertRaises(ModelCallRefused):
+                router.execute(_ctx(), _req(5, 5), call_id=bad)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

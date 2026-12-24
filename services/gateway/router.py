@@ -357,8 +357,9 @@ class MeteredGatewayRouter:
 
     @staticmethod
     def event_written(store: BudgetStore, tenant_id: str, charge: UnsettledCharge) -> bool:
-        """Operator step for a charge whose usage event is owed: after `record_call(..., charge_store=False)` wrote it
-        once, this lifts that part of the tenant's latch. A charge still due keeps it."""
+        """Operator step for a charge whose usage event is owed: after the operator sent `charge.event` unchanged to the
+        event sink (its `event_id` makes a copy that did arrive a duplicate), this lifts that part of the tenant's
+        latch. A charge still due keeps it. Never `record_call` again: it would make a new event id."""
         return store.mark_event_written(tenant_id, charge.charge_id)
 
     def undelivered_alerts(self) -> tuple[OverrunAlert, ...]:
@@ -397,10 +398,12 @@ class MeteredGatewayRouter:
                                            enforce_budget=False, charge_store=False)
 
         def owed(**flags: bool) -> UnsettledCharge:
-            try:
-                event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
-            except Exception:  # never stops the record (the usage was checked before dispatch, so not expected)
-                event = None
+            event = None
+            if flags["event_due"]:  # the event is kept only while it is owed (ADR-0138 decision 4)
+                try:
+                    event = self._meter.usage_event(ctx, usage, event_id=event_id, occurred_at=occurred_at)
+                except Exception:  # never stops the record (the usage was checked before dispatch, so not expected)
+                    pass
             return dataclasses.replace(charge, event=event, **flags)
         try:
             if hold is not None:

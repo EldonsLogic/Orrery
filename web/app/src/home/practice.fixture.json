@@ -597,15 +597,15 @@
       "entity": "purchase_invoice",
       "id": "BILL-0002",
       "title": "BILL-0002",
-      "state": "entered",
-      "state_key": "entered"
+      "state": "recorded",
+      "state_key": "recorded"
      },
      {
       "entity": "purchase_invoice",
       "id": "BILL-0001",
       "title": "BILL-0001",
-      "state": "entered",
-      "state_key": "entered"
+      "state": "recorded",
+      "state_key": "recorded"
      }
     ]
    },

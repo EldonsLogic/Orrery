@@ -89,7 +89,7 @@ def make(plan: dict, digest: str, approved=(), before=None) -> tuple:
                 "figures": figures(plan, month, ids, approved_digest=digest)}
         if any(made[part]["planDigest"] != digest for part in PARTS):
             raise RuntimeError("the practice company of another plan")
-        text = json.dumps(made, ensure_ascii=True, allow_nan=False)
+        text = json.dumps(made, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
         if len(text) > MOST:
             raise PracticeError("PRACTICE-SIZE")
         return text, ""

@@ -7,7 +7,7 @@ import { isOwed, type Owed } from '../../home/practiceParts';
 import { isMatch, isText } from '../../lib/liveData';
 
 export type { Text };
-export type Step = { kind: string; label: Text; count: number };
+export type Step = { kind: string; label: Text; count: number; /** What it set up, as many as the count says. */ names?: { en: string[]; ar: string[] } };
 export type Row = { metric: string; label: Text; expected: string; actual: string | null; currency: string; status: string; statusLabel: Text };
 export type Held = { id: string; kind: string; label: Text; date: string; partyName: Text; amount: string; currency: string; reason: Text; approvers: Text[]; /** The order of an invoice, the invoice of a payment. */ against: string | null };
 export type Practice = {
@@ -37,6 +37,10 @@ const list = (of: Check): Check => (v) => Array.isArray(v) && v.every(of);
 const shape = (keys: Record<string, Check>): Check => (v) => record(v) && Object.entries(keys).every(([k, ok]) => ok(v[k]));
 const text: Check = isLocal;
 
+/** The names behind a count are as many as it says; an older stored answer has none. */
+const namesOf = (names: unknown, count: number) =>
+  names === undefined || (record(names) && [names.en, names.ar].every((of) => list((v) => isText(v, 600))(of) && (of as unknown[]).length === count));
+
 const practice = shape({
   standIn: (v) => v === true,
   realSystemBuilt: (v) => v === false,
@@ -44,7 +48,7 @@ const practice = shape({
   vatRegistered: (v) => typeof v === 'boolean',
   notices: shape({ company: text, build: text, teamCheck: text, month: text }),
   build: shape({
-    steps: list(shape({ kind: str, label: text, count })),
+    steps: list((v) => shape({ kind: str, label: text, count })(v) && namesOf((v as Step).names, (v as Step).count)),
     stepCount: count,
     checks: shape({ total: count, passed: count }),
     leftOut: list(text),

@@ -546,6 +546,13 @@ def test_the_store_reads_back_what_it_kept_for_one_space():
     assert s.practice(a) == none
 
 
+def test_the_stored_company_holds_no_spaces_between_its_parts():
+    """Every tenth character would be one, and the size of a company is limited."""
+    plan = PLANS["ae, registered"]
+    text, refusal = online_practice.make(plan, digest_of(plan))
+    assert refusal == "" and text == json.dumps(json.loads(text), separators=(",", ":"))
+
+
 def test_the_stored_company_gives_the_same_answers_as_one_worked_out_anew():
     """Ask and the reminders read what the service stored (`make`); test_practice_ask.py compares the same with parts made by hand."""
     plan = PLANS["ae, registered"]

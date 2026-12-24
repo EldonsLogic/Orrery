@@ -90,6 +90,7 @@ describe('the request', () => {
     ['does not say stand-in', 200, changed((d) => void delete (d as Partial<typeof d>).standIn), 'error'],
     ['an amount that is a number', 200, changed((d) => void ((d.held[0] as { amount: unknown }).amount = 2845.8)), 'error'],
     ['a yes that is a word', 200, { ...fixture, vatRegistered: 'yes' }, 'error'],
+    ['a count of the build that is not the length of its list', 200, { ...fixture, build: { ...fixture.build, steps: [{ ...fixture.build.steps[0]!, count: 2, names: { en: ['One', 'Two'], ar: ['واحد'] } }] } }, 'error'],
     ['a sum that is no amount', 200, { ...fixture, month: { ...fixture.month, owed: { sum: '1.00', less: 'much', left: '1.00' } } }, 'error'],
     ['a part missing', 200, changed((d) => void delete (d as Partial<typeof d>).month), 'error'],
   ] as const)('reads %s', async (_name, status, body, kind) => {
@@ -186,6 +187,17 @@ describe('the practice company', () => {
     expect(rows[4]!.textContent).toContain('0.00');
     // the company sentence is said above the page by GroupNotice, so the page does not say it again
     expect(host.textContent).not.toContain(fixture.notices.company[locale]);
+    expect(await axeClean()).toEqual([]);
+  });
+  it.each(['en', 'ar'] as const)('opens each number of the build to a list that is as long (%s)', async (locale) => {
+    const names = { en: ['Head office', 'Branch 2'], ar: ['المقر الرئيسي', 'الفرع 2'] };
+    const steps = [{ kind: 'location.branch', label: { en: 'Branches', ar: 'الفروع' }, count: 2, names }, ...fixture.build.steps.slice(1)];
+    answer(200, { ...fixture, build: { ...fixture.build, steps } });
+    await mount(locale);
+    const [first, second] = host.querySelectorAll('section:first-of-type ol > li');
+    expect(first!.querySelector('summary')!.textContent).toBe(`1${steps[0]!.label[locale]}2`);
+    expect([...first!.querySelectorAll('details li')].map((li) => li.textContent)).toEqual(names[locale]);
+    expect(second!.querySelector('details')).toBeNull(); // an answer from before the names has none
     expect(await axeClean()).toEqual([]);
   });
   it.each(['en', 'ar'] as const)('leads from the invoices to what customers owe in the end (%s)', async (locale) => {

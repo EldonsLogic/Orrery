@@ -2334,7 +2334,7 @@
       "component": "وحدة"
     },
     "kinds": {
-      "entity": "السجلات",
+      "entity": "أنواع السجلات وبنودها",
       "workflow": "العمليات",
       "report": "التقارير",
       "role": "الوظائف",
@@ -3516,9 +3516,17 @@
     "owedAfter": "بعد موافقتك على كل شيء يبقى على العملاء <left></left>: ‏<sum></sum> ناقص <less></less> من الدفعات المنتظرة.",
     "states": {
       "waiting": "بانتظار قرار شخص",
-      "approved": "معتمد",
       "no_approval": "لا يحتاج إلى موافقة",
-      "entered": "مقيَّد"
+      "approved": "معتمد",
+      "part_delivered": "تم تسليم جزء منه",
+      "delivered": "تم التسليم",
+      "part_received": "تم استلام جزء منه",
+      "received": "تم الاستلام",
+      "part_invoiced": "تمت فوترة جزء منه",
+      "invoiced": "تمت الفوترة",
+      "submitted": "مُصدرة",
+      "recorded": "مسجّلة",
+      "paid": "مسددة"
     },
     "queues": {
       "sales_invoices_waiting": "فواتير مبيعات بانتظار قرار شخص",

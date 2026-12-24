@@ -19,7 +19,8 @@ const COLUMNS = {
 /** The columns where a row may have nothing to say; anywhere else an empty cell cannot be read. */
 const MAY_BE_EMPTY: ReadonlySet<ColumnId> = new Set(['in', 'out', 'sales', 'waiting', 'late', 'due', 'days_left', 'days_late', 'document', 'party']);
 export const TABLE_IDS = ['low_stock', 'by_warehouse', 'by_customer', 'by_branch', 'by_supplier', 'by_invoice', 'orders', 'money_moves'] as const;
-const STATES = ['waiting', 'approved', 'no_approval'];
+/** How far a document is: the states of services/studio/practice/progress.py, whose words are `practiceHome.states`. */
+const STATES = ['waiting', 'no_approval', 'approved', 'part_delivered', 'delivered', 'part_received', 'received', 'part_invoiced', 'invoiced', 'submitted', 'recorded', 'paid'];
 
 export type ColumnId = keyof typeof COLUMNS;
 export type Cell = string | number | null;

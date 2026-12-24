@@ -2326,7 +2326,7 @@
       "component": "Module"
     },
     "kinds": {
-      "entity": "Records",
+      "entity": "Kinds of records and their lines",
       "workflow": "Processes",
       "report": "Reports",
       "role": "Job roles",
@@ -3516,9 +3516,17 @@
     "owedAfter": "Once you approve everything, customers owe <left></left>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
-      "approved": "Approved",
       "no_approval": "No approval needed",
-      "entered": "Entered"
+      "approved": "Approved",
+      "part_delivered": "Partly delivered",
+      "delivered": "Delivered",
+      "part_received": "Partly received",
+      "received": "Received",
+      "part_invoiced": "Partly invoiced",
+      "invoiced": "Invoiced",
+      "submitted": "Submitted",
+      "recorded": "Recorded",
+      "paid": "Paid"
     },
     "queues": {
       "sales_invoices_waiting": "Sales invoices waiting for a person",

@@ -214,8 +214,8 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.line);
     expect(out).toContain(p.metrics.sales.revenue_net);
     expect(out).toContain(p.queues.sales_invoices_waiting);
-    expect(out).toContain(p.states.no_approval);
-    expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
+    const said = [...host.querySelectorAll('table tbody tr')].map((r) => r.lastElementChild!.textContent);
+    expect(said).toEqual(data.departments.homes.sales.recent.map((r) => p.states[r.state_key as keyof typeof p.states])); // each document in its own words
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
     expect(host.querySelector('section[aria-labelledby$="-attention"] a, table a')).toBeNull(); // only the quick links lead to lists
     onlyFigures();

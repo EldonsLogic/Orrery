@@ -207,6 +207,43 @@
   border-block-end: 0;
 }
 
+/* A row opens to the names of what it counts. */
+.step details {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.step summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1_5);
+  cursor: pointer;
+  list-style: none;
+}
+
+.step summary::-webkit-details-marker {
+  display: none;
+}
+
+.step summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.step details ul {
+  padding-block: var(--space-1);
+  padding-inline-start: var(--space-6);
+}
+
+.sign {
+  flex: none;
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.step details[open] .sign {
+  transform: rotate(180deg);
+}
+
 /* Not yet reached by the first visit's reveal. It stays in the page, so nothing moves and it is read as usual. */
 .step[data-waiting],
 .totals[data-waiting],

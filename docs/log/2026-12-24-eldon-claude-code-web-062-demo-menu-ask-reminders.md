@@ -147,3 +147,12 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - Merged #983: its version of `try_plan.py`, the price, the number and currency rules and the page `/approval/try/`. Kept from this branch: the digests that are worked out anew for a decision, the approval that outlives a restart, `PLANNED_DIGEST`. That mark now covers the price and its words ("planned", "before VAT").
 - A crawl of 205 addresses (English and Arabic, before and after the approvals) and of the buttons on each page of the menu found two links that led back to the chat: "Suppliers" and "Supplier invoices" on Departments, Purchasing. The online build has one page for all record types, so these links now use its address (`recordHref`).
 - The scripted answers of the local walk now hold the minimum stock and the number of staff, as the real AI reads them from the example.
+
+## One word for each document, and numbers a visitor can count (25 December)
+- What a document has gone through comes from one module, `services/studio/practice/progress.py`: the visitor's approvals, the goods that moved, the invoices and the payments that are entered at that
+  moment. Departments, Reports, Records and Ask show its last step in the words of one table. "Approved" needs an approval by the visitor, "Invoiced" needs all the goods and all the invoices.
+- Home and the practice page show in one line how the invoices lead to what customers owe in the end. The plan page says whose the bar is and what the practice company says of itself.
+- Each number of the build on the practice page opens to a list that is as long as the number. Kinds of records and kinds of lines are counted apart.
+- The approval page names its count "Kinds of records and their lines". `owner_approval/sections.py` is as it was.
+- The stored practice company is written without spaces between its parts (about 6 % shorter), which makes room for the names of the build.
+- `main` at 7c32b3cca with Next.js 16.5.3 and #981 at 1560f1a67 are in: 3,254 web tests, the online build and the check of its inline scripts passed.

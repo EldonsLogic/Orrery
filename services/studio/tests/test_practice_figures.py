@@ -83,6 +83,9 @@ def figures(plan, month, released=()):
     return figures_mod.figures(plan, month, released, approved_digest=digest_of(plan))
 
 
+GOODS = {"part_delivered", "delivered", "received", "invoiced"}   # what an order can be past its approval
+
+
 def by_metric(rows) -> dict:
     return {r["metric_id"]: r["value"] for r in rows}
 
@@ -106,11 +109,12 @@ def check_agreement(plan, month, released):
     home_waiting = next(k for k in out["home"]["kpis"] if k["id"] == "sales_month").get("waiting", {"amount": "0"})
     assert Decimal(home_waiting["amount"]) == want["sales_waiting"]
     assert Decimal(kpis["sales_month"]["amount"]) + Decimal(home_waiting["amount"]) == Decimal(rows["sales_net"]["expected"])
-    for home in homes.values():   # an order is never "entered"
+    for home in homes.values():   # which state a document has is worked out in test_practice_progress.py
         for record in home["recent"]:
             order = record["entity"] in ("sales_order", "purchase_order")
-            assert record["state"] in ({"waiting", "approved", "no_approval"} if order else {"waiting", "entered"})
-            assert (record["state"] == "approved") is (order and record["id"] in released)
+            assert (record["state"] == "waiting") is (record["id"] in waiting)
+            assert record["state"] in ({"waiting", "approved", "no_approval", *GOODS} if order else {"waiting", "submitted", "recorded", "paid"})
+            assert record["state"] != "approved" or record["id"] in released
     assert want["sales"] + want["sales_waiting"] == want["sales_all"] == Decimal(rows["sales_net"]["expected"])
     overview = by_metric(out["reports"]["results"]["sales_overview"]["rows"])
     assert overview[metric] == sales[metric] and overview["sales.order_count"] == sales["sales.order_count"]

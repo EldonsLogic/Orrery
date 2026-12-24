@@ -198,11 +198,12 @@ def existing_names() -> set[str]:
     return out
 
 
-def covered_by(need: dict) -> list[str]:
+def covered_by(need: dict, cid: str) -> list[str]:
     """Library components, whatever their level, that already provide this need: they supersede the request, and nobody
     edits its record when that happens (Q-424). A library folder that is missing, empty or cannot be read in full, one
-    that holds any link, or a broken manifest, fails closed: a skipped file would make the need look uncovered."""
-    found = set()
+    that holds any link, or a broken manifest, fails closed: a skipped file would make the need look uncovered. One for
+    another need that already uses the component id `cid` refuses too."""
+    found, taken = set(), set()
     try:
         for root, pattern in ((REPO / "components", "manifest.json"), (REPO / "services/blueprint/library", "*.json")):
             paths = []
@@ -216,8 +217,12 @@ def covered_by(need: dict) -> list[str]:
                 if any(a["type"] == need["kind"] and a["ref"].split("/")[-1] == need["ref"]
                        for x in m.get("provides", []) for a in x["artifacts"]):
                     found.add(m["id"])
+                elif cid in (m["id"], *(x["capability"] for x in m.get("provides", []))):
+                    taken.add(m["id"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise Refused(UNREADABLE, "library_unreadable")
+    if taken and not found:
+        raise Refused(RESERVED_ID, "reserved_or_existing_component_id", hits=taken)
     return sorted(found)
 
 
@@ -241,7 +246,7 @@ def approved_record(source, record_id) -> dict:
         raise Refused(NOT_APPROVED, "no_human_decision")
     if dec.get("draft_digest") != r["draft_digest"] or dec.get("need") != r["need"]:
         raise Refused(NOT_APPROVED, "decision_not_for_this_draft")
-    covering = covered_by(r["need"])
+    covering = covered_by(r["need"], r["draft"]["manifest"]["id"])
     if covering:
         raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
     return r

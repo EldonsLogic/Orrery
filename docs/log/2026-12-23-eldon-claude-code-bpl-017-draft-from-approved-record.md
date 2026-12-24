@@ -114,3 +114,4 @@ The read by claude-opus-5-6 passed those lines (RULES 42; R1 to R4 closed). Fixe
 - **Promotion** compares the copied files again after the `pending` record.
 - **Texts.** The audit's `component_id` can repeat the name; a withdraw step is proposed, for the founders to decide.
 - **Checks.** `services/blueprint/tests` 4724 passed, gap analysis 173 passed.
+- **Taken component id (2026-12-24).** The partner's L1 and the same gap for `services/blueprint/library/`: every read of the record now refuses an id another component uses (`FDR-014`, at promotion `PRM-009`); tests failed first (claude-sonnet-5-6). `services/blueprint/tests` 4739 passed.

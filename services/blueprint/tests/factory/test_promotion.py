@@ -256,9 +256,21 @@ def test_copy_that_changes_while_the_pending_record_is_written_is_not_promoted(m
 
 
 def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
-    monkeypatch.setattr(T.D, "covered_by", lambda need: ["field.visits"])
+    monkeypatch.setattr(T.D, "covered_by", lambda need, cid: ["field.visits"])
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "library_covers_the_need", tmp_path)["hits"] == ["field.visits"]
+
+
+@pytest.mark.parametrize("folder", ["components/x/manifest.json", "services/blueprint/library/x.json"])
+def test_promotion_refused_when_the_library_gained_the_component_id_for_another_need(made, tmp_path, monkeypatch, folder):
+    for rel, cid in (("components/o/manifest.json", "zeta.o"), ("services/blueprint/library/o.json", "zeta.o"),
+                     (folder, "field.visit_checklist")):
+        f = tmp_path / "repo" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"id": cid, "provides": []}), encoding="utf-8")
+    monkeypatch.setattr(T.D, "REPO", tmp_path / "repo")
+    p, audit = made[2]()
+    assert no_approval(p, audit, made[1], "reserved_or_existing_component_id", tmp_path)["hits"] == ["field.visit_checklist"]
 
 
 def test_promotion_works_after_the_record_was_sealed_again_under_a_new_key(made):

@@ -443,6 +443,34 @@ def test_library_that_gains_the_component_during_the_model_call_keeps_no_draft(e
     assert (out.code, out.reason) == (D.SUPERSEDED, "library_covers_the_need") and T.empty(tmp_path)
 
 
+@pytest.mark.parametrize("where", ["components/field/visits/manifest.json",
+                                   "services/blueprint/library/field/field.visits.json"])
+@pytest.mark.parametrize("by", ["id", "capability"])
+def test_library_that_gains_the_component_id_for_another_need_keeps_no_draft(env, tmp_path, monkeypatch, where, by):
+    cid = T.REQ["component_id"]
+    taken = {"id": cid if by == "id" else "field.visits", "provides": [
+        {"capability": cid if by == "capability" else "field.visits", "artifacts": [{"type": "report", "ref": "visits"}]}]}
+
+    def wrap(reply):
+        library(tmp_path, monkeypatch, where, json.dumps(taken))
+        return reply
+    out = go(env(wrap=wrap)[0])
+    assert (out.code, out.reason, out.record["hits"]) == (
+        D.RESERVED_ID, "reserved_or_existing_component_id", [taken["id"]])
+    assert T.empty(tmp_path)
+
+
+@pytest.mark.parametrize("by", ["id", "capability"])
+def test_component_id_already_used_in_the_second_library_is_refused_before_the_model(env, tmp_path, monkeypatch, by):
+    cid = T.REQ["component_id"]
+    taken = {"id": cid if by == "id" else "field.visits", "provides": [
+        {"capability": cid if by == "capability" else "field.visits", "artifacts": [{"type": "report", "ref": "visits"}]}]}
+    library(tmp_path, monkeypatch, "services/blueprint/library/field/field.visits.json", json.dumps(taken))
+    e = env()
+    rec = refused(e, go(e[0]), D.RESERVED_ID, "reserved_or_existing_component_id", tmp_path)
+    assert rec["hits"] == [taken["id"]]
+
+
 def test_one_approved_version_has_one_draft_whatever_the_attempt(env, tmp_path):
     drafter, _, sent, _ = env()
     assert go(drafter).status == "drafted"

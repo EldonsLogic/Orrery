@@ -15,6 +15,7 @@ Order: platform staff check, read and verify the record, build the request from 
 | Code | Reason | Cause |
 |---|---|---|
 | `FDR-001` | `record_id`, `attempt`, `now`, `schema` | Not a record id (`CR-` and 16 hex characters), not a whole number from 1, a time that is malformed or before the approval, or approved text the drafting schema does not take |
+| `FDR-014` | `reserved_or_existing_component_id` | Another component in either library folder, at any level, already uses the component id, as its id or as a capability; `hits` names it. Checked at every read of the record, at promotion too (`PRM-009`). The same code before the model call: the first part of the id is reserved or already in use in `components/` |
 | `FDR-016` | `record_not_found` | No such record |
 | `FDR-017` | `status_<status>` | Not approved: requested, drafted, in review, rejected, refused, parked, or any status BPL-016 adds later (such as withdrawn) |
 | `FDR-017` | `no_human_decision` | Marked approved, but the decision and the last history event do not name the same human at the same time |

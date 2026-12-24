@@ -32,7 +32,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     const passcode = String(new FormData(e.currentTarget).get('passcode') ?? '');
     setBusy(true);
     const failed = await demoSignIn(passcode);
-    if (!failed) return window.location.assign('/chat/');
+    if (!failed) return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
     setError(failed);
     setBusy(false);
   }

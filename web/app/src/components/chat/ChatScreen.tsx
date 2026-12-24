@@ -52,23 +52,21 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
   }, [online, running, count]);
   const steps = running || offer.at !== count ? [] : offer.steps;
 
-  // What takes the focus scrolls clear of the docked message box: the page's scroll padding is the box's real height,
-  // and none on a short screen, where the box is not docked.
+  // What takes the focus in the messages scrolls clear of the docked message box: Chat.module.css reads the box's real
+  // height, and none on a short screen, where the box is not docked. Set here and not on the whole page, where every typed
+  // letter would scroll the page to bring the box clear of itself.
   const dock = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const box = dock.current;
     if (!box || typeof ResizeObserver === 'undefined') return;
-    const page = document.documentElement.style;
-    const fit = () => {
-      page.scrollPaddingBlockEnd = getComputedStyle(box).position === 'sticky' ? `${box.offsetHeight}px` : '';
-    };
+    const chat = box.closest('section')!.style;
+    const fit = () => chat.setProperty('--dock-block', getComputedStyle(box).position === 'sticky' ? `${box.offsetHeight}px` : '');
     const watch = new ResizeObserver(fit);
     watch.observe(box);
     window.addEventListener('resize', fit);
     return () => {
       watch.disconnect();
       window.removeEventListener('resize', fit);
-      page.scrollPaddingBlockEnd = '';
     };
   }, []);
 
@@ -157,7 +155,7 @@ export function ChatScreen({ port, roles, demo }: ChatScreenProps) {
             />
           ) : null}
         </div>
-        {state.errorCode ? <ChatError code={state.errorCode} /> : null}
+        {state.errorCode ? <ChatError code={state.errorCode} demo={online} /> : null}
         {online && !empty ? <NextSteps steps={steps} onSend={send} takeFocus={started.current} /> : null}
       </div>
       <div ref={dock} className={styles.dock}>

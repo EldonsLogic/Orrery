@@ -2849,7 +2849,7 @@
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       }
     },
-    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company, with phone numbers and emails hidden, and delete them 30 days after your last visit. Start again deletes them now. Backups are gone after 7 days.",
+    "notice": "Use made-up details only: an AI service reads your messages. We keep your words, your plan and your practice company in Frankfurt, with the phone numbers and emails we recognise hidden, and delete them 30 days after your last visit. Start again and Sign out delete them now. Backups are gone after 7 days. The AI provider may keep what it receives for up to 30 days, or longer if its safety checks flag it. Start again and Sign out do not delete that copy.",
     "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
@@ -2867,6 +2867,10 @@
       "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
       "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
       "hidden": "[hidden]",
+      "error": {
+        "signed_out": "You are signed out. <link>Open the sign-in page</link> to start again.",
+        "daily_limit": "You have reached today's limit in this demo. Try again tomorrow."
+      },
       "placeholder": "Write your message",
       "next": {
         "label": "What you can do next",

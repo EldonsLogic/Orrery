@@ -90,6 +90,11 @@ REFUSED = [
     ("relation.add reference with cardinality many",
      relation_step(1, "customer", {**reference("item"), "cardinality": "many"}), "unsupported_value_type"),
 ]
+# BPL-033 slice 3 (Low 5 of the #917 review): fields that are not a list of objects were applied in part by execute.
+NOT_OBJECTS = [
+    entity_step(1, {**entity("widget", ("note", "string")), "fields": ["note", {"id": "x", "type": "string", "labels": LABELS}]}),
+    entity_step(1, {**entity("widget", ("note", "string")), "fields": {"id": "x", "type": "string"}}),
+]
 
 
 class TestRefusedNotIgnored(unittest.TestCase):
@@ -264,7 +269,7 @@ def revision(n: int) -> dict:
 
 
 UNDO_PHASE = {"entity.quarantine": 16, "relation.quarantine": 15, "report.disable": 11, "role.disable": 14,
-              "location.disable": 17}
+              "workflow.disable": 13, "location.disable": 17}
 
 
 def undo_steps(steps: list) -> list:
@@ -498,13 +503,20 @@ class TestUndoNeverClaimsWhatTheEngineDoesNotHold(UndoSite):
         self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
         return full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
 
-    def test_a_replace_of_a_report_with_no_entity_is_refused_at_plan(self) -> None:
-        """Moving the legacy report to Customer could not be undone (its restore would deploy a report with no entity), so
-        a later failure would lock the site: the replace is refused before any write instead."""
-        restore = self.legacy_report()
+    def test_a_replace_of_a_report_with_no_entity_is_refused_at_plan_unless_held_as_the_old_code_left_it(self) -> None:
+        """Moving the legacy report to Customer is undone by putting it back on Sales Order (slice 3), which only holds
+        when the engine has it there, enabled. Otherwise a later failure would lock the site: refused before any write."""
         replace = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
-        self.assert_refused_at_plan(self.forward(replace, restore))
-        self.assertEqual(self.report_row(), ("Sales Order", 0))
+        for name, change in {
+            "disabled by hand": lambda: self.eng.db.set_value("Report", "stock_on_hand", "disabled", 1),
+            "moved to another type by hand": lambda: self.eng.db.set_value("Report", "stock_on_hand", "ref_doctype", "Customer"),
+            "gone from the engine": lambda: self.eng.current_site_db().rows["tabReport"].pop("stock_on_hand"),
+        }.items():
+            with self.subTest(name):
+                self.setUp()
+                restore = self.legacy_report()
+                change()
+                self.assert_refused_at_plan(self.forward(replace, restore))
 
     def test_a_report_with_an_entity_can_still_be_replaced(self) -> None:
         """Control: a report with an entity is replaced and its undo puts the old one back on the engine."""
@@ -890,3 +902,185 @@ class TestPlanBlocksEachKind(UndoSite):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFieldsThatAreNotObjects(unittest.TestCase):
+    def test_refused_at_readiness_and_execute_with_nothing_written(self) -> None:
+        """Slice 3 (Low 5 of #917): readiness refused it before (its shape check), and so does the plan here; execute
+        built the objects and dropped the rest."""
+        for step in NOT_OBJECTS:
+            with self.subTest(fields=step["params"]["definition"]["fields"]):
+                eng = engine()
+                before, types = written_state(eng), doctype_names(eng)
+                with self.assertRaises(FrappeBackendError) as ready:
+                    backend_for(eng).check_ready(TENANT, [step])
+                with self.assertRaises(FrappeBackendError) as ran:
+                    backend_for(eng).execute_step(TENANT, step)
+                self.assertTrue(ready.exception.side_effect_free)
+                self.assertEqual((ran.exception.code, ran.exception.details.get("reasonCode")),
+                                 ("plan_rejected", "unsupported_value_type"))
+                self.assertEqual((written_state(eng), doctype_names(eng)), (before, types))
+
+
+class TestStockOnHandFixedInPlace(UndoSite):
+    """BPL-033 slice 3: the trading template's `stock_on_hand` on a legacy site (the old code deployed it, with no entity,
+    on Sales Order) is given its entity by a `report.upsert` in place, when the engine still holds it as the old code left
+    it (read on the engine at plan and again right before the write). A later failure puts the old binding back: the
+    record gets the definition it held (never the stored inverse's), the engine gets the report back on Sales Order with
+    its columns and roles, enabled. The fix's rollback is refused at plan: it would deploy a report with no entity again.
+    A site whose report already has an entity can never drop it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        self.fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+        self.restore = full_step(2, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+
+    def report_doc(self) -> dict:
+        """The engine's whole report row: its type, state, columns (in `json`) and roles (who may read it)."""
+        return copy.deepcopy(self.eng.current_site_db().rows["tabReport"]["stock_on_hand"])
+
+    def test_the_fix_applies_on_the_engine(self) -> None:
+        out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_fix")
+        self.assertEqual(out["status"], "applied", out)
+        self.assertEqual(self.report_row(), ("Customer", 0))
+
+    def test_a_later_failure_puts_the_old_binding_back(self) -> None:
+        before, view = self.report_doc(), engine_view(self.eng)
+        self.assertEqual(before["ref_doctype"], "Sales Order")
+        self.assert_compensated(self.forward(self.fix, self.restore), view)
+        self.assertEqual(self.report_doc(), before, "type, columns and roles as they were")
+
+    def test_compensation_uses_the_held_definition_not_the_stored_inverse(self) -> None:
+        """A stored inverse that names Supplier is not followed: the report goes back on Sales Order as it was."""
+        before, view = self.report_doc(), engine_view(self.eng)
+        other = full_step(2, "report.upsert", "/reports/stock_on_hand", report("supplier"), 10)
+        self.assert_compensated(self.forward(self.fix, other), view)
+        self.assertEqual(self.report_doc(), before)
+
+    def test_a_stored_inverse_of_another_kind_still_puts_the_old_binding_back(self) -> None:
+        """The undo is built from what the journal kept, not from the stored inverse (here a `report.disable`)."""
+        before, view = self.report_doc(), engine_view(self.eng)
+        other = full_step(2, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)
+        self.assert_compensated(self.forward(self.fix, other), view)
+        self.assertEqual(self.report_doc(), before)
+
+    def test_its_rollback_is_refused_at_plan(self) -> None:
+        fwd = self.forward(self.fix, self.restore)
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_s3_fix")["status"], "applied")
+        self.assert_refused_at_plan(fwd, operation="rollback")
+        self.assertEqual(self.report_row(), ("Customer", 0))
+
+    def test_the_engine_is_read_again_right_before_the_write(self) -> None:
+        """The plan saw the report on Sales Order; by the write it is not (read again under the site lock): refused
+        before any write of its own, nothing deployed on Customer."""
+        before = self.report_doc()
+        with mock.patch.object(self.backend, "legacy_report_held", side_effect=[True, True, False]) as held:
+            out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_reread")
+        self.assertEqual(held.call_count, 3, "plan, the apply's plan check, the write")
+        self.assertNotEqual(out["status"], "applied", out)
+        self.assertEqual(out["error"]["details"].get("reasonCode"), "unsupported_value_type", out)
+        self.assertEqual((self.report_doc(), self.site_state()), (before, "ready"))
+
+    def test_a_report_with_an_entity_never_drops_it(self) -> None:
+        """A new site: the report was deployed on Customer. A step that drops the entity is refused at plan, at the
+        readiness check and on execute, and nothing moves to Sales Order."""
+        UndoSite.setUp(self)  # a fresh site, built with today's code
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)]], old_code=False)
+        drop = full_step(1, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+        restore = full_step(2, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+        self.assert_refused_at_plan(self.forward(drop, restore))
+        before = engine_view(self.eng)
+        for check in (self.backend.check_ready, lambda t, steps: self.backend.execute_step(t, steps[0])):
+            with self.assertRaises(FrappeBackendError) as err:
+                check(bpl027.TENANT, [drop])
+            self.assertEqual(err.exception.details.get("reasonCode"), "unsupported_value_type")
+        self.assertEqual((engine_view(self.eng), self.report_row()), (before, ("Customer", 0)))
+
+
+FLOW = {"id": "customer_flow", "entity": "customer", "labels": LABELS,
+        "states": [{"id": "draft", "labels": LABELS, "kind": "initial"}, {"id": "done", "labels": LABELS, "kind": "final"}],
+        "transitions": [{"id": "finish", "from": "draft", "to": "done", "actionLabels": LABELS, "allowedRoles": ["viewer"]}]}
+CUSTOMER_REPORT = {**report("customer"), "id": "customer_list"}
+
+
+class TestUndoAfterALaterRefusal(UndoSite):
+    """BPL-033 slice 3, the #402 cases: role, report and workflow steps applied, then a later step refused before it
+    wrote anything. Each is undone on the engine, read back row by row (roles, reports with their roles and columns,
+    workflows). An undo of something new disables it: the engine keeps the disabled row (by design, as for a field)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add(CUSTOMER)]], old_code=False)
+
+    def rows(self) -> dict:
+        site = self.eng.current_site_db()
+        return copy.deepcopy({t: site.rows.get(t, {}) for t in ("tabRole", "tabReport", "tabWorkflow")})
+
+    def refused_after(self, step: dict, undo: dict) -> dict:
+        """`step`, then a step refused before it wrote anything; the outcome."""
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(self.forward(step, undo), "idemp_bpl033_s3_402")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
+        return out
+
+    def held_first(self, step: dict) -> None:
+        self.legacy_site_more([step])
+
+    def legacy_site_more(self, steps: list) -> None:
+        art = artifact(steps, target=self.revision + 1, base=revision(self.revision))
+        self.assertEqual(self.run_artifact(art, f"idemp_bpl033_s3_402_held_{self.revision}")["status"], "applied")
+        self.revision += 1
+
+    def test_a_new_role_is_disabled_again(self) -> None:
+        clerk = role("clerk", "customer")
+        before = self.rows()
+        self.refused_after(full_step(1, "role.upsert", "/roles/clerk", clerk, 7, impact="access"),
+                           full_step(2, "role.disable", "/roles/clerk", clerk, 14, impact="access"))
+        after = self.rows()
+        self.assertEqual({k: v for k, v in after.items() if k != "tabRole"}, {k: v for k, v in before.items() if k != "tabRole"})
+        new = set(after["tabRole"]) - set(before["tabRole"])
+        self.assertTrue(new, "the role was made, then disabled")
+        self.assertTrue(all(int(after["tabRole"][n].get("disabled") or 0) == 1 for n in new), after["tabRole"])
+        self.assertEqual({n: r for n, r in after["tabRole"].items() if n not in new}, before["tabRole"])
+
+    def test_a_new_report_is_disabled_again(self) -> None:
+        before = self.rows()
+        self.refused_after(full_step(1, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10),
+                           full_step(2, "report.disable", "/reports/customer_list", CUSTOMER_REPORT, 11))
+        after = self.rows()
+        self.assertEqual(int(after["tabReport"]["customer_list"]["disabled"]), 1)
+        self.assertEqual({**after, "tabReport": {n: r for n, r in after["tabReport"].items() if n != "customer_list"}}, before)
+
+    def test_a_disabled_report_is_enabled_again_as_it_was(self) -> None:
+        self.held_first(full_step(1, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10))
+        before = self.rows()
+        self.refused_after(full_step(1, "report.disable", "/reports/customer_list", CUSTOMER_REPORT, 11),
+                           full_step(2, "report.upsert", "/reports/customer_list", CUSTOMER_REPORT, 10))
+        self.assertEqual(self.rows(), before)
+
+    def test_a_new_workflow_is_switched_off_again(self) -> None:
+        before = self.rows()
+        self.refused_after(full_step(1, "workflow.upsert", "/workflows/customer_flow", FLOW, 8),
+                           full_step(2, "workflow.disable", "/workflows/customer_flow", FLOW, 13))
+        after = self.rows()
+        new = set(after["tabWorkflow"]) - set(before["tabWorkflow"])
+        self.assertTrue(new, "the workflow was made, then switched off")
+        self.assertTrue(all(int(after["tabWorkflow"][n].get("is_active") or 0) == 0 for n in new), after["tabWorkflow"])
+        self.assertEqual({**after, "tabWorkflow": {n: r for n, r in after["tabWorkflow"].items() if n not in new}}, before)
+
+    def test_a_switched_off_workflow_comes_back_as_it_was(self) -> None:
+        self.held_first(full_step(1, "workflow.upsert", "/workflows/customer_flow", FLOW, 8))
+        before = self.rows()
+        self.refused_after(full_step(1, "workflow.disable", "/workflows/customer_flow", FLOW, 13),
+                           full_step(2, "workflow.upsert", "/workflows/customer_flow", FLOW, 8))
+        self.assertEqual(self.rows(), before)
+
+    def test_a_disabled_role_comes_back_as_it_was(self) -> None:
+        clerk = role("clerk", "customer")
+        self.held_first(full_step(1, "role.upsert", "/roles/clerk", clerk, 7, impact="access"))
+        before = self.rows()
+        self.refused_after(full_step(1, "role.disable", "/roles/clerk", clerk, 14, impact="access"),
+                           full_step(2, "role.upsert", "/roles/clerk", clerk, 7, impact="access"))
+        self.assertEqual(self.rows(), before)

@@ -1211,3 +1211,122 @@ class TestADefaultTheEngineWouldRefuse(UndoSite):
                                                            parent="customer", impact="data_shape", ddl="additive"))
         held = getattr(self.eng.get_meta("Customer").get_field("custom_flag"), "default", None)
         self.assertEqual((engine_cint(held), str(held)), (1, "1"))
+
+
+class TestSlice3Defaults(UndoSite):
+    """BPL-033 slice 3, N1 and N2 of the #938 fix-check. N1: an `entity.add` of a new type with a default the engine would
+    refuse is refused at plan, at readiness and before the write, and the simulated engine itself refuses such a type (it
+    checks every field of the type, as the engine does). N2: a restore writes no default, so a yes/no field holding an
+    older "True" (the engine reads it as 0) is put back, judged by the engine's own rule, not refused."""
+
+    BAD_FIELDS = {
+        "choice default outside the choices": {"id": "stage", "type": "select", "labels": LABELS, "default": "lead",
+                                               "options": choices("new", "won")},
+        "yes/no default 2": {"id": "vip", "type": "boolean", "labels": LABELS, "default": "2"},
+        "yes/no default yes": {"id": "vip", "type": "boolean", "labels": LABELS, "default": "yes"},
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[entity_add({**entity("customer"), "fields": [TIER, ACTIVE]})]], old_code=False)
+
+    # the site and helpers of the class above, without running its tests again
+    fwd = TestADefaultTheEngineWouldRefuse.fwd
+    tier = TestADefaultTheEngineWouldRefuse.tier
+    active_default = TestADefaultTheEngineWouldRefuse.active_default
+    assert_execute_refuses = TestADefaultTheEngineWouldRefuse.assert_execute_refuses
+
+    def widget(self, field: dict) -> dict:
+        return {**entity("widget"), "fields": [{"id": "note", "type": "string", "labels": LABELS}, field], "relations": []}
+
+    def test_a_new_type_with_a_default_the_engine_refuses_is_refused_everywhere(self) -> None:
+        for name, field in self.BAD_FIELDS.items():
+            with self.subTest(name):
+                step = entity_add(self.widget(field), seq=1)
+                before = engine_view(self.eng)
+                plan = self.call("plan", {"artifact": self.fwd([step], [])})
+                self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                                 [("blocked", "unsupported_value_type")], plan)
+                for check in (self.backend.check_ready, lambda t, steps: self.backend.execute_step(t, steps[0])):
+                    with self.assertRaises(FrappeBackendError) as err:
+                        check(bpl027.TENANT, [step])
+                    self.assertEqual((err.exception.code, err.exception.details.get("reasonCode")),
+                                     ("plan_rejected", "unsupported_value_type"))
+                    self.assertTrue(err.exception.side_effect_free)
+                self.assertEqual(engine_view(self.eng), before)
+                self.assertNotIn("Widget", before["types"])
+
+    def test_the_simulated_engine_refuses_such_a_type_itself(self) -> None:
+        """With the adapter's own checks off, the engine model still refuses the type at the write (it checks every field
+        of a new type, as `validate_fields_for_doctype` does), so a step that slips through never answers applied. ("yes"
+        is left out: the engine stores it and reads it as 0; only our stricter rule refuses it.)"""
+        for name, field in self.BAD_FIELDS.items():
+            if name == "yes/no default yes":
+                continue
+            with self.subTest(name), \
+                    mock.patch.object(FrappeRuntimeBackend, "_definition_default_illegal", return_value=False), \
+                    mock.patch.object(FrappeRuntimeBackend, "_default_refusals", return_value=set()):
+                with self.assertRaises(Exception):
+                    self.backend.execute_step(bpl027.TENANT, entity_add(self.widget(field), seq=1))
+                self.assertNotIn("Widget", engine_view(self.eng)["types"])
+
+    def test_the_simulated_engine_checks_every_field_of_the_type(self) -> None:
+        """A property setter on one field is refused when another field of the type holds a default the engine refuses."""
+        site = self.eng.current_site_db()
+        row = next(r for r in site.rows["tabCustom Field"].values() if (r["dt"], r["fieldname"]) == TIER_FIELD)
+        row["default"] = "lead"  # placed on the engine by hand, outside any save
+        with self.assertRaises(ValueError):
+            self.eng.get_doc({"doctype": "Property Setter", "doc_type": "Customer", "field_name": "custom_active",
+                              "property": "hidden", "value": "1", "property_type": "Check"}).insert()
+
+    def older_true(self) -> None:
+        site = self.eng.current_site_db()
+        row = next(r for r in site.rows["tabCustom Field"].values() if (r["dt"], r["fieldname"]) == ACTIVE_FIELD)
+        row["default"] = "True"  # an older site: the word the engine reads as 0
+
+    def quarantine_and_restore(self) -> tuple[dict, dict]:
+        pointer = "/entities/customer/fields/active"
+        return (full_step(1, "field.quarantine", pointer, ACTIVE, 15, parent="customer", impact="destructive"),
+                full_step(1, "field.add", pointer, ACTIVE, 5, parent="customer", impact="data_shape", ddl="additive"))
+
+    def active_view(self) -> tuple:
+        """The field as the engine shows it (a quarantine and its restore leave property setters, by design) and the
+        engine's fields and types."""
+        view = engine_view(self.eng)
+        return field_meta(self.eng, *ACTIVE_FIELD), view["fields"], view["types"]
+
+    def test_a_restore_of_an_older_yes_no_default_rolls_back(self) -> None:
+        self.older_true()
+        removal, restore = self.quarantine_and_restore()
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [restore]), set(), "a restore writes no default")
+        before = self.active_view()
+        fwd = self.fwd([removal], [restore])
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_s3_true")["status"], "applied")
+        back = self.run_artifact(fwd, "idemp_bpl033_s3_true_back", operation="rollback")
+        self.assertEqual((back["status"], back["site"]["state"]), ("applied", "ready"), back)
+        self.assertEqual((self.active_view(), self.active_default()), (before, "True"), "put back, default untouched")
+
+    def test_a_restore_of_an_older_yes_no_default_compensates(self) -> None:
+        self.older_true()
+        removal, restore = self.quarantine_and_restore()
+        before = self.active_view()
+        fwd = self.fwd([removal, full_step(2, "location.disable", "/locations/wh_a", WAREHOUSE, 17)],
+                       [full_step(1, "location.upsert", "/locations/wh_a", WAREHOUSE, 3), restore])
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(fwd, "idemp_bpl033_s3_true_comp")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(self.active_view(), before)
+
+    def test_a_new_field_with_that_default_is_still_refused(self) -> None:
+        """Control: only a restore is judged by the engine's rule; a new field still meets the stricter one."""
+        flag = {"id": "flag", "type": "boolean", "labels": LABELS, "default": "True"}
+        add = full_step(1, "field.add", "/entities/customer/fields/flag", flag, 5, parent="customer",
+                        impact="data_shape", ddl="additive")
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [add]), {0})
+        self.assert_execute_refuses(add)
+        site = self.eng.current_site_db()
+        row = next(r for r in site.rows["tabCustom Field"].values() if (r["dt"], r["fieldname"]) == TIER_FIELD)
+        row["default"] = "lead"  # a held choice default the engine itself refuses: its restore is refused too
+        tier_restore = full_step(1, "field.add", "/entities/customer/fields/tier", TIER, 5, parent="customer",
+                                 impact="data_shape", ddl="additive")
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [tier_restore]), {0})

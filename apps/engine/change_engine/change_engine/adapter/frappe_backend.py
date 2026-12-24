@@ -218,6 +218,19 @@ def illegal_default(fieldtype: Any, options: Any, default: Any) -> bool:
     return False
 
 
+def engine_refuses_default(fieldtype: Any, options: Any, default: Any) -> bool:
+    """BPL-033 slice 3 (N2 of the #938 fix-check): the engine's own rule, not our stricter one, for a default this adapter
+    does not write but the engine checks on every save of the type (a restore writes `hidden`, `reqd` and `read_only`
+    only). A yes/no default the engine reads as 0 or 1 passes (an older "True" reads as 0); a choice default as
+    `illegal_default`."""
+    if fieldtype == "Check":
+        try:
+            return int(float(default or 0)) not in (0, 1)
+        except (TypeError, ValueError):
+            return False  # the engine's `cint` reads it as 0
+    return illegal_default(fieldtype, options, default)
+
+
 def options_text(value: Any) -> str:
     """A select field's options as the engine holds them: the values joined by newlines (`/options` writes this)."""
     if not isinstance(value, list):
@@ -324,7 +337,8 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     - `field.quarantine` of a field, or `entity.quarantine` of a mapped entity with a field, whose type has no engine type (the
       record's `element` when given, else the step's definition): an older site answered applied to `/type` =
       `attachment`; its undo would re-add a field this backend refuses, so a later failing step would lock the site.
-    - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound)."""
+    - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound).
+    - `entity.add` whose `fields` is not a list of objects (slice 3): the objects in it were built and the rest dropped."""
     if not isinstance(step, dict):
         return None
     kind = step.get("kind")
@@ -332,6 +346,8 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
     if kind == "entity.add":
         fields = defn.get("fields") if isinstance(defn.get("fields"), list) else []
+        if "fields" in defn and not (isinstance(defn["fields"], list) and all(isinstance(x, dict) for x in fields)):
+            return "unsupported_value_type"  # slice 3 (Low 5 of #917): fields that are not objects were applied in part
         relations = defn.get("relations")
         entity_id = _step_entity_id(step)
         if relations and not is_contract_mapped_entity(entity_id):
@@ -1063,16 +1079,28 @@ class FrappeRuntimeBackend:
             return self._holds_refused_value(f, step)
 
     # A report with no entity was deployed on this type before BPL-033 (`_deploy_report`'s default).
-    _NO_ENTITY_REPORT_TYPE = "sales_order"
+    NO_ENTITY_REPORT_TYPE = _NO_ENTITY_REPORT_TYPE = "sales_order"
 
-    def _restorable_report(self, f: Any, step: dict[str, Any]) -> str | None:
-        """The engine report a no-entity `report.upsert` may enable again, or None: the report the step names exists, is
-        disabled, and sits on the type a no-entity report was deployed on. A failed read raises."""
+    def legacy_report_held(self, tenant_id: str, step: dict[str, Any]) -> bool:
+        """BPL-033 slice 3: the report this step names is on the engine as the old code left a report with no entity:
+        enabled, on Sales Order. Read on the engine (read-only); the engine adapter asks it before it lets a `report.upsert`
+        with an entity replace a no-entity report in place, at plan and again right before the write."""
+        with self._site_session(tenant_id) as (f, _):
+            row = f.db.get_value("Report", self._step_report_id(step), ["ref_doctype", "disabled"])
+        return bool(row) and int(row[1] or 0) == 0 and row[0] == entity_to_doctype(self._NO_ENTITY_REPORT_TYPE)
+
+    @staticmethod
+    def _step_report_id(step: dict[str, Any]) -> str:
         params = step.get("params") if isinstance(step.get("params"), dict) else {}
         defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
         subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
         segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
-        rep_id = str(defn.get("id") or subject.get("id") or (segs[-1] if segs else ""))
+        return str(defn.get("id") or subject.get("id") or (segs[-1] if segs else ""))
+
+    def _restorable_report(self, f: Any, step: dict[str, Any]) -> str | None:
+        """The engine report a no-entity `report.upsert` may enable again, or None: the report the step names exists, is
+        disabled, and sits on the type a no-entity report was deployed on. A failed read raises."""
+        rep_id = self._step_report_id(step)
         row = f.db.get_value("Report", rep_id, ["ref_doctype", "disabled"]) if rep_id else None
         if not row or int(row[1] or 0) != 1 or row[0] != entity_to_doctype(self._NO_ENTITY_REPORT_TYPE):
             return None
@@ -1520,6 +1548,9 @@ class FrappeRuntimeBackend:
         def bad(st: dict[str, Any] | None) -> bool:
             return st is not None and illegal_default(st["fieldtype"], st["options"], st["default"])
 
+        def engine_bad(st: dict[str, Any] | None) -> bool:
+            return st is not None and engine_refuses_default(st["fieldtype"], st["options"], st["default"])
+
         refused: set[int] = set()
         touching: set[int] = set()
         forward = list(steps)
@@ -1530,20 +1561,25 @@ class FrappeRuntimeBackend:
             params = step.get("params") if isinstance(step.get("params"), dict) else {}
             defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
             judged: list[dict[str, Any] | None] = []
+            restored: list[dict[str, Any] | None] = []  # slice 3 (N2): a restore writes no default, the engine checks it
             if kind == "field.add":
                 key = self._step_field(step)
-                if state_of(key) is None and _engine_field_type_known(defn or {"type": "string"}):
+                if state_of(key) is not None:
+                    restored.append(states[key])
+                elif _engine_field_type_known(defn or {"type": "string"}):
                     fdef = self._to_frappe_field_def(key[0], key[1], defn or {"type": "string"})
                     states[key] = {k: fdef.get(k) for k in ("fieldtype", "options", "default")}
-                judged.append(states[key])
+                    judged.append(states[key])
             elif kind == "entity.add":
                 doctype = entity_to_doctype(_step_entity_id(step))
                 for fld in [x for x in defn.get("fields") or [] if isinstance(x, dict)]:
                     key = (doctype, _sanitize_custom_fieldname(str(fld.get("id") or "field")))
-                    if state_of(key) is None and _engine_field_type_known(fld):
+                    if state_of(key) is not None:
+                        restored.append(states[key])
+                    elif _engine_field_type_known(fld):
                         fdef = self._to_frappe_field_def(doctype, key[1], fld)
                         states[key] = {k: fdef.get(k) for k in ("fieldtype", "options", "default")}
-                    judged.append(states[key])
+                        judged.append(states[key])
             elif kind == "field.set_property" and params.get("property") in ("/default", "/options"):
                 key = self._step_field(step)
                 st = state_of(key)
@@ -1569,11 +1605,11 @@ class FrappeRuntimeBackend:
                             new = [v for v in current if v != segs[-1]]
                         states[key] = {**st, "options": "\n".join(new)}
                         judged.append(states[key])
-            if not judged:
+            if not judged and not restored:
                 continue
-            if i < len(forward):
+            if i < len(forward) and judged:
                 touching.add(i)
-            if any(bad(st) for st in judged):
+            if any(bad(st) for st in judged) or any(engine_bad(st) for st in restored):
                 refused.add(i if i < len(forward) else -1)
         if -1 in refused:
             refused = (refused - {-1}) | touching

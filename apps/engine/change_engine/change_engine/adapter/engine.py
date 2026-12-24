@@ -1528,9 +1528,12 @@ class ChangeEngineAdapter:
                 and isinstance(elem, dict)
                 and elem != defn
                 and self._unbuilt_code({**step, "params": {**params, "definition": elem}})
+                and not self._legacy_report_held(site, step)
             ):
                 # BPL-033 (#917 round 2): replacing a report the record holds with no entity (a legacy site) could not be
                 # undone (its restore would deploy a report with no entity), so a later failure would lock the site.
+                # Slice 3: unless the engine holds it as the old code left it (enabled, on Sales Order): then the replace
+                # gives it its entity in place, and compensation puts that binding back (`_legacy_report`).
                 unbuilt_code = "unsupported_value_type"
             reason = ("blocked", unbuilt_code) if unbuilt_code else self._engine_field_reason(site, step)
             reason = reason or (
@@ -1584,6 +1587,26 @@ class ChangeEngineAdapter:
         refused `set_property` sets (`engine_holds_value`); execute then writes nothing. False with no such backend."""
         holds = getattr(self.frappe_backend, "engine_holds_value", None) if self.frappe_backend is not None else None
         return bool(callable(holds) and holds(site.tenant_id, step))
+
+    def _legacy_report_held(self, site: SiteRecord, step: dict[str, Any]) -> bool:
+        """BPL-033 slice 3: the engine holds the report this step names as the old code left a report with no entity:
+        enabled, on Sales Order (`legacy_report_held`, read on the engine, never taken from the step)."""
+        held = getattr(self.frappe_backend, "legacy_report_held", None) if self.frappe_backend is not None else None
+        return bool(callable(held) and held(site.tenant_id, step))
+
+    def _legacy_report(self, site: SiteRecord, step: dict[str, Any]) -> dict[str, Any] | None:
+        """BPL-033 slice 3: the definition with no entity the record holds that this `report.upsert` (with an entity)
+        replaces in place, or None. The engine is read again just before the write (in its own engine session, under the
+        adapter's site lock, which does not stop a hand edit on the engine in between): when it no longer holds that
+        report enabled on Sales Order the step is refused before any write of its own."""
+        if step["kind"] != "report.upsert" or self.frappe_backend is None or self._unbuilt_code(step):
+            return None
+        elem = _walk(site.config, _cfg_segs(step["pointer"]))
+        if not isinstance(elem, dict) or not self._unbuilt_code({**step, "params": {**step["params"], "definition": elem}}):
+            return None
+        if not self._legacy_report_held(site, step):
+            raise self.frappe_backend._refuse("unsupported_value_type")  # side-effect free: nothing of it written
+        return copy.deepcopy(elem)
 
     def _writes_nothing(self, step: dict[str, Any]) -> bool:
         """A step the engine backend ran without writing (`writes_nothing`): its undo puts back the record alone."""
@@ -1721,7 +1744,8 @@ class ChangeEngineAdapter:
 
     # ------------------------------------------------------------------ step execution
     def _exec(
-        self, site: SiteRecord, step: dict[str, Any], persist_storage: bool = True, guard: Callable[[], None] | None = None
+        self, site: SiteRecord, step: dict[str, Any], persist_storage: bool = True, guard: Callable[[], None] | None = None,
+        backend_step: dict[str, Any] | None = None,
     ) -> None:
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         segs = _segs(pointer)
@@ -1732,7 +1756,7 @@ class ChangeEngineAdapter:
             # the site to recovery_required rather than hiding engine-side writes).
             if guard is not None:
                 guard()
-            self.frappe_backend.execute_step(site.tenant_id, step)
+            self.frappe_backend.execute_step(site.tenant_id, backend_step or step)
         cfg = site.config
         if kind == "settings.set":
             doc = cfg["settings"].setdefault(segs[0], {})
@@ -2125,6 +2149,7 @@ class ChangeEngineAdapter:
             if guard is not None:
                 guard()  # before the step: a worker that lost its lease must not start one
             try:
+                entry_j["legacyReport"] = self._legacy_report(site, step)  # slice 3: what compensation puts back
                 self._exec(site, step, persist_storage=True, guard=guard)
             except _LeaseLost:
                 raise
@@ -2260,7 +2285,11 @@ class ChangeEngineAdapter:
                     if guard is not None:
                         guard()
                     self.store.append_journal(site.tenant_id, entry["artifactId"], entry["seq"], "compensate")
-                    undo = self._undo_for(entry, counterpart, used)
+                    legacy = entry.get("legacyReport")
+                    # BPL-033 slice 3: an in-place fix of a legacy report is undone from what the journal kept, whatever
+                    # the stored inverse holds at that pointer (another kind, another definition, or nothing).
+                    undo = ({**entry["step"], "params": {"definition": copy.deepcopy(legacy)}} if legacy is not None
+                            else self._undo_for(entry, counterpart, used))
                     retained = site.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
                     if retained is not None:
                         # BPL-033 (Eldon's D3 on #917): the record puts back the definition the site put aside, so the
@@ -2271,7 +2300,14 @@ class ChangeEngineAdapter:
                     # BPL-033 fix round 1 (M4): a step that wrote nothing on the engine (it already held the value) is
                     # undone on the record alone; the export-hash compare below still checks the record came back.
                     record_only = bool(entry.get("wroteNothing")) and undo["kind"] == entry["step"]["kind"]
-                    self._exec(site, undo, persist_storage=not record_only, guard=guard)
+                    on_engine = None
+                    if legacy is not None:
+                        # The record gets back the definition it held (never the stored inverse's); the engine gets that
+                        # report back on Sales Order, named, where the engine read before this run's write found it
+                        # (`_legacy_report`). Columns and roles are rebuilt from that definition, as the old code built them.
+                        on_engine = {**undo, "params": {"definition": {
+                            **legacy, "entity": self.frappe_backend.NO_ENTITY_REPORT_TYPE}}}
+                    self._exec(site, undo, persist_storage=not record_only, guard=guard, backend_step=on_engine)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"

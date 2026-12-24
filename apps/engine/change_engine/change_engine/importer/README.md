@@ -308,14 +308,16 @@ claim holds at most `max_rows`, 10,000 rows).
    the same write lock as the store, so two parts sent at once cannot both pass; a
    repeat of a stored part still returns `already_staged` (Eldon 26). Who sent each
    part is stored with it; a repeat by someone else does not change it (Eldon 11).
-   Exact twins inside the part, and twins of masters already stored, are refused here
-   (`IMP-DUPLICATE`, with `parts`). A part whose rerun finds near-duplicate names is
+   Twin keys (the same code, or the same name when there is no code) inside the part, and
+   twins of masters already stored, are refused here (`IMP-DUPLICATE`, with `parts`). A part whose rerun finds near-duplicate names is
    refused (`IMP-REPORT`, `"where": {"parts": [n]}`) until the owner confirms it (1a).
    The `IMP-PARTS-WAITING` refusal gives the waiting set's batch id
    (`"where": {"batch_id": ...}`) to the caller, who is of that company. A batch id that is already in use, by a posted batch or by a
    claim of any company of the tenant, is refused with the same `IMP-CONFLICT`,
    which says nothing about who holds it. Staging after the claim posted is refused
    (`IMP-CONFLICT`) even for an identical part, not `already_staged`; harmless.
+   A bad batch number in a call for parts names `"field": "batch_id"` (with `invisible`
+   where it applies), and a bad part header names `"field": "part"` (Eldon 16 of #941).
 1a. Near-duplicate names inside a part (ERP-013 slice 2b). `preview_part(part)` writes
    nothing and returns the part's fingerprint (`part_hash`) and its groups as
    `{"id", "list", "field", "rows"}`, never the names. `confirm_part(part, confirmed_by=...,
@@ -325,8 +327,23 @@ claim holds at most `max_rows`, 10,000 rows).
    transaction, with who and when (the time comes from the store). The fingerprint
    covers tenant, company, claim, date, currency, part number and every row, so a
    changed part, another company or one more name in a group voids the confirmation.
-   Exact twins (Q-556) are refused before any group is shown, so they can never be
-   confirmed. Withdraw drops the parts and their confirmations, so a resent set is
+   Twin keys (the same code, or the same name when there is no code; Q-556) are refused
+   before any group is shown, so they can never be confirmed. One name carried letter for
+   letter by two or more rows of one list under different codes, or under a code and
+   without one (Customer, Supplier, Item), is shown as its own group (rule `same_name`;
+   its rows are every row with that name) and refused until the owner confirms it, in a part
+   and in one file alike (Eldon 38 of #941). Spellings that differ yet compare equal after
+   DSC-019's name normalising already form a DSC-019 group, so only letter-for-letter
+   equal names needed this rule; a name already in a DSC-019 group gets no second group.
+   Only the list's own rows are read, never a stored record of any company. This follows
+   Eldon's recommendation of 2026-12-24 07:14Z for Q-556 (show the pair and let the owner
+   confirm it); his own answer follows, and an answer "refuse" changes this one rule into
+   `IMP-DUPLICATE`. Equal names across parts, and against stored customers, are not
+   compared yet (next slice, Eldon 7 and 41). A supplied DSC-019 report is still held to
+   DSC-019's own groups only. A part stored before this rule that holds such a pair has no
+   confirmation: the overall check refuses the set (`IMP-REPORT` with `parts`), and a stored
+   part cannot take a new confirmation yet (`confirm_part` answers `already_staged`, Eldon 23),
+   so such a set is withdrawn and sent again. Withdraw drops the parts and their confirmations, so a resent set is
    confirmed again. The overall check finds the groups again and refuses a part whose
    stored confirmation differs (`IMP-REPORT` with `parts`). The confirmations, with
    their part, groups and confirmer, go into the plan hash; a claim without any keeps
@@ -361,8 +378,8 @@ claim holds at most `max_rows`, 10,000 rows).
 
 Near-duplicate names are only compared within a part, never across parts
 (the budget forbids it). Per-customer balances can then be split over two spellings
-of one customer in two parts; the total stays right. Exact twins (Q-556 rules) are
-still refused across parts. A claim in parts and a one-part opening hold the
+of one customer in two parts; the total stays right. Twin keys (the same code, or the
+same name when there is no code; Q-556 rules) are still refused across parts. A claim in parts and a one-part opening hold the
 company in turn. One-part fingerprints, plan hashes and stored records are
 unchanged; the one-part path now refuses more (a batch id held by a claim, a stock
 price that does not give its value back) and may name a row (`where`). The store gains three tables (`import_claims`, `import_claim_parts`,
@@ -378,10 +395,11 @@ row and the field of the schema, in parts also `"parts"`. A key the caller made 
 never named (list and row only), and no cell value is ever returned. A refusal about
 the batch header names the field (`{"field": "posting_date"}`). References name the
 link field; a control account whose details do not add up names its trial balance
-line. A cell refused for a sign that does not show (a hidden direction or joining
-mark, another format or control sign, or a blank-looking symbol) adds
-`"invisible": true` and says so in its own sentence; the code stays `IMP-SCHEMA` or
-`IMP-FORMULA`. The stock price sentence now comes only with `"field": "qty"`; an
+line. A cell refused for a sign that does not show (a control sign, a default-ignorable
+sign such as a hidden direction, joining or zero-width mark, or a blank-looking symbol)
+adds `"invisible": true` and says so in its own sentence; the code stays `IMP-SCHEMA` or
+`IMP-FORMULA`. Any other format sign, such as the visible Arabic number sign, keeps plain
+`IMP-FORMULA` without `invisible` (Eldon 29 of #941). The stock price sentence now comes only with `"field": "qty"`; an
 amount with too many decimals names `amount` and keeps the currency text. Still
 without a row: the balance of the whole trial balance (`{"list": "TrialBalance"}`),
 size limits (`IMP-LIMIT` names the list when one list is too long), the report

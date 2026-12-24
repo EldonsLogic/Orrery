@@ -30,7 +30,8 @@ Eldon's question "R" (may a company name its own account, with a start date): hi
 * A tax amount typed by hand (a row of type "Actual", or of a blank or unknown type) on an account
   of type Tax, or on an account that cannot be read, is never VAT this module can check
   (``typed_on_tax_account``, Eldon's item 3 on #1027). Freight and fee accounts have another type,
-  or none, and are left to the totals check ("V: B").
+  or none, and are left to the totals check ("V: B"). Beside a right VAT row such a row gets its own
+  code, ``TYPED_BESIDE_VAT``, and the message names it by its description (``typed_row_names``).
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -42,6 +43,7 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 import hashlib
+import html
 import json
 from pathlib import Path
 import re
@@ -61,6 +63,8 @@ ROW_MISSING = "uae_vat_row_missing"
 ROWS_SEVERAL = "uae_vat_rows_several"
 UNREADABLE = "uae_vat_rate_unreadable"
 NOT_PERCENTAGE = "uae_vat_row_not_percentage"
+# A typed amount on another tax account beside a right VAT row (rows "3, 5" of the read of #1027).
+TYPED_BESIDE_VAT = "uae_tax_row_typed_beside_vat"
 # The codes whose message names the account number to look for (Eldon's Low 7 on #982).
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
@@ -68,6 +72,8 @@ _ON_NET_TOTAL = "On Net Total"
 # The engine computes a row's amount from its rate for these types; any other row's amount is typed.
 _RATE_KINDS = frozenset({_ON_NET_TOTAL, "On Previous Row Amount", "On Previous Row Total", "On Item Quantity"})
 _TAX_TYPE = "Tax"
+_TAG_RE = re.compile(r"<[^>]*>")
+_NAME_CHARS = 60
 _MAX_BYTES = 16 * 1024
 _NUMBER_RE = re.compile(r"[0-9][0-9.\-]{0,19}")
 _SEMVER_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -226,15 +232,48 @@ def _account_type(fm: Any, company: Any, head: Any) -> str | None:
     return "" if kind is None else kind if isinstance(kind, str) else None
 
 
+def _typed_rows(doc: Any, fm: Any) -> list[tuple[int, Any]]:
+    """(position, row) of each tax row with an amount typed by hand (type "Actual", blank or
+    unknown) on an account of type Tax, or on one that cannot be read (fail closed)."""
+    company = _get_attr_or_key(doc, "company")
+    return [(index, row) for index, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1)
+            if _get_attr_or_key(row, "charge_type") not in _RATE_KINDS and _has_amount(row)
+            and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)]
+
+
 def typed_on_tax_account(doc: Any, fm: Any) -> bool:
     """True when a tax row with an amount typed by hand (type "Actual", blank or unknown) is on an
     account of type Tax, or its account cannot be read (fail closed). Whether the VAT account file
     is signed, and whether the books hold its number, does not matter here (Eldon's item 3 on
     #1027). A row on an account of another type (freight, fees) is not refused ("V: B")."""
-    company = _get_attr_or_key(doc, "company")
-    return any(_get_attr_or_key(row, "charge_type") not in _RATE_KINDS and _has_amount(row)
-               and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)
-               for row in _get_attr_or_key(doc, "taxes") or [])
+    return bool(_typed_rows(doc, fm))
+
+
+def right_vat_row(doc: Any, fm: Any) -> bool:
+    """True when the signed file names an account, the company holds it once, and exactly one tax
+    row is on it, of type "On Net Total" (its rate, 0 included, is judged elsewhere)."""
+    named = named_account()
+    account = company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
+    rows = [row for row in _get_attr_or_key(doc, "taxes") or []
+            if account and _get_attr_or_key(row, "account_head") == account]
+    return len(rows) == 1 and _get_attr_or_key(rows[0], "charge_type") == _ON_NET_TOTAL
+
+
+def typed_row_names(doc: Any, fm: Any) -> list[str]:
+    """Each typed row of ``typed_on_tax_account`` for a message: its description as the person typed
+    it, as plain text, quoted and HTML-escaped (the engine shows a refusal as HTML); a blank one by
+    its position ("#2"). The engine may fill the description from the account head with its number
+    in front ("2300 - City Fee", ``accounts.js`` line 84 and ``accounts_controller.py`` line 1514,
+    15.129.2): that leading number of the row's own account is dropped, no other text."""
+    names = []
+    for index, row in _typed_rows(doc, fm):
+        text = " ".join(_TAG_RE.sub(" ", str(_get_attr_or_key(row, "description") or "")).split())
+        number = str(_get_attr_or_key(row, "account_head") or "").split(" - ")[0].strip()
+        if _NUMBER_RE.fullmatch(number) and (text + " ").startswith(number + " - "):
+            text = text[len(number) + 3:].strip()
+        text = text if len(text) <= _NAME_CHARS else text[:_NAME_CHARS - 1] + "\u2026"
+        names.append(f'"{html.escape(text)}"' if text else f"#{index}")
+    return names
 
 
 def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any]:
@@ -281,6 +320,6 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
 
 
 __all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBERED", "PINNED_ACCOUNT_FILE",
-           "ROWS_SEVERAL", "ROW_MISSING", "UNREADABLE", "carries_rate", "company_account", "fraction",
-           "item_tax_map", "line_rates", "named_account", "named_number", "parse_account_file",
-           "typed_on_tax_account"]
+           "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "UNREADABLE", "carries_rate", "company_account",
+           "fraction", "item_tax_map", "line_rates", "named_account", "named_number", "parse_account_file",
+           "right_vat_row", "typed_on_tax_account", "typed_row_names"]

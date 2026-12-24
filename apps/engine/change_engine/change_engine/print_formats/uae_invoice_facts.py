@@ -31,8 +31,8 @@ from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, carries_rate, item_tax_map, line_rates, named_number,
-                              typed_on_tax_account)
+from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, TYPED_BESIDE_VAT, carries_rate, item_tax_map, line_rates,
+                              named_number, right_vat_row, typed_on_tax_account, typed_row_names)
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -425,7 +425,8 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
       (out of the order of the partner's "R. A", fail closed), when the company's books lack the
       account, no row is on it, two are, or the row is not a percentage of the net amount; and any
       invoice with a tax amount typed on an account of type Tax, or on one that cannot be read
-      (``uae_vat_row_not_percentage``, item 3), also beside a correct VAT row.
+      (``uae_vat_row_not_percentage``, item 3); beside a right VAT row, with its own words that name
+      the row (``uae_tax_row_typed_beside_vat``, rows "3, 5" of the read of #1027).
 
     Only the account, the VAT row and the line rates are checked here; the line treatments, the VAT
     row's amount against the total tax and the lines against that total are checked at print only.
@@ -448,8 +449,8 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     rates, code, _ = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
     if code:
         return [code]
-    if typed_on_tax_account(doc, fm):
-        return [NOT_PERCENTAGE]
+    if typed_on_tax_account(doc, fm):  # the VAT row is right: the typed row is another one
+        return [TYPED_BESIDE_VAT if right_vat_row(doc, fm) else NOT_PERCENTAGE]
     return ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
 
 
@@ -471,6 +472,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
                 text += " (" + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[f]][1] for f in missing_special_cases(doc)) + ")"
             elif code in NUMBERED and (number := named_number()):  # the account to look for
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
+            elif code == TYPED_BESIDE_VAT:  # which row, as the person typed it; no account number
+                text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(doc, fm))
             words.append(text)
         fm.throw(" ".join(words))
     _warn_if_late(fm, doc)

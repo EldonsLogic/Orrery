@@ -1,0 +1,190 @@
+"""CMP-046: the words of a refusal for a fee, freight or rounding typed beside a right VAT row, and
+the rate kinds of the typed-amount check (rows "3, 5", 7 and 17 of Eldon's side's read of #1027).
+
+A tax amount typed by hand on another account of type Tax, beside a right VAT row, gets its own code
+and words that name the row as the person typed it and say to enter it as an invoice line; the old
+words stay where they are right. Which invoices post does not change (shown with today's unsigned
+files and with files signed in a test). Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from change_engine.print_formats import uae_invoice_facts as facts
+from change_engine.print_formats import uae_vat_account as account
+from change_engine.print_formats.document_labels import DOCUMENT_LABELS
+from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, CHART, VAT_ACCOUNT, _Site, _item, _record, _vat_row
+from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
+from change_engine.tests import test_cmp_046_vat_rate_print as print_tests  # a module: its tests run there
+
+TYPED = account.TYPED_BESIDE_VAT
+OLD = account.NOT_PERCENTAGE
+CITY_FEE = "2300 - City Fee - SC"  # a tax account whose name starts with its number
+
+
+def setUpModule():
+    _ENV_PATCH.start()
+
+
+def tearDownModule():
+    _ENV_PATCH.stop()
+
+
+def _typed(head="VAT 5% - SC", **fields):
+    fields = {"rate": 0.0, "charge_type": "Actual", "tax_amount": 30.0,
+              "tax_amount_after_discount_amount": 30.0, **fields}
+    return _record(account_head=head, **fields)
+
+
+def _engine():
+    """The synthetic site, plus a city fee account of type Tax whose name carries its number."""
+    engine, site = print_tests._Engine(), _Site().db.get_all
+
+    def get_all(doctype, filters, fields):
+        if filters.get("name") == CITY_FEE:
+            return [{"name": CITY_FEE, "company": filters["company"], "account_type": "Tax"}]
+        return site(doctype, filters, fields)
+    engine.db.get_all = get_all
+    return engine
+
+
+def _invoice(**changes):
+    return print_tests.TestPostingComparesTheRateOnceTheFileIsReviewed._invoice(None, **changes)
+
+
+def _refusals(doc):
+    return facts.rate_refusals(doc, _engine())
+
+
+def _posting_words(doc):
+    try:
+        facts.check_before_posting(doc, frappe_module=_engine())
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+class TestATypedRowBesideARightVatRowIsNamed(unittest.TestCase):
+    def setUp(self):
+        use_signed_vat_copy(self)
+
+    def test_own_code_beside_a_right_vat_row_old_code_where_it_is_right(self):
+        self.assertEqual(_refusals(_invoice(taxes=[_vat_row(), _typed(description="City fee")])), [TYPED])
+        zero = [_item(custom_vat_category="Z")]
+        right_zero = _invoice(items=zero, taxes=[_vat_row(0.0, 0.0), _typed(description="Rounding")])
+        self.assertEqual(_refusals(right_zero), [TYPED])  # a right VAT row at 0 % counts too
+        self.assertEqual(_refusals(_invoice(items=zero, taxes=[_typed()])), [OLD])  # no VAT row at all
+        self.assertEqual(_refusals(_invoice(taxes=[_typed(VAT_ACCOUNT)])), [OLD])  # VAT typed on its account
+        on_net_wrong = _invoice(taxes=[_vat_row(charge_type="On Previous Row Total"), _typed()])
+        self.assertEqual(_refusals(on_net_wrong), [OLD])  # the VAT row is not right
+        for rows in ([_vat_row(0.0, 0.0, charge_type="On Previous Row Total")], [_vat_row(0.0, 0.0)] * 2):
+            with self.subTest(rows=rows):  # without a rate: a VAT row of another kind, or two
+                self.assertEqual(_refusals(_invoice(items=zero, taxes=[*rows, _typed()])), [OLD])
+
+    def test_the_words_name_each_row_as_plain_text_and_no_account_number(self):
+        doc = _invoice(taxes=[_vat_row(), _typed(CITY_FEE, description="City Fee"),
+                              _typed(description="<img src=x onerror=alert(1)> R&D  fee"),
+                              _typed(description="   ")])
+        words = _posting_words(doc)
+        english = DOCUMENT_LABELS[TYPED][1]
+        self.assertIn(english, words)
+        self.assertIn("enter it as an invoice line", english)
+        self.assertIn(DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + ' "City Fee", "R&amp;D fee", #4', words)
+        self.assertNotIn("<img", words)
+        self.assertNotIn("2300", words)
+        self.assertNotIn("2210", words)
+        self.assertNotIn(DOCUMENT_LABELS[OLD][1], words)
+        self.assertNotIn(DOCUMENT_LABELS["uae_vat_account_number"][1], words)
+        for filled in ("2300 - City Fee", "2300 - City Fee - SC"):  # as the engine fills it from the head
+            with self.subTest(filled=filled):
+                words = _posting_words(_invoice(taxes=[_vat_row(), _typed(CITY_FEE, description=filled)]))
+                self.assertNotIn("2300", words)
+                self.assertIn('"City Fee', words)
+        kept = _posting_words(_invoice(taxes=[_vat_row(), _typed(CITY_FEE, description="Fee 2300 - city")]))
+        self.assertIn('"Fee 2300 - city"', kept)  # only the row's own leading number is dropped
+        only = _posting_words(_invoice(taxes=[_vat_row(), _typed(CITY_FEE, description="2300 - ")]))
+        self.assertIn(DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " #2", only)
+        long = _invoice(taxes=[_vat_row(), _typed(description="x" * 200)])
+        self.assertIn('"' + "x" * 59 + "\u2026" + '"', _posting_words(long))
+
+    def test_the_old_words_stay_for_vat_typed_on_its_own_account(self):
+        words = _posting_words(_invoice(taxes=[_typed(VAT_ACCOUNT, description="VAT")]))
+        self.assertIn(DOCUMENT_LABELS[OLD][1], words)
+        self.assertNotIn(DOCUMENT_LABELS[TYPED][1], words)
+
+    def test_arabic_is_marked_for_a_native_reader_and_names_no_engine(self):
+        for key in (TYPED, "uae_tax_row_typed_rows"):
+            arabic, english = DOCUMENT_LABELS[key]
+            self.assertTrue(arabic.strip() and english.strip())
+            self.assertNotIn("frappe", english.lower())
+            self.assertNotIn("erpnext", english.lower())
+        self.assertNotIn(TYPED, account.NUMBERED)
+
+
+class TestAFeeWithoutVatSaysWhatToDo(unittest.TestCase):
+    """Row 7: the words for an invoice without VAT but with a fee as a percentage (no rule change)."""
+
+    def test_both_messages_carry_the_sentence(self):
+        for code in ("uae_vat_row_missing", "uae_vat_account_not_in_books"):
+            with self.subTest(code=code):
+                arabic, english = DOCUMENT_LABELS[code]
+                self.assertTrue(english.endswith("If no VAT is due, enter the fee as an invoice line."))
+                self.assertTrue(arabic.endswith("فأدخل الرسم بنداً في الفاتورة."))
+
+    def test_the_rule_is_unchanged(self):
+        use_signed_vat_copy(self)
+        fee = _record(rate=7.0, account_head="Fees - SC", charge_type="On Net Total",
+                      tax_amount_after_discount_amount=14.0)
+        self.assertEqual(_refusals(_invoice(taxes=[fee])), [account.ROW_MISSING])
+        self.assertIn("enter the fee as an invoice line", _posting_words(_invoice(taxes=[fee])))
+
+
+class TestTheRateKindsAreNotTyped(unittest.TestCase):
+    """Row 17: "On Previous Row Amount" and "On Item Quantity" are computed from a rate, never typed."""
+
+    def test_each_rate_kind_with_an_amount_on_a_tax_account_is_not_typed(self):
+        use_signed_vat_copy(self)
+        for kind in ("On Previous Row Amount", "On Item Quantity", "On Previous Row Total"):
+            with self.subTest(kind=kind):
+                row = _typed(charge_type=kind, rate=1.0, tax_amount=2.0, tax_amount_after_discount_amount=2.0)
+                doc = _invoice(taxes=[_vat_row(), row])
+                self.assertFalse(account.typed_on_tax_account(doc, _engine()))
+                self.assertEqual(_refusals(doc), [])
+        self.assertTrue(account.typed_on_tax_account(_invoice(taxes=[_vat_row(), _typed()]), _engine()))
+
+
+class TestWhatPostsIsUnchanged(unittest.TestCase):
+    """Freight and fees on Chargeable and Expense Account, zero-rated, exempt, credit note."""
+
+    def _cases(self):
+        expense = _typed("Expense - SC", description="Bank charge")
+        return {
+            "freight on Chargeable": _invoice(taxes=[_vat_row(), _typed("Freight - SC", description="Freight")]),
+            "fee on Chargeable": _invoice(taxes=[_vat_row(), _typed("Fees - SC", charge_type="")]),
+            "fee on Expense Account": _invoice(taxes=[_vat_row(), expense]),
+            "zero-rated": _invoice(items=[_item(custom_vat_category="Z")], taxes=[_vat_row(0.0, 0.0)],
+                                   total_taxes_and_charges=0.0, grand_total=200.0),
+            "exempt": _invoice(items=[_item(is_exempt=1)], taxes=[], total_taxes_and_charges=0.0,
+                               grand_total=200.0),
+            "credit note": _invoice(is_return=1, taxes=[_vat_row(), _typed(description="City fee")]),
+        }
+
+    def test_unsigned_files_post_everything_as_before(self):
+        for name, doc in {**self._cases(), "typed beside VAT": _invoice(taxes=[_vat_row(), _typed()])}.items():
+            with self.subTest(name=name):
+                self.assertEqual(_refusals(doc), [])
+                self.assertIsNone(_posting_words(doc))
+
+    def test_signed_files_post_the_same_invoices(self):
+        use_signed_vat_copy(self)
+        CHART.setdefault("Expense - SC", "Expense Account")
+        self.addCleanup(CHART.pop, "Expense - SC")
+        for name, doc in self._cases().items():
+            with self.subTest(name=name):
+                self.assertEqual(_refusals(doc) if name != "credit note" else [], [])
+                self.assertIsNone(_posting_words(doc))
+
+
+if __name__ == "__main__":
+    unittest.main()

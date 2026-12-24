@@ -555,7 +555,8 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
         self.assertEqual(self._refusals(engine_set_up, self._engine(lacks_number=True)), refused)
         self.assertEqual(self._refusals(engine_set_up), refused)  # another tax account
         beside = self._invoice(taxes=[_vat_row(), self._typed("VAT 5% - SC")])
-        self.assertEqual(self._refusals(beside), refused)  # also beside a correct 5 % row
+        # Also beside a correct 5 % row, since rows "3, 5" of the read of #1027 with words of their own.
+        self.assertEqual(self._refusals(beside), [account.TYPED_BESIDE_VAT])
         for state in ("unsigned", "changed", "missing"):  # the account file alone
             with self.subTest(state=state):
                 if state == "unsigned":
@@ -588,7 +589,7 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
             with self.subTest(get_all=get_all):
                 freight = self._typed("Freight - SC")
                 self.assertEqual(self._refusals(self._invoice(taxes=[freight, _vat_row()]), self._engine(get_all)),
-                                 refused)
+                                 [account.TYPED_BESIDE_VAT])  # refused, beside a right VAT row
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Unknown - SC")])), refused)
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Unknown - SC")]), _Engine()), refused)
         blank_kind = self._invoice(taxes=[self._typed("VAT 5% - SC", charge_type=None)])

@@ -36,5 +36,12 @@ Eldon accepted all four answers below on 2026-12-10. The partner has not answere
 - Harder: each of these paths must take a step-up grant. Tenant suspension becomes a request-and-approve flow like staff changes (PLT-047, PLT-048).
 - To build (follow-ups for the SEC-026 owner; no plan rows added here): caller checks in `revoke_sessions`, `suspend_membership`, `remove_membership` and `suspend_tenant`; the last-owner guard; the two-staff-admin tenant suspension flow; the staff-role ADR (Q-225 (b)).
 
+## As built (SEC-026)
+`services/control-plane/identity/revocation.py`, with the digests in `bindings.py`. No route calls it yet.
+- Items 1 to 5 and 7: the methods check their caller, spend a ticket for everything but one's own sessions, and check again after it.
+- Item 3: the store refuses, inside the write, to suspend or remove an owner unless another owner is active. Who is an owner comes from the tenant's role store, which is not part of that transaction.
+- Item 4: request and approval by two `platform_admin`s, also for the lift. The founder role alone does not count, linked accounts count as one person, and the person who asked must still be an admin at approval. A request lives 24 hours and is void after any suspension or lift. The lift goes back to the status before (trial or active). The tenant's own audit shows the role only.
+- Refused until decided: a member who is neither owner nor admin leaving on their own; a hold by one admin; any staff role other than `platform_admin` (Q-225 (b)).
+
 ## Supersedes
 None. Extends [ADR-0007](ADR-0007-identity.md) (Accepted). Depends on [ADR-0047](ADR-0047-mfa-design.md) F2.

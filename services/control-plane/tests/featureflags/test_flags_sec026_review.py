@@ -99,12 +99,15 @@ def test_a_kill_lands_while_identity_has_not_answered(w, name, slow):
     acting.join(LONG)
     killing.join(LONG)
     assert in_time and killed["got"].action == "kill.engage.platform"
-    # the act was agreed to before the kill: it changes nothing, and its ticket is gone
-    assert w.store.get_flag(R).percent_bp == 0 and w.store.kill_state().platform and not w.store._proposals
+    # the act was agreed to before the kill: it changes nothing. A ticket already paid is gone; when the
+    # kill lands before the payment, the void request costs no code
+    paid = slow == "ticket"
+    assert w.store.get_flag(R).percent_bp == 0 and w.store.kill_state().platform
     want = "FLG-015" if name == "approve" else "FLG-040"
     assert out["err"].code == want
-    trace(w, want, t)
-    assert spent(w, c, t, b) and (name != "release" or K in w.store.kill_state().flags)
+    trace(w, want, t, *(() if paid else ("void",)), paid=paid)
+    assert (not w.store._proposals) is paid
+    assert spent(w, c, t, b) is paid and (name != "release" or K in w.store.kill_state().flags)
 
 
 # --- what changed while identity answered ------------------------------------------------------
@@ -179,12 +182,19 @@ def test_a_proposer_disabled_while_identity_answered_applies_nothing(w, change, 
 
 
 def test_a_proposal_that_expires_while_the_people_are_asked_again_applies_nothing(w):
-    c, b, call = act(w, "approve")
-    t, before, has_role = w.ticket(c, b), snap(w), w.roles.has_role
+    p, asked = w.admin.propose(w.fresh("s-1"), "percent", "ramp up", key=R, value=500), []
+    w.clock.advance(600)
+    c = w.fresh("s-2")  # signed in later, so this session outlives the proposal
+    t, before, has_role = w.ticket(c, approve_binding(p)), snap(w), w.roles.has_role
 
-    def late(*a):
-        w.clock.advance(901)
-        return has_role(*a)
+    def call(c, t):
+        return w.admin.approve(c, p.proposal_id, t)
+
+    def late(sid, role):
+        asked.append(sid)
+        if asked.count("s-2") == 2:  # the last look at both people
+            w.clock.advance(p.expires_at - w.clock())
+        return has_role(sid, role)
     meanwhile(w, lambda: setattr(w.roles, "has_role", late))
     assert refusal(lambda: call(c, t)) == "FLG-015"
     trace(w, "FLG-015", t)

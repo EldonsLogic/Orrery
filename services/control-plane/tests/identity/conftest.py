@@ -69,7 +69,7 @@ class Screen(IdentityService):
     tested with real codes in `test_sec026_stepup_staff_change.py`."""
     world = None
 
-    def _mint(self, caller, make):
+    def _ticket_for(self, caller, make):
         try:
             return self.world.put_ticket(caller, *make())
         except Exception:
@@ -77,7 +77,7 @@ class Screen(IdentityService):
 
     def _request_change(self, caller, action, staff_a, staff_b, flag, ticket):
         if ticket is AUTO:
-            ticket = self._mint(caller, lambda: (STAFF_REQUEST_ACTION, staff_a,
+            ticket = self._ticket_for(caller, lambda: (STAFF_REQUEST_ACTION, staff_a,
                                                  staff_request_digest(action, staff_a, staff_b, flag)))
         return super()._request_change(caller, action, staff_a, staff_b, flag, ticket)
 
@@ -92,7 +92,7 @@ class Screen(IdentityService):
 
     def approve_staff_change(self, caller, change_id, step_up_ticket=AUTO):
         if step_up_ticket is AUTO:
-            step_up_ticket = self._mint(caller, lambda: (
+            step_up_ticket = self._ticket_for(caller, lambda: (
                 STAFF_APPROVE_ACTION, change_id, staff_change_digest(self.world.repo._changes[change_id])))
         return super().approve_staff_change(caller, change_id, step_up_ticket)
 

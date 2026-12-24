@@ -334,9 +334,12 @@ def test_approve_reads_the_version_before_the_epoch_check(w, monkeypatch):
     version read must make the approval fail, never slip through."""
     w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
     p = w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "reviewed", tenant_id="t-a")
-    real = w.admin._state_of
+    real, seen = w.admin._state_of, []
     def racing(kind, key):
         bound = real(kind, key)
+        seen.append(bound)
+        if len(seen) == 1:  # the look before the ticket is spent; the check that decides is the second
+            return bound
         monkeypatch.setattr(w.admin, "_state_of", real)
         w.admin.engage_kill(w.staff("s-3"), "tenant", "other incident", tenant_id="t-b")
         return bound

@@ -564,6 +564,12 @@ BOTH = [*(("q_vat_registered", x) for x in (
             "yes, not sure when", "yes, will send later", "not sure, yes", "نعم، لست متأكد", "نعم لاحقا", "ايوه بس مش عارف امتى",
             "yes we are registered since 2019, not sure when exactly", "yes, no certificate yet, not sure when it comes",
             "نعم نحن مسجلين من سنتين لكن لا أعرف الرقم")),
+        *(("q_vat_registered", x) for x in (  # a yes in other words
+            "registered, not sure when", "we are registered, number later", "registered but skip number", "of course, later",
+            "yup, not sure when", "مسجلين، لا أعرف الرقم", "مسجلين بس مش عارف الرقم", "أجل، لا أعرف متى", "بالتأكيد لاحقا",
+            "ونعم لا اعرف", "not yet, later", "لا والله ما أدري")),
+        ("q_finance_department", "ما عندنا، تخطي"), ("q_einvoice_environment", "live, not sure"), ("q_currency", "SAR, not sure"),
+        ("q_branches", "three, not sure"), ("q_branches", "one, not sure"), ("q_branches", "1, not sure"),
         ("q_prices_include_vat", "yes, not sure"), ("q_einvoice_environment", "production, not sure"),
         ("q_einvoice_environment", "not sure, maybe production"), ("q_vat_filing", "monthly, not sure"),
         ("q_vat_filing", "شهريا، لست متأكد"), ("q_languages", "English only, not sure"), ("q_customer_terms", "60 days later"),
@@ -583,8 +589,11 @@ def test_an_answer_beside_i_dont_know_is_asked_again_and_never_becomes_the_usual
     assert s.flags[-1]["kind"] == "extraction_rejected"
 
 
-@pytest.mark.parametrize("text", ["no idea", "لا أعرف", "ok skip", "I don't know", "not sure, sorry", "skip this one", "لا أعرف أي شيء عن هذا",
-                                  "تمام، تخطي", "I'll tell you later"])
+@pytest.mark.parametrize("text", [
+    "no idea", "لا أعرف", "ok skip", "I don't know", "not sure, sorry", "skip this one", "skip that one please", "I'll tell you later",
+    "sure, later", "okay skip", "Sorry, I really don't know yet", "maybe later", "not sure at the moment", "skip to the next question",
+    "I don't know the answer", "later, inshallah", "تمام، تخطي", "لا أعرف أي شيء عن هذا", "وما أدري", "ولا أعرف", "نتخطى", "skipping",
+    "والله ما أدري", "لا أعرف الآن", "ما أدري الحين", "مش عارف دلوقتي", "لاحقًا إن شاء الله", "آسف، لا أعرف", "تخطي من فضلك", "بصراحة لا أعرف"])
 def test_i_dont_know_still_takes_the_usual_setting(iv, text):
     s = iv.start("s1")
     iv.answer(s, text, qid="q_vat_registered")

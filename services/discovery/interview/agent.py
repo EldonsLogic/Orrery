@@ -107,7 +107,7 @@ class Interviewer:
         accepted: list = []
         if not text.strip():
             self._fail(s, q, "empty answer")
-        elif is_unknown(text) and answers_too(q, text):
+        elif is_unknown(text) and answers_too(text):
             self._fail(s, q, "an answer beside \"I don't know\"")
         elif is_unknown(text):
             self._use_default(s, q, accepted)

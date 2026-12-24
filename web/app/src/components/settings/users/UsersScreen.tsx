@@ -81,7 +81,7 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
         ) : (
           <ul className={styles.people}>
             {members.map((m) => (
-              <Person key={m.id} member={m} self={m.id === selfId} />
+              <Person key={m.id} member={m} self={m.id === selfId} lastAdmin={isAdminMember(m) && !members.some((o) => o.id !== m.id && o.status === 'active' && isAdminMember(o))} />
             ))}
           </ul>
         )}
@@ -98,6 +98,8 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
     </>
   );
 }
+
+const isAdminMember = (m: Member) => bp.roles.some((r) => r.isAdmin === true && m.roleIds.includes(r.id));
 
 /** Words the other screens already use for scopes, departments, actions and conditions (the `blueprint` catalogue). */
 function useWords() {
@@ -127,7 +129,7 @@ function useWords() {
   };
 }
 
-function Person({ member, self }: { member: Member; self: boolean }) {
+function Person({ member, self, lastAdmin }: { member: Member; self: boolean; lastAdmin: boolean }) {
   const t = useTranslations('settingsUsers');
   const w = useWords();
   const [open, setOpen] = useState(false);
@@ -138,6 +140,7 @@ function Person({ member, self }: { member: Member; self: boolean }) {
   // The owner is a person, not a department.
   const departments = roles.filter((r) => r.function !== 'owner');
   const now = w.roleList(roles.map((r) => r.id));
+  const unknown = member.roleIds.filter((id) => !bp.roles.some((r) => r.id === id));
   return (
     <li className={styles.person}>
       <div className={styles.who}>
@@ -147,7 +150,10 @@ function Person({ member, self }: { member: Member; self: boolean }) {
       </div>
       <dl className={styles.facts}>
         <dt>{t('role')}</dt>
-        <dd>{roles.length ? now : t('noRole')}</dd>
+        <dd>
+          {roles.length ? now : unknown.length ? null : t('noRole')}
+          {unknown.length ? <span className={styles.line}>{t('unknownRole', { ids: joinList(unknown, w.locale) })}</span> : null}
+        </dd>
         {departments.length ? (
           <>
             <dt>{t('department')}</dt>
@@ -173,7 +179,7 @@ function Person({ member, self }: { member: Member; self: boolean }) {
         <div id={`change-${member.id}`} className={styles.panel} hidden={!open}>
           {open ? (
             <>
-              {self ? <p className={styles.warn}>{t('change.self')}</p> : null}
+              <p className={self ? styles.warn : styles.muted}>{t(self ? 'change.self' : 'change.second')}</p>
               <Select label={t('change.label')} hint={t('change.unsaved')} value={other} onChange={(e) => setOther(e.target.value)}>
                 <option value="">{t('change.choose')}</option>
                 {bp.roles.filter((r) => !member.roleIds.includes(r.id)).map((r) => (
@@ -181,6 +187,7 @@ function Person({ member, self }: { member: Member; self: boolean }) {
                 ))}
               </Select>
               <div role="status">
+                {picked && lastAdmin && picked.isAdmin !== true ? <p className={styles.warn}>{t('change.lastAdmin')}</p> : null}
                 {picked ? (
                   <p className={styles.muted}>
                     {roles.length ? t('change.replaces', { role: w.role(picked.id), now, scope: w.scope(picked) }) : t('change.result', { role: w.role(picked.id), scope: w.scope(picked) })} <a href={`#role-${picked.id}`} className={styles.link}>{t('change.see')}</a>
@@ -195,6 +202,9 @@ function Person({ member, self }: { member: Member; self: boolean }) {
   );
 }
 
+/** One entry of a role card; `id` and each part's first word are its React keys. */
+type Line = { id: string; entity: string; parts: ReadonlyArray<readonly [string, string]> };
+
 function Role({ role, holders }: { role: BpRole; holders: ReadonlyArray<Member> }) {
   const t = useTranslations('settingsUsers');
   const w = useWords();
@@ -207,36 +217,42 @@ function Role({ role, holders }: { role: BpRole; holders: ReadonlyArray<Member> 
       lead: seen,
       lines: r.see
         .filter((s) => s.hidden.length || s.readOnly.length)
-        .map((s) => [
-          w.entity(s.entity),
-          [s.hidden.length ? t('hidden', { fields: w.fields(s.entity, s.hidden) }) : '', s.readOnly.length ? t('readOnly', { fields: w.fields(s.entity, s.readOnly) }) : ''].filter(Boolean),
-        ] as const),
+        .map((s): Line => ({
+          id: s.entity,
+          entity: w.entity(s.entity),
+          parts: [
+            ...(s.hidden.length ? [['hidden', t('hidden', { fields: w.fields(s.entity, s.hidden) })] as const] : []),
+            ...(s.readOnly.length ? [['readOnly', t('readOnly', { fields: w.fields(s.entity, s.readOnly) })] as const] : []),
+          ],
+        })),
     },
     {
       id: 'alone',
-      lines: r.alone.map((a) => {
+      lines: r.alone.map((a): Line => {
         // Issuing what writes to the books gets its own line, out of the list of small words.
         const words = a.actions.filter((x) => !(a.posts && x === 'submit'));
-        return [
-          w.entity(a.entity),
-          [
-            ...(words.length ? [t('can', { actions: w.actions(words) })] : []),
-            ...(a.posts ? [t('posts')] : []),
-            ...(a.theirs.length ? [`${t('can', { actions: w.actions(a.theirs) })} ${t('othersOnly')}`] : []),
-            ...a.steps.map((s) => [t('step', { step: w.step(a.entity, s.id), from: w.state(a.entity, s.from) }), w.guards(a.entity, s.guards), s.othersOnly ? t('othersOnly') : ''].filter(Boolean).join(' ')),
+        return {
+          id: a.entity,
+          entity: w.entity(a.entity),
+          parts: [
+            ...(words.length ? [['can', t('can', { actions: w.actions(words) })] as const] : []),
+            ...(a.posts ? [['posts', t('posts')] as const, ['limit', t('aboveLimit')] as const] : []),
+            ...(a.theirs.length ? [['theirs', `${t('can', { actions: w.actions(a.theirs) })} ${t('othersOnly')}`] as const] : []),
+            ...a.steps.map((s) => [`step-${s.id}`, [t('step', { step: w.step(a.entity, s.id), from: w.state(a.entity, s.from) }), w.guards(a.entity, s.guards), s.othersOnly ? t('othersOnly') : ''].filter(Boolean).join(' ')] as const),
           ],
-        ] as const;
+        };
       }),
     },
     {
       id: 'approval',
-      lines: r.approval.map((a) => [
-        w.entity(a.entity),
-        [
-          [a.step ? t('step', { step: w.step(a.entity, a.step), from: w.state(a.entity, a.from!) }) : t('can', { actions: w.actions([a.action!]) }), w.guards(a.entity, a.guards)].filter(Boolean).join(' '),
-          a.maybe ? t('mayNeed') : [a.approvers.length ? t('mustApprove', { approvers: w.roleList(a.approvers) }) : t('secondPerson'), a.selfApproval ? '' : t('notOwn')].filter(Boolean).join(' '),
+      lines: r.approval.map((a): Line => ({
+        id: `${a.entity}-${a.step ? `step-${a.step}` : `action-${a.action}`}`,
+        entity: w.entity(a.entity),
+        parts: [
+          ['what', [a.step ? t('step', { step: w.step(a.entity, a.step), from: w.state(a.entity, a.from!) }) : t('can', { actions: w.actions([a.action!]) }), w.guards(a.entity, a.guards)].filter(Boolean).join(' ')],
+          ['who', a.maybe ? t('mayNeed') : [a.approvers.length ? t('mustApprove', { approvers: w.roleList(a.approvers) }) : t('secondPerson'), a.selfApproval ? '' : t('notOwn')].filter(Boolean).join(' ')],
         ],
-      ] as const),
+      })),
     },
   ];
   return (
@@ -253,11 +269,11 @@ function Role({ role, holders }: { role: BpRole; holders: ReadonlyArray<Member> 
           {'lead' in g && g.lead ? <p className={styles.rights}>{g.lead}</p> : null}
           {g.lines.length ? (
             <ul className={styles.rights}>
-              {g.lines.map(([entity, parts], i) => (
-                <li key={i}>
+              {g.lines.map(({ id, entity, parts }) => (
+                <li key={id}>
                   <strong>{entity}</strong>
-                  {parts.map((p) => (
-                    <span key={p} className={styles.line}>{p}</span>
+                  {parts.map(([key, text]) => (
+                    <span key={key} className={styles.line}>{text}</span>
                   ))}
                 </li>
               ))}

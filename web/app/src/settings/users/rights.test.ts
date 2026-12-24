@@ -46,10 +46,22 @@ describe('the trading template', () => {
     expect(alone(trading, 'sales_rep')).toContain('submit_small');
   });
 
+  it('the accountant’s postings the tool set says nothing about may need an approval', () => {
+    expect(alone(trading, 'accountant')).not.toContain('submit_invoice');
+    expect(step(trading, 'accountant', 'submit_invoice')).toMatchObject({ maybe: true });
+    for (const entity of ['purchase_invoice', 'payment']) {
+      expect(waiting(trading, 'accountant')).toContainEqual(expect.objectContaining({ entity, action: 'submit', maybe: true }));
+      expect(rightsOf(trading, 'accountant').alone.find((a) => a.entity === entity)).toBeUndefined();
+    }
+  });
+
   it('the only approver a rule names acts alone, on other people’s requests', () => {
     const steps = rightsOf(trading, 'general_manager').alone.find((a) => a.entity === 'sales_order')!.steps;
     expect(steps.find((s) => s.id === 'approve_large')).toMatchObject({ othersOnly: true, from: 'pending_approval' });
-    const note = rightsOf(trading, 'accountant').alone.find((a) => a.entity === 'credit_note')!;
+    // Once the tool set has facts about the entity; without them the decision may need an approval.
+    expect(waiting(trading, 'accountant')).toContainEqual(expect.objectContaining({ entity: 'credit_note', action: 'approve', maybe: true }));
+    const facts = [{ name: 'credit_note.get', entity: 'credit_note', risk_class: 'R0' }];
+    const note = rightsOf(trading, 'accountant', facts).alone.find((a) => a.entity === 'credit_note')!;
     expect(note.theirs).toEqual(['approve']);
     expect(note.actions).not.toContain('approve');
     expect(waiting(trading, 'branch_sales_manager')).toContainEqual(expect.objectContaining({ entity: 'credit_note', action: 'submit', approvers: ['accountant'] }));
@@ -92,6 +104,24 @@ describe('rules the sample does not carry', () => {
     const waits = rightsOf(fixtureBlueprint, 'warehouse_keeper', tools).approval;
     expect(waits).toContainEqual(expect.objectContaining({ step: 'deliver', approvers: [], selfApproval: false }));
     expect(waits.find((w) => w.step === 'deliver')!.maybe).toBeUndefined();
+  });
+
+  it('a step behind an approval id that names no rule may need an approval', () => {
+    const bp: Blueprint = {
+      ...fixtureBlueprint,
+      approvals: [],
+      workflows: fixtureBlueprint.workflows!.map((w) => ({ ...w, transitions: w.transitions.map((t) => (t.id === 'approve_large' ? { ...t, approval: 'missing' } : t)) })),
+    };
+    expect(alone(bp, 'sales_rep')).toContain('submit_small');
+    expect(alone(bp, 'sales_rep')).not.toContain('submit_large');
+    expect(step(bp, 'sales_rep', 'submit_large')).toMatchObject({ maybe: true });
+  });
+
+  it('a posting with no limit rule of its own may need an approval', () => {
+    const bp = { ...fixtureBlueprint, roles: [{ ...fixtureBlueprint.roles[0]!, id: 'x', permissions: [{ entity: 'payment', actions: ['submit' as const] }] }] };
+    const tools = [{ name: 'payment.submit', entity: 'payment', risk_class: 'R3', effects: { ledger: true } }];
+    expect(rightsOf(bp, 'x', tools).alone).toEqual([]);
+    expect(rightsOf(bp, 'x', tools).approval).toContainEqual(expect.objectContaining({ entity: 'payment', action: 'submit', maybe: true }));
   });
 
   it('issuing a tax invoice is marked as posting', () => {

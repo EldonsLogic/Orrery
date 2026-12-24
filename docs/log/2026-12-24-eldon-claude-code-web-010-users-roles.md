@@ -34,3 +34,8 @@ WEB-010: live port and role changes once the gateway has them (ERP-008); menu en
 - `approve_large` is now "Approve large order" / «اعتماد الطلب الكبير» in both web fixtures; no Department row for the owner; the own-role preview states ADR-0060 item 6.
 - Rights: a step or action never shows as done alone where a rule asks for another person; what the reader cannot place shows as "May need an approval". Tests run the sample and the trading template for every role.
 - Open: the record screens still gate the tax invoice submit with "Needs approval" (`RecordForm.tsx`) and offer Export to roles without the right.
+
+## Partner review fix round (claude-sonnet-5-6)
+- Closed H1, H2, M1, L1 to L3, L5 and L6; L7 is a note at the port. With no tool facts a step or action shows as "May need an approval"; a posting other than the sales invoice too, as no policy row for it is read here.
+- L4, the one rule: on a record with a workflow the screen lists the steps that name the role, and not the words submit, cancel or approve. In the sample that leaves out General manager `approve` on sales orders (no step names the role) and the word `submit` of Warehouse keeper (their listed step is "Confirm delivery").
+- Open for the founders: R3 shown as "Needs approval" on the record screens; sole owner self-approval (Q-41) against `selfApproval: false`.

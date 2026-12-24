@@ -1,6 +1,9 @@
 // WEB-010: one role's rights, read straight from the Blueprint for display. It decides nothing: the gateway does.
 // Risk class and ledger effect come from a tool set, by default the record screens' one, which covers the sample
-// Blueprint only: the live port must pass its own, and a step missing from it is not thereby safe to do alone.
+// Blueprint only: the live port must pass its own. A step or action it says nothing about is never shown as done
+// alone, only as "may need an approval". Export changes no record, so facts about its entity are enough for it.
+// The one posting whose limit rule the screen can state is the sales invoice (action-policy row AP-FIN-01); any
+// other posting shows as "may need an approval".
 // A submit or cancel rule that no step of a workflow names cannot be placed on a step, and a cancellation of a held
 // record may be a reversal the Blueprint does not mark: both show as "may need an approval".
 import type { Blueprint, BpApproval, BpGuard } from '../../blueprint/types';
@@ -29,6 +32,11 @@ export function rightsOf(bp: Blueprint, roleId: string, tools: ReadonlyArray<Too
   const isR4Move = (entity: string, id: string) =>
     tools.some((t) => t.entity === entity && t.transitions?.some((m) => m.id === id && (t.risk_class === 'R4' || m.risk_class === 'R4')));
 
+  const knowsMove = (entity: string, id: string) =>
+    tools.some((t) => t.entity === entity && t.transitions?.some((m) => m.id === id && !!(m.risk_class ?? t.risk_class)));
+  const knows = (entity: string, action: string) =>
+    action === 'export' ? tools.some((t) => t.entity === entity) : !!tool(entity, action)?.risk_class;
+
   const waits: Waits[] = [];
   const waiting = (entity: string, asked: ReadonlyArray<Rule>, rest: Pick<Waits, 'step' | 'from' | 'action' | 'guards'>) =>
     waits.push({ entity, ...rest, approvers: [...new Set(asked.flatMap((r) => r.steps.map((s) => s.approverRole)))], selfApproval: asked.every((r) => r.selfApproval === true) });
@@ -50,7 +58,7 @@ export function rightsOf(bp: Blueprint, roleId: string, tools: ReadonlyArray<Too
       const held = flow!.states.find((s) => s.id === move.from)?.kind !== 'initial';
       if (asked.length) waiting(p.entity, asked, rest);
       else if (isR4Move(p.entity, move.id)) second(p.entity, rest);
-      else if ((move.approval && !named) || after.length || unplaced || (move.to === 'cancelled' && held)) second(p.entity, { ...rest, maybe: true });
+      else if (!knowsMove(p.entity, move.id) || (move.approval && !named) || after.length || unplaced || (move.to === 'cancelled' && held)) second(p.entity, { ...rest, maybe: true });
       else steps.push({ id: move.id, from: move.from, guards: rest.guards, othersOnly: named?.selfApproval === false });
     }
     const actions: string[] = [];
@@ -59,9 +67,13 @@ export function rightsOf(bp: Blueprint, roleId: string, tools: ReadonlyArray<Too
       if (a === 'read' || (flow && BY_STEP.includes(a))) continue;
       // Without a workflow, `approve` is the decision any rule of the entity asks for.
       const asked = own.filter((r) => a === 'approve' || r.appliesTo.action === a);
-      if (a === 'approve' && asked.length && asked.every(soleApprover)) (asked.every((r) => r.selfApproval === true) ? actions : theirs).push(a);
-      else if (asked.length) waiting(p.entity, asked, { action: a, guards: asked.length === 1 ? asked[0]!.conditions ?? [] : [] });
+      // A sole approver's `approve` is the rule's own decision, with no tool of its own.
+      const ownDecision = a === 'approve' && asked.length > 0 && asked.every(soleApprover);
+      if (asked.length && !ownDecision) waiting(p.entity, asked, { action: a, guards: asked.length === 1 ? asked[0]!.conditions ?? [] : [] });
       else if (isR4(p.entity, a)) second(p.entity, { action: a, guards: [] });
+      else if (ownDecision ? !tools.some((t) => t.entity === p.entity) : !knows(p.entity, a)) second(p.entity, { action: a, guards: [], maybe: true });
+      else if (a === 'submit' && tool(p.entity, a)?.effects?.ledger === true && p.entity !== 'sales_invoice') second(p.entity, { action: a, guards: [], maybe: true });
+      else if (ownDecision && !asked.every((r) => r.selfApproval === true)) theirs.push(a);
       else actions.push(a);
     }
     const posts = actions.includes('submit') && tool(p.entity, 'submit')?.effects?.ledger === true;

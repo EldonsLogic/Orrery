@@ -154,6 +154,65 @@ describe('what the screen says', () => {
     expect(document.getElementById(select.getAttribute('aria-describedby')!)!.textContent).toBe(t.change.unsaved);
   });
 
+  it.each(['ar', 'en'] as const)('says the owner also approves above the limit (%s)', async (locale) => {
+    await mount(locale);
+    const u = messages[locale].settingsUsers;
+    expect(document.querySelector('#role-accountant [data-group="alone"]')!.textContent).toContain(u.posts + u.aboveLimit);
+  });
+
+  it('gives no posting line to a role that reads a posting record but cannot submit it', async () => {
+    await mount('en');
+    expect(card('owner')).not.toContain(t.posts);
+    expect(card('owner')).not.toContain(t.aboveLimit);
+  });
+
+  it('warns when the last active administrator would move to another role, and only then', async () => {
+    const [boss, seller] = [sampleMembers[0]!, sampleMembers[2]!];
+    const other = { ...boss, id: 'boss-2', name: { en: 'Other Boss', ar: 'مالك آخر' } };
+    await mount('en', createFakeUsersPort([other, seller, { ...boss, id: 'gone', status: 'suspended' }]));
+    await preview('Other Boss', 'sales_rep');
+    expect(li('Other Boss').querySelector('[role="status"]')!.textContent).toContain(t.change.lastAdmin);
+    await mount('en', createFakeUsersPort([other, { ...boss, id: 'b3', name: { en: 'Third Boss', ar: 'ثالث' } }, seller]));
+    await preview('Other Boss', 'sales_rep');
+    await preview('Sample Seller', 'accountant');
+    expect(document.body.textContent).not.toContain(t.change.lastAdmin);
+  });
+
+  it('says a role change needs a second owner or administrator', async () => {
+    await mount('en');
+    await preview('Sample Manager');
+    expect(li('Sample Manager').textContent).toContain(t.change.second);
+  });
+
+  it.each(['ar', 'en'] as const)('shows a suspended person and unknown roles as they are (%s)', async (locale) => {
+    const u = messages[locale].settingsUsers;
+    const odd = { id: 'x', name: { en: 'Odd', ar: 'Odd' }, roleIds: ['ghost'], status: 'suspended' as const };
+    await mount(locale, createFakeUsersPort([odd]));
+    const text = li('Odd').textContent!;
+    expect(text).toContain(u.status.suspended);
+    expect(text).toContain(u.unknownRole.replace('{ids}', 'ghost'));
+    expect(text).not.toContain(u.noRole);
+    expect(await violations()).toEqual([]);
+  });
+
+  it('keeps one key per line when two steps read the same', async () => {
+    const flow = fixtureBlueprint.workflows!.find((w) => w.entity === 'sales_order')!;
+    const moves = flow.transitions as unknown[];
+    const errors = vi.spyOn(console, 'error');
+    // The tool set knows the copy too, so both lines sit in one entry, "on their own".
+    const facts = toolSet.tools.find((x) => x.name === 'sales_order.transition')!.transitions as unknown[];
+    facts.push({ id: 'deliver_again', risk_class: 'R1' });
+    moves.push({ ...flow.transitions.find((x) => x.id === 'deliver')!, id: 'deliver_again' });
+    try {
+      await mount('en');
+      expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
+    } finally {
+      moves.pop();
+      facts.pop();
+      errors.mockRestore();
+    }
+  });
+
   it('gives issuing a tax invoice its own line, names the status of a step, and lists no locked field without a right to change', async () => {
     await mount('en');
     const alone = document.querySelector('#role-accountant [data-group="alone"]')!.textContent;

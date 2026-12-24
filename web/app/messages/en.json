@@ -2850,10 +2850,12 @@
     "you": "You",
     "status": {
       "active": "Active",
-      "invited": "Invited, not joined yet"
+      "invited": "Invited, not joined yet",
+      "suspended": "Suspended"
     },
     "role": "Role",
     "noRole": "No role",
+    "unknownRole": "Unknown role: {ids}",
     "department": "Department",
     "where": "Scope",
     "asRole": "As {role}: {scope}",
@@ -2867,7 +2869,9 @@
       "replaces": "As {role} instead of {now}: {scope}",
       "see": "See what this role may do",
       "unsaved": "Preview only. Nothing is saved or changed.",
-      "self": "Nobody can change their own role. An owner asks for the change, and another owner or administrator approves it."
+      "self": "Nobody can change their own role. An owner asks for the change, and another owner or administrator approves it.",
+      "second": "An owner asks for a role change, and another owner or administrator must approve it.",
+      "lastAdmin": "This is the last administrator. After this change, nobody could manage the workspace."
     },
     "admin": "Administrator",
     "holders": "Held by {names}.",
@@ -2887,6 +2891,7 @@
     "can": "Can {actions}.",
     "step": "Step “{step}”, when the status is {from}.",
     "posts": "Can issue them for good. This writes to the books and tax.",
+    "aboveLimit": "Above the company's limit, the owner must also approve.",
     "othersOnly": "Only for someone else’s request.",
     "mustApprove": "{approvers} must approve.",
     "secondPerson": "A second person must approve.",

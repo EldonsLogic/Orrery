@@ -1,0 +1,24 @@
+{
+ "en": {
+  "confirm": "Do you want to stop marketing emails from this sender?",
+  "kept": "You will still get invoices and messages about your orders.",
+  "button": "Stop marketing emails",
+  "done": "Done. This sender will send you no more marketing emails.",
+  "unknown": "This link does not work. Open the link in the newest email from this sender, or reply to that email and ask them to stop.",
+  "unreadable": "We could not read your request. Open the link in the email again, then press the button.",
+  "method": "This address works only from the link in the email. Open the link again.",
+  "busy": "There were too many tries. Wait one minute, then open the link again.",
+  "failed": "We could not save your choice. Wait one minute, then open the link again."
+ },
+ "ar": {
+  "confirm": "هل تريد إيقاف الرسائل التسويقية من هذا المرسل؟",
+  "kept": "ستصلك الفواتير والرسائل الخاصة بطلباتك كما هي.",
+  "button": "إيقاف الرسائل التسويقية",
+  "done": "تم الإيقاف. لن يرسل إليك هذا المرسل رسائل تسويقية بعد الآن.",
+  "unknown": "هذا الرابط لا يعمل. افتح الرابط في أحدث رسالة من هذا المرسل، أو رد على الرسالة واطلب إيقافها.",
+  "unreadable": "تعذرت قراءة طلبك. افتح الرابط في الرسالة مرة أخرى، ثم اضغط الزر.",
+  "method": "يعمل هذا العنوان من الرابط الموجود في الرسالة فقط. افتح الرابط مرة أخرى.",
+  "busy": "المحاولات كثيرة. انتظر دقيقة واحدة، ثم افتح الرابط مرة أخرى.",
+  "failed": "تعذر حفظ اختيارك. انتظر دقيقة واحدة، ثم افتح الرابط مرة أخرى."
+ }
+}

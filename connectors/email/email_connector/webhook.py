@@ -8,8 +8,8 @@ releases the dedup claim (and the Mailgun token) so the provider's retry is proc
 
 SNS (RSA, X.509 chain) and SendGrid (ECDSA) signatures need asymmetric verification, which the
 standard library lacks: it is an injected ``verifiers[scheme](material, signed_bytes, signature)``
-port that must return True. With none injected those schemes refuse (EML-001). The real verifiers,
-the SNS certificate fetch and chain check come with the real provider adapters (README).
+port that must return True (verifiers.real_verifiers). With none injected those schemes refuse (EML-001).
+A check that could not be made now (VerificationUnavailable) answers 503, so the provider sends again.
 Provider body field names were checked against the providers' official docs (all accessed 2026-12-16):
 SES https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html and
 https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-contents.html; SNS signing
@@ -34,6 +34,8 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
+from . import sns
+from .errors import Unverified, VerificationUnavailable
 from .gate import address_hash, canonical_json, message_key, sha256_of, single_address
 from .suppression import when
 
@@ -46,12 +48,9 @@ REVOKES = {"complained": ("complaint", "all", "provider_block"),
            "unsubscribed": ("unsubscribe", "marketing", "contact_request")}
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
 SMTP_STATUS = re.compile(r"[245]\.[0-9]{1,3}\.[0-9]{1,3}")
-SNS_CERT = re.compile(r"https://sns\.[a-z]{2}(-[a-z]+)+-[0-9]\.amazonaws\.com/[A-Za-z0-9._-]{1,200}\.pem")
 DIGITS = re.compile(r"[0-9]{1,12}")
-
-
-class Unverified(Exception):
-    pass
+SECRET_OVERLAP = timedelta(hours=24)  # a planned change keeps the old webhook secret this long (secrets-management S13)
+ODD_INPUT = (Unverified, ValueError, KeyError, TypeError, AttributeError, RecursionError)  # all refused
 
 
 class Retry(Exception):
@@ -62,7 +61,9 @@ def _call_verifier(verify, *args):
     """An injected verifier must return True; anything else, an exception included, is a refusal."""
     try:
         return verify is not None and verify(*args) is True
-    except Exception:
+    except (VerificationUnavailable, KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:  # a panic in the library's Rust code is not an `Exception`
         return False
 
 
@@ -99,17 +100,30 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
         except Exception:
             return 503
         return 413
+    ctx = {"store": store, "tenant": tenant, "connection": connection, "cap": cap, "scheme": scheme, "now": now}
     try:
-        token_key = _verify(store, tenant, connection, scheme, request, material, hook, config, now, verifiers or {})
-    except (Unverified, ValueError, KeyError, TypeError, AttributeError, RecursionError):  # odd input: refuse
+        token_key = _verify_any(store, tenant, connection, scheme, request, material, hook, config, now, verifiers or {})
+    except ODD_INPUT:
         try:
             store.append("audit", {"event": "email.webhook_rejected", "endpoint": endpoint_id, "code": "EML-001"})
         except Exception:
             return 503
         return 401
+    except VerificationUnavailable:
+        return _unavailable(ctx)
     except Exception:
         return 503
-    ctx = {"store": store, "tenant": tenant, "connection": connection, "cap": cap, "scheme": scheme, "now": now}
+    try:
+        env = json.loads(body) if scheme == "sns_signature_v2" else {}
+        if env.get("Type", "Notification") != "Notification":
+            code, alert = sns.subscription_message(store, tenant, connection, env, (verifiers or {}).get("sns_confirm"), now)
+            if code:
+                _audit(ctx, None, code, alert)
+            return 200
+    except VerificationUnavailable:
+        return _unavailable(ctx)
+    except Exception:
+        return 503
     try:
         events = PARSERS[scheme](body)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError, RecursionError):
@@ -121,7 +135,7 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
         retry = False
         for event in events:  # each event on its own: one that must be retried never blocks the others
             try:
-                _apply(ctx, event)
+                apply_event(ctx, event)
             except Exception:
                 retry = True
         if retry:
@@ -139,6 +153,33 @@ def receive_webhook(store, endpoint_id, request, config, now, verifiers=None):
 
 
 # --- verification ---------------------------------------------------------------------------------------
+
+def _unavailable(ctx):
+    try:
+        _audit(ctx, None, "verification_unavailable", alert=True)
+    except Exception:
+        pass
+    return 503
+
+
+def _verify_any(store, tenant, connection, scheme, request, material, hook, config, now, verifiers):
+    """Try the connection's secret, then the one it replaced while that is at most 24 hours ago.
+
+    The end of the overlap is counted here from ``replacedAt``, so no record can stretch it. After a leak the
+    old secret is not written as ``previous``, so it ends at once.
+    """
+    materials, old = [material], material.get("previous")
+    if isinstance(old, dict):
+        replaced = _parse_time(old.get("replacedAt"))
+        if replaced is not None and timedelta(0) <= now - replaced < SECRET_OVERLAP:
+            materials.append(old)
+    for candidate in materials:
+        try:
+            return _verify(store, tenant, connection, scheme, request, candidate, hook, config, now, verifiers)
+        except ODD_INPUT:
+            continue
+    raise Unverified()
+
 
 def _in_window(ts, window, now):
     if not isinstance(ts, str) or not DIGITS.fullmatch(ts) or not isinstance(window, int):
@@ -176,20 +217,8 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
             raise Unverified()
         return None
     if scheme == "sns_signature_v2":
-        env = json.loads(body)
-        fields = ("Type", "MessageId", "TopicArn", "Message", "Timestamp", "SignatureVersion", "Signature",
-                  "SigningCertURL")
-        if not isinstance(env, dict) or not all(isinstance(env.get(k), str) for k in fields):
-            raise Unverified()
-        if (env["Type"] != "Notification" or env["SignatureVersion"] != "2"
-                or not SNS_CERT.fullmatch(env["SigningCertURL"])
-                or not hmac.compare_digest(env["TopicArn"].encode(), material["topicArn"].encode())):
-            raise Unverified()
-        if "Subject" in env and not isinstance(env["Subject"], str):
-            raise Unverified()
-        keys = ["Message", "MessageId"] + (["Subject"] if "Subject" in env else []) + ["Timestamp", "TopicArn", "Type"]
-        signed = "".join("%s\n%s\n" % (k, env[k]) for k in keys).encode()
-        if not _call_verifier(verifiers.get(scheme), env["SigningCertURL"], signed, env["Signature"]):
+        env, signer, signed = sns.envelope(body, material["topicArn"], now, hook["dedupRetentionHours"])
+        if not _call_verifier(verifiers.get(scheme), signer, signed, env["Signature"]):
             raise Unverified()
         return None
     if scheme == "basic_auth_ip_allowlist":
@@ -327,7 +356,8 @@ def _audit(ctx, dkey, code, alert=False):
     ctx["store"].append("audit", record)
 
 
-def _apply(ctx, ev):
+def apply_event(ctx, ev):
+    """One verified event, once. ``ctx["sent"]`` is given when our own token already names the send (unsubscribe.py)."""
     store, tenant, now = ctx["store"], ctx["tenant"], ctx["now"]
     if ev is None:
         _audit(ctx, None, "invalid_event", alert=True)
@@ -364,7 +394,7 @@ def _process(ctx, ev, dkey):
         _audit(ctx, dkey, "EML-013", alert=True)
         return
     mid = ev["providerMessageId"]
-    sent = store.get("provider_messages", (tenant, connection, mid)) if mid is not None else None
+    sent = ctx.get("sent") or (store.get("provider_messages", (tenant, connection, mid)) if mid is not None else None)
     if sent is None:
         if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
             _audit(ctx, dkey, "EML-002", alert=True)  # never retried: may be mail Seshna did not send (review M3)
@@ -414,7 +444,7 @@ def _process(ctx, ev, dkey):
         reason, scope, revoked_by = REVOKES.get(etype, ("hard_bounce", "all", None))
         event["suppressionId"] = _suppress(store, tenant, sent, reason, scope, "sup_" + suffix, event["eventId"], now)
         if revoked_by:
-            event["unsubscribeSource"] = "provider" if etype == "unsubscribed" else None
+            event["unsubscribeSource"] = ctx.get("source", "provider") if etype == "unsubscribed" else None
             refs = [_revoke(store, tenant, contact_ref, cty, revoked_by, "cns_" + suffix + ("" if i == 0 else "_" + cty),
                             now) for i, cty in enumerate(countries)]
             event["consentRevocationRef"] = refs[0]

@@ -326,6 +326,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
     A cap reached (EML-007) stops the run, single or batch: a retry after the window mails only the rest.
     """
     tenant, purpose, single = send["tenantId"], send["purpose"], send["mode"] == "single"
+    connector = cap["connectorId"]
     skipped = {}
     for contact_ref in recipients:
         if contact_ref in record["sent"]:
@@ -358,9 +359,11 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
                    "templateId": send["templateId"], "templateVersion": send["templateVersion"],
                    "language": send["language"], "subject": content["subject"], "body": content["body"]}
         if token:
-            store.append("unsubscribe_tokens", {
-                "tokenHash": sha256_of(token), "tenantId": tenant, "connectionRef": send["connectionRef"],
-                "idempotencyKey": send["idempotencyKey"], "contactRef": contact_ref, "purpose": purpose})
+            store.put("unsubscribe_tokens", sha256_of(token), dict(
+                {k: claim[k] for k in ("sendRef", "country", "addressHash", "addressHashKeyId")},
+                tokenHash=sha256_of(token), tenantId=tenant, connectorId=connector,
+                connectionRef=send["connectionRef"], idempotencyKey=send["idempotencyKey"], contactRef=contact_ref,
+                purpose=purpose))
             message["headers"] = {"List-Unsubscribe": "<%s>" % url, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
         try:
             provider_message_id = provider.send(message)

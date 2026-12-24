@@ -1,0 +1,57 @@
+"""Moving the suppression list to a new address-hash key (contract section 7, secrets-management S27).
+
+The platform's key job adds the new version and makes it current; both versions are held during the overlap, and
+every lookup checks both, so nobody who opted out is mailed. ``rehash_suppressions`` then moves the entries.
+``rows_per_version`` tells that job which versions are still in use: only it retires and destroys a version, after it
+has also checked the backups that name it.
+"""
+
+from .gate import address_hash, current_key, single_address
+
+HASHED = ("suppressions", "recipient_claims", "provider_messages", "unsubscribe_tokens")
+
+
+def _chains(rows):
+    """Entries grouped with the lifts that supersede them."""
+    by_id = {r["suppressionId"]: r for r in rows}
+    chains = {}
+    for row in rows:
+        root, seen = row, set()
+        while root.get("supersedes") in by_id and root["suppressionId"] not in seen:
+            seen.add(root["suppressionId"])
+            root = by_id[root["supersedes"]]
+        chains.setdefault(root["suppressionId"], []).append(row)
+    return list(chains.values())
+
+
+def rehash_suppressions(store, tenant):
+    """Move each chain to the current key, whole or not at all. Returns the rows moved and the rows kept.
+
+    A row moves only if the contact's address of today still gives the hash stored in it. An entry without a
+    contact, or whose contact is erased or has another address now, keeps its version and still suppresses.
+    """
+    key_id, key = current_key(store, tenant)
+    keys, done = store.get("hash_keys", tenant), {"moved": 0, "kept": 0}
+    for chain in _chains([r for r in store.rows("suppressions") if r.get("tenantId") == tenant]):
+        if all(r["addressHashKeyId"] == key_id for r in chain):
+            continue
+        address = (store.get("contacts", (tenant, chain[0].get("contactRef"))) or {}).get("address")
+        proved = single_address(address) and all(
+            r["addressHashKeyId"] in keys and r.get("contactRef") == chain[0]["contactRef"]
+            and r["addressHash"] == address_hash(keys[r["addressHashKeyId"]], address) for r in chain)
+        moved = proved and store.swap_rows("suppressions", chain, [
+            dict(r, addressHash=address_hash(key, address), addressHashKeyId=key_id) for r in chain])
+        done["moved" if moved else "kept"] += len(chain)
+    return done
+
+
+def rows_per_version(store, tenant):
+    """{key version: {table: rows naming it}} for this tenant, versions still held included with zero."""
+    used = {version: dict.fromkeys(HASHED, 0) for version in store.get("hash_keys", tenant) or {}}
+    for table in HASHED:
+        found = ([(r.get("tenantId"), r) for r in store.rows(table)] if table == "suppressions"
+                 else [(r.get("tenantId", k[0]), r) for k, r in store.items(table)])
+        for owner, row in found:
+            if owner == tenant:
+                used.setdefault(row["addressHashKeyId"], dict.fromkeys(HASHED, 0))[table] += 1
+    return used

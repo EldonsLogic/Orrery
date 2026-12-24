@@ -1,0 +1,2 @@
+# The signature checks of the SNS and SendGrid webhooks (DSC-026) use cryptography; its one pin is the file below.
+-r ../../components/compliance/country_pack/requirements.txt

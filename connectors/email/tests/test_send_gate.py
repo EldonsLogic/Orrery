@@ -30,7 +30,7 @@ def make_store():
     s = MemoryStore()
     for t in (T, OTHER):
         s.capabilities[(t, "con_main")] = {
-            "tenantId": t, "environment": "sandbox", "siteClass": "sandbox",
+            "tenantId": t, "connectorId": "email.postmark", "environment": "sandbox", "siteClass": "sandbox",
             "apiKeyRef": "secret://tenant/%s/email/con_main/api_key" % t,
             "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t,
             "rateLimit": {"maxPerSecond": 500, "maxPerDay": 5000},
@@ -119,7 +119,7 @@ def test_marketing_single_sends_with_one_click_headers_and_hashed_token():
     assert headers["List-Unsubscribe"].startswith("<https://unsub.example.test/u/")
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     token = headers["List-Unsubscribe"][len("<https://unsub.example.test/u/"):-1]
-    assert [r["tokenHash"] for r in s.unsubscribe_tokens] == [sha256_of(token)] and token not in str(s.sends)
+    assert [r["tokenHash"] for r in s.unsubscribe_tokens.values()] == [sha256_of(token)] and token not in str(s.sends)
 
 
 def test_transactional_sends_without_unsubscribe_headers():
@@ -477,7 +477,7 @@ def test_m4_unsubscribe_token_bound_to_recipient():
     send = confirm(s, base(mode="campaign_batch"))
     s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
     run(s, send)
-    rows = s.unsubscribe_tokens
+    rows = list(s.unsubscribe_tokens.values())
     assert sorted(r["contactRef"] for r in rows) == ["ct_a", "ct_b", "ct_c", "ct_x"]
     assert all(r["tenantId"] == T and r["idempotencyKey"] == send["idempotencyKey"]
                and r["connectionRef"] == "con_main" and r["purpose"] == "marketing" for r in rows)
@@ -609,7 +609,7 @@ def test_live_is_refused_before_anything_is_claimed_or_counted():
     del send["sandbox"], send["testAllowlistRef"]  # a live send names neither
     refused("EML-016", s, confirm(s, send), provider=provider)
     assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
-    assert s.unsubscribe_tokens == []
+    assert s.unsubscribe_tokens == {}
 
 
 @pytest.mark.parametrize("environment", [

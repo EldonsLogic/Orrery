@@ -36,3 +36,4 @@ Eldon's line-by-line of this slice; then the slice with the item 6 patch (file w
 - L6: a failing `pread` in `_under_one_page` now ends the start as a failing look (was swallowed). L9: the `-wal` pin's `fstat` is named as the `-wal`; `O_NOCTTY` at the pins.
 - L1, L5: tests for `journal_without_database` and the fresh start's pages. L2, L3, L4, L7, L8: README 18 and runbook text; every reason word checked against the code.
 - Tests: new file 22 OK; `test_plt_028_*` 458 OK under both locks; 7 breakages of the fixes, all red.
+- Fix-check at 884953f4 (Claude Sonnet 5.5): L1 to L9 fixed, no new Blocker or High. Its text points are closed in the next push (coordinator, Claude Opus 5.6, text only): what a `-wal` linked to the main file does without a store (every record in the file is lost at `close()`, with a page and a marker), and three gaps in the runbook's marker table. No code changed.

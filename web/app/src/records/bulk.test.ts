@@ -25,15 +25,53 @@ describe('csv', () => {
     expect(csvCell('-5.5')).toBe('-5.5');
     expect(toCsv([['a,b', 'c']])).toBe('"a,b",c\r\n');
   });
-  it('neutralises a formula sign after a semicolon, a tab or a line break, where another spreadsheet starts a new cell', () => {
+  it('neutralises a formula sign after a semicolon or a tab, where another spreadsheet starts a new cell', () => {
     for (const [typed, written] of [
-      ['a;=1+1;b', `"a;'=1+1;b"`], ['a; +2', `"a; '+2"`], ['a\t@x', "a\t'@x"], ['a\n-b', `"a\n'-b"`], ['a\r\n=1', `"a\r\n'=1"`], ['\t=1', "'\t'=1"],
+      ['a;=1+1;b', `"a;'=1+1;b"`], ['a; +2', `"a; '+2"`], ['a\t@x', "a\t'@x"], ['\t=1', "'\t'=1"],
       ['12; 13', '"12; 13"'], ['2026-10-01', '2026-10-01'], ['SO-0012; rev-2', '"SO-0012; rev-2"'],
       ['a;"=1+1;x', `"a;""'=1+1;x"`], ['a; " @x', `"a; "" '@x"`], ['a\t""-b', `"a\t""""'-b"`],
     ] as const) {
       expect(csvCell(typed), JSON.stringify(typed)).toBe(written);
       for (const mark of [';', '\t']) expect(parseCsv(`x,${csvCell(typed)}`, mark).rows.flat().filter((c) => /^\s*[=+@-]/.test(c)), `${typed} read with ${mark}`).toEqual([]);
     }
+  });
+  it('leaves a text of several lines as written: the quoted cell holds its lines', () => {
+    for (const text of ['Notes:\n- item', 'Call\n+971 4 123', 'Terms\r\n=30 days']) expect(csvCell(text), JSON.stringify(text)).toBe(`"${text}"`);
+  });
+  it('guards a formula sign behind spaces or signs that nobody sees, and leaves a number there alone', () => {
+    for (const [typed, written] of [[' =1+1', "' =1+1"], ['\u200f=1', "'\u200f=1"], ['\u00a0 @x', "'\u00a0 @x"], [' -5', ' -5'], ['\u200f-5', '\u200f-5']] as const) {
+      expect(csvCell(typed), JSON.stringify(typed)).toBe(written);
+    }
+  });
+});
+
+describe('a record goes out as CSV and comes back the same', () => {
+  const p = buildImportPlan(D, 'customer', owner, 'en')!;
+  const name = p.fields.find((f) => f.id === 'customer_name')!;
+  const back = (value: string) => validateRows(parseCsv(toCsv([['Customer name'], [value]])).rows.slice(1), ['customer_name'], p, D).rows[0]?.values.customer_name;
+
+  it.each([
+    'Notes:\n- item', 'Call\n+971 4 123', 'a; -b', "'=already quoted", "''=twice", ' =1+1', '\u200f=1', '\t=1', "a;'=b", "a; '-b", "'a; -b", "'-5", "'Best' shop", '=a;-b\t+c',
+  ])('%j', (value) => expect(back(value)).toBe(value));
+
+  it('for random texts from a fixed seed, each as the store holds it', () => {
+    let seed = 948;
+    const next = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const signs = ['=', '+', '-', '@', "'", "'", '"', ';', ';', '\t', '\n', ' ', ' ', '\u200f', ',', 'a', '1', '.'];
+    let held = 0;
+    for (let i = 0; i < 5000; i++) {
+      const typed = Array.from({ length: 1 + next(10) }, () => signs[next(signs.length)]!).join('');
+      const stored = checkCell(name, typed, D);
+      if (!('value' in stored) || !stored.value) continue;
+      held++;
+      expect(back(stored.value), JSON.stringify(stored.value)).toBe(stored.value);
+    }
+    expect(held).toBeGreaterThan(4000);
+  });
+
+  it('keeps an apostrophe in a file that the export would not have written, and every apostrophe that is typed', () => {
+    for (const own of ["'-5", "'Best' shop", "a; 'x", "=x; '-y", "'"]) expect(validateRows([[own]], ['customer_name'], p, D).rows[0]!.values.customer_name, own).toBe(own);
+    expect(checkCell(name, "'=x", D)).toEqual({ value: "'=x" });
   });
 });
 

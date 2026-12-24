@@ -132,6 +132,16 @@ describe('the answer of the service', () => {
     await settle();
     expect(host.querySelector('h1')!.textContent).toBe(m.title);
   });
+  it('is not drawn when a name, an id, an amount or a list is larger than a month can hold', async () => {
+    const [first] = customers;
+    const rows = (row: object, count = 1) => ({ ...plan, rows: { customer: Array.from({ length: count }, () => ({ ...first, ...row })) } });
+    for (const big of [rows({ id: 'C'.repeat(65) }), rows({ customer_name: both('x'.repeat(601), 'x') }), rows({ phone: '1'.repeat(601) }), rows({ credit_limit: aed('1'.repeat(19)) }), rows({ credit_limit: aed('12a') }), rows({}, 5001)]) {
+      answer = json(200, big);
+      expect((await readPlanRecords()).kind).toBe('error');
+    }
+    answer = json(200, rows({ id: 'C'.repeat(64), customer_name: both('x'.repeat(600), 'x'), credit_limit: aed(`-${'1'.repeat(18)}.000001`) }, 5000));
+    expect((await readPlanRecords()).kind).toBe('ready');
+  });
   it('sends a visitor without a session to the sign-in page and forgets their changes', async () => {
     const replace = vi.fn();
     vi.stubGlobal('location', { ...window.location, replace });
@@ -243,7 +253,8 @@ describe('what the visitor adds stays in this tab', () => {
     await submit();
     expect(host.querySelector('a[href="/records/?type=sales_order&id=SO-0013"]')).not.toBeNull();
     await show('type=sales_order&id=SO-0013');
-    expect(host.textContent).toContain('45.15');
+    expect(host.textContent).not.toContain('45.15'); // no amount is worked out in the browser
+    expect(readVisit('d1').sales_order![0]!.items).toEqual([{ item: 'ITEM-001', qty: '3', rate: aed('15.05') }]);
     expect(host.textContent).toContain('Owner created this record');
     expect(readVisit('d1').sales_order![0]!.total_amount).toBeUndefined();
     expect(readVisit('d2')).toEqual({}); // another plan
@@ -319,6 +330,61 @@ describe('what the visitor adds stays in this tab', () => {
     type('item_name', 'Blue pen');
     await submit();
     expect(host.textContent).toContain(messages.en.records.form.result.saved_demo);
+  });
+  const order = (quantity: string, mode = 'direct', kind = 'create', visit: Visit = {}) =>
+    saveVisit(plan, visit, { entityId: 'sales_order', action: { kind, mode } as SubmitRequest['action'], values: { customer: 'CUST-001', order_date: '2026-10-30', demo_item: 'ITEM-001', demo_qty: quantity } }, 'en', {}, '2026-12-24T09:00:00.000Z');
+  it('refuses an action that needs approval or is not a create or an edit, and keeps nothing', () => {
+    expect([order('3', 'needs_approval'), order('3', 'direct', 'cancel'), order('3', 'direct', 'transition')].map((d) => d.result.status)).toEqual(['refused', 'refused', 'refused']);
+    expect(sessionStorage.length).toBe(0);
+  });
+  it.each(['0', '10000', '1e3', '-1', '1.5', ''])('refuses the quantity %j', (quantity) => {
+    expect(order(quantity).result).toEqual({ status: 'refused' });
+    expect(sessionStorage.length).toBe(0);
+  });
+  it('takes the quantities at both ends', () => {
+    expect([order('1'), order('9999')].map((d) => d.result.status)).toEqual(['saved_demo', 'saved_demo']);
+  });
+  it('a price that is not a number is named at the item, and nothing is saved', async () => {
+    const bad = { item: [{ ...plan.rows.item![0]!, selling_price: aed('15,0x') }] } as unknown as Visit;
+    expect(order('3', 'direct', 'create', bad).result).toEqual({ status: 'invalid', errors: [{ fieldId: 'demo_item', code: 'notNumber' }] });
+    sessionStorage.setItem('seshna.demo.records.v1', JSON.stringify({ planDigest: 'd1', rows: bad }));
+    await show('type=sales_order&id=new');
+    for (const [name, value] of [['customer', 'CUST-001'], ['order_date', '2026-10-30'], ['demo_item', 'ITEM-001'], ['demo_qty', '3']] as const) type(name, value);
+    await submit();
+    expect(document.activeElement!.textContent).toBe(`${messages.en.records.demo.item}: ${messages.en.records.import.errors.notNumber}`);
+    expect(readVisit('d1').sales_order).toBeUndefined();
+  });
+  it('an edited record keeps its place in the list', () => {
+    let visit: Visit = {};
+    const write = (customer_name: string, recordId?: string) => {
+      visit = saveVisit(plan, visit, { entityId: 'customer', recordId, action: { kind: recordId ? 'edit' : 'create', mode: 'direct' } as SubmitRequest['action'], values: { customer_name } }, 'en', {}, '2026-12-24T09:00:00.000Z').visit;
+    };
+    write('A');
+    write('B');
+    write('Edited first', 'CUST-001');
+    write('A2', 'CUST-003');
+    expect(planView(plan, visit, 'en').rows.customer!.map((r) => r.id)).toEqual(['CUST-001', 'CUST-002', 'CUST-003', 'CUST-004']);
+  });
+  it('names the lines of a document for a screen reader', async () => {
+    await show('type=sales_order&id=SO-0012');
+    const named = [...host.querySelectorAll('section[aria-labelledby]')].map((s) => document.getElementById(s.getAttribute('aria-labelledby')!)!.textContent);
+    expect(named).toContain(host.querySelector('table caption')!.textContent);
+  });
+  it.each(['en', 'ar'] as const)('heads the import with the plural name (%s)', async (l) => {
+    await show('type=item&id=import', l);
+    const item = fixtureData.entities.find((e) => e.id === 'item')!;
+    expect(host.querySelector('h1')!.textContent).toBe(messages[l].records.import.title.replace('{entity}', (item.pluralLabels as Record<string, string>)[l]!));
+  });
+  it('keeps the focus on the way on after "Go back", from the question and from a failed import', async () => {
+    const m = messages.en.records.import;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    await show('type=item&id=import');
+    await choose('Item code,Item name,Unit\nA-1,Pen,piece');
+    await press('Next', 'Next', messages.en.records.confirm.back);
+    expect(document.activeElement!.textContent).toBe(m.next);
+    await press('Next', 'Confirm', m.back);
+    expect(document.activeElement!.textContent).toBe(m.next);
+    full.mockRestore();
   });
   it('says so when this browser has no room left', async () => {
     const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });

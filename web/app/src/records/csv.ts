@@ -52,16 +52,32 @@ export function parseCsv(input: string, delimiter?: string): CsvParse {
 
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
+// After the apostrophes it may already carry: a tab or a CR, or a formula sign behind nothing that shows.
+const FORMULA_START = /^(?:[\t\r]|[\s\p{Cf}]*[=+\-@])/u;
+const UNSEEN = /^[\p{Zs}\p{Cf}]+/u;
+
+function guard(value: string): string {
+  const inner = value.replace(/([;\t][ "']*)(?=[=+\-@])/g, "$1'");
+  const body = value.replace(/^'+/, '');
+  return FORMULA_START.test(body) && !NUMBER.test(body.replace(UNSEEN, '')) ? `'${inner}` : inner;
+}
+
 /**
- * One cell for a CSV a person will open in a spreadsheet. A leading = + - @ tab or CR would run as a formula,
- * so the cell gets a leading apostrophe (plain numbers are left alone). A spreadsheet that splits at a semicolon, a tab or a
- * line break starts a new cell there, so a formula sign after one gets the apostrophe too, also behind spaces or quotes, which
- * such a spreadsheet does not show. Quotes when needed.
+ * One cell for a CSV a person will open in a spreadsheet. A value that starts with = + - @, also behind spaces or signs that
+ * nobody sees, or with a tab or CR, would run as a formula, so the cell gets a leading apostrophe (plain numbers are left
+ * alone). A spreadsheet that splits at a semicolon or a tab starts a new cell there, so a formula sign after one gets it too,
+ * also behind spaces or quotes. A value that already has an apostrophe in such a place gets one more, so that `csvValue` can
+ * give back exactly what was here. Quotes when needed.
  */
 export function csvCell(value: string): string {
-  const inner = value.replace(/([;\t\r\n][ "]*)(?=[=+\-@])/g, "$1'");
-  const safe = /^[=+\-@\t\r]/.test(inner) && !NUMBER.test(inner) ? `'${inner}` : inner;
+  const safe = guard(value);
   return /[",\n\r;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** A cell of a file on its way in: the apostrophes `csvCell` adds come off. Text that `csvCell` would not have written stays. */
+export function csvValue(cell: string): string {
+  const inner = (s: string) => s.replace(/([;\t][ "']*)'(?=[=+\-@])/g, '$1');
+  return [inner(cell.replace(/^'/, '')), inner(cell)].find((value) => guard(value) === cell) ?? cell;
 }
 
 export const toCsv = (rows: ReadonlyArray<ReadonlyArray<string>>): string => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';

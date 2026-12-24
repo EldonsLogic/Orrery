@@ -4,7 +4,7 @@
 import { plainText } from '../chat/text';
 import { hiddenFields, readOnlyFields, toolFor, usable } from './access';
 import { executable, modeFor, type ActionModel } from './actions';
-import { csvCell } from './csv';
+import { csvCell, csvValue } from './csv';
 import { pick } from './labels';
 import type { Caller, EntityDef, FieldDef, RecordsData, RiskClass } from './types';
 
@@ -114,9 +114,11 @@ const VISIBLE = /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Z}\u2800]/u;
  * Validates one cell. Returns the cleaned value or an error code. Empty optional cells are valid and stay empty.
  * Signs that nobody sees (direction overrides and isolates, zero width, control characters) are taken out first. Joiners and
  * direction marks stay inside a text, which Arabic needs, but a value with no visible character is an empty one.
+ * `fromFile`: the apostrophes of our own export come off (csvValue), so its files come back in as they went out. A typed value keeps its.
  */
-export function checkCell(f: ImportField, raw: string, data: RecordsData): { value: string } | { code: ErrorCode } {
-  const text = plainText(raw).trim().replace(/^'(?=[=+\-@])/, ''); // our own export puts the quote there (csvCell), so its files come back in
+export function checkCell(f: ImportField, raw: string, data: RecordsData, fromFile = false): { value: string } | { code: ErrorCode } {
+  const trimmed = plainText(raw).trim();
+  const text = fromFile ? csvValue(trimmed) : trimmed;
   if (!VISIBLE.test(text)) return f.required ? { code: 'required' } : { value: '' };
   switch (f.type) {
     case 'integer': {
@@ -171,7 +173,7 @@ export function validateRows(
       const f = fid ? byId.get(fid) : undefined;
       if (!f) return;
       const raw = cells[col] ?? '';
-      const r = checkCell(f, raw, data);
+      const r = checkCell(f, raw, data, true);
       const code = 'code' in r ? r.code : rules?.refuse(f, r.value);
       if (code) errors.push({ fieldId: f.id, code, value: raw });
       else if ('value' in r) values[f.id] = r.value;

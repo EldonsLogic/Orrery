@@ -22,6 +22,10 @@ Server adapter for BRD-008: an uploaded logo (SVG, PNG, JPEG) becomes the tenant
 - SVG the generator would draw only partly is refused.
 - BRD-008 stays `doing`: no product path calls the adapter.
 
+## Open after CI
+- `dependency-audit` is red: Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9 (published 2026-12-22; ImageMath integer divide on mode I, shown with TIFF input; no fixed release on PyPI, read 2026-12-24). The adapter opens PNG and JPEG only and calls no ImageMath. The audit is left as it is; the PR waits for a fixed release or a founder's decision.
+- `web` lint failed on a quote in `favicon.test.ts`; fixed.
+
 ## Tokens or cost
 Unknown.
 

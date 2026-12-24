@@ -11,7 +11,7 @@ describe('faviconPlan (BRD-008)', () => {
     // A logo was received, so never say "no logo is set" (PR 671 review M1).
     expect(p.warnings).toEqual(['logo_pending_scan']);
   });
-  it('does not promise the logo for a clean upload without the builder's report', () => {
+  it("does not promise the logo for a clean upload without the builder's report", () => {
     expect(faviconPlan({ displayName: 'Nile', logo: { assetId: 'a', fileName: 'l.png', status: 'clean' } })).toEqual({ source: 'monogram', letter: 'N', warnings: ['mark_unreadable'] });
   });
   it("uses the builder's own report once the server supplies it", () => {

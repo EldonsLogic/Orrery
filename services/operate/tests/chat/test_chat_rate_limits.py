@@ -87,6 +87,20 @@ def test_a_second_message_while_the_limiter_is_asked_is_refused_not_run_twice():
     assert inner == [None, "chat_run_in_progress"] and len(f.setups) == 1
 
 
+def test_stop_works_while_the_limiter_is_asked():
+    class Stopping(RateLimiter):
+        def admit(self, kind, *a):
+            if kind == "turn":
+                stopped.append(svc.cancel(ALICE, sid))
+            super().admit(kind, *a)
+    stopped = []
+    svc, _, _, _ = make_limited(limiter=Stopping(TickClock(step=0), RULES))
+    sid = svc.open_session(ALICE).session_id
+    codes = [last(send(svc, ALICE, n, sid))["code"] for n in (1, 2, 3)]
+    assert codes == ["cancelled", "cancelled", "chat_rate_limited"]
+    assert stopped == [True] * 3 and svc.cancel(ALICE, sid) is False  # a refused turn leaves nothing to stop
+
+
 def test_a_shared_count_refuses_with_the_same_text():
     class Down:
         def take(self, *a):

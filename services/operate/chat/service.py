@@ -148,21 +148,23 @@ class ChatService:
             if rec is not None and rec.text_hash != thash:
                 raise ChatFailure("chat_message_id_conflict")
             replay = rec if rec is not None and rec.status == "done" else None
-            if replay is None and not self.store.begin_run(session, run_id, self.clock(), self.limits.run_ttl_s):
-                raise ChatFailure("chat_run_in_progress")  # second message is rejected, not queued
+            if replay is None:
+                if not self.store.begin_run(session, run_id, self.clock(), self.limits.run_ttl_s):
+                    raise ChatFailure("chat_run_in_progress")  # second message is rejected, not queued
+                token, active = CancelToken(), (session.tenant_id, session.session_id)
+                self._active[active] = (run_id, token)
         if replay is not None:
             yield from self._replay(session, replay, lang.locale)
             return
         try:  # only an accepted turn counts; a replay is free (SEC-009)
             self._admit(p, "turn")  # may wait for the shared count: the run is claimed, the lock is free
+            self.store.put_message(session, MessageRecord(message_id, thash, "running", "", run_id))
         except Exception as exc:
+            with self._lock:
+                self._active.pop(active, None)
             self.store.end_run(session, run_id)
             self._audit_refusal(p, exc)
             raise
-        token = CancelToken()
-        with self._lock:
-            self.store.put_message(session, MessageRecord(message_id, thash, "running", "", run_id))
-            self._active[(session.tenant_id, session.session_id)] = (run_id, token)
         final = {"status": "cancelled"}
         try:
             yield from self._run(p, session, message_id, text, thash, lang, run_id, token, final)

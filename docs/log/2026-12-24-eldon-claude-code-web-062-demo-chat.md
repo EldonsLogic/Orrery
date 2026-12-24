@@ -26,6 +26,16 @@ One check waits for #898: the language mark on each chat line (`demo.test.tsx`, 
 - Full suites, lint and build: GitHub's runs on the pull request.
 - The first `web` run stopped at lint: the cut of `patient.test.ts` had left an unused constant (`live`, line 7). The line is removed; the plan-page pull request brings it back with its tests. ESLint, the four style checks and `tsc` then passed here.
 
+## Changes after the line-by-line review (claude-opus-5-6)
+Five changes in one push, tests first (12 failed with the old code, then 146 of 146 passed in `src/demo`, `src/chat` and `messages.test.ts`; `tsc`, ESLint and three style checks clean):
+- Typing no longer moves the page: the height of the message box is `--dock-block` on the chat's `<section>`, read by `scroll-margin-block-end` on links, buttons and summaries in the messages.
+- After the passcode the chat replaces the sign-in page, so Back leads to the page before it.
+- The notice names Frankfurt, both buttons that delete, and the copy at the AI provider. The Arabic has not been read by a native reader.
+- In the demo's own connection a 401 reads "You are signed out", with a link to /demo/, and the daily limit says so and holds no button.
+- In the copied logs of 22 and 23 December, ADR-0140 means the demo's decision, which is now ADR-0141; ADR-0140 on main is about document labels.
+
+Looked at in Chromium 159, on a demo build and a normal build of this code with made-up answers, English and Arabic, 375 and 1280 px: typing while scrolled up moves the page 0 px (with the old setting put back by script: 43 to 45 px per letter); Tab through the messages of the normal chat leaves 0 of 18 links and buttons behind the box (without the distance 3 or 7); Back after the passcode shows no passcode field; the notice is 13 lines of 16 px text in English and 11 in Arabic at 375 px, nothing runs off the side. Two builds and this look ran here in the queue. Not looked at: Safari, Firefox, a real phone, a screen reader.
+
 ## Decisions
 - None new. ADR-0141 comes with the storage pull request.
 

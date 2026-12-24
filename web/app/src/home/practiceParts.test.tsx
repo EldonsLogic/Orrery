@@ -774,6 +774,7 @@ describe.each(['en', 'ar'] as const)('one value that cannot be read breaks its o
     expect(failed()).toBe(1);
     expect(tile.textContent).toContain(p.partFailed);
     expect(tile.textContent).toContain(p.kpis.receivablesVat);
+    expect(tile.textContent).not.toMatch(/NaN|overdue|متأخرة/); // and no number of late invoices is named
     expect(tile.querySelector('bdi')!.textContent).toMatch(/^[\d,]+\.\d\d$/); // the amount itself stays
     expect(await axeClean()).toEqual([]);
     for (const page of [<ReportsPage key="r" />, dept('sales')]) {

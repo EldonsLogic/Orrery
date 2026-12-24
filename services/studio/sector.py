@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -27,6 +28,8 @@ from .talk import _own, _plain_words, about_vat, sendable  # noqa: E402
 SECTOR, OTHER, TRADING = "q_sector", "other", "trading_distribution"
 NEEDS = json.loads((P.REPO / "services/discovery/templates/trading-distribution/sector_needs.json").read_text(encoding="utf-8"))
 BUSINESS = tuple(f"sector_{x}" for x in NEEDS["sectors"] if x != TRADING)  # "your shop", in `apphost_labels.json`
+UNKNOWN = {"kind": "unknown"}  # what `not_covered` says when nobody told us the kind of business
+NOT_LISTED = [{"ref": "business.needs", "listed": False}]
 ASKED_WORDS = "none of the choices: asked for the owner's own words"
 # A message of only these is a greeting or is said to us ("wait", "go back"), as `_plain_words` has it.
 _GREETING = set("hi hello hey there good morning afternoon evening thanks thank you"
@@ -56,7 +59,8 @@ def _kept(text: str) -> str:
 
 
 def _corrected(iv, s, q, text: str) -> bool:
-    """"No, we are a factory", at any question but the one for the name: the kind of business that code reads in it counts from now on.
+    """"No, we are a factory", at any question but the one for the name: the kind of business that code reads in it counts from now
+    on. In place of a confirmed one it waits for the owner's yes: "no, we are a small shop" may answer the question on the screen.
     A sentence that also speaks of VAT is left for the usual reading, so that this part is not lost."""
     if s.current == "q_company_name":
         return False
@@ -64,10 +68,8 @@ def _corrected(iv, s, q, text: str) -> bool:
     if not read or about_vat(said) or read[SECTOR] in (OTHER, (confirmed(s) or ("",))[0]):
         return False
     iv.begin_turn(s)
-    if iv.propose(s, q, read, _kept(text)):
+    if iv.propose(s, q, read, _kept(text)):  # nothing was confirmed before
         iv.confirm(s, SECTOR)
-    else:  # another one was confirmed before
-        iv.resolve_contradiction(s, SECTOR, True)
     iv.advance(s)
     return True
 
@@ -78,7 +80,7 @@ def own_words(iv, s, text: str, words: dict):
     may identify someone, and does not go to the AI."""
     q = iv.catalog.get(SECTOR)
     if _corrected(iv, s, q, text):
-        return [words["saved"]]
+        return [] if SECTOR in s.pending else [words["saved"]]
     if s.current != SECTOR:
         return None
     read, asked = parse_deterministic(q, text), any(f["qid"] == SECTOR and f["detail"] == ASKED_WORDS for f in s.flags)
@@ -111,9 +113,15 @@ def fit(s, words: dict) -> str:
     return "" if sector == TRADING else words["sector_fit"].format(business=words[f"sector_{sector}"])
 
 
-def needs(blueprint: dict) -> list:
-    """What the plan's kind of business needs beside the plan, for the gap report."""
-    return NEEDS["sectors"].get(blueprint["company"].get("industry"), {}).get("needs", [])
+def told(shown) -> bool:
+    """The owner has told us the kind of business (`shown`: what `not_covered` says). The plan itself does not hold this."""
+    return shown != UNKNOWN
+
+
+def needs(blueprint: dict, known: bool = True) -> list:
+    """What the plan's kind of business needs beside the plan, for the gap report: one open entry for a person where we have no list."""
+    listed = NEEDS["sectors"].get(blueprint["company"].get("industry")) if known else None
+    return NOT_LISTED if listed is None else listed["needs"]
 
 
 class Requests:
@@ -123,28 +131,31 @@ class Requests:
     def __init__(self):
         self._library, self._key = Registry.load(P.REGISTRY_DIR), secrets.token_bytes(32)
         self._filed: dict = {}  # (company, need) -> (request id, its pipeline)
+        self._lock = threading.Lock()  # looking for a request and filing it is one step
 
     def file(self, gap: dict, wanted: list, p) -> dict:
         """{need: request id}. A pipeline takes nothing over an hour after its last event, so each request has one of its own."""
         refs = {n["ref"] for n in wanted}
         asked = {r["ref"]: r for r in gap["component_requests"] if r["ref"] in refs}
-        for ref, request in asked.items():
-            if (p.tenant_id, ref) not in self._filed:
-                pipeline = ComponentRequests(None, self._library, owner_github="demo-host", integrity_key=self._key)
-                filed = pipeline.intake(request, replace(p, session_id=p.session_id or f"demo-{p.tenant_id}"),
-                                        datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-                self._filed[p.tenant_id, ref] = filed["request"]["id"], pipeline
-        return {ref: self._filed[p.tenant_id, ref][0] for ref in asked}
+        with self._lock:
+            for ref, request in asked.items():
+                if (p.tenant_id, ref) not in self._filed:
+                    pipeline = ComponentRequests(None, self._library, owner_github="demo-host", integrity_key=self._key)
+                    filed = pipeline.intake(request, replace(p, session_id=p.session_id or f"demo-{p.tenant_id}"),
+                                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                    self._filed[p.tenant_id, ref] = filed["request"]["id"], pipeline
+            return {ref: self._filed[p.tenant_id, ref][0] for ref in asked}
 
     def list(self) -> list:
-        return [record for _, pipeline in self._filed.values() for record in pipeline.list()]
+        with self._lock:
+            return [record for _, pipeline in self._filed.values() for record in pipeline.list()]
 
 
 def not_covered(blueprint: dict, s, requests: Requests, p):
-    """What the plan page says about this kind of business, or None for the one the plan is built for."""
+    """What the plan page says about this kind of business, or None for one that the plan and the library cover."""
     answer = confirmed(s)
     if answer is None:
-        return {"kind": "unknown"}
+        return dict(UNKNOWN)
     sector, said = answer
     if sector == OTHER:
         return {"kind": "person", **({"words": said} if said else {})}
@@ -152,6 +163,8 @@ def not_covered(blueprint: dict, s, requests: Requests, p):
     if not wanted:
         return None
     filed = requests.file(analyse(blueprint, Registry.load(P.REGISTRY_DIR), "sandbox", wanted), wanted, p)
+    if not filed:
+        return None
     entities = {e["id"]: e["labels"] for e in blueprint["entities"]}
     return {"kind": "listed", "note": NEEDS["note"],
             "needs": [{"ref": n["ref"], "label": n["labels"], "request": filed[n["ref"]]} for n in wanted if n["ref"] in filed],

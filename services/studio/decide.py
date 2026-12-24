@@ -131,12 +131,12 @@ def _valid(content) -> list:
 
 
 class Approvals:
-    def __init__(self, blueprint: dict, demo, clock=None):
+    def __init__(self, blueprint: dict, demo, clock=None, known: bool = True):
         clock = clock or (lambda: int(time.time()))
         now = clock()
         self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
-        gap = analyse(blueprint, library(), "sandbox", needs(blueprint))
+        gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
         quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
         late = _Late()
         self.machine = BuildStateMachine(

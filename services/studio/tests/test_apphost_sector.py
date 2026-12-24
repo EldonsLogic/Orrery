@@ -5,6 +5,8 @@ from __future__ import annotations
 import gc
 import json
 import re
+import threading
+import time
 import weakref
 from datetime import datetime, timedelta
 
@@ -192,6 +194,88 @@ def test_a_need_is_never_priced(plain_host):  # noqa: F811
     assert cost["plannedKey"] and "restaurant." not in json.dumps(cost)  # one planned price; the gap report names the needs
 
 
+def test_two_readings_at_once_file_one_request_for_a_need(monkeypatch):
+    runtime, made = apphost.DiscoveryRuntime(), []
+    p = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("owner",))
+    wanted = sector.NEEDS["sectors"]["retail"]["needs"]
+    plan = apphost.instantiate(apphost.TEMPLATE, {"name_en": "A", "name_ar": "A", "country": "sa"})
+    gap = sector.analyse(plan, sector.Registry.load(sector.P.REGISTRY_DIR), "sandbox", wanted)
+    real = sector.ComponentRequests
+
+    def slow(*args, **kwargs):  # the second thread gets here while the first one is still filing
+        made.append(1)
+        time.sleep(0.2)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(sector, "ComponentRequests", slow)
+    ids = []
+    threads = [threading.Thread(target=lambda: ids.append(runtime.requests.file(gap, wanted, p))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(made) == 1 and ids[0] == ids[1] and len(runtime.requests.list()) == 1
+
+
+def test_no_panel_when_the_library_covers_every_need(plain_host, monkeypatch):  # noqa: F811
+    to_sector(plain_host)
+    say(plain_host, "restaurant")
+    finish(plain_host)
+    real = sector.analyse
+    monkeypatch.setattr(sector, "analyse", lambda *args: {**real(*args), "component_requests": []})
+    assert draft(plain_host)[1]["notCovered"] is None
+
+
+# ---- a kind of business we have no list for
+A_PERSON = {"kindKey": "oa.gap.kind.business", "status": "not_analysed", "statusKey": "oa.gap.status.not_analysed", "ref": "business.needs",
+            "cut": False, "untrustedText": True}
+
+
+def gaps_part(srv):
+    return next(s for s in review(srv)[1]["view"]["sections"] if s["id"] == "gaps")
+
+
+@pytest.mark.parametrize("answers,open_row", [
+    (["other", "a dental clinic"], True), (["other", "I don't know"], True), (["I'm not sure"] * 3, True), (["wholesale"], False), (["restaurant"], False)])
+def test_the_approval_page_never_says_all_is_covered_for_a_business_without_a_list(plain_host, answers, open_row):  # noqa: F811
+    to_sector(plain_host)
+    for text in answers:
+        say(plain_host, text)
+    finish(plain_host)
+    part = gaps_part(plain_host)
+    assert (A_PERSON in part["items"]) is open_row and sum(g["ref"] == "business.needs" for g in part["items"]) == open_row
+    if open_row:
+        assert part["noneKey"] is None and part["blocksProduction"] is True
+        assert plain_host.deps.runtime.requests.list() == []  # a person looks at it; no request is made up
+
+
+def test_the_open_row_is_said_in_both_languages():
+    for lang, said in (("en", "A person has to look at what your kind of business needs"), ("ar", "يجب أن ينظر شخص في ما يحتاج إليه نوع نشاطك")):
+        own = json.loads((apphost.P.REPO / "services/discovery/owner_approval/labels.json").read_text(encoding="utf-8"))[lang]
+        page = json.loads((apphost.P.REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["ownerApproval"]
+        assert own["oa.gap.kind.business"] == page["gap"]["kind"]["business"] == said
+
+
+def test_the_owner_decides_with_the_open_row_and_again_once_the_kind_is_known(monkeypatch):
+    """The plan is the same for a trading company and for one that did not say; what is open is not."""
+    idn, clock = enrolled()
+    srv = serve(idn)
+    try:
+        to_sector(srv)
+        for text in ["I'm not sure"] * 3:
+            say(srv, text)
+        finish(srv)
+        plan, v = draft(srv)[1]["blueprint"], view(srv)
+        assert A_PERSON in next(s for s in v["sections"] if s["id"] == "gaps")["items"]
+        assert decide(srv, body_for(v, code=fresh(idn, clock)))[1]["state"]["buildState"] == "owner_approved"
+        session(srv).answers["q_sector"] = {"values": {"q_sector": "trading_distribution"}, "source": "owner", "status": "confirmed"}
+        now = view(srv)
+        assert draft(srv)[1]["blueprint"] == plan and now["state"]["value"] == "awaiting"
+        assert A_PERSON not in next(s for s in now["sections"] if s["id"] == "gaps")["items"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 # ---- something else, in the owner's own words
 @pytest.mark.parametrize("fixture", ["plain_host", "host"])
 @pytest.mark.parametrize("locale,other,words,shown", [
@@ -265,9 +349,13 @@ def test_the_kind_of_business_is_corrected_in_the_owners_words(request, fixture,
     to_sector(srv, locale) if fixture == "plain_host" else at(srv, "q_sector")
     for text in first:
         say(srv, text, locale=locale)
+    s, before = session(srv), dict(session(srv).answers)
     reply = say(srv, typed, locale=locale)
+    if "q_sector" in before:  # another one was confirmed: the change waits for a yes
+        assert f"“{typed}”" in reply or f"«{typed}»" in reply
+        assert s.answers == before and s.pending == {"q_sector": {"q_sector": "manufacturing"}} and FIT[locale][:20] not in reply
+        reply = say(srv, "نعم" if locale == "ar" else "yes", locale=locale)
     assert reply.startswith(f"{W[locale]['saved']}\n\n{FIT[locale].format(BUSINESS['manufacturing'][locale == 'ar'])}") and "3/35" in reply
-    s = session(srv)
     assert s.answers["q_sector"] == {"values": {"q_sector": "manufacturing"}, "source": "owner", "status": "confirmed", "quote": typed}
     assert s.pending == s.said == {}
 
@@ -276,7 +364,11 @@ def test_a_finished_plan_follows_the_corrected_kind_of_business(plain_host):  # 
     to_sector(plain_host)
     say(plain_host, "a shop")
     finish(plain_host)
-    assert W["en"]["done"] in say(plain_host, "no, we are a factory")
+    before = draft(plain_host)
+    say(plain_host, "no, we are a factory")
+    assert W["en"]["done"] in say(plain_host, "no") and draft(plain_host) == before  # not confirmed: the plan stays as it was
+    say(plain_host, "no, we are a factory")
+    assert W["en"]["done"] in say(plain_host, "yes")
     assert [n["ref"] for n in draft(plain_host)[1]["notCovered"]["needs"]] == ["manufacturing.recipes_work_orders"]
 
 
@@ -288,6 +380,18 @@ def test_a_no_to_another_question_leaves_the_kind_of_business_alone(plain_host, 
     session(plain_host).current = "q_finance_department"
     say(plain_host, typed)
     assert session(plain_host).answers["q_sector"] == before
+
+
+@pytest.mark.parametrize("mode", ["ai down", "no ai"])
+def test_a_no_with_the_kind_of_business_at_another_question_waits_for_a_yes(host, mode):  # noqa: F811
+    """"Do you have a separate finance department?" "No, we are a small shop": that is no order to change the kind of business."""
+    s = at(host, "q_finance_department", {"q_sector": {"q_sector": "trading_distribution"}})
+    if mode == "no ai":
+        host.deps.runtime.talk = None
+    reply = say(host, "no, we are a small shop")
+    assert "You told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
+    reply = say(host, "no")
+    assert "10/35" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
 
 
 def test_other_and_then_i_dont_know_is_for_a_person_without_words(plain_host):  # noqa: F811
@@ -410,14 +514,18 @@ def test_a_company_that_says_no_to_vat_gets_an_invoice(plain_host, locale, no): 
     assert "q_vat_number" not in {r["id"] for r in body["origins"]}
 
 
-@pytest.mark.parametrize("locale", ["en", "ar"])
-def test_not_sure_about_vat_keeps_the_careful_plan_and_is_for_a_person(plain_host, locale):  # noqa: F811
+@pytest.mark.parametrize("locale,country", [("en", WITH_VAT), ("ar", WITH_VAT), ("en", {"en": "Saudi Arabia"}), ("en", {"en": "Egypt"})])
+def test_not_sure_about_vat_keeps_the_careful_plan_and_is_for_a_person(plain_host, locale, country):  # noqa: F811
     to_sector(plain_host, locale)
-    replies = finish(plain_host, locale, country=WITH_VAT)
+    replies = finish(plain_host, locale, country=country)
     _, body = draft(plain_host)
     assert TAX_INVOICE.search(json.dumps(body["blueprint"], ensure_ascii=False))
     assert "vat_summary" in {r["id"] for r in body["blueprint"]["reports"]}
-    assert W[locale]["vat_open"] in replies[-1]
+    plan = body["blueprint"]  # and the chat and the plan page say all of it
+    assert (plan["compliance"]["vat"], plan["compliance"]["eInvoicing"]["mode"], "vatNumber" in plan["company"]) == ({"registered": False}, "none", False)
+    page = json.loads((apphost.P.REPO / f"web/app/messages/{locale}.json").read_text(encoding="utf-8"))["planOrigins"]["needsVatCheck"]
+    said = {"en": "it has no VAT registration and no e-invoicing", "ar": "ليس فيها تسجيل ضريبي ولا فوترة إلكترونية"}[locale]
+    assert said in page and said in W[locale]["vat_open"] and W[locale]["vat_open"] in replies[-1]
     row = next(r for r in body["origins"] if r["id"] == "q_vat_registered")
     assert row == {"id": "q_vat_registered", "status": "held", "value": {"en": "No", "ar": "لا"}, "needs": "vat_check"}
 

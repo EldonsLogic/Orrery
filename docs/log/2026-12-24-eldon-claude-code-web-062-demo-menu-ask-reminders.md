@@ -84,6 +84,12 @@ The online demo now has every page in one menu, questions and payment reminders 
 - Merged #959 at 82708ceb1 (stock without VAT, an item is low once the goods still to deliver are taken off, late invoices on Home). Ask names the same low items as the
   Inventory page, and its words say how they are counted.
 - Merged #958 at 2fec612a2 (labels, the new sample of figures, on a phone the amount before the due date).
+- The example story says "We are registered for VAT." in both languages, so the plan, the invoice, the reports and the accountant's page show the tax side.
+- Merged #957 at 7bae40003 and #960 at 47f15821f. On the approval page the sentence that a plan cannot go live yet is followed by what a judge can do now. A company that
+  is too large for the demo is told so, with what to change. Home's notifications have the gap of the cards above them.
+- Read the English words of all 76 pages of the demo: none calls anything live, connected or sent that is not, and no code of a part is on the plan or the approval page.
+- Merged #955. A decision is found by the plan and by whether the kind of business is known, in the process and after a restart: a yes holds only for the gaps that were
+  shown, a no for good. The accountant's page says "Not said yet" where nobody spoke of VAT, and what the plan does meanwhile.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

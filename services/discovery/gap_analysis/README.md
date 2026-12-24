@@ -23,7 +23,7 @@ The kinds of the report (`KINDS`) and the statutory ones (`RIGID_KINDS`: complia
 ## Status
 - `covered`: an admitted, eligible manifest provides it, in a version every binding accepts, its own `requires` are met, the binding's parameters fit the manifest and the engine target is tested.
 - `partial` (configuration gap): matched, but a parameter is unknown, invalid or missing, or the manifest is not tested against the engine target.
-- `not_analysed`: the area has no capability id yet (see above).
+- `not_analysed`: the area has no capability id yet (see above), or `needs` holds `{"ref": "business.needs", "listed": false}`: a kind of business without a list of its needs, which a person has to look at (reason `needs_not_listed`, no component request).
 - `uncovered`: anything else, including a draft-level manifest, an unsatisfiable or invalid range, unmet `requires`, and a rejected or malformed library entry. Uncovered requirements become `component_requests` (stable `request_key`, evidence ids, `kind_hint` rigid for a rigid kind). `blocks_production` is reported here; enforcement lands with BPL-071.
 
 Several providers: the one the item names as `implements`, then a bound component, then the lowest component id; highest version per component. Others are listed in `alternatives` with reason `duplicate_providers`.

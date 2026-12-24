@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
 import test_online
+from services.studio import online
 from studio_testlib import REPO
 from test_online import Browser, Provider, make, static  # noqa: F401  (fixtures)
 
@@ -48,3 +50,49 @@ def test_the_company_of_the_example_is_registered_for_vat_everywhere(told):
     assert figures["vatRegistered"] is True and "vat_summary" in [r["id"] for r in figures["reports"]["reports"]]
     tax = next(s for s in b.call("GET", "/v1/demo/accountant").json["sections"] if s["title"]["en"] == "Tax and VAT")
     assert tax["rows"][0] == {"label": {"en": "VAT registered", "ar": "مسجّل في ضريبة القيمة المضافة"}, "value": {"en": "Yes", "ar": "نعم"}}
+
+
+@pytest.mark.parametrize("told", ["en"], indirect=True)
+def test_with_the_owners_own_no_nothing_promises_a_tax_invoice_or_a_vat_report(told):
+    b = told
+    said = b.say("We are not registered for VAT") + b.say("yes")
+    plan = b.call("GET", "/v1/discovery/draft").json["blueprint"]
+    assert plan["compliance"]["vat"]["registered"] is False and "vat_summary" not in [r["id"] for r in plan["reports"]]
+    read = [json.dumps(b.call("GET", "/v1/discovery/draft").json, ensure_ascii=False), b.call("GET", "/v1/discovery/review").raw.decode()]
+    assert b.approve().status == 200
+    read += [json.dumps(b.call("GET", f"/v1/demo/{part}").json, ensure_ascii=False) for part in ("practice", "records", "figures", "tools", "accountant", "reminders")]
+    read += [json.dumps(b.call("POST", "/v1/demo/ask", {"question": q, "lang": "en"}).json) for q in ("vat_month", "sales_month", "receivables")]
+    for text in (*read, said.replace("no VAT report", "")):  # the chat may say that there is none
+        found = re.search(r"[^\"]*(?:tax invoice|VAT report|VAT summary|فاتورة ضريبية|الفاتورة الضريبية|تقرير الضريبة)[^\"]*", text, re.I)
+        assert found is None, found[0][:300]
+
+
+@pytest.mark.parametrize("after_a_restart", [False, True])
+@pytest.mark.parametrize("told", ["en"], indirect=True)
+def test_an_approved_plan_is_found_again_and_its_company_opens(told, after_a_restart):
+    b = told
+    assert b.call("GET", "/v1/demo/company").status == 409 and b.approve().status == 200
+    if after_a_restart:
+        b.app.spaces._open.clear()
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "approved"
+    assert b.call("GET", "/v1/discovery/draft").json["buildState"] == "owner_approved"
+    assert b.call("GET", "/v1/demo/next").json["next"][0] == "practice"
+    assert b.call("GET", "/v1/demo/practice").status == 200 and b.call("GET", "/v1/demo/company").json["company"]["en"] == "Al Noor Trading"
+
+
+@pytest.mark.parametrize("after_a_restart", [False, True])
+@pytest.mark.parametrize("decision,then", [("approve", "awaiting"), ("reject", "rejected")])
+def test_a_yes_holds_for_the_gaps_that_were_shown_and_a_no_for_good(make, decision, then, after_a_restart):  # noqa: F811
+    """Telling the kind of business changes what the page lists as not covered, also where the plan itself stays the same."""
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    before = b.call("GET", "/v1/discovery/draft").json
+    assert b.approve(decision=decision).status == 200
+    b.answers()["q_sector"] = {**b.answers()["q_branches"], "values": {"q_sector": "trading_distribution"}}
+    if after_a_restart:
+        next(iter(b.app.spaces._open.values()))._save()
+        b.app.spaces._open.clear()
+    now = b.call("GET", "/v1/discovery/draft").json
+    assert online.content_digest(now["blueprint"]) == online.content_digest(before["blueprint"]) and now["notCovered"] != before["notCovered"]
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == then
+    assert b.call("GET", "/v1/demo/practice").status == 409

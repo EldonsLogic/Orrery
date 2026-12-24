@@ -274,7 +274,7 @@ def test_the_accountants_view_shows_the_figures_of_the_plan():
     assert [(s["role"]["en"], s["hours"], s["then"]) for s in rules["Large purchase order approval"]["steps"]] == [("General manager", None, None), ("Owner", None, None)]
     assert {"label": {"en": "Tax invoice", "ar": "فاتورة ضريبية"}, "value": {"en": "INV-00001", "ar": "INV-00001"}} in out["Document numbering"]["rows"]
     off = {s["title"]["en"]: s for s in accountant(PLANS["ae, not registered"])["sections"]}
-    assert [r["value"]["en"] for r in off["Tax and VAT"]["rows"] + off["E-invoicing"]["rows"]] == ["No", "None"]
+    assert [r["value"]["en"] for r in off["Tax and VAT"]["rows"] + off["E-invoicing"]["rows"]] == ["Not said yet", "None"]
 
 
 @pytest.mark.parametrize("name", PLANS)
@@ -304,6 +304,21 @@ def test_the_e_invoicing_of_the_plan_is_never_shown_as_working(name):
     else:
         assert said == {"en": "Your plan sets this. Seshna does not send invoices to a tax authority yet. “Sandbox” means the plan is set for testing, not for live invoices.",
                         "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+
+
+def test_a_vat_registration_that_nobody_spoke_of_is_not_a_no():
+    """The plan then holds no registration and keeps the tax invoice and the VAT report for a person to check. Only the owner's own No,
+    and a country where we found no VAT, make it an invoice."""
+    def tax(bp):
+        part = next(s for s in accountant(bp)["sections"] if s["title"]["en"] == "Tax and VAT")
+        return part["text"], part["rows"][0]["value"]["en"], part["rows"][0]["value"]["ar"]
+    words, en, ar = tax(plan())
+    assert (en, ar) == ("Not said yet", "لم يُذكر بعد")
+    assert "keeps the tax invoice and the VAT report" in words["en"] and "no VAT registration and no e-invoicing" in words["en"]
+    assert "تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة" in words["ar"] and "لم تذكر بعد" in words["ar"]
+    assert tax(plan(no=("q_vat_registered",))) == (None, "No", "لا")
+    assert tax(plan(country="qa", currency="QAR", no=("q_vat_registered",)))[:2] == (None, "No")
+    assert tax(plan(vat_registered=True))[:2] == (None, "Yes")
 
 
 def test_a_rule_that_cannot_be_read_is_refused_and_never_left_out(monkeypatch):

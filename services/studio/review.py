@@ -76,9 +76,9 @@ def for_screen(view: dict, blueprint: dict) -> dict:
                                  if s["id"] == "cost" else s for s in view["sections"]]}
 
 
-def owner_view(blueprint: dict, principal) -> dict:
+def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, library(), "sandbox", needs(blueprint))
+    gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
     quote = generate_quote(blueprint, gap, PLANNED, now=datetime.fromtimestamp(now, timezone.utc))
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),

@@ -99,10 +99,21 @@ def test_a_question_that_was_never_shown_takes_no_answer(host, monkeypatch):
     assert "q_company_name" in session.answers
 
 
-def test_the_sentence_for_a_hidden_reply_says_what_happens_next():
-    """The next message is not read, whatever it says: its reply is the question."""
-    assert apphost.LABELS["en"]["not_shown"].endswith("Send me any message and I'll ask again.")
-    assert apphost.LABELS["ar"]["not_shown"].endswith("أرسل لي أي رسالة وسأسألك من جديد.")
+@pytest.mark.parametrize("finished", [False, True])
+def test_the_sentence_for_a_hidden_reply_is_true_before_and_after_the_last_question(host, monkeypatch, finished):
+    """The next message is not read, whatever it says: its reply is the open question, or that the plan is ready."""
+    words = apphost.LABELS["en"]
+    assert words["not_shown"].endswith("Send me any message and we'll go on.")
+    assert apphost.LABELS["ar"]["not_shown"].endswith("أرسل لي أي رسالة وسنتابع.")
+    if finished:
+        finish(host)
+    else:
+        say(host, "hello")
+    with monkeypatch.context() as m:
+        m.setattr(apphost, "sanitize", lambda event: None)
+        assert say(host, "thanks") == words["not_shown"]
+    reply = say(host, "thanks")
+    assert words["resume"] in reply and (words["done"] if finished else "1/35") in reply and words["needed"] not in reply
 
 
 def test_a_second_message_waits_until_a_refused_reply_is_dealt_with(monkeypatch):

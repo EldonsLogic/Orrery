@@ -31,6 +31,11 @@ EINVOICING = {   # what the plan sets is not what runs: no invoice reaches a tax
               "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية بعد. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
 }
 NOT_GIVEN = {"en": "Not given", "ar": "غير مذكور"}
+NOT_SAID = {"en": "Not said yet", "ar": "لم يُذكر بعد"}
+VAT_OPEN = {"en": "You have not said yet whether you are registered for VAT. Until then your plan keeps the tax invoice and the VAT report, but it has "
+                  "no VAT registration and no e-invoicing. Check this with your accountant.",
+            "ar": "لم تذكر بعد هل شركتك مسجلة في ضريبة القيمة المضافة. وحتى ذلك الحين تحتفظ الخطة بالفاتورة الضريبية وتقرير الضريبة، لكن ليس فيها "
+                  "تسجيل ضريبي ولا فوترة إلكترونية. تأكد من ذلك مع محاسبك."}
 
 
 def _say(key: str) -> dict:
@@ -70,18 +75,26 @@ def _rule(rule: dict, plan: dict) -> dict:
     return {"label": rule["labels"], "applies": {lang: f"{entity['labels'][lang]}: {action[lang]}" for lang in WORDS}, "when": when, "steps": steps}
 
 
+def _vat_open(plan: dict) -> bool:
+    """Nobody has said whether the company is registered. The interview takes the VAT report out of the plan for an owner's own No and
+    for a country where we found no VAT, so a plan that holds the report without a registration waits for a person."""
+    return plan["compliance"]["vat"]["registered"] is False and any(r["id"] == "vat_summary" for r in plan["reports"])
+
+
 def accountant_rows(blueprint: dict, *, approved_digest: str) -> dict:
     """Six parts, each with a title and what the plan sets: `rows`, `rules` or a `text`. Raises PracticeError."""
     plan = approved_plan(blueprint, approved_digest)
     try:
         mode = plan["compliance"]["eInvoicing"]["mode"]
         texts = {**TEXTS, "e_invoicing": None if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),
-                 "chart_of_accounts": CHART["SA" if plan["company"]["country"] == "SA" else "other"]}
+                 "tax_vat": VAT_OPEN if _vat_open(plan) else None, "chart_of_accounts": CHART["SA" if plan["company"]["country"] == "SA" else "other"]}
         parts = {s["id"]: s for s in build_review(plan, tenant_id="practice")["sections"]}
         sections = [{"title": _say(parts[i]["labelKey"]), "text": texts.get(i), "rows": _facts(parts[i]["items"]) if "items" in parts[i] else [
                         {"label": n["labels"], "value": _both(n["example"]) if n["configured"] else _say("acv.numbering.not_configured")}
                         for n in parts[i].get("entities", [])],
                      "rules": [_rule(r, plan) for r in parts[i].get("rules", [])]} for i in ORDER]
+        if texts["tax_vat"]:
+            sections[ORDER.index("tax_vat")]["rows"][0]["value"] = dict(NOT_SAID)
     except (AccountantViewError, KeyError, TypeError, ValueError, StopIteration) as exc:
         raise PracticeError("PRACTICE-PLAN", f"accountant: {type(exc).__name__}") from None
     return checked_output({**STAND_IN, "company": company_name(plan), "sections": sections})

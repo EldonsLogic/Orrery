@@ -171,7 +171,7 @@ _TWO_WORDS = re.compile(r"\b(?:are|(?<!we )were|is|do|does|have) not\b")  # "no,
 # At these questions a wrong No takes the tax out of the plan, so every word beside the no must be one of `_BUT` or of these.
 _VAT = ("q_vat_registered", "q_prices_include_vat")
 _BESIDE_NO = set("not never dont doesnt arent isnt havent hasnt yet really currently now longer thanks thank you sorry vat tax unregistered without"
-                 " excluded excluding exclusive plus extra separate"
+                 " excluded excluding exclusive"
                  " شكرا عفوا اسف للاسف بعد لسه لسا حاليا الان الحين ليس ليست لسنا غير لم ما بدون ضريبه الضريبه".split())
 
 

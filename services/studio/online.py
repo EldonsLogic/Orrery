@@ -199,7 +199,7 @@ class Space(DiscoveryRuntime):
                 self.approved = saved["approved"] if isinstance(saved.get("approved"), str) else None
                 digest = saved.get("approvedDigest")
                 if self.approved and isinstance(digest, str) and digest.isascii() \
-                        and hmac.compare_digest(self.approved.encode("utf-8", "surrogatepass"), self._sealed(digest).encode()):
+                        and any(hmac.compare_digest(self.approved.encode("utf-8", "surrogatepass"), self._sealed(digest, known).encode()) for known in (True, False)):
                     self.given = [digest]
                 for state in SENT_BACK:
                     self.sent_back[state] = [x for x in saved[state] if isinstance(x, str)] if isinstance(saved.get(state), list) else []
@@ -209,7 +209,7 @@ class Space(DiscoveryRuntime):
     def _turn(self, ctx) -> list:
         parts = super()._turn(ctx)
         words = self.labels["ar" if ctx.locale == "ar" else "en"]
-        if words["done"] in parts and (state := self.decided(self.draft(ctx.principal)["blueprint"])):
+        if words["done"] in parts and (state := self.decided(self.draft(ctx.principal))):
             parts[parts.index(words["done"])] = words[f"done_{state}"]  # never "approve it" about a plan that was decided on
         return parts
 
@@ -241,8 +241,8 @@ class Space(DiscoveryRuntime):
             self._lacks = self._plan[0], json.dumps(super()._not_covered(blueprint, session, p))
         return json.loads(self._lacks[1])
 
-    def _world(self, blueprint: dict):
-        world, key = super()._world(blueprint), content_digest(blueprint)
+    def _world(self, draft: dict):
+        world, key = super()._world(draft), self._read(draft)
         with self._lock:
             self._worlds[key] = self._worlds.pop(key, world)  # the latest one last
             for old in list(self._worlds)[:-MAX_WORLDS]:
@@ -283,7 +283,7 @@ class Space(DiscoveryRuntime):
         draft = self.draft(self.principal)
         if draft["status"] != "draft":
             return []
-        return NEXT.get(self.decided(draft["blueprint"]), ["plan"])
+        return NEXT.get(self.decided(draft), ["plan"])
 
     def verify(self, token, tenant_id):
         if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):
@@ -321,22 +321,22 @@ class Space(DiscoveryRuntime):
                                           "approved": self.approved, "approvedDigest": self.given[-1] if self.given else None,
                                           **self.sent_back}, self._stamps.get(session.id))
 
-    def _seen(self, blueprint: dict, state: str = "approved") -> str:
+    def _seen(self, draft: dict, state: str = "approved") -> str:
         """What the owner read and decided on, sealed with the host's secret for this space: a value written into the
         database by hand, or copied from another space or another decision, is none. A rejection closes the plan at any
-        price, the other two hold at the price shown, as in the flow."""
-        return self._sealed(content_digest(blueprint), state)
+        price, the other two hold at the price and the gaps shown, as in the flow."""
+        return self._sealed(*self._read(draft), state)
 
-    def _sealed(self, digest: str, state: str = "approved") -> str:
-        price = () if state == "rejected" else (PLANNED_DIGEST,)
-        return self._keyed({"approved": "approval"}.get(state, state), self.sid, digest, *price)
+    def _sealed(self, digest: str, known: bool, state: str = "approved") -> str:
+        shown = () if state == "rejected" else (PLANNED_DIGEST, "" if known else "kind of business not known")
+        return self._keyed({"approved": "approval"}.get(state, state), self.sid, digest, *shown)
 
     # ----- the practice company (online_practice.py) ----------------------------------------------------------------
     def approved_plan(self):
         """The plan as the answers make it now, when this judge approved exactly that plan; otherwise None."""
         draft = self.draft(self.principal)
         plan = draft["blueprint"] if draft["status"] == "draft" else None
-        return plan if plan and self._approved(plan) and self._given(plan) else None
+        return plan if plan and self._approved(draft) and self._given(plan) else None
 
     def _given(self, plan: dict) -> str:
         """The digest that an approval of this judge was given on, when it is the one of `plan`; otherwise "", which the practice
@@ -385,34 +385,34 @@ class Space(DiscoveryRuntime):
         answer, refused = online_practice.make(plan, self._given(plan), approved, made["practice"])
         return (json.loads(answer) if refused else self._keep_practice(plan, answer, approved)), refused
 
-    def _live(self, blueprint: dict) -> str:
+    def _live(self, draft: dict) -> str:
         """What the sealed log of this process says of this plan."""
         with self._lock:
-            world = self._worlds.get(content_digest(blueprint))
+            world = self._worlds.get(self._read(draft))
         return world.state() if world is not None else "awaiting"
 
-    def _kept(self, blueprint: dict):
+    def _kept(self, draft: dict):
         """What was decided on this very plan before a restart, or None. A changed answer makes another plan, and so does
         a changed price, except for a rejected plan."""
         def held(state, seals):
-            seal = self._seen(blueprint, state).encode()
+            seal = self._seen(draft, state).encode()
             return any(hmac.compare_digest(x.encode("utf-8", "surrogatepass"), seal) for x in seals)
-        if self._live(blueprint) != "awaiting":
+        if self._live(draft) != "awaiting":
             return None  # decided in this process: the flow answers itself
         return next((s for s in SENT_BACK if held(s, self.sent_back[s])), None) \
             or ("approved" if self.approved is not None and held("approved", [self.approved]) else None)
 
-    def _approved(self, blueprint: dict) -> bool:
-        return super()._approved(blueprint) or self._kept(blueprint) == "approved"
+    def _approved(self, draft: dict) -> bool:
+        return super()._approved(draft) or self._kept(draft) == "approved"
 
-    def decided(self, blueprint: dict) -> str:
+    def decided(self, draft: dict) -> str:
         """approved, rejected or changes_requested, whether decided in this process or before; "" while it is open."""
-        state = self._kept(blueprint) or self._live(blueprint)
+        state = self._kept(draft) or self._live(draft)
         return state if state in ("approved", *SENT_BACK) else ""
 
     def review(self, p) -> dict:
         out, draft = super().review(p), self.draft(p)
-        kept = self._kept(draft["blueprint"]) if out["status"] == "review" else None
+        kept = self._kept(draft) if out["status"] == "review" else None
         if kept:  # as the flow shows a plan that was decided on: nothing left to decide
             view = {**out["view"], "state": {"value": kept, "labelKey": f"oa.state.{kept}"}, "canDecide": False,
                     "decisions": [{**d, "allowed": False} for d in out["view"]["decisions"]],
@@ -424,12 +424,12 @@ class Space(DiscoveryRuntime):
 
     def _decision(self, p, body: dict) -> tuple:
         draft = self.draft(p)
-        if draft["status"] == "draft" and self._kept(draft["blueprint"]):
+        if draft["status"] == "draft" and self._kept(draft):
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
         if status == 200 and draft["status"] == "draft":
-            state = self._live(draft["blueprint"])
-            seal = self._seen(draft["blueprint"], state) if state in ("approved", *SENT_BACK) else None
+            state = self._live(draft)
+            seal = self._seen(draft, state) if state in ("approved", *SENT_BACK) else None
             if state == "approved":
                 self.approved, digest = seal, content_digest(draft["blueprint"])
                 self.given = [*(d for d in self.given if d != digest), digest][-MAX_WORLDS:]

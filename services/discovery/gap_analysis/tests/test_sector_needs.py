@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from gap_analysis import analyse
+from owner_approval.sections import gaps_section
 from quote import default_price_book, generate_quote
 
 import component_request.policy  # noqa: F401  (puts the operate and events paths on sys.path)
@@ -50,6 +51,19 @@ def test_a_need_is_listed_in_the_quote_without_a_price():
     plain, more = (generate_quote(BP, analyse(BP, [], needs=n), default_price_book(), now=NOW) for n in ((), NEEDS))
     assert more["lines"] == plain["lines"] and more["totals"] == plain["totals"]
     assert [u["params"]["ref"] for u in more["unpriced"] if u not in plain["unpriced"]] == ["sales.till"]
+
+
+def test_a_business_without_a_list_leaves_one_row_for_a_person_and_no_request():
+    plan, unknown = {"meta": BP["meta"], "company": BP["company"]}, [{"ref": "business.needs", "listed": False}]
+    assert gaps_section(analyse(plan, []))["noneKey"] == "oa.gaps.none"  # "Everything in your plan is covered."
+    report = analyse(plan, [], needs=unknown)
+    [row] = report["requirements"]
+    assert (row["kind"], row["ref"], row["status"], row["reasons"][0]["code"]) == ("component", "business.needs", "not_analysed", "needs_not_listed")
+    assert row["evidence"] == [{"kind": "blueprint", "id": "/company/industry"}] and report["component_requests"] == []
+    part = gaps_section(report)
+    assert part["noneKey"] is None and part["blocksProduction"] is True and [g["kindKey"] for g in part["items"]] == ["oa.gap.kind.business"]
+    quote = generate_quote(BP, analyse(BP, [], needs=unknown), default_price_book(), now=NOW)
+    assert "business.needs" in [u["params"]["ref"] for u in quote["unpriced"]] and quote["complete"] is False
 
 
 def test_without_needs_the_report_is_the_one_from_before():

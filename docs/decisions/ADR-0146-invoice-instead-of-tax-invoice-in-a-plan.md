@@ -13,16 +13,22 @@ off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-qu
 
 ## Decision
 1. The plan says "Invoice" ("فاتورة") and leaves out the VAT report in two cases only:
-   - the owner answered the VAT question with a clear No of their own, and it is confirmed;
+   - the owner answered the VAT question with a clear No of their own, and it is confirmed. "We are not registered" is that answer at the
+     VAT question, at the question for the VAT number, and where the chat offered it because it took a Yes from a VAT number (ADR-0139).
+     Beside a confirmed Yes, at any question, it is listed and waits for the owner's yes, with the AI and without; until then the plan
+     stays as it was. At any other question, with no confirmed Yes, it brings the VAT question back;
    - the company is in a country where we found no VAT, whatever the owner answered. A Yes gets one sentence that says why, and
      the interview goes on. The list of these countries is `vat_applicable` in `COUNTRIES`
      (`services/discovery/templates/instantiate.py`), today Qatar. A test holds it equal to `tax.vatSupported` of the four
      country packs, so switching VAT on for a country is one value there and one in its pack.
 2. "Not sure", no answer, the usual setting and an answer the owner has not confirmed keep "Tax invoice" and the VAT report in Saudi
-   Arabia, the UAE and Egypt. The chat and the plan page tell the owner to check with their accountant.
+   Arabia, the UAE and Egypt. Such a plan holds no VAT registration and no e-invoicing (`compliance.vat.registered: false`,
+   `eInvoicing.mode: none`), as before this ADR. The chat and the plan page say all of this and tell the owner to check with their accountant.
 3. Plain code decides this. The AI never does. Without the AI, a no counts as a clear No only when the words beside it leave it one
    ("no thanks", "no, not yet"). "No, registered", "no, we are", "لا، مسجلين" and "لا مانع" are asked again. With the AI its reading of
-   them waits for the owner's yes. Words about VAT that nothing could read bring the question back, also after the last question.
+   them waits for the owner's yes. A message that nothing could read and that names VAT, tax, a TRN, ZATCA, «ضريبة», «القيمة المضافة» or a
+   registration, and is no question, is about VAT, except at the questions for the commercial registration and the VAT number. After a No or an
+   open answer it brings the VAT question back, also after the last question. A confirmed Yes stays, and the chat says so.
 4. For Qatar the screens say "We found no VAT among the taxes of your country today" and that no accountant has checked it.
    They do not say that the country has no VAT ([marketing-country-facts.md](../research/marketing-country-facts.md) Q2; Q-406 c).
 5. What stays for every company: the VAT number and VAT amount fields, the tax rules and functions, the VAT questions of the

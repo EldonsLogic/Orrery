@@ -33,6 +33,7 @@
   "gap.kind.payroll": "الرواتب",
   "gap.kind.wps": "نظام حماية الأجور",
   "gap.kind.platform": "قدرة المنصة",
+  "gap.reason.needs_not_listed": "ليست لدينا قائمة بما يحتاج إليه هذا النوع من النشاط، ويجب أن ينظر شخص في ذلك",
   "gap.reason.area_not_mapped": "المجال {area} لا يمكن ربطه بمعرّف قدرة في المكتبة بعد",
   "gap.summary.not_analysed": "لم يُحلَّل بعد"
  },
@@ -70,6 +71,7 @@
   "gap.kind.payroll": "Payroll",
   "gap.kind.wps": "Wage protection (WPS)",
   "gap.kind.platform": "Platform capability",
+  "gap.reason.needs_not_listed": "We have no list of what this kind of business needs; a person has to look at it",
   "gap.reason.area_not_mapped": "Area {area} cannot be mapped to a library capability id yet",
   "gap.summary.not_analysed": "Not analysed"
  }

@@ -5,7 +5,7 @@ from pu_support import World
 
 def _c1_unknown_c2_moved():
     """c2 is moved and confirmed; c1's forward call is lost before it lands, so c1 is `unknown` with its pin on the
-    earlier version. c1 sorts before c2 by tenant id."""
+    earlier version, and the registry cannot say what became of it. c1 sorts before c2 by tenant id."""
     w = World()
     w.sched.batch = 1
     w.registry.rows.sort(key=lambda r: r["tenantId"] != "tenant-c2")  # the registry answers c2 first
@@ -24,7 +24,7 @@ def _c1_unknown_c2_moved():
     assert s["state"] == "held" and s["moves"]["tenant-c1"]["status"] == "unknown"
     assert s["moves"]["tenant-c2"]["status"] == "moved" and s["moves"]["tenant-c2"]["confirmed"] is True
     assert (w.mover.pins["tenant-c1"], w.mover.pins["tenant-c2"]) == ("0.2.0", "0.3.0")
-    w.mover.check_upgrade = real
+    w.mover.check_upgrade, w.mover.cancel_down = real, {"tenant-c1"}
     return w, sid
 
 
@@ -60,7 +60,7 @@ def test_a_held_tenant_does_not_use_the_batch_slot_of_one():
 
 
 def test_an_unreadable_pin_does_not_use_the_batch_slot_of_one():
-    """c1's pin read raises (it holds, no slot), c2's pin is on the target (its answer was lost after it landed):
+    """c1's request is cancelled but its pin read raises (it holds, no slot), c2's pin is on the target (its answer was lost after it landed):
     c2 is still rolled back and the schedule holds `rollback_failed` for c1."""
     w, sid = _c1_unknown_c2_moved()
     w.store.schedules[sid]["moves"]["tenant-c2"]["status"] = "unknown"
@@ -71,7 +71,7 @@ def test_an_unreadable_pin_does_not_use_the_batch_slot_of_one():
             raise TimeoutError("pin read failed")
         return real(tenant, country)
 
-    w.mover.current_version = unreadable_for_c1
+    w.mover.current_version, w.mover.cancel_down = unreadable_for_c1, set()
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
     assert s["moves"]["tenant-c2"]["status"] == "rolled_back" and w.mover.pins["tenant-c2"] == "0.2.0"

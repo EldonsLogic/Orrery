@@ -255,13 +255,14 @@ def test_lost_move_answer_is_unknown_holds_and_is_rolled_back():
 
 def test_unknown_move_not_seen_on_the_target_holds_instead_of_rolling_back_as_current():
     """Sam #527 fix-check (Medium): the lost forward call may still land, so a pin still on the earlier version is
-    not a fact; the roll-back is not asked (its `current` answer would end the move) and the schedule holds."""
+    not a fact; while the registry cannot settle that call, the roll-back is not asked (its `current` answer would
+    end the move) and the schedule holds."""
     w = World()
     sid = w.create()["schedule"]["id"]
     w.mover.boom = True
     w.at(1.5)
     w.advance(sid)
-    w.mover.boom = False
+    w.mover.boom, w.mover.cancel_down = False, {"tenant-c1"}
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"

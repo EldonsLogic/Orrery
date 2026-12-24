@@ -3,7 +3,7 @@ refused permanently for a target cause (`ROLLBACK_BLOCKING_CODES`) ends the tena
 other roll-back refusal holds `rollback_failed` and a release retries it. A forward refusal is recorded with its flag
 and code and, permanent or not, holds `move_failed`; a founder's release makes a new attempt (ADR-0093 section 10
 runbook). A refusal on a same-id retry of an ambiguous record (`moving`, `unknown`) leaves it `unknown`, so a
-roll-back still reads the pin. Fictional data."""
+roll-back still asks the registry what became of it. Fictional data."""
 import pytest
 
 from packupgrade.pinregistry import _refusal as registry_refusal
@@ -17,7 +17,7 @@ def _refuse(w, op, tenant, refusal):
     def refusing(request_id, **kw):
         if kw["tenant_id"] == tenant:
             w.mover.calls.append({"op": op, "requestId": request_id, "tenantId": tenant})
-            return dict(refusal)
+            return dict(refusal) if isinstance(refusal, dict) else refusal
         return real(request_id, **kw)
 
     setattr(w.mover, op, refusing)
@@ -28,14 +28,14 @@ def _calls(w, op, tenant):
     return [c["requestId"] for c in w.mover.calls if c["op"] == op and c["tenantId"] == tenant]
 
 
-def _forward_refused(refusal):
+def _forward_refused(refusal, status="failed"):
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     _refuse(w, "check_upgrade", "tenant-c1", refusal)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "move_failed"
-    assert s["moves"]["tenant-c1"]["status"] == "failed"
+    assert s["moves"]["tenant-c1"]["status"] == status
     return w, sid, s
 
 
@@ -69,7 +69,7 @@ def test_after_the_window_closes_a_refused_tenant_holds_cohort_incomplete():
 def test_a_refusal_on_a_same_id_retry_of_a_lost_answer_keeps_the_tenant_unknown(answer):
     """Attempt 1 moved the pin but its answer was lost (`unknown`). The retry reuses the request id and is refused
     (for example before the registry looks up the replay): that says nothing about attempt 1, so the record stays
-    `unknown` and a roll-back reads the pin and moves the tenant back."""
+    `unknown`; a roll-back asks the registry, which knows that attempt 1 landed, and moves the tenant back."""
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
@@ -101,7 +101,6 @@ def test_a_permanently_refused_tenant_is_not_rolled_back():
     {"status": "refused", "code": "pin_changed"},  # missing flag: today's behaviour
     {"status": "refused", "code": "pin_changed", "permanent": "true"},  # non-bool: today's behaviour
     {"status": "refused", "code": "pin_changed", "permanent": 1},
-    {"status": "weird", "permanent": True},  # the flag counts only on a refusal
 ])
 def test_a_transient_or_unflagged_forward_refusal_is_tried_again_after_release(refusal):
     w, sid, s = _forward_refused(refusal)
@@ -142,7 +141,6 @@ def test_a_permanent_roll_back_refusal_ends_the_tenant_blocked_and_frees_the_mar
     {"status": "refused", "code": "pin_changed", "permanent": False},
     {"status": "refused", "code": "pin_changed"},
     {"status": "refused", "code": "pin_changed", "permanent": "yes"},
-    {"status": "weird", "permanent": True},
     # permanent per the registry, but about the caller or setup, not the target: a fix and a release clear them
     registry_refusal("actor_not_allowed"),
     registry_refusal("approval_invalid"),
@@ -157,12 +155,46 @@ def test_a_transient_or_unflagged_roll_back_refusal_holds_and_is_retried_after_r
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "rollback_failed"
     assert s["moves"]["tenant-c1"]["status"] == "rollback_failed"
-    assert s["moves"]["tenant-c1"]["refusalCode"] == (refusal.get("code") if refusal["status"] == "refused" else None)
+    assert s["moves"]["tenant-c1"]["refusalCode"] == refusal.get("code")
+    hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_failed"]
+    assert hold[-1]["refusalCodes"] == {"tenant-c1": refusal.get("code")}
     w.mover.rollback = real
     w.release(sid)
     s = w.advance(sid)["schedule"]
     assert s["moves"]["tenant-c1"]["status"] == "rolled_back" and s["state"] == "rolled_back"
-    assert s["moves"]["tenant-c1"]["rollbackAttempt"] == 2
+    assert s["moves"]["tenant-c1"]["rollbackAttempt"] == 2 and "refusalCode" not in s["moves"]["tenant-c1"]
+
+
+STRANGE = [{"status": "weird", "permanent": True}, {}, "moved", {"status": None, "code": "target_not_allowed"}]
+
+
+@pytest.mark.parametrize("answer", STRANGE)
+def test_a_forward_answer_that_is_neither_a_move_nor_a_refusal_is_an_unknown_outcome(answer):
+    """Only `refused` says that the pin did not move (review of #843, Low 5): the same request is asked again."""
+    w, sid, s = _forward_refused(answer, status="unknown")
+    assert "permanent" not in s["moves"]["tenant-c1"]
+    w.release(sid)
+    w.advance(sid)
+    ids = _calls(w, "check_upgrade", "tenant-c1")
+    assert len(ids) == 2 and ids[0] == ids[1]
+
+
+@pytest.mark.parametrize("answer", STRANGE)
+def test_a_roll_back_answer_that_is_neither_a_move_nor_a_refusal_is_an_unknown_outcome(answer):
+    w, sid = _rolling_back()
+    real = _refuse(w, "rollback", "tenant-c1", answer)
+    s = w.advance(sid)["schedule"]
+    assert (s["holdReason"], s["moves"]["tenant-c1"]["status"]) == ("rollback_failed", "rollback_unknown")
+    w.mover.rollback = real
+    w.release(sid)
+    s = w.advance(sid)["schedule"]
+    assert (s["state"], s["moves"]["tenant-c1"]["rollbackAttempt"]) == ("rolled_back", 1)
+
+
+def test_the_hold_of_a_refused_move_names_its_code():
+    w, sid, _ = _forward_refused(PERMANENT)
+    hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "move_failed"]
+    assert (hold[-1]["refusalCode"], hold[-1]["permanent"]) == (PERMANENT["code"], True)
 
 
 def test_a_refusal_code_that_is_not_a_plain_code_is_not_stored():

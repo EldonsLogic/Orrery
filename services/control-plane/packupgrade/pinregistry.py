@@ -26,7 +26,8 @@ from datetime import datetime, timezone
 
 from packpublish.canon import canonical, content_digest as digest_of, digest, parse_files, semver
 
-from .approval import FOUNDER_ROLLBACK, approval_refusal, boundary_refusal, forward_refusal, move_refusal
+from .approval import (FOUNDER_ROLLBACK, approval_refusal, boundary_refusal, derive_id, forward_refusal,
+                       move_refusal)
 from .ports import StoreConflict
 
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
@@ -231,6 +232,7 @@ class PinRegistry:
         if prior is None:
             return None
         _need(prior[0] == fingerprint, "request_reused")
+        _need(prior[1]["status"] != "cancelled", "request_cancelled")  # it never moves a pin any more
         return prior[1]
 
     def _row(self, tenant_id, country) -> dict:
@@ -286,30 +288,51 @@ class PinRegistry:
                 "actor": changed_by}
         self._audit(audit_id, {**body, "phase": "intent"})
         try:
+            follow_ups = []
             if recheck is not None:
-                new_pin["indexSeqAtPin"] = recheck()["indexSeq"]
+                newest = recheck()
+                new_pin["indexSeqAtPin"], follow_ups = newest["indexSeq"], newest["followUpOpen"]
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
-                                  approval_use, schedule_move)
-        except (StoreConflict, _Refused) as e:
-            prior = self.store.get_request(request_id)  # a racing retry of this same request may have won
-            if prior is not None and prior[0] == fingerprint:
+                                  approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups))
+        except Exception as e:
+            # the stored request decides: a racing try of this same request may have moved the pin, a cancel may have
+            # ended it, or this write committed and only its answer was lost. With nothing stored, a refusal or a lost
+            # compare-and-set wrote nothing; after any other error the outcome is unknown and this raises.
+            prior = self.store.get_request(request_id)
+            mine = prior is not None and prior[0] == fingerprint
+            if mine and prior[1]["status"] != "cancelled":
                 return prior[1]
+            if prior is None and not isinstance(e, (StoreConflict, _Refused)):
+                raise
             self._abort(audit_id, body)
             if isinstance(e, _Refused):
                 raise
-            raise _Refused("pin_changed" if prior is None else "request_reused") from None
-        except Exception:
-            # the write may have committed with its answer lost: only a stored request proves it did; otherwise the
-            # outcome is unknown and this raises (never a refusal that might be wrong)
-            prior = self.store.get_request(request_id)
-            if prior is not None and prior[0] == fingerprint:
-                return prior[1]
-            raise
+            raise _Refused("pin_changed" if prior is None else "request_cancelled" if mine else "request_reused") \
+                from None
         return result
 
+    @staticmethod
+    def _event(row, pin, from_version, follow_ups) -> dict:
+        """The company's own record of its pin change, `country_pack.pin_changed` (ADR-0071 section 5, ADR-0093 section
+        8), written with the pin or not at all. It carries the change's one audit id and never a staff id, a reason or
+        an approver. The store that sends it adds the company's `sequence`."""
+        data = {"country": pin["countryCode"], "pack_id": pin["packId"], "from_version": from_version,
+                "to_version": pin["version"], "source": pin["source"], "change_kind": pin["changeKind"],
+                "pin_seq": pin["pinSeq"], "site_class": row["siteClass"]}
+        if pin["source"] == "store":
+            data.update(content_digest=pin["contentDigest"], publish_id=pin["publishId"],
+                        index_seq=pin["indexSeqAtPin"], follow_up_open=pin["publishId"] in follow_ups)
+        if pin["changeKind"] == "rollback":
+            data["approval_ref"] = pin["approval"]["ref"]
+        return {"event_id": derive_id(pin["auditId"], "pin_changed"), "type": "country_pack.pin_changed",
+                "schema_version": 1, "occurred_at": pin["changedAt"], "tenant_id": pin["tenantId"],
+                "actor": {"kind": "system", "id": "control-plane"}, "source": {"service": "control-plane"},
+                "correlation_id": pin["auditId"], "data_class": "operational", "trace": {"audit_id": pin["auditId"]},
+                "data": data}
+
     def _abort(self, audit_id, body):
-        """The intent entry stays; a second entry records that nothing was written (a lost compare-and-set, or a
-        roll-back whose approval no longer holds). Best effort: a failed abort write leaves an intent with no
+        """The intent entry stays; a second entry records that nothing was written (a lost compare-and-set, a cancel,
+        or a check that no longer holds). Best effort: a failed abort write leaves an intent with no
         outcome, which the store's state answers."""
         try:
             self.audit.write(audit_id.replace("audit:pin-", "audit:pin-abort-"),
@@ -346,17 +369,8 @@ class PinRegistry:
         `pinSeq` it writes): `rollback` undoes only what is recorded there, and only while the tenant stands on that
         pin."""
         try:
-            _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
-                  and _full(SEMVER_RE, target_version) and _full(DIGEST_RE, content_digest)
-                  and _full(PUBLISH_RE, publish_id) and _full(REF_RE, schedule_ref)
-                  and _full(SEMVER_RE, expected_version), "input_invalid")
-            changed_by = self._actor(actor)
-            _need(isinstance(approval, dict) and set(approval) == {"kind", "ref", "scheduleRef"}
-                  and approval["kind"] == "accountant_boundary" and _full(REF_RE, approval["ref"])
-                  and approval["scheduleRef"] == schedule_ref, "approval_invalid")
-            fp = digest(canonical({"op": "upgrade", "tenantId": tenant_id, "countryCode": country,
-                                   "version": target_version, "contentDigest": content_digest,
-                                   "publishId": publish_id, "approval": approval, "expected": expected_version}))
+            changed_by, fp = self._forward_request(request_id, tenant_id, country, target_version, content_digest,
+                                                   publish_id, schedule_ref, actor, approval, expected_version)
             replay = self._replay(request_id, fp)
             if replay is not None:
                 return replay
@@ -390,6 +404,53 @@ class PinRegistry:
                                                {"fromVersion": cur, "toVersion": target_version,
                                                 "contentDigest": content_digest, "pinSeq": pin["pinSeq"] + 1,
                                                 "fromSeq": self._origin(pin)}))
+        except _Refused as e:
+            return _refusal(e.code)
+
+    def _forward_request(self, request_id, tenant_id, country, target_version, content_digest, publish_id,
+                         schedule_ref, actor, approval, expected_version) -> tuple:
+        """`changedBy` and the fingerprint of one forward request, for the move and for its cancel."""
+        _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
+              and _full(SEMVER_RE, target_version) and _full(DIGEST_RE, content_digest)
+              and _full(PUBLISH_RE, publish_id) and _full(REF_RE, schedule_ref)
+              and _full(SEMVER_RE, expected_version), "input_invalid")
+        changed_by = self._actor(actor)
+        _need(isinstance(approval, dict) and set(approval) == {"kind", "ref", "scheduleRef"}
+              and approval["kind"] == "accountant_boundary" and _full(REF_RE, approval["ref"])
+              and approval["scheduleRef"] == schedule_ref, "approval_invalid")
+        return changed_by, digest(canonical({
+            "op": "upgrade", "tenantId": tenant_id, "countryCode": country, "version": target_version,
+            "contentDigest": content_digest, "publishId": publish_id, "approval": approval,
+            "expected": expected_version}))
+
+    def cancel_upgrade(self, request_id, *, tenant_id, country, target_version, content_digest, publish_id,
+                       schedule_ref, actor, approval, expected_version) -> dict:
+        """The final answer for one forward request, named by its id and exactly the arguments of its `check_upgrade`
+        call: `landed`, with what it moved, or `cancelled`, and then that id never moves a pin. The store keeps one
+        result per request id, so when the call and its cancel race, exactly one of them is stored. A refusal here
+        decides nothing. When the answer cannot be known this raises, and the same call can be made again."""
+        try:
+            changed_by, fp = self._forward_request(request_id, tenant_id, country, target_version, content_digest,
+                                                   publish_id, schedule_ref, actor, approval, expected_version)
+            prior = _read(self.store.get_request, request_id)
+            if prior is None:
+                audit_id = self._audit_id("cancel", request_id, tenant_id, country, secrets.token_hex(16))
+                body = {"action": "country_pack.pin.cancel", "tenantId": tenant_id, "countryCode": country,
+                        "toVersion": target_version, "requestId": request_id, "scheduleRef": schedule_ref,
+                        "actor": changed_by}
+                self._audit(audit_id, {**body, "phase": "intent"})
+                cancelled = {"status": "cancelled", "auditId": audit_id}
+                try:
+                    self.store.put_request(request_id, fp, cancelled)
+                    return cancelled
+                except Exception:
+                    prior = self.store.get_request(request_id)  # the call landed first, or only the answer was lost
+                    if prior is None:
+                        raise
+                    if prior[1] != cancelled:
+                        self._abort(audit_id, body)
+            _need(prior[0] == fp, "request_reused")
+            return prior[1] if prior[1]["status"] == "cancelled" else {**prior[1], "status": "landed"}
         except _Refused as e:
             return _refusal(e.code)
 

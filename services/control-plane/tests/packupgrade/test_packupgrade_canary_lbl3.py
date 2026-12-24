@@ -60,7 +60,7 @@ def _abort_audit_fails(w):
 
 def _sent_record_left(w):
     """The `sent` save crosses the window end, then the abort audit fails: the record stays `moving`/`sent` and the
-    mover was never called."""
+    mover was never called. From here the registry cannot say what became of the request."""
     sid = w.create()["schedule"]["id"]
     w.at(2.9)
     real_save, real_audit = _clock_jumps_after_save(w, "sent"), _abort_audit_fails(w)
@@ -69,6 +69,7 @@ def _sent_record_left(w):
     w.sched._save, w.sched._audit = real_save, real_audit
     m = w.store.schedules[sid]["moves"]["tenant-c1"]
     assert (m["status"], m["dispatch"]) == ("moving", "sent") and w.mover.calls == []
+    w.mover.cancel_down = {"tenant-c1"}
     return sid
 
 
@@ -85,34 +86,27 @@ def _held_outcome_unknown(w, sid, out):
 
 
 def test_a_sent_record_whose_abort_failed_holds_for_a_founder_instead_of_blocking_or_rolling_back():
-    """Second-model read of #527: a pin read is not authoritative for a forward call that may still be in flight, and
-    the mover port has no query or cancel by request id, so the roll-back holds `rollback_outcome_unknown`."""
+    """Second-model read of #527: a pin read is not authoritative for a forward call that may still be in flight.
+    Only the registry can settle it; without its answer the roll-back holds `rollback_outcome_unknown`."""
     w = _world()
     sid = _sent_record_left(w)
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))  # the roll-back target is no longer allowed
     w.rollback(sid)
     out = w.advance(sid)
-    assert w.mover.calls == [] and w.mover.pins["tenant-c1"] == "0.2.0"
+    assert [c["op"] for c in w.mover.calls] == ["cancel"] and w.mover.pins["tenant-c1"] == "0.2.0"
     _held_outcome_unknown(w, sid, out)
 
 
-def test_a_forward_move_that_lands_after_the_pin_read_is_never_recorded_as_rolled_back():
+def test_a_forward_move_that_lands_while_the_registry_is_silent_is_never_recorded_as_rolled_back():
     w = _world()
     sid = _sent_record_left(w)
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
     w.rollback(sid)
-    real = w.mover.current_version
-
-    def read_then_land(tenant, country):
-        pin = real(tenant, country)
-        w.mover.pins[tenant] = "0.3.0"  # the in-flight forward call lands right after the read
-        return pin
-
-    w.mover.current_version = read_then_land
     out = w.advance(sid)
-    w.mover.current_version = real
+    w.mover.pins["tenant-c1"] = "0.3.0"  # the in-flight forward call lands
     _held_outcome_unknown(w, sid, out)
-    w.release(sid)  # the next read sees the landed pin: a fact, so the tenant is blocked on the target
+    w.mover.cancel_down.clear()
+    w.release(sid)  # the registry answers now, and the pin is on the target: blocked there, 0.2.0 is withdrawn
     out = w.advance(sid)
     assert out["schedule"]["state"] == "rollback_blocked"
     assert out["schedule"]["moves"]["tenant-c1"]["status"] == "rollback_blocked"
@@ -135,6 +129,7 @@ def test_a_sent_record_that_did_land_still_ends_blocked_when_the_earlier_version
     w = _world()
     sid = _sent_record_left(w)
     w.mover.pins["tenant-c1"] = "0.3.0"  # an outcome the record cannot rule out: the pin is on the target
+    w.mover.cancel_down.clear()
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
     w.rollback(sid)
     out = w.advance(sid)
@@ -147,6 +142,7 @@ def test_an_unreadable_pin_holds_the_roll_back_instead_of_blocking_an_unreconcil
     sid = _sent_record_left(w)
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
     w.rollback(sid)
+    w.mover.cancel_down.clear()
     real = w.mover.current_version
 
     def down(*a, **k):
@@ -157,8 +153,9 @@ def test_an_unreadable_pin_holds_the_roll_back_instead_of_blocking_an_unreconcil
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "rollback_failed"
     assert out["schedule"]["moves"]["tenant-c1"]["status"] == "moving"  # still unreconciled, never blocked
     w.mover.current_version = real
-    w.release(sid)  # readable now, but the pin is not on the target: still no fact, so a founder must reconcile
-    _held_outcome_unknown(w, sid, w.advance(sid))
+    w.release(sid)  # readable now, and the request is cancelled: the tenant never left 0.2.0
+    s = w.advance(sid)["schedule"]
+    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "cancelled")
 
 
 def test_retrying_the_same_advance_after_a_committed_abort_audit_and_a_failed_restore_never_reuses_its_audit_id():
@@ -195,7 +192,7 @@ def test_retrying_the_same_advance_after_a_committed_abort_audit_and_a_failed_re
 # pin read or on the roll-back call's `current` answer while the forward outcome is unresolved.
 
 @pytest.mark.parametrize("pin", ["0.2.0", "0.1.0", None])
-def test_an_unconfirmed_record_with_an_allowed_earlier_version_holds_unless_the_pin_is_on_the_target(pin):
+def test_an_unconfirmed_record_with_an_allowed_earlier_version_holds_until_the_registry_answers(pin):
     w = _world()
     sid = _sent_record_left(w)
     if pin is None:
@@ -214,6 +211,7 @@ def test_an_unconfirmed_move_that_lands_later_is_rolled_back_after_a_release():
     w.rollback(sid)
     _held_outcome_unknown(w, sid, w.advance(sid))
     w.mover.pins["tenant-c1"] = "0.3.0"  # the in-flight forward call lands while the schedule is held
+    w.mover.cancel_down.clear()
     w.release(sid)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "rolled_back"

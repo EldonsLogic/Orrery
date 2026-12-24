@@ -20,7 +20,7 @@ MAX_RELEASE_PROPOSALS = 5  # reserved, so incident recovery never competes with 
 MAX_RELEASE_PER_PROPOSER = 2  # so one role holder cannot fill the reserved bucket
 RELEASE_KINDS = frozenset({"release_platform_kill", "release_kill_flag", "release_kill_tenant"})
 # Sealed records that change no state: shown to staff, never in a tenant's view.
-EVENT_ACTIONS = frozenset({"kill.release.refused", "kill.release.proposed"})
+EVENT_ACTIONS = frozenset({"kill.release.refused", "kill.release.proposed", "kill.release.withdrawn"})
 _BODY = [f for f in AuditRecord.__dataclass_fields__ if f != "seal"]
 
 
@@ -73,7 +73,6 @@ class InMemoryFlagStore:
         self._denials: deque = deque(maxlen=MAX_DENIALS)
         self._pins: dict = {}
         self._proposals: dict = {}
-        self._stepups: dict = {}
         self._once: set = set()  # sealed-event keys already written
         self._gap_seq = None  # first record not yet anchored (engage during an anchor outage)
         self._ahead = None  # (length, head) of a refused write the anchor may hold
@@ -229,6 +228,7 @@ class InMemoryFlagStore:
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)
+            body.setdefault("step_ups", ())
             seal = self._sealer.seal(self._sealer.current, body)
             record = AuditRecord(seal=seal, **body)
             # build the new kill value before the anchor write, so nothing between the anchor write
@@ -312,6 +312,7 @@ class InMemoryFlagStore:
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)
+            body.setdefault("step_ups", ())
             record = AuditRecord(seal=self._sealer.seal(self._sealer.current, body), **body)
             self._anchor_write(len(self._audit) + 1, record.seal)
             self._audit.append(record)
@@ -344,7 +345,7 @@ class InMemoryFlagStore:
         except FlagError:
             return False
 
-    # --- denials, proposals, step-ups ---------------------------------
+    # --- denials, proposals --------------------------------------------
     def note_denial(self, entry: dict) -> None:
         self._denials.append(entry)
 
@@ -359,7 +360,7 @@ class InMemoryFlagStore:
                                and not (v.kind in RELEASE_KINDS and (v.bound is None or v.bound[1] != epoch))}
             release = [q for q in self._proposals.values() if q.kind in RELEASE_KINDS]
             others = [q for q in self._proposals.values() if q.kind not in RELEASE_KINDS]
-            if p.kind in RELEASE_KINDS:  # every kill release: platform, tenant, money flag
+            if p.kind in RELEASE_KINDS:  # every two-person kill release: platform, tenant, restricted flag
                 full = (len(release) >= MAX_RELEASE_PROPOSALS
                         or sum(q.proposer == p.proposer for q in release) >= MAX_RELEASE_PER_PROPOSER)
             else:
@@ -369,16 +370,20 @@ class InMemoryFlagStore:
                 raise FlagError("FLG-003")
             self._proposals[p.proposal_id] = p
 
-    def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None):
+    def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None, pay=None):
         """Single use: the proposal is removed whether or not the caller then
         succeeds, so an approval can never be replayed. An expired proposal is removed
         and is None for every caller. `same_human(proposal)` (PLT-047) is required and
         asked before removal: True raises FLG-012 (`same_person`); an error, a bad
-        value or a missing check raises FLG-012 (`link_lookup`). Either way the
-        proposal stays live, so an account of the proposer's own person can neither
-        approve nor burn it. This in-memory store asks under its lock; a real store
-        reads the proposal, asks identity outside any transaction, then removes it
-        with a compare-and-set on the row it read."""
+        value or a missing check raises FLG-012 (`link_lookup`); a `FlagError` goes out
+        unchanged. Either way the proposal stays live, so an account of the proposer's own
+        person can neither approve nor burn it. `pay(proposal)` (SEC-026) then spends the
+        approver's step-up ticket for it, last before removal: if it raises, the error goes
+        out unchanged and the proposal stays live. Both are asked without the lock, so a slow
+        identity service never delays a kill. The proposal is then removed only if the row is
+        still the one read; otherwise this is None and the ticket stays spent (fail closed).
+        A real store does the same: no transaction is open while it asks, and the removal is
+        a compare-and-set on the whole row it read, `bound` included."""
         with self._lock:
             self._check()
             p = self._proposals.get(proposal_id) if isinstance(proposal_id, str) else None
@@ -387,31 +392,33 @@ class InMemoryFlagStore:
             if p.expires_at <= now:
                 del self._proposals[proposal_id]
                 return None
-            try:
-                same = same_human(p) if callable(same_human) else None
-            except Exception:
-                same = None
-            if same is not False:
-                raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
+        try:
+            same = same_human(p) if callable(same_human) else None
+        except FlagError:
+            raise
+        except Exception:
+            same = None
+        if same is not False:
+            raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
+        if pay is not None:
+            pay(p)
+        with self._lock:
+            self._check()
+            if self._proposals.get(proposal_id) is not p:
+                return None
             del self._proposals[proposal_id]
             return p
 
-    def discard_proposal(self, proposal_id) -> None:
+    def discard_proposal(self, proposal_id, by=None):
         """Withdraw a proposal whatever the store's state. It only removes an
         entry, so it needs no outage check; used when the sealed record that must
-        accompany a proposal could not be written."""
+        accompany a proposal could not be written, and with `by` when that person takes
+        back their own open kill release. Returns the row removed, or None."""
         with self._lock:
-            self._proposals.pop(proposal_id, None)
-
-    def consume_step_up(self, subject, auth_time, now, ttl) -> bool:
-        """A step-up (subject and sign-in time) pays for one change only."""
-        with self._lock:
-            self._check()
-            self._stepups = {k: e for k, e in self._stepups.items() if e > now}
-            if (subject, auth_time) in self._stepups:
-                return False
-            self._stepups[(subject, auth_time)] = now + ttl
-            return True
+            p = self._proposals.get(proposal_id)
+            if by is not None and (p is None or p.proposer != by or p.kind not in RELEASE_KINDS):
+                return None
+            return self._proposals.pop(proposal_id, None)
 
     # --- pinned flag categories (sealed config) -------------------------
     def _pin_seal(self, key_id, flag_key, category):

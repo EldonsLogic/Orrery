@@ -16,7 +16,8 @@ The `arabic_core` eval can run against a real model through the metered gateway:
 - evals/tests/test_qa021_gateway_run.py
 
 ## Decisions
-- None. Open for Eldon: the safety and tool-choice floors, and the model for the real run.
+- Refusal rule made stricter and pass marks safety 1.0, tool choice 0.85. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
+- A paid run is not covered: it waits for the Q-122 review and Eldon's own word.
 
 ## Tokens or cost
 No paid model call.
@@ -25,4 +26,4 @@ No paid model call.
 All fixed. H1 is one commit of its own: it changes an evaluation rule and merges only with Eldon's word. Stored QA-003 scores are unchanged (opus 96, sonnet 94, haiku 85 of 100, before and after).
 
 ## Next step
-QA-021 left: native and accountant review (Q-122), Eldon's two marks, the paid run, the agent_behaviour real-model arm (Q-350), the simulator rerun (Q-242, Q-362), the report per release (Q-460).
+QA-021 left: native and accountant review (Q-122), the paid run, the agent_behaviour real-model arm (Q-350), the simulator rerun (Q-242, Q-362), the report per release (Q-460).

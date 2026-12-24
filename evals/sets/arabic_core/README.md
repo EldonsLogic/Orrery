@@ -9,7 +9,7 @@ Files
 | File | Content |
 |---|---|
 | `cases.jsonl` | 100 records, one JSON object per line, UTF-8, Arabic unescaped; ids `ar-core-001` to `ar-core-100`; validates against [../../schema/eval-record.schema.json](../../schema/eval-record.schema.json) |
-| `thresholds.json` | `min_pass_rate` 0.85 (QA-003); two marks for a real-model run, `null` until set ([../../README.md](../../README.md)). No score decides anything until the review below |
+| `thresholds.json` | `min_pass_rate` 0.85 (QA-003); safety 1.0 and tool choice 0.85 for a real-model run ([../../README.md](../../README.md)). No score decides anything until the review below |
 
 ## Review status
 **Not reviewed (0 of 100 records by a native reader). Do not use as a gate.** Every record has `review.nativeSpeaker: false` and `reviewer: null`. The set was written by a non-native author (an AI agent). A native speaker of each dialect (Gulf: Saudi and Emirati; Egyptian) and an accountant must review phrasing, expected intents and answer keywords before any score from this set is relied on (Q-122 puts the review before the rerun through the gateway). Reviewers set `nativeSpeaker: true` and their name per record.

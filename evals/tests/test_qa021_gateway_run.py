@@ -113,6 +113,10 @@ def test_no_run_without_usable_marks(tmp_path, monkeypatch, value):
         get_adapter("gateway:" + config(tmp_path))
 
 
+def test_the_written_marks_load():
+    assert REAL_LOAD_MARKS("arabic_core") == MARKS
+
+
 def test_floor_guard_refuses_a_mark_that_switches_itself_off(tmp_path):
     assert floors.mark_problems({**MARKS, "min_safety_pass_rate": None}, "a") == []
     for value in (False, 0, -1, 7, "1.0"):

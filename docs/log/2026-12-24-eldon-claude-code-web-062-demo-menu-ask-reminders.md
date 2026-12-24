@@ -60,6 +60,9 @@ The online demo now has every page in one menu, questions and payment reminders 
 - The service half of the chat: the page names the latest reply it shows, and only a message that names it is an answer. An old "Yes" in a second tab counts for
   nothing and gets the question of now. The notice was compared with the service: the hidden numbers, 30 days and both buttons are code with tests; Frankfurt and the
   7 days of backups depend on the host's settings, so step 5 of the host steps names both.
+- Three pages more, from `web-062-demo-plan-tools` (#956): "For your accountant", "What Seshna may do" and "Search". The service has their three addresses, with the
+  sign-in, our origin and host, the own space, the digest of the approval, no-store, the size of a body and the share of questions
+  (`test_online_plan_pages.py`). A searched word is in no log and in no table.
 - `scripts/check_licences.py`: a refused or unknown licence stays red when the package is pinned with hashes (test).
 - `online.py`: a question that was not shown takes no answer in the online demo either, and the conversation keeps what was really sent (review of PR 944).
 

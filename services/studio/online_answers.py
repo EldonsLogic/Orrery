@@ -1,4 +1,4 @@
-"""Payment reminders and typed questions in the practice company of the online judge demo (WEB-062, ADR-0141 item 7). Code works
+"""Payment reminders, typed questions, search, the list of tools and the accountant's view in the online judge demo (WEB-062, ADR-0141 item 7). Code works
 out every draft and every figure (practice/reminders.py, practice/ask.py). The AI may only name one of our questions, when code
 can't place the words. It reads the list and the words as `ask.open_words` leaves them: phone numbers and the like are hidden, and
 so are digits, document numbers and the names of the sample customers, suppliers and items. Any other name goes as it was typed.
@@ -12,8 +12,11 @@ from ..datasets.plan_month import sample_month
 from .online_store import LimitReached
 from .pace import Busy
 from .practice import PracticeError
+from .practice.accountant import accountant_rows
 from .practice.ask import IDS, answer, ask, choice_request, open_words, read_ask, read_choice
+from .practice.find import find
 from .practice.reminders import reminders
+from .practice.tool_list import tool_rows
 
 ASK_BYTES = 4000  # one question of 300 characters, each written the longest way
 
@@ -25,7 +28,7 @@ class Refused(Exception):
 
 
 class Answers:
-    """Two routes of `online.App`, with its sign-in and limits. They read a company that is made in a line of their own, so an
+    """The routes of `online.App` that work something out when it is asked, with its sign-in and limits. They read a company that is made in a line of their own, so an
     approval or a new company never waits behind questions."""
 
     def _paced(self, space, env) -> None:
@@ -76,6 +79,24 @@ class Answers:
         status, out = self._worked_out(space, make)
         self._log("asked", space=space.sid[:8], status=status, kind=out.get("kind", ""), by=out.get("by", ""), ms=round((time.monotonic() - began) * 1000))
         return self._json(status, out)
+
+    def _of_plan(self, rows, env) -> tuple:
+        """What `rows` lists of the approved plan alone."""
+        space = self._space(env)
+        self._paced(space, env)
+        self._approved_plan(space)
+        return self._json(*self._worked_out(space, lambda plan, month, approved, digest, made: rows(plan, approved_digest=digest)))
+
+    def _find(self, env) -> tuple:
+        """Names in the practice company, as one role of the plan. The words are in the body and stay out of every log."""
+        space = self._space(env)  # signed in before the body is read
+        self._paced(space, env)
+        asked = self._object(env, ASK_BYTES)
+        if set(asked) != {"role", "text"}:
+            raise Refused(400, "invalid_request")
+        self._approved_plan(space)
+        return self._json(*self._worked_out(space, lambda plan, month, approved, digest, made: find(
+            plan, made["records"], role=asked["role"], text=asked["text"], approved_digest=digest)))
 
     def _choice(self, space, text: str, plan: dict):
         """The question the AI picks for words that code can't place, or None: the visitor then chooses. It is asked before the

@@ -1,0 +1,100 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
+import ask from '../components/practice/Ask.module.css';
+import { inLocale } from '../components/practice/words';
+import practice from '../components/practice/Practice.module.css';
+import { recordHref } from '../records/href';
+import { Button, Select, TextField } from '../ui';
+import { leaveIfSignedOut, PlanState } from './PlanPage';
+import { search, type Found, type Loaded, type RoleWord } from './port';
+import styles from './PlanTools.module.css';
+
+function Results({ data }: { data: Found }) {
+  const t = useTranslations('demoSearch');
+  const locale = useLocale();
+  const list = (names: Found['sees']) => names.map((n) => inLocale(n, locale)).join(locale === 'ar' ? '، ' : ', ');
+  return (
+    <section className={practice.section} aria-labelledby="search-results">
+      <h2 id="search-results" className={practice.heading}>{t('results')}</h2>
+      <p className={practice.quiet}>
+        {t('sees')}: {list(data.sees)}
+      </p>
+      <p role="status">{data.hits.length ? t('found', { count: data.hits.length }) : t('nothing')}</p>
+      {data.hits.length ? (
+        <ul className={practice.steps}>
+          {data.hits.map((h) => (
+            <li key={h.id} className={styles.hit}>
+              <Link href={recordHref(h.kind, h.id)} className={practice.inlineLink}>
+                <bdi>{inLocale(h.name, locale)}</bdi>
+              </Link>
+              <span className={practice.quiet}>
+                {inLocale(h.type, locale)} <bdi dir="ltr">{h.id}</bdi>
+              </span>
+              <span className={practice.quiet}>
+                {t('matched')}: {list(h.matched)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+/** Search in the names of the practice company as one role of the plan. It starts with an example, so the first look shows what a role sees. */
+export function RoleSearch() {
+  const t = useTranslations('demoSearch');
+  const locale = useLocale();
+  const example = t('example');
+  const [text, setText] = useState(example);
+  const [role, setRole] = useState<RoleWord>('owner');
+  const [roles, setRoles] = useState<Found['roles']>([]);
+  const [answer, setAnswer] = useState<Loaded<Found> | null>(null);
+  const asking = useRef<AbortController | null>(null);
+
+  const run = useCallback(async (as: RoleWord, words: string) => {
+    asking.current?.abort();
+    const abort = (asking.current = new AbortController());
+    const found = await search(as, words, abort.signal);
+    if (abort.signal.aborted) return;
+    leaveIfSignedOut(found);
+    if (found.kind === 'ready') setRoles(found.data.roles);
+    setAnswer(found);
+  }, []);
+  useEffect(() => {
+    void run('owner', example);
+    return () => asking.current?.abort();
+  }, [run, example]);
+
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    void run(role, text);
+  };
+  const as = (word: RoleWord) => {
+    setRole(word);
+    void run(word, text);
+  };
+  return (
+    <div className={practice.page}>
+      <header className={practice.head}>
+        <h1 className={practice.title}>{t('title')}</h1>
+        <p className={practice.intro}>{t('intro')}</p>
+      </header>
+      {roles.length ? (
+        <form onSubmit={send} className={styles.search} autoComplete="off">
+          <TextField label={t('text')} value={text} maxLength={60} onChange={(e) => setText(e.target.value)} error={answer?.kind === 'refused' ? inLocale(answer.message, locale) : undefined} className={ask.box} />
+          <Select label={t('role')} hint={t('roleNote')} value={role} onChange={(e) => as(e.target.value as RoleWord)}>
+            {roles.map((r) => (
+              <option key={r.role} value={r.role}>{inLocale(r.label, locale)}</option>
+            ))}
+          </Select>
+          <Button type="submit" variant="primary">{t('send')}</Button>
+        </form>
+      ) : null}
+      {answer?.kind === 'ready' ? <Results data={answer.data} /> : answer?.kind === 'refused' && roles.length ? null : <PlanState answer={answer} retry={() => void run(role, text)} />}
+    </div>
+  );
+}

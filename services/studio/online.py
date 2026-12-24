@@ -35,7 +35,7 @@ from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
-from .online_answers import Answers, Refused
+from .online_answers import Answers, Refused, accountant_rows, tool_rows
 from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
@@ -603,6 +603,8 @@ class App(Answers):
                  **{("GET", f"/v1/demo/{part}"): partial(self._practice, part) for part in online_practice.PARTS},
                  ("POST", "/v1/demo/practice/release"): self._release,
                  ("GET", "/v1/demo/reminders"): self._reminders, ("POST", "/v1/demo/ask"): self._ask,
+                 ("GET", "/v1/demo/tools"): partial(self._of_plan, tool_rows), ("GET", "/v1/demo/accountant"): partial(self._of_plan, accountant_rows),
+                 ("POST", "/v1/demo/search"): self._find,
                  ("GET", "/v1/demo/phone"): self._phone, ("POST", "/v1/demo/restart"): self._restart,
                  ("POST", "/v1/demo/sign-out"): self._sign_out,
                  ("POST", "/v1/agent/stream"): self._stream, ("POST", "/v1/discovery/decision"): self._decision,

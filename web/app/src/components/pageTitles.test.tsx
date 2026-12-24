@@ -48,7 +48,7 @@ describe('page title', () => {
       root = null;
     }
   });
-  it.each([['/ask/', 'practiceAsk'], ['/reminders/', 'practiceReminders'], ['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers']] as const)('names %s by its own words', async (url, block) => {
+  it.each([['/ask/', 'practiceAsk'], ['/reminders/', 'practiceReminders'], ['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers'], ['/accountant/', 'demoAccountant'], ['/tools/', 'demoTools'], ['/search/', 'demoSearch']] as const)('names %s by its own words', async (url, block) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;
       await mount(<RouteTitle />, locale);

@@ -52,6 +52,9 @@ const ICONS: Readonly<Record<string, IconName>> = {
   approvals: 'statusWaiting',
   reminders: 'receipt',
   ask: 'chat',
+  accountant: 'receipt',
+  tools: 'settings',
+  search: 'search',
   users: 'users',
   documents: 'file',
   'marketing/email': 'chat',
@@ -75,6 +78,9 @@ function useDemoSections() {
   const reminders = useTranslations('practiceReminders');
   const ask = useTranslations('practiceAsk');
   const users = useTranslations('settingsUsers');
+  const accountant = useTranslations('demoAccountant');
+  const tools = useTranslations('demoTools');
+  const search = useTranslations('demoSearch');
   // The entries whose word is not the menu's own (`shell.nav`) or whose address is not the page's own.
   const own: Readonly<Record<string, Partial<NavItem>>> = {
     practice: { label: practice('nav') },
@@ -82,6 +88,9 @@ function useDemoSections() {
     departments: { href: `/departments/${fixtureHomes[0]!.id}/` },
     reminders: { label: reminders('title') },
     ask: { label: ask('nav') },
+    accountant: { label: accountant('title') },
+    tools: { label: tools('title') },
+    search: { label: search('title') },
     'settings/users': { label: users('title') },
     onboarding: { label: group('onboarding') },
     'marketing/email': { label: group('email') },

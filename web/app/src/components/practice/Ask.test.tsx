@@ -229,7 +229,7 @@ describe('stock, bank and until when', () => {
     serve(200, fixture.until);
     await mount(locale);
     await ask('x');
-    expect(fixture.until.rows.length).toBeGreaterThan(3);
+    await press(messages[locale].practiceAsk.allRows.replace('{count}', String(fixture.until.rows.length)));
     expect(card().textContent!.split(words)).toHaveLength(fixture.until.rows.length + 1);
     expect(card().textContent).not.toContain(messages[locale].practiceAsk.due.split('{')[0]);
     expect(await axeClean()).toEqual([]);

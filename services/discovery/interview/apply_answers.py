@@ -105,9 +105,12 @@ def _drop_field(entity: str, field: str) -> Callable:
     return drop
 
 
-def _drop_entity(entity: str) -> Callable:
-    """Remove a document, its lines, its workflow, links to it, rights on it and components nothing else uses."""
+def _drop_entity(entity: str, needed_by: str = "") -> Callable:
+    """Remove a document, its lines, its workflow, links to it, rights on it and components nothing else uses.
+    Held while `needed_by` is in the draft: that document's component requires this one's, so the plan could not be built."""
     def drop(bp: dict) -> None:
+        if any(e["id"] == needed_by for e in bp["entities"]):
+            raise _Held(needed_by)
         gone = {entity, *(r["target"] for r in _get(bp["entities"], entity).get("relations", []))}
         removed = [e for e in bp["entities"] if e["id"] in gone]
         bp["entities"] = [e for e in bp["entities"] if e["id"] not in gone]
@@ -146,7 +149,7 @@ SET: dict[str, Callable] = {
 DROP: dict[str, Callable] = {
     "q_finance_department": _drop_finance,
     "q_quotes": _drop_entity("sales_quote"),
-    "q_price_lists": _drop_entity("price_list"),
+    "q_price_lists": _drop_entity("price_list", needed_by="sales_quote"),
     "q_stock_transfers": _drop_entity("stock_transfer"),
     "q_credit_limits": _drop_field("customer", "credit_limit"),
     "q_reorder_levels": _drop_field("item", "reorder_level"),
@@ -154,6 +157,10 @@ DROP: dict[str, Callable] = {
 # The only answer that matches the template; any other one needs a person.
 KEEP: dict[str, Any] = {"q_credit_notes": True, "q_delivery_notes": True, "q_purchase_orders": True,
                         "q_goods_receipts": True, "q_stock_tracking": True, "q_einvoice_environment": "sandbox"}
+
+
+# Read after the others, whichever was asked first: "no" to price lists depends on the answer about quotes.
+LAST = ("q_price_lists",)
 
 
 def usual_settings(catalog) -> dict:
@@ -165,10 +172,11 @@ def usual_settings(catalog) -> dict:
 
 
 def apply_answers(blueprint: dict, answers: dict) -> Applied:
-    """Return a new draft with the validated answers ({question id: value}) in it. The input is not modified."""
+    """Return a new draft with the validated answers ({question id: value}) in it. The input is not modified, and the
+    order of the answers makes no difference to the draft."""
     bp, applied, held = copy.deepcopy(blueprint), [], []
-    for qid, value in answers.items():
-        work = copy.deepcopy(bp)
+    for qid in sorted(answers, key=LAST.__contains__):
+        value, work = answers[qid], copy.deepcopy(bp)
         try:
             if qid in SET:
                 SET[qid](work, value)
@@ -182,4 +190,4 @@ def apply_answers(blueprint: dict, answers: dict) -> Applied:
             continue
         bp = work
         applied.append(qid)
-    return Applied(bp, tuple(applied), tuple(held))
+    return Applied(bp, tuple(q for q in answers if q in applied), tuple(q for q in answers if q in held))

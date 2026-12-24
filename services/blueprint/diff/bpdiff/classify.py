@@ -31,7 +31,8 @@ INTEGRATION_ROUTE = {spath("integrations"), spath("integrations/*"), spath("inte
 INTEGRATION_MAPPINGS = spath("integrations/*/mappings")
 META_COSMETIC = [("meta", "revision"), ("meta", "createdAt"), ("meta", "updatedAt")]
 DESTRUCTIVE_NODES = {spath(p) for p in (
-    "locations/*", "components/*", "entities", "entities/*", "entities/*/fields/*", "entities/*/fields/*/options/*",
+    "locations", "components", "entities", "workflows", "entities/*/relations", "entities/*/components",  # whole lists
+    "locations/*", "components/*", "entities/*", "entities/*/fields/*", "entities/*/fields/*/options/*",
     "entities/*/relations/*", "entities/*/components/*", "workflows/*", "workflows/*/states/*",
     "modules/crm/pipeline/stages/*", "modules/crm/leadSources/*", "modules/crm/lostReasons/*",
     "modules/projects/taskStatuses/*", "modules/projects/views/*", "modules/projects/views/*/board/columns/*",
@@ -139,7 +140,7 @@ def _data_shape(sp: SPath) -> bool:
         return True
     if sp[2] == "fields" and len(sp) >= 4:
         return len(sp) == 4 or sp[4] in DATA_FIELD_PROPS
-    return sp[2] in ("relations", "components") and len(sp) >= 4
+    return sp[2] in ("relations", "components")
 
 
 def _noun_code(kind: str) -> str:

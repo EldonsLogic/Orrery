@@ -231,7 +231,7 @@ def test_the_cli_has_no_flag_for_it(tmp_path, capsys):
 # Names of the grant type may appear only in the migrate package, its tests and the control plane's issuer and verifier
 # (BPL-047), the one module outside the migrate package that builds a grant.
 _ALLOWED = ("services/blueprint/migrate/", "services/blueprint/tests/", "services/control-plane/blueprintmigration/service.py")
-_CODE = {".py", ".ts", ".tsx", ".mts", ".js", ".mjs", ".sh", ".yml", ".yaml", ".toml", ".json"}
+_CODE = {"", ".py", ".ts", ".tsx", ".mts", ".js", ".mjs", ".sh", ".mk", ".yml", ".yaml", ".toml", ".json"}
 _SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", ".claude", "dist", "build"}
 
 
@@ -254,12 +254,14 @@ def test_only_the_migrate_package_and_tests_name_the_grant():
 
 
 # The files that may reach the migration, and what reaching it looks like: the control plane's service by name, or the
-# migrate package by import, by `python -m migrate` or by its folder. The engine's own `bench migrate` and
-# `frappe.migrate` are something else.
+# migrate package by import, by `python -m migrate`, by its folder or by its start file. A tripwire for the usual ways,
+# not a proof: a name put together at run time passes. The engine's own `bench migrate` and `frappe.migrate` are
+# something else.
 _MAY_MIGRATE = ["services/blueprint/migrate/__init__.py", "services/blueprint/migrate/__main__.py",
                 "services/control-plane/blueprintmigration/__init__.py",
                 "services/control-plane/blueprintmigration/service.py"]
 _BY_TEXT = re.compile(r"blueprintmigration|MigrationGrantService|migrate_stored|blueprint/migrate\b"
+                      r"|\bmigrate/__main__"
                       r"|-m[\"',\s]+(?:[\w.]+\.)?migrate\b"
                       r"|(?:import_module|__import__|run_module|find_spec)\(\s*[\"'](?:[\w.]+\.)?migrate\b")
 
@@ -281,7 +283,8 @@ def _reaches_migration(text, python=True):
     "from services.blueprint.migrate import migrate", "from services.blueprint import (\n    diff,\n    migrate,\n)",
     "def later():\n    from migrate import migrate", "importlib.import_module('migrate.core')", "__import__(\"migrate\")",
     "subprocess.run([sys.executable, '-m', 'migrate', path])", "os.system('python3 -m migrate plan.json')",
-    "sys.path.insert(0, 'services/blueprint/migrate')", "from blueprintmigration.service import MigrationGrantService"])
+    "sys.path.insert(0, 'services/blueprint/migrate')", "from blueprintmigration.service import MigrationGrantService",
+    "cd services/blueprint && python3 migrate/__main__.py p.json"])
 def test_the_search_finds_code_that_reaches_the_migration(text):
     assert _reaches_migration(text)
 
@@ -293,16 +296,34 @@ def test_the_search_leaves_the_engines_own_migrate_alone(text):
     assert not _reaches_migration(text)
 
 
+def _files_that_migrate(root):
+    """Code, scripts, workflows, and files without an ending (Dockerfile, Makefile, a script), at the top and in the
+    code folders."""
+    paths = list(root.glob("*"))
+    for top in (".github", "apps", "components", "connectors", "evals", "infra", "scripts", "services", "web"):
+        paths += (root / top).rglob("*")
+    found = []
+    for path in paths:
+        rel = path.relative_to(root)
+        known = path.suffix in _CODE or path.name.startswith(("Dockerfile", "Makefile"))
+        if not known or _SKIP_DIRS & set(rel.parts) or "tests" in rel.parts or not path.is_file():
+            continue
+        if _reaches_migration(path.read_text(encoding="utf-8", errors="ignore"), path.suffix == ".py"):
+            found.append(rel.as_posix())
+    return sorted(found)
+
+
+def test_the_search_looks_into_every_kind_of_file(tmp_path):
+    callers = [".github/workflows/x.yml", "Makefile", "infra/Dockerfile", "infra/Dockerfile.dev", "infra/x.mk",
+               "scripts/move-plan", "scripts/move.sh"]
+    for rel in callers + ["scripts/tests/try.sh", "web/node_modules/x/run", "services/README.md"]:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("run:\n\tpython3 -m migrate plan.json\n", encoding="utf-8")
+    assert _files_that_migrate(tmp_path) == callers
+
+
 def test_nothing_migrates_a_stored_plan_yet():
     """The build state machine cannot take the migrated form of a plan it already recorded, so the control plane's
     service stays the only caller of `migrate()` and stays unused until point 3 of ADR-0144 is built (BPL-047
     row; tests/build_state/test_bs_migrated_frozen.py holds the refusal)."""
-    found = []
-    for top in (".github", "apps", "components", "connectors", "evals", "infra", "scripts", "services", "web"):
-        for path in (REPO / top).rglob("*"):
-            rel = path.relative_to(REPO)
-            if path.suffix not in _CODE or _SKIP_DIRS & set(rel.parts) or "tests" in rel.parts or not path.is_file():
-                continue
-            if _reaches_migration(path.read_text(encoding="utf-8", errors="ignore"), path.suffix == ".py"):
-                found.append(rel.as_posix())
-    assert sorted(found) == _MAY_MIGRATE
+    assert _files_that_migrate(REPO) == _MAY_MIGRATE

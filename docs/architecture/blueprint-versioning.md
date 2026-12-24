@@ -46,7 +46,7 @@ One PR contains all of: the schema and its `version`; the validator update; a re
 
 - Diff ([blueprint diff](../../services/blueprint/README.md)): diffs are between revisions of one schema version. Migrate both sides to the same version first, then diff; a diff across schema versions, or with a version on one side only, is refused (`BPD-INPUT-004`) rather than guessed. A migration does not create a diff entry in the change engine's history.
 - Compiler: consumers pin the schema versions they support and the control plane refuses to route a Blueprint to a compiler that does not support its `schemaVersion` (contracts/README.md, rule 7). The platform migrates a draft before compiling; the compiler never migrates on its own.
-- Validator and every other reader: the schema is the one the document's `meta.schemaVersion` names (`versions.schema_of`, Q-89). A missing, malformed, unknown or newer version is refused (`BP-VER-001` to `BP-VER-003`). Production paths accept only the current version once the templates, the samples and the way of a live plan are ready (ADR-0144, point 1).
+- Validator and every other reader: the schema is the one the document's `meta.schemaVersion` names (`versions.schema_of`, Q-89). A missing, malformed, unknown or newer version is refused (`BP-VER-001` to `BP-VER-003`). Production paths accept only the current version once the templates, the samples and the way of a live plan are ready (ADR-0144, point 1; Eldon's side yes on the general word, partner pending).
 - Events: a migration performed by the platform is an audited action. The event type for it is not defined yet.
 
 ## Not covered

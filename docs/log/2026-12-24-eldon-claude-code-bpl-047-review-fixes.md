@@ -51,3 +51,10 @@ The partner's yes is pending for all three: no word of the partner on them was f
 
 ## Next step now
 The partner's yes to the three points, and round 1 on #942.
+
+## Third round: the delta check
+Read at a907e7de by Claude Sonnet 5.6: PASS, 3 Low. Closed in one push, with main merged again.
+- The search for code that migrates also looks into files without an ending (Dockerfile, Makefile, a script), and finds `migrate/__main__.py` by its short path. It is a tripwire for the usual ways: a name put together at run time passes.
+- "Partner pending" now also stands at point 1 in `blueprint-versioning.md` and in the BPL-047 row.
+- The older gap of the second round is closed: a whole list of locations, components, entities, workflows, or of an entity's relations or components, counts as `destructive` when removed; an entity's whole list added is `data_shape`, a whole list of workflows, components or locations added stays `config`, as its items are. The review showed that the old label let no weaker approval through. An entity's whole `fields` list stays `config`: a plan without it is not valid.
+- The PR text has the full reading order, 33 items.

@@ -315,3 +315,15 @@ def test_a_plan_without_an_entities_list_is_compared_and_not_a_crash():
         assert d["risk"]["needsDdlPlanGate"]
     flags = bpdiff.diff_validated(plan, bare).flags
     assert [f["code"] for f in flags] == ["BPD-VALID-002"]  # the person reads why the plan is refused
+
+
+@pytest.mark.parametrize("name, added", [("entity relations", "data_shape"), ("entity components", "data_shape"),
+                                         ("workflows", "config"), ("components", "config"), ("locations", "config")])
+def test_a_whole_list_counts_like_its_items(name, added):
+    """The owner reads this label: a list dropped in one piece takes away as much as its items one by one."""
+    plan, bare = h.base(), h.base()
+    del (h.by_id(bare["entities"], "sales_order") if name.startswith("entity ") else bare)[name.split()[-1]]
+    for a, b, want in ((plan, bare, ("remove", "destructive")), (bare, plan, ("add", added))):
+        d = check(a, b)
+        assert [(o["op"], o["impact"]) for o in d["ops"]] == [want]
+        assert d["risk"]["needsDdlPlanGate"] is (want[1] != "config")

@@ -20,7 +20,7 @@ def filter_script():
 class ServiceFilterTests(unittest.TestCase):
     """Assert suite selections rather than matching shell implementation text."""
 
-    def select(self, changed, failure='', event='pull_request', expected_code=0):
+    def select(self, changed, failure='', event='pull_request'):
         """Run the checked-in shell against a stub git executable."""
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
@@ -37,10 +37,7 @@ class ServiceFilterTests(unittest.TestCase):
                 'FAIL_COMMAND': failure, 'CHANGES_FILE': str(directory / 'changes'),
                 'EVENT_NAME': event, 'BASE_SHA': 'base', 'HEAD_SHA': 'head',
                 'GITHUB_OUTPUT': str(output)})
-            self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
-            if expected_code:
-                self.assertIn('Unmapped test', result.stdout)
-                return {}
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return dict(line.split('=', 1) for line in output.read_text().splitlines())
 
     def test_git_failures_and_empty_diffs_select_every_suite(self):
@@ -72,7 +69,28 @@ class ServiceFilterTests(unittest.TestCase):
         self.assertEqual(selected['blueprint'], 'false')
 
     def test_unmapped_test_cannot_silently_skip(self):
-        self.select('infra/new_suite/tests/test_new.py\n', expected_code=1)
+        """A test with no command is refused; one that was moved or deleted has nothing left to run (INF-006)."""
+        wired, moved, wiring = 'apps/engine/tests/test_wired.py', 'apps/engine/tests/test_moved.py', '.github/workflows/tests.yml'
+        cases = (('new test, not wired', {'infra/new_suite/tests/test_new.py': 'NEW = 1\n'}, 1),
+                 ('moved, wiring follows', {wired: None, moved: 'OLD = 1\n' * 20, wiring: f'run: {moved}\n'}, 0),
+                 ('moved, wiring forgotten', {wired: None, moved: 'OLD = 1\n' * 20}, 1),
+                 ('deleted with its command', {wired: None, wiring: 'run: true\n'}, 0))
+        for name, change, code in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                def commit(files):
+                    for path, text in files.items():
+                        file = Path(temp, path)
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        file.unlink() if text is None else file.write_text(text)
+                    for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'x']):
+                        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=temp, check=True)
+                    return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=temp, text=True, capture_output=True, check=True).stdout.strip()
+                base = commit({wired: 'OLD = 1\n' * 20, wiring: f'run: {wired}\n'})
+                result = subprocess.run(['bash', '-c', filter_script()], cwd=temp, text=True, capture_output=True,
+                    env={**os.environ, 'EVENT_NAME': 'pull_request', 'BASE_SHA': base, 'HEAD_SHA': commit(change),
+                         'GITHUB_OUTPUT': str(Path(temp, 'output'))})
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual('Unmapped test' in result.stdout, bool(code))
 
     def test_shared_contracts_and_cross_service_dependencies(self):
         """A dependency edit must exercise each downstream consumer."""
@@ -127,7 +145,34 @@ class ServiceFilterTests(unittest.TestCase):
         """INF-006: a required check that a filter, a condition or a skipped job hides would block the merge for ever."""
         self.assertEqual(self.triggers()[0].strip(), '')
         job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
-        self.assertNotRegex(job, r'(?m)^    (if|needs):')
+        self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
+
+    def test_code_moved_into_the_documentation_selects_its_suite(self):
+        """INF-006: git reports a moved file by its new path only, unless told otherwise."""
+        with tempfile.TemporaryDirectory() as temp:
+            def git(*args):
+                return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'diff.renames=true', *args],
+                    cwd=temp, text=True, capture_output=True, check=True).stdout.strip()
+            old, new = Path(temp, 'services/gateway/metering.py'), Path(temp, 'docs/metering.py')
+            old.parent.mkdir(parents=True)
+            new.parent.mkdir()
+            old.write_text('RATE = 1\n' * 20)
+            git('init', '-q')
+            git('add', '-A')
+            git('commit', '-q', '-m', 'one')
+            base = git('rev-parse', 'HEAD')
+            git('mv', str(old), str(new))
+            git('commit', '-q', '-m', 'two')
+            head = git('rev-parse', 'HEAD')
+            for event in ('pull_request', 'push'):
+                with self.subTest(event=event):
+                    output = Path(temp, f'output-{event}')
+                    result = subprocess.run(['bash', '-c', filter_script()], cwd=temp, text=True, capture_output=True,
+                        env={**os.environ, 'EVENT_NAME': event, 'BASE_SHA': base, 'HEAD_SHA': head, 'PUSH_BEFORE': base,
+                             'PUSH_AFTER': head, 'GITHUB_OUTPUT': str(output)})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
+                    self.assertEqual((selected['gateway'], selected['scripts']), ('true', 'false'))
 
     def test_a_change_without_code_selects_no_suite(self):
         """INF-006: these pull requests now start the job, and it must stay short for them."""

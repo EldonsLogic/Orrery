@@ -57,7 +57,7 @@
     "id": "testing",
     "heading": "Security testing",
     "body": [
-     "Ask us in writing before you test security. Report a problem to hello@seshna.com with “Security” in the subject, without customer data."
+     "Ask us in writing before you test security. Report a security problem to us privately: email hello@seshna.com with “Security” in the subject. Do not include customer data or passwords, and do not post the problem in public. A dedicated security address will be added."
     ]
    },
    {
@@ -123,7 +123,7 @@
     "id": "testing",
     "heading": "اختبار الأمن",
     "body": [
-     "اطلب موافقتنا كتابة قبل اختبار الأمن. وأبلغ عن أي مشكلة على <bdi>hello@seshna.com</bdi> واكتب «Security» في العنوان دون بيانات عملاء."
+     "اطلب موافقتنا كتابة قبل اختبار الأمن. وأبلغنا بأي مشكلة أمنية بشكل خاص: راسلنا على <bdi>hello@seshna.com</bdi> واكتب «<bdi>Security</bdi>» في العنوان. لا ترفق بيانات عملاء أو كلمات مرور، ولا تنشر المشكلة علنًا. وسيُضاف عنوان مخصص للأمان."
     ]
    },
    {

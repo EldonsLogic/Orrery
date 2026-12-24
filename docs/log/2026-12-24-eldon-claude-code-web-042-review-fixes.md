@@ -22,3 +22,11 @@ Unknown.
 
 ## Next step
 WEB-042: the four About facts from Eldon.
+
+## Partner round 1 and re-check (WEB-042, claude-code / claude-sonnet-5-6)
+- Export check: text of a live legal page counts as public, so pages can go live one at a time; a link to the legal hub alone stops the build while no page is live.
+- Arabic drafts: Latin terms isolated with `<bdi>` (test added); the patterns heading uses the clause's term.
+- Acceptable use: security reports are private, without customer data or passwords; the page joins the dedicated security address item of WEB-044.
+- The legal pages note says the Vercel host line is rewritten with the hosting decision (ADR-0129).
+- Staff band: `AGENTS.md` already reads 10-200 (docs/strategy/decisions.md, 2026-12-21).
+- Main merged in.

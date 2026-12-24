@@ -18,6 +18,9 @@ const decode = (s) => s
 /** The plain runs of a sentence: markup and the assistant's name token split it, short runs say too little. */
 const runs = (s) => s.split(/<[^>]*>|\{assistant\}/).map((x) => x.trim()).filter((x) => x.length >= 30);
 
+/** A link to the legal hub itself, in either language, with or without the closing slash. */
+const HUB_LINK = /\/(en|ar)\/legal\/?["'<?#\\]/;
+
 /** Text the public pages carry on their own account; a legal page may repeat it (the demo form's consent line). */
 function publicText(root) {
   const files = [...walk(join(root, 'content')), ...walk(join(root, 'messages'))]
@@ -27,7 +30,9 @@ function publicText(root) {
 
 export function checkExport(out, root = ROOT) {
   const live = liveSlugs(root);
-  const elsewhere = publicText(root);
+  // A live page is public text too: one page may repeat a sentence of a page that is still a draft.
+  const shown = live.flatMap((s) => { const c = JSON.parse(legalFile(root, s)); return strings([c.en, c.ar]); });
+  const elsewhere = [publicText(root), ...shown].join('\n');
   const needles = [[DRAFT, 'the draft status'], [CHECKED, 'the checked status']];
   const problems = [];
   for (const slug of LEGAL_SLUGS.filter((s) => !live.includes(s))) {
@@ -40,6 +45,7 @@ export function checkExport(out, root = ROOT) {
   for (const file of walk(out).filter((f) => /\.(html|txt|js|xml|json)$/.test(f))) {
     const text = decode(readFileSync(file, 'utf8'));
     for (const [needle, what] of needles) if (text.includes(needle)) problems.push(`${file.slice(out.length + 1)}: ${what}: "${needle.slice(0, 60)}"`);
+    if (!live.length && HUB_LINK.test(text)) problems.push(`${file.slice(out.length + 1)}: link to the legal hub while no page is live`);
   }
   return problems;
 }

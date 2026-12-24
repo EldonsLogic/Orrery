@@ -25,7 +25,7 @@ Not legal advice. The six pages (terms, privacy, cookies, data processing summar
 ## What changes at launch (WEB-044), before counsel reviews the drafts
 - Privacy: today the demo form sends nothing. With a submission endpoint, name the form provider, the consent record and how long requests are kept.
 - Privacy and cookies: today there is no analytics and no cookie banner. With both in place, name the tool, the banner and each item stored.
-- The trust and facts pages say hosting is undecided; ADR-0129 (Proposed) names providers. Align once it is decided.
+- Hosting: the privacy and sub-processor drafts name Vercel as the website host, and the trust and facts pages say hosting is undecided. ADR-0129 (Proposed) names providers. The drafts and pages are rewritten with the hosting decision.
 
 ## How a page goes live
 1. Fill or settle every gap section of the page file (a page with an open gap stays off).

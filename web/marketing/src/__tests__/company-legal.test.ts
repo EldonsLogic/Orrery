@@ -104,6 +104,16 @@ describe('draft marks', () => {
   });
 });
 
+describe('Latin terms in the Arabic drafts', () => {
+  it('are isolated from the right-to-left text', () => {
+    for (const slug of LEGAL_SLUGS) {
+      const c = legalCopy(slug, 'ar')!;
+      const shown = [c.h1, c.answer, c.draft!, ...c.sections.filter((x) => !x.gap).flatMap((x) => [x.heading, ...(x.body ?? []), ...(x.list ?? []), ...(x.links ?? []).map((k) => k.label)])];
+      for (const text of shown) expect(text.replace(/<bdi>.*?<\/bdi>|\{assistant\}/g, ''), slug).not.toMatch(/[A-Za-z]/);
+    }
+  });
+});
+
 describe('legal publishing switch', () => {
   it('needs the founder switch, the lawyer mark, the digest of this very text and no open gap', () => {
     const text = full();
@@ -161,6 +171,34 @@ describe('the check on the built export', () => {
 
   it('passes an export without the drafts', () => {
     expect(checkExport(output({ 'en/about/index.html': `<p>${legalCopy('privacy', 'en')!.sections.find((s) => s.id === 'use')!.body![0]}</p>` }))).toEqual([]);
+  });
+
+  it('passes a live page that repeats a sentence of a page that is still a draft', () => {
+    for (const l of LOCALES) {
+      const device = legalCopy('privacy', l)!.sections.find((s) => s.id === 'device')!;
+      expect(device.body![0], 'the two pages share this sentence').toContain(legalCopy('cookies', l)!.answer);
+    }
+    const root = site((r) => {
+      const file = path.join(r, 'content/resources/legal/privacy.json');
+      const copy = JSON.parse(readFileSync(file, 'utf8'));
+      for (const l of LOCALES) copy[l].sections = copy[l].sections.filter((s: { gap?: string }) => !s.gap);
+      writeFileSync(file, JSON.stringify(copy));
+      writeFileSync(path.join(r, 'content/legal-state.json'), JSON.stringify({ privacy: entry(JSON.stringify(copy)) }));
+    });
+    expect(liveSlugs(root)).toEqual(['privacy']);
+    const shared = LOCALES.map((l) => legalCopy('privacy', l)!.sections.find((s) => s.id === 'device')!.body![0]);
+    const privacy = { 'en/legal/privacy/index.html': `<p>${shared[0]}</p>`, 'ar/legal/privacy/index.html': `<p>${shared[1]}</p>` };
+    expect(checkExport(output(privacy), root)).toEqual([]);
+    const leaked = checkExport(output({ ...privacy, 'en/contact/index.html': `<p>${sentence('en')}</p>` }), root);
+    expect(leaked).toHaveLength(1);
+    expect(leaked[0]).toContain('text of cookies');
+  });
+
+  it('turns red on a link to the legal hub while no page is live', () => {
+    for (const link of ['<a href="/en/legal/">', '<a href="/ar/legal">', 'push(\\"/en/legal/\\")', '<loc>https://seshna.com/en/legal/</loc>']) {
+      expect(checkExport(output({ 'en/about/index.html': link })), link).not.toEqual([]);
+    }
+    expect(checkExport(output({ 'en/about/index.html': '<a href="/en/legalese/">' }))).toEqual([]);
   });
 
   it('turns red on a draft page, its address, its text in either language or a status string', () => {

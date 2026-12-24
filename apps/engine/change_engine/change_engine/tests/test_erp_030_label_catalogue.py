@@ -115,12 +115,12 @@ RENDER_HASHES = {
     "erp007_neutral_walk_in": "sha256:b28210f21c9875b5389b580a7a57b1c24b4a88be6bb0244ce6fe8bccc90a8d6c",
     "erp007_zatca_discounted": "sha256:1eac66e24993b4b74b476c4548e1c9e6616f767b7056f4cfb09551ad3f82a49b",
     "erp007_neutral_discounted": "sha256:c7a7ba5f7c24c758610edb71fbe8b810ae4b226028c3ba5eab718ea8611db287",
-    "erp016_tax": "sha256:39023acb56e1d60c9342fae56b59c3dcef9fb66825bd9001e69d45ae95290c1d",
-    "erp016_neutral": "sha256:81ce00e2b83007d9952ec9169554647bab28bf0c7bae1e426ef7c9bf129113dd",
-    "erp016_quote": "sha256:576306803ee2690aaab7f5daaf066ef3ef26cbc144693efcbc85db0695f88621",
-    "erp016_po": "sha256:57907c26a80f9b79ca7aa3fb04b7439b89065661f1a4fed62abfc054ed2e14cd",
-    "erp025_delivery_note": "sha256:f59d40371e9788008bc61493a32a7e652b4abaf80c4434593b2ebddaf4f1afaa",
-    "cmp046_uae": "sha256:c606c3eb42b38afe9809142746ff1bc6e82020abf412571fc700a26f75a4e8ad",
+    "erp016_tax": "sha256:8f0daa7559abdee29ae91c321f6d100c3c86b62f6603d5e1cf768232e95cd3fd",
+    "erp016_neutral": "sha256:b420d0885c48474853800325ed28f053f07f7489d2713b0dd424b53f997f69da",
+    "erp016_quote": "sha256:d826138cdc3ea4ecaacc2715adc52261603dfe5cded97ce6d6b1b39ae3e75cd5",
+    "erp016_po": "sha256:ed39d3ff96103df552edb429785212ff1b27aab9e2e9745afad7add603eb9de2",
+    "erp025_delivery_note": "sha256:6737683c1160ab7df1242cb72fc5dac0e4d0f187dfbdcb42d4eaff8aa7c594d1",
+    "cmp046_uae": "sha256:9c53cf95951baae9c51823f9b68ea5ffc3ee220f11c7ae2be1261891a504c8fd",
 }
 
 

@@ -426,6 +426,139 @@ class TestPaymentDateNotInTheFuture(unittest.TestCase):
                 self.assertEqual(caught.exception.code, "receipt_site_today_required")
 
 
+LONG_LATIN, LONG_ARABIC = "W" * 140, "ب" * 140
+
+
+def _runs(doc: str, char: str) -> list[int]:
+    """Lengths of the runs of ``char`` between break points in the printed page."""
+    return [len(run) for run in re.findall(f"{char}+", doc)]
+
+
+class TestLongMethodAndReference(unittest.TestCase):
+    """Eldon item 10 (High): a long method or reference wraps; the amount prints whole."""
+
+    def test_140_characters_without_a_space_get_a_break_point_every_20(self):
+        for path in (("reference_no",), ("mode_of_payment",)):
+            for value, char in ((LONG_LATIN, "W"), (LONG_ARABIC, "ب")):
+                with self.subTest(path=path, char=char):
+                    doc = _render(_set(_full(), path, value))
+                    self.assertEqual(verify_payment_receipt_layout(doc), [])
+                    self.assertIn('<bdi dir="ltr">11,500.00 SAR</bdi>', doc)
+                    pieces = "<wbr/>".join([char * 20] * 7)
+                    self.assertIn(pieces, doc)
+                    self.assertEqual(max(_runs(doc, char)), 20)
+
+    def test_short_text_has_no_break_point(self):
+        doc = _render(_receipt())
+        self.assertNotIn("<wbr", doc)
+        self.assertIn('<bdi dir="ltr">TRX-88123</bdi>', doc)
+        self.assertIn('<td class="meta-value">Bank Transfer</td>', doc)
+
+    def test_a_break_point_never_falls_inside_an_escaped_character(self):
+        data = _receipt()
+        data.update(reference_no="<script>alert(1)</script>", mode_of_payment="&" * 25)
+        doc = _render(data)
+        self.assertEqual(verify_payment_receipt_layout(doc), [])
+        self.assertIn('<bdi dir="ltr">&lt;script&gt;alert(1)&lt;/sc<wbr/>ript&gt;</bdi>', doc)
+        self.assertIn("&amp;" * 20 + "<wbr/>" + "&amp;" * 5, doc)
+        self.assertNotIn("<script", doc)
+
+    def test_a_break_point_does_not_split_a_letter_from_its_mark(self):
+        value = "ب" * 19 + "بَ" + "ب" * 5  # the 20th letter carries a fatha
+        doc = _render({**_receipt(), "mode_of_payment": value})
+        self.assertIn("ب" * 19 + "بَ<wbr/>" + "ب" * 5, doc)
+
+    def test_markup_bidi_and_non_text_in_number_method_and_reference(self):
+        for path in (("name",), ("mode_of_payment",), ("reference_no",)):
+            with self.subTest(path=path, value="markup"):
+                doc = _render(_set(_full(), path, "<b>x</b>"))
+                self.assertEqual(verify_payment_receipt_layout(doc), [])
+                self.assertIn("&lt;b&gt;x&lt;/b&gt;", doc)
+                self.assertNotIn("<b>", doc)
+            for value in ("<script>alert(1)</script>",):
+                with self.subTest(path=path, value=value):
+                    doc = _render(_set(_full(), path, value))
+                    self.assertNotIn("<script", doc)
+                    self.assertIn("&lt;script&gt;", doc)
+            for value in ("TRX\u202e321", {"a": 1}):
+                with self.subTest(path=path, value=repr(value)):
+                    self.assertEqual(_code(self, _set(_full(), path, value)), "receipt_invalid")
+        doc = _render(_set(_full(), ("customer", "name"), "<b>x</b>"))
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", doc)
+        self.assertNotIn("<b>", doc)
+
+
+class TestMoneyFieldsMustBePresent(unittest.TestCase):
+    """Eldon item 7 (Medium): a record without the four money fields is refused, not read as 0."""
+
+    def test_each_missing_field_is_refused(self):
+        for key in ("deductions", "taxes", "total_taxes_and_charges", "difference_amount"):
+            with self.subTest(key=key):
+                data = _receipt()
+                data.pop(key)
+                self.assertEqual(_code(self, data), "receipt_invalid")
+
+    def test_each_field_set_to_none_is_refused(self):
+        for key in ("deductions", "taxes", "total_taxes_and_charges", "difference_amount"):
+            with self.subTest(key=key):
+                self.assertEqual(_code(self, {**_receipt(), key: None}), "receipt_invalid")
+
+    def test_empty_tables_and_exact_zeros_print(self):
+        for zero in (0, "0", "0.00", Decimal("0"), 0.0):
+            with self.subTest(zero=zero):
+                data = {**_receipt(), "total_taxes_and_charges": zero, "difference_amount": zero}
+                self.assertEqual(verify_payment_receipt_layout(_render(data)), [])
+
+
+class TestLockedLabels(unittest.TestCase):
+    """Eldon item 5 (Low): the title, the reference and its date are locked labels."""
+
+    def test_the_spec_locks_title_reference_and_reference_date(self):
+        labels = document_labels.ALL_LABELS
+        self.assertIn(labels["payment_receipt_title"][0], PAYMENT_RECEIPT_SPEC.labels["header"])
+        for key in ("payment_reference", "reference_date"):
+            self.assertIn(labels[key][0], PAYMENT_RECEIPT_SPEC.labels["payment"])
+
+    def test_a_changed_title_or_a_missing_locked_label_is_refused(self):
+        doc = _render(_receipt())
+        tax_title = document_labels.ALL_LABELS["uae_tax_invoice_title"][0]  # فاتورة ضريبية
+        self.assertTrue(verify_payment_receipt_layout(doc.replace("سند قبض", tax_title)))
+        for region, needed in PAYMENT_RECEIPT_SPEC.labels.items():
+            for label in needed:
+                with self.subTest(region=region, label=label):
+                    self.assertIn(label, doc)
+                    self.assertTrue(verify_payment_receipt_layout(doc.replace(label, "x")))
+
+    def test_an_empty_reference_still_prints_its_locked_label_with_a_dash(self):
+        data = _receipt()
+        data.update(reference_no="", reference_date=None)
+        self.assertEqual(verify_payment_receipt_layout(_render(data)), [])
+
+
+class TestLongTextStaysOnThePage(unittest.TestCase):
+    """#919 review H1 on the receipt: cards, header values and the footer wrap long text.
+
+    CI checks the rule is in the locked stylesheet; only a print (Chrome to A4 PDF, recorded in
+    the PR) shows that nothing runs past the page or over the other card.
+    """
+
+    def test_cards_header_values_and_footer_may_break_anywhere(self):
+        from change_engine.print_formats.document_layout import locked_document_css
+
+        self.assertIn(".party-card, .meta-value, .doc-footer { overflow-wrap: anywhere; }",
+                      locked_document_css())
+
+    def test_hostile_cards_still_pass_the_layout_check(self):
+        data = _full()
+        for party in ("seller", "customer"):
+            data[party].update(name=LONG_LATIN, name_ar=LONG_ARABIC, vat_number=LONG_LATIN)
+            data[party]["address"]["street"] = LONG_LATIN
+        data["name"] = LONG_LATIN
+        doc = _render(data)
+        self.assertEqual(verify_payment_receipt_layout(doc), [])
+        self.assertIn('<bdi dir="ltr">11,500.00 SAR</bdi>', doc)
+
+
 _DROP = object()
 
 

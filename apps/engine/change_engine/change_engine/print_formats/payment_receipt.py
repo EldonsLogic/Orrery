@@ -10,12 +10,25 @@ payment fields (``name``, ``docstatus``, ``payment_type``, ``party_type``, ``pos
 a local copy of its source; that they match the pinned engine version is UNVERIFIED until the
 wiring slice reads a real record.
 
-Like the receipt email (ERP-017) it states only what the posted payment says: the amount, its
-currency, the method and the reference. It names no invoice and says nothing about what is still
-owed or how the payment was applied (Q-840, Q-843 leave that open). Nothing is computed or
+It states only what the posted payment says: the amount, its currency, the method and the
+reference (the receipt email of ERP-017 shows the customer name, receipt number, payment date,
+amount and currency; method and reference are printed here in addition). It names no invoice
+and says nothing about what is still owed or how the payment was applied. Nothing is computed or
 converted (ADR-0031): ``paid_amount`` is printed as given, and it must equal ``received_amount`` in
 the same currency. Every case the receipt cannot show correctly is refused with a stable code
 (``PaymentReceiptRefused.code``), never printed half right.
+
+``deductions``, ``taxes``, ``total_taxes_and_charges`` and ``difference_amount`` must be present:
+a missing key or None is refused with ``receipt_invalid``, never read as zero (a list-style read
+of payments does not carry the child rows). A posted record read whole carries both tables as
+lists (empty when there are none) and both currency fields as numbers, 0 when unused (the engine
+stores currency fields as numbers that default to 0; UNVERIFIED in a real record until wiring), so
+None means the record was not read whole and is refused.
+
+Method and reference print with a break point (``<wbr/>``) after every 20 characters, so 140
+characters without a space wrap inside their cell instead of widening the block that holds the
+amount. Each piece is escaped before the break points are joined in, so a break never falls inside
+an escaped character, and never between a letter and its combining mark.
 
 The locked layout spec is ``PAYMENT_RECEIPT_SPEC`` here; registering it in
 ``document_layout.DOCUMENT_KINDS`` is left to the owner of that file. Its own labels are
@@ -31,7 +44,10 @@ Refusal reasons name the field, never the caller's value.
 
 The renderer reads no clock. Duties of the wiring slice (the caller):
 - load the record with the reader's own rights and pass only what it loaded;
-- pass as ``customer`` the card of the record's own ``party`` (this module cannot check that);
+- pass as ``seller`` the card of the payment's own ``company`` and as ``customer`` the card of
+  the record's own ``party`` (this module cannot check either);
+- pass amounts as Decimal or text, never as float (a float amount is refused with
+  ``receipt_invalid``; float zeros in the unused fields are read as zero);
 - pass ``site_today``, the site's current date in the site's time zone (the engine's own
   ``nowdate()``, which follows the site's time zone setting; UNVERIFIED until wiring), never the
   server clock. A payment dated after it is refused with ``receipt_date_in_future``.
@@ -40,6 +56,7 @@ The renderer reads no clock. Duties of the wiring slice (the caller):
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping
@@ -79,14 +96,17 @@ _POSTED = 1
 _INCOMING = "Receive"
 _CUSTOMER = "Customer"
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+_MONEY_FIELDS = ("deductions", "taxes", "total_taxes_and_charges", "difference_amount")
+_BREAK_EVERY = 20
 
 PAYMENT_RECEIPT_SPEC = _Spec(
     ("header", "seller", "buyer", "payment", "note", "footer"),
     {
-        "header": _ar("receipt_number", "payment_date"),
+        "header": _ar("payment_receipt_title", "receipt_number", "payment_date"),
         "seller": _ar("seller"),
         "buyer": _ar("customer"),
-        "payment": _ar("amount_received", "currency", "payment_method"),
+        "payment": _ar("amount_received", "currency", "payment_method", "payment_reference",
+                       "reference_date"),
         "note": _ar("receipt_not_tax_invoice"),
     },
 )
@@ -121,10 +141,13 @@ def _refuse_unshowable(data: Mapping[str, Any]) -> None:
     if data.get("paid_from_account_currency") != data.get("paid_to_account_currency"):
         raise PaymentReceiptRefused("receipt_currency_conversion_unsupported",
                                     "the payment converts between currencies")
-    if data.get("deductions") not in (None, []):
+    missing = [key for key in _MONEY_FIELDS if data.get(key) is None]
+    if missing:
+        raise PaymentReceiptRefused("receipt_invalid", "the record lacks " + ", ".join(missing))
+    if data.get("deductions") != []:
         raise PaymentReceiptRefused("receipt_deductions_unsupported",
                                     "the payment has deductions")
-    if data.get("taxes") not in (None, []) or _nonzero(data.get("total_taxes_and_charges")):
+    if data.get("taxes") != [] or _nonzero(data.get("total_taxes_and_charges")):
         raise PaymentReceiptRefused("receipt_taxes_unsupported", "the payment carries taxes")
     if _nonzero(data.get("difference_amount")):
         raise PaymentReceiptRefused("receipt_difference_unsupported",
@@ -132,9 +155,7 @@ def _refuse_unshowable(data: Mapping[str, Any]) -> None:
 
 
 def _nonzero(raw: Any) -> bool:
-    """True for anything but an absent value or an exact zero (a float zero counts as zero)."""
-    if raw is None or raw == "":
-        return False
+    """True for anything but an exact zero (a float zero counts as zero; None is refused before)."""
     if type(raw) is float:
         return raw != 0.0
     errors: list[str] = []
@@ -195,13 +216,26 @@ def _check_party(data: Mapping[str, Any], key: str) -> None:
         raise PaymentReceiptRefused("receipt_invalid", str(exc)) from None
 
 
+def _breakable(text: str) -> str:
+    """Escaped text with a ``<wbr/>`` after every 20 characters (marks stay on their letter)."""
+    pieces, piece = [], ""
+    for char in text:
+        if len(piece) >= _BREAK_EVERY and unicodedata.category(char) not in ("Mn", "Mc", "Me"):
+            pieces.append(piece)
+            piece = ""
+        piece += char
+    pieces.append(piece)
+    return "<wbr/>".join(_esc(p) for p in pieces)
+
+
 def _payment_region(amount: str, currency: str, method: str, reference: str,
                     reference_date: str) -> str:
     ar, en = _pair("amount_received")
     rows = _meta_rows([
         (_pair("currency"), _ltr(currency)),
-        (_pair("payment_method"), _esc(method) if method else _ltr("-")),
-        (_pair("payment_reference"), _ltr(reference or "-")),
+        (_pair("payment_method"), _breakable(method) if method else _ltr("-")),
+        (_pair("payment_reference"),
+         f'<bdi dir="ltr">{_breakable(reference)}</bdi>' if reference else _ltr("-")),
         (_pair("reference_date"), _ltr(reference_date or "-")),
     ])
     return (

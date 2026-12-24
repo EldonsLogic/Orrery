@@ -4,6 +4,7 @@ import importlib.util
 import io
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -27,7 +28,8 @@ class Names(unittest.TestCase):
     def test_compound_names_and_json_keys_are_seen(self):
         for line in (f'JWT_SECRET = "{V}"', f"DB_PASSWORD='{V}'", f'client_secret: "{V}"', f'"password": "{V}"',
                      f'"dbPassword": "{V}",', f'SECRET_KEY = "{V}"', f'cfg["API_TOKEN"] = "{V}"', f'token := "{V}"',
-                     f'"DB_PASSWORD" => "{V}"', f'aws.secret-access-key = "{V}"', f'PASSWORD_VALUE = b"{V}"'):
+                     f'"DB_PASSWORD" => "{V}"', f'aws.secret-access-key = "{V}"', f'PASSWORD_VALUE = b"{V}"',
+                     f'DB_PASS = "{V}"', f'"pass": "{V}"', f'credentials = "{V}"'):
             with self.subTest(line=line.replace(V, "...")):
                 self.assertTrue(labels(line))
 
@@ -39,7 +41,8 @@ class Names(unittest.TestCase):
     def test_words_and_code_are_not_secrets(self):
         for line in ("credentials: 'same-origin'", '"password": "Password"', 'ADMIN_PASSWORD="synthetic-root-pw"',
                      'token = load_token(path)', 'DB_PASSWORD="${DB_PASSWORD:?set it}"', 'DB_PASSWORD="$(cat file)"',
-                     f'DB_PASSWORD="changeme-{V}"', 'max_tokens = "4096-per-call"', 'token_count = "12345678a"'):
+                     f'DB_PASSWORD="changeme-{V}"', 'max_tokens = "4096-per-call"', 'token_count = "12345678a"',
+                     'bypass = "x86compatible"', 'f(kind="a", token=token2value)', '"?token={token1value}"'):
             with self.subTest(line=line):
                 self.assertEqual(labels(line), [])
 
@@ -47,11 +50,26 @@ class Names(unittest.TestCase):
         self.assertTrue(labels(f'TEST_DB_PASSWORD = "{V}"'))
 
 
+    def test_a_value_inside_a_longer_text_is_seen(self):
+        for line in (f'url = "https://h/x?token={V}"', f'q = "api_key={V}&x=1"', f'dsn = "Server=x;Password={V};Port=1"'):
+            with self.subTest(line=line.replace(V, "...")):
+                self.assertTrue(labels(line))
+
+    def test_a_long_line_is_read_to_its_end_and_in_time(self):
+        self.assertTrue(labels(" " * 25_000 + f'password = "{V}"'))
+        self.assertTrue(labels("x" * 25_000 + f' DB_PASSWORD = "{V}"'))
+        start = time.monotonic()
+        labels("password=" + "a" * 100_000, "a.yml")  # a check of the whole value took minutes
+        self.assertLess(time.monotonic() - start, 5)
+
+
 class Bare(unittest.TestCase):
     def test_bare_values_in_config_files_are_seen(self):
         for rel, line in ((".env.example", f"DB_PASSWORD={V}"), ("infra/a.yml", f"  password: {V}"),
                           ("infra/a.yaml", f"      - REDIS_PASSWORD={V}  # note"), ("x/run.sh", f"export API_KEY={V}"),
-                          ("infra/Dockerfile", f"ENV TOKEN={V}"), ("a/b.ini", f"client_secret = {V}")):
+                          ("infra/Dockerfile", f"ENV TOKEN={V}"), ("a/b.ini", f"client_secret = {V}"),
+                          ("docs/a.md", f"DB_PASSWORD={V}"), (".npmrc", f"//registry.example.com/:_authToken={V}"),
+                          ("infra/a.yml", f"  password: {V}\r")):
             with self.subTest(rel=rel):
                 self.assertTrue(labels(line, rel))
 
@@ -74,6 +92,16 @@ class Urls(unittest.TestCase):
 class Providers(unittest.TestCase):
     def test_a_cloud_key_file_is_seen(self):
         self.assertTrue(labels('"private_key": "-----BEGIN ' + 'PRIVATE KEY-----\\nMIIE"', "a.json"))
+
+    def test_each_provider_format_is_seen(self):
+        body = "aB3" * 14
+        for label, value in (("AWS access key", "AKIA" + "ABCDEFGH23456789"), ("GitHub token", "ghp_" + body),
+                             ("GitHub token", "github_pat_" + body + body), ("Slack token", "xoxb-" + body),
+                             ("Anthropic key", "sk-ant-" + body), ("OpenAI-style key", "sk-proj-" + body),
+                             ("Google API key", "AIza" + body[:35]), ("Stripe live key", "sk_live_" + body),
+                             ("signed token", f"eyJ{body}.eyJ{body}.{body}")):
+            with self.subTest(label=label):
+                self.assertIn(label, labels(f"see {value} here"))
 
 
 class Allowed(unittest.TestCase):
@@ -107,6 +135,21 @@ class Tree(unittest.TestCase):
             (Path(tmp) / ".env.example").write_text(f"DB_PASSWORD={V}\n", encoding="utf-8")
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(SCAN.main([]), 1)
+
+
+    def test_a_file_that_is_not_clean_text_is_scanned_too(self):
+        for data in (f"DB_PASSWORD={V}\n".encode() + b"\xff\n", f"DB_PASSWORD={V}\n".encode("utf-16"),
+                     f"DB_PASSWORD={V}\n".encode("utf-8-sig")):
+            with self.subTest(data=data[:4]), tempfile.TemporaryDirectory() as tmp, mock.patch.object(SCAN, "ROOT", Path(tmp)):
+                (Path(tmp) / ".env").write_bytes(data)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(SCAN.main([]), 1)
+
+    def test_a_file_that_cannot_be_read_fails(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(SCAN, "ROOT", Path(tmp)), \
+                mock.patch.object(Path, "read_bytes", side_effect=PermissionError("no")), redirect_stdout(io.StringIO()):
+            (Path(tmp) / "a.py").write_text("x = 1\n", encoding="utf-8")
+            self.assertEqual(SCAN.main([]), 2)
 
 
 class Commits(unittest.TestCase):
@@ -149,10 +192,30 @@ class Commits(unittest.TestCase):
         self.assertEqual(self.scan(self.base, head)[0], 1)
 
     def test_an_unknown_commit_fails(self):
-        self.assertNotEqual(self.scan("0" * 40, "HEAD")[0], 0)
+        self.assertEqual(self.scan("0" * 40, self.base)[0], 2)
+
+    def test_a_range_without_commits_fails(self):
+        for base, head in (("", ""), ("HEAD", "HEAD"), (self.base, self.base)):
+            with self.subTest(base=base, head=head):
+                self.assertEqual(self.scan(base, head)[0], 2)
+
+    def test_only_full_commit_ids_are_accepted(self):
+        self.commit("b.py", "y = 1\n")
+        self.assertEqual(self.scan(self.base, "HEAD")[0], 2)
+
+    def test_a_pull_request_cannot_mark_its_files_as_binary(self):
+        self.commit(".gitattributes", "* -diff\n*.py binary\n")
+        self.assertEqual(self.scan(self.base, self.commit("a.py", f'DB_PASSWORD = "{V}"\n'))[0], 1)
+
+    def test_a_zero_byte_a_space_or_a_rename_does_not_hide_a_file(self):
+        head = self.commit("my settings.env", f"\0\nDB_PASSWORD={V}\n")
+        self.assertEqual(self.scan(self.base, head)[0], 1)
+        self.git("mv", "my settings.env", "b c.env")
+        self.assertEqual(self.scan(head, self.commit("a.py", "x = 3\n"))[0], 1)
 
     def test_clean_commits_pass(self):
-        self.assertEqual(self.scan(self.base, self.commit("b.py", "y = 1\n"))[0], 0)
+        code, out = self.scan(self.base, self.commit("b.py", "y = 1\n"))
+        self.assertEqual((code, out.strip()), (0, "secret scan: 0 hit(s) in 1 commit(s)"))
 
 
 if __name__ == "__main__":

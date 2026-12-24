@@ -23,23 +23,25 @@ PATTERNS = [
     ("Anthropic key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
     ("OpenAI-style key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Stripe live key", re.compile(r"\b[sr]k_live_[A-Za-z0-9]{16,}")),
+    ("signed token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}")),
     ("password assignment", re.compile(r"""(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|token)\b\s*[:=]\s*["'][^"'\s$<{][^"'\s]{7,}["']""")),
 ]
 PLACEHOLDER = re.compile(r"(?i)(example|placeholder|changeme|your[_-]|xxxx|dummy|test|sample|redacted|<)")
 
-# INF-006: the last pattern above needs the bare word, so DB_PASSWORD, clientSecret, "password": and unquoted values
-# passed. These see them. Such names are common in code and tests, so the value must also look made by a machine or
+# INF-006: the last pattern above needs the bare word, so DB_PASSWORD, clientSecret, "password":, unquoted values and
+# "?token=..." passed. These see them. Such names are common in code and tests, so the value must also look made by a machine or
 # chosen as a password (LOOKS_REAL); a value of plain words under such a name still passes.
 _NAME = (r"(?<![A-Za-z0-9])[A-Za-z0-9_.-]{0,64}?"
-         r"(?:password|passwd|passphrase|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|token)(?:[_-]?(?:key|value))?")
+         r"(?:password|passwd|passphrase|(?<![A-Za-z])pass|pwd|credentials?|secret|api[_-]?key|access[_-]?key|private[_-]?key|token)(?:[_-]?(?:key|value))?")
 QUOTED = re.compile(rf"""(?i){_NAME}["']?\]?\s*(?::=|=>|[:=])\s*[bru]{{0,2}}(["'])(?P<value>[^"'\s$<{{][^"'\s]{{7,}})\1""")
-BARE = re.compile(rf"""(?i)^\s*(?:-\s+)?(?:(?:export|env|arg|set)\s+)?{_NAME}\s*[:=]\s*(?P<value>[^\s"'$<{{(\[*&#][^\s"'#]{{7,}})\s*(?:#.*)?$""")
+BARE = re.compile(rf"""(?i)^\s*(?:-\s+)?(?://[^\s=]{{1,200}}:)?(?:(?:export|env|arg|set)\s+)?{_NAME}\s*[:=]\s*(?P<value>[^\s"'$<{{(\[*&#][^\s"'#]{{7,}})\s*(?:#.*)?$""")
+INNER = re.compile(rf"""(?i)["'?&;]\s?{_NAME}=(?P<value>[^\s"'&;$<{{(\[*%\\][^\s"'&;<{{(\\]{{7,}})(?=["'&;\\])""")
 URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]{0,20}://[^\s/:@"'<>{}$]{0,64}:(?P<value>[^\s/@"'<>{}$]{6,})@""")
-CONFIG = re.compile(r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.(?:ya?ml|ini|cfg|conf|cnf|toml|properties|env|sh|bash)|Dockerfile[^/]*)$")
+CONFIG = re.compile(r"(?i)(?:^|/)(?:\.env[^/]*|[^/]*\.(?:ya?ml|ini|cfg|conf|cnf|toml|properties|env|sh|bash|md)|Dockerfile[^/]*|\.npmrc|\.pypirc)$")
 LOOKS_REAL = re.compile(r"[0-9].*[A-Za-z]|[A-Za-z].*[0-9]|[a-z][A-Z]|[!@#%^&*+=]")
-HINTS = ("passw", "passphrase", "pwd", "secret", "key", "token", "://", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_",
-         "github_pat_", "xox", "sk-", "aiza")
-MAX_LINE = 20_000
+HINTS = ("pass", "pwd", "secret", "credential", "key", "token", "://", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_",
+         "github_pat_", "xox", "sk-", "aiza", "k_live_", "eyj")
 
 # Made-up values in test files, each bound to its file and to the hash of its value: another value there is still a hit.
 # Never add a real secret here: rotate it (SECURITY.md).
@@ -49,6 +51,7 @@ ALLOWED = {
     ("components/compliance/country_pack/tests/vectors/signed_record_vectors.json", "f30854dba9e5b0d0"),
     ("infra/dev/docker/tests/test_ce_sec_005_real_bench_ci.py", "a0a546c73988eccd"),
     ("infra/dev/docker/tests/test_ce_sec_005_real_bench_ci.py", "be15cc6119dc9269"),
+    ("infra/dev/docker/tests/test_engine_entrypoint.py", "ba8dbfd0344ae8a2"),
     ("infra/dev/docker/tests/test_erp_031_real_bench_valuation.py", "bfbccf6cbe21931e"),
     ("infra/dev/docker/tests/test_erp_031_real_bench_valuation.py", "3bb187ccf921e8df"),
     ("infra/dev/docker/tests/test_inf_015_redis_auth.py", "9a8dcd172976099a"),
@@ -66,19 +69,19 @@ def findings(rel, line):
     low = line.lower()
     if not any(hint in low for hint in HINTS):
         return []
-    line = line[:MAX_LINE]
     hits = []
     for label, rx in PATTERNS:
         m = rx.search(line)
         if m and not (label == "password assignment" and PLACEHOLDER.search(m.group(0))):
             hits.append((label, m.group(0)))
     if not hits:
-        for label, rx in (("secret in a named value", QUOTED), ("secret in a named value", BARE), ("password in an address", URL)):
+        for label, rx in (("secret in a named value", QUOTED), ("secret in a named value", BARE),
+                          ("secret inside a text", INNER), ("password in an address", URL)):
             if rx is BARE and not CONFIG.search(rel):
                 continue
             for m in rx.finditer(line):
                 value = m.group("value")
-                if PLACEHOLDER.search(value) or (rx is not URL and not LOOKS_REAL.search(value)):
+                if PLACEHOLDER.search(value) or (rx is not URL and not LOOKS_REAL.search(value[:256])):
                     continue
                 hits.append((label, value))
     return [(label, value) for label, value in hits if (rel, digest(value)) not in ALLOWED]
@@ -89,6 +92,11 @@ def skipped(rel):
     return bool(set(path.parts) & SKIP_DIRS) or rel in SKIP_FILES or rel.startswith(SKIP_PREFIXES) or path.suffix.lower() in BIN_EXT
 
 
+def decode(data):
+    """Never gives up on a file: drops bad bytes, byte-order marks and zero bytes, so UTF-16 reads as plain text too."""
+    return data.decode("utf-8", "ignore").replace("\0", "").replace("\ufeff", "")
+
+
 def tree_lines():
     for p in ROOT.rglob("*"):
         if not p.is_file():
@@ -97,21 +105,26 @@ def tree_lines():
         if skipped(rel):
             continue
         try:
-            text = p.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+            text = decode(p.read_bytes())
+        except FileNotFoundError:  # removed while the scan ran
             continue
         for n, line in enumerate(text.splitlines(), 1):
             yield f"{rel}:{n}", rel, line
 
 
-def commit_lines(base, head):
-    """Lines added by each commit of base..head: a secret removed again by a later commit is still in the history."""
-    log = subprocess.run(["git", "-c", "core.quotePath=false", "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
-                          "--no-merges", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", f"{base}..{head}", "--"],
-                         cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8", "replace")
+def read_commits(base, head):
+    """The added lines of every commit of base..head. --text: a PR's own .gitattributes must not hide a file as binary."""
+    return decode(subprocess.run(
+        ["git", "-c", "core.quotePath=false", "log", "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+         "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", f"{base}..{head}", "--"],
+        cwd=ROOT, capture_output=True, check=True).stdout).split("\n")
+
+
+def commit_lines(log):
+    """A secret removed again by a later commit is still in the history, so each commit is read, not only the result."""
     commit = rel = ""
     in_hunk = False  # an added line may itself look like a header
-    for line in log.split("\n"):
+    for line in log:
         if line.startswith("commit "):
             commit, rel, in_hunk = line[7:16], "", False
         elif line.startswith("diff --git "):
@@ -128,19 +141,28 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--commits", nargs=2, metavar=("BASE", "HEAD"), help="scan the lines added by the commits of BASE..HEAD")
     args = ap.parse_args(argv)
-    hits = 0
+    hits, scope = 0, ""
     try:
-        for where, rel, line in commit_lines(*args.commits) if args.commits else tree_lines():
+        lines = tree_lines()
+        if args.commits:
+            if not all(re.fullmatch(r"[0-9a-f]{40}", commit) for commit in args.commits):
+                raise ValueError("BASE and HEAD must be full commit ids")
+            log = read_commits(*args.commits)
+            count = sum(line.startswith("commit ") for line in log)
+            if not count:
+                raise ValueError("there is no commit between BASE and HEAD")
+            lines, scope = commit_lines(log), f" in {count} commit(s)"
+        for where, rel, line in lines:
             for label, _ in findings(rel, line):
                 print(f"{where}: possible {label}")
                 hits += 1
-    except subprocess.CalledProcessError as exc:
-        print(f"secret scan: cannot read the commits: {exc.stderr.decode('utf-8', 'replace').strip()}")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"secret scan: cannot scan: {decode(getattr(exc, 'stderr', None) or b'').strip() or exc}")
         return 2
     if hits:
         print("A real secret: rotate it first (SECURITY.md); removing the line does not take it out of the history. "
               "A made-up one: put a word such as example, dummy or test in the value.")
-    print(f"secret scan: {hits} hit(s)")
+    print(f"secret scan: {hits} hit(s){scope}")
     return 1 if hits else 0
 
 

@@ -43,6 +43,11 @@ Codes `FDR-001` to `FDR-020` are listed in `approval.py` and explained in ADR-00
 - `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, both approvers and the time of the second approval. The seal covers the whole record. The store can seal an unchanged record again under a new key, so match older audit records by draft digest, approvers and approval time.
 - The draft folder and the model call key are bound to the draft digest. One sandbox root never holds two drafts of one approved version. After a refused reply, `attempt=2` asks the model again; the same attempt replays the stored reply for 24 hours.
 
+## Claims set by code
+`vet.unverified` sets five values in the manifest of every AI draft, for both parts, whatever the approved draft says: `storesPersonalData` true, `sendsDataToModels` false (an approved draft that says true is refused before the model is asked), `promotableToLibrary` false, `rtlVerified` false, and every test `blocking`. A model reply that holds `dataHandling` is refused.
+
+**`storesPersonalData` stays true until a person has read every field.** A visitor's name, a birth date or a photo looks like any other field to this code. Who may set it to false: the named reviewer who lifts the component above `tested` ([ADR-0034](../../../docs/decisions/ADR-0034-reviewed-level-needs-a-named-reviewer.md)). Where: in the component's `manifest.json`, in the pull request that brings the candidate into `components/`. Nothing in this folder can: promotion moves the reviewed files unchanged and refuses a manifest edited after the review (`PRM-003`).
+
 ## Who approves
 Only the BPL-016 pipeline approves: two different verified human reviewers, one of them a founder, neither of them the requester, drafter, submitter or an attester (Q-420). A third person reviews the draft: promotion refuses both approvers (`PRM-002`, `reviewer_is_approver`). This module has no approval path, and a model reply that claims one is refused as malformed.
 
@@ -57,4 +62,8 @@ Only the BPL-016 pipeline approves: two different verified human reviewers, one 
 - **What the host must do** (no host exists yet): wire the real store, key and principal; use one id per person across the store, the drafter, the reviewers and the founder list, or two accounts of one person count as two people and `reviewer_is_approver` never fires; never pass an agent as a human; keep the founder list current. After the second read a small window remains until the move; the result is still an unreviewed sandbox draft.
 
 Tests (fake model port, real BPL-016 pipeline): `../tests/factory/` (`test_drafting_approved_record.py`, `test_drafting.py`, `test_promotion.py`, `test_prompts.py`) and `../tests/factory_codegen/`, which runs the approval tests again on `draft_tests`.
-Run from the repo root: `uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest services/blueprint/tests/factory services/blueprint/tests/factory_codegen -q -p no:cacheprovider`
+Run from the repo root, one folder at a time (each has its own `conftest.py`, and pytest cannot load both when both folders are named in one command):
+```bash
+uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest services/blueprint/tests/factory -q -p no:cacheprovider
+uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest services/blueprint/tests/factory_codegen -q -p no:cacheprovider
+```

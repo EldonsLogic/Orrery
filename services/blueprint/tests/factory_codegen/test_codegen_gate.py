@@ -87,11 +87,12 @@ def test_only_a_third_person_promotes_drafted_tests(env, tmp_path, who, code, re
     assert audit[-1]["part"] == (None if code == P.NO_REVIEWER else "tests")
 
 
-def test_a_candidate_never_carries_a_claim_nobody_checked(env, tmp_path):
+@pytest.mark.parametrize("approved_says", [False, True])
+def test_a_candidate_never_carries_a_claim_nobody_checked(env, tmp_path, approved_says):
     def claim(rec):
         m = rec["draft"]["manifest"]
         m["i18n"]["rtlVerified"], m["tests"][0]["blocking"] = True, False
-        m["dataHandling"].update(storesPersonalData=True, promotableToLibrary=True)
+        m["dataHandling"].update(storesPersonalData=approved_says, promotableToLibrary=True)
     source, audit = T.store(), []
     out = S.go(env(source=source)[0], claim)
     assert out.status == "drafted", out.reason
@@ -101,7 +102,7 @@ def test_a_candidate_never_carries_a_claim_nobody_checked(env, tmp_path):
     for folder in (out.draft_dir, got.candidate_dir):
         m = json.loads((folder / "component" / "manifest.json").read_text(encoding="utf-8"))
         assert m["i18n"] == {"locales": ["ar", "en"], "rtlVerified": False} and all(t["blocking"] is True for t in m["tests"])
-        assert m["dataHandling"] == {"storesPersonalData": False, "sendsDataToModels": False, "promotableToLibrary": False}
+        assert m["dataHandling"] == {"storesPersonalData": True, "sendsDataToModels": False, "promotableToLibrary": False}
     approved = source.get(T.CR.RID)["draft"]["manifest"]
     assert approved["i18n"]["rtlVerified"] is True                                     # the record itself is not rewritten
 

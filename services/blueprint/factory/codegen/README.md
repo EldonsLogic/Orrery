@@ -18,7 +18,7 @@ out = Drafter(port, principal, sandbox_root, owner, audit, source).draft_tests(r
 - **Closed reply.** `{"files": [{path, content}]}`, no key twice, never repaired (`FGN-006`). Paths: the declared tests, `translations.json`, and at most `loader.py`, `__init__.py` and `tests/__init__.py` (`FGN-007`). Every declared test and the translations must be there (`FGN-011`).
 - **Translations.** Exactly `ar` and `en`, each with exactly the approved keys and a text for each.
 - **Hostile text** (`FGN-008`): control, bidi and other invisible characters, injection phrases, personal data, web addresses, secrets. **Forbidden text** (`FGN-009`): the same words as above. Both also read the translations as decoded text, so an escape hides nothing.
-- **The manifest is the approved one**, and the model never writes it. Four claims nobody has checked are set by code, by the same function as for a component (`vet.unverified`): right-to-left not verified, no personal data, not for the library, every test blocking.
+- **The manifest is the approved one**, and the model never writes it. What nobody has checked is set by code, by the same function as for a component (`vet.unverified`): right-to-left not verified, stores personal data, not for the library, every test blocking. Who may change it, and where: [factory README](../README.md#claims-set-by-code).
 
 Then `drafting.py` runs the static analysis (`FDR-013`). Nothing generated is run: that waits for INF-014.
 

@@ -34,7 +34,9 @@ def test_manifest_is_the_approved_one_never_the_models(env, tmp_path):
     drafter = env()[0]
     out = go(drafter)
     written = json.loads((out.draft_dir / "component" / "manifest.json").read_text(encoding="utf-8"))
-    assert written == drafter.source.get(T.CR.RID)["draft"]["manifest"] and written["certification"]["level"] == "draft"
+    approved = drafter.source.get(T.CR.RID)["draft"]["manifest"]
+    assert written == {**approved, "dataHandling": {**approved["dataHandling"], "storesPersonalData": True}}   # set by code
+    assert written["certification"]["level"] == "draft"
 
 
 def test_the_model_sees_identifiers_only(env):

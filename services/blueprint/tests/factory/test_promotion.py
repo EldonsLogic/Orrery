@@ -282,6 +282,17 @@ def test_promotion_works_after_the_record_was_sealed_again_under_a_new_key(made)
     assert s.get(T.CR.RID)["seal"] != old and p.promote(made[1], LATER).status == "promoted"
 
 
+def test_a_candidate_stores_personal_data_until_a_person_says_otherwise(made):
+    d, review, promoter = made
+    p, _ = promoter()
+    assert p.source.get(T.CR.RID)["draft"]["manifest"]["dataHandling"]["storesPersonalData"] is False   # not taken over
+    out = p.promote(review, LATER)
+    assert out.status == "promoted", out.reason
+    for folder in (d, out.candidate_dir):
+        m = json.loads((folder / "component" / "manifest.json").read_text(encoding="utf-8"))
+        assert m["dataHandling"] == {"storesPersonalData": True, "sendsDataToModels": False, "promotableToLibrary": False}
+
+
 @pytest.mark.parametrize("now,at", [("1999-01-01T00:00:00Z",) * 2, ("junk", None), (None, None)])
 def test_promotion_time_is_real_and_not_before_the_draft(made, tmp_path, now, at):
     p, audit = made[2]()

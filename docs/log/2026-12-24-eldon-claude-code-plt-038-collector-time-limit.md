@@ -65,3 +65,4 @@ PLT-038 stays `doing`. Before real collectors are connected:
 - a real lease store and a durable run ledger; the rest of the list in the scheduler docstring
 - no `ThreadPoolExecutor` inside a collector: the process waits for its threads when it exits
 - several tenants with hung or slow collectors add up (one provider that hangs for all of them), and the tick ends only after their last job; 16 tenants with four hung jobs each reach the limit for all. Running chains side by side, or a limit per provider, would remove this and is not built.
+- 2026-12-24, third push: added `test_a_tenant_with_many_shorter_jobs_cannot_stay_first` (green, red without `used +` in the order, green). Re-check at 2d8649bb by Claude Sonnet 5.6: RULES 42 PASS, one Low (the order had no test for the total time), closed here.

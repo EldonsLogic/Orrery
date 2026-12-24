@@ -222,6 +222,25 @@ def test_one_tenant_holds_up_another_by_one_limit_at_most(on, takes, night):
     assert len(waited) == 3 and LIMIT - 1 <= max(waited) < LIMIT + PATIENCE
 
 
+def test_a_tenant_with_many_shorter_jobs_cannot_stay_first(monkeypatch):
+    s, _, _ = _setup()
+    at, order = [0], []
+    monkeypatch.setattr(sc, "monotonic", lambda: at[0])
+
+    def job(who, takes):
+        def collect(ctx):
+            order.append(who)
+            at[0] += takes
+            return []
+        return collect
+    for n in range(5):
+        s.enrol("t1", f"b{n}", "R-PAY", job("t1", 59))
+    for n in range(3):
+        s.enrol("t2", f"b{n}", "R-PAY", job("t2", 60))
+    s.tick()
+    assert order == ["t1", "t2", "t1", "t2", "t1", "t2", "t1", "t1"]
+
+
 @pytest.mark.parametrize("where", ["list", "finding"])
 def test_an_answer_that_hangs_while_it_is_read_is_over_the_limit(where, night):
     s, _, alerts, hang = night()

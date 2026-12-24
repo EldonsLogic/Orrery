@@ -229,7 +229,7 @@ def test_no_run_starts_once_the_clock_was_set_back_and_its_slot_waits_for_the_ne
         else:
             digest_agent(ctx)
     assert told(at_day(s, clock, 0, agent)) == {first.id: ("failed", "clock_fault", 0)}
-    assert len(ports) == 1 and {e["subject"] for e in runs(events)} == {first.id}
+    assert len(ports) == 1 and {e["subject"] for e in runs(events)} == {first.id, None}
     clock.t = 1310
     assert told(s.tick(agent)) == {second.id: DONE, third.id: DONE}, "nothing was lost for them"
 

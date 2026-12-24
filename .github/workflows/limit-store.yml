@@ -1,0 +1,84 @@
+name: Shared limit store
+
+# SEC-009 (ADR-0156): the Valkey adapter keeps every rate limit, so its contract runs against real servers and may not
+# skip silently: REQUIRE_LIMIT_STORE=1 turns a missing server or package into a failure. A workflow of its own, only for
+# changes that can touch it, so no other job waits for it. Then about a minute of measurement, printed in the summary.
+on:
+  pull_request:
+    paths:
+      - "services/operate/runtime/**"
+      - "services/operate/tests/runtime/**"
+      - "services/operate/requirements-limit-store.txt"
+      - ".github/workflows/limit-store.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "services/operate/runtime/**"
+      - "services/operate/tests/runtime/**"
+      - "services/operate/requirements-limit-store.txt"
+      - ".github/workflows/limit-store.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: limit-store-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  limit-store:
+    name: Limit store on Valkey 9.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      valkey:
+        image: valkey/valkey:9.1.5@sha256:9ab374a75bc29ec827307db7fb922365ce1e0af211366a886cbf4cc1aa74d93b
+        env:
+          VALKEY_EXTRA_FLAGS: "--requirepass ci_throwaway_not_a_secret --maxmemory 64mb --maxmemory-policy noeviction"
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="valkey-cli -a ci_throwaway_not_a_secret ping"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=20
+      valkey-copy:
+        image: valkey/valkey:9.1.5@sha256:9ab374a75bc29ec827307db7fb922365ce1e0af211366a886cbf4cc1aa74d93b
+        env:
+          VALKEY_EXTRA_FLAGS: "--requirepass ci_throwaway_not_a_secret --maxmemory 64mb --maxmemory-policy noeviction"
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd="valkey-cli -a ci_throwaway_not_a_secret ping"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r services/blueprint/requirements.txt -r services/operate/requirements-limit-store.txt "pytest==9.2.0" "pydantic>=2"
+      - name: Where the servers are
+        run: |
+          {
+            echo "REQUIRE_LIMIT_STORE=1"
+            echo "LIMIT_STORE_PORT=6379"
+            echo "LIMIT_STORE_COPY_PORT=6380"
+            echo "LIMIT_STORE_PEER=valkey"
+            echo "LIMIT_STORE_COPY_PEER=valkey-copy"
+            echo "LIMIT_STORE_CONTAINER=${{ job.services.valkey.id }}"
+          } >> "$GITHUB_ENV"
+      - name: Contract and adapter tests (none may skip)
+        run: python3 -m pytest services/operate/tests/runtime/test_valkeystore.py -q -rs --durations=5
+      - name: Measure
+        run: |
+          python3 services/operate/tests/runtime/measure_limit_store.py > "$RUNNER_TEMP/measured.md" || FAILED=1
+          cat "$RUNNER_TEMP/measured.md"
+          cat "$RUNNER_TEMP/measured.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "${FAILED:-0}"

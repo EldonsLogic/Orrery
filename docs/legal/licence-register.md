@@ -100,6 +100,7 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 | **pydantic** | Models in services | MIT | Library. |
 | **pymysql** | Engine database client in tests and tools | MIT | Library. |
 | **asyncpg** | PostgreSQL driver of the regional AI budget store (PLT-011, ADR-0138) | Apache-2.0 | Library, pinned 0.32.0; [LICENSE](https://raw.githubusercontent.com/MagicStack/asyncpg/v0.32.0/LICENSE) and PyPI `license_expression` read 2026-12-19. No further dependency on Python 3.11+. |
+| **valkey** (`valkey-py`) | Client of the shared limit store (SEC-009, ADR-0156) | MIT | Library, pinned 6.2.0 in `services/operate/requirements-limit-store.txt`; [LICENSE](https://github.com/valkey-io/valkey-py/blob/main/LICENSE) and PyPI classifier read 2026-12-24. No further dependency on Python 3.11.3+. No host installs it yet. |
 | **anthropic** | AI provider library of the local demo host, only with `--ai` (WEB-062, ADR-0139) | Apache-2.0 | Library, pinned 2.23.0 in `services/studio/requirements-ai.txt`; licence read in the installed package metadata 2026-12-21. Not installed by default, in CI or in any shipped service. Its own dependencies (anyio, docstring-parser, httpx2, jiter, opentelemetry-api, pydantic, sniffio, truststore, typing-extensions) are not reviewed for shipping: do that before any hosted use. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |
 | **pypdf** | PDF reading and writing by Frappe in the engine image (INF-006) | BSD-3-Clause | Pinned 7.3.1 by wheel hash in `infra/dev/docker/Dockerfile`, over Frappe's own pin of 6.21.4, for GHSA-vxwm-8m4v-3m2w; `License-Expression` of the installed release, read 2026-12-23. |
@@ -150,6 +151,7 @@ Never installed in the engine image, vendored, or used as a base. AGPL-3.0 secti
 |---|---|---|---|---|---|
 | **MariaDB** | `mariadb` official Docker image | 11.4 | GNU GPL v2.0 | Primary relational database for engine tenant sites. | Standard server backend; isolated network in Docker (upgraded from EOL 10.6 under ERP-024). |
 | **Redis** | `redis` official Docker image | 7.2.7-alpine | BSD-3-Clause (source; counsel review pending) | Cache and background queue broker for Frappe bench. | The dev image is pinned by digest. [Upstream source licence](https://github.com/redis/redis/blob/7.2.7/COPYING), accessed 2026-11-11; image contents and legal interpretation remain UNVERIFIED (Q-15). |
+| **Valkey** | `valkey/valkey` image of the Valkey project | 9.1.5, pinned by digest in `.github/workflows/limit-store.yml` | BSD-3-Clause (source; counsel review pending) | Counts the shared chat limits (SEC-009, ADR-0156). Today in CI only. | Run as a server, unchanged; not distributed. [Upstream source licence](https://github.com/valkey-io/valkey/blob/unstable/COPYING), accessed 2026-12-24; the contents of the image are UNVERIFIED, as for Redis (Q-15). |
 
 ### 3b. CI tools (not shipped)
 

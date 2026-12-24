@@ -1,0 +1,2 @@
+# Client of the shared limit store (SEC-009, ADR-0156). MIT, no dependency on Python 3.11.3+. No host installs it yet.
+valkey==6.2.0

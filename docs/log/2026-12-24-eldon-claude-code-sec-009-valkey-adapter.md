@@ -1,0 +1,34 @@
+# Session log: sec-009-valkey-adapter
+
+Date: 2026-12-24
+Author: eldon
+Tool and model: claude-code / Claude Opus 5.6 (claude-opus-5-6)
+Plan IDs: SEC-009
+
+## Summary
+The next slice of SEC-009, stacked on #1005: the choice of Valkey for the shared chat limits (ADR-0156, Proposed) and the adapter behind the `CounterStore` port, off by default, tested against real servers in CI.
+
+## Files touched
+- `services/operate/runtime/valkeystore.py` (new): the adapter and its one script. `requirements-limit-store.txt` (new): its client, `valkey` 6.2.0.
+- `services/operate/runtime/sharedlimit.py`: `StoreFault`, so that an adapter can give the log one fixed word, and "busy" keeps its meaning.
+- `services/operate/tests/runtime/test_valkeystore.py`, `measure_limit_store.py` (new).
+- `.github/workflows/limit-store.yml` (new): a job of its own, only for changes that can touch the store.
+- `docs/decisions/ADR-0156-valkey-for-the-shared-chat-limits.md` and its index row; `docs/security/chat-rate-limits.md` section 7; `docs/open-questions.md` (Q-562); `docs/PLAN.md` (row text); `services/operate/README.md`.
+- Licences: `scripts/licence_policy.json`, `docs/legal/licence-register.md`, `NOTICE.md`.
+
+## Decisions
+- ADR-0156. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+- The store's memory is tied to the server's run id and its count of thrown-out keys, both read inside the script, so a restart, a takeover, a restored backup and a wrong policy are noticed in the same step that counts.
+- The row stays `doing`: host wiring, number of servers, secret, alert and the load test on a host are left.
+
+## Lanes
+`services/operate/`, `docs/` and `scripts/` paths touched here are Eldon's or shared. Shared paths (`scripts/licence_policy.json`, `.github/workflows/limit-store.yml`, `docs/legal/`, `docs/decisions/`) need the partner's review, as `scripts/lanes.json` says.
+
+## Course of the work
+- Two defaults of the client library had to be turned round: over TLS it does not compare the server's name with the certificate, and its errors name the address. Both have a test.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+The partner's yes to ADR-0156, the security review by a different model (RULES 42), then the host wiring under SEC-009.

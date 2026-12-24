@@ -6,7 +6,7 @@ answer cannot be true, this server decides alone with its share: every limit div
 rounded down, so all shares together stay within the limit. Hits admitted alone are owed to the store and handed
 over when it is back. A refusal the store gave holds until the time it named, so a flood of refused calls stays off
 the store, and one tenant can hold only a few of the calls in flight. Callers see `RateLimiter.admit` and its refusals
-unchanged. No cache product is chosen here: a host supplies the `CounterStore`."""
+unchanged. A host supplies the `CounterStore`; `valkeystore.py` is the one for Valkey (ADR-0156)."""
 from __future__ import annotations
 
 import hashlib
@@ -54,6 +54,15 @@ class StoreReply:
     recorded: bool    # the hit is counted in every window (False: in none)
     memory_s: float   # for how long the store has forgotten nothing: 0 after a restart, a failover or a restored copy
     counts: tuple     # per window (hits in it now, seconds until a place is free or 0.0 when there is one)
+
+
+class StoreFault(Exception):
+    """Why an adapter has no answer. `reason` is one fixed word for the log, never an address, a key or the server's own
+    words. "busy": the call found no way to a store that may be fine."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class CounterStore(Protocol):
@@ -272,7 +281,7 @@ class SharedRateLimiter(RateLimiter):
                 return _Answer(reply, asked, owed)
             return self._no_answer("bad_answer")
         except Exception as exc:
-            return self._no_answer(type(exc).__name__)
+            return self._no_answer(exc.reason if isinstance(exc, StoreFault) else type(exc).__name__)
 
     def _no_answer(self, why: str) -> _Answer:
         with self._lock:

@@ -25,6 +25,10 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 - Load measurement, on a busy laptop, 30 streams, 5 ms per outside call. First run, with 8 shared threads: one of five cells failed. While one tenant's identity service hung, the other tenants waited 4.30 s (95 of 100 events; the limit is 4 s). Its ten streams held every shared thread. With 16 threads all five cells pass; the same figure is 2.30 s. The limit was not changed.
 - Each of 17 guards of this part, the thread count and the sum of the time limits taken out once: every one turns a test red.
 
+## After the first push
+- The question what the audit log keeps of the repeated identity checks is answered from Eldon's side on Eldon's general word; the partner's yes is pending (ADR-0097 item 11, with the exact words). Built here: a stream counts the checks that say yes again and records one number per person, screen and minute; openings and refusals stay single records.
+- services/control-plane/identity/service.py, audit.py: `verify_customer_token(repeated=...)` and `record_repeated`. services/operate/agui/ports.py, updates.py, streaming.py: the count, and a stream that is left writes its last number off the event loop. Tests: test_updates_checks.py and two in the identity suite.
+
 ## Tokens or cost
 Unknown.
 

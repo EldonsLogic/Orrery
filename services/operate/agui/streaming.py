@@ -22,7 +22,7 @@ class UpdatesStream:
     def __init__(self, gen, release, sleep, executor):
         """`executor` is a callable returning the thread pool, so no pool is made for synchronous use."""
         self._gen, self._release, self._sleep, self._executor = gen, release, sleep, executor
-        self._done = False
+        self._done = self._async = False
         self._step = None  # the future of a step running on the pool
 
     def __iter__(self):
@@ -40,7 +40,7 @@ class UpdatesStream:
             raise
 
     async def aiter(self):
-        loop = asyncio.get_running_loop()
+        loop, self._async = asyncio.get_running_loop(), True
         try:
             while not self._done:
                 run = contextvars.copy_context().run
@@ -61,9 +61,16 @@ class UpdatesStream:
         if step is not None and not step.done():  # the generator is executing: close when the step has ended
             step.add_done_callback(self._after_step)
             return
-        if not self._done:
-            self._done = True
-            self._release()
+        if self._done:
+            return
+        self._done = True
+        self._release()
+        if self._async:  # the generator writes its last audit record as it closes: not on the event loop
+            try:
+                self._executor().submit(self._gen.close)
+                return
+            except RuntimeError:  # the process is stopping and the pool takes no more work
+                pass
         self._gen.close()
 
     def _after_step(self, future):

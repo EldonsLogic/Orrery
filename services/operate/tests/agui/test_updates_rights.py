@@ -237,10 +237,10 @@ def world(make, tools):
             roles.held[tenant, who] = held
             return identity.issue_customer_token(who, tenant, mfa_satisfied=False, auth_time=T0).access_token
 
-        def stream(self, token, **kw):
+        def stream(self, token, polls=2, **kw):
             cfg = UpdatesConfig(feed=OutboxNotificationFeed(store, rights.resolve), surface_roles=rights.surface_roles,
                                 authorize=rights.authorize, cursor_key=KEY, **kw)
-            return updates(deps, cfg=cfg, token=token, data={"surfaces": ["hr", "board"]})
+            return updates(deps, cfg=cfg, token=token, data={"surfaces": ["hr", "board"]}, polls=polls)
 
     w = World()
     w.identity, w.roles, w.records, w.deps = identity, roles, rights._record, deps

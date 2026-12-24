@@ -183,9 +183,9 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
 
 def test_the_default_limits_together_stay_under_the_silence_the_web_client_accepts():
     """The longest way from one frame to the next: the pause, the screen map, the identity check, the feed, a full page,
-    and the last item of it (identity and record check, twice, and the audit of a refusal)."""
+    and the last item of it (identity and record check, twice, the audit of a refusal and a minute's count of checks)."""
     cfg = cfg_for(FakeFeed())
-    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 7 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
+    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
 
 
 def test_the_streams_of_one_tenant_cannot_hold_every_thread_the_streams_share(hang):

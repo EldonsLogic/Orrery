@@ -113,6 +113,12 @@ class UpdatesConfig:
         log.error("agui alert name=item_given_up tenant=%s", tenant_id)
         self._alerts.send("item_given_up", tenant_id)
 
+    def checks_not_recorded(self, tenant_id: str, minute: int, count: int, error: Exception) -> None:
+        """The number of a stream's repeated identity checks may be missing from the audit log: it is in this line."""
+        log.error("agui alert name=checks_not_recorded tenant=%s minute=%s count=%s error=%s", tenant_id, minute, count,
+                  type(error).__name__)
+        self._alerts.send("checks_not_recorded", tenant_id)
+
     def ask(self, kind: str, tenant_id: str, seconds: float, fn, *args):
         """An outside call under a time limit (`calls.py`). `CallRefused` is no answer: nothing may be shown on it."""
         try:
@@ -136,9 +142,51 @@ class UpdatesConfig:
 class _TimedVerifier:
     def __init__(self, cfg, verifier):
         self._cfg, self._verifier = cfg, verifier
+        # both or neither: a yes that is not recorded by itself must be counted
+        self.counts = all(callable(getattr(verifier, name, None)) for name in ("verify_again", "record_count"))
 
     def verify(self, token: str, tenant_id: str):
         return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, self._verifier.verify, token, tenant_id)
+
+    def verify_again(self, token: str, tenant_id: str):
+        again = self._verifier.verify_again if self.counts else self._verifier.verify
+        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, again, token, tenant_id)
+
+    def record_count(self, p, *args) -> None:
+        if self.counts:
+            self._cfg.ask("count", p.tenant_id, self._cfg.call_seconds, self._verifier.record_count, p, *args)
+
+
+class _Checks:
+    """The repeated identity checks of one stream that said yes, in one audit record per person, screen and minute
+    (ADR-0097 item 11). A number that cannot be written ends the stream, as a check that cannot be recorded does."""
+
+    def __init__(self, cfg, verifier, p, screens):
+        self._cfg, self._verifier, self._p, self._screens = cfg, verifier, p, sorted(screens)
+        self._minute = self._count = 0
+
+    def add(self) -> None:
+        minute, before = int(self._cfg.now()) // 60 * 60, (self._minute, self._count)
+        if minute == self._minute:
+            self._count += 1
+            return
+        self._minute, self._count = minute, 1
+        self._write(*before)
+
+    def close(self) -> None:
+        try:
+            self._write(self._minute, self._count)
+        except Exception:  # logged and alerted; the stream is over already
+            pass
+
+    def _write(self, minute: int, count: int) -> None:
+        if not count:
+            return
+        try:
+            self._verifier.record_count(self._p, self._screens, minute, count)
+        except Exception as exc:
+            self._cfg.checks_not_recorded(self._p.tenant_id, minute, count, exc)
+            raise
 
 
 class _TimedAuditor:
@@ -300,6 +348,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested = frozenset(surfaces)
+    checks = _Checks(cfg, deps.verifier, p, requested)
     waiting = [None, 0]  # the position held at, and the polls in a row that could not decide the item after it
 
     def read(call, *args):
@@ -313,11 +362,12 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
         try:
-            fresh = deps.verifier.verify(_bearer(headers), p.tenant_id)
+            fresh = deps.verifier.verify_again(_bearer(headers), p.tenant_id)
         except CallRefused:  # not a sign-out: the stream ends as failed, and the client comes back with its cursor
             raise
         except Exception:
             raise AuthFailure(401)
+        checks.add()
         if (fresh.tenant_id, fresh.subject, fresh.session_id) != (p.tenant_id, p.subject, p.session_id):
             raise AuthFailure(401)
         allowed = frozenset(_permitted(screens, fresh, requested))
@@ -457,5 +507,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     except Exception as exc:
         yield _error_frame(exc, locale, p, run_id, deps)
         return
+    finally:
+        checks.close()
     deps.auditor.run_event(p, run_id, "completed")
     yield ev.sse_frame(ev.run_finished(f"updates_{run_id}", run_id))

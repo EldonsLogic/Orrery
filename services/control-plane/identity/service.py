@@ -6,6 +6,7 @@ end user's request. Every decision is audited; every failure denies."""
 
 import hashlib
 import json
+import re
 import secrets
 import threading
 from contextlib import contextmanager
@@ -185,15 +186,28 @@ class IdentityService:
             return self._mint(m, mfa_satisfied is True, auth_time, secrets.token_urlsafe(16), now,
                               secrets.token_urlsafe(16))
 
-    def verify_customer_token(self, token, tenant_id) -> AccessClaims:
-        """`tenant_id` is the tenant this request is for (from the subdomain)."""
+    def verify_customer_token(self, token, tenant_id, *, repeated: bool = False) -> AccessClaims:
+        """`tenant_id` is the tenant this request is for (from the subdomain). `repeated`: an open stream asks again
+        about the token it was opened with. The check is the same and a refusal is recorded as always; a yes is not
+        recorded here, the caller counts it and hands the number to `record_repeated` (ADR-0097 item 11)."""
         with self.decision("token.verify", Realm.CUSTOMER, None, tenant_id) as ctx:
             claims = decode(token, self.customer, now=self.now(), tenant=tenant_id)
             ctx["subject"] = claims.subject
             m = self.active_membership(claims.subject, tenant_id)
             if m.session_version != claims.session_version:
                 raise IdentityError("IDN-009")
+            ctx["recorded"] = repeated is True
             return claims
+
+    def record_repeated(self, tenant_id, person_id, *, screen, minute, count) -> None:
+        """One record for the repeated checks of a person on a screen in one minute that said yes. `minute` is its
+        first second. Several records may name the same minute (one per stream): their sum is the number."""
+        if not (isinstance(screen, str) and re.fullmatch(r"[a-z_]{1,32}", screen) and _is_int(minute)
+                and minute >= 0 and minute % 60 == 0 and _is_int(count) and count > 0):
+            raise IdentityError("IDN-051")
+        self.audit.record(at=self.now(), action="token.verify.repeated", decision=ALLOW, code="OK",
+                          realm=Realm.CUSTOMER.value, subject=person_id, tenant=tenant_id,
+                          detail=f"screen={screen} minute={minute} count={count}")
 
     def refresh(self, refresh_token, tenant_id) -> TokenPair:
         """Rotate: each refresh token works once. A second use revokes the family."""

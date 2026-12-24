@@ -27,9 +27,10 @@ class FakeUpgradeStore:
 
     def stopped_after(self, schedule_id):
         first = self.schedules[schedule_id]
-        return any(s["createdAt"] >= first["createdAt"] and (s.get("rollback") is not None or (
-            s["state"], s.get("holdReason")) == ("held", "staff")) for i, s in self.schedules.items()
-            if i != schedule_id and (s["countryCode"], s["contentDigest"]) == (first["countryCode"], first["contentDigest"]))
+        return any((s.get("rollback") is not None or (s["state"], s.get("holdReason")) == ("held", "staff"))
+                   and (s.get("stoppedAt") is None or s["stoppedAt"] >= first["createdAt"])
+                   for i, s in self.schedules.items() if i != schedule_id
+                   and (s["countryCode"], s["contentDigest"]) == (first["countryCode"], first["contentDigest"]))
 
     def get_schedule(self, schedule_id):
         s = self.schedules.get(schedule_id)

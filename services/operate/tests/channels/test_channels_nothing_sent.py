@@ -208,8 +208,40 @@ def test_a_claim_that_cannot_be_given_back_is_logged_with_ids_only(caplog):
         assert send(r).reason == "audit_unavailable"
     (rec,) = [x for x in caplog.records if x.name == "seshna.channels"]
     assert rec.levelno == logging.CRITICAL and rec.exc_info is None and rec.stack_info is None
-    assert rec.getMessage() == ("channel claim not given back, the message will not be sent: "
+    assert rec.getMessage() == ("channel claim not given back, the message may never be sent: "
                                 "tenant=t1 event=evt-1 channel=whatsapp")
     assert secret not in caplog.text
     r.svc._audit, r.claims.release = audit, release
     assert send(r).reason == "duplicate" and r.calls == []
+
+
+def ended(r):
+    """The refusal reason of one send, or the type of what it raised. A plain `except`: a `KeyboardInterrupt` that the
+    test does not catch would stop the whole run instead of failing this test."""
+    try:
+        return send(r).reason
+    except BaseException as e:
+        return type(e)
+
+
+@pytest.mark.parametrize("log_error", [OSError, KeyboardInterrupt])
+@pytest.mark.parametrize("start_error", [MemoryError, SystemExit])
+def test_a_broken_log_does_not_lose_the_row_or_hide_the_exit(monkeypatch, start_error, log_error):
+    r = only("whatsapp")
+    monkeypatch.setattr(service_mod, "Thread", dead(start_error))
+    r.claims.release = raiser(OSError)
+    monkeypatch.setattr(service_mod._LOG, "filters", [raiser(log_error)])
+    exits = [e for e in (start_error, log_error) if not issubclass(e, Exception)]
+    assert ended(r) == (exits[0] if exits else "adapter_failed")  # the first exit met is the one that goes up
+    assert claimed(r) and used(r) == 0 and not r.svc._in_flight
+    assert r.outcomes("whatsapp") == ["attempt", "adapter_failed"]
+
+
+@pytest.mark.parametrize("stop, end", [(OSError, "audit_unavailable"), (SystemExit, SystemExit)])
+def test_a_broken_log_does_not_replace_what_stopped_the_attempt_audit(monkeypatch, stop, end):
+    r = only("whatsapp")
+    exit_at_the_attempt_row(r, stop)
+    r.claims.release = raiser(OSError)
+    monkeypatch.setattr(service_mod._LOG, "filters", [raiser(RuntimeError)])
+    assert ended(r) == end
+    assert r.calls == [] and claimed(r) and used(r) == 0 and not r.svc._in_flight

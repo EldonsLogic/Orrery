@@ -19,7 +19,7 @@ class ChannelAdapter(Protocol):
     """`follows_redirects` must be the literal False, else the service refuses the adapter: a redirect would leave the
     checked host, so a 3xx answer is a failure. It is a declaration; each real adapter proves it with a test against a
     redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS. The service
-    checks names, not what they resolve to: the first real adapter also refuses loopback, private and link-local
+    checks names, not what they resolve to: each real adapter also refuses loopback, private and link-local
     addresses (owed, ADR-0143). HTTP libraries
     have timeout errors of their own that are no `TimeoutError`; each real adapter proves with a test that every one of
     them, and a connection lost after the request went out, is raised as `TimeoutError`. Any other error means that the

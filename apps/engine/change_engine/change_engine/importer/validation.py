@@ -35,7 +35,8 @@ OPENING_LINKS = {
     "Stock": (("item_code", "Item"), ("warehouse", "Warehouse")),
 }
 FORMULA = ("=", "+", "-", "@", "\t", "\r")
-SAFE_FORMAT_MARKS = frozenset({"\u200c", "\u200d", "\u200e", "\u200f", "\u061c"})
+# Q-556: these five marks are default-ignorable, so they are refused in codes and names alike.
+ARABIC_FORMAT_MARKS = frozenset({"\u200c", "\u200d", "\u200e", "\u200f", "\u061c"})
 # Unicode 15.0 Default_Ignorable_Code_Point ranges (DerivedCoreProperties.txt).
 DEFAULT_IGNORABLE_RANGES = (
     (0x00AD, 0x00AD),
@@ -59,9 +60,9 @@ DEFAULT_IGNORABLE_RANGES = (
 # Q-556: symbols that render blank yet are neither whitespace nor default-ignorable.
 # Non-exhaustive (UNVERIFIED completeness); unassigned, private-use and surrogate code points are refused too.
 BLANK_RENDERING = frozenset({"\u2800", "\U0001D159", "\uFFFC"})
-# Q-556: code twins compare after case folding, collapsing space runs and Arabic-Indic to ASCII digits.
+# Q-556: code twins compare after case folding, collapsing space runs and folding decimal digits
+# (every Unicode Nd digit, Arabic-Indic and Extended Arabic-Indic included) to ASCII.
 CODE_KEY_FIELDS = frozenset({"customer_code", "supplier_code", "item_code", "warehouse_name", "account_number"})
-ARABIC_INDIC_DIGITS = str.maketrans({chr(0x0660 + i): str(i) for i in range(10)})
 NAME_TEXT_FIELDS = frozenset({
     "customer_name", "customer_type",
     "supplier_name", "supplier_type",
@@ -127,11 +128,15 @@ def _is_default_ignorable(ch: str) -> bool:
     return any(lo <= code <= hi for lo, hi in DEFAULT_IGNORABLE_RANGES)
 
 
-def text(value, *, allow_format_marks: bool = False):
-    """Reject formula prefixes and disallowed control/format marks; retain exact spelling."""
+def text(value, *, name_field: bool = False):
+    """Reject formula prefixes, control and format marks; retain exact spelling.
+
+    Q-556: the five Arabic marks are refused in every field, names included.
+    Name fields differ only in accepting non-NFKC spelling (for example vocalised Arabic).
+    """
     if not isinstance(value, str) or not value or not value.strip():
         fail()
-    if not any(not c.isspace() and c not in SAFE_FORMAT_MARKS for c in value):
+    if not any(not c.isspace() and c not in ARABIC_FORMAT_MARKS for c in value):
         fail()
     if len(value) > 1024:
         fail("IMP-LIMIT")
@@ -141,9 +146,8 @@ def text(value, *, allow_format_marks: bool = False):
     if probe.startswith(FORMULA) or value.startswith(FORMULA):
         fail("IMP-FORMULA")
     for ch in value:
-        if ch in SAFE_FORMAT_MARKS:
-            if not allow_format_marks:
-                fail("IMP-SCHEMA")
+        if ch in ARABIC_FORMAT_MARKS:
+            fail("IMP-SCHEMA")
         elif ch in ("\t", "\n", "\r"):
             fail("IMP-SCHEMA")
         elif unicodedata.category(ch) in {"Cf", "Cc"}:
@@ -152,12 +156,11 @@ def text(value, *, allow_format_marks: bool = False):
             or any((ch.isspace() and ch != " ")
                    or ch in BLANK_RENDERING
                    or unicodedata.category(ch) in {"Co", "Cn", "Cs"}
-                   or (ch not in SAFE_FORMAT_MARKS and _is_default_ignorable(ch))
+                   or (ch not in ARABIC_FORMAT_MARKS and _is_default_ignorable(ch))
                    for ch in value)):
         fail("IMP-SCHEMA")
-    if allow_format_marks:
-        stripped = "".join(ch for ch in value if ch not in SAFE_FORMAT_MARKS)
-        if stripped != stripped.strip() or "  " in stripped:
+    if name_field:
+        if "  " in value:
             fail("IMP-SCHEMA")
     elif unicodedata.normalize("NFKC", value) != value:
         fail("IMP-SCHEMA")
@@ -196,9 +199,9 @@ def _key_field(entity, row):
 
 
 def _spelling(field, value):
-    """Exact spelling a link must match: names drop the five safe marks and compare in NFC."""
+    """Exact spelling a link must match: names compare in NFC, codes as stored."""
     if field in NAME_TEXT_FIELDS:
-        return unicodedata.normalize("NFC", "".join(c for c in value if c not in SAFE_FORMAT_MARKS))
+        return unicodedata.normalize("NFC", value)
     return value
 
 
@@ -207,7 +210,8 @@ def _key_value(field, value):
     if field in NAME_TEXT_FIELDS:
         return unicodedata.normalize("NFKC", _spelling(field, value))
     if field in CODE_KEY_FIELDS:
-        return re.sub(" +", " ", value.translate(ARABIC_INDIC_DIGITS)).casefold()
+        digits = "".join(str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c for c in value)
+        return re.sub(" +", " ", digits).casefold()
     return value
 
 
@@ -328,12 +332,17 @@ def master_context(rows, row_clears, lookup):
 
 
 def derived_rate(qty, amount, rate_precision):
-    """Q-551: unit rate derived from the stated line value, half up at the engine's rate precision.
+    """Q-551: unit rate derived from the stated line value at the engine's rate precision.
 
-    The engine's rate precision is UNVERIFIED until the bench run; callers pass it in.
+    Rounds half up (ADR-0033); the engine's rate precision and rounding are UNVERIFIED
+    until the bench run, so callers pass the precision in. No code calls this yet.
+    qty and amount must be finite Decimals (qty above zero, amount not negative).
     """
     if type(rate_precision) is not int or not 0 <= rate_precision <= 18:
         raise ValueError("rate_precision must be an int from 0 to 18")
+    if (type(qty) is not Decimal or type(amount) is not Decimal or not qty.is_finite()
+            or not amount.is_finite() or qty <= 0 or amount < 0):
+        fail("IMP-NUMBER")
     with localcontext(Context(prec=128)):
         rate = (amount / qty).quantize(Decimal(1).scaleb(-rate_precision), rounding=ROUND_HALF_UP)
     if amount and not rate:
@@ -431,7 +440,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                             fail()
                         clears.add(k)
                     else:
-                        row[k] = text(v, allow_format_marks=k in NAME_TEXT_FIELDS)
+                        row[k] = text(v, name_field=k in NAME_TEXT_FIELDS)
                 if not row:
                     fail()
                 key = business_key(entity, row)

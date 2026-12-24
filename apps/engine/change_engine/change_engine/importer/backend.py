@@ -16,6 +16,10 @@ from typing import Callable, ContextManager, Protocol
 from .errors import ImportFailure
 from .validation import MASTER_FIELDS, OPENING_FIELDS, canonical
 
+# Version of the business-key rules (Q-556 code folding and NFKC name keys). A store
+# holding records without this exact marker was keyed by other rules: fail closed.
+KEY_RULES_VERSION = "1"
+
 
 class ImportBackend(Protocol):
     """Trusted server dependency; no request may inject a backend or session.
@@ -61,6 +65,11 @@ class SQLiteImportBackend:
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
         self.conn.row_factory = sqlite3.Row
+        try:
+            self._check_key_rules()
+        except BaseException:
+            self.conn.close()
+            raise
         self.conn.executescript("""
             CREATE TABLE IF NOT EXISTS import_companies (
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, currency TEXT NOT NULL,
@@ -85,12 +94,19 @@ class SQLiteImportBackend:
                 tenant_id TEXT NOT NULL, company TEXT NOT NULL, batch_id TEXT NOT NULL,
                 source_digest TEXT NOT NULL, pending_plan_hash TEXT NOT NULL,
                 group_ids_json TEXT NOT NULL, confirmed_by TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS import_meta (
+                name TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS import_failures (
                 seq INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, batch_id TEXT NOT NULL,
                 plan_hash TEXT NOT NULL, code TEXT NOT NULL, user_id TEXT NOT NULL);
         """)
         # Older offline databases keep their journal; missing source evidence fails
         # closed on retries. Existing opening records are checked by claim_opening.
+        try:
+            self._stamp_key_rules()
+        except BaseException:
+            self.conn.close()
+            raise
         with self.transaction():
             batch_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(import_batches)")}
             if "source_digest" not in batch_cols:
@@ -127,6 +143,32 @@ class SQLiteImportBackend:
                        ON CONFLICT(tenant_id, company) DO UPDATE SET currency=excluded.currency""",
                     (tenant_id, company, currency),
                 )
+
+    def _key_rules_marker(self):
+        tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "import_meta" not in tables:
+            return None
+        row = self.conn.execute("SELECT value FROM import_meta WHERE name='key_rules'").fetchone()
+        return row[0] if row else None
+
+    def _check_key_rules(self):
+        """Refuse, before any write, a store keyed by other rules (records without the marker, or another version)."""
+        with self.transaction():
+            marker = self._key_rules_marker()
+            if marker is not None and marker != KEY_RULES_VERSION:
+                raise ImportFailure("IMP-RECOVERY")
+            tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if (marker is None and "import_records" in tables
+                    and self.conn.execute("SELECT 1 FROM import_records LIMIT 1").fetchone()):
+                raise ImportFailure("IMP-RECOVERY")
+
+    def _stamp_key_rules(self):
+        """Stamp a store that still has no records; recheck under the write lock (another writer may have run)."""
+        with self.transaction():
+            if self.conn.execute("SELECT 1 FROM import_records LIMIT 1").fetchone() is None:
+                self.conn.execute("INSERT OR IGNORE INTO import_meta VALUES ('key_rules', ?)", (KEY_RULES_VERSION,))
+            if self._key_rules_marker() != KEY_RULES_VERSION:
+                raise ImportFailure("IMP-RECOVERY")
 
     def identity(self) -> dict:
         """Resolve the trusted session; callback errors never grant permissions."""

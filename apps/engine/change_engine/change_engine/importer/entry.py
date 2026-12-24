@@ -7,6 +7,7 @@ evidence is recorded (Q-303, Q-554).
 from __future__ import annotations
 
 import json
+import math
 
 from .errors import ImportFailure
 from .validation import MAX_BYTES
@@ -14,6 +15,8 @@ from .validation import MAX_BYTES
 # Escaped JSON text can be longer than the decoded strings the importer bounds.
 MAX_BODY_BYTES = 4 * MAX_BYTES
 STAGES = frozenset({"validate", "preview", "confirm", "apply"})
+# A JSON number lexeme longer than this is refused before it is converted (no quadratic parse).
+MAX_NUMBER_CHARS = 60
 
 
 def _unique_pairs(pairs):
@@ -28,6 +31,22 @@ def _unique_pairs(pairs):
 
 def _no_constant(_name):
     raise ImportFailure("IMP-NUMBER")
+
+
+def _int(lexeme):
+    if len(lexeme) > MAX_NUMBER_CHARS:
+        raise ImportFailure("IMP-NUMBER")
+    return int(lexeme)
+
+
+def _float(lexeme):
+    """Keep JSON floats as floats (the importer refuses them later); refuse huge or non-finite ones now."""
+    if len(lexeme) > MAX_NUMBER_CHARS:
+        raise ImportFailure("IMP-NUMBER")
+    value = float(lexeme)
+    if not math.isfinite(value):
+        raise ImportFailure("IMP-NUMBER")  # e.g. 1e400 overflows to inf
+    return value
 
 
 def load_batch(body) -> dict:
@@ -45,7 +64,8 @@ def load_batch(body) -> dict:
     else:
         raise ImportFailure("IMP-SCHEMA")  # already parsed, e.g. a framework dict
     try:
-        source = json.loads(body, object_pairs_hook=_unique_pairs, parse_constant=_no_constant)
+        source = json.loads(body, object_pairs_hook=_unique_pairs, parse_constant=_no_constant,
+                            parse_int=_int, parse_float=_float)
     except ImportFailure:
         raise
     except RecursionError:
@@ -54,6 +74,11 @@ def load_batch(body) -> dict:
         raise ImportFailure("IMP-SCHEMA") from None
     if type(source) is not dict:
         raise ImportFailure("IMP-SCHEMA")
+    try:
+        # A lone surrogate (e.g. a JSON "\ud800" escape) cannot be encoded as UTF-8.
+        json.dumps(source, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise ImportFailure("IMP-SCHEMA") from None
     return source
 
 

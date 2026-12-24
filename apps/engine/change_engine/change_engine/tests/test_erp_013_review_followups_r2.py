@@ -223,10 +223,10 @@ def test_cafe_nfd_lone_accepted_verbatim_and_nfd_vs_nfc_refused_as_imp_duplicate
     # Incoming NFC twin against stored NFD master gives IMP-DUPLICATE.
     refuses(importer, batch({"Customer": [{"customer_name": CAFE_NFC}]}, batch_id="cafe-stored-dup"), "IMP-DUPLICATE")
     assert backend.records("tenant-a", "Synthetic Trading") == before
-    # Non-NFC + safe mark twin also collides as IMP-DUPLICATE.
+    # Non-NFC twin of an account name also collides as IMP-DUPLICATE.
     refuses(importer, batch({"Account": [
         {"account_name": CAFE_NFC, "account_type": "Other"},
-        {"account_name": f"{CAFE_NFD}\u200f", "account_type": "Other"},
+        {"account_name": CAFE_NFD, "account_type": "Other"},
     ]}, batch_id="cafe-mark-dup"), "IMP-DUPLICATE")
 
 

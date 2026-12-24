@@ -123,8 +123,10 @@ up to 18 decimal places. Under Q-551 (a) the stated stock line value `amount` is
 authoritative and may be zero; a unit rate is not an input (`IMP-SCHEMA`). The
 comparison and preview sum stated line values exactly; nothing is rounded from
 `qty * rate`. `derived_rate(qty, amount, rate_precision)` derives the unit rate
-half up at the engine's rate precision and refuses a rate that rounds to zero
-for a nonzero value (`IMP-PRECISION`); the engine's rate precision and its own
+half up (ADR-0033) at the engine's rate precision and refuses a rate that rounds to zero
+for a nonzero value (`IMP-PRECISION`), a quantity of zero or below, a negative
+value and any input that is not a finite `Decimal` (`IMP-NUMBER`). No code calls
+it yet; slice B uses it when posting is built. The engine's rate precision and its own
 stock rounding stay UNVERIFIED until the bench run. The market accountant has
 not yet confirmed this rule (Q-551), so live use stays refused. Arithmetic
 uses up to 38 significant input digits and an independent 128-digit Decimal
@@ -139,8 +141,11 @@ comparison budget before its invocation (`IMP-LIMIT`); this conservative
 offline budget must be reassessed before live bulk import. Text starting with `=`, `+`, `-`, `@`, tab or carriage return is rejected (`IMP-FORMULA`) after
 NFKC detection-only normalization and leading Unicode whitespace/format/control
 removal. Embedded tabs, newlines and carriage returns fail with `IMP-SCHEMA`.
-Standard Arabic directional and joining marks (`\u200c`, `\u200d`, `\u200e`,
-`\u200f`, `\u061c`) are allowed only in name and free-text fields. Any other `Cf`
+The Arabic directional and joining marks (`\u200c`, `\u200d`, `\u200e`,
+`\u200f`, `\u061c`) are default-ignorable, so under Q-556 they are refused in
+every field, names included (`IMP-SCHEMA`), before anything is stored. A name
+pasted with such a hidden mark is refused; the person retypes the name without
+the hidden mark and uploads again. Any other `Cf`
 or `Cc` character anywhere in text — including `Cf` default-ignorables such as
 `U+200B` (ZWSP), `U+00AD` (SHY), `U+2060` (WJ), `U+FEFF` (BOM), `U+180E` and
 Unicode tag characters — is rejected with `IMP-FORMULA`. All text also refuses blank-rendering symbols that are neither whitespace nor
@@ -152,29 +157,32 @@ leading or trailing whitespace, any non-ASCII whitespace (including `U+3000`), n
 runs of internal ASCII spaces (`IMP-SCHEMA`; refuse, never repair). Names are
 **never modified** and non-`NFC` input (such as vocalised Arabic typed with
 shadda before fatha, combining hamza/madda, or NFD accents) is accepted verbatim;
-under Q-556 name-based master business keys strip the five safe marks and
-apply Unicode `NFKC` (names are never case folded), so canonically and
+under Q-556 name-based master business keys apply Unicode `NFKC` (names are never case folded), so canonically and
 compatibility-equivalent twins (fullwidth forms, Arabic presentation forms) are
 refused as `IMP-DUPLICATE` both within a batch and against stored masters while
 the stored value stays byte-identical to the input. Code keys (`customer_code`,
 `supplier_code`, `item_code`, `account_number`, and `warehouse_name`, which is
 treated as a code) compare after case folding, collapsing runs of spaces and
-mapping Arabic-Indic digits (`U+0660` to `U+0669`) to ASCII, so `C1`/`c1`,
-`X Y`/`X  Y` and `C12`/`C١٢` are twins. Extended Arabic-Indic digits (`U+06F0`
-to `U+06F9`) are not named in the answer and are not folded (open residual).
+folding every Unicode decimal digit (category `Nd`: Arabic-Indic `U+0660` to
+`U+0669`, Extended Arabic-Indic `U+06F0` to `U+06F9` and the digits of other
+scripts) to ASCII, so `C1`/`c1`, `X Y`/`X  Y` and `C12`/`C١٢`/`C۱۲` are twins.
+Superscript and circled digits are not decimal digits; they change under `NFKC`
+and stay refused (`IMP-SCHEMA`).
 A batch whose key spelling differs from the stored master with the same key
 is refused (`IMP-DUPLICATE`), never merged. Folding only finds twins: a link
-must spell the master's key exactly (names in `NFC` without the safe marks),
+must spell the master's key exactly (names in `NFC`),
 or it is refused (`IMP-REFERENCE`, or `IMP-SCHEMA` for a non-`NFKC` link).
-Storage keys changed again, so offline stores written before this change must
-be rebuilt (only synthetic offline stores exist). The importer accepts only exact built-in JSON
+The store carries a key-rule marker (`import_meta`, name `key_rules`). An empty
+store gets it when opened; a store that holds records without it, or with another
+version, is refused with `IMP-RECOVERY` when opened, before any write, and must be
+rebuilt (only synthetic offline stores exist). The importer accepts only exact built-in JSON
 types (`dict`, `list`, `str`, numbers, `None`); any subclass is refused with
 `IMP-SCHEMA` before it is copied, so a value cannot answer differently on a
 later read. Codes, account
 numbers, `warehouse_name`, link fields (including `customer_group`, `territory`,
 `supplier_group`, `item_group`, `stock_uom`, `parent_warehouse`,
 `parent_account` and opening detail links) and batch metadata (`tenant_id`,
-`company`, `batch_id`, `posting_date`, `currency`) refuse the five safe marks as
+`company`, `batch_id`, `posting_date`, `currency`) refuse the five marks above as
 well as leading or trailing whitespace, any non-ASCII whitespace, `U+2800`,
 non-`Cf` default-ignorable code points, and any value that changes under `NFKC`
 normalization (`IMP-SCHEMA`); it is UNVERIFIED whether the live engine strips
@@ -241,8 +249,10 @@ review evidence. ERP-013 remains `doing` pending review and live posting (Q-303)
 
 `entry.load_batch(body)` takes the raw request body (`bytes` or `str`) only and
 returns plain `json.loads` output (Q-303). It refuses an already parsed object
-such as a framework dict, duplicate JSON keys, `NaN`/`Infinity`, invalid UTF-8,
-a body over 8,000,000 bytes and nesting deep enough to exhaust recursion.
+such as a framework dict, duplicate JSON keys, `NaN`/`Infinity`, a number that
+overflows to infinity or is longer than 60 characters (`IMP-NUMBER`), a lone
+surrogate escape (`IMP-SCHEMA`), invalid UTF-8, a body over 8,000,000 UTF-8 bytes
+and nesting deep enough to exhaust recursion.
 `entry.call(importer, stage, body, ...)` runs one stage on it. No engine endpoint
 calls it yet; production wiring stays refused until the bench evidence is
 recorded and ADR-0039 is Accepted.

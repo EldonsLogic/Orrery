@@ -20,8 +20,16 @@ Keep validation/preview pure and inject a server-owned `ImportBackend` into the
 importer. Never expose role or backend selection in input. Apply authenticates a
 human for the exact tenant/company, checks the approved hash, and writes records
 and a unique tenant/batch journal in one backend transaction. All financial sums
-use bounded exact Decimal arithmetic; stock comparison uses ADR-0033 half-up
-rounding without changing source values. Canonical approval includes source
+use bounded exact Decimal arithmetic, and no source value is changed. Stock
+follows the Q-551 answer (option a): the stated line value at currency precision
+is authoritative and is compared and summed exactly, never recomputed from a
+quantity and a rate; the importer refuses a line value that is not at currency
+precision (more decimal places than the currency allows, trailing zeroes
+included: `IMP-PRECISION`). The unit rate is derived from the stated line value
+at the engine's rate precision when posting is built. A helper (`derived_rate`,
+half-up rounding per ADR-0033) exists, but no code calls it yet. The market
+accountant confirms this rule before live use, and the engine's own rounding
+stays UNVERIFIED until the bench run. Canonical approval includes source
 report, context, rows and precision. The complete DSC-019 report is mandatory;
 quarantine and unresolved owner review block every write.
 

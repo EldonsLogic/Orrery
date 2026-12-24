@@ -147,11 +147,11 @@ def test_master_update_preserves_omissions_and_reports_explicit_clears(backend, 
 
 
 @pytest.mark.parametrize("mark", ["\u200e", "\u200f", "\u200c", "\u200d", "\u061c"])
-def test_arabic_text_keeps_directional_and_joining_marks(backend, mark):
+def test_arabic_names_refuse_directional_and_joining_marks(backend, mark):
     importer = OpeningImporter(backend)
     name = mark + "محمد" + mark + " أحمد"
-    apply(importer, batch({"Customer": [{"customer_name": name}]}))
-    assert backend.records("tenant-a", "Synthetic Trading")[0]["row"]["customer_name"] == name
+    refuses(importer, batch({"Customer": [{"customer_name": name}]}), "IMP-SCHEMA")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
     refuses(importer, batch({"Customer": [{"customer_name": mark + "＝1+1"}]}), "IMP-FORMULA")
 
 
@@ -215,19 +215,18 @@ def test_invisible_marks_refused_in_codes_accounts_links_and_batch_id(backend):
     ar_acct_bad = batch()
     ar_acct_bad["datasets"]["AR"][0]["account"] = "1100\u061c"
     refuses(importer, ar_acct_bad, "IMP-SCHEMA")
-    # Name-only masters differing only by an invisible mark collide as duplicates.
+    # A name-only master twin carrying an invisible mark is refused by the mark (Q-556).
     refuses(importer, batch({"Customer": [
         {"customer_name": "Acme"},
         {"customer_name": "Acme\u200f"},
-    ]}), "IMP-DUPLICATE")
+    ]}), "IMP-SCHEMA")
 
 
-def test_alm_allowed_in_names_and_embedded_tab_is_schema_error(backend):
+def test_alm_refused_in_names_and_embedded_tab_is_schema_error(backend):
     importer = OpeningImporter(backend)
     name = "\u061cمحمد\u061c أحمد"
-    apply(importer, batch({"Customer": [{"customer_name": name, "territory": "الرياض"}]}))
-    stored, = backend.records("tenant-a", "Synthetic Trading")
-    assert stored["row"]["customer_name"] == name
+    refuses(importer, batch({"Customer": [{"customer_name": name, "territory": "الرياض"}]}), "IMP-SCHEMA")
+    assert backend.records("tenant-a", "Synthetic Trading") == []
     refuses(importer, batch({"Customer": [{"customer_name": "\u061c＝1+1"}]}), "IMP-FORMULA")
     refuses(importer, batch({"Customer": [{"customer_name": "Buyer\tName"}]}), "IMP-SCHEMA")
     refuses(importer, batch({"Customer": [{"customer_name": "\tBuyer"}]}), "IMP-FORMULA")

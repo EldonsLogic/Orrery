@@ -40,3 +40,15 @@ Unknown.
 
 ## Next step
 ERP-013 slice 2: Q-550 (a) multi-part opening claim (backend staging, one overall balance and reconciliation check, ADR-0046 claim text). Then B (live posting adapter) and C (bench evidence).
+
+## Fix round 1 on PR #922 (coordinator 226; Claude Opus 5.5, advisor consulted twice)
+Closes the round 1 review (H1, M1 to M4, L1, L2). No review from Eldon was on the PR when this round started.
+- Void: the earlier decision "the five safe Arabic marks stay allowed in names, pending a founder decision". The recorded Q-556 answer refuses any code or name with a default-ignorable symbol. ZWNJ, ZWJ, LRM, RLM and ALM are now refused in names as in codes (`IMP-SCHEMA`), before anything is stored. Names still accept non-NFC spelling (vocalised Arabic) and keep the double-space rule.
+- Void: the earlier decision "Extended Arabic-Indic digits are not folded". Code keys now fold every Unicode decimal digit (category Nd) to ASCII; superscript and circled digits stay refused by the NFKC check.
+- M1: the offline store carries a key-rule marker (`import_meta`, `key_rules` = 1). A store with records and no marker, or with another marker, is refused with `IMP-RECOVERY` when opened, before any write. Only `import_records` counts as "records": the older legacy-migration tests (failures and distinct confirmations without records) keep passing.
+- M4: ADR-0045 (Proposed) now carries the full Q-551 answer; status and approvals unchanged.
+- L1: `entry.load_batch` refuses non-finite and over-long (more than 60 characters) numbers (`IMP-NUMBER`) and lone surrogates (`IMP-SCHEMA`). L2: `derived_rate` refuses qty zero or below, a negative amount and any non-Decimal or non-finite input (`IMP-NUMBER`).
+- Older tests: 17 failed after the H1 change, as the reviewer counted. Flipped those whose purpose was "marks allowed"; removed the mark from incidental fixtures and kept their assertions.
+- New test file `test_erp_013_review_fix1.py`, added to `.github/workflows/tests.yml`.
+- Tests: ERP-013 suites 592 passed. 19 deliberate breaks in a scratch copy, all caught.
+- Residuals not decided (Latin/Cyrillic look-alike codes, tatweel, case-only account names, warehouse_name as a code): one question row proposed to the coordinator as Q-946; open-questions.md not edited.

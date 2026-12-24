@@ -4,6 +4,7 @@ The real simulator plans, runs and compares; this module checks the month, turns
 the report into what a page shows. Postings the tool list keeps for a person stay held; `approved` posts exactly those."""
 from __future__ import annotations
 
+import copy
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal
@@ -21,6 +22,7 @@ MAX_POSTED = 10 ** 15                                         # minor units on o
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,63}")          # the tool list's own pattern for a record id
 QUANTITY = re.compile(r"[0-9]{1,15}(\.[0-9]{1,3})?")
 MONEY = re.compile(r"[0-9]{1,15}(\.[0-9]{1,2})?")
+MONEY_3 = re.compile(r"[0-9]{1,15}(\.[0-9]{1,3})?")           # a payment in a currency with three decimals
 RATE = re.compile(r"0(\.[0-9]{1,4})?")
 PERCENT = re.compile(r"100(\.0{1,2})?|[0-9]{1,2}(\.[0-9]{1,2})?")
 # Characters a name may not hold: control characters, line and paragraph separators, and the marks that turn text round.
@@ -125,7 +127,8 @@ def _order_reason(plan: dict, rules: list) -> dict:
 
 
 def check_month(month, plan: dict) -> SimpleNamespace:
-    """Every part checked, then the month as the simulator's rows. Other keys are ignored; anything odd is refused."""
+    """Every part checked, then the month as the simulator's rows, with the own copy it read (`month`). Other keys are ignored; anything
+    odd is refused."""
     try:
         month = plain(month)
     except BuildStateError as exc:
@@ -168,7 +171,7 @@ def check_month(month, plan: dict) -> SimpleNamespace:
                 paid = by_id.get(d.get("against")) if isinstance(d.get("against"), str) else None
                 _need(paid and paid["kind"] in INVOICES and paid["party"] == party, where + " against")
                 doc["kind"] = shown = "payment_in" if paid["kind"] == "sales_invoice" else "payment_out"
-                amount = _number(d.get("amount"), MONEY, where + " amount")
+                amount = _number(d.get("amount"), MONEY_3 if EXPONENT[currency] == 3 else MONEY, where + " amount")
                 doc.update(total=to_minor(Decimal(amount), currency), against=d["against"])
                 rows.append({**base, "row": len(rows) + 1, "type": shown, "against": d["against"], "total": amount})
             else:
@@ -203,7 +206,7 @@ def check_month(month, plan: dict) -> SimpleNamespace:
             doc["partyName"] = people["out" if shown in ("purchase_order", "purchase_invoice", "payment_out") else "in"][party]
             by_id[d["id"]] = doc
     return SimpleNamespace(period=(period[0], period[1]), currency=currency, code=tax["code"], rate=rate, included=included, rows=rows,
-                           docs=by_id, orders=sum(len(docs.get(k, [])) for k in ORDERS))
+                           docs=by_id, month=month, orders=sum(len(docs.get(k, [])) for k in ORDERS))
 
 
 class StandIn(SimulatedPort):
@@ -248,6 +251,17 @@ def _mapping(tools: dict) -> dict:
                              "header": {"party": "supplier", "date": "invoice_date", "number": "supplier_invoice_number"},
                              "line": {"item": "item", "qty": "quantity", "unit_price": "unit_cost"}},
         "payment_in": paid("receive", "customer", "sales_invoice"), "payment_out": paid("pay", "supplier", "purchase_invoice")}
+
+
+def _in_coins(tools: dict, currency: str) -> dict:
+    """The tool list the month runs on. The plan writes every amount with two decimals, whatever its currency; where the coin has three, no
+    payment could settle an invoice, so there the amount of a payment may have three. The plan's own list stays as it is."""
+    if EXPONENT[currency] != 3:
+        return tools
+    tools = copy.deepcopy(tools)
+    for amount in (t["input_schema"]["properties"]["amount"]["properties"]["value"] for t in tools["tools"] if t["name"] == "payment.create"):
+        amount["pattern"] = amount["pattern"].replace("{1,2}", "{1,3}")
+    return tools
 
 
 def _expected(sample) -> dict:
@@ -317,6 +331,7 @@ def _warnings(view: dict, words) -> list:
 def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     """(month for the page, held postings, released ids in the order given)."""
     caller = {"user_id": "u_practice", "role_ids": sorted(r["id"] for r in plan["roles"])}
+    tools = _in_coins(tools, sample.currency)
     mapping = _mapping(tools)
     port = StandIn(tools, mapping, tax_rates={sample.code: sample.rate}, base_currency=sample.currency,
                    default_tax_code={k: sample.code for k in INVOICES})
@@ -329,8 +344,10 @@ def run_month(plan: dict, sample, tools: dict, digest: str, approved) -> tuple:
     _need(report["status"] == "completed", "run stopped")
     if any(s["outcome"] == "held" and s["stage"] == "create" for s in report["steps"]):   # no draft, so nothing to list or release
         raise PracticeError("PRACTICE-PLAN", "run: a draft waits for a person")
+    # what does not wait counts as entered, so a step the practice system refused, parked or left out stops the month
+    _need(all(s["outcome"] in ("ok", "held") for s in report["steps"]), "a document was not taken")
     drafts = {s["sourceId"]: s["recordId"] for s in report["steps"] if s["stage"] == "create"}
-    postings = {s["sourceId"].split(":", 2)[2]: s["sourceId"] for s in report["steps"] if s["outcome"] == "held" and drafts[s["sourceId"]]}
+    postings = {s["sourceId"].split(":", 2)[2]: s["sourceId"] for s in report["steps"] if s["outcome"] == "held"}
     waiting = sorted([i for i, d in sample.docs.items() if d.get("rules")] + list(postings), key=lambda i: sample.docs[i]["date"])
     if (not isinstance(approved, (list, tuple)) or len(approved) > MAX_DOCS or not all(isinstance(i, str) and i in waiting for i in approved)
             or len(set(approved)) != len(approved)):

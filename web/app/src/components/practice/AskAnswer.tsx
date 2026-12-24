@@ -53,7 +53,7 @@ function Row({ row }: { row: AskRow }) {
   const locale = useLocale();
   const name = (
     <>
-      {row.what} <bdi dir="ltr">{row.ref}</bdi>
+      {row.what} <bdi dir="ltr" className={styles.sum}>{row.ref}</bdi>
     </>
   );
   return (

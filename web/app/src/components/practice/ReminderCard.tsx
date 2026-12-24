@@ -35,7 +35,7 @@ function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
     <li className={styles.draft} aria-labelledby={id}>
       <span className={styles.label}>{label}</span>
       <h3 id={id} className={styles.answerTitle}>
-        {t.rich('draft', { name: inLocale(draft.partyName, locale), invoice: draft.invoice, doc: (chunks) => <bdi dir="ltr">{chunks}</bdi> })}
+        {t.rich('draft', { name: inLocale(draft.partyName, locale), invoice: draft.invoice, doc: (chunks) => <bdi dir="ltr" className={styles.sum}>{chunks}</bdi> })}
       </h3>
       <p className={styles.quiet}>
         <span>
@@ -50,7 +50,7 @@ function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
             payment: p.id,
             doc: (chunks) => (
               <Link href={recordHref('payment', p.id)}>
-                <bdi dir="ltr">{chunks}</bdi>
+                <bdi dir="ltr" className={styles.sum}>{chunks}</bdi>
               </Link>
             ),
           })}
@@ -179,7 +179,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
                 day: dayText(empty.next.dueDate, locale),
                 doc: (chunks) => (
                   <Link href={recordHref('sales_invoice', empty.next!.invoice)}>
-                    <bdi dir="ltr">{chunks}</bdi>
+                    <bdi dir="ltr" className={styles.sum}>{chunks}</bdi>
                   </Link>
                 ),
               })}

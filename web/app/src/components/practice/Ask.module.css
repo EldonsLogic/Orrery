@@ -170,6 +170,7 @@
   font-size: var(--text-caption-size);
 }
 
+/* An amount with its currency, or the number of a document: never over two lines. */
 .sum {
   white-space: nowrap;
 }

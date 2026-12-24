@@ -75,7 +75,7 @@ def _bench_ok(cmd):
 class TestERP003TenantProvisioning(unittest.TestCase):
     def test_01_valid_tenant_config_defaults(self):
         """Standard valid tenant_id defaults to SA (SAR), Arabic, .localhost domain, and developer_mode=False."""
-        cfg = TenantConfig(tenant_id="t_acme_corp")
+        cfg = TenantConfig(tenant_id="t_acme_corp", country="SA")
         self.assertEqual(cfg.tenant_id, "t_acme_corp")
         self.assertEqual(cfg.country, "SA")
         self.assertEqual(cfg.currency, "SAR")
@@ -97,18 +97,18 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         for bad_id in invalid_ids:
             with self.subTest(tenant_id=bad_id):
                 with self.assertRaises(ProvisioningError):
-                    TenantConfig(tenant_id=bad_id)
+                    TenantConfig(tenant_id=bad_id, country="SA")
         for not_str in (None, b"t_acme", 12345):
             with self.subTest(tenant_id=not_str):
                 with self.assertRaises(ProvisioningError):
-                    TenantConfig(tenant_id=not_str)
+                    TenantConfig(tenant_id=not_str, country="SA")
 
     def test_02b_valid_tenant_ids_are_stored_unchanged(self):
         """Valid ids keep their exact spelling; the default site label swaps `_` for `-` (ADR-0099 1.2)."""
         for good_id, site in (("t_abc", "t-abc.localhost"), ("t_" + "a" * 61, "t-" + "a" * 61 + ".localhost"),
                               ("t_a__b", "t-a--b.localhost"), ("t_0rg_9", "t-0rg-9.localhost")):
             with self.subTest(tenant_id=good_id):
-                cfg = TenantConfig(tenant_id=good_id)
+                cfg = TenantConfig(tenant_id=good_id, country="SA")
                 self.assertEqual(cfg.tenant_id, good_id)
                 self.assertEqual(cfg.site_name, site)
 
@@ -121,7 +121,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         ]
         for site in valid_sites:
             with self.subTest(valid_site=site):
-                cfg = TenantConfig(tenant_id="t_valid_tenant", site_name=site)
+                cfg = TenantConfig(tenant_id="t_valid_tenant", country="SA", site_name=site)
                 self.assertEqual(cfg.site_name, site)
 
         invalid_sites = [
@@ -143,7 +143,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         for bad_site in invalid_sites:
             with self.subTest(invalid_site=bad_site):
                 with self.assertRaises(ProvisioningError):
-                    TenantConfig(tenant_id="t_valid_tenant", site_name=bad_site)
+                    TenantConfig(tenant_id="t_valid_tenant", country="SA", site_name=bad_site)
 
     def test_03b_explicit_site_name_that_is_another_tenants_default_site_is_refused(self):
         """ERP-039 round 4 (RULES 42 M1): an explicit site name may not be another tenant's default site, in any case
@@ -152,16 +152,16 @@ class TestERP003TenantProvisioning(unittest.TestCase):
                          "t-beta-2.localhost", "t-frappe-co.localhost", "t-abc.localhost"):
             with self.subTest(site=bad_site):
                 with self.assertRaisesRegex(ProvisioningError, "default site of another tenant"):
-                    TenantConfig(tenant_id="t_beta", site_name=bad_site)
+                    TenantConfig(tenant_id="t_beta", country="SA", site_name=bad_site)
         # Lookalikes that are not hostnames at all are refused earlier, by the hostname rules.
         for bad_site in ("t_alpha.localhost", "t-аlpha.localhost", "t-alpha-.localhost", "t-alpha.localhost."):
             with self.subTest(site=bad_site):
                 with self.assertRaises(ProvisioningError):
-                    TenantConfig(tenant_id="t_beta", site_name=bad_site)
+                    TenantConfig(tenant_id="t_beta", country="SA", site_name=bad_site)
         for good_site in ("t-beta.localhost", "T-BETA.localhost", "t-alpha.example.test", "t-alpha.sub.localhost",
                           "t-alpha.localhost.sa", "acme-corp.localhost", "t-ab.localhost"):
             with self.subTest(site=good_site):
-                cfg = TenantConfig(tenant_id="t_beta", site_name=good_site)
+                cfg = TenantConfig(tenant_id="t_beta", country="SA", site_name=good_site)
                 self.assertEqual(cfg.site_name, good_site.lower())
 
     def test_04_other_input_validation_guards(self):
@@ -169,15 +169,15 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         with self.assertRaises(ProvisioningError):
             TenantConfig(tenant_id="t_tenant_us", country="US")
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="t_tenant_sa", apps=[])
+            TenantConfig(tenant_id="t_tenant_sa", country="SA", apps=[])
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="t_tenant_sa", apps=["erpnext; rm -rf /"])
+            TenantConfig(tenant_id="t_tenant_sa", country="SA", apps=["erpnext; rm -rf /"])
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="t_tenant_sa", db_name="bad-db-name")
+            TenantConfig(tenant_id="t_tenant_sa", country="SA", db_name="bad-db-name")
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="t_tenant_sa", db_host="mariadb;id")
+            TenantConfig(tenant_id="t_tenant_sa", country="SA", db_host="mariadb;id")
 
-        cfg = TenantConfig(tenant_id="t_tenant_sa")
+        cfg = TenantConfig(tenant_id="t_tenant_sa", country="SA")
         with self.assertRaises(ProvisioningError):
             TenantProvisioner(config=cfg, compose_project="bad project!")
         with self.assertRaises(ProvisioningError):
@@ -552,6 +552,18 @@ class TestERP003TenantProvisioning(unittest.TestCase):
 
         env_with_project = os.environ.copy()
         env_with_project["COMPOSE_PROJECT_NAME"] = "platform-test"
+        for no_country in (["t_doha_traders"], ["t_doha_traders", "", "", "--dry-run", "--json"]):
+            refused = subprocess.run(
+                ["bash", str(wrapper), *no_country],
+                env=env_with_project,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("no default", refused.stderr)
+            self.assertEqual(refused.stdout, "")
+
         dry_res = subprocess.run(
             ["bash", str(wrapper), "t_doha_traders", "QA", "", "--dry-run", "--json"],
             env=env_with_project,
@@ -897,18 +909,18 @@ class TestERP022RegionalSettings(unittest.TestCase):
             if "list-apps" in cmd:
                 return 0, json.dumps({"t-acme.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), ""
             return _bench_ok(cmd)
-        result = TenantProvisioner(TenantConfig(tenant_id="t_acme"), mariadb_root_password="x",
+        result = TenantProvisioner(TenantConfig(tenant_id="t_acme", country="SA"), mariadb_root_password="x",
                                    executor=executor).provision()
         self.assertEqual(result["regional_settings"]["after"], self.RIYADH)
         regional = calls.index(regional_settings_command("t-acme.localhost", "SA"))
         self.assertGreater(regional, max(i for i, c in enumerate(calls) if "set-config" in c))
-        plan = TenantProvisioner(TenantConfig(tenant_id="t_acme")).build_provisioning_plan()
+        plan = TenantProvisioner(TenantConfig(tenant_id="t_acme", country="SA")).build_provisioning_plan()
         self.assertEqual(plan["commands"]["regional_settings"], regional_settings_command("t-acme.localhost", "SA"))
 
     def test_provisioning_stops_unless_the_engine_reads_the_countrys_zone(self):
         kolkata = json.loads(_regional_report())
         kolkata["regional_settings"]["engine_time_zone"] = "Asia/Kolkata"
-        for rc, out in ((1, ""), (0, "OK"), (0, json.dumps(kolkata)), (0, _regional_report("AE"))):
+        for rc, out in ((1, ""), (0, "OK"), (0, json.dumps(kolkata)), (0, _regional_report("AE")), (1, _regional_report())):
             with self.subTest(rc=rc, out=out):
                 def executor(cmd, env_overrides=None, rc=rc, out=out):
                     if REGIONAL_SETTINGS_PY in cmd:
@@ -917,19 +929,31 @@ class TestERP022RegionalSettings(unittest.TestCase):
                         return 0, json.dumps({"t-acme.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), ""
                     return _bench_ok(cmd)
                 with self.assertRaisesRegex(ProvisioningError, "Regional settings failed"):
-                    TenantProvisioner(TenantConfig(tenant_id="t_acme"), mariadb_root_password="x",
+                    TenantProvisioner(TenantConfig(tenant_id="t_acme", country="SA"), mariadb_root_password="x",
                                       executor=executor).provision()
 
-    def _run_program(self, singles, defaults=None, conf=None, posted=False, commit_works=True, expected=""):
-        """Run REGIONAL_SETTINGS_PY against a stand-in frappe; the engine's zone is what a fresh connection reads."""
+    APPS = ["frappe", *DEFAULT_IN_SCOPE_APPS]
+    TABLES = {"Communication", "Email Queue", "Version", "Scheduled Job Log", "GL Entry", "Stock Ledger Entry",
+              "Employee Checkin", "Sales Order", "Timesheet"}
+
+    def _run_program(self, singles, defaults=None, conf=None, records=(), commit_works=True, expected="",
+                     tables=None, engine_zone=None, apps=None):
+        """Run REGIONAL_SETTINGS_PY against a stand-in frappe; the engine's zone is what a fresh connection reads.
+        `records` are the tables holding rows (a submittable doctype: submitted rows); the cached table list is stale
+        (empty), only a database read sees `tables`."""
         stored, pending, destroyed = dict(singles), {}, []
         dflt = dict(defaults if defaults is not None else singles)
         conf = {"country_code": "SA", "language": "ar"} if conf is None else conf
+        tables = {f"tab{t}" for t in (self.TABLES if tables is None else tables)}
 
         def sql(query, values=None):
             if "tabSingles" in query:
                 return [(f, v) for f, v in {**stored, **pending}.items()]
-            return [(1,)] if posted else []
+            name = query.split("`tab", 1)[1].split("`", 1)[0]
+            return [(1,)] if name in records else []
+
+        def get_tables(cached=True):
+            return [] if cached else sorted(tables)
 
         def commit():
             if commit_works:
@@ -938,12 +962,16 @@ class TestERP022RegionalSettings(unittest.TestCase):
 
         def set_default(key, value):
             dflt[key] = value
-        db = types.SimpleNamespace(sql=sql, commit=commit, table_exists=lambda doctype: True,
+        db = types.SimpleNamespace(sql=sql, commit=commit, get_tables=get_tables,
+                                   table_exists=lambda doctype, cached=True: f"tab{doctype}" in get_tables(cached),
                                    set_single_value=lambda doctype, field, value: pending.__setitem__(field, value),
                                    set_default=set_default, get_default=lambda key: dflt.get(key))
         fake = types.SimpleNamespace(
             init=lambda site, sites_path: None, connect=lambda: None, db=db, clear_cache=lambda: None, conf=conf,
-            utils=types.SimpleNamespace(get_system_timezone=lambda: stored.get("time_zone") or "Asia/Kolkata"),
+            get_installed_apps=lambda: list(self.APPS if apps is None else apps),
+            get_all=lambda doctype, filters, pluck: ["Sales Order", "Timesheet"],
+            utils=types.SimpleNamespace(
+                get_system_timezone=lambda: engine_zone or stored.get("time_zone") or "Asia/Kolkata"),
             destroy=lambda: (pending.clear(), destroyed.append(1)))
         out, error = StringIO(), None
         argv = ["-c", *regional_settings_command("t.localhost", expected)[-3:]]
@@ -956,7 +984,7 @@ class TestERP022RegionalSettings(unittest.TestCase):
         return stored, dflt, out.getvalue(), error
 
     def test_an_empty_site_gets_its_countrys_zone_and_reports_before_and_after(self):
-        stored, dflt, out, error = self._run_program(self.EMPTY)
+        stored, dflt, out, error = self._run_program(self.EMPTY, expected="SA")
         self.assertIsNone(error)
         self.assertEqual((stored, {k: dflt[k] for k in self.RIYADH}), (self.RIYADH, self.RIYADH))
         report = json.loads(out)["regional_settings"]
@@ -965,15 +993,15 @@ class TestERP022RegionalSettings(unittest.TestCase):
 
     def test_a_right_site_is_left_alone_and_an_owners_language_is_kept(self):
         right = {**self.RIYADH, "language": "en"}
-        stored, _dflt, out, error = self._run_program(right, posted=True)
+        stored, _dflt, out, error = self._run_program(right, records=self.TABLES)
         self.assertEqual((stored, error), (right, None))
         self.assertEqual(json.loads(out)["regional_settings"]["after"], right)
 
     def test_a_site_with_postings_is_refused_with_the_repair_it_needs(self):
         wrong = {**self.RIYADH, "time_zone": ""}
-        stored, _dflt, out, error = self._run_program(wrong, posted=True)
+        stored, _dflt, out, error = self._run_program(wrong, records=("GL Entry",))
         self.assertEqual((stored, out), (wrong, ""))
-        self.assertIn("has postings", error)
+        self.assertIn("holds records (GL Entry)", error)
         self.assertIn("time_zone: '' -> 'Asia/Riyadh'", error)
 
     def test_a_country_that_disagrees_with_the_site_config_or_no_country_is_refused(self):
@@ -986,11 +1014,45 @@ class TestERP022RegionalSettings(unittest.TestCase):
                 self.assertEqual((stored, out), (singles, ""))
                 self.assertIn("nothing was changed", error)
 
-    def test_a_right_site_with_postings_gets_only_its_lagging_defaults_repaired_and_reported(self):
-        stored, dflt, out, error = self._run_program(self.RIYADH, defaults={}, posted=True)
-        self.assertEqual((stored, error), (self.RIYADH, None))
-        self.assertEqual({k: dflt[k] for k in self.RIYADH}, self.RIYADH)
-        self.assertEqual(json.loads(out)["regional_settings"]["defaults_before"], self.EMPTY)
+    def test_every_kind_of_held_record_refuses_a_change_and_a_new_site_holds_none(self):
+        """Review M1: not only ledger rows; each of these alone stops the change, and nothing is written."""
+        wrong = {**self.RIYADH, "time_zone": "Asia/Kolkata"}
+        for table in ("Communication", "Email Queue", "Version", "Scheduled Job Log", "Employee Checkin",
+                      "Stock Ledger Entry", "Sales Order", "Timesheet"):
+            with self.subTest(table):
+                stored, dflt, out, error = self._run_program(wrong, records=(table,))
+                self.assertEqual((stored, dflt, out), (wrong, wrong, ""))
+                self.assertIn(f"holds records ({table})", error or "")
+        self.assertIsNone(self._run_program(self.EMPTY, expected="SA")[3])
+        # The app list is a cached default: a stale one never hides a counted table that exists.
+        for apps in ([], ["frappe"]):
+            with self.subTest(apps=apps):
+                stored, _dflt, out, error = self._run_program(wrong, records=("GL Entry",), apps=apps)
+                self.assertEqual((stored, out), (wrong, ""))
+                self.assertTrue(error)
+
+    def test_a_missing_table_of_an_installed_app_is_a_refusal_read_from_the_database(self):
+        """Review M2: the table list comes from the database (the cached one here is stale and empty)."""
+        wrong = {**self.RIYADH, "time_zone": ""}
+        stored, _dflt, out, error = self._run_program(wrong, records=("GL Entry",))
+        self.assertEqual((stored, out), (wrong, ""))
+        for table in ("GL Entry", "Version", "Employee Checkin"):
+            with self.subTest(table):
+                stored, _dflt, out, error = self._run_program(wrong, tables=self.TABLES - {table})
+                self.assertEqual((stored, out), (wrong, ""))
+                self.assertIn(f"no {table} table", error or "")
+
+    def test_a_site_with_records_keeps_its_defaults_and_an_empty_language_is_no_reason_to_refuse(self):
+        """Review L1: lagging defaults on a site with records are refused, not written. L2: there an empty language alone
+        neither refuses nor is filled; a site without records still gets it filled (a repair after a failed step 5)."""
+        stored, dflt, out, error = self._run_program(self.RIYADH, defaults={}, records=("Version",))
+        self.assertEqual((stored, dflt, out), (self.RIYADH, {}, ""))
+        self.assertIn("default time_zone: '' -> 'Asia/Riyadh'", error or "")
+        no_language = {**self.RIYADH, "language": ""}
+        stored, dflt, out, error = self._run_program(no_language, records=self.TABLES)
+        self.assertEqual((stored, dflt, error), (no_language, no_language, None))
+        stored, _dflt, _out, error = self._run_program(no_language)
+        self.assertEqual((stored, error), (self.RIYADH, None), "a site without records gets its empty language filled")
 
     def test_a_new_site_takes_the_configured_language_an_existing_one_keeps_its_own(self):
         english = {**self.RIYADH, "language": "en"}
@@ -1003,6 +1065,8 @@ class TestERP022RegionalSettings(unittest.TestCase):
         self.assertEqual(dflt["time_zone"], "Asia/Riyadh")
         _stored, _dflt, _out, error = self._run_program(self.EMPTY, commit_works=False)
         self.assertIn("did not stick", error or "")
+        _stored, _dflt, _out, error = self._run_program(self.RIYADH, engine_zone="Asia/Kolkata")
+        self.assertIn("the engine reads 'Asia/Kolkata'", error or "")
 
     def test_the_repair_mode_reports_old_and_new_and_creates_nothing(self):
         before = {**self.EMPTY, "country": "Saudi Arabia"}
@@ -1018,6 +1082,51 @@ class TestERP022RegionalSettings(unittest.TestCase):
         self.assertIn("Regional      : time_zone '' -> 'Asia/Riyadh'", out.getvalue())
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             cli_main(["--regional-settings-only", "t-acme.localhost", "--country", "AE"])
+
+    def test_a_missing_country_is_refused_before_anything_runs(self):
+        """Review M3: no default country; forgetting it never stamps Riyadh on a Cairo company."""
+        for extra in ([], ["--dry-run"]):
+            with self.subTest(extra), mock.patch("provision_tenant_site.subprocess.run") as run, \
+                    redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit) as ctx:
+                cli_main(["--tenant-id", "t_cairo_retail", "--compose-project", "platform-test", *extra])
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertIn("--country is required", err.getvalue())
+            run.assert_not_called()
+
+    def test_a_program_caller_must_name_the_country_too(self):
+        with self.assertRaisesRegex(ProvisioningError, "country is required"):
+            TenantConfig(tenant_id="t_cairo")
+
+    def test_a_time_zone_other_than_the_countrys_is_refused(self):
+        """Review L5: site_config and System Settings never get two different zones."""
+        self.assertEqual(TenantConfig(tenant_id="t_cairo", country="EG", time_zone="Africa/Cairo").time_zone,
+                         "Africa/Cairo")
+        with self.assertRaisesRegex(ProvisioningError, "not the zone of EG"):
+            TenantConfig(tenant_id="t_cairo", country="EG", time_zone="Asia/Riyadh")
+
+    def test_a_failure_after_the_site_exists_keeps_the_credentials_file(self):
+        """Review L4: the random admin password of a site that exists is kept (0600) and the message says where;
+        a failed new-site still leaves no file."""
+        def run(cmd, **_kwargs):
+            if REGIONAL_SETTINGS_PY in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "boom")
+            if "list-apps" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": self.APPS}), "")
+            failed_new_site = "new-site" in " ".join(cmd) and fail_new_site
+            return subprocess.CompletedProcess(cmd, 1 if failed_new_site else 0, *_bench_ok(cmd)[1:])
+        for fail_new_site in (False, True):
+            with self.subTest(fail_new_site=fail_new_site), tempfile.TemporaryDirectory() as tmp:
+                creds, out = Path(tmp) / "creds.json", StringIO()
+                with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
+                        mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "root"}), redirect_stdout(out):
+                    code = cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project", "platform-test",
+                                     "--credentials-file", str(creds), "--json"])
+                self.assertEqual(code, 1)
+                self.assertEqual(creds.exists(), not fail_new_site)
+                if not fail_new_site:
+                    self.assertEqual(stat.S_IMODE(os.stat(creds).st_mode), 0o600)
+                    self.assertTrue(json.loads(creds.read_text(encoding="utf-8"))["admin_password"])
+                    self.assertIn(f"credentials are kept in {creds}", json.loads(out.getvalue())["error"])
 
 
 if __name__ == "__main__":

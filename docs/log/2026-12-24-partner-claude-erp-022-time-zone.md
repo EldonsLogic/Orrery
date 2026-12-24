@@ -21,3 +21,14 @@ Unknown.
 
 ## Next step
 ERP-022: run `--regional-settings-only` on the run's site (owned by the Local testing thread) and decide its repair, since it has postings.
+
+## Round 1 fixes (#1029 review: M1 to M3, L1 to L5)
+- M1: the regional step counts held records, not only ledger rows: Communication, Email Queue, Version, Scheduled Job Log, GL Entry, Stock Ledger Entry, Employee Checkin and rows of any state in every submittable doctype; every such table that exists is counted, whatever the (cached) app list says. Left out: Error, Activity and Access Log, Route History (engine and session logs, pruned), and records that are not submittable (Event, ToDo, Comment, Task, Issue): a site holding only those is not refused, a known gap. A new site holds none of the counted rows: read at frappe v15.131.0 (a local engine image; the pin is v15.126.0): installs run with `in_install` set, which writes no Version; new-site leaves the scheduler off; no install hook of frappe, erpnext, hrms or change_engine inserts a counted row or a submittable document. Not measured on a bench: UNVERIFIED.
+- M2: tables come from `get_tables(cached=False)`; a missing table of an installed app, or an app list without frappe, is a refusal.
+- M3: `--country` has no default and is required with `--tenant-id`, refused before anything runs; `TenantConfig.country` has no default either (the test calls in test_erp_003 and test_erp_009 now pass it). Callers checked with `git grep`: the tests, the runbook and the isolation suite already pass it; `infra/dev/docker/provision_tenant.sh` still defaults to SA (`${2:-SA}`) and is outside this task's paths: named for the founders, not changed.
+- L1: a site that holds records is not changed at all, defaults included. L2: there an empty language alone neither refuses nor is filled; a site without records still gets an empty language filled.
+- L3: help text of `--regional-settings-only` says to run it with the scheduler paused and no one signed in, and that after company setup it usually only checks (setup leaves records).
+- L4: once `bench new-site` succeeded, a later failure writes the credentials file (0600) and the error names it and the two repair modes.
+- L5: a `TenantConfig.time_zone` other than the country's is refused.
+- Tests: test_erp_003 50 pass (7 new, one replaced); 18 fail against the round-0 script. test_erp_009 32 pass; infra/dev/docker/tests ERP-039 and ERP-031 113 pass. scan_secrets, check_repo_hygiene, check_docs OK. Author Claude Opus 5.5; one advisor call, whose six points were all applied.
+- M3, the last caller (Claude Opus 5.6, coordinator 262): `infra/dev/docker/provision_tenant.sh` put SA in when no country was named; it now refuses and says so. test_erp_003 runs it without a country and with an empty one: 50 pass, red on the old wrapper.

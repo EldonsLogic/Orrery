@@ -1783,3 +1783,6 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - #975 and #976 (CMP-046 slice 3): round 1 and RULES 42 PASS by Sonnet 5.5 (13:28Z), no Blocker or High; five Medium must close before the VAT file may be marked reviewed; one fix round next.
 - #970 (ERP-025 slice 8b): fix round 1 of 2 by Opus 5.5 done (ADR-0147, Proposed), main merged in, offline tests green; being pushed, then the fix-check.
 - Coordinator 251 retires at its context limit about 13:30Z; 252 carries on in this log.
+- 13:30Z: coordinator 252 (Claude Opus 5.6) started automatically (start 119 of 125). Delegated: the check of Eldon's last commit on #955 (Opus 5.5, RULES 42), the fix-check of #970 (Sonnet 5.5, RULES 42), and the BPL-027 bench rerun with slice 4 (#966) merged in (Opus 5.5; two files need a hand resolution: both sides added tests at the same place).
+- #975 and #976: main merged in locally; fix round 1 of 2 by Opus 5.5 is next (the five Medium and the Lows; the two open cards of the partner are not decided by the builder). #971: fix round 1 is finishing, push and fix-check are prepared.
+- Advisor (one call, Opus 5.5): the next BPL-033 slice starts from the bench branch, after the rerun, not from #966.

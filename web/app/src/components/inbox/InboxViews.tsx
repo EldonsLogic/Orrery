@@ -131,6 +131,8 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
 
 function Bubble({ message, name }: { message: Message; name: string }) {
   const { t, when } = useText();
+  /** The name of a template of our sample; anything else reads as it is stored. */
+  const templateName = (stored: string) => (t.has(`sample.${stored}`) ? t(`sample.${stored}`) : stored);
   const inbound = message.kind === 'inbound_message';
   const delivery = inbound ? undefined : deliveryOf(message.messageId);
   return (
@@ -146,7 +148,7 @@ function Bubble({ message, name }: { message: Message; name: string }) {
         <p className={own.text} dir="auto">{message.text}</p>
       ) : (
         <p className={own.text}>
-          {t.rich('template', { name: message.templateId ?? '', d: (chunks) => <bdi dir="ltr">{chunks}</bdi> })}
+          {t.rich('template', { name: templateName(message.templateId ?? ''), d: (chunks) => <bdi>{chunks}</bdi> })}
         </p>
       )}
       <p className={`${styles.muted} ${own.badges}`}>

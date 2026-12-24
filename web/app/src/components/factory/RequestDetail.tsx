@@ -7,6 +7,7 @@ import type { FactoryReviewPort } from '../../factory/port';
 import { asList, detailLines, plainText } from '../../factory/text';
 import type { ComponentRequestRecord } from '../../factory/types';
 import { ReviewActions } from './ReviewActions';
+import { useRequestName } from './requestName';
 import { StatusMark, type StatusMarkKind } from '../marks/StatusMark';
 import styles from './Factory.module.css';
 
@@ -21,7 +22,7 @@ function P({ v, max }: { v: unknown; max?: number }) {
 /** Identifiers and paths are code-like: always left to right. */
 function Code({ v }: { v: unknown }) {
   return (
-    <bdi dir="ltr" className={styles.code}>
+    <bdi dir="ltr" data-code className={styles.code}>
       {plainText(v, 200)}
     </bdi>
   );
@@ -40,6 +41,7 @@ type Props = { record: ComponentRequestRecord; reviewer: Reviewer; minTenants: n
 
 export function RequestDetail({ record: r, reviewer, minTenants, port, locale, onDone }: Props) {
   const t = useTranslations('console.factory');
+  const name = useRequestName(port)(r);
   const known = (ns: string, key: string | null | undefined) => (key && t.has(`${ns}.${key}`) ? t(`${ns}.${key}`) : null);
   const reasonText = (code: string | null | undefined) => known('reason', code) ?? <Code v={code} />;
   const d = r.draft;
@@ -53,8 +55,9 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
     <article className={styles.detail} aria-labelledby={`h-${r.id}`}>
       <header className={styles.block}>
         <h2 id={`h-${r.id}`} className={styles.recordTitle}>
-          <Code v={r.id} />
+          <bdi dir="auto" className={styles.plain}>{name}</bdi>
         </h2>
+        <p className={styles.id}><Code v={r.id} /></p>
         <p>
           {mark ? <><StatusMark status={mark} />{' '}</> : null}
           <Badge tone={statusTone(r.status)}>{known('status', r.status) ?? <Code v={r.status} />}</Badge>{' '}
@@ -198,7 +201,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                       <th scope="row"><Code v={f?.name} /></th>
                       <td><Code v={f?.type} /></td>
                       <td>{f?.required ? t('yes') : t('no')}</td>
-                      <td><P v={asList(f?.options).join(', ') || f?.target} max={300} /></td>
+                      <td data-code><P v={asList(f?.options).join(', ') || f?.target} max={300} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -305,12 +308,12 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
               {e.from ? (
                 <>
                   {' '}
-                  <Code v={e.from} /> {'→'} <Code v={e.to} />
+                  {known('status', e.from) ?? <Code v={e.from} />} {'→'} {known('status', e.to) ?? <Code v={e.to} />}
                 </>
               ) : null}
               {e.code ? <> {reasonText(e.code)}</> : null}
               {detailLines(e.detail).map((l, i) => (
-                <div key={i} className={styles.detailLine}>
+                <div key={i} data-code className={styles.detailLine}>
                   <P v={l} max={260} />
                 </div>
               ))}

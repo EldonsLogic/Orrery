@@ -16,7 +16,7 @@ from . import approved_plan, closed
 from .bank import WORDS, count_money, money_table
 from .build import STAND_IN, checked_output, make_tools
 from .month import ORDERS, _need, check_month, run_month
-from .splits import LIST, branch_names, split_tables
+from .splits import LIST, branch_names, late_count, split_tables
 from .stock import count_stock, stock_table
 from simulator.money import minor_to_str  # type: ignore  # noqa: E402
 
@@ -123,11 +123,12 @@ def _vat(books: _Books) -> dict:
 
 
 def _stock_figures(books: _Books) -> list:
-    """The value at cost price and the number of items in stock, for the plan's report and the department alike."""
+    """The value at cost price without VAT (the sum of the table's rows) and the number of items in stock, for the plan's report and the
+    department alike."""
     stock = books.stock
     if stock is None:
         return []
-    value = [_money(books, "inventory.stock_value", sum(n * stock.costs[i] for i, n in stock.totals.items()), False)] if stock.costs else []
+    value = [_money(books, "inventory.stock_value", sum(stock.values.values()), False)] if stock.values else []
     return value + [_count(books, "inventory.items_in_stock", sum(1 for n in stock.totals.values() if n), False)]
 
 
@@ -155,9 +156,8 @@ def _department_figures(books: _Books) -> dict:
         out["purchasing"] = figures
     if "item" in has and has.intersection(STOCK_ENTITIES):
         out["inventory"] = _stock_figures(books)
-        if books.stock and books.stock.levels:   # at the reorder level it is time to order
-            low = sum(1 for i, level in books.stock.levels.items() if books.stock.totals[i] <= level)
-            out["inventory"].append(_count(books, "inventory.low_stock_items", low, False))
+        if books.stock and books.stock.low is not None:
+            out["inventory"].append(_count(books, "inventory.low_stock_items", books.stock.low, False))
     if "sales_invoice" in has or "purchase_invoice" in has:
         figures = []
         if "sales_invoice" in has:
@@ -287,6 +287,8 @@ def _home(books: _Books) -> dict:
         if waiting:   # beside what is entered, so that a first visit does not read as no sales
             kpis[0]["waiting"] = money(books.net("sales_invoice", False))
             kpis[1]["waiting"] = money(sum(d["total"] for _, d in waiting))
+        if late := late_count(books, "finance.receivables_aging"):   # absent when nothing is late
+            kpis[1]["overdue"] = late
     kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
     cash = {}
     if books.money:   # beside the kpis: the page takes three of them and no more

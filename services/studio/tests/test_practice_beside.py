@@ -38,8 +38,9 @@ def test_goods_received_stand_between_the_order_and_the_supplier_invoice(country
         assert order["total_amount"] == bill["total_amount"] and got["state"] == "recorded"
 
 
-def test_goods_of_an_order_that_waits_are_not_received_yet():
-    bp = changed({"q_po_threshold": "900"}, branches=2, vat_registered=True)
+@pytest.mark.parametrize("inside", [False, True])
+def test_goods_of_an_order_that_waits_are_not_received_yet(inside):
+    bp = changed({"q_po_threshold": "900"}, branches=2, vat_registered=True, inside=inside)
     month = sample_month(bp)
     waiting = [i for i in held(bp, month) if i.startswith("PO-")]
     ids = {"GR-0001", "GR-0002", "GR-0003"}
@@ -47,7 +48,8 @@ def test_goods_of_an_order_that_waits_are_not_received_yet():
     assert {r["state"] for r in before.values()} == {"draft"} and {r["state"] for r in after.values()} == {"recorded"} and set(before) == ids
     stock = [Decimal(by_metric(figures(bp, month, i)["departments"]["homes"]["inventory"]["figures"])["inventory.stock_value"]) for i in ([], waiting)]
     goods = sum(Decimal(r["subtotal"]["value"]) for r in rows(bp, month, "purchase_invoice").values())
-    assert stock[1] - stock[0] == goods
+    # Prices with VAT inside: each row of stock and each invoice is rounded once, so the seven rows and three invoices may differ by cents.
+    assert goods > 4000 and abs(stock[1] - stock[0] - goods) <= (Decimal("0.05") if inside else 0)
 
 
 @pytest.mark.parametrize("country,currency,vat", COMPANIES)

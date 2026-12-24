@@ -130,6 +130,25 @@ def test_an_invoice_is_late_from_the_day_after_its_due_day():
     assert Decimal(late["late"]) == sum(totals(month, "sales_invoice")["INV-0002"])
 
 
+def test_home_counts_the_late_invoices_as_the_report_does():
+    bp = plan(branches=2, **VAT)
+    month = sample_month(bp)
+    last = date.fromisoformat(month["period"][1])
+    for invoice, days in zip(month["documents"]["sales_invoice"], (0, 1, 9, 1)):
+        invoice["due_date"] = (last - timedelta(days=days)).isoformat()
+
+    def overdue(*ids):
+        [kpi] = [k for k in figures(bp, month, list(ids))["home"]["kpis"] if k["id"] == "receivables"]
+        return kpi.get("overdue")
+
+    assert overdue() is None                          # nothing is entered yet
+    assert overdue("INV-0001") is None                # due on the last day itself
+    assert overdue("INV-0001", "INV-0002") == 1
+    assert overdue("INV-0001", "INV-0002", "INV-0003") == 2
+    assert overdue("INV-0004") == 1
+    assert overdue("INV-0004", "PAY-0002") is None    # late, but paid in full
+
+
 def test_a_plan_without_due_dates_or_payments_leaves_them_out():
     bp = plan(branches=2, **VAT)
     _drop_field("sales_invoice", "due_date")(bp)

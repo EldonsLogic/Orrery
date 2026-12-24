@@ -10,6 +10,7 @@ import pytest
 
 from test_practice import TEMPLATE, apply_answers, digest_of, instantiate, plan, practise, release, sample_month
 from services.studio import practice
+from services.studio.online_store import MOST
 from services.studio.practice import PracticeError, figures as figures_mod, records
 from services.studio.practice.records import MASTERS, VERBS
 from services.studio.server import ENGINE_NAME
@@ -129,6 +130,13 @@ def test_a_released_invoice_shows_what_is_paid_and_owed_and_who_released_it():
     assert [(h["at"], h.get("to"), h["by"]["ar"]) for h in by_id["INV-0004"]["history"]] == [
         (by_id["PAY-0002"]["posting_date"], "paid", "أنت"), (by_id["INV-0004"]["invoice_date"], "submitted", "أنت"),
         (by_id["INV-0004"]["invoice_date"], "waiting_for_person", "الشهر التجريبي"), (by_id["INV-0004"]["invoice_date"], None, "الشهر التجريبي")]
+
+
+def test_an_invoice_paid_in_part_is_not_paid():
+    bp = plan(branches=2, vat_registered=True)
+    by_id = {r["id"]: r for r in company_records(bp, sample_month(bp), ["INV-0003", "PAY-0001"])["rows"]["sales_invoice"]}
+    assert [by_id["INV-0003"][k]["value"] for k in ("paid_amount", "outstanding_amount")] == ["1606.00", "1070.68"]
+    assert by_id["INV-0003"]["state"] == "submitted"
 
 
 def test_who_approved_reads_the_same_whichever_role_the_plan_asks():
@@ -304,3 +312,19 @@ def test_a_plan_without_one_type_of_record_works_or_is_refused_plainly(gone):
 def test_the_largest_plan_stays_within_the_size_the_route_may_send():
     sizes = {n: len(json.dumps(company_records(bp, sample_month(bp)))) for n, bp in (("two", plan(branches=2)), ("fifty", plan(branches=50)))}
     assert sizes["two"] < 140_000 and sizes["fifty"] < 200_000, sizes
+
+
+def test_the_largest_company_of_the_interview_fits_the_store_one_and_a_half_times():
+    """The demo keeps the three parts of a company as one text. Of all plans tried this one needs the most characters: 50 branches, books
+    with three decimals, limits so low that nearly every order waits, the general manager as approver, and nothing approved yet."""
+    bp = changed({"q_sales_approver": "general_manager", "q_sales_order_threshold": "20", "q_po_threshold": "900", "q_discount_threshold": "0.01",
+                  "q_customer_terms": 120}, "sa", "KWD", branches=50, vat_registered=True)
+    month = sample_month(bp)
+    whole = [practise(bp, month), company_records(bp, month), figures_mod.figures(bp, month, approved_digest=digest_of(bp))]
+    assert len(whole[0]["held"]) == 30 and len(json.dumps(whole)) * 1.5 < MOST - 2_000
+
+
+def test_customers_suppliers_and_items_have_no_history():
+    """Nobody is asked about them either, and the same line on each of them would be stored with every company."""
+    rows = company_records(plan(), sample_month(plan()))["rows"]
+    assert all(rows[kind] and not any("history" in r for r in rows[kind]) for kind in MASTERS)

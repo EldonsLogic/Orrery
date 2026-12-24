@@ -86,3 +86,12 @@ def split_tables(books, ref: str, state) -> list:
     if ref in OWED and OWED[ref][0] in books.has:
         return _owed(books, *OWED[ref])
     return []
+
+
+def late_count(books, ref: str) -> int:
+    """How many entered invoices of this aging report are late, counted in its own table, so that Home and the report agree."""
+    for table in _owed(books, *OWED[ref]):
+        columns = [c["id"] for c in table["columns"]]
+        if table["id"] == "by_invoice" and "days_late" in columns:
+            return sum(row[columns.index("days_late")] is not None for row in table["rows"])
+    return 0

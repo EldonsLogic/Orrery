@@ -9,7 +9,8 @@ from decimal import Decimal
 import pytest
 
 from test_practice import digest_of, plan, release, sample_month
-from test_practice_figures import COMPANIES, by_metric, figures, made
+from test_practice_figures import COMPANIES, by_metric, cents, figures, made
+from test_practice_records import changed, without
 from interview.apply_answers import _drop_entity, _drop_field
 from services.studio.practice import PracticeError, build, figures as figures_mod
 from services.studio.practice.records import company_records
@@ -58,13 +59,20 @@ def check(bp, month, ids, **alone):
     found, rows = table(out)
     assert {(r["warehouse"], r["item"]): r["on_hand"] for r in rows} == dict(pieces) and min(pieces.values()) >= 0
     assert all(r["to_deliver"] == due[r["warehouse"], r["item"]] >= 0 for r in rows)
-    cost = {i["id"]: Decimal(i["cost_price"]) for i in month["items"]}
-    assert all(Decimal(r["value"]) == r["on_hand"] * cost[r["item"]] for r in rows)
-    value = sum(n * cost[item] for (_, item), n in pieces.items())
+    cost, rate = {i["id"]: Decimal(i["cost_price"]) for i in month["items"]}, Decimal(month["tax"]["rate"])
+    worth = {cell: n * cost[cell[1]] for cell, n in pieces.items()}
+    if month["prices_include_vat"]:   # each row without its VAT, as an invoice of the same goods has it
+        worth = {cell: total - cents(total - total / (1 + rate)) for cell, total in worth.items()}
+    assert {(r["warehouse"], r["item"]): Decimal(r["value"]) for r in rows} == worth
     shown = by_metric(out["departments"]["homes"]["inventory"]["figures"])
-    assert Decimal(shown["inventory.stock_value"]) == value
+    assert Decimal(shown["inventory.stock_value"]) == sum(worth.values())
     assert shown["inventory.items_in_stock"] == len({i for (_, i), n in pieces.items() if n}) == len(month["items"])
-    assert shown["inventory.low_stock_items"] == 0
+    left = Counter({i["id"]: 0 for i in month["items"]})
+    for (_, item), n in pieces.items():
+        left[item] += n
+    for (_, item), n in due.items():
+        left[item] -= n
+    assert shown["inventory.low_stock_items"] == sum(left[i["id"]] <= Decimal(i["reorder_level"]) for i in month["items"])
     assert by_metric(out["reports"]["results"]["stock_on_hand"]["rows"]) == {k: shown[k] for k in ("inventory.stock_value", "inventory.items_in_stock")}
     assert {r[c] for r in rows for c in ("warehouse", "item")} <= set(out["names"])   # each name once, beside the tables
     return out, pieces
@@ -78,6 +86,40 @@ def test_the_stock_is_the_sum_of_its_moves(country, currency, vat, branches):
     _, first = check(bp, month, [])
     _, last = check(bp, month, held(bp, month))
     assert first == last   # with the usual limits no delivered order waits, so goods have moved before anyone approves an invoice
+
+
+@pytest.mark.parametrize("branches", [1, 2, 50])
+@pytest.mark.parametrize("country,currency", [("ae", "AED"), ("sa", "SAR"), ("eg", "EGP")])
+def test_stock_is_valued_without_vat_when_the_prices_include_it(country, currency, branches):
+    bp = changed({}, country, currency, inside=True, branches=branches, **VAT)
+    month = sample_month(bp)
+    assert month["prices_include_vat"] is True and Decimal(month["tax"]["rate"]) > 0
+    for ids in ([], held(bp, month)):
+        check(bp, month, ids)
+
+
+@pytest.mark.parametrize("limit", ["50000000000", "100000000000", "999999999999999"])
+def test_a_very_large_order_limit_keeps_the_company(limit):
+    """One made-up order stands just below the owner's limit and one just above it, so quantities and credit limits are as large."""
+    bp = plan(limit=limit, branches=2, **VAT)
+    month = sample_month(bp)
+    check(bp, month, [])
+    check(bp, month, held(bp, month))
+    customers = company_records(bp, month, approved_digest=digest_of(bp))["rows"]["customer"]
+    assert max(Decimal(c["credit_limit"]["value"]) for c in customers) > Decimal(limit)
+
+
+def test_an_item_is_low_at_its_reorder_level_once_the_goods_still_to_deliver_are_taken_off():
+    bp = plan(branches=2, **VAT)
+    month = sample_month(bp)
+    pieces, due = by_hand(month, held(bp, month))
+    on_hand, promised = (sum(n for (_, item), n in part.items() if item == "ITEM-002") for part in (pieces, due))
+    item = next(i for i in month["items"] if i["id"] == "ITEM-002")
+
+    def low(level):
+        item["reorder_level"] = str(level)
+        return by_metric(figures(bp, month)["departments"]["homes"]["inventory"]["figures"])["inventory.low_stock_items"]
+    assert promised > 0 and [low(on_hand - promised + n) - low(0) for n in (-1, 0, 1)] == [0, 1, 1]
 
 
 def test_the_stock_follows_each_approval_and_a_delivery_waits_with_its_order():
@@ -102,7 +144,8 @@ def test_the_stock_follows_each_approval_and_a_delivery_waits_with_its_order():
 def test_the_sample_company_of_the_emirates():
     bp = plan(branches=2, **VAT)
     out = figures(bp, sample_month(bp))
-    assert by_metric(out["departments"]["homes"]["inventory"]["figures"])["inventory.stock_value"] == "224534.13"
+    assert by_metric(out["departments"]["homes"]["inventory"]["figures"]) == {
+        "inventory.stock_value": "224534.13", "inventory.items_in_stock": 13, "inventory.low_stock_items": 3}   # ITEM-008, 010 and 012
     found, rows = table(out)
     assert [c["id"] + ":" + c["unit"] for c in found["columns"]] == ["warehouse:name", "item:name", "on_hand:count", "to_deliver:count", "value:money"]
     assert len(rows) == 26 and found["alone"] == {"delivery": True, "receipt": True} and found["madeUp"] is True
@@ -164,6 +207,23 @@ def test_a_figure_the_plans_items_cannot_give_is_absent_never_zero(field, gone):
     shown = by_metric(out["departments"]["homes"]["inventory"]["figures"])
     assert gone not in shown and len(shown) == 2
     assert ("value" in [c["id"] for c in table(out)[0]["columns"]]) is (field != "cost_price")
+
+
+def test_without_a_warehouse_on_its_orders_the_plan_cannot_say_what_is_left():
+    bp = plan(branches=2, **VAT)
+    _drop_field("sales_order", "warehouse")(bp)
+    for step in (t for w in bp["workflows"] if w["entity"] == "sales_order" for t in w["transitions"]):
+        step["guards"] = [g for g in step.get("guards", []) if g.get("field") != "warehouse"]
+    out = figures(bp, sample_month(bp))
+    assert set(by_metric(out["departments"]["homes"]["inventory"]["figures"])) == {"inventory.stock_value", "inventory.items_in_stock"}
+    assert "to_deliver" not in [c["id"] for c in table(out)[0]["columns"]]
+
+
+def test_without_sales_orders_nothing_is_still_to_deliver():
+    bp = without(plan(branches=2, **VAT), "sales_order")
+    out = figures(bp, sample_month(bp))
+    assert by_metric(out["departments"]["homes"]["inventory"]["figures"])["inventory.low_stock_items"] == 0
+    assert "to_deliver" not in [c["id"] for c in table(out)[0]["columns"]]
 
 
 @pytest.mark.parametrize("country,currency,vat", COMPANIES)

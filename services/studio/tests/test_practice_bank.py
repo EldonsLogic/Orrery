@@ -74,7 +74,7 @@ def test_the_sample_company_of_the_emirates():
     assert moves(last)[-1] == {"day": "2026-10-21", "what": "payment_out", "document": "PAY-0003", "party": "SUP-001", "in": None, "out": "2988.09",
                                "balance": "126733.93"}
     assert first["waiting"] == 16 and last["waiting"] == 0
-    assert last["names"]["opening_balance"] == {"en": "Opening balance (made up)", "ar": "الرصيد الافتتاحي (افتراضي)"}
+    assert last["names"]["opening_balance"] == {"en": "Opening balance (made up)", "ar": "الرصيد الافتتاحي (تجريبي)"}
 
 
 def test_cash_goes_to_the_cash_box():

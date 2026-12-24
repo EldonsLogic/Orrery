@@ -65,12 +65,12 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:847d71b9cdbc92ba47dd7f9973b4ccf97a9411ed42254b75fee19f6047771d71",
-                        "sha256:c6e2ff8f8cbfbbb66b9081e7c88f2a48792057bc6a6985de284dd2ef62e177f5"),
+    "DOCUMENT_LABELS": ("sha256:7ea3e162260f46b9bd2c403a8843950bb933df0e12dbf235980a12ad694f7f8f",
+                        "sha256:5d3f9a3bf87113010908e6ed2c9104527b8cbe3ecedffd82e2334004d5f1e55e"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
-# labels and the 21 statement labels of ERP-025).
-DOCUMENT_KEYS_HASH = "sha256:1fb8e6569157b850fdb43e5410bd115727bca84db13e577abc0acd5a299bf6f5"
+# labels and the 21 statement labels of ERP-025, the 16 labels of CMP-046).
+DOCUMENT_KEYS_HASH = "sha256:f2266de81da279cd01a825edef49329041f05d63dc13240905813d55f8a7affd"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

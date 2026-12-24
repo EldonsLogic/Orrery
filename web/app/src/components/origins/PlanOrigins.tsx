@@ -7,10 +7,10 @@ import { ORIGIN_STATUSES, type OriginRow, type Origins } from '../../blueprint/o
 import styles from './PlanOrigins.module.css';
 
 /** Beside each line of the plan: the owner's own words, or "assumed, please confirm" (WEB-062). Quotes are plain text. */
-export function PlanOrigins({ origins, deciding = false }: { origins: Origins | null; deciding?: boolean }) {
+export function PlanOrigins({ origins, deciding = false, headingId = 'origins-h' }: { origins: Origins | null; deciding?: boolean; /** Where a link to this list lands, with the focus. */ headingId?: string }) {
   const t = useTranslations('planOrigins');
   const locale = useLocale();
-  if (!origins) return <Alert tone="warning" title={t('title')}>{t('unavailable')}</Alert>;
+  if (!origins) return <Alert id={headingId} tabIndex={-1} tone="warning" title={t('title')}>{t('unavailable')}</Alert>;
 
   const label = (id: string) => (t.has(`line.${id}` as 'line.q_country') ? t(`line.${id}` as 'line.q_country') : id);
   const value = (r: OriginRow) => (r.value ? <bdi>{pick(r.value, locale, '')}</bdi> : r.status === 'assumed' ? t('countryUsual') : null);
@@ -20,8 +20,8 @@ export function PlanOrigins({ origins, deciding = false }: { origins: Origins | 
       : t('noWords');
 
   return (
-    <section aria-labelledby="origins-h" className={styles.root}>
-      <h2 id="origins-h" className={styles.title}>{t('title')}</h2>
+    <section aria-labelledby={headingId} className={styles.root}>
+      <h2 id={headingId} tabIndex={-1} className={styles.title}>{t('title')}</h2>
       <p className={styles.muted}>
         {t('intro')} {deciding ? t('approving') : null} {origins.canCorrect ? t('correct') : null}
       </p>

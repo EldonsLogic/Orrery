@@ -897,7 +897,9 @@
     },
     "title": "Business blueprint",
     "revision": "Version {n}",
-    "intro": "This is how your business is set up on the platform, in plain words. You can read everything here but not change it on this page.",
+    "intro": "This is the plan for your business, in plain words. You can read everything here but not change it on this page.",
+    "introDraft": "This is a draft of how your business would be set up on the platform, in plain words. You can read everything here but not change it on this page.",
+    "fromAnswers": "Draft from your answers",
     "introDept": "This is the part of the business blueprint that covers your department. You can read it but not change it on this page.",
     "toc": "On this page",
     "badge": {
@@ -1012,22 +1014,23 @@
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",
+      "when": "Only when {conditions}.",
       "legend": "In the diagram the first step has an accent outline and a last step has a heavy outline. Numbers match the list."
     },
     "flow": {
       "approval": "Needs approval ({name}) from: {approver}."
     },
     "guard": {
-      "eq": "Only when {field} is {value}.",
-      "neq": "Only when {field} is not {value}.",
-      "gt": "Only when {field} is more than {value}.",
-      "gte": "Only when {field} is {value} or more.",
-      "lt": "Only when {field} is less than {value}.",
-      "lte": "Only when {field} is {value} or less.",
-      "in": "Only when {field} is one of: {value}.",
-      "not_in": "Only when {field} is none of: {value}.",
-      "is_set": "Only when {field} is filled in.",
-      "is_not_set": "Only when {field} is empty."
+      "eq": "{field} is {value}",
+      "neq": "{field} is not {value}",
+      "gt": "{field} is more than {value}",
+      "gte": "{field} is {value} or more",
+      "lt": "{field} is less than {value}",
+      "lte": "{field} is {value} or less",
+      "in": "{field} is one of: {value}",
+      "not_in": "{field} is none of: {value}",
+      "is_set": "{field} is filled in",
+      "is_not_set": "{field} is empty"
     },
     "fieldType": {
       "string": "short text",
@@ -2125,6 +2128,7 @@
       "trade_name": "Trading name"
     },
     "cost": {
+      "planned": "AED 2,000 a month, planned",
       "unpriced": "Some items have no price yet. They are not in the total.",
       "incomplete": "This price is not complete.",
       "placeholder": "These prices are examples, not our real prices.",
@@ -2161,6 +2165,17 @@
       "role": "Job role",
       "component": "Module"
     },
+    "kinds": {
+      "entity": "Records",
+      "workflow": "Processes",
+      "report": "Reports",
+      "role": "Job roles",
+      "component": "Modules",
+      "approval": "Approval rules",
+      "integration": "Connections to other tools",
+      "assistant": "Assistants",
+      "location": "Locations"
+    },
     "state": {
       "approval_spent": "The plan went back to draft. It needs a new version before it can be approved again.",
       "awaiting": "Waiting for your decision.",
@@ -2179,7 +2194,7 @@
       "OA-016": "Changes were asked for on this version.",
       "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
       "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
-      "generic": "Something went wrong. Nothing was recorded.",
+      "generic": "Something went wrong, and we cannot tell whether your decision was recorded. Reload this page before you try again.",
       "OA-001": "This input is not valid.",
       "OA-002": "The time is not valid.",
       "OA-003": "You are not allowed to do this.",
@@ -2194,18 +2209,26 @@
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
-      "code_missing": "Type the 6-digit code from your authenticator app first. Nothing was recorded.",
+      "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
     },
     "buildBlock": {
       "title": "Not ready to go live",
       "itemsHeading": "Items to cover first",
-      "partial": "Some other items cannot be listed here. The gaps section above shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
+      "partial": "Some other items cannot be listed here. The gaps section below shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
       "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
       "BS-018Some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
     },
     "ui": {
       "actions": "Your decision",
+      "approvedTitle": "Your plan is approved",
+      "glance": "What you are approving",
+      "glanceApproved": "What you approved",
+      "glanceOther": "What was approved",
+      "glanceDecided": "What this plan holds",
+      "approvedByOther": "Approved by another owner",
+      "toDecision": "Go to your decision",
+      "toPart": "Go to this part",
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
@@ -2233,7 +2256,6 @@
       "country": "Country",
       "vatRegistered": "VAT registered",
       "eInvoicing": "E-invoicing mode",
-      "counts": "What the plan holds",
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
@@ -2242,6 +2264,23 @@
         "uae_e_invoicing": "UAE e-invoicing",
         "eg_e_invoice": "Egypt e-invoice"
       }
+    },
+    "glance": {
+      "said": "{count} from your words",
+      "held": "{count} for a person to add",
+      "assumed": "{count} assumed",
+      "missing": "{count} not given yet",
+      "assumedMeans": "“Assumed” means you did not talk about it, so the plan uses a usual setting.",
+      "needs": "To go live, these still have to be covered or checked: {items}.",
+      "others": "{count} more"
+    },
+    "after": {
+      "title": "What happens next",
+      "rejected": "Your plan was rejected",
+      "changes_requested": "Changes were requested to your plan",
+      "means": "Nothing will be built from this version.",
+      "next": "You can decide again when there is a new version of the plan.",
+      "nextChat": "To change the plan, say in the chat what should be different. When that changes the plan, you get a new version to decide on here. The chat cannot change everything yet."
     },
     "title": "Approve your plan",
     "intro": "Read this page, then choose. Nothing goes live from here.",
@@ -2260,6 +2299,44 @@
       "not_shown_notice": "Your approval covers the whole plan. We list every item by name. For job roles, approval rules, connections and assistants we also show what they allow and what limits or widens it: which records a role reaches, when a rule applies (its conditions), how long approvers have and who it passes to, and whether an assistant asks before each action. Other details, such as record fields, field limits, process steps, assistant usage caps and memory, are not listed here. These parts are also not listed:"
     },
     "gap": {
+      "item": {
+        "platform": {
+          "approvals": "Approval rules: your plan holds them. The part that applies them in the finished system is not in our library yet.",
+          "roles": "Job roles: your plan holds them. The part that controls what each person can see and do is not in our library yet."
+        },
+        "vat": {
+          "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
+          "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+        },
+        "einvoicing": {
+          "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
+          "zatca_phase2": "E-invoicing in Saudi Arabia: the part that sends e-invoices is not in our library yet.",
+          "uae_e_invoicing": "E-invoicing in the UAE: the part that sends e-invoices is not in our library yet.",
+          "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
+        }
+      },
+      "partly": "Our library has only a part of this yet: {name}.",
+      "short": {
+        "business": {
+          "needs": "what this kind of business needs"
+        },
+        "platform": {
+          "approvals": "approval rules",
+          "roles": "job roles"
+        },
+        "vat": {
+          "sa": "VAT in Saudi Arabia",
+          "ae": "VAT in the UAE",
+          "eg": "VAT in Egypt"
+        },
+        "einvoicing": {
+          "zatca_phase1": "issuing e-invoices in Saudi Arabia",
+          "zatca_phase2": "sending e-invoices in Saudi Arabia",
+          "uae_e_invoicing": "sending e-invoices in the UAE",
+          "eg_e_invoice": "sending e-invoices in Egypt"
+        }
+      },
       "kind": {
         "business": "A person has to look at what your kind of business needs",
         "compliance": "Tax or legal rule",
@@ -2282,7 +2359,8 @@
     },
     "gaps": {
       "none": "Everything in your plan is covered.",
-      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft."
+      "blocks_production": "This plan cannot go live yet: some required items are not covered. You can still decide on the draft.",
+      "blocks_production_short": "This plan cannot go live yet: some required items are not covered."
     },
     "sim": {
       "intro": "Before anything goes live, we run a test month on made-up data.",
@@ -2298,6 +2376,7 @@
     },
     "confirm": {
       "summary": "I read what you will build.",
+      "summaryAssumed": "I read what you will build, and I know that {count, plural, one {# line is} other {# lines are}} assumed.",
       "quote": "I read the price.",
       "gaps": "I read what is not covered."
     },
@@ -2350,7 +2429,8 @@
       "timeoutHours": "Hours to answer",
       "escalateToRole": "If no answer, passes to",
       "confirm": "Asks the user before each action",
-      "transitions": "Steps it may take"
+      "transitions": "Steps it may take",
+      "mode": "How many must approve"
     },
     "quote": {
       "line": {
@@ -2374,8 +2454,82 @@
       "expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page.",
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
-      "codeHint": "Each decision needs a new 6-digit code. Type it, then choose your decision.",
+      "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
       "examples": "The list of covered items and the prices are examples."
+    },
+    "module": {
+      "compliance": {
+        "zatca_sa": "E-invoicing for Saudi Arabia"
+      },
+      "core": {
+        "customer": "Customers",
+        "item": "Items you sell",
+        "sales_invoice": "Sales invoices",
+        "sales_order": "Sales orders",
+        "supplier": "Suppliers"
+      },
+      "finance": {
+        "payment_entry": "Payments"
+      },
+      "purchasing": {
+        "purchase_invoice": "Purchase invoices",
+        "purchase_order": "Purchase orders",
+        "purchase_receipt": "Goods received"
+      },
+      "reports": {
+        "my_orders": "Report: my orders",
+        "payables_aging": "Report: what you owe, by age",
+        "receivables_aging": "Report: what customers owe, by age",
+        "sales_overview": "Report: sales overview",
+        "stock_on_hand": "Report: stock by warehouse",
+        "vat_summary": "Report: VAT summary"
+      },
+      "sales": {
+        "credit_note": "Credit notes",
+        "delivery_note": "Delivery notes",
+        "price_list": "Price lists",
+        "quote": "Quotations"
+      },
+      "stock": {
+        "ledger": "Stock movements",
+        "transfer": "Stock transfers between warehouses"
+      }
+    },
+    "value": {
+      "actions": {
+        "approve": "approve",
+        "cancel": "cancel",
+        "create": "create",
+        "export": "export",
+        "read": "see",
+        "submit": "send",
+        "update": "change"
+      },
+      "action": {
+        "submit": "It is sent"
+      },
+      "type": {
+        "branch": "Only these branches",
+        "company": "The whole company",
+        "own_records": "Only their own records",
+        "warehouse": "Only these warehouses"
+      },
+      "field": {
+        "discount_percent": "The discount",
+        "total_amount": "The total"
+      },
+      "op": {
+        "gt": "is more than",
+        "gte": "is at least",
+        "lt": "is less than",
+        "lte": "is at most",
+        "eq": "is",
+        "neq": "is not"
+      },
+      "mode": {
+        "any_one": "One person is enough",
+        "all": "Everyone in this role"
+      }
     }
   },
   "marks": {

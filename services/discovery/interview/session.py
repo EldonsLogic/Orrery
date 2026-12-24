@@ -14,10 +14,20 @@ FLAG_KINDS = ("contradiction", "uncertain", "injection_suspected", "extraction_r
               "ungrounded", "cross_check", "budget", "outside_request")
 MAX_FLAGS = 200
 MAX_QUOTE = 300  # the owner's words kept beside an answer
+MAX_AROUND = 4000  # the rest of their sentence on each side: at most a whole message
 
 
 class SessionInvalid(ValueError):
     pass
+
+
+def _words(d: dict) -> dict:
+    """The stored words of the owner: the quote and, before and after it, the rest of the sentence."""
+    around = d.get("around")
+    if around is not None and not (isinstance(around, list) and len(around) == 2 and all(isinstance(x, str) for x in around)):
+        raise SessionInvalid("bad words")
+    return {**({"quote": str(d["quote"])[:MAX_QUOTE]} if d.get("quote") else {}),
+            **({"around": [x[:MAX_AROUND] for x in around]} if around else {})}
 
 
 @dataclass
@@ -26,13 +36,13 @@ class Session:
     language: str = "en"
     state: str = "asking"
     current: Optional[str] = None
-    answers: dict = field(default_factory=dict)   # qid -> {"values", "source", "status", "doc"?, "quote"?}
+    answers: dict = field(default_factory=dict)   # qid -> {"values", "source", "status", "doc"?, "quote"?, "around"?}
     pending: dict = field(default_factory=dict)   # qid -> new values awaiting a contradiction decision
     flags: list = field(default_factory=list)     # {"kind", "qid", "detail", "turn"}
     retries: dict = field(default_factory=dict)   # qid -> failed attempts
     turns: int = 0
     port_calls: int = 0
-    said: dict = field(default_factory=dict)      # qid -> the owner's words behind a pending value
+    said: dict = field(default_factory=dict)      # qid -> {"quote", "around"?} behind a pending value
 
     def flag(self, kind: str, qid: Optional[str], detail: str) -> None:
         if len(self.flags) < MAX_FLAGS:
@@ -62,7 +72,7 @@ class Session:
                     raise SessionInvalid(f"bad answer record {qid!r}")
                 answers[qid] = {"values": validate_values(q, a.get("values")), "source": a["source"],
                                 "status": a["status"], **({"doc": str(a["doc"])[:80]} if a.get("doc") else {}),
-                                **({"quote": str(a["quote"])[:MAX_QUOTE]} if a.get("quote") else {})}
+                                **_words(a)}
             pending = {}
             for qid, v in (d.get("pending") or {}).items():
                 q = catalog.get(qid)
@@ -75,7 +85,7 @@ class Session:
                 raise SessionInvalid("bad flags")
             flags = [{"kind": f["kind"], "qid": f.get("qid"), "detail": str(f.get("detail", ""))[:200],
                       "turn": int(f.get("turn", 0))} for f in flags]
-            said = {str(k): str(v)[:MAX_QUOTE] for k, v in (d.get("said") or {}).items() if k in pending}
+            said = {str(k): _words(v) for k, v in (d.get("said") or {}).items() if k in pending}
             retries = {str(k): int(v) for k, v in (d.get("retries") or {}).items() if catalog.get(str(k))}
             turns, calls = int(d.get("turns", 0)), int(d.get("port_calls", 0))
             if turns < 0 or calls < 0:

@@ -5,7 +5,8 @@ plan does not hold: an answer the plan does not show is marked for a person. Rea
 are not touched. Pure code: no model call, no network."""
 from __future__ import annotations
 
-from .talk import _show, _unsendable
+from .server import ENGINE_NAME
+from .talk import _show, _unsendable, sendable
 
 # said: from the owner's words. assumed: a usual setting, to be confirmed. held: the owner said something the plan does
 # not hold, so a person must act. missing: nobody has given it and there is no usual setting.
@@ -131,5 +132,7 @@ def origins(catalog, session, blueprint: dict, held) -> list:
         words = answer.get("quote") if said else None
         if words and not _unsendable(words):
             row["quote"] = words
+            if "around" in answer:  # what stands before and after these words in the owner's sentence
+                row["around"] = [sendable(x, ENGINE_NAME) for x in answer["around"]]
         rows.append(row)
     return rows

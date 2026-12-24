@@ -52,6 +52,27 @@ describe('where each line came from', () => {
     expect(el.querySelector('img')).toBeNull();
     expect(line(el, T.line.q_country)).toContain(T.noWords);
   });
+  it.each([
+    ['en', '“registered for VAT”'],
+    ['ar', '«registered for VAT»'],
+  ] as const)('shows the whole sentence with the quoted words marked in it (%s)', async (locale, marked) => {
+    const around: [string, string] = ['We are not ', ' yet, only the <b>sister</b> company'];
+    const rows = [{ id: 'q_vat_registered', status: 'said' as const, value: both('Yes'), quote: 'registered for VAT', around }];
+    expect(parseOrigins({ origins: rows })?.rows).toEqual(rows);
+    const el = await mount(<PlanOrigins origins={{ rows, canCorrect: true }} />, locale);
+    expect(line(el, messages[locale].planOrigins.line.q_vat_registered)).toContain(`We are not ${marked} yet, only the <b>sister</b> company`);
+    expect([...el.querySelectorAll('bdi b')].map((b) => b.textContent)).toEqual([marked]);
+  });
+  it('says that the list covers the interview and the rest is the usual setup', async () => {
+    expect((await mount(<PlanOrigins origins={origins} />)).textContent).toContain(
+      'Beside each answer from our interview are your own words from the chat. What you did not talk about is marked as assumed. The rest of the plan is our usual setup for a trading company.',
+    );
+    act(() => root?.unmount());
+    host?.remove();
+    expect((await mount(<PlanOrigins origins={origins} />, 'ar')).textContent).toContain(
+      'بجانب كل إجابة من المقابلة كلماتك أنت من المحادثة. وما لم تتحدث عنه مكتوب بجانبه أنه مفترض. أما بقية الخطة فهي إعدادنا المعتاد لشركة تجارية.',
+    );
+  });
   it('marks what nobody said, what a person must add and what is still missing', async () => {
     const el = await mount(<PlanOrigins origins={origins} />);
     expect(line(el, T.line.q_po_threshold)).toContain(T.assumed);
@@ -77,7 +98,7 @@ describe('where each line came from', () => {
     const el = await mount(<PlanOrigins origins={{ ...origins, canCorrect: false }} />);
     expect(el.textContent).not.toContain(T.correct);
   });
-  it.each([undefined, null, {}, [{ id: 'q_country', status: 'sure', value: null }], [{ id: 1, status: 'said', value: null }], [{ id: 'q', status: 'said', value: 'x' }], [{ id: 'q', status: 'held', value: null, needs: 'x' }]])(
+  it.each([undefined, null, {}, [{ id: 'q_country', status: 'sure', value: null }], [{ id: 1, status: 'said', value: null }], [{ id: 'q', status: 'said', value: 'x' }], [{ id: 'q', status: 'held', value: null, needs: 'x' }], [{ id: 'q', status: 'said', value: null, quote: 'x', around: ['a'] }], [{ id: 'q', status: 'said', value: null, quote: 'x', around: ['a', 1] }]])(
     'refuses a malformed list whole (%j) and says so', async (rows) => {
       expect(parseOrigins({ origins: rows })).toBeNull();
       const el = await mount(<PlanOrigins origins={null} />);

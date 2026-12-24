@@ -80,6 +80,38 @@ def test_deterministic_parsing_needs_no_model(catalog):
     assert s.port_calls == 0
 
 
+@pytest.mark.parametrize("qid,texts,stored", [
+    ("q_vat_registered", ("ok, dunno", "yes dunno when", "no dunno", "no comment", "لا علم لي", "لا نعرف", "مش فاهم", "مش فاهمة", "مو فاهم",
+                          "مش دلوقتي"), None),
+    ("q_sales_approver", ("not the owner", "it's not the owner", "the owner does not approve orders", "مش المالك", "ليس المالك",
+                          "المالك لا يوافق على الطلبات", "is it the owner?"), None),
+    ("q_vat_filing", ("not monthly", "we don't file monthly", "مو شهري", "monthly is not right"), None),
+    ("q_country", ("Do you support Egypt?", "do you support Egypt", "هل تدعمون مصر؟", "We are not in Egypt", "لا نعمل في مصر"), None),
+    ("q_default_unit", ("not by carton", "ما نبيع بالكرتون"), None),
+    # answers that hold such a word and still say it
+    ("q_vat_registered", ("yes", "yes we do", "ok", "نعم عندنا", "ايوه دلوقتي"), True),
+    ("q_vat_registered", ("no", "no we don't", "we are, no", "مش مسجلين", "احنا مش مسجلين", "مو مسجلين", "حاليا لا"), False),
+    ("q_country", ("Egypt", "in Egypt", "not only Egypt", "مش مصر بس", "Egypt, not Dubai", "Egypt not Dubai", "not big, in Egypt",
+                   "We don't sell outside Egypt", "لا نعمل إلا في مصر", "We are in Egypt, is that ok?", "Egypt. Do you support it?", "Not Just Tiles, Egypt"), "eg"),
+    ("q_default_unit", ("by cartons", "أكثر ما نبيع بالكرتون"), "carton"),
+    ("q_sales_approver", ("the owner", "the owner, not me", "no, the owner", "لا، المالك"), "owner")])
+def test_a_short_answer_that_does_not_say_it_is_asked_again(catalog, qid, texts, stored):
+    for text in texts:
+        iv = Interviewer(catalog)
+        s = iv.start("s")
+        iv.answer(s, text, qid=qid)
+        got = s.answers.get(qid)
+        assert (got and (got["status"], *got["values"].values())) == (stored is not None and ("confirmed", stored) or None), text
+
+
+@pytest.mark.parametrize("name", ["Dunno Coffee", "No Comment Trading", "مش فاهم كافيه", "Not Monthly LLC"])
+def test_a_company_name_that_holds_such_words_is_taken(catalog, name):
+    iv = Interviewer(catalog, FakePort(lambda r: {"values": {"name_en": r["untrusted_text"], "name_ar": r["untrusted_text"]}}))
+    s = iv.start("s")
+    iv.answer(s, name)
+    assert s.answers["q_company_name"]["values"]["name_en"] == name
+
+
 def test_arabic_input_and_arabic_prompts(catalog):
     iv = Interviewer(catalog, name_port())
     s = iv.start("ar1", "ar")

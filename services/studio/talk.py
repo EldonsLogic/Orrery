@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 
+from agui.events import ENGINE_MARKERS
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.free_text import REGISTRATION, read_by_code, tell
@@ -35,6 +36,12 @@ def _unsendable(value) -> bool:
     """The engine's name (ADR-0016) or a character that cannot be sent."""
     text = json.dumps(value, ensure_ascii=False)
     return bool(ENGINE_NAME.search(text)) or any("\ud800" <= c <= "\udfff" for c in text)
+
+
+def sendable(text: str, marks=ENGINE_MARKERS) -> str:
+    """`text` with "…" for each word that cannot be sent; by default for what the chat stream refuses (`agui.events`), which
+    would drop the whole reply. The facts beside such a word stay."""
+    return re.sub(rf"(?<![^\W_])[^\W_]*?(?:{marks.pattern})[^\W_]*|[\ud800-\udfff]+", "…", text, flags=re.I)
 
 
 def _direct(q, text: str) -> bool:
@@ -120,7 +127,7 @@ class Talk:
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         r = tell(self.iv, s, text, self.port)
-        for qid in [x for x in r.understood if _unsendable(s.answers[x])]:
+        for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None})]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)
             r.dropped += 1
@@ -170,8 +177,8 @@ class Talk:
         return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
 
     def summary(self, s, lang: str, words: dict) -> list:
-        """What is waiting for a yes, in the order of the questions, each new fact with the owner's words. A choice or a
-        yes/no that code could not read in those words asks the owner to check it; a changed one always does, because
+        """What is waiting for a yes, in the order of the questions, each new fact with the owner's whole sentence. A choice or
+        a yes/no that code could not read in the quoted words asks the owner to check it; a changed one always does, because
         the list shows it without its words."""
         lines = []
         for q in self.iv.catalog.questions:
@@ -180,9 +187,10 @@ class Talk:
                 line = words["change" if read_by_code(q, new, "") else "change_unread"]
                 lines.append(line.format(question=q.text[lang], old=_show(q, a["values"], lang), new=_show(q, new, lang)))
             elif a and a["status"] == "proposed":
-                quote = a.get("quote", "")
+                quote, (before, after) = a.get("quote", ""), a.get("around", ("", ""))
                 line = words["fact" if read_by_code(q, a["values"], quote) else "fact_unread"]
-                lines.append(line.format(question=q.text[lang], value=_show(q, a["values"], lang), quote=quote))
+                lines.append(line.format(question=q.text[lang], value=_show(q, a["values"], lang),
+                                         quote=sendable(before + quote + after)))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 
     @staticmethod

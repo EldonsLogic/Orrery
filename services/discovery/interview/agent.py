@@ -24,6 +24,11 @@ def _cut(words: str) -> str:
     return words if len(words) <= MAX_QUOTE else words[:MAX_QUOTE - 1] + "…"
 
 
+def _said(quote: str, around: tuple) -> dict:
+    """What is kept of the owner's words: the quote, and what stands before and after it in their sentence."""
+    return {**({"quote": _cut(quote)} if quote else {}), **({"around": list(around)} if around else {})}
+
+
 class ExtractionPort(Protocol):
     """Injected model port. Receives untrusted text as data in `untrusted_text`; its reply is untrusted."""
 
@@ -248,29 +253,30 @@ class Interviewer:
 
     # ------------------------------------------------------------------ storing and review
     def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str],
-               quote: str = "") -> bool:
+               quote: str = "", around: tuple = ()) -> bool:
         old = s.answers.get(q.id)
         if old and old["status"] == "confirmed" and old["values"] != values:
             s.pending[q.id] = values
             s.said.pop(q.id, None)
             if quote:
-                s.said[q.id] = _cut(quote)
+                s.said[q.id] = _said(quote, around)
             s.flag("contradiction", q.id, f"new {source} value differs from the confirmed one; kept the old")
             return False
         if old and old["status"] == "confirmed" and old["values"] == values:
             if source == "owner" and s.pending.pop(q.id, None) is not None:  # the owner went back to the confirmed value
                 s.said.pop(q.id, None)
                 if quote:
-                    old["quote"] = _cut(quote)
+                    old.pop("around", None)
+                    old.update(_said(quote, around))
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
-                           **({"quote": _cut(quote)} if quote else {})}
+                           **_said(quote, around)}
         s.retries.pop(q.id, None)
         return True
 
-    def propose(self, s: Session, q: Question, values: dict, quote: str) -> bool:
+    def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
-        return self._store(s, q, values, "owner", "proposed", None, quote)
+        return self._store(s, q, values, "owner", "proposed", None, quote, around)
 
     def confirm(self, s: Session, qid: str) -> None:
         a = s.answers.get(qid)
@@ -292,7 +298,7 @@ class Interviewer:
             raise InterviewError("no open contradiction for that question")
         new, words = s.pending.pop(qid), s.said.pop(qid, None)
         if keep_new:
-            s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **({"quote": words} if words else {})}
+            s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
             self._cross_checks(s)
 
     def _val(self, s: Session, qid: str, key: Optional[str] = None) -> Any:

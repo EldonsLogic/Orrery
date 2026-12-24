@@ -33,6 +33,7 @@ for _sub in ("services/discovery", "services/discovery/templates", "services/ope
 from agui.audit import Auditor  # noqa: E402
 from agui.core import Dependencies, authenticate, handle_request  # noqa: E402
 from agui.errors import AuthFailure  # noqa: E402
+from agui.events import MAX_FIELD_CHARS  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate  # noqa: E402
@@ -100,7 +101,9 @@ class DiscoveryRuntime:
         text = "\n\n".join(self._turn(ctx))
         mid = f"m-{ctx.run_id}"[:128]
         yield {"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"}
-        yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": text}
+        # The list repeats the owner's sentence for each fact, so it can be longer than one event may be: cut between words.
+        for part in re.findall(rf"(?s).{{1,{MAX_FIELD_CHARS - 1}}}(?:\s|\Z)", text):
+            yield {"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": part}
         yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
 
     def _turn(self, ctx) -> list:

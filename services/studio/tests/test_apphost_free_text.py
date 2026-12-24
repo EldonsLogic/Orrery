@@ -84,7 +84,7 @@ def test_a_correction_changes_only_that_fact(host, ai):
     say(host, STORY)
     ai.on("no, 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     reply = say(host, "no, 3 branches")
-    assert "“3 branches”" in reply and "“in Dubai”" in reply
+    assert "“no, 3 branches”" in reply and "“We're Al Noor Trading in Dubai with 2 branches.”" in reply
     say(host, "yes")
     ai.on("we opened a fourth, so 4 branches", [("q_branches", {"branches": 4}, "4 branches")])
     reply = say(host, "we opened a fourth, so 4 branches")
@@ -117,8 +117,9 @@ def test_what_only_the_ai_read_is_marked_for_the_owner_to_check(host, ai):
                  ("q_quotes", {"q_quotes": True}, "We send offers first")])
     say(host, "hello")
     reply = say(host, text)
-    assert "my reading of “in Dubai”, please check it" in reply and "my reading of “We send offers first”" in reply
-    assert "2 (you said: “2 branches”)" in reply
+    first = "We're Al Noor in Dubai with 2 branches."
+    assert f"my reading of “{first}”, please check it" in reply and "my reading of “We send offers first”" in reply
+    assert f"2 (you said: “{first}”)" in reply
     say(host, "yes")
     ai.on("actually no offers, and 3 branches", [("q_quotes", {"q_quotes": False}, "no offers"),
                                                  ("q_branches", {"branches": 3}, "3 branches")])
@@ -178,7 +179,7 @@ def test_arabic(host, ai):
                  ("q_sales_order_threshold", {"q_sales_order_threshold": 75000}, "فوق ٧٥ ألف")])
     say(host, "مرحبا", locale="ar")
     reply = say(host, text, locale="ar")
-    assert "«عندنا فرعين»" in reply and "هل هذا صحيح" in reply
+    assert f"2 (قلت: «{text}»)" in reply and "هل هذا صحيح" in reply
     assert "تم الحفظ" in say(host, "نعم", locale="ar")
 
 

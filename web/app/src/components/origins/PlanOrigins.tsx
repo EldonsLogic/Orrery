@@ -16,7 +16,7 @@ export function PlanOrigins({ origins, deciding = false }: { origins: Origins | 
   const value = (r: OriginRow) => (r.value ? <bdi>{pick(r.value, locale, '')}</bdi> : r.status === 'assumed' ? t('countryUsual') : null);
   const words = (r: OriginRow) =>
     r.quote
-      ? t.rich('quote', { words: r.quote, q: (c) => <bdi className={styles.words}>{c}</bdi> })
+      ? t.rich('quote', { words: r.quote, q: (c) => <bdi>{r.around?.[0]}<b className={styles.words}>{c}</b>{r.around?.[1]}</bdi> })
       : t('noWords');
 
   return (

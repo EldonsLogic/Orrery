@@ -146,6 +146,51 @@ def test_a_number_that_was_left_out_is_not_in_the_words_beside_a_line(host, ai):
     assert "123" not in str(rows(host))
 
 
+SISTER = {"en": "We are not registered for VAT yet, only the sister company is registered for VAT",
+          "ar": "لسنا مسجلين في الضريبة حتى الآن، الشركة الشقيقة فقط مسجلين في الضريبة"}
+
+
+@pytest.mark.parametrize("locale,quote,yes", [("en", "registered for VAT", "yes"), ("ar", "مسجلين في الضريبة", "نعم")])
+def test_the_chat_list_and_the_plan_show_the_whole_sentence_around_the_quoted_words(host, ai, locale, quote, yes):  # noqa: F811
+    finish(host)
+    text, words = SISTER[locale], apphost.LABELS[locale]
+    ai.on(text, [("q_vat_registered", {"vat_registered": True}, quote), ("q_price_lists", {"q_price_lists": True}, quote)])
+    session(host).answers.pop("q_vat_registered")
+    session(host).answers.pop("q_price_lists")
+    reply = say(host, text, locale=locale)
+    assert reply.count(text) == 2 and f"“{quote}”" not in reply and f"«{quote}»" not in reply
+    assert words["fact_unread"].split("{quote}")[1] in reply  # the check still reads the quoted words only
+    say(host, yes, locale=locale)
+    row = rows(host)["q_price_lists"]
+    before, after = row["around"]
+    assert (row["status"], row["quote"], before + quote + after) == ("said", quote, text)
+    assert ai.calls[-1]["untrusted_text"] == text
+
+
+@pytest.mark.parametrize("text,chat,plan", [
+    ("We leave ERP" + "Next and have 3 branches", "We leave … and have 3 branches", "We leave … and have 3 branches"),
+    ("We sell tables in 3 branches", "We sell … in 3 branches", "We sell tables in 3 branches"),  # the chat stream refuses "tab..."
+    ("We sell \ud83d tiles in 3 branches", "We sell … tiles in 3 branches", "We sell … tiles in 3 branches")])
+def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_stays(host, ai, text, chat, plan):  # noqa: F811
+    finish(host)
+    ai.on(text, [("q_branches", {"branches": 3}, "3 branches")])
+    session(host).answers.pop("q_branches")
+    assert f"(you said: “{chat}”)" in say(host, text)
+    say(host, "yes")
+    row = rows(host)["q_branches"]
+    assert (row["status"], row["around"][0] + row["quote"] + row["around"][1]) == ("said", plan)
+
+
+def test_a_long_message_without_a_mark_is_shown_whole_and_the_reply_arrives(host, ai):  # noqa: F811
+    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold."""
+    text = "we are in dubai with 3 branches and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
+    ids = [q.id for q in CATALOG.questions if q.type == "boolean"][:9]
+    ai.on(text, [(q, {CATALOG.get(q).keys[0]: True}, "many kinds of tiles") for q in ids])
+    say(host, "hello")
+    reply = say(host, text)
+    assert reply.count(text.strip()) == 9 and len(reply) > 20_000 and "Is that right?" in reply
+
+
 def test_a_name_and_a_country_asked_again_show_the_answer_that_was_taken(host):  # noqa: F811
     """The country is asked until it is answered; a name that no draft can hold is asked again."""
     long = " ".join(["Al Noor Trading"] * 9)

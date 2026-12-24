@@ -339,6 +339,12 @@ class SimulatedSiteDB:
         self.rows.setdefault(tbl, {})
         self.table_columns.setdefault(tbl, _std_columns())
 
+        if dt in ("Report", "Workflow") and not doc.get("modified"):
+            # BPL-033 slice 3 fix round 2 (Eldon's change 1): the engine's `as_dict` holds `creation` and `modified` as
+            # datetimes (DATETIME(6)). Stamped once, at insert (a saved row carries its own), so tests that compare whole
+            # rows stay equal; the engine moves `modified` on every save.
+            doc["modified"] = self.site_now()
+            doc.setdefault("creation", doc["modified"])
         if dt == "Custom Field":
             prev = self.rows[tbl].get(name)
             doc["creation"] = prev.get("creation") if prev is not None else self.site_now()
@@ -433,7 +439,8 @@ class SimulatedFrappeDB:
     def _site(self) -> SimulatedSiteDB:
         return self._rt.current_site_db()
 
-    def table_exists(self, doctype: str) -> bool:
+    def table_exists(self, doctype: str, cached: bool = True) -> bool:
+        # `cached`: the engine reads past its table cache when False; one session here, no cache to skip
         tbl = doctype if doctype.startswith("tab") else f"tab{doctype}"
         return tbl in self._site.table_columns
 

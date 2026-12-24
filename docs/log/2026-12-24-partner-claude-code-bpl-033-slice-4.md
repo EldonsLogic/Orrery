@@ -30,3 +30,9 @@ Unknown.
 
 ## Next step
 S4b (see the result): plan and readiness report "only ours" check, item 2 after Eldon's answer, owner sentences once an i18n home for refusal codes exists, BPL-027 test_09 on the bench.
+
+## Fix round 1 of #966 (Claude Opus 5.5, 2 advisor calls)
+- Review items 1 to 10 answered: a failed, timed-out or deadlocked re-read before the report write gets its own disposition (`REPORT_REREAD_FAILED`, `engine_unavailable`, clean unless the step made the type); the two `modified` values compared as times; a failed Step 5 read (under the locks) is never "no report"; the engine's report row stored with its times as text (its datetimes broke the JSON outcome once `modified` was set); field and parent ids full-matched; the `except TypeError` fallbacks gone (CI needs the `ci_engine_fake` change below); the refused type's cache cleared; README, runbook and PR text name every part read past and the "only ours" limits.
+- New test file `test_bpl_033_slice4_fix1.py` (17 tests) for the review's surviving mutants; 22 one-line breaks in a scratch copy (deleted): 21 caught, 1 equivalent (the inverse-list check sits behind the request schema).
+- Needed outside the PR's file list, not made: `tests/ci_engine_fake.py` `get_value` must take `for_update` (two lines); without it 5 BPL-027, slice-1 and SEC-022 tests fail since the fallback went. Sibling run with it applied: 928 passed, 24 skipped.
+- UNVERIFIED on the engine: the two `modified` reads, and the locking read of a missing report (bench builder's run).

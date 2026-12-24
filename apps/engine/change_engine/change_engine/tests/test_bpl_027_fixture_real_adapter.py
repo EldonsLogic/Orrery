@@ -249,6 +249,40 @@ def seal(art: dict) -> dict:
     return art
 
 
+def one_step_artifact(base_art: dict, kind: str, base: dict, target: dict, step: dict, check: str,
+                      inverse: dict | None = None) -> dict:
+    """A sealed artifact of one step on the fixture's site (its compiler, engine target and components), with one
+    post-condition on the step's pointer."""
+    impact = step["impact"]
+    counts = dict.fromkeys(("cosmetic", "config", "data_shape", "destructive", "compliance", "access", "branding"), 0)
+    counts[impact] = 1
+    return seal({
+        "artifactSchema": "0.1.0", "kind": kind, "compiler": base_art["compiler"],
+        "blueprint": {"id": base_art["blueprint"]["id"], "base": base, "target": target, "diffHash": "sha256:" + "3" * 64},
+        "engineTarget": base_art["engineTarget"], "components": base_art["components"], "steps": [step],
+        "skippedOps": [], "postConditions": [{"id": "pc_001", "check": check, "pointer": step["pointer"]}],
+        "risk": {"counts": counts, "total": 1, "maxImpact": impact, "needsDdlPlanGate": step["ddlImpact"] != "none",
+                 "touchesCompliance": False, "touchesAccess": False, "touchesLedgerOrTax": False,
+                 "requiresTeamReview": False, "irreversibleSteps": 0},
+        "inverse": inverse,
+    })
+
+
+def report_change_artifacts(base_art: dict, base: dict, target: dict) -> tuple[dict, dict, dict]:
+    """BPL-033 slice 3 fix round 2 (Eldon's change 1 on #953): a forward artifact that changes the fixture's existing
+    `my_orders` report (a column, the same readers) and its inverse that puts the held definition back; and that held
+    step."""
+    held = next(s for s in base_art["steps"] if s["pointer"] == "/reports/my_orders")
+    old = held["params"]["definition"]
+    new = {**old, "metrics": [{**old["metrics"][0], "groupBy": ["customer"]}]}
+
+    def step(definition: dict) -> dict:
+        return {**copy.deepcopy(held), "seq": 1, "params": {"definition": copy.deepcopy(definition)}}
+
+    inverse = one_step_artifact(base_art, "inverse", target, base, step(old), "exists")
+    return one_step_artifact(base_art, "forward", base, target, step(new), "exists", inverse), inverse, held
+
+
 def expected_engine_config(bp: dict) -> dict:
     """What a correct apply must leave on the site, derived from the Blueprint alone.
 
@@ -1328,6 +1362,37 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self._rollback(fwd, "idemp_bpl027_c245_report_update_back")
         with site_db() as f:
             self.assertEqual(sorted(r.role for r in f.get_doc("Report", rid).roles), self.expected["reports"][rid]["roles"])
+
+    def test_09_an_existing_report_is_changed_and_put_back(self) -> None:
+        """BPL-033 slice 3 fix round 2 (Eldon's change 1 on #953): a change of an existing report keeps the old report in
+        its audit row, whose `creation` and `modified` the engine returns as datetimes; before the fix that row could not
+        be stored after the report was written (`recovery_required`). The change applies, and its rollback (a change of
+        an existing report too) puts the report back as it was: type, columns, readers and state."""
+        self.need("applied")
+        v1_rev = self.art["blueprint"]["target"]  # test_08 rolled the site back to v1
+        v3_rev = {"hash": "sha256:" + "4" * 64, "revision": v1_rev["revision"] + 1}
+        fwd, _, _ = report_change_artifacts(self.art, v1_rev, v3_rev)
+
+        def row() -> tuple:
+            with site_db() as f:
+                rep = f.get_doc("Report", "my_orders")
+                return rep.ref_doctype, json.loads(rep.json), sorted(r.role for r in rep.roles), int(rep.disabled)
+
+        before = row()
+        plan = self.plan(fwd)
+        self.assertEqual(plan["verdict"], "auto_approved", plan)
+        res = self.call("apply", {"idempotencyKey": "idemp_bpl027_apply_v3", "artifact": fwd,
+                                  "planToken": plan["planToken"], "approvals": {"changeApproved": "01J00000000000000000000030"}})
+        self.assertEqual(res["result"]["status"], "applied", res)
+        changed = row()
+        self.assertNotEqual(changed[1]["columns"], before[1]["columns"], "the column changed")
+        self.assertEqual((changed[0], changed[2], changed[3]), (before[0], before[2], before[3]))
+        rb = self.call("rollback", {"idempotencyKey": "idemp_bpl027_rollback_v3", "forwardArtifact": fwd,
+                                    "reason": "owner_request", "approvals": {"rollbackApproved": "01J00000000000000000000061"}})
+        self.assertEqual(rb["result"]["status"], "applied", rb)
+        self.assertEqual(rb["result"]["exportHash"], self.state["applied"]["exportHash"])
+        self.assertEqual(row(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

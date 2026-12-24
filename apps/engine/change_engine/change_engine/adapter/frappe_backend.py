@@ -279,6 +279,9 @@ def field_subject_conflict(step: Any) -> bool:
     coll = "fields" if kind.startswith("field.") else "relations"
     if len(segs) != 4 or segs[0] != "entities" or segs[2] != coll or subject.get("id") != segs[3]:
         return True
+    # fix round 1 (L7): Blueprint ids, so no id the engine's name rules fold onto another (`VAT_number`, `vat_number\n`)
+    if not (BLUEPRINT_ID_RE.fullmatch(segs[1]) and BLUEPRINT_ID_RE.fullmatch(segs[3])):
+        return True
     if not (isinstance(parents, list) and len(parents) == 1 and isinstance(parents[0], dict) and parents[0].get("id") == segs[1]):
         return True
     return kind.endswith(".add") and not (isinstance(defn, dict) and defn.get("id") == segs[3])
@@ -304,10 +307,13 @@ def legacy_report_refusal(row: Any, legacy: dict[str, Any]) -> str | None:
     type): its undo could not be made. `protected_subject` when a person changed it (module, standard flag, report type,
     who may read it, columns, filters, sort, total row): a hand-made report is never changed or moved. The `json` is what
     `execute_report_deployment` (Step 6) writes for the payload `_deploy_report` sends; roles compare as a set (the engine
-    keeps child rows with their own names and order)."""
+    keeps child rows with their own names and order). On the way back after a later failure `legacy` is the definition the
+    fix wrote (fix round 2): the row is then compared on that definition's type."""
     if not isinstance(row, dict):
         return "unsupported_value_type"
-    doctype = entity_to_doctype(FrappeRuntimeBackend.NO_ENTITY_REPORT_TYPE)
+    # Fix round 2 (Eldon's change 2): the undo of the fix passes the definition the fix wrote (with its entity), so the way
+    # back compares the row with what the fix left, readers included, before it writes; a legacy definition has no entity.
+    doctype = entity_to_doctype(legacy.get("entity") or FrappeRuntimeBackend.NO_ENTITY_REPORT_TYPE)
     try:
         disabled = int(row.get("disabled") or 0)
     except (TypeError, ValueError):
@@ -372,20 +378,38 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
 
     def get_report(self, report_name: str) -> dict[str, Any] | None:
         row = super().get_report(report_name)
+        if row is None:
+            # slice 4 fix round 1: the base read swallows a failed read as "no report", which would skip the check below and
+            # make the re-read before the write see a hand change that never happened. None only when the engine says so.
+            try:
+                held = self._frappe.db.exists("Report", report_name)
+            except Exception as exc:
+                raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+            if held:
+                raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        else:
+            # fix round 1: the engine's row holds its times as datetimes (`modified`, `creation`, also in each role row),
+            # and the report engine stores this row in its JSON outcome (`baseline_snapshot`): times as their text form,
+            # which `report_changed` parses back (the engine's `as_dict` keeps datetimes: real bench, 2026-12-24)
+            row = json.loads(json.dumps(row, default=str))
         if self.report_check is not None:
             self.report_check(row)
         return row
 
-    def report_fingerprint(self, report_name: str) -> tuple[str, str] | None:
-        """BPL-033 slice 4: the report's stored name and `modified`, read as a locking read (the latest committed row, not
-        the transaction's snapshot), for the report engine's compare just before its write (`report_changed`). A failed
-        read raises."""
-        db = self._frappe.db
-        try:
-            row = db.get_value("Report", report_name, ["name", "modified"], for_update=True)
-        except TypeError:  # a test engine whose read takes no `for_update`
-            row = db.get_value("Report", report_name, ["name", "modified"])
-        return (str(row[0]), str(row[1])) if row and row[0] else None
+    def report_changed(self, report_name: str, base: dict[str, Any] | None) -> bool:
+        """BPL-033 slice 4: is the report no longer the row the report engine read under its locks (`base`, Step 5)? Read
+        again as a locking read of its name and `modified` (the latest committed row, not the transaction's snapshot),
+        just before the write. Fix round 1 (M3): the two `modified` values are compared as times (`_as_datetime`), never
+        as text, so a datetime and its text form, or a time with zero microseconds, are the same time. Raises when the
+        read fails or either time cannot be read: that is no change anyone saw (`REPORT_REREAD_FAILED`)."""
+        row = self._frappe.db.get_value("Report", report_name, ["name", "modified"], for_update=True)
+        held = bool(row and row[0])
+        if base is None or not held:
+            return (base is None) != (not held)  # a report that appeared or went away is a change; none on both sides is not
+        then, now = _as_datetime(base.get("modified")), _as_datetime(row[1])
+        if then is None or now is None or (then.tzinfo is None) != (now.tzinfo is None):
+            raise ValueError("the report's modified time cannot be compared")
+        return str(row[0]) != str(base.get("name")) or then != now
 
 
 def _engine_field_type_known(fld: Any) -> bool:
@@ -2242,14 +2266,11 @@ class FrappeRuntimeBackend:
     @staticmethod
     def _type_refusal(f: Any, doctype: str) -> FrappeBackendError:
         """Slice 4: the engine refused the new type. Side-effect free only when, after a rollback, neither its DocType row
-        nor its table exists, read past the engine's table cache; a failed rollback or read is not clean."""
+        nor its table exists, read past the engine's table cache; a failed rollback, cache clear or read is not clean."""
         try:
             f.db.rollback()
-            try:
-                table = f.db.table_exists(doctype, cached=False)
-            except TypeError:  # a test engine whose read takes no `cached`
-                table = f.db.table_exists(doctype)
-            clean = not table and not f.db.exists("DocType", doctype)
+            f.clear_cache(doctype=doctype)  # fix round 1 (L10): no cached meta of the refused type stays behind
+            clean = not f.db.table_exists(doctype, cached=False) and not f.db.exists("DocType", doctype)
         except Exception:
             clean = False
         return FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=bool(clean))
@@ -2436,12 +2457,12 @@ class FrappeRuntimeBackend:
         dep.wrote = True  # type: ignore[attr-defined]
 
     @staticmethod
-    def _clean_refusal(outcome: dict[str, Any], disposition: str) -> FrappeBackendError:
+    def _clean_refusal(outcome: dict[str, Any], *dispositions: str) -> FrappeBackendError:
         """BPL-033 slice 4: the engine said no at the write and the guarded writer read the target back as it was before
         (`FAILED_CLEAN` with that writer's apply-failed disposition, never `AUDIT_PREPARE_FAILED` or another refusal that
         read nothing back): side-effect free, so compensation puts the earlier steps back and the site stays usable.
         `execute_step` takes the mark away when the same step wrote before. Every other outcome stays fail closed."""
-        clean = outcome.get("status") == "FAILED_CLEAN" and outcome.get("disposition") == disposition
+        clean = outcome.get("status") == "FAILED_CLEAN" and outcome.get("disposition") in dispositions
         return FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=clean)
 
     def _deploy_workflow(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, defn: dict[str, Any]) -> None:
@@ -2611,7 +2632,9 @@ class FrappeRuntimeBackend:
         if status == "FAILED_CLEAN" and outcome.get("disposition") == "REPORT_CHANGED":
             raise self._refuse("protected_subject")  # slice 4: changed since the locked read, nothing written
         if status != "APPLIED":
-            raise self._clean_refusal(outcome, "REPORT_APPLY_FAILED")
+            # fix round 1 (M2): a re-read that failed, timed out or deadlocked saw no hand change: `engine_unavailable`,
+            # clean (nothing written), unless this step made the type first (`dep.wrote`, `execute_step`)
+            raise self._clean_refusal(outcome, "REPORT_APPLY_FAILED", "REPORT_REREAD_FAILED")
         dep.wrote = True  # type: ignore[attr-defined]
 
     def _resolve_country_defaults(self, f: Any, tenant_id: str) -> dict[str, str]:

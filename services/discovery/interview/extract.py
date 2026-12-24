@@ -23,13 +23,13 @@ UNKNOWN = ("i dont know", "i do not know", "not sure", "no idea", "dont know", "
            "مش متاكد", "مو عارف", "لا اعلم", "no clue", "لا اذكر", "مش فاكر", "لا فكرة", "no opinion")
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
 # so that it is never cut short ("1,000SAR" is not 1).
-_GROUP = r"[ '\u2019]\d{3}(?!\d)"
-RUN = rf"(?:(?<!\d)\d{{1,3}}(?:{_GROUP})+(?:[.,]+\d+)*|\d(?:[.,]*\d)*)"
+_GROUP = r"(?:[ '\u2019\u00b7_]| , ?)\d{3}(?!\d)"
+RUN = rf"(?:(?<!\d)\d{{1,3}}(?:{_GROUP})+(?:[.,]+\d+)*|(?!(?<!\d)\d{{1,3}}{_GROUP})\d(?:[.,]*\d)*)"
 _RUN = re.compile(RUN)
-_NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d|{_GROUP})")
+_NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d)")
 _SPACED = re.compile(rf"(?<![\d+])(?<!\d[ '\u2019\-])[1-9]\d{{0,2}}(?:{_GROUP})+(?![ \-]?\d)")  # not a part of a code or a phone number
 _DASH = r"[-\u2010-\u2015\u2212]"
-_BELOW_ZERO = re.compile(rf"(?:(?<!\d){_DASH}|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )({RUN})")
+_BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )({RUN})")
 # Commas stand between whole groups of three, a dot before the decimals. "7,5", "1,000,50" and "50.000" can be read in two ways.
 _CLEAR = re.compile(r"(?![1-9]\d{0,2}\.\d{3}$)(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?")
 _DOTS_AS_GROUPS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
@@ -259,7 +259,7 @@ def _business(q: Question, text: str) -> Optional[str]:
 
 
 # "50 thousand" is not 50, "2 months" is not 2 days and "not 3" is not 3: the question is asked again. `_norm` has made "آ" and "أ" "ا".
-_NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousands?|grand|m|mn|millions?|bn|billions?|half|weeks?|months?|years?"
+_NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousands?|grand|lakhs?|lacs?|crores?|m|mn|millions?|bn|billions?|half|weeks?|months?|years?"
                        r"|(?:و|ب)?(?:ال)?(?:مي[هة]|م[اي]?ئ[هة]|الف|الاف|تلاف|الفين|مليون|مليونين|ملايين|مليار|نص|نصف|اسبوع|اسبوعين|اسابيع"
                        r"|شهر|شهرين|شهور|اشهر|سن[هة]|سنتين|سنين|سنوات))(?= |$)")
 
@@ -289,6 +289,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
         if q.id == "q_discount_threshold":
             n = _PERCENT.sub("", n)
         if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text)
+                and not re.search(rf"\d{_GROUP}", "|".join(r for r in _RUN.findall(number_copy(text)) if number(r) is None))
                 and not below_zero(text) and not asks(text)
                 and not _NOT_BARE.search(n)):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}

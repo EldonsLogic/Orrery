@@ -88,3 +88,30 @@ RULES 42 PASS, one medium and six low points; all are closed in this round, with
 
 ### Next step
 Eldon's line-by-line review and the partner's review; another model has not read this round yet. #978 is on `main` now, so the exact figure as typed money and the points for the three approval files can follow in the next PR.
+
+## Fourth round, after the re-check by Claude Sonnet 5.6 at 8039f6b4
+RULES 42 PASS, two medium and four low points, all on the owner's money limit.
+
+- **A complete number never joins the next group.** "Orders above 75000 100 percent" was stored as a limit of 100. Only one to three digits can open a group ("50 000"); after "75000" a second number is a second number, so the question comes back. A group that cannot be read ("1010 123 456") blocks the answer as a whole.
+- **The currency rule is turned round** (`currency.py`): an amount is taken without a question only when what stands beside it is known, which is the company's own currency in its usual spellings, an ordinary word or nothing. A sign, dotted letters ("L.E."), two or three capitals or a group without a vowel ("PKR", "Rs", "KD") is asked, and so is a known currency anywhere in the sentence when the company's own does not stand beside the amount ("..., in US dollars"). One rule for the path with the AI and the one without. Not noticed: a currency name in small letters that is not on the list ("forint").
+- The AI can no longer leave out "thousand" or "million"; lakh, crore and billion are read whole. "50·000", "50_000" and "50 , 000" are one number. The dash in "Limit-5000" is no minus.
+- New questions on the sample company of the demo, Arabic and English, in four currencies: 0. On 2,024 checks over the texts of the demo's tests, the evals and this repo's tests, what is newly asked are invoice numbers, item codes and IBANs, which are no amounts.
+
+### Checks of this round
+- Tests first: 21 parser cases and 4 cases through the host fail on 8039f6b4 and pass here. 33 rules taken out one at a time: each turns a test red.
+- 2,109 Python tests pass here: the whole interview, and the chat host with free text, sources, VAT, the new page and typed numbers. The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's review. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Fifth round, after the re-check by Claude Sonnet 5.6 at 2bba6ff4
+RULES 42 PASS, four low points. This round changes only the word lists of `currency.py` and one rule, the one on dotted abbreviations.
+
+- Short everyday words beside a limit are ordinary words now: titles (VP, BM, AGM), places and airports (HQ, KSA, DXB), units (kg, pcs), forms of company (LLC, «ش.م.م»), papers and time.
+- A dotted abbreviation needs two letters: "أ. سالم" is a name, "L.E." and «د.ك» are currencies, also with a space between the letters («ر. س»). The K of "K.S.A." is no thousand here.
+- Codes of the region and of trade partners (KWD, BHD, PKR, LBP and more) are noticed anywhere in the sentence, and so are «جم», «دك», "bucks", "quid" and "forint".
+- 33 everyday sentences, among them the ten triggers the reader named: 23 were asked about their currency before, 0 now. The sample company of the demo: 0. Of 2,619 currency phrases that were asked before, only "KGS" is no longer (it is kilograms); 352 more are asked.
+- Left as it is, and named in the PR text: with the AI, a currency that only another sentence names. Without the AI, a message with "K.S.A." is asked again as on `main`, because the K may be a thousand there.
+
+### Checks of this round
+- The new sentences fail first; 14 of the new words and rules taken out one at a time: each turns a test red. The 65 tests of the typed numbers pass; the full suites run on GitHub.

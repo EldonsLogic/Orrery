@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from services.studio import apphost
+from services.studio import apphost, currency
 from test_apphost import TOKEN, draft, say
 from test_apphost_decide import body_for, decide, enrolled, fresh, serve, view
 from test_apphost_free_text import ScriptedAI, session
@@ -211,6 +211,72 @@ def test_with_the_ai_too_and_also_as_a_change(talking, ai, quote):
     assert line in say(talking, text) and LIMIT not in s.answers and s.current == LIMIT
     say(talking, "5000")
     assert line in say(talking, text) and s.answers[LIMIT]["values"] == {LIMIT: 5000} and not s.pending
+
+
+UNKNOWN = ["US$ 50,000", "US$50,000", "50,000 PKR", "50,000 pkr", "Rs. 50,000", "Rs 50,000", "50,000 KD", "50,000 (SEK)", "50,000 د.ك", "S$ 50,000",
+           "₹50,000", "50,000 IDR", "50,000 ARS", "about 50,000 in PKR", "50,000 USDT", "Canadian dollars 50,000", "50,000 بالدولار", "50,000 baht"]
+OWN = {"sa": ["SR. 50,000", "S.R. 50,000", "50,000 ريال سعودي", "50,000 ﷼", "50,000 Saudi riyals", "50,000 بالريال", "50,000 SAR/order", "KSA riyals 50,000"],
+       "ae": ["50,000 Dhs.", "DH 50,000", "50,000 د.إ.", "50,000 UAE dirhams", "50,000 درهم إماراتي", "50,000 aed"],
+       "eg": ["L.E. 50,000", "50,000 L.E.", "E£50,000", "50,000 جنيه مصري", "50,000 ج.م.", "50,000 جنيهًا"],
+       "qa": ["Q.R. 50,000", "50,000 ر.ق.", "50,000 Qatari riyals", "50,000 ريال قطري", "50,000 qar"]}
+ORDINARY = ["50,000", "Any sales order above 50,000 needs my approval, I'm the owner", "أي طلب بيع فوق 50,000 يحتاج موافقتي، فأنا المالك",
+            "above 50,000 GM approval", "50,000 or more, e.g. big orders", "orders over 50,000 CEO signs", "PO above 50,000", "SALES ORDERS ABOVE 50,000 PUT ME IN",
+            "above 50,000. ABC Trading is our supplier", "50,000/-", "(50,000)", "more than 50,000 by the owner", "من 50,000 وفوق", "الطلبات فوق 50,000 لازم توافق عليها الإدارة",
+            "بين 50,000 و 100,000 المدير يوافق", "فوق 50,000 دا محتاج موافقتي", "orders above 50,000 need the Sr manager", "every deal won above 50,000",
+            "above 50,000, scan the QR code", "it can't pass 50,000", "our Omani customers, above 50,000", "LPO above 50,000 FM signs"]
+EVERYDAY = [  # what an owner writes beside a limit, with the short words that look like a currency code
+    "The VP approves above 50,000", "Above 50,000 VP approval", "Above 50,000 HQ decides", "Orders over 50,000 BM signs first", "TV orders of 50,000 need me",
+    "Over 50,000 DXB branch asks me", "RUH 50,000 and above", "More than 50,000 kg needs me", "50,000 pcs and up", "Above 50,000 أ. سالم يوافق",
+    "فوق 50,000 ق.م يوافق المدير", "Above 50,000 the K.S.A. manager signs", "50,000 K.S.A. branches ask me", "Above 50,000 CTO and CFO", "Up to 50,000 AGM, then me",
+    "Above 50,000 LLC customers", "Above 50,000 HO approves", "Orders of 50,000 sqm", "By 5 PM, above 50,000 PM calls me", "Above 50,000 FYI only",
+    "فوق 50,000 ش.م.م فقط", "فوق 50,000 م. أحمد يوافق", "Above 50,000 Mr. Ali signs", "PR above 50,000 needs me", "Above 50,000 RFQ first",
+    "Above 50,000 B2B only", "Above 50,000 KSA team", "Above 50,000 GCC customers", "50,000 VIP orders", "Above 50,000 ASAP to me",
+    "LC above 50,000 needs the CEO", "Above 50,000 CIF", "أي أمر شراء فوق 50,000 يعتمده المدير العام"]
+SAMPLE = {  # the sample company of the demo, as its button types it
+    "en": "We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people. Any sales order above 75,000 needs my approval, "
+          "I'm the owner. Customers pay within 45 days. We keep a minimum stock for each item and want a warning when one runs short. "
+          "We are registered for VAT.",
+    "ar": "نحن شركة النور للتجارة في دبي، نبيع بالجملة ولدينا فرعان و40 موظفًا. أي طلب بيع فوق 75,000 يحتاج موافقتي، فأنا المالك. "
+          "ويدفع العملاء خلال 45 يومًا. لكل صنف لدينا حد أدنى للمخزون، ونريد تنبيهًا عندما ينخفض مخزونه. نحن مسجلون في ضريبة القيمة المضافة."}
+
+
+@pytest.mark.parametrize("country,own", currency.MARKET_CURRENCY.items())
+def test_an_amount_is_taken_only_when_what_stands_beside_it_is_known(country, own):
+    def asked(text, value=50000):
+        return currency.another({"quote": text}, own, value)
+    for text in ORDINARY + OWN[country.lower()]:
+        assert not asked(text), text
+    assert not [t for t in SAMPLE.values() if asked(t, 75000)]
+    assert len(EVERYDAY) == 33 and not [t for t in EVERYDAY if asked(t)]
+    for code in "KWD BHD OMR JOD PKR LBP SYP IQD YER SDG LYD TND DZD MAD INR BDT LKR CNY JPY HKD SGD MYR THB PHP KRW CHF SEK NOK DKK PLN CZK HUF ZAR NGN".split():
+        assert asked(f"Orders above 50,000 need me. Amounts are in {code}.") and asked(f"50,000 {code}"), code  # also away from the amount
+    for words in ("50,000 د. ك", "L. L. 50,000", *(["50,000 ر. س"] if own != "SAR" else []), "50,000 دك", "50,000 bucks", "50,000 quid", "50,000 forint", *(["50,000 جم"] if own != "EGP" else [])):
+        assert asked(words), words
+    assert not currency.another({"quote": "50,000 جم"}, "EGP", 50000) and not currency.another({"quote": "50,000 ر. س"}, "SAR", 50000)
+    shared = ("50,000 ﷼", "50,000 بالريال") if own == "QAR" else ()  # a riyal without a country is the company's
+    for text in UNKNOWN + [t for c, words in OWN.items() if c != country.lower() for t in words if t not in shared]:
+        assert asked(text), text
+    # the company's own currency beside the amount settles it; a known other one elsewhere in the sentence does not
+    assert not asked(f"above {own} 50,000 even when the supplier bills in USD") and asked("above 50,000, always counted in US dollars")
+    assert not asked(f"above {own} 50,000. USD prices come later")
+    assert asked(f"above 50,000 USD, purchases above {own} 10,000") and not asked(f"above 50,000 USD, purchases above {own} 10,000", 10000)
+    assert asked("above fifty thousand dollars") and asked("50 thousand PKR") and not asked("above fifty thousand need me")
+    # with the AI the quote is a part, and the rest of the sentence counts just as much
+    for quote, around in (("50,000", ["Orders above US$ ", " need me"]), ("above 50,000", ["Orders ", ", in US dollars"]), ("above 50,000", ["Orders ", " PKR need me"])):
+        assert currency.another({"quote": quote, "around": around}, own, 50000), around
+    assert not currency.another({"quote": "50,000", "around": ["Orders above ", " need me"]}, own, 50000)
+    assert not currency.another({"quote": f"above {own} 50,000", "around": ["Purchases above USD 50,000, orders ", ""]}, own, 50000)
+    assert currency.another({"quote": "a long message that was cut…"}, own, 50000)  # the amount cannot be seen
+
+
+@pytest.mark.parametrize("typed", ["US$ 50,000", "50,000 PKR", "L.E. 50,000", "50,000 KD"])
+def test_an_unknown_sign_or_letter_group_is_asked_with_the_ai_and_without(plain, talking, ai, typed):
+    line, text = apphost.LABELS["en"]["other_currency"].format(currency="SAR"), f"Orders above {typed} need me"
+    s = at(plain, LIMIT, "sa")
+    assert line in say(plain, typed) and LIMIT not in s.answers
+    s = at(talking, LIMIT, "sa")
+    ai.on(text, [(LIMIT, {LIMIT: 50000}, "50,000")])
+    assert line in say(talking, text) and LIMIT not in s.answers and s.current == LIMIT
 
 
 def test_the_currency_the_owner_named_for_the_books_is_the_companys(talking, ai):

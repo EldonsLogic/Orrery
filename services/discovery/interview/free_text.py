@@ -33,8 +33,9 @@ _TENS = {w: n for n, words in {
     20: "twenty عشرين عشرون", 30: "thirty ثلاثين ثلاثون تلاتين", 40: "forty اربعين اربعون", 50: "fifty خمسين خمسون",
     60: "sixty ستين ستون", 70: "seventy سبعين سبعون", 80: "eighty ثمانين ثمانون تمانين",
     90: "ninety تسعين تسعون"}.items() for w in words.split()}
-_MULTIPLIERS = {w: n for n, words in {
-    100: "hundred", 1000: "k thousand الف الاف تلاف", 10 ** 6: "m mn million مليون ملايين"}.items() for w in words.split()}
+MULTIPLIERS = {w: n for n, words in {
+    100: "hundred hundreds", 1000: "k thousand thousands الف الفا الاف تلاف", 10 ** 5: "lakh lakhs lac lacs", 10 ** 7: "crore crores",
+    10 ** 6: "m mn million millions مليون مليونا ملايين", 10 ** 9: "bn billion billions مليار مليارا"}.items() for w in words.split()}
 # A whole number in one word: the Arabic dual ("فرعين" is two branches) and the round hundreds and thousands.
 _WHOLE = {w: n for n, words in {
     2: "فرعين فرعان مخزنين مخزنان مستودعين مستودعان يومين يومان", 100: "ميه مئه مائه", 200: "ميتين مئتين مئتان مائتين",
@@ -119,8 +120,8 @@ def number_values(text: str) -> set:
             n = _TENS[bare]
         if n is None:
             continue
-        while i < len(toks) and toks[i] in _MULTIPLIERS:
-            n, i = n * _MULTIPLIERS[toks[i]], i + 1
+        while i < len(toks) and toks[i] in MULTIPLIERS:
+            n, i = n * MULTIPLIERS[toks[i]], i + 1
         out.add(round(n, 6))
     return out
 
@@ -172,7 +173,8 @@ def _word_spans(text: str) -> list:
 
 
 def _places(quote: str, text: str) -> Iterator[tuple]:
-    """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5"."""
+    """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5",
+    and "50" is not in "50 thousand"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
     have = [w for w, _, _ in spans]
     for i in range(len(have) - len(want) + 1 if want else 0):
@@ -180,7 +182,8 @@ def _places(quote: str, text: str) -> Iterator[tuple]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
             start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            if not any(a < start < b or a < end < b for a, b in number_spans(text)):
+            short = number_values(want[-1]) and "".join(have[i + len(want):][:1]) in MULTIPLIERS
+            if not short and not any(a < start < b or a < end < b for a, b in number_spans(text)):
                 yield start, end
 
 

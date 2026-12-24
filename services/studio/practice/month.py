@@ -146,7 +146,7 @@ def check_month(month, plan: dict) -> SimpleNamespace:
     rate = Decimal(_number(tax.get("rate"), RATE, "tax rate", zero=True))
     _need(rate == 0 if tax["code"] == "ZERO" else registered, "tax without registration")
     planned = vat.get("defaultRatePercent") if registered else 0
-    _need(planned is None or rate * 100 == planned, "tax rate of another plan")   # both sides use this rate, so no comparison finds a wrong one
+    _need(planned is None or type(planned) in (int, float) and rate * 100 == Decimal(str(planned)), "tax rate of another plan")   # both sides use this rate, so no comparison finds a wrong one
     said = month.get("prices_include_vat", included)
     _need(isinstance(said, bool) and (rate == 0 or said == included), "prices with VAT")   # the month must follow the plan
     people = {"in": _names(month.get("customers"), "customers"), "out": _names(month.get("suppliers"), "suppliers")}

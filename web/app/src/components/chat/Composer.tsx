@@ -18,16 +18,21 @@ export type ComposerProps = {
   onMode: (m: ChatMode) => void;
   onSend: (text: string) => boolean;
   onCancel: () => void;
+  /** The online judge demo: no modes, and the shorter limit of its service. */
+  demo?: boolean;
 };
 
-/** Shows the count only near the limit, so the composer stays quiet. */
-const COUNT_FROM = Math.floor(MAX_MESSAGE_LENGTH * 0.9);
+const DEMO_LENGTH = 2000; // MAX_MESSAGE in services/studio/online.py
+
 
 /**
  * The composer, docked at the bottom of the chat in the glass material: the message box with the mode and the send (or
  * stop) button inside it, the active mode explained underneath. Enter sends, Shift+Enter is a new line, IME-safe.
  */
-export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ mode, running, hold = false, waitSeconds, onMode, onSend, onCancel }, ref) {
+export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ mode, running, hold = false, waitSeconds, onMode, onSend, onCancel, demo = false }, ref) {
+  const max = demo ? DEMO_LENGTH : MAX_MESSAGE_LENGTH;
+  const countFrom = Math.floor(max * 0.9); // the count shows only near the limit, so the composer stays quiet
+  const td = useTranslations('demo.chat');
   const t = useTranslations('chat.composer');
   const tm = useTranslations('chat.mode');
   const [text, setText] = useState('');
@@ -69,14 +74,15 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           }}
           id="chat-input"
           className={styles.textarea}
-          dir={text ? 'auto' : undefined} // an empty box keeps the page's direction: "auto" would set the Arabic hint from the left
+          // Only a letter decides the direction: with none ("auto" reads that as left to right) the box keeps the page's.
+          dir={/\p{L}/u.test(text) ? 'auto' : undefined}
           rows={1}
           value={text}
-          maxLength={MAX_MESSAGE_LENGTH}
+          maxLength={max}
           readOnly={running}
           aria-disabled={running || undefined}
-          placeholder={t(phone ? 'placeholderShort' : 'placeholder')}
-          aria-describedby="chat-input-hint chat-mode-description"
+          placeholder={demo ? td('placeholder') : t(phone ? 'placeholderShort' : 'placeholder')}
+          aria-describedby={demo ? 'chat-input-hint' : 'chat-input-hint chat-mode-description'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (composerKeyAction({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }) === 'send') {
@@ -87,7 +93,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         />
         <div className={styles.bar}>
           {/* The mode as a segmented control: native radios (arrow keys move and select), one group, labelled and explained. */}
-          <div role="radiogroup" aria-label={tm('label')} aria-describedby="chat-mode-hint" aria-disabled={running || undefined} className={styles.modes}>
+          {demo ? <span /> : <div role="radiogroup" aria-label={tm('label')} aria-describedby="chat-mode-hint" aria-disabled={running || undefined} className={styles.modes}>
             {MODES.map((m) => (
               <label key={m} className={styles.modeOption}>
                 <input
@@ -109,9 +115,9 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
                 <span>{tm(`${m}.name`)}</span>
               </label>
             ))}
-          </div>
+          </div>}
           <span className={styles.barEnd}>
-            {text.length >= COUNT_FROM ? <span className={styles.count}>{t('count', { used: text.length, max: MAX_MESSAGE_LENGTH })}</span> : null}
+            {text.length >= countFrom ? <span className={styles.count}>{t('count', { used: text.length, max })}</span> : null}
             {running ? (
               <Button variant="secondary" size="sm" className={styles.sendButton} onClick={onCancel}>
                 <Icon name="stop" />
@@ -127,14 +133,14 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         </div>
       </div>
       <p className={styles.hint}>
-        <span id="chat-mode-description">{tm(`${mode}.description`)}</span>
+        {demo ? null : <span id="chat-mode-description">{tm(`${mode}.description`)}</span>}
         <span id="chat-input-hint" className={styles.keyHint}>
           {t('hint')}
         </span>
         <span id="chat-send-status" role="status" className={styles.srOnly}>
           {status}
         </span>
-        <VisuallyHidden id="chat-mode-hint">{tm('hint')}</VisuallyHidden>
+        {demo ? null : <VisuallyHidden id="chat-mode-hint">{tm('hint')}</VisuallyHidden>}
       </p>
     </form>
   );

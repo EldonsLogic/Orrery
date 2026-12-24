@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Icon, Table, type TableColumn } from '../../ui';
 import { buildExportModel } from '../../records/exportModel';
+import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
 import type { Caller, RecordsData } from '../../records/types';
 import { formatNumber } from '../../lib/format';
@@ -28,7 +29,7 @@ export function ExportDialog({ data, entityId, caller }: ExportDialogProps) {
   const preview: Row[] = model.rows.slice(0, 5).map((r) => Object.fromEntries(r.map((c, i) => [String(i), c])));
   return (
     <div className={`${styles.screen} ${styles.narrow}`}>
-      {entity ? <a className={styles.back} href={`/records/${entityId}/`}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a> : null}
+      {entity ? <a className={styles.back} href={recordHref(entityId)}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a> : null}
       <header className={styles.pageHead}>
         <div className={styles.headText}>
           <h1 className={styles.title}>{t('title', { entity: model.title })}</h1>
@@ -46,7 +47,7 @@ export function ExportDialog({ data, entityId, caller }: ExportDialogProps) {
           empty={<p className={styles.emptyLine}>{t('empty')}</p>} />
         <Alert tone="info">{t('excelLater')}</Alert>
         <div className={styles.stepActions}>
-          <a className={styles.textLink} href={`/records/${entityId}/`}>{t('back')}</a>
+          <a className={styles.textLink} href={recordHref(entityId)}>{t('back')}</a>
           <Button onClick={() => downloadCsv(model.fileName, model.csv)}><Icon name="download" />{t('downloadCsv')}</Button>
         </div>
       </Card>

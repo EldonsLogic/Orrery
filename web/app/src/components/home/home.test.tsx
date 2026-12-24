@@ -33,7 +33,7 @@ describe('owner home (live)', () => {
   it('renders four KPI tiles with Western digits, the currency code and a word beside every change', () => {
     const out = text(render(liveHome));
     for (const k of ['sales_month', 'receivables', 'awaiting_approval', 'cash'] as const) expect(out).toContain(messages.en.home.kpis[k]);
-    expect(out).toContain('482,350SAR');
+    expect(out).toContain('482,350.00SAR');
     expect(out).toContain('Up 12.4%on last month');
     expect(out).toContain('Down 3.1%on last month');
     expect(out).toContain('3 overdue');
@@ -43,7 +43,7 @@ describe('owner home (live)', () => {
     const html = render(liveHome);
     expect(html.match(/data-status="drafted"/g)).toHaveLength(liveHome.approvals.length);
     expect(html).toContain('aria-label="Review Purchase order PO\u20110142"');
-    expect(text(html)).toContain('Nothing posts until you approve.');
+    expect(text(html)).toContain('Nothing is entered until you approve.');
   });
   it('groups activity by day and isolates the Latin name', () => {
     const out = render(liveHome);
@@ -136,6 +136,34 @@ describe('KPI detail', () => {
     expect(html).toMatch(/_success_[^"]*"><span aria-hidden="true"[^>]*><svg[\s\S]*?Up 12\.4%/);
     expect(html).toMatch(/_danger_[^"]*"><span aria-hidden="true"[^>]*><svg[\s\S]*?Down 3\.1%/);
     expect(html.match(/class="_root_[^"]* _secondary_[^"]* _sm_[^"]*[^"]*" aria-label="Review/g)).toHaveLength(liveHome.approvals.length);
+  });
+});
+
+describe('money and the approval list (WEB-062)', () => {
+  const one = (amount: number | string, currency: string): HomeOverview => ({
+    ...liveHome, today: null, activity: [], approvals: [], kpis: [{ id: 'sales_month', value: { amount, currency } }],
+  });
+  it('shows the exact amount with the decimals of its currency', () => {
+    expect(text(render(one('9604.68', 'AED')))).toContain('9,604.68');
+    expect(text(render(one(9604.68, 'AED')))).toContain('9,604.68');
+    expect(text(render(one(12.5, 'SAR')))).toContain('12.50SAR');
+    expect(text(render(one(1.5, 'KWD')))).toContain('1.500');
+    expect(text(render(one('12345678901234.55', 'AED')))).toContain('12,345,678,901,234.55');
+  });
+  it('shows a kind it does not know as a plain waiting item', () => {
+    const odd = { ...liveHome, approvals: [{ ...liveHome.approvals[0], kind: 'something_new', ref: 'X-1' }, { ...liveHome.approvals[1], kind: 'payment_in', ref: 'PAY-1' }] };
+    const out = text(render(odd));
+    expect(out).toContain('Waiting item X\u20111');
+    expect(out).toContain('Payment received PAY\u20111');
+  });
+  it('says that nothing waits only when the count is zero', () => {
+    const counted = (count: number): HomeOverview => ({ ...liveHome, approvals: [], kpis: [{ id: 'awaiting_approval', value: { count } }] });
+    for (const locale of ['en', 'ar'] as const) {
+      expect(text(render(counted(0), locale))).toContain(messages[locale].home.approvals.empty);
+      expect(text(render(counted(3), locale))).not.toContain(messages[locale].home.approvals.empty);
+    }
+    expect(text(render(counted(3)))).toContain('3 items are waiting for you.');
+    expect(text(render(counted(1)))).toContain('One item is waiting for you.');
   });
 });
 

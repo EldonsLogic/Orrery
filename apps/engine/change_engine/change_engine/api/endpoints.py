@@ -1762,7 +1762,10 @@ class FrappeDeploymentAdapter:
 
         outcome = outcome_record.get("outcome", {})
         status = outcome.get("status", "COMPLETED")
-        outcome_json = json.dumps(outcome)
+        # BPL-033 slice 3 fix round 2 (Eldon's change 1 on #953): a report or workflow baseline is the engine's `as_dict`,
+        # whose `creation` and `modified` (also in child rows) are datetimes; stored as their text. Only engine keys and
+        # such rows reach here (report, workflow, property-setter and custom-field outcomes, the revert hold).
+        outcome_json = json.dumps(outcome, default=str)
 
         if not self.in_memory:
             self._ensure_audit_table()

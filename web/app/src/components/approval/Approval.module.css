@@ -1,6 +1,6 @@
-/* Owner approval (design WEB-029). Foundation roles only (styles/foundation.css). The plan reads as one document;
-   from 72rem the decision stays beside it (at 64rem the side navigation leaves the document too narrow).
-   Below that the order is header, document, decision. */
+/* Owner approval (design WEB-029, WEB-062). Foundation roles only (styles/foundation.css). One order at every width: what is
+   being approved, the decision, then the whole plan as one document. From 72rem the choice sits beside the summary (at
+   64rem the side navigation leaves too little room) and its form opens across both, in the page, so Send is never cut off. */
 .route {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -88,28 +88,109 @@
   white-space: normal;
 }
 
-.layout {
+/* Summary and decision */
+.top {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-6);
-  align-items: start;
+  gap: var(--space-3);
+}
+
+.glance,
+.next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.next p,
+.glance p,
+.toDecision p {
+  margin: 0;
+}
+
+.next form {
+  max-inline-size: 22rem;
+}
+
+.glance dl {
+  margin: 0;
+}
+
+.glance dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  padding-block: var(--space-1);
+  border-block-start: var(--hairline);
+}
+
+.glance dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--space-3);
+}
+
+.glance dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 48rem) {
+  .glance dl > div {
+    grid-template-columns: 12rem minmax(0, 1fr);
+  }
+}
+
+/* A link to another part of the page: at least 24px tall, and the part it opens lands clear of the top bar. */
+.glance dt a,
+.jump {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--space-3);
+  color: var(--color-primary);
+  font-size: var(--text-label-size);
+}
+
+/* What takes focus or is linked to stops clear of the top bar and, on phones, of the button fixed at the bottom. */
+.page :is([id^='oa-'], a, button, input, select, summary, .form) {
+  scroll-margin-block: calc(var(--shell-bar-offset, 0rem) + var(--space-3)) calc(var(--control-lg) + var(--space-6));
 }
 
 .doc {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-6);
+  gap: var(--space-4);
 }
 
-.section {
+.part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block-start: var(--space-4);
+  border-block-start: var(--hairline);
+}
+
+.part > p {
+  margin: 0;
+}
+
+.section,
+.group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 
-.doc > .section + .section {
-  padding-block-start: var(--space-4);
-  border-block-start: var(--hairline);
+.group {
+  gap: var(--space-1);
+  padding-block-start: var(--space-1);
+}
+
+.count {
+  color: var(--color-text-muted);
+  font-weight: var(--text-body-weight);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- Facts, items and price: hairline rows inside one bordered block ---- */
@@ -136,6 +217,11 @@
   border-block-start: var(--hairline);
 }
 
+.glance .line + .line {
+  margin-block-start: var(--space-0_5);
+  padding-block-start: var(--space-0_5);
+}
+
 .name {
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -160,32 +246,53 @@
   border-block-start: var(--hairline);
 }
 
+/* Items that are only a name read as a list in columns. */
+.names {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: var(--space-0_5) var(--space-2);
+  margin: 0;
+  padding: var(--space-1_5) var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  list-style: none;
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .names {
+  line-height: var(--text-small-line-ar);
+}
+
 @media (min-width: 48rem) {
-  .rows > li {
+  .rows > li,
+  .names {
     padding-inline: var(--space-3);
   }
 }
 
-.item {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.item h3 {
-  margin: 0;
-  font-size: var(--text-body-size);
-  line-height: var(--text-body-line);
-  font-weight: var(--text-label-weight);
-}
-
-:lang(ar) .item h3 {
-  line-height: var(--text-body-line-ar);
-}
-
-.item h3 .itemId {
-  color: var(--color-text-muted);
-  font-size: var(--text-label-size);
+.names .name {
   font-weight: var(--text-body-weight);
+}
+
+/* An item with more to say opens under its name. */
+.rows > li:has(> .fold) {
+  padding-block: var(--space-0_5);
+}
+
+.fold > summary {
+  padding-block: var(--space-1);
+  cursor: pointer;
+}
+
+.fold > summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.fold[open] {
+  padding-block-end: var(--space-1);
 }
 
 /* What an item allows: indented under its name behind a rule, nested groups indent again. */
@@ -202,6 +309,11 @@
 
 :lang(ar) .detail {
   line-height: var(--text-small-line-ar);
+}
+
+/* One approver after the other: the space shows where the next step begins. */
+.detail + .detail {
+  margin-block-start: var(--space-1_5);
 }
 
 .priceCard {
@@ -260,9 +372,17 @@
 
 /* ---- Decision ---- */
 .decide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.choose,
+.form {
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--space-2);
   padding: var(--space-2);
   border: var(--border-width) solid var(--color-border-control);
@@ -270,25 +390,45 @@
   background: var(--color-surface);
 }
 
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.fields p {
+  margin: 0;
+}
+
 @media (min-width: 48rem) {
-  .decide {
+  .choose,
+  .form {
     padding: var(--space-3);
+  }
+
+  .form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
   }
 }
 
 @media (min-width: 72rem) {
-  .layout {
+  .top {
     grid-template-columns: minmax(0, 1fr) 22rem;
   }
-}
 
-/* Sticky only where the screen is tall enough; a long form scrolls inside the card so Send is always reachable. */
-@media (min-width: 72rem) and (min-height: 40rem) {
   .decide {
-    position: sticky;
-    inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
-    max-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--space-6));
-    overflow-y: auto;
+    display: contents;
+  }
+
+  /* The decision is on the first screen here. */
+  .toDecision {
+    display: none;
+  }
+
+  .form {
+    grid-column: 1 / -1;
   }
 }
 
@@ -308,14 +448,6 @@
 .actions > button[aria-pressed='true']:not(:focus-visible) {
   outline: var(--focus-ring-width) solid var(--color-text);
   outline-offset: var(--focus-ring-offset);
-}
-
-.form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  padding-block-start: var(--space-2);
-  border-block-start: var(--hairline);
 }
 
 .form fieldset {

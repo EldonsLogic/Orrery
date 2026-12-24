@@ -489,6 +489,77 @@
   font-size: var(--text-caption-size);
 }
 
+/* The reason and the approver that every entry below shares, said once. */
+.shared {
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .shared {
+  line-height: var(--text-small-line-ar);
+}
+
+/* It runs as one line of text and wraps only where the column is too narrow for it. */
+.page .shared dd,
+.shared > div,
+.shared dt {
+  display: inline;
+}
+
+.shared > div {
+  margin-inline-end: var(--space-3);
+}
+
+.shared dt {
+  margin-inline-end: var(--space-1);
+}
+
+.shared dt {
+  color: var(--color-text-muted);
+}
+
+.date,
+.ref {
+  white-space: nowrap;
+}
+
+/* A phone: two short lines per entry, the document and the amount first, then who and when. */
+@container (max-width: 39.999rem) {
+  .table.entries tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-1_5);
+  }
+
+  .table.entries tbody th {
+    grid-area: 1 / 1;
+    padding-block-end: 0;
+  }
+
+  .table.entries tbody td.amount {
+    grid-area: 1 / 2;
+    display: block;
+    padding-block-end: 0;
+  }
+
+  .table.entries tbody td.party,
+  .table.entries tbody td.date {
+    grid-area: 2 / 1;
+    padding-block-start: 0;
+    color: var(--color-text-muted);
+    font-size: var(--text-caption-size);
+  }
+
+  .table.entries tbody td.date {
+    grid-area: 2 / 2;
+    text-align: end;
+  }
+
+  .table.entries tbody td.why {
+    grid-area: 3 / 1 / 4 / 3;
+  }
+}
+
 @media (forced-colors: active) {
   .note {
     border-inline-start-color: CanvasText;

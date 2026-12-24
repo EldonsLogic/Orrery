@@ -7,16 +7,16 @@
    "ar": "سجلات تجريبية لخطتك. لم يُبنَ أي نظام حقيقي بعد."
   },
   "build": {
-   "en": "Built on a stand-in inside this demo, to show the steps. The real build runs on our business system.",
-   "ar": "بُني على نظام بديل داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."
+   "en": "Built on a practice system inside this demo, to show the steps. The real build runs on our business system.",
+   "ar": "بُني على نظام تجريبي داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."
   },
   "teamCheck": {
    "en": "In real use our team checks the plan before building. This demo skips that check.",
    "ar": "في الاستخدام الفعلي يراجع فريقنا الخطة قبل البناء. هذا العرض يتجاوز هذه المراجعة."
   },
   "month": {
-   "en": "A made-up month, run on the same stand-in. It shows how we test a plan. It does not test the real system.",
-   "ar": "شهر تجريبي على النظام البديل نفسه. يوضح كيف نختبر الخطة، ولا يختبر النظام الحقيقي."
+   "en": "A made-up month, run on the same practice system. It shows how we test a plan. It does not test the real system.",
+   "ar": "شهر تجريبي على النظام التجريبي نفسه. يوضح كيف نختبر الخطة، ولا يختبر النظام الحقيقي."
   }
  },
  "planDigest": "717bd683067c67c3bc4f7f37e97d664024bb6cd102ea7b41795bf229b2badf55",
@@ -97,8 +97,8 @@
   },
   "leftOut": [
    {
-    "en": "Supplier invoice: Invoice scan. The stand-in can't hold files.",
-    "ar": "فاتورة مورد: صورة الفاتورة. النظام البديل لا يحفظ الملفات."
+    "en": "Supplier invoice: Invoice scan. The practice system can't hold files.",
+    "ar": "فاتورة مورد: صورة الفاتورة. النظام التجريبي لا يحفظ الملفات."
    }
   ],
   "tools": {
@@ -216,12 +216,12 @@
   "warnings": [],
   "notTested": [
    {
-    "en": "Orders: checked against the plan's approval rules, but not posted. The test month starts at the invoice.",
-    "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُرحَّل. يبدأ الشهر التجريبي من الفاتورة."
+    "en": "Orders: checked against the plan's approval rules, but not entered in the books. The test month starts at the invoice.",
+    "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُقيَّد في الدفاتر. يبدأ الشهر التجريبي من الفاتورة."
    },
    {
-    "en": "Due dates: the plan's invoices keep payment terms in days, and the stand-in doesn't work out a due date from them.",
-    "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام البديل لا يحسب منها تاريخ الاستحقاق."
+    "en": "Due dates: the plan's invoices keep payment terms in days, and the practice system doesn't work out a due date from them.",
+    "ar": "تواريخ الاستحقاق: فواتير الخطة تحفظ مدة السداد بالأيام، والنظام التجريبي لا يحسب منها تاريخ الاستحقاق."
    }
   ]
  },
@@ -242,8 +242,8 @@
    "amount": "2845.80",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -263,8 +263,8 @@
    "amount": "150.00",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -284,8 +284,8 @@
    "amount": "180.00",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -305,8 +305,8 @@
    "amount": "2685.28",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -326,8 +326,8 @@
    "amount": "2549.22",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -347,8 +347,8 @@
    "amount": "4872.40",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -368,8 +368,8 @@
    "amount": "1306.80",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -389,8 +389,8 @@
    "amount": "536.16",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -410,8 +410,8 @@
    "amount": "1529.53",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -431,8 +431,8 @@
    "amount": "913.20",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -452,8 +452,8 @@
    "amount": "10.10",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },
@@ -473,8 +473,8 @@
    "amount": "4872.40",
    "currency": "AED",
    "reason": {
-    "en": "The plan keeps this posting for a person.",
-    "ar": "الخطة تترك ترحيل هذا المستند لشخص."
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
    },
    "approvers": []
   },

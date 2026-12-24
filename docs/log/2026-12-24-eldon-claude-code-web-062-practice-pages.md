@@ -16,11 +16,13 @@ The judge demo's practice company page (`/practice/`): build steps and checks, t
 - `components/shell/SideNav.tsx`, `components/RouteTitle.tsx` and its test: menu link and title.
 - `components/shell/demoShell.test.tsx`, `lib/demoPages.test.ts`: they listed `practice` as not built.
 
+- Later in the session (review): the held invoices, bills and payments are one compact table with the shared reason said once; the fixtures are real output of `services/studio/practice` at `qa-009-practice-company` 4a4bc8d10 (`fixture.json`, `fixture-released.json`).
+
 ## Decisions
 - None.
 
 ## Checks
-- Web unit tests 1833 of 1835: `demo/demo.test.tsx` "lists only the three working screens" (en, ar) fails as it already did on the base branch; that folder is another writer's.
+- Web unit tests 1837 of 1839: `demo/demo.test.tsx` "lists only the three working screens" (en, ar) fails as it already did on the base branch; that folder is another writer's.
 - Script tests, typecheck, lint, online build and normal build pass.
 - Browser, with a local stand-in that answers from the fixture: en and ar, 375 and 1280, light and dark, four states.
 

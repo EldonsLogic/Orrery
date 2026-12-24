@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// WEB-062: the practice company page of the online judge demo. The service is a fake that answers with the example of
-// what `practise()` returns (fixture.json); no request leaves the test.
+// WEB-062: the practice company page of the online judge demo. The service is a fake; no request leaves the test. The two
+// fixtures are real output of services/studio/practice (QA-009, 4a4bc8d10) for the two-branch UAE sample plan and its
+// sample month: fixture.json is practise(), fixture-released.json is release() of every posting, so the three orders wait.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -11,6 +12,7 @@ import PracticePage from '../../app/(app)/practice/page';
 import { PracticeScreen } from './PracticeScreen';
 import { readPractice } from './port';
 import fixture from './fixture.json';
+import released from './fixture-released.json';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('next/navigation', () => ({
@@ -174,13 +176,52 @@ describe('the practice company', () => {
   });
   it('lists the orders the approval rules stopped first, with who approves in order, and no decision', async () => {
     await mount();
-    const [rules, postings] = host.querySelectorAll('ul[data-group]');
+    const rules = host.querySelector('ul[data-group="rules"]');
+    const kept = host.querySelector('table[data-group="postings"]');
+    expect(rules!.compareDocumentPosition(kept!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(rules!.querySelectorAll(':scope > li')).toHaveLength(3);
-    expect(postings!.querySelectorAll(':scope > li')).toHaveLength(12);
+    expect(kept!.querySelectorAll('tbody tr')).toHaveLength(12);
     const po = rules!.querySelectorAll(':scope > li')[1]!;
     for (const words of ['PO-0001', '100,002.00', 'Al Mina Imports LLC', 'October 27, 2026', 'Large purchase order approval', 'General manager, then Owner']) expect(po.textContent).toContain(words);
-    expect(postings!.textContent).toContain(messages.en.practice.waiting.anyone);
     expect(host.querySelector('section:last-of-type button, section:last-of-type a')).toBeNull();
+  });
+  it.each(['en', 'ar'] as const)('says the shared reason and approver once, over a compact table (%s)', async (locale) => {
+    await mount(locale);
+    const m = messages[locale].practice.waiting;
+    const section = host.querySelector('section:last-of-type')!;
+    const reason = fixture.held.find((h) => h.approvers.length === 0)!.reason[locale];
+    expect(section.textContent!.split(reason)).toHaveLength(2);
+    expect(section.textContent!.split(m.anyone)).toHaveLength(2);
+    const table = section.querySelector('table')!;
+    expect(table.getAttribute('role')).toBe('table');
+    expect(table.querySelector('caption')!.textContent).toBe(m.postings);
+    expect([...table.querySelectorAll('thead [role="columnheader"]')].map((c) => c.textContent)).toEqual([m.document, m.party, m.date, m.amount]);
+    const first = table.querySelector('tbody tr')!;
+    expect(first.getAttribute('role')).toBe('row');
+    expect(first.querySelector('th[scope="row"][role="rowheader"]')!.textContent).toBe(`${fixture.held[0]!.label[locale]} BILL-0001`);
+    const cells = [...first.querySelectorAll('[role="cell"]')].map((c) => c.textContent);
+    expect(cells).toHaveLength(3);
+    expect(cells[0]).toBe(fixture.held[0]!.partyName[locale]);
+    expect(cells[2]).toBe('AED 2,845.80');
+    expect(await axeClean()).toEqual([]);
+  });
+  it('gives each entry its own reason when they differ', async () => {
+    answer(200, changed((d) => void (d.held[1]!.reason = { en: 'Another reason.', ar: 'سبب آخر.' })));
+    await mount();
+    const m = messages.en.practice.waiting;
+    const table = host.querySelector('table[data-group="postings"]')!;
+    expect([...table.querySelectorAll('thead th')].map((c) => c.textContent)).toContain(m.reason);
+    const rows = [...table.querySelectorAll('tbody tr')];
+    expect(rows[1]!.textContent).toContain('Another reason.');
+    for (const row of rows) expect(row.textContent).toContain(m.anyone);
+    expect(host.querySelector('[data-shared]')).toBeNull();
+    expect(await axeClean()).toEqual([]);
+  });
+  it('writes neither of the two technical words in its own text', () => {
+    for (const locale of ['en', 'ar'] as const) {
+      const values = JSON.stringify(messages[locale].practice, (_k, v: unknown) => v);
+      expect(values.replace(/"postings":/g, '')).not.toMatch(/posting|posted|stand-?in|ترحيل|مرحّل|البديل/i);
+    }
   });
   it('says so when nothing waits, and shows findings and a wording of the company sentence it does not know', async () => {
     answer(200, changed((d) => {
@@ -192,15 +233,16 @@ describe('the practice company', () => {
     for (const words of [messages.en.practice.waiting.empty, 'Another sentence.', 'A figure moved.']) expect(host.textContent).toContain(words);
   });
   it.each(['en', 'ar'] as const)('says the verdict in the words of the answer while items still wait (%s)', async (locale) => {
-    const label = { en: 'Every figure matches. Some items still wait for a person.', ar: 'كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص.' };
-    answer(200, changed((d) => {
-      d.month.verdict = 'pass';
-      d.month.verdictLabel = label;
-    }));
+    // the page is read again after approvals: the released month with the plan's build
+    answer(200, { ...fixture, month: released.month, held: released.held });
     await mount(locale);
+    const words = { en: 'Every figure matches. Some items still wait for a person.', ar: 'كل الأرقام مطابقة. وبعض العناصر ما زالت تنتظر قرار شخص.' };
+    expect(released.month.verdict).toBe('pass');
     const verdict = host.querySelector('[data-verdict]')!;
-    expect(verdict.querySelector('p')!.textContent).toBe(label[locale]);
+    expect(verdict.querySelector('p')!.textContent).toBe(words[locale]);
     expect(verdict.querySelector('svg')!.getAttribute('data-icon')).toBe('statusWaiting');
+    expect(host.querySelectorAll('ul[data-group="rules"] > li')).toHaveLength(3);
+    expect(host.querySelector('table[data-group="postings"]')).toBeNull();
     answer(200, changed((d) => {
       d.month.verdict = 'pass';
       d.held = [];

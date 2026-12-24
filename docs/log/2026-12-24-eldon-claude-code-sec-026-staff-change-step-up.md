@@ -20,6 +20,9 @@ The Lows of both reads of #935 are closed, and asking for a staff change, approv
 - No founder decision. The request step of a staff change is paid too, not only the approval: both people of a two-person act pay, as for flags, and the window can go from the shared caller check.
 - A grant runs for 300 s from the payment (before: from the sign-in); same number, later start, same session only.
 
+## Test runs
+- First GitHub run (b0a21efd2): red. 220 of the 226 failures were a test helper whose name hid a method of the service; six were real. One was in the code: an approver who confirmed while another approval was being written was told to send a new request; now that approver waits for it and hears "already applied". Five tests still described the old order (a void request is now refused before the code is spent) or the old sign-in window.
+
 ## Tokens or cost
 Unknown.
 

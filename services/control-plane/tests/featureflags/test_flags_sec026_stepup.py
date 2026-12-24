@@ -270,7 +270,8 @@ def test_approve_ticket_is_bound_to_what_the_approver_was_shown(w, shown, change
     p = w.admin.propose(w.fresh("s-1"), reason="ramp up", **shown)
     c = w.fresh("s-2")
     t = w.ticket(c, approve_binding(p))
-    w.store._proposals[p.proposal_id] = dataclasses.replace(p, **change)  # the stored row was changed
+    row = dataclasses.replace(p, **change)  # the stored row was changed
+    w.store._proposals[p.proposal_id] = dataclasses.replace(row, bound=w.admin._state_of(row.kind, row.flag_key))
     refused(w, lambda: w.admin.approve(c, p.proposal_id, t))
 
 

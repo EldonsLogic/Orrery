@@ -588,7 +588,8 @@ class IdentityService:
         change_id, staff_change_digest(change))`. Settling an applied change costs one too."""
         with self.decision("staff.change.approve", Realm.STAFF,
                            getattr(caller, "subject", None), None, str(change_id)) as ctx:
-            shown = staff_change_digest(self._approvable(caller, change_id)[0])
+            with self._apply_lock:  # an apply that is running now ends first: then it is "already applied"
+                shown = staff_change_digest(self._approvable(caller, change_id)[0])
             self._spend(caller, step_up_ticket, STAFF_APPROVE_ACTION, change_id, shown)
             # One apply at a time, and no lock while identity answers: every check is made
             # again inside the lock, so a stale approver or a concurrent un-found cannot act

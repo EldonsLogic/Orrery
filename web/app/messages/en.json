@@ -598,6 +598,9 @@
     }
   },
   "shell": {
+    "group": {
+      "welcome": "Welcome back"
+    },
     "skip": "Skip to main content",
     "nav": {
       "payroll": "Payroll",
@@ -1898,7 +1901,7 @@
     },
     "approval": {
       "title": "Sent for approval",
-      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything posts.",
+      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything is entered.",
       "open": "Open the approval inbox"
     },
     "clarify": {
@@ -2426,7 +2429,7 @@
     },
     "approvals": {
       "title": "Needs your approval",
-      "intro": "Drafted by <brand>Seshna</brand>. Nothing posts until you approve.",
+      "intro": "Drafted by <brand>Seshna</brand>. Nothing is entered until you approve.",
       "review": "Review",
       "reviewLabel": "Review {item}",
       "empty": "Nothing is waiting for you.",
@@ -2434,8 +2437,15 @@
         "purchase_order": "Purchase order {ref}",
         "supplier_payment": "Supplier payment {ref}",
         "credit_note": "Credit note {ref}",
-        "discount": "Discount on order {ref}"
-      }
+        "discount": "Discount on order {ref}",
+        "sales_order": "Sales order {ref}",
+        "sales_invoice": "Sales invoice {ref}",
+        "purchase_invoice": "Supplier invoice {ref}",
+        "payment_in": "Payment received {ref}",
+        "payment_out": "Payment to a supplier {ref}",
+        "other": "Waiting item {ref}"
+      },
+      "unlisted": "{count, plural, one {One item is waiting for you.} other {{n} items are waiting for you.}}"
     },
     "activity": {
       "title": "Recent activity",
@@ -2885,6 +2895,280 @@
       "ar": "العربية",
       "en": "English"
     }
+  },
+  "demo": {
+    "short": "Demo: made-up details only",
+    "more": "More",
+    "signIn": {
+      "title": "Try Seshna",
+      "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
+      "passcode": "Passcode",
+      "passcodeHint": "It came with the link.",
+      "agree": "If you open the demo, you agree to this.",
+      "submit": "Open the demo",
+      "submitting": "Opening the demo",
+      "errorTitle": "The demo did not open",
+      "error": {
+        "wrong_passcode": "That passcode is not right. Copy it again from the instructions.",
+        "too_many_tries": "Too many wrong passcodes. Wait 15 minutes, then try again.",
+        "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
+        "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
+        "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "ended": "This demo has ended. Write to hello@seshna.com.",
+        "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
+      }
+    },
+    "notice": {
+      "type": {
+        "label": "You type",
+        "text": "Made-up details only. An AI service reads your messages."
+      },
+      "keep": {
+        "label": "We keep",
+        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days."
+      },
+      "ai": {
+        "label": "AI copy",
+        "text": "The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
+      },
+      "yes": {
+        "label": "Your yes"
+      }
+    },
+    "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
+    "restart": {
+      "open": "Start again",
+      "ask": "Delete your answers and everything made from them, and start again?",
+      "yes": "Delete and start again",
+      "no": "Keep them",
+      "error": "That did not work. Wait a few seconds, then try again."
+    },
+    "loading": "Opening the demo",
+    "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
+    "chat": {
+      "title": "Tell me about the company",
+      "intro": "Describe a made-up trading company in your own words: where it is, how many branches, who approves what.",
+      "example": "Use the sample company",
+      "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
+      "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
+      "hidden": "[hidden]",
+      "error": {
+        "signed_out": "You are signed out. <link>Open the sign-in page</link> to start again.",
+        "daily_limit": "You have reached today's limit in this demo. Try again tomorrow."
+      },
+      "placeholder": "Write your message",
+      "next": {
+        "label": "What you can do next",
+        "confirm": "Yes, that's right",
+        "usual": "Use the usual settings",
+        "usualReply": "usual settings",
+        "plan": "Read your plan",
+        "approval": "Go to your decision",
+        "try": "Try your plan",
+        "practice": "See your practice company"
+      }
+    },
+    "phone": {
+      "title": "Test phone",
+      "body": "In real use, this code is only on the owner's phone. It is shown here so you can try the approval, so it does not prove who approves.",
+      "label": "Code now",
+      "next": "New code in {seconds, plural, one {# second} other {# seconds}}.",
+      "used": "This code was used.",
+      "error": "The code could not be loaded. Reload this page.",
+      "field": "Code from the test phone"
+    },
+    "retry": "Try again",
+    "signOut": {
+      "open": "Sign out",
+      "why": "On a shared computer, sign out when you finish.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "yes": "Delete and sign out"
+    }
+  },
+  "practice": {
+    "title": "Your practice company",
+    "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
+    "loading": "Preparing your practice company…",
+    "notApproved": {
+      "text": "Approve your plan first, and your practice company will appear here.",
+      "link": "Go to approval"
+    },
+    "refused": {
+      "title": "Your practice company could not be prepared",
+      "link": "Back to Chat"
+    },
+    "error": {
+      "title": "Your practice company did not load",
+      "text": "We could not get it from the server. Check your connection and try again.",
+      "retry": "Try again"
+    },
+    "build": {
+      "title": "How your plan became a practice copy",
+      "done": "Practice build done",
+      "skip": "Show all steps",
+      "stepsLabel": "Build steps, in order",
+      "total": "Things set up",
+      "checks": "{passed} of {total} checks passed",
+      "tools": "Actions it can take",
+      "readOnly": "{count, plural, one {# only reads information} other {# only read information}}",
+      "needPerson": "{count, plural, one {# needs a person} other {# need a person}}",
+      "leftOut": "Left out of the practice copy"
+    },
+    "month": {
+      "title": "Your test month",
+      "done": "Test month done",
+      "period": "{from} to {to}",
+      "documents": "{count, plural, one {# invoice, bill or payment} other {# invoices, bills and payments}}",
+      "orders": "{count, plural, one {# order} other {# orders}}",
+      "caption": "Each figure: what we expected and what came out",
+      "figure": "Figure",
+      "expected": "Expected",
+      "actual": "Came out",
+      "status": "Status",
+      "notYet": "Not yet",
+      "warnings": "Needs a look",
+      "notTested": "What this month did not test",
+      "noVat": "Your plan says the company is not registered for VAT, so this month has no VAT.",
+      "drafts": "{vat, select, yes {Sales, purchases and VAT} other {Sales and purchases}} here count every document of the month, also those that still wait. Home and Reports count only what a person has approved."
+    },
+    "waiting": {
+      "title": "Waiting for a person",
+      "intro": "{count, plural, one {# item is held. It goes ahead only when a person approves it.} other {# items are held. Each goes ahead only when a person approves it.}}",
+      "empty": "Nothing is waiting for a person.",
+      "rules": "Held by your approval rules",
+      "postings": "Invoices, bills and payments kept for a person",
+      "document": "Document",
+      "party": "Customer or supplier",
+      "date": "Date",
+      "amount": "Amount",
+      "reason": "Why it waits",
+      "approver": "Who approves",
+      "anyone": "A person on your team",
+      "then": ", then ",
+      "approve": "Approve",
+      "approveItem": "Approve {item}",
+      "approveAll": "Approve all waiting items",
+      "decision": "Your decision",
+      "decide": "In this demo you decide in place of the people your plan asks: {who}.",
+      "only": "Your decision changes this practice company only. Nothing is sent or paid.",
+      "approved": "You have approved {count, plural, one {# item} other {# items}} so far.",
+      "moved": "See what changed:",
+      "said": {
+        "one": "{item} is approved.",
+        "many": "{count, plural, one {# item is approved.} other {# items are approved.}}",
+        "left": "{count, plural, =0 {Nothing waits for a person now.} one {# item still waits.} other {# items still wait.}}",
+        "not": "This did not go through",
+        "failed": "The list below does not show it. Refresh, or approve again: an item is never approved twice.",
+        "unconfirmed": "We could not confirm your approval",
+        "unknown": "We do not know yet whether your approval went through",
+        "unknownText": "We got no answer from the server, and the list could not be read. What you see is from before. Refresh to see where it stands.",
+        "refresh": "Refresh"
+      },
+      "decideAny": "In this demo you are the person who decides.",
+      "first": "Approve {item} first: this payment is for it.",
+      "orderToo": "Its order waits too: {item}.",
+      "invoiceToo": "Its invoice waits too: {item}."
+    }
+  },
+  "practiceHome": {
+    "line": "This is your practice company. Every figure here is made up.",
+    "month": "Practice month: {month}",
+    "waiting": "Amounts count only what is entered. {count, plural, =0 {Nothing waits for a person.} one {# item still waits for a person.} other {# items still wait for a person.}}",
+    "kpis": {
+      "sales": "Sales",
+      "salesNet": "Sales before VAT",
+      "receivables": "Customers owe you",
+      "waiting": "Waiting for a person",
+      "receivablesVat": "Customers owe you, with VAT"
+    },
+    "approvals": {
+      "title": "Waiting for a person",
+      "intro": "Made-up documents of your practice company. None goes ahead until a person says yes.",
+      "all": "See all {count} and decide",
+      "vat": "Amounts include VAT."
+    },
+    "loading": "Preparing your practice figures…",
+    "notApproved": "Approve your plan first. Then the figures of your practice company appear here.",
+    "toApproval": "Go to Approval",
+    "refused": "Your practice figures could not be worked out",
+    "back": "Back to Chat",
+    "failed": "Your practice figures did not load",
+    "failedBody": "We could not get them from the server. Check your connection and try again.",
+    "retry": "Try again",
+    "intro": {
+      "sales": "Orders and invoices of the practice month.",
+      "purchasing": "What the practice month bought and what you owe suppliers.",
+      "inventory": "Your plan keeps stock.",
+      "accounting": "Invoices and payments of the practice month."
+    },
+    "stock": "The practice month does not count stock, so there are no stock figures.",
+    "aging": "What is owed is one total here, not split by age. Each invoice has its own due date.",
+    "absent": "Your plan has nothing for this department: {name}.",
+    "metrics": {
+      "sales": {
+        "revenue": "Sales",
+        "revenue_net": "Sales before VAT",
+        "waiting": "Sales waiting for a person",
+        "invoice_count": "Sales invoices entered",
+        "order_count": "Sales orders not waiting",
+        "waiting_vat": "Sales waiting for a person, before VAT"
+      },
+      "purchasing": {
+        "spend": "Purchases",
+        "waiting": "Purchases waiting for a person",
+        "order_count": "Purchase orders not waiting",
+        "spend_vat": "Purchases before VAT",
+        "waiting_vat": "Purchases waiting for a person, before VAT"
+      },
+      "finance": {
+        "receivables_outstanding": "Customers owe you",
+        "payables_outstanding": "You owe suppliers",
+        "receivables_total": "Customers owe you, in total",
+        "payables_total": "You owe suppliers, in total",
+        "money_received": "Received from customers",
+        "receivables_outstanding_vat": "Customers owe you, with VAT",
+        "payables_outstanding_vat": "You owe suppliers, with VAT",
+        "receivables_total_vat": "Customers owe you in total, with VAT",
+        "payables_total_vat": "You owe suppliers in total, with VAT"
+      },
+      "vat": {
+        "output_vat": "VAT on sales",
+        "input_vat": "VAT on purchases",
+        "net_payable": "VAT on sales less VAT on purchases"
+      }
+    },
+    "entities": {
+      "purchase_invoice": "Supplier invoice",
+      "sales_order": "Sales order",
+      "sales_invoice": "Sales invoice"
+    },
+    "states": {
+      "waiting": "Waiting for a person",
+      "approved": "Approved",
+      "no_approval": "No approval needed",
+      "entered": "Entered"
+    },
+    "queues": {
+      "sales_invoices_waiting": "Sales invoices waiting for a person",
+      "bills_waiting": "Supplier invoices waiting for a person",
+      "receipts_waiting": "Payments received, waiting for a person",
+      "payments_waiting": "Supplier payments waiting for a person",
+      "orders_to_approve": "Sales orders waiting for approval"
+    },
+    "call": {
+      "title": "{count, plural, one {# item waits for your decision} other {# items wait for your decision}}",
+      "sales": "<amount></amount> of sales is not counted yet.",
+      "why": "An invoice or a payment counts only once a person approves it. Approve what is waiting, and the figures here change.",
+      "go": "Approve what is waiting",
+      "salesNet": "<amount></amount> of sales, before VAT, is not counted yet."
+    },
+    "entered": "Entered",
+    "welcome": "Welcome to your practice company",
+    "everyReport": "These are the reports this practice month has figures for. Your plan can have more, such as stock on hand. In real use, each role sees only the reports your plan gives it."
+  },
+  "approvals": {
+    "title": "Approvals",
+    "intro": "What waits for a person in your practice company. Approve one item or all of them, and see your figures change."
   },
   "settingsUsers": {
     "title": "Users and roles",

@@ -32,7 +32,7 @@ export const liveHome: HomeOverview = {
       id: 'ap-2',
       kind: 'supplier_payment',
       ref: 'PAY-0087',
-      party: { en: 'Al Noor Logistics', ar: 'النور للخدمات اللوجستية' },
+      party: { en: 'Al Waha Logistics', ar: 'الواحة للخدمات اللوجستية' },
       amount: { amount: 12750, currency: SAR },
       reason: { en: 'Invoice due on 28 November', ar: 'الفاتورة مستحقة في 28 نوفمبر' },
     },

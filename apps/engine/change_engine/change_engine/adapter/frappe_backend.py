@@ -93,6 +93,37 @@ _BP_PROP_TO_FRAPPE = {
 }
 
 
+# CMP-046 (ADR-0142): the engine app's own patch installs the UAE tax invoice facts as custom_uae_* fields on Sales
+# Invoice. A Blueprint id that becomes such a name would be taken for a quarantined field and restored, hidden, or
+# given a default or options (a pre-filled tax answer), so every step that names one is refused, before any write.
+_RESERVED_FIELD_PREFIX = "custom_uae_"
+
+
+def names_reserved_field(kind: Any, subject: Any, params: Any, segs: list[str]) -> bool:
+    """Does an entity, field, relation, option or role step name a field id that becomes `custom_uae_*`? A role's
+    hiddenFields would move such a field to a permission level, which the engine resets before the posting checks
+    run; readOnlyFields is refused too, ahead of its own layout (PR #917). Workflow, report, settings and location
+    steps write no field property."""
+    if not isinstance(kind, str):
+        return False
+    if kind != "role.upsert" and not kind.startswith(("entity.", "field.", "relation.", "option.")):
+        return False
+    subject = subject if isinstance(subject, dict) else {}
+    params = params if isinstance(params, dict) else {}
+    defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+    if kind == "role.upsert":
+        perms = defn.get("permissions") if isinstance(defn.get("permissions"), list) else []
+        ids = [i for p in perms if isinstance(p, dict) for key in ("hiddenFields", "readOnlyFields")
+               if isinstance(p.get(key), list) for i in p[key]]
+    elif kind.startswith("entity."):
+        ids = [fld.get("id") for fld in defn.get("fields") or [] if isinstance(fld, dict)]
+    elif kind.startswith("option."):
+        ids = segs[3:4]  # the field; an option's own id is a value, not a field name
+    else:
+        ids = [subject.get("id"), defn.get("id"), segs[-1] if segs else None]
+    return any(_sanitize_custom_fieldname(str(i)).startswith(_RESERVED_FIELD_PREFIX) for i in ids if i)
+
+
 # BPL-032: highest engine permission level (levels 1..9 carry field masks, ADR-0039 item 3).
 MAX_PERMLEVEL = 9
 _ZERO_RULE = {**dict.fromkeys(RULE_FLAGS, 0), "if_owner": 0}
@@ -924,6 +955,9 @@ class FrappeRuntimeBackend:
     # ------------------------------------------------------------------ plan inspection
     def inspect_step_plan(self, tenant_id: str, step: dict[str, Any], is_retained: bool) -> tuple[str, str] | None:
         """Inspect live Frappe column metadata and DDL plan gate for additive field steps."""
+        pointer_segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        if names_reserved_field(step.get("kind"), step.get("subject"), step.get("params"), pointer_segs):
+            return ("blocked", "protected_subject")  # CMP-046; execute_step refuses it again for every kind
         if step.get("kind") != "field.add" or is_retained:
             return None
 
@@ -1211,6 +1245,8 @@ class FrappeRuntimeBackend:
         subject = step["subject"]
         params = step.get("params") or {}
         segs = [s.replace("~1", "/").replace("~0", "~") for s in pointer.split("/")[1:]]
+        if names_reserved_field(kind, subject, params, segs):
+            raise self._refuse("protected_subject")  # CMP-046 (ADR-0142): before any session, nothing written
 
         with self._site_session(tenant_id) as (f, _site_name):
             dep = self._deployment_adapter(f)

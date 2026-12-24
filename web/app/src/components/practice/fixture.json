@@ -1,0 +1,564 @@
+{
+ "standIn": true,
+ "realSystemBuilt": false,
+ "notices": {
+  "company": {
+   "en": "Sample records for your plan. No real system has been built.",
+   "ar": "سجلات تجريبية لخطتك. لم يُبنَ أي نظام حقيقي بعد."
+  },
+  "build": {
+   "en": "Built on a practice system inside this demo, to show the steps. The real build runs on our business system.",
+   "ar": "بُني على نظام تجريبي داخل هذا العرض لتوضيح الخطوات. البناء الحقيقي يتم على نظام الأعمال لدينا."
+  },
+  "teamCheck": {
+   "en": "In real use our team checks the plan before building. This demo skips that check.",
+   "ar": "في الاستخدام الفعلي يراجع فريقنا الخطة قبل البناء. هذا العرض يتجاوز هذه المراجعة."
+  },
+  "month": {
+   "en": "A made-up month, run on the same practice system. It shows how we test a plan. It does not test the real system.",
+   "ar": "شهر تجريبي على النظام التجريبي نفسه. يوضح كيف نختبر الخطة، ولا يختبر النظام الحقيقي."
+  }
+ },
+ "planDigest": "717bd683067c67c3bc4f7f37e97d664024bb6cd102ea7b41795bf229b2badf55",
+ "build": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "teamCheck": "skipped",
+  "steps": [
+   {
+    "kind": "settings.set",
+    "label": {
+     "en": "Company, tax and language settings",
+     "ar": "إعدادات الشركة والضريبة واللغة"
+    },
+    "count": 14
+   },
+   {
+    "kind": "component.enable",
+    "label": {
+     "en": "Parts switched on",
+     "ar": "أجزاء تم تفعيلها"
+    },
+    "count": 21
+   },
+   {
+    "kind": "location.upsert",
+    "label": {
+     "en": "Branches and warehouses",
+     "ar": "الفروع والمستودعات"
+    },
+    "count": 5
+   },
+   {
+    "kind": "entity.add",
+    "label": {
+     "en": "Record types",
+     "ar": "أنواع السجلات"
+    },
+    "count": 24
+   },
+   {
+    "kind": "role.upsert",
+    "label": {
+     "en": "Roles and what they may do",
+     "ar": "الأدوار وصلاحياتها"
+    },
+    "count": 8
+   },
+   {
+    "kind": "workflow.upsert",
+    "label": {
+     "en": "Steps a record goes through",
+     "ar": "المراحل التي يمر بها السجل"
+    },
+    "count": 4
+   },
+   {
+    "kind": "approval.upsert",
+    "label": {
+     "en": "Approval rules",
+     "ar": "قواعد الاعتماد"
+    },
+    "count": 4
+   },
+   {
+    "kind": "report.upsert",
+    "label": {
+     "en": "Reports",
+     "ar": "التقارير"
+    },
+    "count": 6
+   }
+  ],
+  "stepCount": 86,
+  "checks": {
+   "total": 110,
+   "passed": 110
+  },
+  "leftOut": [
+   {
+    "en": "Supplier invoice: Invoice scan. The practice system can't hold files.",
+    "ar": "فاتورة مورد: صورة الفاتورة. النظام التجريبي لا يحفظ الملفات."
+   }
+  ],
+  "tools": {
+   "total": 91,
+   "readOnly": 31,
+   "needPerson": 15
+  }
+ },
+ "month": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "verdict": "pass_with_warnings",
+  "verdictLabel": {
+   "en": "Every figure we could compare matches. The rest wait for a person.",
+   "ar": "كل رقم أمكنت مقارنته مطابق. والباقي ينتظر قرار شخص."
+  },
+  "documents": 12,
+  "orders": 16,
+  "rows": [
+   {
+    "metric": "payables",
+    "label": {
+     "en": "Money owed to suppliers",
+     "ar": "مبالغ مستحقة للموردين"
+    },
+    "expected": "6444.28",
+    "actual": null,
+    "currency": "AED",
+    "status": "blocked_by_approval",
+    "statusLabel": {
+     "en": "Waiting for an approval",
+     "ar": "بانتظار موافقة"
+    }
+   },
+   {
+    "metric": "purchases_net",
+    "label": {
+     "en": "Purchases (net)",
+     "ar": "المشتريات (الصافي)"
+    },
+    "expected": "6444.28",
+    "actual": "6444.28",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "receivables",
+    "label": {
+     "en": "Money customers owe",
+     "ar": "مبالغ مستحقة على العملاء"
+    },
+    "expected": "3202.75",
+    "actual": null,
+    "currency": "AED",
+    "status": "blocked_by_approval",
+    "statusLabel": {
+     "en": "Waiting for an approval",
+     "ar": "بانتظار موافقة"
+    }
+   },
+   {
+    "metric": "sales_net",
+    "label": {
+     "en": "Sales (net)",
+     "ar": "المبيعات (الصافي)"
+    },
+    "expected": "9604.68",
+    "actual": "9604.68",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "vat_input",
+    "label": {
+     "en": "VAT on purchases",
+     "ar": "ضريبة القيمة المضافة على المشتريات"
+    },
+    "expected": "0.00",
+    "actual": "0.00",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   },
+   {
+    "metric": "vat_output",
+    "label": {
+     "en": "VAT on sales",
+     "ar": "ضريبة القيمة المضافة على المبيعات"
+    },
+    "expected": "0.00",
+    "actual": "0.00",
+    "currency": "AED",
+    "status": "match",
+    "statusLabel": {
+     "en": "Matches",
+     "ar": "مطابق"
+    }
+   }
+  ],
+  "warnings": [],
+  "notTested": [
+   {
+    "en": "Orders: checked against the plan's approval rules, but not entered in the books. The test month starts at the invoice.",
+    "ar": "الأوامر: تُراجع حسب قواعد الاعتماد في الخطة ولا تُقيَّد في الدفاتر. يبدأ الشهر التجريبي من الفاتورة."
+   },
+   {
+    "en": "Splitting what is owed by age: each invoice has its own due date, but this check compares what is owed as one total.",
+    "ar": "تقسيم المستحق حسب العمر: لكل فاتورة تاريخ استحقاقها، لكن هذا الفحص يقارن المستحق إجمالًا واحدًا."
+   }
+  ]
+ },
+ "held": [
+  {
+   "id": "BILL-0001",
+   "kind": "purchase_invoice",
+   "label": {
+    "en": "Supplier invoice",
+    "ar": "فاتورة مورد"
+   },
+   "date": "2026-10-05",
+   "party": "SUP-001",
+   "partyName": {
+    "en": "Al Shorouk Distribution LLC",
+    "ar": "الشروق للتوزيع ذ.م.م"
+   },
+   "amount": "2845.80",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0001",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-06",
+   "party": "CUST-001",
+   "partyName": {
+    "en": "Al Ufuq Foodstuff Trading LLC",
+    "ar": "الأفق للمواد الغذائية ذ.م.م"
+   },
+   "amount": "150.00",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0002",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-08",
+   "party": "CUST-001",
+   "partyName": {
+    "en": "Al Ufuq Foodstuff Trading LLC",
+    "ar": "الأفق للمواد الغذائية ذ.م.م"
+   },
+   "amount": "180.00",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "BILL-0002",
+   "kind": "purchase_invoice",
+   "label": {
+    "en": "Supplier invoice",
+    "ar": "فاتورة مورد"
+   },
+   "date": "2026-10-12",
+   "party": "SUP-002",
+   "partyName": {
+    "en": "Al Mina Imports LLC",
+    "ar": "الميناء للاستيراد ذ.م.م"
+   },
+   "amount": "2685.28",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0003",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-12",
+   "party": "CUST-002",
+   "partyName": {
+    "en": "Al Sahab Office Supplies LLC",
+    "ar": "السحاب للمستلزمات المكتبية ذ.م.م"
+   },
+   "amount": "2549.22",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0004",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-12",
+   "party": "CUST-003",
+   "partyName": {
+    "en": "Al Yanabee Distribution LLC",
+    "ar": "الينابيع للتوزيع ذ.م.م"
+   },
+   "amount": "4872.40",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0005",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-14",
+   "party": "CUST-004",
+   "partyName": {
+    "en": "Al Khaima General Trading LLC",
+    "ar": "الخيمة للتجارة العامة ذ.م.م"
+   },
+   "amount": "1306.80",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0006",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-16",
+   "party": "CUST-005",
+   "partyName": {
+    "en": "Blue Window Grocery",
+    "ar": "بقالة النافذة الزرقاء"
+   },
+   "amount": "536.16",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "PAY-0001",
+   "kind": "payment_in",
+   "label": {
+    "en": "Payment received",
+    "ar": "دفعة مستلمة"
+   },
+   "date": "2026-10-16",
+   "party": "CUST-002",
+   "partyName": {
+    "en": "Al Sahab Office Supplies LLC",
+    "ar": "السحاب للمستلزمات المكتبية ذ.م.م"
+   },
+   "amount": "1529.53",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "BILL-0003",
+   "kind": "purchase_invoice",
+   "label": {
+    "en": "Supplier invoice",
+    "ar": "فاتورة مورد"
+   },
+   "date": "2026-10-19",
+   "party": "SUP-004",
+   "partyName": {
+    "en": "Al Nada Packaging LLC",
+    "ar": "الندى للتغليف ذ.م.م"
+   },
+   "amount": "913.20",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "INV-0007",
+   "kind": "sales_invoice",
+   "label": {
+    "en": "Sales invoice",
+    "ar": "فاتورة مبيعات"
+   },
+   "date": "2026-10-19",
+   "party": "CUST-002",
+   "partyName": {
+    "en": "Al Sahab Office Supplies LLC",
+    "ar": "السحاب للمستلزمات المكتبية ذ.م.م"
+   },
+   "amount": "10.10",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "PAY-0002",
+   "kind": "payment_in",
+   "label": {
+    "en": "Payment received",
+    "ar": "دفعة مستلمة"
+   },
+   "date": "2026-10-19",
+   "party": "CUST-003",
+   "partyName": {
+    "en": "Al Yanabee Distribution LLC",
+    "ar": "الينابيع للتوزيع ذ.م.م"
+   },
+   "amount": "4872.40",
+   "currency": "AED",
+   "reason": {
+    "en": "Your plan leaves this for a person to approve.",
+    "ar": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   "approvers": []
+  },
+  {
+   "id": "SO-0012",
+   "kind": "sales_order",
+   "label": {
+    "en": "Sales order",
+    "ar": "أمر بيع"
+   },
+   "date": "2026-10-26",
+   "party": "CUST-004",
+   "partyName": {
+    "en": "Al Khaima General Trading LLC",
+    "ar": "الخيمة للتجارة العامة ذ.م.م"
+   },
+   "amount": "75001.12",
+   "currency": "AED",
+   "reason": {
+    "en": "Large sales order approval",
+    "ar": "اعتماد أوامر البيع الكبيرة"
+   },
+   "approvers": [
+    {
+     "en": "Owner",
+     "ar": "المالك"
+    }
+   ]
+  },
+  {
+   "id": "PO-0001",
+   "kind": "purchase_order",
+   "label": {
+    "en": "Purchase order",
+    "ar": "أمر شراء"
+   },
+   "date": "2026-10-27",
+   "party": "SUP-002",
+   "partyName": {
+    "en": "Al Mina Imports LLC",
+    "ar": "الميناء للاستيراد ذ.م.م"
+   },
+   "amount": "100002.00",
+   "currency": "AED",
+   "reason": {
+    "en": "Large purchase order approval",
+    "ar": "اعتماد أوامر الشراء الكبيرة"
+   },
+   "approvers": [
+    {
+     "en": "General manager",
+     "ar": "المدير العام"
+    },
+    {
+     "en": "Owner",
+     "ar": "المالك"
+    }
+   ]
+  },
+  {
+   "id": "SO-0014",
+   "kind": "sales_order",
+   "label": {
+    "en": "Sales order",
+    "ar": "أمر بيع"
+   },
+   "date": "2026-10-28",
+   "party": "CUST-004",
+   "partyName": {
+    "en": "Al Khaima General Trading LLC",
+    "ar": "الخيمة للتجارة العامة ذ.م.م"
+   },
+   "amount": "419.19",
+   "currency": "AED",
+   "reason": {
+    "en": "Discount approval",
+    "ar": "اعتماد الخصم"
+   },
+   "approvers": [
+    {
+     "en": "Owner",
+     "ar": "المالك"
+    }
+   ]
+  }
+ ]
+}

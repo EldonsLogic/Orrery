@@ -723,6 +723,7 @@ class UpgradeScheduler:
                     pin_known = True
                 else:
                     outcome_unknown.append(tenant)
+                    refusals[tenant] = _refusal(r)[1]  # why there is no answer: an outage, or a wrong service name
                     continue
             acted += 1  # from here the tenant ends a state or the mover is called
             m.pop("refusalCode", None)  # of an earlier try
@@ -774,7 +775,8 @@ class UpgradeScheduler:
                          rollbackAuditId=audit_id, refusalCode=refusal_code)
                 failed, refusals[tenant] = True, refusal_code
         if outcome_unknown:  # a founder reconciles with the registry; nothing is recorded as a fact before that
-            return self._auto_hold(s, request_id, actor, "rollback_outcome_unknown", ids, tenants=outcome_unknown)
+            return self._auto_hold(s, request_id, actor, "rollback_outcome_unknown", ids, tenants=outcome_unknown,
+                                   refusalCodes=refusals)
         if failed:
             return self._auto_hold(s, request_id, actor, "rollback_failed", ids, refusalCodes=refusals)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):

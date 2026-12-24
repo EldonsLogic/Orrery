@@ -176,6 +176,39 @@ def test_an_undelivered_move_ends_cancelled_also_when_the_earlier_version_is_wit
     assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "cancelled")
 
 
+@pytest.mark.parametrize("answer, code", [
+    ({"status": "refused", "code": "audit_failed", "permanent": False}, "audit_failed"),
+    ({"status": "refused", "code": "actor_not_allowed", "permanent": True}, "actor_not_allowed"),
+    ({"status": "refused", "code": "no plain code!", "permanent": False}, None), (None, None)])
+def test_a_hold_without_an_answer_says_why_the_registry_gave_none(answer, code):
+    """A wrong service name and a store outage need different people (review of #1021, L2)."""
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.mover.boom = True
+    w.advance(sid)
+    w.mover.boom = False
+    w.rollback(sid)
+    w.mover.cancel_upgrade = lambda *a, **k: answer
+    assert w.advance(sid)["schedule"]["holdReason"] == "rollback_outcome_unknown"
+    hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"][-1]
+    assert (hold["tenants"], hold["refusalCodes"]) == (["tenant-c1"], {"tenant-c1": code})
+
+
+def test_a_hold_keeps_the_codes_of_the_companies_that_were_refused_in_the_same_step():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.mover.boom_after.add("tenant-c2")  # c1 moved; the answer for c2 is lost
+    w.advance(sid)
+    w.rollback(sid)
+    w.mover.cancel_upgrade = lambda *a, **k: {"status": "refused", "code": "registry_unavailable", "permanent": False}
+    w.mover.rollback = lambda *a, **k: {"status": "refused", "code": "approval_invalid", "permanent": True}
+    assert w.advance(sid)["schedule"]["holdReason"] == "rollback_outcome_unknown"
+    hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"][-1]
+    assert hold["refusalCodes"] == {"tenant-c1": "approval_invalid", "tenant-c2": "registry_unavailable"}
+
+
 # --- the company's own event -----------------------------------------------------------------------------------------
 
 def test_each_pin_change_writes_one_event_for_the_company_without_a_staff_id(r):

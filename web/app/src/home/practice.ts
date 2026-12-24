@@ -27,8 +27,10 @@ export type Figures = {
 
 export type FiguresAnswer = { kind: 'ready'; data: Figures } | Refusal;
 
-const isLocal = (v: unknown): v is LocalText => isObject(v) && isText(v.en, 600) && isText(v.ar, 600);
-const isMoney = (v: unknown) => isObject(v) && isMatch(v.amount, /^-?\d{1,18}(\.\d{1,6})?$/) && isMatch(v.currency, CURRENCY);
+export const isLocal = (v: unknown): v is LocalText => isObject(v) && isText(v.en, 600) && isText(v.ar, 600);
+/** The most an amount may hold, here and on the practice page. */
+export const AMOUNT = /^-?\d{1,18}(\.\d{1,6})?$/;
+const isMoney = (v: unknown) => isObject(v) && isMatch(v.amount, AMOUNT) && isMatch(v.currency, CURRENCY);
 const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const isKpi = (v: unknown): v is PracticeKpi =>
   isObject(v) && isObject(v.value) && (v.waiting === undefined || isMoney(v.waiting)) &&
@@ -59,14 +61,20 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 export function practiceFetch(first: Figures, onFresh?: (data: Figures) => void): typeof fetch {
   let data = first;
   const served = new Set<string>();
+  let asked = 0;
+  let held = 0; // the number of the read `data` came from: an older answer that arrives late does not replace it
   const one = async (key: string, pick: () => Record<string, unknown>, unknown: string, failed: string, signal?: AbortSignal | null) => {
     const at = key.slice(key.indexOf(' ') + 1);
     if (served.has(key)) {
+      const mine = ++asked;
       const answer = await readFigures(signal ?? undefined); // the page's own time limit
       if (answer.kind === 'signedOut') return json({ code: 'denied' }, 401);
       if (answer.kind !== 'ready') return json({ code: failed }, 503);
-      data = answer.data;
-      onFresh?.(data);
+      if (mine > held) {
+        held = mine;
+        data = answer.data;
+        onFresh?.(data);
+      }
     }
     served.add(key);
     return Object.hasOwn(pick(), at) ? json(pick()[at]) : json({ code: unknown }, 403);

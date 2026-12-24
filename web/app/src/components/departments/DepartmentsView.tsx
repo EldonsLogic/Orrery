@@ -179,7 +179,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
 
   return (
     <section className={styles.page} aria-labelledby="departments-title">
-      {typeof notice === 'string' ? <Alert tone="info" title={notice} /> : notice}
+      {typeof notice === 'string' ? notice && <Alert tone="info" title={notice} /> : notice}
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
           <p>{t(listFailed.code === 'rate_limited' || listFailed.code === 'bad_request' ? `errors.${listFailed.code}` : 'listError')}</p>

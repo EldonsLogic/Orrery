@@ -204,7 +204,7 @@ def test_the_accountants_stop_and_the_roll_back_reach_the_older_schedule_of_the_
     m.completed("0.3.0")
     m.company("tenant-n")
     sid = m.w.create("0.3.0", cohorts=m.w.cohorts((11, 13), (14, 18)))["schedule"]["id"]
-    m.w.hold(sid, actor=staff(ACC))
+    assert m.w.hold(sid, actor=staff(ACC))["schedule"]["stoppedAt"] == stamp(m.w.now)
     refused(m.pin_first("tenant-n"), "content_stopped", False)
     m.w.rollback(sid)
     s = m.w.advance(sid)["schedule"]

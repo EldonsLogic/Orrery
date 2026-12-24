@@ -17,7 +17,8 @@ from change_engine.importer import live as live_module
 from change_engine.importer.engine import OpeningImporter as Engine
 from change_engine.importer.live_check import check_balance_sheet_accounts
 from change_engine.importer.validation import MAX_BATCH_ID, business_key, verify_upstream
-from change_engine.tests.test_erp_013_live_adapter import OPENING, pending, posting_backend, posting_engine
+from change_engine.tests.test_erp_013_live_adapter import (KEPT, OPENING, STAMP, pending, posting_backend,
+                                                          posting_engine)
 from change_engine.tests.test_erp_013_live_ledgers import (KEY, OURS, ROW, EngineDoc, SQLiteEngine, code_of, live,
                                                            store, updating)
 from change_engine.tests.test_erp_013_opening_importer import batch
@@ -180,8 +181,9 @@ def test_in_parts_only_a_pair_confirmed_inside_one_part_counts():
 
 
 def holders(live, entity, field, names, records=None):
-    live.frappe.db.answers[f"SELECT name FROM `tab{entity}` WHERE `{field}`=%s"] = [(n,) for n in names]
+    live.frappe.db.answers[f"SELECT name, creation FROM `tab{entity}` WHERE `{field}`=%s"] = [(n, STAMP) for n in names]
     if records is not None:
+        records = [[{"engine_json": KEPT, **r} for r in batch_] for batch_ in records]
         live.frappe.db.answers["FROM `ce_import_records`"] = lambda: records.pop(0) if records else []
 
 
@@ -276,7 +278,7 @@ def test_a_value_nobody_touched_is_written_when_the_file_changes_it(live, field,
     doc = EngineDoc(name="SKU", item_code="SKU", updates=[], **{field: now})
     updating(live, doc, ours=ours)
     live.frappe.db.answers["FROM `ce_import_records`"] = [
-        {"docname": "SKU", "row_json": json.dumps(ours), "engine_json": json.dumps(kept)}]
+        {"docname": "SKU", "row_json": json.dumps(ours), "engine_json": json.dumps({**kept, "_creation": STAMP})}]
     live._write_master("t_erp013a", "Co", "Item", business_key("Item", ours), {**ours, field: new},
                        {"list": "Item", "rows": [1]})
     assert doc.updates == [{field: new}]
@@ -286,7 +288,7 @@ def test_a_value_set_by_hand_after_our_write_stays_protected_and_only_written_fi
     ours = {**OURS, "customer_group": "Retail"}
     doc = EngineDoc(name="CUST-0001", customer_name="Alpha", tax_id="7", customer_group="Hand Group", updates=[])
     updating(live, doc, ours=ours)
-    kept = {"customer_name": "Alpha", "tax_id": "7", "customer_group": "Retail"}
+    kept = {"customer_name": "Alpha", "tax_id": "7", "customer_group": "Retail", "_creation": STAMP}
     live.frappe.db.answers["FROM `ce_import_records`"] = [
         {"docname": "CUST-0001", "row_json": json.dumps(ours), "engine_json": json.dumps(kept)}]
     error = code_of(live._write_master, "t_erp013a", "Co", "Customer", KEY, {**ours, "customer_group": "Wholesale"},
@@ -429,7 +431,8 @@ def test_low_9_then_the_same_part_twice_is_refused(live):
 
 def test_low_9_then_a_line_names_a_master_in_its_exact_spelling(live):
     live.frappe.db.answers["FROM `ce_import_records`"] = [
-        {"docname": "CUST-1", "row_json": json.dumps({"customer_code": "C1", "customer_name": "Alpha"})}]
+        {"docname": "CUST-1", "row_json": json.dumps({"customer_code": "C1", "customer_name": "Alpha"}),
+         "engine_json": KEPT}]
     assert live._docname("t", "Co", "Customer", "C1") == "CUST-1"
     assert code_of(live._docname, "t", "Co", "Customer", "c1").code == "IMP-REFERENCE"
 

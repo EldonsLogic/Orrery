@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 from ..tenant_id import is_valid_tenant_id
@@ -40,7 +41,6 @@ FIELDS = {
     "Warehouse": {"warehouse_name": ("warehouse_name", None, None)},
     "Account": {"account_number": ("account_number", None, None), "account_name": ("account_name", None, None)},
 }
-BUSY = ("QueryDeadlockError", "QueryTimeoutError", "TimestampMismatchError")  # frappe/exceptions.py
 SITE_WIDE = {"Item": "item_code", "Customer": "customer_name", "Supplier": "supplier_name"}
 ACCOUNT_TYPES = {"Receivable": "Receivable", "Payable": "Payable", "Stock": "Stock", "Other": ""}
 DEFAULT_PARENT = {"Receivable": "default_receivable_account", "Payable": "default_payable_account",
@@ -52,6 +52,9 @@ FALLBACK = {("Account", "account_name"): "account_number", ("Item", "item_name")
 # Choice and link fields are left out: the engine keeps its own spelling of those (document.py:2567, :2600).
 KEPT_AS_SENT = {"customer_name", "supplier_name", "tax_id", "item_code", "item_name", "warehouse_name",
                 "account_number", "account_name"}
+# #1024 Eldon M1: the engine document's `creation`, kept in `engine_json` under this key (never one of our fields,
+# never in the audit). A rename keeps it (rename_doc.py moves links only); a new document of the same name has another.
+CREATION = "_creation"
 # #952 M3: the engine's own reason for a refusal, for the operator only, in a file of the site (never the database,
 # which the rollback takes back, and never the owner's answer). One JSON line per refusal, rotated.
 OPERATOR_LOG = "change_engine_import.log"
@@ -77,6 +80,27 @@ def operator_log(f):
 def _blank(value):
     """An empty engine value and a missing one are the same."""
     return None if value in (None, "") else value
+
+
+def _stamp(value):
+    """#1024 M1: a `creation` as one exact text to the microsecond, from the engine's string (`now()`) or a datetime
+    read back; None when missing or unreadable (and None never matches)."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.isoformat(sep=" ", timespec="microseconds")
+    return None
+
+
+def _kept_creation(record):
+    """The `creation` we kept for this record of ours; None for a row stored without it (layout 1, or before #1024)."""
+    try:
+        return _stamp(json.loads(record["engine_json"]).get(CREATION)) if record.get("engine_json") else None
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def _engine_field(entity, field):
@@ -115,6 +139,7 @@ class FrappeImportBackend(LiveStateStore):
         self._saved = []  # (doctype, name) saved in this transaction, for the search entries after the commit
         self._batch_id = None  # #952 M3: for the operator log (begin_batch)
         self._same_names = {}  # #952 M4: customer name -> business keys of one group the owner confirmed
+        self._creations = {}  # #1024 M1: (entity, engine name) -> its `creation` as read (locked) in this transaction
 
     def begin_batch(self, batch_id, same_names):
         """Called by the engine before the writes of one batch (one file or one claim in parts)."""
@@ -156,8 +181,26 @@ class FrappeImportBackend(LiveStateStore):
             row = self._record(tenant_id, company, target, canonical([field, _key_value(field, value)]))
             if row:
                 if _spelling(field, json.loads(row["row_json"]).get(field, "")) == _spelling(field, value):
+                    self._same_document(target, row, None)  # the caller adds list, row and field (`at`)
                     return row["docname"]
         raise ImportFailure("IMP-REFERENCE")
+
+    def _creation_now(self, entity, docname):
+        """The `creation` of the engine document named `docname`, read with a lock in our transaction (a plain read
+        would use the snapshot and miss a replacement made meanwhile); None when there is no such document."""
+        if (entity, docname) not in self._creations:
+            rows = self.frappe.db.sql(f"SELECT creation FROM `tab{DOCTYPES[entity]}` WHERE name=%s"
+                                      + (" FOR UPDATE" if self._depth else ""), (docname,))
+            self._creations[(entity, docname)] = _stamp(rows[0][0]) if len(rows) == 1 else None
+        return self._creations[(entity, docname)]
+
+    def _same_document(self, entity, record, where):
+        """#1024 M1: our record names the engine document we made, or the import is refused (renamed, deleted or
+        replaced by a new document of the same name). A row kept without `creation` is refused the same way: which
+        document is ours can no longer be told, and filling it in from today's document could approve the stranger."""
+        kept = _kept_creation(record)
+        if kept is None or self._creation_now(entity, record["docname"]) != kept:
+            raise ImportFailure("IMP-RECORD-CHANGED", where=where)
 
     # -- masters ----------------------------------------------------------------------------------
     def _engine_call(self, where, fn):
@@ -177,19 +220,28 @@ class FrappeImportBackend(LiveStateStore):
                 raise ImportFailure("IMP-AUTH", where=where) from None
             if isinstance(exc, self.frappe.DuplicateEntryError):
                 raise ImportFailure("IMP-DUPLICATE", where=where) from None
-            busy = tuple(getattr(self.frappe, n) for n in BUSY if isinstance(getattr(self.frappe, n, None), type))
-            if busy and isinstance(exc, busy):  # #967 Eldon Low 5: a lock wait or an edit in the same seconds
+            if self._busy(exc):  # #967 Eldon Low 5: a lock wait or an edit in the same seconds
                 raise ImportFailure("IMP-BUSY", where={k: v for k, v in where.items() if k != "not_named"}) from None
             raise ImportFailure("IMP-WRITE", where=where) from None
 
-    def _tell_operator(self, where, exc):
+    def record_failure(self, tenant_id, batch_id, plan_hash, code, *, user_id):
+        """#1024 (Eldon's addition to IMP-BUSY): a failure row that waited for the lock is lost; the operator log says so."""
+        try:
+            super().record_failure(tenant_id, batch_id, plan_hash, code, user_id=user_id)
+        except ImportFailure as exc:
+            if exc.code == "IMP-BUSY":
+                self._tell_operator({}, exc, batch=batch_id, said=f"failure row not written ({code})")
+            raise
+
+    def _tell_operator(self, where, exc, *, batch=None, said=None):
         """#952 M3: batch, list, rows and the engine's own error, one escaped line (no forged lines); never fails.
 
         The error text can hold names from the file; whole rows, tokens and tax numbers are never added here."""
         try:
-            said = str(exc) or " ".join(str(m) for m in (getattr(self.frappe.local, "message_log", None) or [])[-3:])
+            said = said or str(exc) or " ".join(
+                str(m) for m in (getattr(self.frappe.local, "message_log", None) or [])[-3:])
             operator_log(self.frappe).info(json.dumps(
-                {"batch": self._batch_id, "list": where.get("list"), "rows": where.get("rows"),
+                {"batch": batch or self._batch_id, "list": where.get("list"), "rows": where.get("rows"),
                  "error": type(exc).__name__, "text": said[:2000]}, ensure_ascii=True, sort_keys=True))
         except Exception:
             pass
@@ -293,12 +345,14 @@ class FrappeImportBackend(LiveStateStore):
         value = row.get(field) if field else None
         if not value:
             return
-        holders = {r[0] for r in self.frappe.db.sql(f"SELECT name FROM `tab{entity}` WHERE `{field}`=%s", (value,))}
-        holders.discard(own)
+        holders = {(r[0], _stamp(r[1])) for r in self.frappe.db.sql(
+            f"SELECT name, creation FROM `tab{entity}` WHERE `{field}`=%s", (value,)) if r[0] != own}
         if not holders:
             return
         keys = self._same_names.get(value, ()) if entity == "Customer" else ()
-        ours = {r["docname"] for k in keys if (r := self._record(tenant_id, company, entity, k))}
+        # #1024 M1: a holder is ours only if name and `creation` both match a record of ours (a new "Alpha" is not)
+        ours = {(r["docname"], c) for k in keys if (r := self._record(tenant_id, company, entity, k))
+                and (c := _kept_creation(r)) is not None}
         if key not in keys or not holders <= ours:
             raise ImportFailure("IMP-DUPLICATE", where={**where, "field": field})
 
@@ -317,9 +371,15 @@ class FrappeImportBackend(LiveStateStore):
             kept = json.loads(known["engine_json"]) if known.get("engine_json") else None
             changes = self._changes(company, entity, row, previous, where)
 
+            named = {**where, "field": next((f for f in KEYS[entity] if row.get(f)), KEYS[entity][0])}
+
             def update():
-                doc = self.frappe.get_doc(DOCTYPES[entity], known["docname"])
+                try:
+                    doc = self.frappe.get_doc(DOCTYPES[entity], known["docname"])
+                except getattr(self.frappe, "DoesNotExistError", ()):
+                    raise ImportFailure("IMP-RECORD-CHANGED", where=named) from None  # #1024 M1: renamed or deleted
                 doc.check_permission("write")  # the caller's own rights before anything of the document is read
+                self._same_document(entity, known, named)  # #1024 M1: still the document we made
                 # Item 4: the prior value for the audit is the engine document as read in this transaction.
                 self._priors[(entity, key)] = _engine_prior(entity, doc)
                 for field, new in changes.items():  # #967 M1: never overwrite a value set by hand, silently
@@ -351,10 +411,14 @@ class FrappeImportBackend(LiveStateStore):
             self._kept_as_sent(entity, doc, values, where)
             return doc
         doc = self._engine_call(where, insert)
+        created = self._creation_now(entity, doc.name)  # #1024 M1: read back as stored, so later reads compare equal
+        if created is None:
+            raise ImportFailure("IMP-WRITE", where=where)
         self._saved.append((DOCTYPES[entity], doc.name))
         self._run(f"INSERT INTO `{T}records` VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                   (tenant_id, company, entity, key_sha(key), key, doc.name,
-                   json.dumps(row, sort_keys=True, ensure_ascii=False), canonical(_engine_prior(entity, doc))))
+                   json.dumps(row, sort_keys=True, ensure_ascii=False),
+                   canonical({**_engine_prior(entity, doc), CREATION: created})))
         return doc.name
 
     def write(self, tenant_id, company, entity, key, row):

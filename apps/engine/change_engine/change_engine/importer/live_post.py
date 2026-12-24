@@ -96,9 +96,12 @@ def post_opening(backend, plan, pending):
     # #952 M2: before anything is submitted, every trial balance line that posts must be on a balance sheet account
     # (the engine refuses income and expense accounts in an opening, gl_entry.py:207-217).
     tb_rows = pending.get("TrialBalance", [])
-    check_balance_sheet_accounts(f, company, [
-        (index, docname(row["account"], where={"list": "TrialBalance", "rows": [index], "field": "account"}))
-        for index, row in tb_rows if _dec(row["debit"]) or _dec(row["credit"])])
+    posting = [(index, docname(row["account"], where={"list": "TrialBalance", "rows": [index], "field": "account"}))
+               for index, row in tb_rows if _dec(row["debit"]) or _dec(row["credit"])]
+    on_temporary = sorted(index for index, account in posting if account == temporary)
+    if on_temporary:  # #1024 Eldon L2: the offsets account must end at zero (live.py docstring); never a line of its own
+        raise ImportFailure("IMP-TEMPORARY-LINE", where={"list": "TrialBalance", "rows": on_temporary, "field": "account"})
+    check_balance_sheet_accounts(f, company, posting)
 
     def make(values):
         doc = f.get_doc(values)

@@ -21,6 +21,7 @@ from .validation import OPENING_FIELDS, canonical
 
 NOW = "UTC_TIMESTAMP(6)"
 LIVE_POSTING_ALLOWED = False  # slice C recorded and ADR-0039 Accepted first; a test pins it (live.py re-exports it)
+BUSY = ("QueryDeadlockError", "QueryTimeoutError", "TimestampMismatchError")  # frappe/exceptions.py
 
 
 def key_sha(key: str) -> str:
@@ -50,6 +51,11 @@ class LiveStateStore:
             raise ImportFailure("IMP-RECOVERY") from None
         if found != STORE_VERSIONS:
             raise ImportFailure("IMP-RECOVERY")
+
+    def _busy(self, exc) -> bool:
+        """#967 Eldon Low 5: a lock wait, a deadlock or an edit in the same seconds (the engine's own error types)."""
+        busy = tuple(getattr(self.frappe, n) for n in BUSY if isinstance(getattr(self.frappe, n, None), type))
+        return bool(busy) and isinstance(exc, busy)
 
     @staticmethod
     def refuse_when_off(bench_evidence: bool):
@@ -135,12 +141,15 @@ class LiveStateStore:
                 yield
                 self._before_commit()
                 self._guard_intact()
-            except BaseException:
+            except BaseException as exc:
                 self._depth = 0
                 try:
                     db.rollback()
                 except Exception:
                     raise ImportFailure("IMP-RECOVERY") from None
+                if not isinstance(exc, ImportFailure) and self._busy(exc):
+                    # #1024 our Low: a wait on the lock row or a locking read, rolled back whole: IMP-BUSY too.
+                    raise ImportFailure("IMP-BUSY") from None
                 raise
             self._depth = 0
             try:

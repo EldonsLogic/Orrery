@@ -511,8 +511,20 @@ engine). Capabilities come only from the trusted session; engine roles are never
   Eldon M2); "changed by hand" compares with that, so a value the engine filled in (an item
   without a name gets its code, `item.py:206-207`) or spelled its own way (a link,
   `document.py:2567`, `:2600`) is never taken as a hand change; only written fields are
-  renewed, so a value set by hand stays protected. A store of layout 1 is refused; a test
-  site made from earlier code needs its importer tables made again.
+  renewed, so a value set by hand stays protected.
+- **The same document (#1024 Eldon M1).** A record keeps the engine name of its document, and the
+  engine's rename moves only its own links (`rename_doc.py:150-235`). So each record also keeps
+  the document's `creation` in `engine_json` (read back after the insert, to the microsecond; a
+  rename keeps it, a new document of the same name has another). At every use the import
+  compares it: an update of a customer, supplier, item, warehouse or account, and every opening
+  line that names one, read the document's `creation` with a lock; the rule for equal names
+  compares name and `creation` of every holder (a plain read, as before). A
+  renamed, deleted or replaced document refuses the whole import with `IMP-RECORD-CHANGED`,
+  list, row, field and a plain sentence (rename it back, or ask us). The update compares it
+  after the caller's rights are checked. A record kept without `creation` (layout 1, or written
+  before #1024; only bench sites, as the import was never on) is refused the same way and never
+  filled in: which document is ours can no longer be told, and filling it in from today's
+  document could approve a stranger's record.
 - **Opening.** Each receivable or payable row becomes one opening invoice, in the
   opening tool's own shape, with its own control account (Q-554). The tool itself is
   never called: from 50 rows it queues and commits (`opening_invoice_creation_tool.py:247-294`).
@@ -551,11 +563,20 @@ engine). Capabilities come only from the trusted session; engine roles are never
   log line. The text can hold names from the file (the engine's own message); whole rows,
   tokens and tax numbers are never added on purpose. Rows there are counted over the whole
   claim for a claim in parts, while the owner sees part and row. A failure to write the log
-  never changes the answer. The owner's answer stays as it was.
+  never changes the answer. The owner's answer stays as it was. A lock wait that `transaction()`
+  turns into `IMP-BUSY` (below) writes no line; only a failure row lost to it does. Kept today (#1024, our Low): the
+  ten rotated files are never removed, the text can hold names and tax numbers from the engine's
+  message, and several processes of one site write the same rotating file. How long the log is
+  kept is part of the open decision on keeping customer data (Still open, point 8).
 - **Busy books and settings (#967 Eldon Lows 2 and 5).** A company without exactly one
   temporary opening account is told so (`IMP-TEMPORARY-ACCOUNT`); a lock wait, a deadlock or a
   save by somebody else in the same seconds gives `IMP-BUSY` ("try again"), not "check the
-  whole row". No lock row, no import (`IMP-RECOVERY`, #952 Low 1). A batch id longer than the
+  whole row". This holds for a wait on the lock row and on a locking read too (mapped in
+  `transaction()` after the rollback, #1024), and when the failure row then waits for the same
+  lock: that row is not written, the operator log says so, and the first answer stands. A trial
+  balance line on the temporary opening account is refused before anything is submitted
+  (`IMP-TEMPORARY-LINE`, list, row, field `account`; #1024 Eldon L2): that account must end at
+  zero. No lock row, no import (`IMP-RECOVERY`, #952 Low 1). A batch id longer than the
   140 characters the store keeps is refused in the preview (`IMP-LIMIT`, field `batch_id`,
   #952 Low 3), and its failure row is kept without the id.
 - **Due dates (M3, open).** Rows may state a date only if it equals the batch date (see
@@ -625,8 +646,14 @@ engine). Capabilities come only from the trusted session; engine roles are never
   bench test with two connections exists). Even once it is, nobody may enter opening
   documents in the books while an import runs.
 - **Store version.** `ensure_tables` records the store's layout and key-rule versions in
-  `ce_import_meta`, and only on an empty store; the store is refused (`IMP-RECOVERY`) at
-  construction, before any read, if they are missing or differ.
+  `ce_import_meta`; the store is refused (`IMP-RECOVERY`) at construction, before any read, if
+  they are missing or differ. Layout 2 only adds `records.engine_json` (#1024 item 10). An
+  empty unstamped store, or one stamped layout 1 with key rules 1 (empty or filled), is brought
+  forward once in the migrate hook: behind the lock row the stamp is read, the column is added
+  if missing (DDL commits first, so the lock row cannot span it; the change waits for any
+  transaction on the table), then the stamp and the column are read again behind the lock row
+  and the stamp is changed last. A failure half-way leaves layout 1, still refused, and the next
+  migrate finishes the step. An unstamped store with rows, or any other version, stays refused.
 
 Bench run: `tests/test_erp_013_live_bench.py`, inside the engine container with
 `services/` on the path. No CI job runs it: `.github/workflows/tests.yml` lists it as
@@ -639,16 +666,34 @@ bench-only, and `infra/dev/docker/run_real_bench_ci.py` does not run it yet (nex
   keeps each part's source (names and tax numbers) with no end date. Proposal for the founders,
   to decide before the switch-on: drop the stored source of every part when its claim posts or
   is withdrawn (keep the digests and who sent and confirmed them), and withdraw an unposted
-  claim after 30 days; the failure log and the audit keep codes and our records only.
-- **A company that starts in the middle of its year** (#952 M2): income and expense lines are
-  refused until the accountant gives the rule (Eldon).
+  claim after 30 days. Withdrawing already deletes the stored parts. The failure log keeps codes
+  only, but the audit (`ce_import_master_changes`) and our records keep whole rows, with names
+  and tax numbers, as long as the books (#1024 Eldon L4).
 
-The accountant has not confirmed the reconciliation rule of Q-550 nor the stock
-rule of Q-551, so live use stays refused. Production wiring waits for the live
-adapter, the bench evidence and ADR-0039. Eldon's D4 and D13 and his points 11 and
-27 are in (slice 2b). Left: the other six tests of his item 50 (their text is not in
-this repository), his open answers on item 7 (similar names in different parts are
-not compared) and item 56 (what withdraw may do and who may do it).
+**Before `LIVE_POSTING_ALLOWED` may change** (#1024 Eldon L5; the one list, kept here only). It is
+`False`, a test pins it, and no code outside tests builds the live import.
+
+1. Eldon M1 (the same document) is closed: done in #1024 (`creation` kept and compared).
+2. The table layout is fixed: done in #1024 (layout 1 brought to layout 2 in the migrate hook).
+3. ADR-0039, ADR-0045 and ADR-0046 are Accepted (all Proposed today; ADR-0041 and ADR-0073 too).
+4. A GitHub job runs `test_erp_013_live_bench.py` and is green at the final head (no job runs it
+   today). It must also show on the engine what is offline only so far: draft opening stock and
+   payment entries holding the company, stock the warehouse held before the opening, a site's
+   own float precision, the tax flag on a company with a default tax template, and #1024's
+   `creation` check and layout step.
+5. A run with two connections: an opening by hand in the same seconds, and two imports at once.
+6. Due dates per invoice, and a path for a company in the UAE.
+7. The accountant confirms Q-550, Q-551 and the start in the middle of a year.
+8. The decision on how long customer data is kept (above, the operator log included), and its code.
+9. The operator's step for very large openings (ERP-041), and jobs or caches that survive a rollback.
+10. An entry point that takes tenant, company and rights from the trusted session only (Q-303),
+    and a native reader for the Arabic.
+11. The switch as its own Tier 3 PR.
+
+Also left (not conditions of the switch): Eldon's D4 and D13 and his points 11 and 27 are in
+(slice 2b); the other six tests of his item 50 (their text is not in this repository), his open
+answers on item 7 (similar names in different parts are not compared) and item 56 (what
+withdraw may do and who may do it).
 
 Run from the repository root:
 

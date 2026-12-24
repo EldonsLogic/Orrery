@@ -44,6 +44,11 @@ class OpeningImporter:
             recorded_hash = plan_hash if isinstance(plan_hash, str) and re.fullmatch(r"[0-9a-f]{64}", plan_hash) else ""
             try:
                 self.backend.record_failure(tenant, batch_id, recorded_hash, code, user_id=user_id)
+            except ImportFailure as exc:
+                if exc.code != "IMP-BUSY":
+                    raise ImportFailure("IMP-RECOVERY") from None
+                # #1024 (Eldon's addition to IMP-BUSY): the failure row waited for the same lock and nothing was
+                # written; the first answer stands (the live store logs the lost row for the operator).
             except Exception:
                 raise ImportFailure("IMP-RECOVERY") from None
 

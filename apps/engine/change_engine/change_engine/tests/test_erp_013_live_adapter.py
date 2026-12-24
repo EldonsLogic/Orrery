@@ -5,6 +5,7 @@ behaviour (that is test_erp_013_live_bench.py on a real bench). Synthetic data o
 """
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -38,13 +39,18 @@ class Callbacks:
         self._functions.clear()
 
 
+STAMP = "2026-01-01 09:00:00.000001"  # #1024 M1: the `creation` of the engine document our record names
+KEPT = json.dumps({"_creation": STAMP})  # engine_json of a record of ours that holds only that
+
+
 class FakeDB:
     """commit and rollback in the order of the pinned database.py:1188-1216."""
 
     def __init__(self):
         self.log, self.answers = [], {"FROM `ce_import_meta`": [{"name": k, "value": v}
                                                                 for k, v in STORE_VERSIONS.items()],
-                                      "FROM `ce_import_lock`": [{"name": "importer"}]}
+                                      "FROM `ce_import_lock`": [{"name": "importer"}],
+                                      "SELECT creation FROM `tab": [(STAMP,)]}  # #1024 M1: one engine document
         self.before_commit, self.after_commit = Callbacks(), Callbacks()
         self.before_rollback, self.after_rollback = Callbacks(), Callbacks()
         self.transaction_writes, self.auto_commit_on_many_writes = 0, False
@@ -276,7 +282,7 @@ def test_an_engine_refusal_names_list_and_row_never_engine_text(backend, error, 
 @pytest.mark.parametrize("entity,field", [("Item", "item_code"), ("Customer", "customer_name"),
                                           ("Supplier", "supplier_name")])
 def test_a_site_wide_master_the_importer_did_not_make_for_this_company_is_refused(backend, entity, field):
-    backend.frappe.db.answers[f"SELECT name FROM `tab{entity}` WHERE `{field}`=%s"] = [("Delta",)]
+    backend.frappe.db.answers[f"SELECT name, creation FROM `tab{entity}` WHERE `{field}`=%s"] = [("Delta", STAMP)]
     backend._master_values = lambda *a, **k: {}
     with pytest.raises(ImportFailure) as exc:
         backend._write_master("t_erp013a", "Co", entity, "k", {field: "Delta"}, {"list": entity, "rows": [1]})

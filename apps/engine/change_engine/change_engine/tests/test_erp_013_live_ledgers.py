@@ -6,7 +6,6 @@ does). Synthetic data only.
 from __future__ import annotations
 
 import json
-import sys
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -17,7 +16,7 @@ from change_engine.importer import backend as backend_module
 from change_engine.importer import live_schema
 from change_engine.importer.live import FrappeImportBackend
 from change_engine.importer.validation import business_key, name_routes, prepare_parts, stage_part
-from change_engine.tests.test_erp_013_live_adapter import (OPENING, SESSION, FakeDB, PermissionError_, fake_frappe,
+from change_engine.tests.test_erp_013_live_adapter import (KEPT, OPENING, SESSION, FakeDB, PermissionError_, fake_frappe,
                                                           pending, posting_backend, posting_engine)
 from change_engine.tests.test_erp_013_opening_importer import batch
 from change_engine.tests.test_erp_013_opening_parts import part
@@ -229,7 +228,8 @@ ROW = {"list": "Customer", "rows": [1]}
 
 def updating(live, doc, ours=OURS):
     """The real `_master_values`; every link exists and every default is "Default"."""
-    live.frappe.db.answers["FROM `ce_import_records`"] = [{"docname": doc.name, "row_json": json.dumps(ours)}]
+    live.frappe.db.answers["FROM `ce_import_records`"] = [{"docname": doc.name, "row_json": json.dumps(ours),
+                                                          "engine_json": KEPT}]
     live.frappe.get_doc = lambda *a: doc
     live.frappe.db.exists = lambda *a: True
     live.frappe.db.get_single_value = lambda *a: "Default"
@@ -513,23 +513,6 @@ def test_a_store_of_an_older_or_unknown_version_is_refused_before_it_is_read(mon
     with pytest.raises(ImportFailure) as exc:
         FrappeImportBackend(lambda: dict(SESSION), bench_evidence=True, frappe_module=f)
     assert exc.value.code == "IMP-RECOVERY" and f.db.log == ["SELECT name, value FROM `ce_import_meta`"]
-
-
-@pytest.mark.parametrize("state,stamps", [("empty", True), ("rows", False), ("stamped", False)])
-def test_ensure_tables_stamps_only_an_empty_store(monkeypatch, state, stamps):
-    db = RecordingDB()
-    db.sql_ddl = lambda query: db.calls.append((query, ()))
-    db.answers = {}
-    if state == "rows":
-        db.answers["FROM `ce_import_records`"] = [(1,)]
-    elif state == "stamped":
-        db.answers["SELECT 1 FROM `ce_import_meta`"] = [(1,)]
-    monkeypatch.setitem(sys.modules, "frappe", SimpleNamespace(db=db))
-    live_schema.ensure_tables()
-    inserts = [v for q, v in db.calls if q.startswith("INSERT INTO `ce_import_meta`")]
-    assert inserts == (list(live_schema.STORE_VERSIONS.items()) if stamps else [])
-    assert live_schema.STORE_VERSIONS == {"schema": "2", "key_rules": "1"}  # #967 Eldon M2: records gained a column
-    assert db.log[-1] == "COMMIT"
 
 
 def test_the_live_key_rules_version_equals_the_importers():

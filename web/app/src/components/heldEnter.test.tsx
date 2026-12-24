@@ -17,7 +17,7 @@ import { accessFor } from './payroll/access';
 import { RunRecord } from './payroll/PayrollViews';
 import { ConfirmWrite } from './records/ConfirmWrite';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/home/', useRouter: () => ({ push: () => undefined }) }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/home/', useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: () => undefined }) }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const t = messages.en;

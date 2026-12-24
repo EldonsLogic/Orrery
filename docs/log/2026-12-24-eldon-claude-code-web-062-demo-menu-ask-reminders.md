@@ -106,6 +106,8 @@ The online demo now has every page in one menu, questions and payment reminders 
   stylesheet by a test, and the band stands in the fitted view, at full size and in print.
 - On a phone: a link in the first lines of the sign-in page leads to the passcode under the notice; the bar on the pages of the practice company opens Ask, on the other pages
   the interview; Start again and Sign out stand in view on every page, and "More" shows its word.
+- Every page of the demo says once that its data is made up. Where the page says it itself, the line above only names whose data it is; a test opens all pages with their
+  sub-pages in both languages and counts.
 
 ## Tokens or cost
 Unknown. No real AI call was made.

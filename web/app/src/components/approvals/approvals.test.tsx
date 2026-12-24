@@ -17,6 +17,7 @@ import { ApprovalsScreen } from './ApprovalsScreen';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => '/approvals/',
   notFound: () => {
     throw new Error('not found');

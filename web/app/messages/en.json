@@ -652,7 +652,12 @@
       "notice": {
         "practice": "Sample records for your plan. No real system has been built.",
         "more": "Sample company, not your plan. Nothing here is saved or sent.",
-        "team": "What our own team would use. Sample customers. Nothing here is saved or sent."
+        "team": "What our own team would use. Sample customers. Nothing here is saved or sent.",
+        "short": {
+          "practice": "Your practice company",
+          "more": "Sample company, not your plan.",
+          "team": "What our own team would use. Sample customers."
+        }
       },
       "onboarding": "Getting started",
       "console": "Staff console",

@@ -36,7 +36,7 @@ import { SideNav } from './SideNav';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
 vi.mock('./BrandLockup', () => ({ BrandLockup: () => null })); // the build reads the logo file from its own folder
-vi.mock('next/navigation', () => ({ usePathname: () => path.now, notFound: () => { throw new Error('not found'); } }));
+vi.mock('next/navigation', () => ({ usePathname: () => path.now, useSearchParams: () => new URLSearchParams(), notFound: () => { throw new Error('not found'); } }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const claims = { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 };
@@ -199,7 +199,7 @@ describe('the notice block above a page', () => {
     path.now = '/crm/';
     await mount(<Providers initialLocale="en"><DemoArea brand={null}><h1>page</h1></DemoArea></Providers>);
     const main = host.querySelector('main')!;
-    const line = [...main.querySelectorAll('p')].filter((p) => p.textContent === messages.en.shell.group.notice.more);
+    const line = [...main.querySelectorAll('p')].filter((p) => p.textContent === messages.en.shell.group.notice.short.more);
     expect(line).toHaveLength(1);
     expect(main.firstElementChild!.contains(line[0]!)).toBe(true);
     expect(main.firstElementChild!.contains(main.querySelector('details'))).toBe(true);
@@ -233,7 +233,7 @@ describe('staff console', () => {
     fetched.mockImplementation(async (url: unknown) => new Response(String(url).endsWith('/company') ? '{"company":{"en":"Zebra Trading","ar":"زيبرا للتجارة"}}' : '{"signedIn":true}', { status: 200 }));
     for (const locale of ['en', 'ar'] as const) {
       const line = <Providers initialLocale={locale}><GroupNotice /></Providers>;
-      path.now = '/reports/';
+      path.now = '/approvals/';
       await mount(line);
       expect(host.querySelector('strong bdi')!.textContent).toBe({ en: 'Zebra Trading', ar: 'زيبرا للتجارة' }[locale]);
       expect(host.textContent).toContain(messages[locale].shell.group.notice.practice);

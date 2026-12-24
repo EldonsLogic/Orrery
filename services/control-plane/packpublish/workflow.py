@@ -306,7 +306,11 @@ class PackPublisher:
     def rollback_pin(self, request_id: str, *, tenant_id: str, country: str, target_version: str, actor: Actor,
                      step_up: dict, reason_ref: str, approval_ref: str) -> dict:
         """One founder, fresh step-up and a written reason (Q-655). Returns {pin, auditId, replayed}. The pin
-        goes to the registry only; this does not run any tenant upgrade."""
+        goes to the registry only; this does not run any tenant upgrade.
+        Preconditions for CMP-054 (packupgrade/README.md): this method is not connected to a real store before Q-948
+        is answered (today it does not check that the step-up belongs to `actor`), and no real store is connected
+        before Q-947 is answered; `spent_on` stays readable until the schedule has ended, and `approval_used` and
+        `schedule_move` are written in the pin's own write."""
         self._check_request_actor(request_id, actor)
         _check(isinstance(tenant_id, str) and 0 < len(tenant_id) <= 64 and country in ("SA", "AE", "EG", "QA")
                and isinstance(target_version, str), "PP-001")

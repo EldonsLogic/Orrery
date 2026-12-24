@@ -8,7 +8,7 @@ import pytest
 from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy
 from interview import Interviewer, Session, free_text, load_catalog
-from interview.extract import asks, parse_deterministic, plain_choice, plain_yes_no
+from interview.extract import UNKNOWN, asks, is_unknown, parse_deterministic, plain_choice, plain_yes_no
 from interview.free_text import hide_registration, number_values, read_by_code, tell
 
 EN = ("We're Al Noor Trading in Dubai with 2 branches. Orders above 75,000 need my approval. "
@@ -195,7 +195,8 @@ def test_a_number_is_a_registration_number_only_when_its_question_is_on_the_scre
 @pytest.mark.parametrize("waits", [True, False])
 @pytest.mark.parametrize("asked", ["q_cr_number", "q_vat_number", "q_vat_registered", "q_vat_filing", "q_languages", "q_sales_order_threshold"])
 @pytest.mark.parametrize("text", ["1234-CD-56", "AB 1234-CD-56", "12-a-34/567.", "5551234 SAR-99", "١٢٣٤-CD-٥٦",
-                                  "1234-a-5678-b-9012-c-3456", "12345678-CD-56"])
+                                  "1234-a-5678-b-9012-c-3456", "12345678-CD-56", "1234-أب-56", "1234/ق/56", "١٢٣٤/ق/٥٦",
+                                  "AB 1234-أب-56", "۱۲۳۴-گ-۵۶"])
 def test_a_code_that_letters_split_never_reaches_the_model_when_it_is_sent_alone(iv, asked, text, waits):
     s, port = iv.start("s1"), MaskingPort()
     s.current = asked
@@ -203,7 +204,8 @@ def test_a_code_that_letters_split_never_reaches_the_model_when_it_is_sent_alone
         s.answers["q_branches"] = {"values": {"branches": 2}, "source": "owner", "status": "proposed"}
     _, r = run(iv, port, text, s)
     assert port.calls == []  # no part of it is sent
-    assert r.hidden is (asked not in s.answers) and not (waits and asked in s.answers)
+    # kept for a yes at its own question, or the owner hears of it (a number with Arabic letters is refused there)
+    assert (r.hidden or bool(r.dropped)) is (asked not in s.answers) and not (waits and asked in s.answers)
 
 
 def test_the_model_is_not_asked_for_a_registration_number_and_one_it_returns_is_refused(iv):
@@ -532,6 +534,62 @@ def test_a_hundred_people_are_not_more_than_a_hundred(iv, text, read, band):
     assert plain_choice(q, text) is (text in ("100+", "+١٠٠", "50-100"))
     assert _kept(iv, text, ("q_size_band", band, text)) == {"q_size_band": band}  # the model's reading
     assert band == "100+" or _kept(iv, text, ("q_size_band", "100+", text)) == {}
+
+
+@pytest.mark.parametrize("words", UNKNOWN)
+def test_every_way_to_say_i_dont_know_counts_alone_with_marks_and_after_a_joined_and(words):
+    for text in (words, f"{words}.", f"«{words}»!", f"well, {words}", f"{words}, thanks", words.upper(),
+                 *(() if words.isascii() else (f"و{words}", f"ف{words}", f"والله {words}، شكرا"))):
+        assert is_unknown(text), text
+
+
+@pytest.mark.parametrize("text,want", [
+    *((x, True) for x in ("مش عارفة", "مش عارفين", "مو متأكدة", "لست متأكدًا.", "ما أعرفش", "ولا أعرف", "وما أدري", "فلا أعرف", "ومدري",
+                          "ومش عارف", "نتخطى", "أتخطى", "سأتخطى", "تخطيه", "تخطيها", "skipping", "skipped", "Skip.", "skip/next",
+                          "skip this one", "maybe later", "not sure yet", "I'll tell you later")),
+    *((x, False) for x in ("شركة التخطيط للتجارة", "شركة مدريد للأثاث", "شركة الأحقاف للتجارة", "Skipper Marine Trading",
+                           "Collateral Trading", "Slater Brothers", "Piano Ideas Trading", "ومدريد", "Al Noor", ""))])
+def test_i_dont_know_is_not_found_inside_a_longer_word(text, want):
+    assert is_unknown(text) is want
+
+
+@pytest.mark.parametrize("name", ["ولا أعرف", "نتخطى", "skipping", "ومدري"])
+def test_i_dont_know_is_never_stored_as_the_company_name(iv, name):
+    s = iv.start("s1")
+    iv.answer(s, name)
+    assert s.current == "q_company_name" and s.answers == {}
+
+
+BOTH = [*(("q_vat_registered", x) for x in (
+            "yes, not sure when", "yes, will send later", "not sure, yes", "نعم، لست متأكد", "نعم لاحقا", "ايوه بس مش عارف امتى",
+            "yes we are registered since 2019, not sure when exactly", "yes, no certificate yet, not sure when it comes",
+            "نعم نحن مسجلين من سنتين لكن لا أعرف الرقم")),
+        ("q_prices_include_vat", "yes, not sure"), ("q_einvoice_environment", "production, not sure"),
+        ("q_einvoice_environment", "not sure, maybe production"), ("q_vat_filing", "monthly, not sure"),
+        ("q_vat_filing", "شهريا، لست متأكد"), ("q_languages", "English only, not sure"), ("q_customer_terms", "60 days later"),
+        ("q_customer_terms", "30 or 60, not sure")]
+
+
+@pytest.mark.parametrize("qid,text", BOTH)
+def test_an_answer_beside_i_dont_know_is_asked_again_and_never_becomes_the_usual_setting(iv, qid, text):
+    s = iv.start("s1")
+    s.answers = {q: {"values": {}, "source": "owner", "status": "confirmed"} for q in iv.catalog.ids() if q != qid}
+    iv.advance(s)
+    for tries in (1, 2):
+        iv.answer(s, text)
+        assert qid not in s.answers and s.current == qid and s.retries[qid] == tries
+    iv.answer(s, text)
+    assert qid not in s.answers and s.state == "complete"  # left open for a person, as any answer that is not read
+    assert s.flags[-1]["kind"] == "extraction_rejected"
+
+
+@pytest.mark.parametrize("text", ["no idea", "لا أعرف", "ok skip", "I don't know", "not sure, sorry", "skip this one", "لا أعرف أي شيء عن هذا",
+                                  "تمام، تخطي", "I'll tell you later"])
+def test_i_dont_know_still_takes_the_usual_setting(iv, text):
+    s = iv.start("s1")
+    iv.answer(s, text, qid="q_vat_registered")
+    a = s.answers["q_vat_registered"]
+    assert (a["values"], a["status"]) == ({"vat_registered": False}, "default")
 
 
 @pytest.mark.parametrize("text,want", [

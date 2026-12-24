@@ -6,8 +6,8 @@ from __future__ import annotations
 import json
 import re
 
-from interview.extract import (MAX_OWNER_TEXT, _norm, asks, clean_untrusted, is_unknown, parse_deterministic, plain_choice,
-                               plain_yes_no, question_mark)
+from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
+                               parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.free_text import REGISTRATION, number_values, read_by_code, tell
 from interview.session import MAX_QUOTE
 
@@ -46,7 +46,8 @@ def _direct(q, text: str) -> bool:
         return False  # also "skip?": a question takes no usual setting
     n = len(_norm(text).split())
     if is_unknown(text):
-        return n <= 5 and not number_values(text) - {1}  # "60 days later" says more; "skip this one" does not
+        # "60 days later" and "yes, not sure when" say more; "skip this one" does not
+        return n <= 5 and not number_values(text) - {1} and not answers_too(q, text)
     if q.type == "boolean":
         return plain_yes_no(text) is not None
     if q.type == "choice":

@@ -83,9 +83,16 @@ def plain_yes_no(text: str) -> Optional[bool]:
     return None
 
 
+# A phrase counts from the start of a word ("مش عارفة"), a single word only whole ("Skipper" and "التخطيط" are names), and
+# either one also after the Arabic "and" or "so" that is joined to it. "أي" after it is "any", and not the "yes" of `YES`.
+_UNKNOWN = re.compile(r"(?:^| )[\u0648\u0641]?(?:(?:" + "|".join(p for p in UNKNOWN if " " in p) + r")[^\W_]*"
+                      r"|(?:" + "|".join(p for p in UNKNOWN if " " not in p)
+                      + r"|skipp(?:ed|ing)|(?:ا|ن|سا|لن)?تخطي(?:ه|ها)?)(?= |$))(?: اي(?= ))?")
+
+
 def is_unknown(text: str) -> bool:
-    n = _norm(text)
-    return any(p in n for p in UNKNOWN)
+    """The text says "I don't know", "skip" or "later", alone or beside something else (`answers_too`)."""
+    return bool(_UNKNOWN.search(_norm(text)))
 
 
 _OVER = re.compile(r"\+|\b(?:over|above|exceed\w*|(?:more|greater|higher) than|or more)\b|اكثر|اكبر|فوق|تجاوز|يزيد|تزيد"
@@ -149,6 +156,17 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
         if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
+
+
+def answers_too(q: Question, text: str) -> bool:
+    """Beside "I don't know" the text holds a yes or a no, a number or the name of an option, as `q` asks for: "yes, not
+    sure when". The usual setting could then be the opposite of what the owner said."""
+    rest = _UNKNOWN.sub(" ", _norm(text))
+    if q.type == "boolean":
+        return bool(set(rest.split()) & (YES | NO) - {"ok", "okay", "sure", "تمام"})
+    if q.type in ("integer", "number"):
+        return bool(numbers(text))
+    return any(_name_in(x).search(rest) for v, _ in q.options for x in _option_names(q, v))
 
 
 _LEAD = {"in", "the", "we", "are", "it", "is", "its", "our", "a", "by", "في", "نحن", "هي", "هو"}

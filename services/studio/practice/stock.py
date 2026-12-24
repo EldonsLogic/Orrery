@@ -25,8 +25,8 @@ def count_stock(month: dict, sample, waiting, tools: dict):
     to_deliver      the same for the orders that do not wait, less their deliveries; None when the plan's orders name no warehouse
     totals          item -> pieces in all places
     values          (place, item) -> minor units at cost price, without VAT; None when the plan's items have no cost price
-    low             how many items are at their reorder level or below, once the goods still to deliver are taken off; None when the
-                    plan's items have no such level, or its orders no warehouse
+    low             the items at their reorder level or below, once the goods still to deliver are taken off; None when the plan's items
+                    have no such level, or its orders no warehouse
     moves           (own copy of the move, whether it counts) for every delivery and receipt
     alone           kind of move -> whether it runs without a person"""
     stock = month.get("stock")
@@ -83,7 +83,7 @@ def count_stock(month: dict, sample, waiting, tools: dict):
         return total - _vat(total, sample.rate, True) if sample.included else total
     return SimpleNamespace(places=places, items=items, on_hand=on_hand, to_deliver=to_deliver if len(placed) == len(orders) > 0 else None,
                            totals=totals, values={cell: net(n * costs[cell[1]]) for cell, n in on_hand.items()} if costs else None,
-                           low=sum(1 for i, level in levels.items() if totals[i] - promised[i] <= level) if levels and len(placed) == len(orders) else None,
+                           low=[i for i, level in levels.items() if totals[i] - promised[i] <= level] if levels and len(placed) == len(orders) else None,
                            moves=moves, alone={k: alone[k] for k in {m["kind"]: 0 for m, _ in moves}})
 
 

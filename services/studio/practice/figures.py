@@ -157,7 +157,7 @@ def _department_figures(books: _Books) -> dict:
     if "item" in has and has.intersection(STOCK_ENTITIES):
         out["inventory"] = _stock_figures(books)
         if books.stock and books.stock.low is not None:
-            out["inventory"].append(_count(books, "inventory.low_stock_items", books.stock.low, False))
+            out["inventory"].append(_count(books, "inventory.low_stock_items", len(books.stock.low), False))
     if "sales_invoice" in has or "purchase_invoice" in has:
         figures = []
         if "sales_invoice" in has:

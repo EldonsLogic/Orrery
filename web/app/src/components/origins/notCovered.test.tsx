@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 // WEB-062: what the plan does not cover for the owner's kind of business.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -86,7 +88,15 @@ describe('what the plan does not cover', () => {
 
 describe('on the plan screens', () => {
   const services = { url: 'http://127.0.0.1:8766', token: 't'.repeat(32) };
-  const serve = (body: object) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...body, origins: [], canCorrect: true, notCovered: listed }))));
+  const serve = (body: object, notCovered: Data | null = listed) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...body, origins: [], canCorrect: true, notCovered }))));
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const block = (el: Element) => el.querySelector('section[aria-labelledby="not-covered-h"]');
+  const count = (el: Element, words: string) => el.textContent!.split(words).length - 1;
+  const levels = (el: Element) => [...el.querySelectorAll('h1,h2,h3,h4')].map((h) => Number(h.tagName[1]));
+  const steps = (el: Element) => levels(el).slice(1).map((n, i) => n - levels(el)[i]!);
+  /** The plan's own list of open parts holds the needs of the kind of business too, by their references. */
+  const review = { ...fixtureReview, sections: fixtureReview.sections.map((s) => s.id !== 'gaps' || !('items' in s) ? s : { ...s, items: [...s.items,
+    ...listed.needs.map((n) => ({ kindKey: 'oa.gap.kind.component', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref: n.ref }))] }) };
   it('stands on the Blueprint screen for the owner, never for a department', async () => {
     serve({ status: 'draft', blueprint: fixtureBlueprint });
     expect((await mount(<LiveBlueprint services={services} roles={['owner']} locale="en" />)).textContent).toContain('Kitchen');
@@ -94,11 +104,58 @@ describe('on the plan screens', () => {
     host?.remove();
     expect((await mount(<LiveBlueprint services={services} roles={['sales_rep']} locale="en" />)).textContent).not.toContain('Kitchen');
   });
-  it('stands on the approval screen, before the lines of the plan', async () => {
-    serve({ status: 'review', view: fixtureReview });
-    const text = (await mount(<LiveApproval services={services} />)).textContent!;
-    expect(text.indexOf('Kitchen')).toBeGreaterThan(-1);
-    expect(text.indexOf('Kitchen')).toBeLessThan(text.indexOf(messages.en.planOrigins.title));
+  it.each(['en', 'ar'] as const)('is read on the approval screen after the summary and before the approve button (%s)', async (l) => {
+    serve({ status: 'review', view: review });
+    const el = await mount(<LiveApproval services={services} />, l);
+    const approve = [...el.querySelectorAll('button')].find((b) => b.textContent === messages[l].ownerApproval.decision.approve)!;
+    expect(before(el.querySelector('#oa-glance')!, block(el)!)).toBe(true);
+    for (const later of [approve, el.querySelector('#oa-decide')!, el.querySelector('#oa-origins')!, el.querySelector('#oa-gaps')!]) expect(before(block(el)!, later), later.outerHTML).toBe(true);
+    for (const words of [messages[l].notCovered.intro, listed.note[l], ...listed.needs.map((n) => n.request.slice(0, 11))]) expect(count(el, words), words).toBe(1); // the list below does not say it again
+    expect(levels(el)[0]).toBe(1);
+    expect(Math.max(...steps(el)), levels(el).join()).toBe(1);
+  });
+  it.each(['en', 'ar'] as const)('is read on the plan screen before the lines of the plan, and nothing is decided there (%s)', async (l) => {
+    serve({ status: 'draft', blueprint: fixtureBlueprint });
+    const el = await mount(<LiveBlueprint services={services} roles={['owner']} locale={l} />, l);
+    expect(before(block(el)!, el.querySelector('#origins-h')!)).toBe(true);
+    expect(el.querySelector('button')).toBeNull();
+    for (const words of [messages[l].notCovered.intro, ...listed.needs.map((n) => n.label[l])]) expect(count(el, words), words).toBe(1);
+    expect(levels(el)[0]).toBe(1);
+    expect(Math.max(...steps(el)), levels(el).join()).toBe(1);
+  });
+  it.each(['en', 'ar'] as const)('the plan calls each part that a kind of business needs by the name of our list (%s)', async (l) => {
+    const file = join(__dirname, '../../../../../services/discovery/templates/trading-distribution/sector_needs.json');
+    const sectors = JSON.parse(readFileSync(file, 'utf8')).sectors as Record<string, { needs: { ref: string; labels: { en: string; ar: string } }[] }>;
+    const needs = Object.values(sectors).flatMap((s) => s.needs);
+    expect(needs.length).toBeGreaterThan(5);
+    const gap = { kindKey: 'oa.gap.kind.component', status: 'uncovered', statusKey: 'oa.gap.status.uncovered' };
+    const sections = fixtureReview.sections.map((s) => s.id === 'gaps' ? { ...s, items: needs.map((n) => ({ ...gap, ref: n.ref })) }
+      : s.id === 'cost' && 'unpriced' in s ? { ...s, unpriced: needs.map((n) => ({ requirement: `component:${n.ref}` })) } : s);
+    serve({ status: 'review', view: { ...fixtureReview, sections } });
+    const el = await mount(<LiveApproval services={services} />, l);
+    const m = messages[l].ownerApproval;
+    const rows = (id: string) => [...el.querySelectorAll(`section[aria-labelledby="${id}"] li`)].map((li) => li.textContent!.replace(/[\u2068\u2069]/g, ''));
+    expect(rows('oa-gaps')).toEqual(needs.map((n) => `${m.gap.status.uncovered} ${m.gap.kind.component}: ${n.labels[l]}`));
+    expect(rows('oa-cost').slice(-needs.length)).toEqual(needs.map((n) => m.ui.unpricedItem.replace('{ref}', `${m.gap.kind.component}: ${n.labels[l]}`)));
+  });
+  it('stays on an approved plan, after what to do next', async () => {
+    serve({ status: 'review', view: { ...review, canDecide: false, state: { value: 'approved', labelKey: 'oa.state.approved' }, buildStateKey: 'oa.build.owner_approved', decisions: [] } });
+    const el = await mount(<LiveApproval services={services} />);
+    expect(before(el.querySelector('#oa-glance')!, block(el)!)).toBe(true);
+    expect(before(block(el)!, el.querySelector('#oa-origins')!)).toBe(true);
+  });
+  it.each(['en', 'ar'] as const)('leaves no empty block on either screen when the plan covers the kind of business (%s)', async (l) => {
+    serve({ status: 'review', view: fixtureReview }, null);
+    const el = await mount(<LiveApproval services={services} />, l);
+    expect(block(el)).toBeNull();
+    expect(el.textContent).not.toContain(messages[l].notCovered.title + messages[l].notCovered.intro);
+    const summary = el.querySelector('section[aria-labelledby="oa-glance"]')!;
+    expect(summary.nextElementSibling!.getAttribute('aria-labelledby')).toBe('oa-decide'); // the decision comes right after the summary
+    expect([...el.querySelectorAll('div, section')].filter((x) => x.childNodes.length === 0)).toEqual([]);
+    act(() => root?.unmount());
+    host?.remove();
+    serve({ status: 'draft', blueprint: fixtureBlueprint }, null);
+    expect(block(await mount(<LiveBlueprint services={services} roles={['owner']} locale={l} />, l))).toBeNull();
   });
 });
 

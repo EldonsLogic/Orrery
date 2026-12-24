@@ -4,6 +4,7 @@ import copy
 import json
 import re
 import sys
+import time
 import unicodedata
 import uuid
 from types import MappingProxyType
@@ -12,7 +13,7 @@ import pytest
 
 from runtime import redact as redact_mod
 
-from runtime.model_call_fake import FakeModelCallPort, ModelCallRefused
+from runtime.model_call_fake import SCHEMA_PATH, FakeModelCallPort, ModelCallRefused
 from runtime.redact import Num, RedactionRefused, find_identifiers, redact_item, redact_json, verify_redacted
 from test_model_call_fake import PRINCIPAL, REQ, registry, valid
 
@@ -254,18 +255,28 @@ def test_only_the_digits_before_the_decimal_point_count():
 
 
 def test_an_identifier_split_across_number_fields_is_refused(monkeypatch):
-    refuses('{"total": 5512345, "line_count": 6}', "residual_identifier")
-    refuses('{"total": 1012345, "line_count": 678}', "residual_identifier")
-    assert redact_json('{"total": 551234, "line_count": 6}', P) == '{"line_count":6,"total":551234}'
     monkeypatch.setattr(redact_mod, "PROFILES", MappingProxyType({"t.v1": MappingProxyType(
         {"a": Num(0, 99999, 0), "sub": MappingProxyType({"b": Num(0, 99999, 0)})})}))
     refuses('{"a": 55123, "sub": {"b": 456}}', "residual_identifier", profile="t.v1")      # also across levels
 
 
-def test_with_a_line_count_a_total_of_a_million_stays_personal_data():
+def test_a_line_count_that_does_not_fit_beside_the_total_is_left_out():
     assert redact_json('{"total": 999999.99, "line_count": 9}', P) == '{"line_count":9,"total":999999.99}'
-    assert redact_json('{"total": 1000000}', P) == '{"total":1000000}'
-    refuses('{"total": 1000000, "line_count": 1}', "residual_identifier")
+    assert redact_json('{"total": 551234, "line_count": 6}', P) == '{"line_count":6,"total":551234}'
+    assert redact_json('{"total": 1000000, "line_count": 1}', P) == '{"total":1000000}'
+    assert redact_json('{"total": 1012345, "line_count": 678, "status": "paid"}', P) == '{"status":"paid","total":1012345}'
+    assert redact_json('{"total": 100000, "line_count": 10}', P) == '{"total":100000}'
+    refuses('{"total": 1000000, "line_count": 10000}', "untyped_value")          # out of its bounds is still refused
+    out = redact_item(item('{"total": 5512345, "line_count": 6}'), P, "d_r")
+    assert out["text"] == '{"total":5512345}' and verify_redacted(out)
+
+
+def test_only_a_field_marked_spare_is_left_out_also_on_a_lower_level(monkeypatch):
+    sub = MappingProxyType({"b": Num(0, 99999, 0, spare=True), "c": Num(0, 99999, 0)})
+    monkeypatch.setattr(redact_mod, "PROFILES", MappingProxyType(
+        {"t.v1": MappingProxyType({"a": Num(0, 99999, 0), "sub": sub})}))
+    assert redact_json('{"a": 55123, "sub": {"b": 456, "c": 7}}', "t.v1") == '{"a":55123,"sub":{"c":7}}'
+    refuses('{"a": 55123, "sub": {"b": 1, "c": 456}}', "residual_identifier", profile="t.v1")
 
 
 def test_the_gateway_check_applies_the_same_bounds():
@@ -281,11 +292,13 @@ AUDIT = "aud_ab123456789040008000000000000000"      # the uuid4 shape of toolapi
                                  "aud_" + "f" * 9 + "ae070331234567890123456", "aud_" + "f" * 16 + "4111111111111111",
                                  f"{AUDIT} {AUDIT}",                                # only one audit id is left out
                                  "0551\u200b234567", "0551\u200f2345 67", "0551\u066c234\u066c567",
-                                 "0551\u060c2345\u060c67", "0551\u066b234567"])      # invisible and Arabic separators
+                                 "0551\u060c2345\u060c67", "0551\u066b234567", "0551:234:567",
+                                 "0551_234 : 567"])                                 # invisible, Arabic, visible marks
 def test_an_identifier_in_the_source_is_refused(who):
+    assert find_identifiers(who)
     with pytest.raises(RedactionRefused) as ei:
         redact_item(item('{"status":"paid"}', source=f"tool:mail.get from:{who}"), P, "d_r")
-    assert ei.value.reason == "residual_identifier"
+    assert ei.value.reason == ("residual_identifier" if re.fullmatch(r"[A-Za-z0-9_.:/ -]+", who) else "bad_item")
     assert not verify_redacted(dict(good(), source=f"tool:mail.get from:{who} redact:{P}"))
 
 
@@ -319,23 +332,72 @@ def test_several_separators_in_a_row_and_the_tatweel_do_not_hide_a_number(who):
     assert not verify_redacted(dict(good(), source=f"tool:mail.get from:{who} redact:{P}"))
 
 
-@pytest.mark.parametrize("name", ["connector:\u0645\u064f\u062d\u064e\u0627\u0633\u064e\u0628\u064e\u0629",
-                                  "tool:\u0641\u0627\u062a\u0640\u0640\u0648\u0631\u0629 12", "tool:cafe\u0301.list"])
-def test_text_with_marks_and_no_long_number_passes_unchanged(name):
-    out = redact_item(item('{"status":"paid"}', source=name), P, "d_r")
-    assert out["source"] == f"{name} redact:{P}" and verify_redacted(out)
+def test_no_visible_mark_can_split_a_number():
+    marks = [ch for ch in map(chr, range(sys.maxunicode + 1)) if unicodedata.category(ch)[0] in "PSZ"
+             and not any(c.isalnum() for c in unicodedata.normalize("NFKC", ch))]      # a letter that shows separates
+    assert len(marks) > 7000 and not [ascii(ch) for ch in marks if not find_identifiers(f"0551{ch}234567")]
+    assert find_identifiers("0551 : 23 | 45 * 67") == ["digits"] and find_identifiers("room 5, floor 12; 2026") == []
+
+
+SOURCE = json.loads(SCHEMA_PATH.read_text("utf-8"))["$defs"]["conversation_block"]["properties"]["source"]
+
+
+def test_the_source_is_the_type_of_the_contract():
+    for ch in map(chr, range(0x700)):                                     # ASCII, Latin, Greek, Cyrillic, Arabic
+        src, fits = f"tool:x{ch}y", re.fullmatch(SOURCE["pattern"].strip("^$"), ch) is not None
+        try:
+            out = redact_item(item('{"status":"paid"}', source=src), P, "d_r")
+            assert fits and out["source"] == f"{src} redact:{P}" and verify_redacted(out), ascii(ch)
+        except RedactionRefused as e:
+            assert not fits and e.reason == "bad_item", ascii(ch)
+            assert not verify_redacted(dict(good(), source=f"{src} redact:{P}")), ascii(ch)
+    room = SOURCE["maxLength"] - len(f" redact:{P}")                       # the profile tag is part of the length
+    full = redact_item(item('{"status":"paid"}', source="t" * room), P, "d_r")
+    assert len(full["source"]) == SOURCE["maxLength"] and verify_redacted(full)
+    with pytest.raises(RedactionRefused) as ei:
+        redact_item(item('{"status":"paid"}', source="t" * (room + 1)), P, "d_r")
+    assert ei.value.reason == "bad_item" and not verify_redacted(dict(full, source="t" + full["source"]))
+    assert not verify_redacted(dict(good(), source=good()["source"] + "\n"))
+
+
+@pytest.mark.parametrize("text", ["john.doe\u3000@example.com", "john.doe@\x1b\u3000example.com", "john.doe @ example.com",
+                                  "john.doe@\x1b\u3000localhost", "john.doe @ example.\u200bcom", "j\u200b@\u200bx", "\u0645\u0646\u0649@\u0645\u062b\u0627\u0644.\u0645\u0635\u0631"])
+def test_an_email_with_a_blank_or_a_hidden_character_beside_the_at_sign_is_found(text):
+    assert find_identifiers(text) == ["email"]
+
+
+def test_an_at_sign_that_is_no_address_is_not_an_email():
+    assert find_identifiers("meeting @ 5") == [] and find_identifiers("3 pens @ 5.50") == []
+
+
+def test_a_very_long_number_is_refused_at_once():
+    start = time.monotonic()
+    refuses('{"total": ' + "5" * 60_000 + ".5}", "bad_number")              # took 16 seconds before
+    assert find_identifiers("@" + "a" * 60_000) == [] and time.monotonic() - start < 5
 
 
 @pytest.mark.parametrize("label", [{"role": "0501234567"}, {"turn": 501234567}, {"turn": True}, {"turn": "1"},
                                    {"data_class": "0501234567"}, {"flags": ["pd", "0501234567"]},
-                                   {"flags": ["pd", "p0501234567"]}, {"flags": ["pd", "Sara Ali"]}])
+                                   {"flags": ["pd", "p0501234567"]}, {"flags": ["pd", "Sara Ali"]},
+                                   {"flags": ["pd", "late payer"]}, {"turn": 1024}, {"turn": -1},
+                                   {"parents": ["Sara Ali"]}, {"parents": ["d_1\n"]}, {"parents": ["x" * 129]}])
 def test_a_label_outside_the_contract_or_with_a_number_in_it_is_refused(label):
     with pytest.raises(RedactionRefused) as ei:
         redact_item(item('{"status":"paid"}', **label), P, "d_r")
     assert ei.value.reason == "bad_item"
+    assert redact_item(item('{"status":"paid"}', turn=0), P, "d_r") and redact_item(item("{}", turn=1023), P, "d_r")
+    assert redact_item(item("{}", data_class="C3"), P, "d_r")["data_class"] == "C3"
     forged = {**good(), **label}
     forged["flags"] = [f for f in forged["flags"] if f != "pd"] + ["pd_none"]
     assert not verify_redacted(forged)
+
+
+def test_an_item_id_outside_the_contract_is_refused():
+    for old, new in (("Sara Ali", "d_r"), ("d_1", "d r"), ("d_1", ""), ("d_1", "d_r\n")):
+        with pytest.raises(RedactionRefused) as ei:
+            redact_item(item("{}", content_id=old), P, new)
+        assert ei.value.reason == "bad_item"
+    assert not verify_redacted(dict(good(), content_id="Sara Ali"))
 
 
 def test_an_unknown_refusal_reason_is_an_error_even_without_asserts():

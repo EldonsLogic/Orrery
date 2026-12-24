@@ -11,13 +11,15 @@ Posture: default deny, and when in doubt the item stays PD.
   Arrays are refused, so an identifier cannot be split across elements.
 - Every number field has reviewed bounds (`Num`), and the number fields of one document hold at most
   MAX_NUMBER_DIGITS digits together before their decimal points, so those digits cannot spell an identifier across
-  number fields. Outside this count: digits after the point (Eldon, PR 490 item 12; a `Num` bounds how many) and the
-  digits of a reference or a date.
+  number fields. A field marked `spare` (the line count) is left out when they do not fit; if they still do not fit,
+  the step refuses. Outside this count: digits after the point (Eldon, PR 490 item 12; a `Num` bounds how many) and
+  the digits of a reference or a date.
 - If a kept value still looks like an identifier (email, IBAN, phone, national or Emirates id, card number, any long
   digit run) the step refuses; it never masks and then clears. Masked output would still be PD.
 - The output item records its lineage (`transform: redact`, `parents` holding the source item, the profile id in
   `source`) and carries `pd_none`, meaning no direct identifier found by this step; it does not mean anonymised.
-  The copied `source` is scanned too; one value shaped like the platform's audit id is left out of that scan.
+  Every copied label has the type the contract gives it, and `source` is scanned too; one value shaped like the
+  platform's audit id is left out of that scan.
   `data_class` and `trust` are unchanged: redaction clears the PD tag only, never the data class.
 `verify_redacted` is the gateway-side residual check of the same rules; labels stay caller-asserted, so it is a
 backstop and not proof."""
@@ -44,10 +46,12 @@ REASONS = ("not_json", "too_large", "too_deep", "too_many_values", "duplicate_ke
 
 
 class Num(NamedTuple):
-    """A number field: lowest and highest value allowed, and how many digits may follow the decimal point."""
+    """A number field: lowest and highest value allowed, how many digits may follow the decimal point, and whether the
+    field is left out when the number fields together hold too many digits."""
     low: float
     high: float
     decimals: int
+    spare: bool = False
 
 
 # Reviewed profiles: profile id -> {field: spec}. spec is a `Num`, "bool", "date" (ISO YYYY-MM-DD), "ref" (an
@@ -57,7 +61,7 @@ PROFILES = MappingProxyType({
     "order_summary.v1": MappingProxyType({
         "id_ref": "ref", "status": frozenset({"draft", "open", "paid", "cancelled"}),
         "currency": frozenset({"SAR", "AED", "EGP", "QAR"}), "total": Num(-9_999_999.99, 9_999_999.99, 2),
-        "due_date": "date", "line_count": Num(0, 9999, 0)}),
+        "due_date": "date", "line_count": Num(0, 9999, 0, spare=True)}),
 })
 _REF = re.compile(r"(?:ord|inv)_[0-9]{1,7}")
 # The only fields a redacted item may carry (contract conversation item); anything else on the input is not copied.
@@ -65,18 +69,22 @@ ITEM_FIELDS = ("content_id", "trust", "role", "turn", "text", "data_class", "sou
                "content_hash")
 
 # Arabic-Indic (U+0660..9) and extended Arabic-Indic (U+06F0..9) digits; NFKC does not fold them to ASCII.
-# The Arabic comma, thousands and decimal signs become the separators they stand for; the tatweel only stretches a line.
+# The tatweel counts as a letter but only stretches a line.
 _FOLD = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)},
-         0x060C: ",", 0x066C: ",", 0x066B: ".", 0x0640: None}
+         0x0640: None}
 # Letters and symbols that show nothing: Hangul fillers (NFKC folds U+3164 and U+FFA0 to U+1160), the Braille blank, the
 # hieroglyph blanks, the null notehead. Every other character that shows nothing is of category C, M or Z.
 _BLANKS = frozenset("\u115f\u1160\u2800\U00013441\U00013442\U0001d159")
-_EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
+# Text on both sides of an at sign, or a blank beside it and a domain name behind it (`ali @ example.com`).
+_EMAIL = re.compile(r"[^\s@]@[^\s@]|[^\s@]\s*@\s*[^\s@]+\.[^\W\d_]{2}")
 _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
-_SEP = re.compile(r"(?<=\d)[\s\-.()/_,\u00a0\u2010-\u2015]+(?=\d)")      # also several in a row: `055 - 123 - 4567`
+_SEP = re.compile(r"(?<=\d)[\W_]+(?=\d)")     # all that is no letter and no digit, also in a row: `055 - 123 : 4567`
 _LONG_DIGITS = re.compile(r"\d{8,}")          # covers phones (8 digits in Qatar), Iqama, national ids, Emirates id, cards
 _PHONE = re.compile(r"\+\d{8,}")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+# The types of contracts/model-call.schema.json for copied labels, used with fullmatch.
+_SOURCE = re.compile(r"[A-Za-z0-9_.:/ -]{1,256}")
+_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _FLAG = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # `aud_` + uuid4 hex, as toolapi/calls.py makes it: random, no person. The shape does not prove who made the value.
 _AUDIT_ID = re.compile(r"(?<![A-Za-z0-9_])aud_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}(?![A-Za-z0-9_])")
@@ -93,19 +101,19 @@ class RedactionRefused(Exception):
         self.reason = reason
 
 
-def _fold(s: str) -> str:
-    """The copy that is scanned (the text itself is never changed): one form per digit, and no character that shows
-    nothing or only marks another one (controls, format, private and unassigned characters, all marks, blanks)."""
-    s = unicodedata.normalize("NFKC", s).translate(_FOLD)
+def _shown(s: str) -> str:
+    """`s` without the characters that show nothing or only mark another one (controls, format, private and unassigned
+    characters, all marks, blanks). Only this copy is scanned; the text itself is never changed."""
     return "".join(c for c in s if unicodedata.category(c)[0] not in "CM" and c not in _BLANKS)
 
 
 def find_identifiers(s: str) -> list[str]:
     """Kinds of identifier shape found in `s` (sorted, deduplicated); empty means none found. Conservative:
     a false positive keeps an item PD, a miss would clear PD wrongly."""
-    f = _fold(s)
+    whole = unicodedata.normalize("NFKC", s).translate(_FOLD)         # one form per digit
+    f = _shown(whole)
     kinds = set()
-    if _EMAIL.search(f):
+    if _EMAIL.search(whole) or _EMAIL.search(f):      # a hidden character can stand between the at sign and a blank
         kinds.add("email")
     squashed = re.sub(r"\s", "", f).upper()
     if _IBAN.search(squashed) and any(c.isdigit() for c in squashed):
@@ -118,19 +126,23 @@ def find_identifiers(s: str) -> list[str]:
     return sorted(kinds)
 
 
-def _scan_source(source: str) -> None:
-    """`source` is copied to the cleared item, so it must hold no identifier. A random audit id often looks like one."""
+def _check_source(source: str) -> None:
+    """`source` is copied to the cleared item, so it has the type of the contract (its profile tag counts too) and
+    holds no identifier. A random audit id often looks like one."""
+    if not _SOURCE.fullmatch(source):
+        raise RedactionRefused("bad_item")
     if find_identifiers(_AUDIT_ID.sub("", source, count=1)):
         raise RedactionRefused("residual_identifier")
 
 
-def _check_labels(item: dict, flags: list) -> None:
-    """The other labels copied to the cleared item are the closed types of the contract and hold no number. `parents`
-    are not scanned: they are ids the host makes, and a random id often looks like a number."""
+def _check_labels(item: dict, flags: list, ids: list) -> None:
+    """The other labels copied to the cleared item have the closed types of the contract, and a flag holds no number.
+    `ids` (`content_id`, `parents`) are not scanned: the host makes them, and a random id often looks like a number."""
     turn = item["turn"]
     if (item["role"] not in ("user", "assistant", "tool") or item["data_class"] not in ("C0", "C1", "C2", "C3")
             or type(turn) is not int or not 0 <= turn <= 1023
-            or any(not _FLAG.fullmatch(f) or find_identifiers(f) for f in flags)):
+            or any(not _FLAG.fullmatch(f) or find_identifiers(f) for f in flags)
+            or not all(_ID.fullmatch(i) for i in ids)):
         raise RedactionRefused("bad_item")
 
 
@@ -224,6 +236,18 @@ def _walk(v, profile, depth, count):
     return out
 
 
+def _digits(doc, profile) -> int:
+    """Digits before the decimal point in all number fields of `doc` together."""
+    return sum(_digits(x, profile[k]) if isinstance(profile[k], Mapping)
+               else len(str(abs(int(x)))) if isinstance(profile[k], Num) else 0 for k, x in doc.items())
+
+
+def _without_spare(doc, profile):
+    """`doc` without its fields marked `spare`, on every level."""
+    return {k: _without_spare(x, profile[k]) if isinstance(profile[k], Mapping) else x for k, x in doc.items()
+            if not (isinstance(profile[k], Num) and profile[k].spare)}
+
+
 def _canon(doc) -> str:
     return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
@@ -235,7 +259,8 @@ def redact_json(text: str, profile_id: str) -> str:
     profile = PROFILES.get(profile_id)
     if profile is None:
         raise RedactionRefused("unknown_profile")
-    out = _canon(_walk(_parse(text), profile, 0, [0]))
+    kept = _walk(_parse(text), profile, 0, [0])
+    out = _canon(kept if _digits(kept, profile) <= MAX_NUMBER_DIGITS else _without_spare(kept, profile))
     back = _parse(out)
     if _canon(back) != out:
         raise RedactionRefused("bad_number")
@@ -261,34 +286,36 @@ def redact_item(item: dict, profile_id: str, new_content_id: str) -> dict:
     flags = [f for f in old_flags if f not in ("pd", "pd_none")] + ["pd_none"]
     if len(parents) > MAX_PARENTS or len(flags) > MAX_FLAGS:
         raise RedactionRefused("lineage_full")
-    _check_labels(item, flags)
+    _check_labels(item, flags, [new_content_id, *parents])
     text = redact_json(item["text"], profile_id)
-    source = PROFILE_SOURCE_RE.sub("", old_source).strip()
-    _scan_source(source)
+    source = f"{PROFILE_SOURCE_RE.sub('', old_source).strip()} redact:{profile_id}".strip()
+    _check_source(source)
     out = {k: item[k] for k in ITEM_FIELDS if k in item}
     out.update(content_id=new_content_id, text=text, transform="redact", parents=parents, flags=flags,
-               source=f"{source} redact:{profile_id}".strip(),
+               source=source,
                content_hash="sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest())
     return out
 
 
-def _conforms(doc, profile) -> int:
-    """Every key and value fits the profile. Returns the digits its number fields hold; too many together refuse."""
+def _typed_all(doc, profile) -> None:
+    """Every key and value fits the profile."""
     if not isinstance(doc, dict):
         raise RedactionRefused("untyped_value")
-    digits = 0
     for k, x in doc.items():
         spec = profile.get(k)
         if spec is None:
             raise RedactionRefused("untyped_value")        # a key outside the profile: forged or widened
         if isinstance(spec, Mapping):
-            digits += _conforms(x, spec)
+            _typed_all(x, spec)
         else:
             _typed(x, spec)
-            digits += len(str(abs(int(x)))) if isinstance(spec, Num) else 0
-    if digits > MAX_NUMBER_DIGITS:
+
+
+def _conforms(doc, profile) -> None:
+    """The document fits the profile, and its number fields do not hold too many digits together."""
+    _typed_all(doc, profile)
+    if _digits(doc, profile) > MAX_NUMBER_DIGITS:
         raise RedactionRefused("residual_identifier")
-    return digits
 
 
 def verify_redacted(item: dict) -> bool:
@@ -307,8 +334,8 @@ def verify_redacted(item: dict) -> bool:
         if profile is None or _canon(_parse(text)) != text:
             return False
         _conforms(_parse(text), profile)
-        _check_labels(item, flags)
-        _scan_source(item["source"])
+        _check_labels(item, flags, [item["content_id"], *item["parents"]])
+        _check_source(item["source"])
         return True
     except (RedactionRefused, AttributeError, KeyError, TypeError):
         return False

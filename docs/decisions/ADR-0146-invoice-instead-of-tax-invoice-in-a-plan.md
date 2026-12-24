@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending (Tier 3, tax: Eldon and the partner)
+Approved by: Eldon: pending. Partner (sayegh9): yes, 2026-12-24 about 09:42Z, card 12, "12. A", on the condition that finding H1 is fixed; met at c8a94496 ([review](https://github.com/EldonsLogic/Orrery/pull/955#pullrequestreview-6494747856) and [comment](https://github.com/EldonsLogic/Orrery/pull/955#issuecomment-8029656204) of 10:24Z on #955). After c8a94496 points 1 and 3 were changed: a Yes taken from a VAT number also waits for the owner's yes at a later question, and both points name each case as the code has it. Tier 3, tax.
 
 ## Context
 The one plan template names its sales document "Tax invoice" ("فاتورة ضريبية") and holds a VAT report. The interview asks
@@ -13,10 +13,16 @@ off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-qu
 
 ## Decision
 1. The plan says "Invoice" ("فاتورة") and leaves out the VAT report in two cases only:
-   - the owner answered the VAT question with a clear No of their own, and it is confirmed. "We are not registered" is that answer at the
-     VAT question, at the question for the VAT number, and where the chat offered it because it took a Yes from a VAT number (ADR-0139).
-     Beside a confirmed Yes, at any question, it is listed and waits for the owner's yes, with the AI and without; until then the plan
-     stays as it was. At any other question, with no confirmed Yes, it brings the VAT question back;
+   - the owner answered the VAT question with a clear No of their own, and it is confirmed. "We are not registered" is that answer at once at
+     the VAT question, at the question for the VAT number (with the AI it waits for the owner's yes there, unless the chat took the Yes) and as
+     the reply to the chat's own offer: when the chat takes a Yes from a VAT number, it says so and offers this reply (ADR-0139, P8). Only
+     the next message is that reply. Beside a confirmed Yes it always waits for the owner's yes. At every other question:
+     - beside a Yes, confirmed or taken from a VAT number, the change is listed and waits for the owner's yes, with the AI and without. Until
+       then no VAT number is dropped and no plan says "Invoice". When the owner refuses the change, a confirmed Yes stays, and in place of a
+       taken one the VAT question is asked;
+     - after a confirmed No the chat says "Saved: not registered for VAT", and nothing changes;
+     - after a No that was only the usual setting it brings the VAT question back (with the AI, its reading waits for the owner's yes);
+     - at the question for the commercial registration it is about that registration, and the VAT answer stays;
    - the company is in a country where we found no VAT, whatever the owner answered. A Yes gets one sentence that says why, and
      the interview goes on. The list of these countries is `vat_applicable` in `COUNTRIES`
      (`services/discovery/templates/instantiate.py`), today Qatar. A test holds it equal to `tax.vatSupported` of the four
@@ -27,8 +33,9 @@ off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-qu
 3. Plain code decides this. The AI never does. Without the AI, a no counts as a clear No only when the words beside it leave it one
    ("no thanks", "no, not yet"). "No, registered", "no, we are", "لا، مسجلين" and "لا مانع" are asked again. With the AI its reading of
    them waits for the owner's yes. A message that nothing could read and that names VAT, tax, a TRN, ZATCA, «ضريبة», «القيمة المضافة» or a
-   registration, and is no question, is about VAT, except at the questions for the commercial registration and the VAT number. After a No or an
-   open answer it brings the VAT question back, also after the last question. A confirmed Yes stays, and the chat says so.
+   registration, and is no question, is about VAT, except at the questions for the commercial registration and the VAT number. After a No or a
+   usual setting it brings the VAT question back, also after the last question. A confirmed Yes stays, and the chat says so. A VAT question
+   that was left unanswered stays unanswered: the plan is then the one of point 2.
 4. For Qatar the screens say "We found no VAT among the taxes of your country today" and that no accountant has checked it.
    They do not say that the country has no VAT ([marketing-country-facts.md](../research/marketing-country-facts.md) Q2; Q-406 c).
 5. What stays for every company: the VAT number and VAT amount fields, the tax rules and functions, the VAT questions of the
@@ -39,7 +46,8 @@ off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-qu
    for the old country. Until they are answered there is no plan to approve.
 
 ## What is UNVERIFIED about the law
-The repo has no source that says what a seller without a VAT registration must, or must not, call its invoice.
+The repo has no source that says what a seller without a VAT registration must, or must not, call its invoice. No accountant has checked
+the law in any country yet.
 | Country | What the repo has | Open |
 |---|---|---|
 | Saudi Arabia | Registration is mandatory above SAR 375,000 a year (marketing-country-facts.md S3, an excerpt). A supply of non-registered sellers on a marketplace needs no tax invoice ([ksa-vat-return.md](../compliance/ksa-vat-return.md), "Sales without a tax invoice": our reading of one example) | Whether that holds for every unregistered seller, and what its document must show |

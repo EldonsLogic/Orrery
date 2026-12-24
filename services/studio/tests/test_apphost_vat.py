@@ -363,6 +363,116 @@ def test_not_registered_elsewhere_after_an_open_answer_asks_the_vat_question(pla
     assert not says_tax_invoice(plain_host)
 
 
+# ---- a Yes that the chat took from a VAT number (ADR-0139, P8)
+NO_READ = {"en": "Is your company registered for VAT? No (my reading of “{}”, please check it)",
+           "ar": "هل شركتكم مسجلة في ضريبة القيمة المضافة؟ لا (هكذا فهمت قولك: «{}»، فتأكد من ذلك)"}
+NOT_YET = {"en": "we are not registered yet", "ar": "نحن غير مسجلين بعد"}
+NO = {"vat_registered": False}
+
+
+def with_a_taken_yes(host, mode, locale="en"):
+    """The owner has a confirmed VAT number and says "I don't know" to the VAT question: the chat takes Yes and offers the reply."""
+    s = at(host, "q_vat_registered")
+    s.answers["q_vat_number"] = {"values": {"vat_number": VAT}, "source": "owner", "status": "confirmed"}
+    if mode == "no ai":
+        host.deps.runtime.talk = None
+    assert W[locale]["vat_assumed"].format(reply=W[locale]["unregistered_reply"]) in say(host, IDK[locale], locale=locale)
+    assert vat_answer(s) == (YES, "default") and s.current == "q_vat_filing"
+    return s
+
+
+def vat_answer(s):
+    a = s.answers["q_vat_registered"]
+    return a["values"], a["status"]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("locale,yes,no", [("en", "yes", "no"), ("ar", "نعم", "لا")])
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_a_taken_yes_is_replaced_at_a_later_question_only_after_a_yes(host, ai, mode, locale, yes, no, answer):  # noqa: F811
+    """"We are not registered yet" at the question about e-invoicing may be about e-invoicing."""
+    s, typed = with_a_taken_yes(host, mode, locale), NOT_YET[locale]
+    assert E_INVOICING[locale] in say(host, IDK[locale], locale=locale)
+    reply = say(host, typed, locale=locale)
+    assert NO_READ[locale].format(typed) in reply and W[locale]["check"] in reply and W[locale]["vat_no"] not in reply
+    assert vat_answer(s) == (NO, "proposed") and E_INVOICING[locale] not in reply and ai.calls == []
+    reply = say(host, yes if answer == "yes" else no, locale=locale)
+    assert s.answers["q_vat_number"]["values"] == {"vat_number": VAT}
+    if answer == "yes":
+        assert W[locale]["saved"] in reply and E_INVOICING[locale] in reply and vat_answer(s) == (NO, "confirmed")
+        assert any(W[locale]["refused_vat"] in x for x in rest(host, locale)) and not says_tax_invoice(host)
+    else:  # nobody has answered the question yet, so it is asked
+        assert W[locale]["removed"] in reply and REGISTERED[locale] in reply and "q_vat_registered" not in s.answers
+        rest(host, locale)
+        assert says_tax_invoice(host) and VAT in json.dumps(draft(host)[1]["blueprint"])
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_after_the_last_question_a_taken_yes_waits_for_a_yes_too(host, ai, mode, locale):  # noqa: F811
+    s = with_a_taken_yes(host, mode, locale)
+    rest(host, locale)
+    assert says_tax_invoice(host)
+    assert NO_READ[locale].format(NOT_YET[locale]) in say(host, NOT_YET[locale], locale=locale)
+    assert vat_answer(s) == (NO, "proposed") and draft(host)[1] == {"status": "incomplete"}  # no plan while the change waits
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("locale", ["en", "ar"])
+@pytest.mark.parametrize("where", ["the offer", "the number"])
+def test_the_reply_to_the_offer_and_at_the_number_counts_at_once(host, ai, mode, locale, where):  # noqa: F811
+    s = with_a_taken_yes(host, mode, locale)
+    if where == "the number":  # its question is open again, some messages later
+        say(host, IDK[locale], locale=locale)
+        del s.answers["q_vat_number"]
+        s.retries.clear()
+        s.current = "q_vat_number"
+    reply = say(host, W[locale]["unregistered_reply"], locale=locale)
+    assert W[locale]["vat_no"] in reply and W[locale]["check"] not in reply and vat_answer(s) == (NO, "confirmed") and ai.calls == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("between", ["other words", "a new chat"])
+def test_only_the_very_next_message_is_the_reply_to_the_offer(host, ai, mode, between):  # noqa: F811
+    s = with_a_taken_yes(host, mode)
+    ai.on("what does that mean", ())
+    thread = {"thread": "th-2"} if between == "a new chat" else {}
+    reply = say(host, "hello" if thread else "what does that mean", **thread)  # the same question again, without the offer
+    assert "Do you file VAT returns monthly or quarterly?" in reply and "I took Yes" not in reply
+    assert NO_READ["en"].format("we are not registered") in say(host, "we are not registered", **thread) and vat_answer(s) == (NO, "proposed")
+
+
+@pytest.mark.parametrize("ai_on", [True, False])
+def test_a_taken_yes_is_not_replaced_beside_a_list_that_waits(host, ai, ai_on):  # noqa: F811
+    s, typed = with_a_taken_yes(host, "ai"), NOT_YET["en"]
+    ai.on("we have 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
+    say(host, "we have 3 branches")
+    if ai_on:
+        ai.on(typed, [("q_vat_registered", NO, typed)])
+    reply = say(host, typed)
+    assert W["en"]["vat_no"] not in reply and "3 branches" in reply and vat_answer(s) == ((NO, "proposed") if ai_on else (YES, "default"))
+
+
+def test_at_no_other_question_is_a_taken_yes_replaced_at_once(plain_host):  # noqa: F811
+    s, ids, asked = with_a_taken_yes(plain_host, "no ai"), apphost.load_catalog().ids(), 0
+    say(plain_host, "I don't know")  # the message after the offer
+    taken, number = s.answers["q_vat_registered"], s.answers["q_vat_number"]
+    for qid in ids:
+        if qid in ("q_vat_registered", "q_vat_number", "q_company_name"):
+            continue
+        kept = s.answers.pop(qid, None)
+        s.retries.update({x: 9 for x in ids if x != qid})
+        s.retries.pop(qid, None)
+        s.state, s.current = "asking", qid
+        reply = say(plain_host, "we are not registered")
+        own = qid == "q_cr_number"  # there it is about the commercial registration
+        assert vat_answer(s) == ((YES, "default") if own else (NO, "proposed")) and s.answers["q_vat_number"] == number, qid
+        assert (NO_READ["en"].format("we are not registered") in reply) is not own and W["en"]["vat_no"] not in reply, qid
+        s.answers.update({"q_vat_registered": taken, **({qid: kept} if kept else {})})
+        asked += 1
+    assert asked == 32
+
+
 def test_not_registered_said_again_changes_nothing(plain_host):  # noqa: F811
     up_to_vat(plain_host)
     say(plain_host, "no")

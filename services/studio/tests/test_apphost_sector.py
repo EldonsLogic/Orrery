@@ -394,6 +394,26 @@ def test_a_no_with_the_kind_of_business_at_another_question_waits_for_a_yes(host
     assert "Do you have a separate finance department?" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
 
 
+@pytest.mark.parametrize("ai_on", [True, False])
+@pytest.mark.parametrize("typed", ["no, we are a factory", "something else"])
+def test_beside_a_list_that_waits_the_kind_of_business_goes_into_the_list(host, ai, typed, ai_on):  # noqa: F811
+    """The question about the kind of business is next, but the list is on the screen: nothing counts before the yes to it."""
+    say(host, "hello")
+    ai.on("Al Noor Trading in Egypt", [("q_company_name", {"name_en": "Al Noor Trading", "name_ar": "Al Noor Trading"}, "Al Noor Trading"),
+                                       ("q_country", {"country": "eg"}, "in Egypt")])
+    say(host, "Al Noor Trading in Egypt")
+    s = session(host)
+    assert s.current == "q_sector" and {a["status"] for a in s.answers.values()} == {"proposed"}
+    facts = [("q_sector", {"q_sector": "manufacturing"}, "we are a factory")] if "factory" in typed else []
+    if ai_on:
+        ai.on(typed, facts)
+    reply = say(host, typed)
+    assert W["en"]["understood"] in reply and "Egypt" in reply and W["en"]["saved"] not in reply and W["en"]["sector_words"] not in reply
+    assert s.answers.get("q_sector", {}).get("status") == ("proposed" if facts and ai_on else None)
+    say(host, "yes")
+    assert {a["status"] for a in s.answers.values()} == {"confirmed"} and ("q_sector" in s.answers) is bool(facts and ai_on)
+
+
 def test_other_and_then_i_dont_know_is_for_a_person_without_words(plain_host):  # noqa: F811
     to_sector(plain_host)
     say(plain_host, "other")

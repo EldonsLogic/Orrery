@@ -114,7 +114,7 @@ class PinRegistry:
                  packs, settings):
         self.store, self.index, self.audit, self.trusted = store, index, audit, trusted
         self.key_env, self.services, self.clock = key_env, frozenset(scheduler_subjects), clock
-        self.schedules, self.stepups = schedules, stepups  # read only: the approvals stored with a schedule
+        self.schedules, self.stepups = schedules, stepups  # read only here; `emergency.py` spends a founder's step-up
         self.packs, self.settings = packs, settings  # read only
 
     # --- reads (the scheduler's Registry and PinMover read side) ----------------------------------------------
@@ -484,6 +484,16 @@ class PinRegistry:
         return {"source": "store", "packId": pack["packId"], "version": pack["version"],
                 "contentDigest": content_digest, "publishId": publish_id, "indexSeqAtPin": idx["indexSeq"]}
 
+    def _older_pack(self, pin, to_version, entry) -> dict:
+        """The pack of `entry`, when the company may go back to it from `pin`: the policy of the version it leaves
+        decides (ADR-0071 3.2), and its own settings must fit."""
+        tenant_id, country = pin["tenantId"], pin["countryCode"]
+        _policy_allows(self._pack(country, pin["version"], pin["contentDigest"]), to_version)
+        pack = self._pack(country, to_version, entry["contentDigest"])
+        _need(pack["packId"] == pin["packId"], "pack_content_mismatch")
+        self._accepts(tenant_id, country, pack)
+        return pack
+
     def rollback(self, request_id, *, tenant_id, country, to_version, expected_version, schedule_ref, approval,
                  actor) -> dict:
         """Move back to an older, still allowed version, only from `expected_version` (a newer move is never
@@ -546,10 +556,7 @@ class PinRegistry:
             _need(isinstance(made, dict) and made == {
                 "fromVersion": to_version, "toVersion": expected_version, "contentDigest": pin.get("contentDigest"),
                 "pinSeq": self._origin(pin), "fromSeq": made.get("fromSeq")}, "approval_not_bound")
-            _policy_allows(self._pack(country, cur, pin["contentDigest"]), to_version)  # the version it leaves decides
-            pack = self._pack(country, to_version, entry["contentDigest"])
-            _need(pack["packId"] == pin["packId"], "pack_content_mismatch")
-            self._accepts(tenant_id, country, pack)
+            pack = self._older_pack(pin, to_version, entry)
             return self._commit(request_id, fp, row, pin, "rollback", changed_by,
                                 self._signed(pack, entry["contentDigest"], entry["publishId"], idx), approval,
                                 "rollback", schedule_ref=schedule_ref, approval_use=use, recheck=again,

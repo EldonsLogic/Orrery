@@ -24,10 +24,11 @@ A component request is approved by two different people, one of them a founder, 
 - **A line break at the end of an id** (found by the review, reproduced): `match` with `$` took `founder-b` and `founder-b` with a line break as two people, and let a submitter approve their own request. Every check of an id, time or key in the store is a full match now, and the drafter refuses a component id, need or request id that ends in one. This closes the partner's point on #921.
 
 ## Decisions
-- Q-420 is applied. The person who asked for the component may promote its draft, as decided on #921 (item 55). Eldon's side, 2026-12-24, on the general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
+- Q-420 is applied. The person who asked for the component may promote its draft. Eldon's side, 2026-12-24, on the general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
 
 ## Open
-- Items 56 (a warning before a person approves) and 60 (withdraw an approval, and reopen it) of PR #921 are decided and not built. They are in the BPL-017 row now: each needs more than a few lines and the review screens.
+- Items 56 (a warning before a person approves) and 60 (withdraw an approval, and reopen it) of PR #921 are decided and not built. The answer on #921 named BPL-016 for them; they stand in the BPL-017 row, because BPL-016 is `done`, both need the review screens, and item 60 also has to notice an older sealed copy that is put back.
+- The component registry's own admission takes an id, version or capability with a line break at its end (`contracts/component.manifest.schema.json`, `registry/admission.py`). It is no way round this gate, which matches ids whole. It is in the BPL-017 row as its own fix, with the contract's review.
 - Whether the approver's sign-in had a second factor is the host's statement (`Actor.verified`), as before.
 
 ## Tokens or cost

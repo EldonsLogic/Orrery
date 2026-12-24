@@ -2,6 +2,8 @@
 // inline scripts (the RSC payload `self.__next_f.push(...)`, the Turbopack chunk list), too many and too varied to hash
 // in one header. This post-build step moves each inline classic script into a same-origin file named by its content
 // hash (/_next/static/inline/<sha256>.js, covered by 'self') and leaves a `<script src>` in the same place.
+// Next writes the page data as many small neighbouring scripts, so a run of them (nothing but white space between,
+// no attributes) shares one file, in document order: one request instead of one per script.
 // Semantics kept: a parser-inserted external script with no async/defer runs synchronously in document order, as the
 // inline one did; its other attributes (id) stay. Scripts whose hash the enforced CSP already lists (the theme boot
 // script in <head>) stay inline, so first paint needs no extra request. Data blocks (application/ld+json), modules,
@@ -19,20 +21,32 @@ export const INLINE_DIR = '_next/static/inline';
 // enforced on an external script.
 const DROP = new Set(['async', 'defer', 'integrity']);
 const SPACED_ATTR_RE = new RegExp(`[${HTML_WS}]*${ATTR_RE.source}`, 'g');
+const ONLY_SPACE_RE = new RegExp(`^[${HTML_WS}]*$`);
 
 /** Rewrites one page. Returns the new html and the files to write ({ name, text }). Pure. */
 export function externalizePage(html, keepHashes) {
-  const files = new Map();
-  let out = '';
-  let last = 0;
+  const runs = [];
   for (const s of inlineScripts(html)) {
     // SVG ignores `src`, so an <svg> script stays inline and check-export-csp.mjs fails the build on it.
     if (s.svg || !isClassicType(s.attrs) || keepHashes.has(cspHash(s.text))) continue;
-    const name = `${createHash('sha256').update(s.text, 'utf8').digest('hex').slice(0, 32)}.js`;
-    files.set(name, s.text);
     const attrs = s.rawAttrs.replace(SPACED_ATTR_RE, (m, name) => (DROP.has(name.toLowerCase()) ? '' : m));
-    out += `${html.slice(last, s.index)}<script src="/${INLINE_DIR}/${name}"${attrs}></script>`;
-    last = s.index + s.length;
+    const run = runs.at(-1);
+    const end = s.index + s.length;
+    if (run && !run.attrs.trim() && !attrs.trim() && ONLY_SPACE_RE.test(html.slice(run.end, s.index))) {
+      run.texts.push(s.text);
+      run.end = end;
+    } else runs.push({ index: s.index, end, attrs, texts: [s.text] });
+  }
+  const files = new Map();
+  let out = '';
+  let last = 0;
+  for (const run of runs) {
+    // The `;` keeps a script that starts with `(` from calling the result of the one before it.
+    const text = run.texts.join('\n;\n');
+    const name = `${createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32)}.js`;
+    files.set(name, text);
+    out += `${html.slice(last, run.index)}<script src="/${INLINE_DIR}/${name}"${run.attrs}></script>`;
+    last = run.end;
   }
   return { html: out + html.slice(last), files: [...files].map(([name, text]) => ({ name, text })) };
 }

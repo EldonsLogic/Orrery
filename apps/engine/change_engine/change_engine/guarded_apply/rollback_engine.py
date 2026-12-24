@@ -10,6 +10,7 @@ Implements ADR-001 (Rev 2.3) Section 8, Section 9, and Section 9.1:
 """
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Set, Union
 
@@ -78,6 +79,18 @@ MUTATOR_MISSING: Dict[str, Any] = {
     "reason_code": "engine_unavailable",
     "reason": "Fail-closed: the adapter has no guarded write for this revert; nothing was reverted.",
 }
+
+
+# #979 M3: the ids the adapter gives its deployments (`FrappeRuntimeBackend._next_id`): `<prefix>_<32 hex>` since
+# 049c349cc, `<prefix>_<8 digits>` before. The direct endpoints' own default is 12 hex, so it never matches; a caller who
+# picks an id of the adapter's shape only gets its own revert refused (fail closed). Case-insensitive: the audit table's
+# lookup by id may be too.
+_ADAPTER_ID = re.compile(r"dep_(?:cf|ps|wf|rep|fo)_(?:[0-9a-f]{32}|[0-9]{8})", re.IGNORECASE)
+
+
+def adapter_made(deployment_id: Any) -> bool:
+    """True when the id has the shape of one the adapter made (`_ADAPTER_ID`)."""
+    return isinstance(deployment_id, str) and _ADAPTER_ID.fullmatch(deployment_id.strip()) is not None
 
 
 def inspection_failed(deployment_id: Any, start_time: float) -> Dict[str, Any]:
@@ -359,9 +372,12 @@ def execute_rollback(
             }
         # Everything below acts on the record as seen under the lock: a copy, because the hold rewrites the stored one.
         record = dict(fresh)
-        if str(deployment_id).startswith("dep_fo_") or record.get("property_name") == FIELD_ORDER_PROPERTY:
-            # BPL-033 slice 5 B: a type's field order is the adapter's own step; it goes back only by the adapter's
-            # rollback (its compiled inverse and drift check), never by this endpoint. Refused before any hold.
+        if (str(deployment_id).startswith("dep_fo_") or adapter_made(deployment_id)
+                or adapter_made(record.get("deployment_id"))
+                or record.get("property_name") == FIELD_ORDER_PROPERTY):
+            # BPL-033 slice 5 B, and #979 M3 (Eldon, 2026-12-24, option 1): a change the adapter made (field, property,
+            # workflow, report, field order) goes back only by the adapter's own rollback, which asks for approval and
+            # keeps its record right; never by this endpoint. One rule for every kind, refused before any hold.
             return {
                 "deployment_id": deployment_id,
                 "status": "REJECTED",
@@ -369,7 +385,7 @@ def execute_rollback(
                 "stage": "INSPECT",
                 "disposition": "DEPLOYMENT_NOT_REVERTIBLE",
                 "reason_code": "adapter_rollback_only",
-                "reason": "A field order is taken back by the change's own rollback, not by this endpoint.",
+                "reason": "A change the adapter made is taken back by the change's own rollback, not by this endpoint.",
                 "doctype": doctype,
                 "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
             }

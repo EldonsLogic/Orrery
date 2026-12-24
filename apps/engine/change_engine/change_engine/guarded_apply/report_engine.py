@@ -584,6 +584,39 @@ def execute_report_deployment(
             if frappe.db.exists("Report", rd.report_name):
                 prev_report = frappe.get_doc("Report", rd.report_name).as_dict()
 
+        # #979 M4: the direct report endpoint (`apply_report_change`, which alone sets `refuse_unowned_report`) never writes
+        # over a report a person made or one that is not a Report Builder report. Under the locks, on the Step 5 read,
+        # before any intent: the report must be one a report deployment of this site made (`report_owned_here`, decided
+        # from the deployment records) under exactly the requested name. One fixed code and text, nothing of the report's
+        # content; a missing or failed ownership read refuses too (`engine_unavailable`).
+        if kwargs.get("refuse_unowned_report") is True and prev_report:
+            owned = getattr(db, "report_owned_here", None)
+            try:
+                if not callable(owned):
+                    raise LookupError("the adapter has no report ownership lookup")
+                ours = (isinstance(prev_report, dict) and prev_report.get("name") == rd.report_name
+                        and owned(site_id, prev_report) is True)
+            except Exception:
+                logger.exception("the report ownership lookup failed for %s", deployment_id)
+                return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
+                                      start_time, doctype=doctype)
+            if not ours:
+                logger.warning("report deployment %s refused before any write: report_not_ours (%s)", deployment_id,
+                               doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "REPORT_NOT_OURS",
+                    "reason_code": "report_not_ours",
+                    "reason": ("A report of this name exists that no report deployment here made, or that is not a "
+                               "Report Builder report; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+
         baseline_snapshot: Dict[str, Any] = {
             "had_existing_report": bool(prev_report),
             "previous_report_name": rd.report_name if prev_report else None,

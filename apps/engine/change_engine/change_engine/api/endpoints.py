@@ -2191,7 +2191,8 @@ class FrappeDeploymentAdapter:
         read raises; it is never answered as "no report" (the revert's check and the report engine's baseline read it)."""
         if self.in_memory:
             rep = self.reports.get(report_name)
-            return copy.deepcopy(rep) if rep else None
+            # the stored name, as the engine's `as_dict` gives it (#979 M4 compares it)
+            return {"name": report_name, **copy.deepcopy(rep)} if rep else None
         if self._frappe.db.exists("Report", report_name):
             return self._frappe.get_doc("Report", report_name).as_dict()
         return None
@@ -2300,6 +2301,60 @@ class FrappeDeploymentAdapter:
                 later.append(row[0])
         return later
 
+    def report_owned_here(self, site_id: str, row: Dict[str, Any]) -> bool:
+        """#979 M4: did a report deployment of this site make the report the engine holds (``row``, its `get_report`)?
+        Decided from the deployment records, never from the name alone or a field a person can set: an ``APPLIED``
+        deployment whose outcome names exactly the stored name, or a ``ROLLED_BACK`` one that disabled the report it
+        made (`REPORT_DISABLED`) while the report is still disabled. A report put back to its earlier version
+        (`PREVIOUS_REPORT_RESTORED`) is not counted. A non-standard Report Builder report in the Change Engine module is
+        required too (refusing more, never less). Any id counts; only rows with no field name are read. A failed read
+        or an unreadable outcome raises."""
+        name = row.get("name")
+        if (not isinstance(name, str) or not name or row.get("report_type") != "Report Builder"
+                or row.get("is_standard") != "No" or row.get("module") != "Change Engine"):
+            return False
+        read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        if self.in_memory:
+            found = [(rec.get("status"), rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {})
+                     for rec in self.audit_journal.values() if rec.get("site_id") in read_ids]
+        else:
+            self._ensure_audit_table()
+            rows = self._frappe.db.sql(f"""
+                SELECT status, outcome_json FROM `{self.audit_table}`
+                WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status IN ('APPLIED', 'ROLLED_BACK')
+                AND COALESCE(fieldname, '') = '' AND {_MAIN_ROWS_ONLY}
+            """, tuple(read_ids))
+            found = []
+            for r in rows or ():
+                if not isinstance(r, (tuple, list)) or len(r) < 2:
+                    raise DurableEvidenceError("an audit row has an unexpected shape")
+                found.append((r[0], self._parse_outcome(r[1])))
+        for status, outcome in found:
+            if outcome.get("report_name") != name:
+                continue
+            if status == "APPLIED" and outcome.get("status") == "APPLIED":
+                return True
+            if (status == "ROLLED_BACK" and outcome.get("disposition") == "REPORT_DISABLED"
+                    and int(row.get("disabled") or 0) == 1):
+                return True
+        return False
+
+    def report_changed(self, report_name: str, base: Optional[Dict[str, Any]]) -> bool:
+        """#979 L18: is the report no longer the row the report engine read under its locks (``base``, its Step 5 read)?
+        Read again just before the write, live as a row lock (`for_update`) that holds until the commit; compared by
+        content (`report_fingerprint`). A report that appeared or went away is a change. A failed read raises (the
+        report engine answers `REPORT_REREAD_FAILED`, nothing written)."""
+        if self.in_memory:
+            now = self.get_report(report_name)
+        else:
+            # the lock comes first (the latest committed row, as `frappe_backend.report_changed` reads it); the whole
+            # row is then read under it
+            held = self._frappe.db.get_value("Report", report_name, "name", for_update=True)
+            now = self._frappe.get_doc("Report", report_name, for_update=True).as_dict() if held else None
+        if base is None or now is None:
+            return (base is None) != (now is None)
+        return report_fingerprint(now) != report_fingerprint(base)
+
     def apply_report(self, report_name: str, report_doc: Dict[str, Any],
                      expected: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """Write the report and return the row as written (read again in the same transaction, before the commit).
@@ -2315,7 +2370,7 @@ class FrappeDeploymentAdapter:
                 held = self.get_report_state(report_name)
                 if held is None or report_fingerprint(held) != expected:
                     raise ReportChangedSinceCheck(report_name)
-            self.reports[report_name] = doc
+            self.reports[report_name] = {"name": report_name, **doc}  # the engine stores the row under its name
             return self.get_report_state(report_name)
         if expected is not None:
             if not self._frappe.db.exists("Report", report_name):
@@ -3282,6 +3337,8 @@ def apply_report_change(
     forward_kwargs.pop("db", None)
     forward_kwargs.pop("site", None)
     forward_kwargs.pop("site_id", None)
+    # #979 M4: set here, never taken from the caller: this endpoint does not write over a report it did not make.
+    forward_kwargs["refuse_unowned_report"] = True
 
     try:
         outcome = execute_report_deployment(

@@ -59,10 +59,10 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 export function practiceFetch(first: Figures, onFresh?: (data: Figures) => void): typeof fetch {
   let data = first;
   const served = new Set<string>();
-  const one = async (key: string, pick: () => Record<string, unknown>, unknown: string, failed: string) => {
+  const one = async (key: string, pick: () => Record<string, unknown>, unknown: string, failed: string, signal?: AbortSignal | null) => {
     const at = key.slice(key.indexOf(' ') + 1);
     if (served.has(key)) {
-      const answer = await readFigures();
+      const answer = await readFigures(signal ?? undefined); // the page's own time limit
       if (answer.kind === 'signedOut') return json({ code: 'denied' }, 401);
       if (answer.kind !== 'ready') return json({ code: failed }, 503);
       data = answer.data;
@@ -77,8 +77,8 @@ export function practiceFetch(first: Figures, onFresh?: (data: Figures) => void)
     if (at === DEPARTMENTS_PATH) return json({ departments: data.departments.departments });
     if (at === RUN_PATH) {
       const id = String((JSON.parse(String(init?.body)) as { report_id?: unknown }).report_id);
-      return one(`report ${id}`, () => data.reports.results, 'RPT-005', 'RPT-007');
+      return one(`report ${id}`, () => data.reports.results, 'RPT-005', 'RPT-007', init?.signal);
     }
-    return one(`department ${at.slice(DEPARTMENTS_PATH.length + 1)}`, () => data.departments.homes, 'DEP-001', 'DEP-003');
+    return one(`department ${at.slice(DEPARTMENTS_PATH.length + 1)}`, () => data.departments.homes, 'DEP-001', 'DEP-003', init?.signal);
   };
 }

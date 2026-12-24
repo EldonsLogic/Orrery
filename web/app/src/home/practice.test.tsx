@@ -11,7 +11,8 @@ import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
 import { HomeView } from '../components/shell/HomeView';
 import { SessionProvider } from '../components/shell/SessionProvider';
-import { practiceOn, readFigures } from './practice';
+import { DEPARTMENTS_PATH } from '../departments/httpPort';
+import { practiceFetch, practiceOn, readFigures, type Figures } from './practice';
 import data from './practice.fixture.json';
 
 const FIGURES_PATH = '/v1/demo/figures';
@@ -214,6 +215,31 @@ describe('the three pages of the practice company', () => {
     const out = await mount(<DepartmentPage dept="purchasing" />);
     expect(out).toContain('Your plan has nothing for this department: Purchasing.');
     expect(out).not.toContain('role');
+  });
+});
+
+describe('amounts while something waits', () => {
+  it.each(['en', 'ar'] as const)('are each called entered, and only then (%s)', async (locale) => {
+    const p = messages[locale].practiceHome;
+    const tile = () => [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith(p.kpis.receivablesVat))!.textContent!;
+    await mount(<HomeView />, locale);
+    expect(tile()).toContain(p.entered);
+    fetched.mockImplementation(async () => answer({ ...data, waiting: 0, home: { ...data.home, approvals: [] } }));
+    await mount(<HomeView />, locale);
+    expect(tile()).not.toContain(p.entered);
+  });
+});
+
+describe('a read that takes too long', () => {
+  it('is given up when the page gives up on it', async () => {
+    const serve = practiceFetch(data as unknown as Figures);
+    const path = `${DEPARTMENTS_PATH}/sales`;
+    expect((await serve(path)).status).toBe(200); // the figures the page loaded with
+    fetched.mockImplementation((_path: string, init: RequestInit) => new Promise((_, stop) => init.signal?.addEventListener('abort', () => stop(init.signal!.reason))));
+    const abort = new AbortController();
+    const again = serve(path, { signal: abort.signal });
+    abort.abort();
+    expect((await again).status).toBe(503);
   });
 });
 

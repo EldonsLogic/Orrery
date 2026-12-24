@@ -541,7 +541,7 @@
   padding-block-start: var(--space-1);
 }
 
-.beside {
+.linked {
   display: block;
   color: var(--color-text-muted);
   font-size: var(--text-label-size);
@@ -549,7 +549,7 @@
   line-height: var(--text-label-line);
 }
 
-:lang(ar) .beside {
+:lang(ar) .linked {
   line-height: var(--text-small-line-ar);
 }
 
@@ -645,6 +645,13 @@
   .table.entries tbody td.why {
     grid-area: 4 / 1 / 5 / 3;
   }
+}
+
+/* A long name with no space in it wraps inside its box. */
+.card,
+.note,
+.table.entries .party {
+  overflow-wrap: anywhere;
 }
 
 @media (forced-colors: active) {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { csvCell, parseCsv, toCsv } from './csv';
 import { fixtureData as D } from './fixture/rows';
 import { buildExportModel } from './exportModel';
-import { autoMap, buildImportPlan, canRunImport, checkMapping, errorReportCsv, validValues, validateRows } from './importModel';
+import { autoMap, buildImportPlan, canRunImport, checkCell, checkMapping, errorReportCsv, validValues, validateRows } from './importModel';
 import { submitAction } from './submitAction';
 
 const owner = { roleIds: ['owner'] };
@@ -29,7 +29,11 @@ describe('csv', () => {
     for (const [typed, written] of [
       ['a;=1+1;b', `"a;'=1+1;b"`], ['a; +2', `"a; '+2"`], ['a\t@x', "a\t'@x"], ['a\n-b', `"a\n'-b"`], ['a\r\n=1', `"a\r\n'=1"`], ['\t=1', "'\t'=1"],
       ['12; 13', '"12; 13"'], ['2026-10-01', '2026-10-01'], ['SO-0012; rev-2', '"SO-0012; rev-2"'],
-    ] as const) expect(csvCell(typed), JSON.stringify(typed)).toBe(written);
+      ['a;"=1+1;x', `"a;""'=1+1;x"`], ['a; " @x', `"a; "" '@x"`], ['a\t""-b', `"a\t""""'-b"`],
+    ] as const) {
+      expect(csvCell(typed), JSON.stringify(typed)).toBe(written);
+      for (const mark of [';', '\t']) expect(parseCsv(`x,${csvCell(typed)}`, mark).rows.flat().filter((c) => /^\s*[=+@-]/.test(c)), `${typed} read with ${mark}`).toEqual([]);
+    }
   });
 });
 
@@ -65,6 +69,14 @@ describe('row validation', () => {
     expect(r.rows[1]!.errors.map((e) => e.code)).toEqual(['required', 'notPhone', 'tooPrecise']);
     expect(r.rows[2]!.errors.map((e) => e.code)).toEqual(['notNumber']);
     expect(validValues(r)).toEqual([r.rows[0]!.values]);
+  });
+  it('takes a value with no visible character as empty, and leaves the joiners and direction marks inside a text', () => {
+    const name = p.fields.find((f) => f.id === 'customer_name')!;
+    for (const empty of ['\u200e', '\u200f \u200c', '\u00ad', '\u061c', '\u3164', '\u2800\u00a0', '\ufe0f']) {
+      expect(checkCell(name, empty, D), JSON.stringify(empty)).toEqual({ code: 'required' });
+      expect(checkCell({ ...name, required: false }, empty, D)).toEqual({ value: '' });
+    }
+    for (const kept of ['خانه\u200cها', 'شركة\u200f (ABC)\u200e']) expect(checkCell(name, kept, D)).toEqual({ value: kept });
   });
   it('never carries values for unmapped or hidden fields', () => {
     const rp = buildImportPlan(D, 'customer', rep, 'en')!;

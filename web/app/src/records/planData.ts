@@ -3,7 +3,7 @@
 // tab's sessionStorage; it is never sent. Amounts stay text; the only sum made here is a line's quantity times its price.
 import { readCompany, type Refusal, type Text } from '../demo/company';
 import { executable } from './actions';
-import { checkCell } from './importModel';
+import { checkCell, type StoreRules } from './importModel';
 import type { ListModel } from './listModel';
 import type { SubmitRequest, SubmitResult } from './submitAction';
 import type { EntityDef, FieldDef, Loc, Money, RecordRow, RecordsData } from './types';
@@ -119,10 +119,25 @@ const times = (price: Money, quantity: string): Money => {
   return { ...price, value: part ? `${units.slice(0, -part.length)}.${units.slice(-part.length)}` : units };
 };
 
-const nextId = (type: string, last: string | undefined): string => {
-  const [, prefix, digits] = /^(.*?)(\d+)$/.exec(last ?? '') ?? ['', `${type.split('_').map((w) => w[0]).join('').toUpperCase()}-`, '0000'];
-  return `${prefix}${String(Number(digits) + 1).padStart(digits!.length, '0')}`;
+/** The next number after `last` that no record has: an edited record stands at the end of the list, whatever its number is. */
+const nextId = (type: string, last: string | undefined, used: ReadonlySet<string>): string => {
+  const [, prefix, from] = /^(.*?)(\d+)$/.exec(last ?? '') ?? ['', `${type.split('_').map((w) => w[0]).join('').toUpperCase()}-`, '0000'];
+  let digits = from!;
+  do digits = String(BigInt(digits) + 1n).padStart(digits.length, '0'); while (used.has(`${prefix}${digits}`));
+  return `${prefix}${digits}`;
 };
+
+/** What this store refuses beyond a cell's own rules: an amount below zero, and a code that another record has. */
+export function visitRules(plan: PlanRecords, shown: ReadonlyArray<RecordRow>, entity: EntityDef, recordId?: string): StoreRules {
+  const own = plan.rows[entity.id] ?? [];
+  // A code that a person types (an item's): in the plan's own records it is the record's number. No two records share one.
+  const code = entity.fields.find((f) => !f.readOnly && f.computed === undefined && own.length && own.every((r) => r[f.id] === r.id))?.id;
+  const taken = new Set(code ? shown.filter((r) => r.id !== recordId).map((r) => String(r[code]).toLowerCase()) : []);
+  return {
+    refuse: (f, value) => (f.type === 'money' && value.startsWith('-') ? 'belowZero' : f.id === code && taken.has(value.toLowerCase()) ? 'taken' : undefined),
+    keep: (row) => { if (code && row[code]) taken.add(String(row[code]).toLowerCase()); },
+  };
+}
 
 /** One create, edit or import, kept in this tab. `by` is the plan's name for the role that did it. */
 export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitRequest, locale: string, by: Loc, at: string): { visit: Visit; result: SubmitResult } {
@@ -136,13 +151,12 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
   if (recordId && !before) return refused;
   const base = recordId ? [...(visit[type] ?? []), ...(plan.rows[type] ?? [])].find((r) => r.id === recordId) : undefined;
   const line = !recordId && !many ? lineOf(view, type) : undefined;
+  const used = new Set(shown.map((r) => r.id));
   let last = shown.at(-1)?.id;
   const made: RecordRow[] = [];
-  // A code that a person types (an item's): in the plan's own records it is the record's number. No two records share one.
-  const code = entity.fields.find((f) => !f.readOnly && f.computed === undefined && plan.rows[type]?.length && plan.rows[type].every((r) => r[f.id] === r.id))?.id;
-  const taken = new Set(code ? shown.filter((r) => r.id !== recordId).map((r) => String(r[code]).toLowerCase()) : []);
+  const rules = visitRules(plan, shown, entity, recordId);
   for (const typed of many ?? [values]) {
-    const id = recordId ?? (last = nextId(type, last));
+    const id = recordId ?? (last = nextId(type, last, used));
     const row: Record<string, unknown> = { ...base, id };
     const errors = [];
     for (const f of entity.fields) {
@@ -152,11 +166,10 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
       const old = before?.[f.id];
       if (before && String((is(old) ? old.value : old) ?? '') === now) continue; // unchanged: a name keeps both its languages
       const cell = checkCell({ ...f, label: '', required: !!f.required }, now ?? '', view);
-      if ('code' in cell) errors.push({ fieldId: f.id, code: cell.code });
-      else if (f.type === 'money' && cell.value.startsWith('-')) errors.push({ fieldId: f.id, code: 'belowZero' as const });
-      else if (f.id === code && taken.has(cell.value.toLowerCase())) errors.push({ fieldId: f.id, code: 'taken' as const });
-      else if (cell.value === '') delete row[f.id];
-      else row[f.id] = f.type === 'money' ? full(cell.value, plan.currency) : cell.value;
+      const refusal = 'code' in cell ? cell.code : rules.refuse(f, cell.value);
+      if (refusal) errors.push({ fieldId: f.id, code: refusal });
+      else if ('value' in cell && cell.value) row[f.id] = f.type === 'money' ? full(cell.value, plan.currency) : cell.value;
+      else delete row[f.id];
     }
     if (errors.length) return { visit, result: { status: 'invalid', errors, ...(many && { row: made.length }) } };
     if (line) {
@@ -173,7 +186,7 @@ export function saveVisit(plan: PlanRecords, visit: Visit, request: SubmitReques
     if (!recordId && first) row.state = first.id;
     row.history = [{ at, by, event: recordId ? 'updated' : 'created' }, ...((base?.history as unknown[]) ?? [])];
     made.push(row as RecordRow);
-    if (code) taken.add(String(row[code]).toLowerCase());
+    rules.keep(row);
   }
   const next = { ...visit, [type]: [...(visit[type] ?? []).filter((r) => !made.some((m) => m.id === r.id)), ...made] };
   try {

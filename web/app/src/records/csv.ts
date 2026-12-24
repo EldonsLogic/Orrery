@@ -55,10 +55,11 @@ const NUMBER = /^-?\d+(\.\d+)?$/;
 /**
  * One cell for a CSV a person will open in a spreadsheet. A leading = + - @ tab or CR would run as a formula,
  * so the cell gets a leading apostrophe (plain numbers are left alone). A spreadsheet that splits at a semicolon, a tab or a
- * line break starts a new cell there, so a formula sign after one gets the apostrophe too. Quotes when needed.
+ * line break starts a new cell there, so a formula sign after one gets the apostrophe too, also behind spaces or quotes, which
+ * such a spreadsheet does not show. Quotes when needed.
  */
 export function csvCell(value: string): string {
-  const inner = value.replace(/([;\t\r\n] *)(?=[=+\-@])/g, "$1'");
+  const inner = value.replace(/([;\t\r\n][ "]*)(?=[=+\-@])/g, "$1'");
   const safe = /^[=+\-@\t\r]/.test(inner) && !NUMBER.test(inner) ? `'${inner}` : inner;
   return /[",\n\r;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }

@@ -39,7 +39,7 @@ function Cards({ model }: { model: ListModel }) {
           <>
             <span className={styles.cardTop}>
               <span className={styles.cardId}>{row.id}</span>
-              {status ? <CellView cell={cell(row, status.id)} /> : amount ? <span className={styles.cardDate}>{amount.label}</span> : null}
+              {status ? <CellView cell={cell(row, status.id)} /> : amount && cell(row, amount.id)?.money ? <span className={styles.cardDate}>{amount.label}</span> : null}
             </span>
             <span className={styles.cardBottom}>
               <span className={styles.cardMeta}>

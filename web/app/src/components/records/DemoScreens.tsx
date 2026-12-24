@@ -15,7 +15,7 @@ import { fixtureData } from '../../records/fixture/rows';
 import { buildFormModel } from '../../records/formModel';
 import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
-import { forgetVisit, lineOf, listColumns, planView, readPlanRecords, readVisit, saveVisit, type PlanAnswer, type PlanRecords, type Visit, type Waiting } from '../../records/planData';
+import { forgetVisit, lineOf, listColumns, planView, readPlanRecords, readVisit, saveVisit, visitRules, type PlanAnswer, type PlanRecords, type Visit, type Waiting } from '../../records/planData';
 import type { Save } from '../../records/submitAction';
 import type { Caller, EntityDef, RecordRow, RecordsData } from '../../records/types';
 import { useSession } from '../shell/SessionProvider';
@@ -117,6 +117,7 @@ function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
 function PlanScreen({ type, page }: { type?: string; page?: string }) {
   const t = useTranslations('records.plan');
   const tf = useTranslations('records.form');
+  const td = useTranslations('demo');
   const locale = useLocale();
   const router = useRouter();
   const { session } = useSession();
@@ -187,7 +188,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
       setVisit(done.visit);
       return done.result;
     };
-    if (page === 'import') return <ImportWizard key={type} data={data} entityId={type} caller={caller} save={save} note={<Alert tone="info">{t('visit')}</Alert>} />;
+    if (page === 'import') return <ImportWizard key={type} data={data} entityId={type} caller={caller} save={save} rules={() => visitRules(plan, data.rows[type] ?? [], entity)} note={<Alert tone="info">{t('visit')}</Alert>} />;
     const row = data.rows[type]?.find((r) => r.id === page);
     if (!row && page !== 'new') {
       return says(pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, toList);
@@ -206,7 +207,12 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     e.preventDefault();
     router.push(href);
   };
-  return <div ref={box} onClick={follow}>{show()}</div>;
+  return (
+    <div ref={box} onClick={follow}>
+      {type && data ? <p className={styles.caption}>{td('short')}</p> : null}
+      {show()}
+    </div>
+  );
 }
 
 /** `/records/` of the online demo: the type and the record are in the address, `?type=` and `?id=` (records/href.ts). */

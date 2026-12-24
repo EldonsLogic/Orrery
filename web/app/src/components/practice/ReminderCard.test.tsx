@@ -172,6 +172,7 @@ describe('looking ahead', () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(host.querySelectorAll('li')).toHaveLength(ahead.drafts.length);
     const line = words(locale, 'lookingAhead', later(locale));
+    for (const d of host.querySelectorAll('li')) expect(d.textContent).toContain(line); // one of them may be read alone
     expect(document.activeElement!.textContent).toBe(line);
     expect(host.textContent!.indexOf(line)).toBeLessThan(host.textContent!.indexOf(ahead.drafts[0]!.invoice));
     expect(announced()).toBe(words(locale, 'nowAhead', later(locale)));

@@ -53,9 +53,13 @@ LEXICON = {
     "branch": "branch branches فرع فروع فروعنا", "due": "due تستحق يستحق استحقاق موعد", "aging": "aging ageing أعمار", "flow": "flow loan loans fee fees تدفق تدفقات قرض قروض رسوم",
     "other_time": "yesterday compare compared comparison growth trend أمس مقارنة نمو",
 }
+# An amount with or without VAT is still that amount: these words ask for no VAT figure. "Not including" is looked for first.
+_VAT = r"(the )?(vat|(value added )?tax|(ال)?ضريبه( (ال)?قيمه)?( (ال)?مضافه)?)"
+VAT_SAID = (("without", rf"\b(before|without|excluding|excludes?|excl|ex|net of|not (including|incl|with)|قبل|بدون|دون|من غير|غير (ال)?(شامل|شامله)) {_VAT}\b"
+                        r"|\b(vat|tax) (excluded|exclusive|excl)\b"),
+            ("with", rf"\b(including|includes?|incl|inclusive of|with|plus|after|مع|بعد|زايد|(ال)?(شامل|شامله)) {_VAT}\b|\bبال?ضريبه\b|(?<!how much )\b(vat|tax) (included|inclusive|incl)\b"))
 # Runs of words that mean something together, looked for in the plain text (see `_plain`).
 SHAPES = (
-    ("", r"\b(before|without|excluding|excl|net of|قبل|بدون|دون) (the )?(ال)?(vat|tax|ضريبه)\b"),   # sales before VAT are sales
     ("unpaid", r"\b(not|hasnt|havent|didnt|never)( \w+){0,2} (paid|pay)\b|\b(لم|ما|لا|مش) (يدفع|تدفع|دفع|سدد|يسدد|تسدد)\w*|\bغير (ال)?(مدفوع|مسدد)\w*"),
     ("late", r"\bpast (\w+ )?due\b|\bتجاوز(ت)? موعد"), ("wait", r"\bon hold\b|\bnot (approved|entered)\b"), ("approve", r"\bsign(s|ed)? off\b"),
     ("to_us", r"\bowe[sd]? (us|me)\b|\bowed to (us|me)\b|\bwho owes\b|\bwe owed\b|\bلنا (عند|علي)\b|\b(عليه|عليهم|مدين|مدينون) .*\bلنا\b"),
@@ -69,9 +73,13 @@ SHAPES = (
 POLITE = frozenset("please can could would you i want to we من فضلك لو سمحت ممكن اريد ان".split())
 ACT = frozenset("send email pay delete remove erase cancel transfer refund create add change update edit approve reject buy "
                 "ارسل ابعث احذف امسح ادفع انشي اضف عدل حول الغ الغي اعتمد وافق ارفض".split())   # orders, not questions: this only answers
-COMMON = frozenset("there these those their times older border brought ought supplies foods scales states about which would could should".split())
+COMMON = frozenset("there these those their times older border brought ought supplies foods scales states about which would could should saleh salem".split())
 TOPICS = ("future", "profit", "staff", "other_time")
 CALLED = {"invoice": "inv", "فاتوره": "inv", "order": "so", "طلب": "so", "bill": "bill", "payment": "pay"}   # "invoice 3" is INV-0003
+# Sales to someone whose name the records do not have: the word after "to", or after an Arabic "to the company". Not a day, nor "customers".
+TO_NAME = re.compile(r"\b(?:sales?|sell|sells|sold|selling|revenue|مبيعات|المبيعات|بعنا|نبيع)\b(?: \w+){0,3}? (?:to|الي|ل?لشركه|ل?لعميل) (?:the )?(\w+)")
+NO_NAME = frozenset("date now today us me our all each every any everyone everybody people them which whom who this that end day month october november december january february march april may june july august september "
+                    "كل اي هذا نهايه اليوم الان شهر".split())
 LEGAL = frozenset("llc co ltd sae wll s a e w l ذ م ش".split())
 # The questions close to a word, closest first.
 NEAR = {"sales": "sales_month sales_by_customer sales_waiting", "sell": "best_item sales_month", "wait": "waiting sales_waiting record_state", "approve": "waiting who_approves",
@@ -90,6 +98,9 @@ class Found(NamedTuple):
     near: tuple = ()             # every question, the nearest first
     words: str = ""              # what an AI may read: masked, plain words, no name or number of our records
     missing: bool = False        # a document number the records do not have
+    vat: str = ""                # "with" or "without" when the words ask for amounts so
+    one: Optional[dict] = None   # the words ask of one customer, supplier or item what only the whole company has: {"topic", "page"}
+    named: int = 0               # how many customers the words name
 
 
 _FOLD = {**{ord(a): b for a, b in zip("أإآٱىیکةؤئ", "ااااييكهوي")}, ord("ء"): None, ord("ـ"): None, **{c: None for c in range(0x64B, 0x660)}, 0x670: None}
@@ -296,22 +307,52 @@ def _nearest(c: set, person: Optional[str]) -> tuple:
     return tuple(sorted(IDS, key=lambda q: (-score[q], IDS.index(q))))
 
 
+def _one_record(words: list, c: set, question: Optional[str], people: list, month: dict) -> Optional[dict]:
+    """What the answer says and where it leads when the words name one customer, supplier or item and ask what only the whole
+    company has a figure for; None when they do not. A figure of the company is never the answer to a question about one of them."""
+    for part, topic, entity in (("items", "one_item", "item"), ("suppliers", "one_supplier", "supplier")):
+        names = _phrases(month[part])
+        ids = {ident for i in range(len(words)) if (ident := _named(words, i, names, [*_first(words[i]), *_stems(words[i])])[1])}
+        if ids and question not in ("who_approves", "customer_orders"):
+            return {"topic": topic, "page": {"id": "records", "type": entity, **({"record": ids.pop()} if len(ids) == 1 else {})}}
+    stranger = TO_NAME.search(" ".join(words))
+    if not people and not (stranger and stranger[1] not in NO_NAME and stranger[1] not in COMMON and _concept(stranger[1]) is None):
+        return None
+    if question is None:   # what the words would ask without the name
+        question = _decide(c, words, None)[0] or _decide(c - {"customer"}, [w for w in words if w != "customer"], None)[0]
+    if question in (None, "who_approves", "customer_orders") or (question == "receivables" and len(people) == 1):
+        return None
+    return _one_customer(question)
+
+
+def _one_customer(question: str) -> dict:
+    waits = question == "waiting"
+    return {"topic": "one_waiting" if waits else "one_customer", "page": {"id": "approvals" if waits else "reports"}}
+
+
 def find(text: str, month: dict) -> Found:
     """Which question the words ask, by code alone. `month` is a sample month: its names and numbers are matched exactly."""
     if not isinstance(text, str) or len(text) > MAX_TEXT or not 0 < len(words := _plain(text)) <= MAX_WORDS:
         return Found(None, near=_nearest(set(), None))
     words, people, papers, missing = _take_names(words, month)
-    line, c = f" {' '.join(words)} ", set()
+    line, c, vat = f" {' '.join(words)} ", set(), ""
+    for kind, shape in VAT_SAID:
+        line, said = re.subn(shape, " ", line)
+        vat = vat or (kind if said else "")
     for concept, shape in SHAPES:
-        line, found = re.subn(shape, " ", line) if not concept else (line, re.search(shape, line))
-        c |= {concept} if concept and found else set()
+        c |= {concept} if re.search(shape, line) else set()
     c |= {concept for w in set(line.split()) if w != "document" and (concept := _concept(w))}
+    if vat and not c:   # nothing but VAT was asked about
+        c, vat = {"vat"}, ""
     if _other_month(words, month):
         c.add("other_time")
     person = people[0] if len(people) == 1 else None
     question, topic = _decide(c, words, person)
+    one = None
     if topic is None and (papers or missing) and c.isdisjoint(("best", "largest", "vat", "worst")):   # a document is named and nothing else is asked
         question, person = "record_state", papers[0] if len(papers) == 1 else None
+    elif topic is None and (one := _one_record(words, c, question, people, month)):
+        question = None
     elif question not in (None, "customer_orders", "receivables"):
         person = None
     # The mask reads the text as typed, so it comes first; then the names and numbers of our records go too, every other digit and every sign.
@@ -319,7 +360,7 @@ def find(text: str, month: dict) -> Found:
     for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
         masked = _without(masked, month[part], word)
     readable = re.sub(r"\d+", "number", " ".join(masked)) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
-    return Found(question, person, topic, _nearest(c, person), readable, missing)
+    return Found(question, person, topic, _nearest(c, person), "" if one else readable, missing, vat, one, len(people))
 
 
 # ----- the texts (Arabic is a draft until a native reader has checked it) -------------------------------------------
@@ -331,17 +372,18 @@ WORDS = {
         "sales_waiting.title": "Sales waiting for a person", "sales_waiting.title_net": "Sales waiting for a person, before VAT",
         "sales_waiting.none": "No sales invoice waits for a person.", "sales_waiting.some": "They count as sales once a person says yes.",
         "sales_waiting.how": "The sales invoices that wait, added up. Home shows the same figure.",
-        "receivables.title": "Customers owe you", "receivables.one": "This customer owes you", "receivables.none": "Nobody owes you anything on the entered invoices.",
+        "receivables.title": "Customers owe you", "receivables.title_vat": "Customers owe you, with VAT",
+        "receivables.one": "This customer owes you", "receivables.one_vat": "This customer owes you, with VAT", "receivables.none": "Nobody owes you anything on the entered invoices.",
         "receivables.nothing": "No sales invoice is entered, so nobody owes you anything. An invoice counts once a person says yes.",
         "receivables.some": "Only entered invoices and entered payments count.",
         "receivables.how": "Entered sales invoices less the payments entered for them. Home shows the total.",
-        "payables.title": "You owe suppliers", "payables.none": "You owe nothing on the entered supplier invoices.",
+        "payables.title": "You owe suppliers", "payables.title_vat": "You owe suppliers, with VAT", "payables.none": "You owe nothing on the entered supplier invoices.",
         "payables.nothing": "No supplier invoice is entered, so you owe nothing. An invoice counts once a person says yes.",
         "payables.some": "Only entered invoices and entered payments count.",
         "payables.how": "Entered supplier invoices less the payments entered for them. The Purchasing page shows the same figure.",
         "waiting.title": "Waiting for a person", "waiting.none": "Nothing is waiting.", "waiting.some": "None of these goes ahead until a person says yes.",
         "waiting.how": "Your plan decides this: orders its approval rules stop, and invoices and payments before they are entered.",
-        "largest_order.title": "Largest sales order", "largest_order.waiting": "It waits for a person.", "largest_order.approved": "A person approved it.",
+        "largest_order.title": "Largest sales order", "largest_order.title_vat": "Largest sales order, with VAT", "largest_order.waiting": "It waits for a person.", "largest_order.approved": "A person approved it.",
         "largest_order.no_approval": "Your plan asks nobody to approve it.", "largest_order.how": "The sales order with the highest total of the month, as its record shows it.",
         "best_customer.title": "Best customer", "best_customer.some": "This customer bought the most, going by the entered sales invoices.",
         "best_customer.waiting": "No sales invoice is entered. Among the ones that wait for a person, this customer comes first.",
@@ -387,12 +429,18 @@ WORDS = {
         "sales_by_branch.title": "Sales by branch", "sales_by_branch.title_net": "Sales by branch, before VAT",
         "sales_by_branch.none": "The invoices in your plan don't name a branch.",
         "sales_by_branch.how": "The sales invoices of the month, added up for each branch. The entered ones make up the sales on Home.",
-        "owed_until.title": "Customers owe you, by due date", "owed_until.some": "The invoice that falls due first comes first.", "owed_until.late": "Past its due date",
+        "owed_until.title": "Customers owe you, by due date", "owed_until.title_vat": "Customers owe you, by due date, with VAT", "owed_until.some": "The invoice that falls due first comes first.", "owed_until.late": "Past its due date",
         "owed_until.how": "What is still open on each entered sales invoice, and when it is due. Home shows the total.",
         "then": ", then ", "cannot.profit": "The practice month doesn't hold every cost, such as rent and salaries, so it can't tell the profit.",
         "cannot.staff": "The practice month has no salaries and no staff records.", "cannot.future": "The practice month holds what happened. It doesn't guess ahead.",
         "cannot.other_time": "The practice company has one month. It can't tell a single day, another month or a year.",
         "cannot.act": "This box answers questions. It doesn't send, pay, change or approve anything.",
+        "vat.before": "The amounts are before VAT.", "vat.with": "Amounts include VAT.",
+        "cannot.one": "Ask answers for the whole company",
+        "cannot.one_customer": "It can't work this out for one customer. Reports shows the sales of each customer.",
+        "cannot.one_waiting": "It can't work this out for one customer. The list of what waits names the customer on each item.",
+        "cannot.one_supplier": "It can't work this out for one supplier. Records shows what is kept about each supplier.",
+        "cannot.one_item": "It can't work this out for one item. Records shows what is kept about each item, such as its price.",
     },
     "ar": {
         "sales_month.title": "مبيعات الشهر", "sales_month.title_net": "مبيعات الشهر قبل الضريبة",
@@ -401,17 +449,18 @@ WORDS = {
         "sales_waiting.title": "مبيعات تنتظر قرار شخص", "sales_waiting.title_net": "مبيعات تنتظر قرار شخص، قبل الضريبة",
         "sales_waiting.none": "لا توجد فاتورة مبيعات تنتظر قرار شخص.", "sales_waiting.some": "تُحتسب ضمن المبيعات بعد موافقة شخص.",
         "sales_waiting.how": "مجموع فواتير المبيعات المنتظرة. وتعرض الصفحة الرئيسية الرقم نفسه.",
-        "receivables.title": "مستحقاتك على العملاء", "receivables.one": "مستحقاتك على هذا العميل", "receivables.none": "لا يوجد أي مبلغ مستحق لك على الفواتير المقيَّدة.",
+        "receivables.title": "مستحقاتك على العملاء", "receivables.title_vat": "مستحقاتك على العملاء، شاملة الضريبة",
+        "receivables.one": "مستحقاتك على هذا العميل", "receivables.one_vat": "مستحقاتك على هذا العميل، شاملة الضريبة", "receivables.none": "لا يوجد أي مبلغ مستحق لك على الفواتير المقيَّدة.",
         "receivables.nothing": "لا توجد فاتورة مبيعات مقيَّدة، لذلك لا يوجد أي مبلغ مستحق لك. تُحتسب الفاتورة بعد موافقة شخص.",
         "receivables.some": "لا تُحتسب إلا الفواتير والدفعات المقيَّدة.",
         "receivables.how": "فواتير المبيعات المقيَّدة ناقص الدفعات المقيَّدة عليها. وتعرض الصفحة الرئيسية الإجمالي.",
-        "payables.title": "مستحقات الموردين عليك", "payables.none": "لا يوجد عليك أي مبلغ في فواتير الموردين المقيَّدة.",
+        "payables.title": "مستحقات الموردين عليك", "payables.title_vat": "مستحقات الموردين عليك، شاملة الضريبة", "payables.none": "لا يوجد عليك أي مبلغ في فواتير الموردين المقيَّدة.",
         "payables.nothing": "لا توجد فاتورة مورد مقيَّدة، لذلك لا يوجد عليك أي مبلغ. تُحتسب الفاتورة بعد موافقة شخص.",
         "payables.some": "لا تُحتسب إلا الفواتير والدفعات المقيَّدة.",
         "payables.how": "فواتير الموردين المقيَّدة ناقص الدفعات المقيَّدة عليها. وتعرض صفحة المشتريات الرقم نفسه.",
         "waiting.title": "بانتظار قرار شخص", "waiting.none": "لا شيء ينتظر.", "waiting.some": "لا يمضي أي من هذه العناصر قبل موافقة شخص.",
         "waiting.how": "خطتك تحدد ذلك: الأوامر التي توقفها قواعد الاعتماد، والفواتير والدفعات قبل تقييدها.",
-        "largest_order.title": "أكبر أمر بيع", "largest_order.waiting": "ينتظر قرار شخص.", "largest_order.approved": "وافق عليه شخص.",
+        "largest_order.title": "أكبر أمر بيع", "largest_order.title_vat": "أكبر أمر بيع، بقيمة شاملة الضريبة", "largest_order.waiting": "ينتظر قرار شخص.", "largest_order.approved": "وافق عليه شخص.",
         "largest_order.no_approval": "خطتك لا تطلب موافقة أحد عليه.", "largest_order.how": "أمر البيع صاحب أعلى إجمالي في الشهر، كما يظهر في سجله.",
         "best_customer.title": "أفضل عميل", "best_customer.some": "هذا العميل هو الأكثر شراءً حسب فواتير المبيعات المقيَّدة.",
         "best_customer.waiting": "لا توجد فاتورة مبيعات مقيَّدة. وبين الفواتير التي تنتظر قرار شخص، يأتي هذا العميل أولًا.",
@@ -458,11 +507,17 @@ WORDS = {
         "sales_by_branch.title": "المبيعات حسب الفرع", "sales_by_branch.title_net": "المبيعات حسب الفرع، قبل الضريبة",
         "sales_by_branch.none": "لا تذكر الفواتير في خطتك اسم الفرع.",
         "sales_by_branch.how": "مجموع فواتير المبيعات في الشهر لكل فرع. والمقيَّد منها هو مبيعات الصفحة الرئيسية.",
-        "owed_until.title": "مستحقاتك على العملاء حسب موعد السداد", "owed_until.some": "الفاتورة الأقرب موعدًا تأتي أولًا.", "owed_until.late": "تجاوزت موعد السداد",
+        "owed_until.title": "مستحقاتك على العملاء حسب موعد السداد", "owed_until.title_vat": "مستحقاتك على العملاء حسب موعد السداد، شاملة الضريبة", "owed_until.some": "الفاتورة الأقرب موعدًا تأتي أولًا.", "owed_until.late": "تجاوزت موعد السداد",
         "owed_until.how": "المبلغ المتبقي في كل فاتورة مبيعات مقيَّدة، وموعد سدادها. وتعرض الصفحة الرئيسية الإجمالي.",
         "cannot.staff": "لا يضم الشهر التجريبي رواتب ولا سجلات موظفين.", "cannot.future": "يضم الشهر التجريبي ما حدث فقط، ولا يخمّن ما سيأتي.",
         "cannot.other_time": "للشركة التجريبية شهر واحد. لا يمكنها عرض يوم بعينه ولا شهر آخر ولا سنة.",
         "cannot.act": "هذا المربع يجيب عن الأسئلة فقط. لا يرسل شيئًا ولا يدفع ولا يغيّر ولا يعتمد.",
+        "vat.before": "المبالغ قبل الضريبة.", "vat.with": "المبالغ شاملة الضريبة.",
+        "cannot.one": "الإجابات هنا عن الشركة كلها",
+        "cannot.one_customer": "لا يمكن حساب ذلك هنا لعميل واحد. تعرض التقارير مبيعات كل عميل.",
+        "cannot.one_waiting": "لا يمكن حساب ذلك هنا لعميل واحد. تذكر قائمة ما ينتظر اسم العميل مع كل عنصر.",
+        "cannot.one_supplier": "لا يمكن حساب ذلك هنا لمورد واحد. تعرض السجلات بيانات كل مورد.",
+        "cannot.one_item": "لا يمكن حساب ذلك هنا لصنف واحد. تعرض السجلات بيانات كل صنف، مثل سعره.",
     },
 }
 
@@ -514,8 +569,19 @@ class _Company:
         return f"{reason}. {self.words['who_approves.other'].format(who=self.who(h['approvers']))}" if h["approvers"] else reason
 
     def said(self, question: str, figure=None, text: str = "", rows=(), page="home", title: str = "title", about: Optional[dict] = None) -> dict:
+        if self.books.vat and f"{question}.{title}_vat" in self.words:   # the amount holds the VAT, and its name says so
+            title += "_vat"
         return {"question": question, "title": self.words[f"{question}.{title}"], "figure": figure, "text": " ".join(self.words[t] for t in text.split()),
                 "how": self.words[f"{question}.how"], "rows": list(rows), "page": page if isinstance(page, dict) else {"id": page}, "about": about}
+
+
+    def with_vat(self, rows) -> str:
+        """The sentence for a list of totals, which hold the VAT of a company that has one."""
+        return " vat.with" if self.books.vat and rows else ""
+
+    def entered_only(self, name: str, *kinds: str) -> str:
+        """The sentence that only entered ones count, while one of these kinds waits for a person."""
+        return name if any(self.books.of(kind, False) for kind in kinds) else ""
 
 
 def _net_title(k: _Company) -> str:
@@ -538,8 +604,8 @@ def _owed(k, question: str, invoice: str, payment: str, parties: list, page: str
     """What is still open, in all and for each customer or supplier, the highest first."""
     each = sorted(((k.of(p["id"]).owed(invoice, payment), p["id"]) for p in parties), key=lambda pair: (-pair[0], pair[1]))
     rows = [{"what": "", "label": k.names[i], "value": k.money(minor), "note": ""} for minor, i in each if minor]
-    text = "some" if rows else "none" if k.books.of(invoice) else "nothing"
-    return k.said(question, figure, f"{question}.{text}", rows, page)
+    text = k.entered_only(f"{question}.some", invoice, payment) if rows else f"{question}.none" if k.books.of(invoice) else f"{question}.nothing"
+    return k.said(question, figure, text, rows, page)
 
 
 def _receivables(k, about):
@@ -548,7 +614,7 @@ def _receivables(k, about):
         return _owed(k, "receivables", "sales_invoice", "payment_in", k.month["customers"], "home", k.home["receivables"]["value"])
     books = k.of(about)
     rows = [k.row(i) for i, _ in books.of("sales_invoice")]
-    return k.said("receivables", k.money(books.owed("sales_invoice", "payment_in")), "receivables.some", rows, {"id": "records", "type": "sales_invoice"}, "one",
+    return k.said("receivables", k.money(books.owed("sales_invoice", "payment_in")), k.entered_only("receivables.some", "sales_invoice", "payment_in"), rows, {"id": "records", "type": "sales_invoice"}, "one",
                   {"id": about, "name": k.names[about]})
 
 
@@ -560,7 +626,7 @@ def _payables(k, _about):
 
 def _waiting(k, _about):
     rows = [k.row(i, note=k.why(i)) for i in k.held]
-    return k.said("waiting", k.home["awaiting_approval"]["value"], "waiting.some" if rows else "waiting.none", rows, "approvals")
+    return k.said("waiting", k.home["awaiting_approval"]["value"], "waiting.some" + k.with_vat(rows) if rows else "waiting.none", rows, "approvals")
 
 
 def _order_state(k, ident: str) -> str:
@@ -581,22 +647,22 @@ def _largest_order(k, _about):
                   page={"id": "records", "type": "sales_order", "record": ident})
 
 
-def _best(k, question: str, books_of, idents: list):
+def _best(k, question: str, books_of, idents: list, page: dict):
     """The highest sales, by the sum Home uses; on a first visit, when nothing is entered, by what waits, and the text says so."""
     entered = bool(k.books.of("sales_invoice"))
     ranked = sorted(((books_of(i).net("sales_invoice", entered), i) for i in idents), key=lambda pair: (-pair[0], pair[1]))
     level = ranked[1:] and ranked[1][0] == ranked[0][0]
     text = ("" if entered else f"{question}.waiting ") + (f"{question}.level" if level else f"{question}.some" if entered else "")
     rows = [{"what": "", "label": k.names[i], "value": k.money(minor), "note": ""} for minor, i in ranked[:3] if minor]
-    return k.said(question, {"text": k.names[ranked[0][1]]}, text, rows, page={"id": "records", "type": "sales_invoice"})
+    return k.said(question, {"text": k.names[ranked[0][1]]}, text, rows, page=page)
 
 
 def _best_customer(k, _about):
-    return _best(k, "best_customer", k.of, [c["id"] for c in k.month["customers"]])
+    return _best(k, "best_customer", k.of, [c["id"] for c in k.month["customers"]], {"id": "reports"})   # sales of each customer
 
 
 def _best_item(k, _about):
-    return _best(k, "best_item", k.item, sorted({ln["item"] for d in k.month["documents"]["sales_invoice"] for ln in d["lines"]}))
+    return _best(k, "best_item", k.item, sorted({ln["item"] for d in k.month["documents"]["sales_invoice"] for ln in d["lines"]}), {"id": "records", "type": "sales_invoice"})
 
 
 def _vat_month(k, _about):
@@ -621,7 +687,9 @@ def _overdue(k, _about):
     made = reminders(k.plan, k.month, k.released, approved_digest=k.digest, made=k.made)
     rows = [k.row(d["invoice"], {"amount": d["amount"], "currency": d["currency"]}, due=d["dueDate"]) for d in made["drafts"]]
     reason = made["empty"]["reason"] if made["empty"] else "some"
-    return k.said("overdue", {"count": len(rows)}, f"overdue.{reason}" + (" overdue.ahead" if "ahead" in made else ""), rows, page="reminders")
+    counts = k.entered_only("receivables.some", "sales_invoice", "payment_in") if reason != "none_entered" else ""
+    text = f"overdue.{reason}{' overdue.ahead' if 'ahead' in made else ''} {counts}{k.with_vat(rows)}"
+    return k.said("overdue", {"count": len(rows)}, text, rows, page="reminders")
 
 
 def _customer_orders(k, about):
@@ -630,7 +698,7 @@ def _customer_orders(k, about):
     if about not in {c["id"] for c in k.month["customers"]}:
         return {"kind": "which", "text": k.words["customer_orders.which"], "options": [{"about": c["id"], "label": k.names[c["id"]]} for c in k.month["customers"]]}
     rows = [_order_row(k, i) for i, d in k.of(about).docs.items() if d["kind"] == "sales_order"]
-    return k.said("customer_orders", {"count": len(rows)}, "customer_orders.some" if rows else "customer_orders.none", rows,
+    return k.said("customer_orders", {"count": len(rows)}, "customer_orders.some" + k.with_vat(rows) if rows else "customer_orders.none", rows,
                   about={"id": about, "name": k.names[about]}, page={"id": "records", "type": "sales_order"})
 
 
@@ -659,7 +727,7 @@ def _record_state(k, about):
     row = k.row(about, note=k.why(about) if about in k.held else "", date=k.books.docs[about]["date"])
     state = next(r["state"] for r in records["rows"][row["type"]] if r["id"] == about)
     label = next(s["labels"][k.lang] for f in records["workflows"] if f["entity"] == row["type"] for s in f["states"] if s["id"] == state)
-    return k.said("record_state", {"text": label}, "largest_order.waiting" if about in k.held else "", [row], about={"id": about, "name": about},
+    return k.said("record_state", {"text": label}, ("largest_order.waiting" if about in k.held else "") + k.with_vat([row]), [row], about={"id": about, "name": about},
                   page={"id": "records", "type": row["type"], "record": about})
 
 
@@ -712,7 +780,7 @@ def _owed_until(k, _about):
                   **({"due" if c.get("days_late") else "until": c["due"]} if c.get("due") else {}))
             for c in _cells(split_tables(k.books, "finance.receivables_aging", None), "by_invoice")]
     text = "owed_until.some" if rows else "receivables.none" if k.books.of("sales_invoice") else "receivables.nothing"
-    return k.said("owed_until", k.home["receivables"]["value"], text, rows)
+    return k.said("owed_until", k.home["receivables"]["value"], text, rows, "reports" if rows else "home")   # Reports has the table once something is owed
 
 
 ANSWERS = {q: globals()[f"_{q}"] for q in IDS}
@@ -722,11 +790,33 @@ def _out(month: dict, body: dict) -> dict:
     return checked_output({**STAND_IN, "period": list(month["period"]), **body})
 
 
+# The questions that come closest to one about a single customer, supplier or item: about that customer, or with a row for each.
+ONE_NEAR = {"one_customer": ("customer_orders", "receivables", "sales_by_customer"), "one_waiting": ("waiting", "customer_orders", "receivables"),
+            "one_supplier": ("payables", "purchases_month", "waiting"), "one_item": ("stock_on_hand", "best_item", "sales_month")}
+BEFORE_VAT = ("sales_month", "sales_waiting", "purchases_month", "sales_by_customer", "sales_by_branch", "best_customer", "best_item")
+WITH_VAT = ("receivables", "payables", "owed_until", "largest_order", "overdue", "customer_orders", "waiting", "record_state")
+
+
 def _near(found: Found, month: dict, lang: str, but: str = "") -> list:
     """The three nearest questions, for buttons; one about the customer who was named carries the name of the record."""
     name = next((c["name"][lang] for c in month["customers"] if c["id"] == found.about), None)
     return [{"question": q, **({"about": found.about, "label": name} if name and q in ("customer_orders", "receivables") else {})}
             for q in [q for q in found.near if q != but][:NEAREST]]
+
+
+def _for_one(found: Found, one: dict, month: dict, lang: str) -> dict:
+    """The answer to a question about one record that only the company has a figure for."""
+    return _out(month, {"kind": "cannot", "question": None, "title": WORDS[lang]["cannot.one"], "text": WORDS[lang][f"cannot.{one['topic']}"], "page": one["page"],
+                        "near": _near(found._replace(near=ONE_NEAR[one["topic"]]), month, lang)})
+
+
+def _which_amount(out: dict, asked: str, plan: dict, lang: str) -> dict:
+    """The answer, which also says that its amounts are before VAT, or with it, when the words asked for the other."""
+    question = out.get("question")
+    if out["kind"] != "answer" or not asked or question not in BEFORE_VAT + WITH_VAT or out["page"]["id"] == "blueprint":
+        return out
+    says = "vat_month.none" if plan["compliance"]["vat"]["registered"] is not True else "vat.before" if question in BEFORE_VAT and asked == "with" else "vat.with" if question in WITH_VAT and asked == "without" else ""
+    return {**out, "text": f"{out['text']} {WORDS[lang][says]}".strip()} if says and WORDS[lang][says] not in out["text"] else out
 
 
 def answer(question_id: str, plan: dict, month: dict, released, lang: str, about: Optional[str] = None, *, approved_digest: str, made=None) -> dict:
@@ -754,9 +844,11 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
     found = find(text, month)
     if found.topic:
         return _out(month, {"kind": "cannot", "question": None, "text": WORDS[lang][f"cannot.{found.topic}"], "near": _near(found, month, lang)})
+    if found.one:
+        return _for_one(found, found.one, month, lang)
     if found.question:
         out = answer(found.question, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)
-        return {**out, "text": WORDS[lang]["record_state.missing"]} if found.missing and out["kind"] == "which" else out
+        return {**out, "text": WORDS[lang]["record_state.missing"]} if found.missing and out["kind"] == "which" else _which_amount(out, found.vat, plan, lang)
     chosen: Any = None
     if choose is not None and found.words:
         try:
@@ -764,7 +856,10 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
         except Exception:  # noqa: BLE001 - no AI, a limit or a broken reply: the visitor chooses
             chosen = None
     if isinstance(chosen, str) and chosen in IDS:
-        return {**answer(chosen, plan, month, released, lang, approved_digest=approved_digest, made=made), "by": "ai", "near": _near(found, month, lang, chosen)}
+        if found.named and chosen not in ("customer_orders", "receivables", "who_approves") or (found.named > 1 and chosen == "receivables"):
+            return _for_one(found, _one_customer(chosen), month, lang)
+        out = answer(chosen, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)   # about the customer who was named, or nobody
+        return {**_which_amount(out, found.vat, plan, lang), "by": "ai", "near": _near(found, month, lang, chosen)}
     return _out(month, {"kind": "unsure", "question": None, "near": _near(found, month, lang)})
 
 

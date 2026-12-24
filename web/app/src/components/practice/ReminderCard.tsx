@@ -16,7 +16,9 @@ type State = { kind: 'loading' } | { kind: 'ready'; data: Reminders } | Refusal;
 /** The look ahead beside the month's end: not asked for, on its way, shown, or failed (the month's end then stays). */
 type Look = null | { kind: 'working' } | { kind: 'shown'; data: Reminders } | { kind: 'back' } | { kind: 'failed'; why: Refusal };
 
-function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
+type DraftHeading = 'h2' | 'h3';
+
+function Draft({ draft, label, ahead, heading: Heading }: { draft: ReminderDraft; label: string; ahead: string | undefined; heading: DraftHeading }) {
   const t = useTranslations('practiceReminders');
   const locale = useLocale();
   const id = useId();
@@ -34,9 +36,10 @@ function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
   return (
     <li className={styles.draft} aria-labelledby={id}>
       <span className={styles.label}>{label}</span>
-      <h3 id={id} className={styles.answerTitle}>
+      {ahead ? <p className={styles.quiet}>{t('lookingAhead', { day: dayText(ahead, locale) })}</p> : null}
+      <Heading id={id} className={styles.answerTitle}>
         {t.rich('draft', { name: inLocale(draft.partyName, locale), invoice: draft.invoice, doc: (chunks) => <bdi dir="ltr" className={styles.sum}>{chunks}</bdi> })}
-      </h3>
+      </Heading>
       <p className={styles.quiet}>
         <span>
           {t('open')}: <AskFigure value={{ amount: draft.amount, currency: draft.currency }} />
@@ -82,12 +85,13 @@ function Draft({ draft, label }: { draft: ReminderDraft; label: string }) {
   );
 }
 
-function Drafts({ data }: { data: Reminders }) {
+/** `data.on` is the later day of a look ahead: then each draft says so too, because one of them may be read alone. */
+function Drafts({ data, heading }: { data: Reminders; heading: DraftHeading }) {
   const locale = useLocale();
   return (
     <ul className={styles.drafts}>
       {data.drafts.map((d) => (
-        <Draft key={d.invoice} draft={d} label={inLocale(data.label, locale)} />
+        <Draft key={d.invoice} draft={d} label={inLocale(data.label, locale)} ahead={data.on} heading={heading} />
       ))}
     </ul>
   );
@@ -99,6 +103,7 @@ function Drafts({ data }: { data: Reminders }) {
  * `heading` is the level of the card's title.
  */
 export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2' }) {
+  const sub = Heading === 'h1' ? 'h2' : 'h3';
   const t = useTranslations('practiceReminders');
   const locale = useLocale();
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -153,7 +158,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
     }
     if (state.kind === 'ready') {
       const { empty, asOf, ahead } = state.data;
-      if (!empty) return <Drafts data={state.data} />;
+      if (!empty) return <Drafts data={state.data} heading={sub} />;
       if (look?.kind === 'shown') {
         return (
           <>
@@ -165,7 +170,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
                 {t('backTo', { day: dayText(asOf, locale) })}
               </Button>
             </div>
-            <Drafts data={look.data} />
+            <Drafts data={look.data} heading={sub} />
           </>
         );
       }

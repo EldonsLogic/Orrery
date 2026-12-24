@@ -19,6 +19,7 @@ type Shown = { kind: 'ready'; asked: string | null; data: AskReply } | { kind: '
  * the page shows the figure, how it was worked out and where to see it. Read only. `heading` is the level of the panel's title.
  */
 export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' }) {
+  const Sub = Heading === 'h1' ? 'h2' : 'h3';
   const t = useTranslations('practiceAsk');
   const locale = useLocale() === 'ar' ? 'ar' : 'en';
   const [text, setText] = useState('');
@@ -129,10 +130,10 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
           </>
         ) : null}
       </p>
-      {shown?.kind === 'ready' ? <AskAnswer key={JSON.stringify(shown.data)} asked={shown.asked} reply={shown.data} titleRef={title} onAsk={(r) => void ask(r)} /> : null}
+      {shown?.kind === 'ready' ? <AskAnswer key={JSON.stringify(shown.data)} asked={shown.asked} reply={shown.data} titleRef={title} heading={Sub} onAsk={(r) => void ask(r)} /> : null}
       {shown?.kind === 'refusal' ? refusal(shown.answer) : null}
       <div className={styles.suggestions}>
-        <h3 className={styles.subheading}>{t('suggestions')}</h3>
+        <Sub className={styles.subheading}>{t('suggestions')}</Sub>
         <AskChoices near={QUESTIONS.slice(0, all ? undefined : FIRST_QUESTIONS).map((question) => ({ question }))} onAsk={(r) => void ask(r)} />
         <div>
           <Button variant="ghost" size="sm" aria-expanded={all} onClick={() => setAll((v) => !v)}>

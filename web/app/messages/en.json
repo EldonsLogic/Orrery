@@ -3594,9 +3594,8 @@
     "fewer": "Show fewer questions",
     "asked": "You asked",
     "understood": "Understood as",
-    "about": "About",
-    "figureNone": "No figure",
     "how": "How it was worked out",
+    "asOf": "Practice month up to {day}",
     "open": "Open {page}",
     "percent": "{value}%",
     "due": "Was due on {day}",
@@ -3609,6 +3608,7 @@
     "canAsk": "You can ask:",
     "unsure": "Which question do you mean?",
     "unsureText": "We're not sure what you asked. Choose one of these, or ask in other words.",
+    "aiLimit": "The AI has read its share of your questions for today. Choose one of these questions. Code still answers all of them.",
     "ordersOf": "What did {name} order?",
     "owedBy": "What does {name} owe us?",
     "questions": {

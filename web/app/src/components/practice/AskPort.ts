@@ -34,9 +34,15 @@ export type AskAnswerData = {
   page: AskPage;
   about: { id: string; name: string } | null;
   near?: AskNear[];
+  /** The first and the last day of the practice month. */
+  period: [string, string];
 };
 export type AskWhich = { kind: 'which'; question: QuestionId; text: string; options: Array<{ about: string; label: string }> };
-export type AskReply = AskAnswerData | AskWhich | { kind: 'cannot'; text: string; near: AskNear[] } | { kind: 'unsure'; near: AskNear[] };
+/** `title` and `page` come with a question about one record that only the whole company has a figure for. */
+export type AskCannot = { kind: 'cannot'; text: string; near: AskNear[]; title?: string; page?: AskPage };
+/** `aiLimit`: the AI has read its share of this company's questions for today. */
+export type AskUnsure = { kind: 'unsure'; near: AskNear[]; aiLimit?: boolean };
+export type AskReply = AskAnswerData | AskWhich | AskCannot | AskUnsure;
 /** Typed words, or a question of the list from a button; `about` is a customer or a document the service named. */
 export type AskRequest = { text: string } | { question: QuestionId; about?: string };
 
@@ -68,13 +74,13 @@ const isOption = (v: unknown): v is { about: string; label: string } => isObject
 
 function isReply(v: unknown): v is AskReply {
   if (!isObject(v) || !isStandIn(v)) return false;
-  if (v.kind === 'unsure') return listOf(v.near, isNear, 3);
-  if (v.kind === 'cannot') return line(v.text) && listOf(v.near, isNear, 3);
+  if (v.kind === 'unsure') return listOf(v.near, isNear, 3) && maybe(v.aiLimit, (x) => typeof x === 'boolean');
+  if (v.kind === 'cannot') return line(v.text) && listOf(v.near, isNear, 3) && maybe(v.title, line) && maybe(v.page, isPage);
   if (!isOneOf(v.question, QUESTIONS)) return false;
   if (v.kind === 'which') return line(v.text) && listOf(v.options, isOption);
   return (
     v.kind === 'answer' && isOneOf(v.by, ['code', 'ai'] as const) && line(v.title) && line(v.text) && line(v.how) && (v.figure === null || isValue(v.figure)) &&
-    listOf(v.rows, isRow, 200) && isPage(v.page) && maybe(v.near, (x) => listOf(x, isNear, 3)) &&
+    listOf(v.rows, isRow, 200) && isPage(v.page) && maybe(v.near, (x) => listOf(x, isNear, 3)) && listOf(v.period, (x): x is string => isMatch(x, DAY), 2) && v.period.length === 2 &&
     (v.about === null || (isObject(v.about) && isMatch(v.about.id, REF) && line(v.about.name)))
   );
 }

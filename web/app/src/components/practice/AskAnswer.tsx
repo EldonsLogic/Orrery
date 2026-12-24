@@ -82,17 +82,20 @@ function Row({ row }: { row: AskRow }) {
 }
 
 /** One answer. The visitor's words come from the page's own memory and are drawn as text; the service never sends them back. */
-export function AskAnswer({ asked, reply, titleRef, onAsk }: { asked: string | null; reply: AskReply; titleRef?: Ref<HTMLHeadingElement>; onAsk: (r: AskRequest) => void }) {
+export function AskAnswer({ asked, reply, titleRef, heading: Heading, onAsk }: { asked: string | null; reply: AskReply; titleRef?: Ref<HTMLHeadingElement>; heading: 'h2' | 'h3'; onAsk: (r: AskRequest) => void }) {
   const t = useTranslations('practiceAsk');
+  const locale = useLocale();
   const id = useId();
   const [all, setAll] = useState(false);
   const wording = useWording();
   const answer = reply.kind === 'answer' ? reply : null;
-  const link = answer ? pageLink(answer.page) : null;
+  const cannot = reply.kind === 'cannot' ? reply : null;
+  const page = answer?.page ?? cannot?.page;
+  const link = page ? pageLink(page) : null;
   const rows = answer?.rows ?? [];
   // One row more than the first few is shown at once: a button for a single row saves nothing.
   const cut = !all && rows.length > FIRST_ROWS + 1;
-  const title = answer?.title ?? (reply.kind === 'which' ? wording({ question: reply.question }) : t(reply.kind === 'cannot' ? 'cannot' : 'unsure'));
+  const title = answer?.title ?? cannot?.title ?? (reply.kind === 'which' ? wording({ question: reply.question }) : t(reply.kind === 'cannot' ? 'cannot' : 'unsure'));
   return (
     <article className={styles.answer} aria-labelledby={id} data-kind={reply.kind}>
       {asked ? (
@@ -105,9 +108,9 @@ export function AskAnswer({ asked, reply, titleRef, onAsk }: { asked: string | n
           {t('understood')}: {wording({ question: answer.question, label: answer.about?.name })}
         </p>
       ) : null}
-      <h3 id={id} ref={titleRef} tabIndex={-1} className={styles.answerTitle}>
+      <Heading id={id} ref={titleRef} tabIndex={-1} className={styles.answerTitle}>
         {title}
-      </h3>
+      </Heading>
       {answer?.about ? (
         <p>
           <bdi className={styles.strong}>{answer.about.name}</bdi>
@@ -118,7 +121,7 @@ export function AskAnswer({ asked, reply, titleRef, onAsk }: { asked: string | n
           <AskFigure value={answer.figure} />
         </p>
       ) : null}
-      {reply.kind === 'unsure' ? <p>{t('unsureText')}</p> : reply.text ? <p>{reply.text}</p> : null}
+      {reply.kind === 'unsure' ? <p>{t(reply.aiLimit ? 'aiLimit' : 'unsureText')}</p> : reply.text ? <p>{reply.text}</p> : null}
       {rows.length ? (
         <>
           <ul className={styles.rows} aria-label={t('rows')}>
@@ -140,6 +143,7 @@ export function AskAnswer({ asked, reply, titleRef, onAsk }: { asked: string | n
           <span className={styles.strong}>{t('how')}:</span> {answer.how}
         </p>
       ) : null}
+      {answer ? <p className={styles.quiet}>{t('asOf', { day: dayText(answer.period[1], locale) })}</p> : null}
       {link ? (
         <p>
           <Link href={link.href} className={styles.open}>

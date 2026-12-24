@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
+import { dayText } from '../../reports/format';
 import { AskPanel } from './AskPanel';
 import { MAX_QUESTION, pageLink, QUESTIONS, sendQuestion } from './AskPort';
 import fixture from './Ask.fixture.json';
@@ -37,13 +38,13 @@ const serve = (status: number, body: unknown) => {
   return f;
 };
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
-async function mount(locale: Locale = 'en') {
+async function mount(locale: Locale = 'en', heading: 'h1' | 'h2' = 'h1') {
   host = document.body.appendChild(document.createElement('main'));
   root = createRoot(host);
   await act(async () =>
     root!.render(
       <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-        <AskPanel />
+        <AskPanel heading={heading} />
       </NextIntlClientProvider>,
     ),
   );
@@ -149,7 +150,7 @@ describe('the answers', () => {
     for (const part of ['You asked: who owes us', 'Understood as: Who owes us money', 'Customers owe you', fixture.owes.how]) expect(text).toContain(part);
     expect(card().querySelector('[data-figure] bdi')!.textContent!.replace(/[^\d.]/g, '')).toBe(fixture.owes.figure!.amount);
     expect(links()).toContain('/home/');
-    expect(document.activeElement).toBe(card().querySelector('h3'));
+    expect(document.activeElement).toBe(card().querySelector('h2'));
     expect(text).not.toContain('An AI');
   });
 
@@ -189,7 +190,7 @@ describe('the answers', () => {
     serve(200, fixture.cannot);
     await mount();
     await ask('what is our profit');
-    expect(card().querySelector('h3')!.textContent).toBe("The practice month can't answer this");
+    expect(card().querySelector('h2')!.textContent).toBe("The practice month can't answer this");
     expect(card().querySelectorAll('button')).toHaveLength(3);
     expect(card().querySelector('[data-figure]')).toBeNull();
   });
@@ -197,10 +198,59 @@ describe('the answers', () => {
   it('offers three buttons when unsure, one with the name of the customer', async () => {
     serve(200, fixture.unsure_named);
     await mount();
-    await ask('sales to Al Khaima');
+    await ask('give me the phone of Al Khaima');
     const names = [...card().querySelectorAll('button')].map((b) => b.textContent!);
     expect(names).toHaveLength(3);
     expect(names.some((n) => n.startsWith('What did Al Khaima'))).toBe(true);
+  });
+
+  it.each(['en', 'ar'] as const)('says that a question about one customer or item is not answered here, and leads to where it stands (%s)', async (locale) => {
+    const said = messages[locale].practiceAsk;
+    for (const [one, href] of [[fixture.one_customer, '/reports/'], [fixture.one_item, '/records/?type=item&id=ITEM-001']] as const) {
+      serve(200, one);
+      await mount(locale);
+      await ask('x');
+      expect(card().querySelector('h2')!.textContent).toBe(one.title);
+      expect(card().textContent).toContain(one.text);
+      expect(card().textContent).not.toContain(said.cannot);
+      expect(links()).toEqual([href]);
+      expect(card().querySelectorAll('button')).toHaveLength(3);
+      expect(card().querySelector('[data-figure]')).toBeNull();
+      expect(await axeClean()).toEqual([]);
+      act(() => root?.unmount());
+      document.body.innerHTML = '';
+    }
+  });
+
+  it.each(['en', 'ar'] as const)('says up to which day every answer counts (%s)', async (locale) => {
+    const words = messages[locale].practiceAsk.asOf.replace('{day}', dayText('2026-10-31', locale));
+    for (const one of [fixture.sales, fixture.owes, fixture.stock, fixture.state, fixture.chosen]) {
+      serve(200, one);
+      await mount(locale);
+      await ask('x');
+      expect(card().textContent).toContain(words);
+      act(() => root?.unmount());
+      document.body.innerHTML = '';
+    }
+  });
+
+  it("says that the AI's share of the day is used up, and still offers the ready questions", async () => {
+    serve(200, { ...fixture.unsure, aiLimit: true });
+    await mount();
+    await ask('hm');
+    expect(card().textContent).toContain(messages.en.practiceAsk.aiLimit);
+    expect(card().textContent).not.toContain(messages.en.practiceAsk.unsureText);
+    expect(card().querySelectorAll('button')).toHaveLength(3);
+    expect(await axeClean()).toEqual([]);
+  });
+
+  it.each(['h1', 'h2'] as const)('leaves no gap between the levels of its headings (%s)', async (heading) => {
+    serve(200, fixture.sales);
+    await mount('en', heading);
+    await ask('sales');
+    const levels = [...host.querySelectorAll('h1,h2,h3,h4')].map((h) => Number(h.tagName[1]));
+    expect(levels[0]).toBe(Number(heading[1]));
+    expect(new Set(levels.slice(1))).toEqual(new Set([levels[0]! + 1]));
   });
 
   it("draws a visitor's words as text, never as a page", async () => {
@@ -270,7 +320,10 @@ describe('what it does not draw', () => {
     ['an amount that is no number', edit((d) => (d.figure = { amount: '1e9', currency: 'AED' }))],
     ['a figure without a kind', edit((d) => (d.figure = {}))],
     ['a record address with a path in it', edit((d) => (d.rows = [{ what: '', label: 'x', value: null, note: '', ref: '//evil', type: 'sales_invoice' }]))],
+    ['an answer without its period', edit((d) => delete d.period)],
+    ['a period that is no two days', edit((d) => (d.period = ['2026-10-01', 'today']))],
     ['rows that are no list', edit((d) => (d.rows = 'x'))],
+    ['a link outside the list where nothing is answered', { ...structuredClone(fixture.one_customer), page: { id: 'https://example.com' } }],
     ['a text', 'hello'],
     ['nothing', 'null'],
   ])('%s', async (_name, body) => {

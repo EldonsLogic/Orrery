@@ -48,7 +48,7 @@
   "figure": {
    "count": 16
   },
-  "text": "None of these goes ahead until a person says yes.",
+  "text": "None of these goes ahead until a person says yes. Amounts include VAT.",
   "how": "Your plan decides this: orders its approval rules stop, and invoices and payments before they are entered.",
   "rows": [
    {
@@ -248,7 +248,7 @@
   "figure": {
    "count": 16
   },
-  "text": "لا يمضي أي من هذه العناصر قبل موافقة شخص.",
+  "text": "لا يمضي أي من هذه العناصر قبل موافقة شخص. المبالغ شاملة الضريبة.",
   "how": "خطتك تحدد ذلك: الأوامر التي توقفها قواعد الاعتماد، والفواتير والدفعات قبل تقييدها.",
   "rows": [
    {
@@ -444,12 +444,12 @@
   "by": "code",
   "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
   "question": "receivables",
-  "title": "Customers owe you",
+  "title": "Customers owe you, with VAT",
   "figure": {
    "amount": "3362.90",
    "currency": "AED"
   },
-  "text": "Only entered invoices and entered payments count.",
+  "text": "",
   "how": "Entered sales invoices less the payments entered for them. Home shows the total.",
   "rows": [
    {
@@ -541,8 +541,7 @@
    }
   ],
   "page": {
-   "id": "records",
-   "type": "sales_invoice"
+   "id": "reports"
   },
   "about": null
  },
@@ -561,7 +560,7 @@
   "figure": {
    "text": "Waiting for a person"
   },
-  "text": "It waits for a person.",
+  "text": "It waits for a person. Amounts include VAT.",
   "how": "Read from the record of this document.",
   "rows": [
    {
@@ -742,10 +741,70 @@
     "label": "Al Khaima General Trading LLC"
    },
    {
-    "question": "sales_month"
+    "question": "best_customer"
    },
    {
-    "question": "best_customer"
+    "question": "receivables",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   }
+  ]
+ },
+ "one_customer": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "cannot",
+  "question": null,
+  "title": "Ask answers for the whole company",
+  "text": "It can't work this out for one customer. Reports shows the sales of each customer.",
+  "page": {
+   "id": "reports"
+  },
+  "near": [
+   {
+    "question": "customer_orders",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   },
+   {
+    "question": "receivables",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   },
+   {
+    "question": "sales_by_customer"
+   }
+  ]
+ },
+ "one_item": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "cannot",
+  "question": null,
+  "title": "Ask answers for the whole company",
+  "text": "It can't work this out for one item. Records shows what is kept about each item, such as its price.",
+  "page": {
+   "id": "records",
+   "type": "item",
+   "record": "ITEM-001"
+  },
+  "near": [
+   {
+    "question": "stock_on_hand"
+   },
+   {
+    "question": "best_item"
+   },
+   {
+    "question": "sales_month"
    }
   ]
  },
@@ -993,7 +1052,7 @@
   "by": "code",
   "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
   "question": "owed_until",
-  "title": "Customers owe you, by due date",
+  "title": "Customers owe you, by due date, with VAT",
   "figure": {
    "amount": "3362.90",
    "currency": "AED"
@@ -1075,7 +1134,7 @@
    }
   ],
   "page": {
-   "id": "home"
+   "id": "reports"
   },
   "about": null
  }

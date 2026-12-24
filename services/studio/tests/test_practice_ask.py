@@ -115,8 +115,8 @@ CANNOT = {
     "act": "pay the supplier|please send a reminder to Al Khaima|delete INV-0001|احذف الفاتورة|أرسل تذكير|approve SO-0012",
 }
 # Too little, or two things at once: the code must not claim to know.
-UNSURE = ("hello|how is business|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|tell me a joke|مرحبا|biggest invoice|who|orders|"
-          "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|sales to Al Khaima|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay")
+UNSURE = ("hello|how is business|ask Saleh about Salem|invoices|worst customer|least selling item|which orders are late|ما رأيك|???|1=1|tell me a joke|مرحبا|biggest invoice|who|orders|"
+          "how much do customers owe us and what do we owe suppliers|unpaid bills|largest supplier|which orders are approved|purchase orders|cash sales|cash flow|bank loan|how much stock did we sell|stock for customers|payables aging|when do we pay suppliers|what is due|worst branch|orders by branch|supplier balance|give me the phone of Al Khaima|how much did Al Khaima pay")
 
 
 def split(text):
@@ -171,6 +171,128 @@ def test_every_customer_of_every_country_is_found_by_name_in_both_languages(name
             assert (found.question, found.about) == ("customer_orders", customer["id"]), text
 
 
+# One record is named and the question is about the whole company: never answered with the company's figure.
+ONE = {
+    "one_customer": "sales to Al Khaima|how much did we sell to Al Ufuq Foodstuff Trading LLC|which invoices of Al Ufuq Foodstuff Trading are overdue|how much money did we make from sales to CUST-004|"
+                    "is Al Khaima late|Al Khaima sales this month|sales to Al Khaima including VAT|VAT on sales to Al Khaima|when does Al Khaima have to pay|largest order of Al Khaima|"
+                    "how much do Al Khaima and Al Sahab owe us|who is our best customer, Al Khaima or Al Sahab|sales to Al Khayma Trading|how much did we sell to Zebra Stores|"
+                    "كم بعنا للخيمة|مبيعات الخيمة للتجارة العامة|فواتير السحاب للمستلزمات المكتبية المتأخرة|كم بعنا لشركة النور|المبيعات إلى السحاب|كم لنا عند الخيمة والسحاب",
+    "one_waiting": "what is waiting for Al Ufuq Foodstuff Trading LLC|why do the orders of Al Khaima and Al Sahab wait|ما الذي ينتظر الموافقة للخيمة",
+    "one_supplier": "how much do we owe Al Mina Imports|what did we buy from Al Shorouk Distribution|purchases from SUP-002|كم علينا للميناء للاستيراد|كم اشترينا من الشروق للتوزيع",
+    "one_item": "how many Notebook A5 did we sell|stock of Notebook A5|sales of orange juice|do we have red lentils in stock|how much Notebook A5 is left|is dish soap our best item|"
+                "Notebook A5|كم بعنا من عدس أحمر|كم المخزون من عصير برتقال|مبيعات دفتر ملاحظات A5",
+}
+
+
+@pytest.mark.parametrize("text,topic", [(p, t) for t, ps in ONE.items() for p in split(ps)])
+def test_a_question_about_one_record_never_gets_the_figure_of_the_company(text, topic):
+    for pick in (None, "sales_month", "stock_on_hand"):   # nor when the AI picks one
+        for lang in ("en", "ar"):
+            out = ask(text, PLAN, MONTH, [], lang, pick and Chooser(pick))
+            words = A.WORDS[lang]
+            assert (out["kind"], out.get("title"), out.get("text")) == ("cannot", words["cannot.one"], words[f"cannot.{topic}"]), (text, out["kind"], out.get("question"))
+            assert "figure" not in out and "rows" not in out and len(out["near"]) == 3
+
+
+def test_it_leads_to_where_the_record_stands_and_to_what_can_be_asked_of_it():
+    def page(text):
+        return ask(text, PLAN, MONTH, [], "en")["page"]
+    assert page("sales to Al Khaima") == page("sales to Zebra Stores") == {"id": "reports"} and page("what waits for Al Khaima") == {"id": "approvals"}
+    assert page("what do we owe Al Mina Imports") == {"id": "records", "type": "supplier", "record": "SUP-002"}
+    assert page("stock of Notebook A5") == {"id": "records", "type": "item", "record": "ITEM-001"}
+    assert page("stock of Notebook A5 and orange juice") == {"id": "records", "type": "item"}
+    name = "Al Khaima General Trading LLC"
+    assert ask("sales to Al Khaima", PLAN, MONTH, [], "en")["near"] == [
+        {"question": "customer_orders", "about": "CUST-004", "label": name}, {"question": "receivables", "about": "CUST-004", "label": name}, {"question": "sales_by_customer"}]
+    assert [n["question"] for n in ask("sales to Zebra Stores", PLAN, MONTH, [], "en")["near"]] == ["customer_orders", "receivables", "sales_by_customer"]
+    for plan in PLANS.values():   # the pages named exist in every company, and Reports has each customer's sales
+        month = sample_month(plan)
+        rows, tables = company_records(plan, month, [])["rows"], figures(plan, month, [])["reports"]["tables"]
+        assert rows["item"] and rows["supplier"] and any(t["id"] == "by_customer" for t in tables["sales_overview"])
+
+
+@pytest.mark.parametrize("question,about", [("customer_orders", "CUST-004"), ("receivables", "CUST-004"), ("sales_month", None), ("best_customer", None), ("overdue", None), ("record_state", None)])
+def test_what_the_ai_picks_for_a_named_customer_is_about_that_customer_or_nothing(question, about):
+    text = "how much did Al Khaima pay"   # unclear, and names one customer
+    out = ask(text, PLAN, MONTH, [], "en", Chooser(question))
+    if about:
+        assert (out["kind"], out["by"], out["question"], out["about"]["id"]) == ("answer", "ai", question, about)
+        assert out["figure"] == answer(question, PLAN, MONTH, [], "en", about)["figure"]
+    else:
+        assert (out["kind"], out["text"]) == ("cannot", A.WORDS["en"]["cannot.one_customer"])
+    two = ask("how much did Al Khaima and Al Sahab pay", PLAN, MONTH, [], "en", Chooser(question))   # nobody in particular: one of them is chosen, or nothing
+    assert (two["kind"], two.get("text")) == (("which", A.WORDS["en"]["customer_orders.which"]) if question == "customer_orders" else ("cannot", A.WORDS["en"]["cannot.one_customer"]))
+
+
+SALES_VAT = {
+    "with": "sales including VAT|sales incl. VAT|sales with VAT|sales VAT included|sales inclusive of VAT|how much did we sell including tax|total sales after VAT|sales plus VAT|sales including value added tax|"
+            "المبيعات شاملة الضريبة|المبيعات مع الضريبة|كم بعنا بالضريبة|المبيعات شامل ضريبة القيمة المضافة|المبيعات بعد الضريبة",
+    "without": "sales before VAT|sales excluding VAT|sales excl. VAT|sales without the VAT|sales net of tax|sales not including VAT|sales ex VAT|sales VAT excluded|"
+               "المبيعات قبل الضريبة|المبيعات بدون ضريبة|المبيعات غير شاملة الضريبة|المبيعات من غير ضريبة القيمة المضافة",
+}
+
+
+@pytest.mark.parametrize("text,asked", [(p, k) for k, ps in SALES_VAT.items() for p in split(ps)])
+def test_sales_with_or_without_vat_are_the_sales_and_the_answer_says_which(text, asked):
+    registered, plain = PLAN, PLANS["ae, not registered"]
+    for lang in ("en", "ar"):
+        words, out = A.WORDS[lang], ask(text, registered, MONTH, [], lang)
+        assert (out["question"], out["title"], out["figure"]) == ("sales_month", words["sales_month.title_net"], answer("sales_month", registered, MONTH, [], lang)["figure"])
+        assert (words["vat.before"] in out["text"]) is (asked == "with")
+        none = ask(text, plain, sample_month(plain), [], lang)
+        assert none["title"] == words["sales_month.title"] and words["vat_month.none"] in none["text"] and words["vat.before"] not in none["text"]
+
+
+@pytest.mark.parametrize("text,question", [("how much do customers owe including VAT", "receivables"), ("how much do we owe suppliers without VAT", "payables"), ("largest order excluding VAT", "largest_order"),
+                                           ("مستحقات العملاء بدون الضريبة", "receivables"), ("purchases including VAT", "purchases_month"), ("VAT", "vat_month"), ("with VAT", "vat_month"),
+                                           ("help me with VAT", "vat_month"), ("how much VAT included in sales", "vat_month"), ("how much VAT is on sales including VAT", "vat_month"), ("sales by branch including VAT", "sales_by_branch")])
+def test_words_about_vat_do_not_turn_another_question_into_the_vat(text, question):
+    out = ask(text, PLAN, MONTH, [], "en")
+    assert (out["kind"], out["question"]) == ("answer", question)
+    if any(w in text for w in ("without", "excluding", "بدون")):
+        assert A.WORDS["en"]["vat.with"] in out["text"]
+
+
+# ----- before or with VAT, what waits, and the page ------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["ae, registered", "ae, not registered", "eg, registered", "sa, prices include VAT"])
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_owed_amounts_and_totals_say_with_vat_when_they_hold_it(name, lang):
+    plan, month = PLANS[name], sample_month(PLANS[name])
+    words, registered = A.WORDS[lang], not name.endswith("not registered")
+    held = [h["id"] for h in release(plan, month, [])["held"]]
+    says = {"en": "with VAT", "ar": "شاملة الضريبة"}[lang]
+    for released in ([], held):
+        for question, about in (("receivables", None), ("receivables", "CUST-001"), ("payables", None), ("owed_until", None), ("largest_order", None)):
+            assert (says in answer(question, plan, month, released, lang, about)["title"]) is registered, question
+        for question, about in (("overdue", None), ("customer_orders", "CUST-001"), ("waiting", None), ("record_state", "SO-0001"), ("record_state", "INV-0001")):
+            out = answer(question, plan, month, released, lang, about)
+            assert (words["vat.with"] in out["text"]) is (registered and bool(out["rows"])), question
+        for question in A.IDS if not registered else ():
+            out = answer(question, plan, month, released, lang)
+            if question != "vat_month" and out["kind"] == "answer":
+                assert not re.search(r"\bVAT\b|ضريبة", f"{out['title']} {out['text']}"), question
+
+
+def test_only_entered_ones_count_is_said_when_something_waits():
+    held, words = [h["id"] for h in release(PLAN, MONTH, [])["held"]], A.WORDS["en"]
+    kinds = {i: d["kind"] for i, d in A._Company(PLAN, MONTH, [], "en", digest_of(PLAN)).books.docs.items()}
+    for question, invoice, payment in (("receivables", "sales_invoice", "payment_in"), ("payables", "purchase_invoice", "payment_out")):
+        said = words[f"{question}.some"]
+        assert said in answer(question, PLAN, MONTH, [i for i in held if kinds[i] == invoice], "en")["text"] or payment not in kinds.values()
+        assert said in answer(question, PLAN, MONTH, [i for i in held if kinds[i] == invoice][:1], "en")["text"]
+        assert said not in answer(question, PLAN, MONTH, held, "en")["text"]
+    invoices = [i for i in held if kinds[i] == "sales_invoice"]
+    assert words["receivables.some"] in answer("overdue", PLAN, MONTH, invoices[:-1], "en")["text"]
+    assert words["receivables.some"] not in answer("overdue", PLAN, MONTH, held, "en")["text"]
+
+
+def test_an_answer_links_to_the_page_that_has_its_figure():
+    held = [h["id"] for h in release(PLAN, MONTH, [])["held"]]
+    assert answer("best_customer", PLAN, MONTH, held, "en")["page"] == answer("owed_until", PLAN, MONTH, held, "en")["page"] == {"id": "reports"}
+    assert answer("owed_until", PLAN, MONTH, [], "en")["page"] == {"id": "home"}   # nothing is owed: Reports has no such table then
+    assert any(t["id"] == "by_invoice" for t in figures(PLAN, MONTH, held)["reports"]["tables"]["receivables_aging"])
+
+
 def test_a_name_the_records_do_not_have_is_not_guessed():
     out = ask("orders of Acme <b>Industries</b>", PLAN, MONTH, [], "en")
     assert out["kind"] in ("which", "unsure") and "Acme" not in json.dumps(out)
@@ -200,7 +322,7 @@ def test_the_ai_is_not_asked_when_the_code_knows():
 
 def test_the_ai_gets_masked_words_and_the_ids_only():
     chooser = Chooser("none")
-    ask("Is business good? Al Khaima, call +971 50 123 4567 or a@b.example, sales to CUST-004 xINV-0003x \u0663\u0664 \u202eabc", PLAN, MONTH, [], "en", chooser)
+    ask("Is business good? Al Khaima, call +971 50 123 4567 or a@b.example, and CUST-004 xINV-0003x \u0663\u0664 \u202eabc", PLAN, MONTH, [], "en", chooser)
     (text, ids), = chooser.seen
     assert ids == A.IDS and "good" in text and not DIGITS.search(text)
     for never in ("971", "4567", "a@b", "khaima", "Khaima", "CUST-004", "\u202e"):
@@ -216,11 +338,12 @@ def test_the_ai_gets_masked_words_and_the_ids_only():
 @pytest.mark.parametrize("part,word", [("customers", "customer"), ("suppliers", "supplier"), ("items", "item")])
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_the_names_of_our_records_are_taken_out_of_the_words_for_the_ai(part, word, lang):
+    """A customer's name becomes "customer". A supplier or an item is known to the code, so nothing goes to the AI."""
     for r in MONTH[part]:
         name = r["name"][lang]
         for text in ((f"is it good with {name} now", f"{name}!") if lang == "en" else (f"هل الوضع جيد مع {name} الآن", f"هل الوضع جيد و{name}")):
             words = A.find(text, MONTH).words
-            assert word in words.split() and not DIGITS.search(words), (text, words)
+            assert (word in words.split() if part == "customers" else words == "") and not DIGITS.search(words), (text, words)
             assert " ".join(w for w in A._plain(name) if w not in A.LEGAL and not w.isdigit()) not in words
     assert A.find("is Mona Haddad good for us", MONTH).words == "is mona haddad good for us"   # another name goes as it was typed
 
@@ -538,7 +661,7 @@ def test_the_state_of_every_document_is_the_one_of_its_record():
                 for lang in ("en", "ar"):
                     out = answer("record_state", PLAN, MONTH, released, lang, row["id"])
                     assert out["figure"] == {"text": labels[kind][row["state"]][lang]} and out["page"] == {"id": "records", "type": kind, "record": row["id"]}
-                    assert ("waiting" in row) is bool(out["text"]) and out["rows"][0]["value"]["amount"] == (row.get("total_amount") or row["amount"])["value"]
+                    assert ("waiting" in row) is out["text"].startswith(A.WORDS[lang]["largest_order.waiting"]) and out["rows"][0]["value"]["amount"] == (row.get("total_amount") or row["amount"])["value"]
 
 
 def without(part, gone):
@@ -613,7 +736,7 @@ def test_made_up_opening_figures_are_called_made_up_and_no_answer_denies_what_th
 def test_a_shared_first_place_and_a_first_visit_are_both_said():
     k = A._Company(PLAN, MONTH, [], "en", digest_of(PLAN))
     two = [c["id"] for c in MONTH["customers"]][:2]
-    out = A._best(k, "best_customer", lambda _: SimpleNamespace(net=lambda *_: 500), two)
+    out = A._best(k, "best_customer", lambda _: SimpleNamespace(net=lambda *_: 500), two, {"id": "reports"})
     assert out["text"] == f"{A.WORDS['en']['best_customer.waiting']} {A.WORDS['en']['best_customer.level']}" and len(out["rows"]) == 2
 
 
@@ -655,7 +778,8 @@ def A_FIXTURE(held):
         return ask(text, PLAN, MONTH, list(released), lang, choose)
     return {"sales": said("sales this month"), "waiting": said("what is waiting?"), "waiting_ar": said("ما الذي ينتظر الموافقة", "ar"), "owes": said("who owes us", "en", held),
             "best": said("best customer", "en", held), "state": said("INV-0003"), "chosen": said("is business good", "en", (), lambda *_: "sales_month"),
-            "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("sales to Al Khaima"), "vat_ar": said("كم الضريبة", "ar", held),
+            "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("give me the phone of Al Khaima"),
+            "one_customer": said("sales to Al Khaima"), "one_item": said("stock of Notebook A5"), "vat_ar": said("كم الضريبة", "ar", held),
             "stock": said("how much stock do we have"), "bank": said("bank balance"), "until": said("when do customers have to pay", "en", held)}
 
 

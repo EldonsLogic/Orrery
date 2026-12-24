@@ -10,7 +10,10 @@ A latency cell sends waves of as many simultaneous calls as the process-wide cap
 tenant), lets every slot drain between waves and starts each wave with an empty metric cache. In a run or home cell
 no event load returns before every slot is taken; a wave that never fills them stops the harness with an error. A
 cell passes when the 95th percentile of all answers, counted from the common release, is under the time limit and
-the only refusals are the time limit's own. Exit code 1 means a cell did not pass. `test_load_harness.py` runs the same code at a tiny size without timing assertions.
+the only refusals are the time limit's own ("pass, N refused" when there are any). The routes give a failed loader
+those codes too, so a refusal counts as the time limit's own only when that call itself took the time limit; any
+other refusal makes the cell INVALID. Exit code 1 means a cell did not pass. `test_load_harness.py` runs the same
+code at a tiny size and asserts no speed.
 """
 from __future__ import annotations
 
@@ -38,6 +41,9 @@ TIME_LIMIT_S = Dependencies.time_limit_s
 TENANTS = PROCESS // PER_TENANT
 RUN = "/v1/reports/run"
 TIMEOUT_CODES = ("RPT-007", "DEP-003")
+# Hidden timing of the stuck-load checks: every slot thread has to reach the stuck load within this time, or its own
+# deadline check (or the first refusal) comes first and the check fails on a machine that is only busy.
+STUCK_LIMIT_S = 2.0
 VOLUMES = (1000, 2500, 5000, 10000, 25000)  # events per tenant; no cap exists in code or ADR
 YEARS_BACK_DAYS = 3652  # events spread over the oldest date a run may ask for (ADR-0126 item 14)
 REPORTS_STORED = 100  # the list's cap; every run checks every stored definition
@@ -141,15 +147,17 @@ class World:
 
 
 def wave(world: World, what: str) -> list:
-    """PROCESS calls released together; (seconds since the release, status, code) of each. Event loads wait until
-    every slot is taken, so a fast cell is measured at the caps too."""
+    """PROCESS calls released together; (seconds since the release, status, code, seconds the call itself took) of
+    each. Event loads wait until every slot is taken, so a fast cell is measured at the caps too."""
     released, out, takes_slots, full = [], [], not what.startswith("list"), False
     barrier = threading.Barrier(PROCESS, action=lambda: released.append(time.perf_counter()))
 
     def one(i):
         barrier.wait()
+        start = time.perf_counter()
         status, code, _ = world.ask(what, i // PER_TENANT, i % PER_TENANT)
-        out.append((time.perf_counter() - released[0], status, code))
+        end = time.perf_counter()
+        out.append((end - released[0], status, code, end - start))
     threads = [threading.Thread(target=one, args=(i,)) for i in range(PROCESS)]
     world.gate = threading.Event() if takes_slots else None
     for t in threads:
@@ -190,10 +198,14 @@ def measure(world: World, what: str, waves: int) -> dict:
         calls += wave(world, what)
         world.slots.drain()
     seconds = [c[0] for c in calls]
-    codes = Counter(c[2] for c in calls)
+    limit = world.deps.time_limit_s
+    codes = Counter(f"{code} before the time limit" if code in TIMEOUT_CODES and took < limit else code
+                    for _, _, code, took in calls)
     p95 = percentile(seconds, 0.95)
     other = set(codes) - {"served", *TIMEOUT_CODES}
-    verdict = "INVALID" if other else "pass" if p95 < world.deps.time_limit_s else "FAIL"
+    refused = len(calls) - codes["served"]
+    passed = f"pass, {refused} refused" if refused else "pass"
+    verdict = "INVALID" if other else passed if p95 < limit else "FAIL"
     return {"calls": len(calls), "codes": codes, "alone": alone, "p50": percentile(seconds, 0.50), "p95": p95,
             "p99": percentile(seconds, 0.99), "hold": max(world.slots.holds, default=None), "verdict": verdict,
             "in_use": world.slots.in_use()}
@@ -204,8 +216,7 @@ def measure(world: World, what: str, waves: int) -> dict:
 def probe_slot_caps(world: World) -> dict:
     """Fill both caps with runs whose event load is stuck: they time out and keep their slots."""
     limit = world.deps.time_limit_s
-    # long enough for a late slot thread to reach the stuck load before its own deadline check
-    world.deps.limiter, world.deps.time_limit_s, world.gate = default_limiter(), 2.0, threading.Event()
+    world.deps.limiter, world.deps.time_limit_s, world.gate = default_limiter(), STUCK_LIMIT_S, threading.Event()
     codes: Counter = Counter()
 
     def together(tenants):
@@ -308,7 +319,7 @@ def main(argv=None) -> int:
         codes = sum((c["codes"] for c in rs), Counter())
         holds = [c["hold"] for c in rs if c["hold"] is not None]
         verdict = " / ".join(c["verdict"] for c in rs)
-        failed |= any(c["verdict"] != "pass" for c in rs)
+        failed |= any(not c["verdict"].startswith("pass") for c in rs)
         print(f"| {what} | {n} | {each('alone')} | {each('p50')} | {each('p95')} | {each('p99')} | "
               f"{codes['served']} of {sum(c['calls'] for c in rs)} | {_codes(codes)} | "
               f"{f'{max(holds):.3f}' if holds else 'no slot'} | {verdict} |")

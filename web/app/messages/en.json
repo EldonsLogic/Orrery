@@ -3096,6 +3096,7 @@
       "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
       "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
       "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "abSubjects": "The test uses these subjects in place of the one in the Design step:",
       "approver": "Someone other than you approves, and confirms their identity again.",
       "request": "Request approval",
       "requested": "Approval requested for this email and plan. Any change withdraws the request.",
@@ -3109,6 +3110,11 @@
         "past": "Date: pick a day and time that have not passed.",
         "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
       }
+    },
+    "newBlock": {
+      "text": "New text",
+      "alt": "Describe the picture",
+      "button": "Order now"
     },
     "platform": {
       "unsubscribeLead": "You receive this because you agreed to our offers.",

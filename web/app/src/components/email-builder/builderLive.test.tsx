@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import en from '../../../messages/en.json';
 import { Builder } from './Builder';
-import { templates } from './fixture';
+import { MAX_BLOCKS, subjectTest, templates, type Block } from './fixture';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -15,13 +15,13 @@ let host: HTMLElement | null = null;
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null; host = null; });
 
 const T = en.emailBuilder;
-function mount() {
+function mount({ initial = templates[0]!, roleIds = ['owner'] } = {}) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() => root!.render(
     <NextIntlClientProvider locale="en" messages={{ emailBuilder: T }} timeZone="UTC">
-      <Builder initial={templates[0]!} userName="Sample Person" roleIds={['owner']} />
+      <Builder initial={initial} userName="Sample Person" roleIds={roleIds} />
     </NextIntlClientProvider>,
   ));
 }
@@ -38,6 +38,119 @@ function type(el: Element, value: string) {
 }
 const input = (label: string) =>
   document.getElementById([...host!.querySelectorAll('label')].find((l) => l.textContent === label)!.htmlFor)!;
+
+const rowIds = () => [...host!.querySelectorAll('li[data-row]')].map((r) => r.getAttribute('data-row'));
+const list = () => host!.querySelector('ol')!;
+const chip = (text: string) => buttons().find((b) => b.getAttribute('draggable') === 'true' && b.textContent === text)!;
+/** jsdom has no DragEvent; every row measures 0, so a pointer at -10 is above the first row and at 10 below the last. */
+function drag(el: Element, type: string, init: MouseEventInit = {}) {
+  const sent: string[] = [];
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+  Object.defineProperty(event, 'dataTransfer', { value: { setData: (kind: string) => sent.push(kind) } });
+  act(() => { el.dispatchEvent(event); });
+  return sent;
+}
+/** A complete request on the send step; 2099-01-04 is a Sunday. */
+function fillPlan(date = '2099-01-04') {
+  click(byText(T.step.send));
+  type(input(T.send.segment), 'contacts_with_mobile');
+  type(input(T.send.date), date);
+  type(input(T.send.time), '11:00');
+}
+const request = () => byText(T.send.request) as HTMLButtonElement;
+
+describe('email builder drag and drop', () => {
+  it('drags rows and palette blocks as a private type that no text field accepts', () => {
+    mount();
+    for (const el of [host!.querySelector('li[data-row]')!, chip(T.type.text)]) {
+      expect(drag(el, 'dragstart')).toEqual(['application/x-email-block']);
+      drag(el, 'dragend');
+    }
+  });
+  it('moves a dragged row to where it is dropped', () => {
+    mount();
+    const before = rowIds();
+    drag(host!.querySelector('li[data-row]')!, 'dragstart');
+    drag(list(), 'dragover', { clientY: 10 });
+    drag(list(), 'drop', { clientY: 10 });
+    expect(rowIds()).toEqual([...before.slice(1), before[0]]);
+  });
+  it('adds a block dropped from the palette at the drop place', () => {
+    mount();
+    const before = rowIds();
+    drag(chip(T.type.divider), 'dragstart');
+    drag(list(), 'drop', { clientY: -10 });
+    expect(rowIds()).toEqual(['divider_1', ...before]);
+  });
+  it('keeps a waiting approval when a block is dropped back where it was', () => {
+    mount();
+    fillPlan();
+    click(request());
+    click(byText(T.step.design));
+    const last = [...host!.querySelectorAll('li[data-row]')].at(-1)!;
+    drag(last, 'dragstart');
+    drag(list(), 'drop', { clientY: 10 });
+    expect(host!.textContent).toContain(T.status.waiting);
+    expect(host!.textContent).not.toContain(T.send.withdrawn);
+  });
+  it('hides the landing place when the pointer leaves the list, and keeps it between rows', () => {
+    mount();
+    const marked = () => list().className.includes('dropEnd') || Boolean(host!.querySelector('li[class*="dropBefore"]'));
+    drag(chip(T.type.text), 'dragstart');
+    drag(list(), 'dragover', { clientY: 10 });
+    expect(marked()).toBe(true);
+    drag(list().querySelector('li')!, 'dragleave', { relatedTarget: list().querySelectorAll('li')[1] });
+    expect(marked()).toBe(true);
+    drag(list(), 'dragleave', { relatedTarget: document.body });
+    expect(marked()).toBe(false);
+  });
+});
+
+describe('email builder send request', () => {
+  it('adds a block from the palette by click', () => {
+    mount();
+    const before = rowIds();
+    click(chip(T.type.divider));
+    expect(rowIds()).toEqual([...before, 'divider_1']);
+  });
+  it('offers only the segments the role may see', () => {
+    const options = () => (input(T.send.segment) as HTMLSelectElement).options.length;
+    mount();
+    click(byText(T.step.send));
+    expect(options()).toBeGreaterThan(1);
+    act(() => root!.unmount());
+    host!.remove();
+    mount({ roleIds: ['no_such_role'] });
+    click(byText(T.step.send));
+    expect(options()).toBe(1);
+  });
+  it('stays disabled for a past date', () => {
+    mount();
+    fillPlan();
+    expect(request().disabled).toBe(false);
+    type(input(T.send.date), '2000-01-02');
+    expect(request().disabled).toBe(true);
+    expect(host!.textContent).toContain(T.send.missing.past);
+  });
+  it('stays disabled while a field is invalid', () => {
+    mount();
+    type(input(T.inspector.subject), '');
+    fillPlan();
+    expect(request().disabled).toBe(true);
+    expect(host!.textContent).toContain(T.send.missing.content.replace('{languages}', `\u2068${T.languages.en}\u2069`));
+  });
+  it('shows the requester every subject the test will send, in both languages', () => {
+    mount();
+    click(byText(T.step.send));
+    for (const s of subjectTest.subjects) {
+      for (const lang of ['ar', 'en'] as const) {
+        expect(host!.querySelector(`li bdi[lang="${lang}"]`)).not.toBeNull();
+        expect(host!.textContent).toContain(s[lang]);
+      }
+    }
+    expect(subjectTest.subjects).toHaveLength(subjectTest.variants);
+  });
+});
 
 describe('email builder behaviour', () => {
   it('keeps a withdrawn approval withdrawn when the edit is undone', () => {
@@ -86,9 +199,11 @@ describe('email builder behaviour', () => {
     expect(host!.querySelector('[role="status"]')!.textContent).toContain('duplicated at position 2');
   });
   it('disables Duplicate at the block limit and enables it again after a remove', () => {
-    mount();
+    const almost = Array.from({ length: MAX_BLOCKS - 1 }, (_, i): Block => ({ id: `divider_${i + 1}`, type: 'divider' }));
+    const offer = templates[0]!;
+    mount({ initial: { ...offer, variants: offer.variants.map((v) => ({ ...v, blocks: almost })) } });
     const dups = () => byLabel('Duplicate');
-    for (let i = 0; i < 100 && !dups()[0]!.disabled; i += 1) click(dups()[0]!);
+    click(dups()[0]!);
     expect(host!.querySelectorAll('li[data-row]')).toHaveLength(40);
     expect(dups().every((b) => b.disabled)).toBe(true);
     click(byLabel('Remove')[0]!);

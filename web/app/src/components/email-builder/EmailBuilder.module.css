@@ -317,6 +317,17 @@
   max-inline-size: 23.4375rem;
 }
 
+/* An English email on the Arabic screen: put back the Latin line heights that [dir='rtl'] replaced (tokens.css :root). */
+.mail:lang(en) {
+  --text-display-line: 3rem;
+  --text-h1-line: 2.5rem;
+  --text-h2-line: 2rem;
+  --text-body-line: 1.5rem;
+  --text-small-line: 1.25rem;
+  --text-caption-line: 1rem;
+  line-height: var(--text-body-line);
+}
+
 .inbox {
   display: grid;
   gap: var(--space-0_5);
@@ -363,7 +374,7 @@
   font-weight: var(--text-display-weight);
 }
 
-:lang(ar) .ts_display {
+.ts_display:lang(ar) {
   line-height: var(--text-display-line-ar);
 }
 
@@ -373,7 +384,7 @@
   font-weight: var(--text-h1-weight);
 }
 
-:lang(ar) .ts_h1 {
+.ts_h1:lang(ar) {
   line-height: var(--text-h1-line-ar);
 }
 
@@ -383,7 +394,7 @@
   font-weight: var(--text-h2-weight);
 }
 
-:lang(ar) .ts_h2 {
+.ts_h2:lang(ar) {
   line-height: var(--text-h2-line-ar);
 }
 
@@ -393,7 +404,7 @@
   font-weight: var(--text-body-weight);
 }
 
-:lang(ar) .ts_body {
+.ts_body:lang(ar) {
   line-height: var(--text-body-line-ar);
 }
 
@@ -403,7 +414,7 @@
   font-weight: var(--text-caption-weight);
 }
 
-:lang(ar) .ts_caption {
+.ts_caption:lang(ar) {
   line-height: var(--text-caption-line-ar);
 }
 
@@ -558,6 +569,18 @@
 
 .missing {
   color: var(--color-text-muted);
+}
+
+.subjects {
+  display: grid;
+  gap: var(--space-0_5);
+  margin-block-start: var(--space-0_5);
+  padding-inline-start: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.subject {
+  display: block;
 }
 
 .gallery {

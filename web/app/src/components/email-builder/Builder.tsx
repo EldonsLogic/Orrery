@@ -106,7 +106,8 @@ export function Builder({
   };
 
   const start = (d: Drag) => (e: DragEvent) => {
-    e.dataTransfer.setData('text/plain', 'block'); // Firefox starts a drag only with data
+    // Firefox starts a drag only with data; a private type keeps text fields from taking it as typed words.
+    e.dataTransfer.setData('application/x-email-block', '1');
     setDrag(d);
   };
   const end = () => { setDrag(null); setGap(null); };
@@ -120,11 +121,17 @@ export function Builder({
     e.preventDefault();
     setGap(gapOf(e));
   };
+  const leave = (e: DragEvent<HTMLElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGap(null);
+  };
   const drop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     const at = gapOf(e);
-    if (drag && 'from' in drag) setBlocks(moveToGap(blocks, drag.from, at));
-    else if (drag) insert(drag.add, at);
+    if (drag && 'from' in drag) {
+      const next = moveToGap(blocks, drag.from, at);
+      // Dropped back where it was: nothing changed, so a waiting approval stands.
+      if (next.some((x, i) => x !== blocks[i])) setBlocks(next);
+    } else if (drag) insert(drag.add, at);
     end();
   };
 
@@ -268,7 +275,7 @@ export function Builder({
         <div className={styles.work}>
           <aside ref={rail} className={styles.rail} aria-label={t('blocks.label')}>
             <h2 className={styles.panelTitle}>{t('blocks.label')}</h2>
-            <ol className={cx(styles.list, gap === blocks.length && styles.dropEnd)} onDragOver={over} onDrop={drop}>
+            <ol className={cx(styles.list, gap === blocks.length && styles.dropEnd)} onDragOver={over} onDragLeave={leave} onDrop={drop}>
               {blocks.map((b, i) => (
                 <li key={b.id} data-row={b.id} className={cx(styles.row, selected === b.id && styles.rowOn, gap === i && styles.dropBefore)}
                   draggable onDragStart={start({ from: i })} onDragEnd={end}>
@@ -335,7 +342,17 @@ export function Builder({
                 <li>{t('send.window', { from: slot.from, to: slot.to })}</li>
                 <li>{t('send.consent')}</li>
                 {template.id === subjectTest.templateId ? (
-                  <li>{t('send.abTest', { percent: subjectTest.testAudiencePercent, count: subjectTest.variants, hours: subjectTest.decideAfterHours })}</li>
+                  <li>
+                    {t('send.abTest', { percent: subjectTest.testAudiencePercent, count: subjectTest.variants, hours: subjectTest.decideAfterHours })}{' '}
+                    {t('send.abSubjects')}
+                    <ul className={styles.subjects}>
+                      {subjectTest.subjects.map((s) => (
+                        <li key={s.en}>
+                          {(['ar', 'en'] as const).map((l) => <span key={l} className={styles.subject}><bdi lang={l}>{s[l]}</bdi></span>)}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
                 ) : null}
                 <li>{t('send.approver')}</li>
               </ul>

@@ -18,7 +18,7 @@ The identity core checks its own callers before it ends sessions, suspends or re
 - docs: control-plane README, ADR-0118 "As built", ADR-0047 F2 (both Proposed).
 
 ## Decisions
-- No founder decision. Built as ADR-0118 and Eldon's four answers in it say. What they leave open stays refused (listed in the ADR and the PR).
+- Built as ADR-0118 and Eldon's four answers in it say. What they leave open stays refused (listed in the ADR and the PR).
 
 ## Test runs
 - GitHub at a61a88dca: 2269 control-plane tests pass, all checks green.
@@ -32,8 +32,14 @@ The identity core checks its own callers before it ends sessions, suspends or re
 - Low, closed: `check_role_grant` and the unguarded removal of the owner role are in the list of what is left.
 - Local, on a copy: the new tests were red on the code before this round. Taking the new guards out once showed one without a test (whose write it was, two windows of one person) and a gap beside it (another admin completes the log before the store looks again); both are closed with tests.
 
+## Re-check (Claude Sonnet 5.6 at c63423b35: PASS, all five closed; 2 new Low)
+- Low, closed: approving a finished request again answers "already done" (IDN-088, English and Arabic). Before, it said to send a new request.
+- Low, closed: ADR-0118 names the gap between the last question and the write for the staff role, and what closes it.
+- Recorded in ADR-0118: the answers to the three questions of #1020, on Eldon's general word; partner pending. Not built here.
+- New in the list of what is left: nothing lists requests whose result record is still missing.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Review of both SEC-026 drafts, #1002 first. Then review-queue `claim`, the MFA factor changes and the pack `rollback_pin` and `sign_off` on tickets, a caller check for `check_role_grant`, and the owner rule for taking the owner role away (SEC-026).
+Review of both SEC-026 drafts, #1002 first. Then review-queue `claim`, the MFA factor changes and the pack `rollback_pin` and `sign_off` on tickets, a caller check for `check_role_grant`, the owner rule for taking the owner role away, a list of requests with a missing result record, and the three answers of ADR-0118 (SEC-026).

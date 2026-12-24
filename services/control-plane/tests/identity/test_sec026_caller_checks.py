@@ -341,7 +341,7 @@ def test_a_real_code_pays_for_the_act(s):
 
 # --- texts and vectors ---------------------------------------------------------------------------------
 def test_each_new_refusal_has_a_text_in_both_languages():
-    codes = [f"IDN-08{n}" for n in range(8)]
+    codes = [f"IDN-08{n}" for n in range(9)]
     for c in codes:
         assert c in MESSAGES and public_text(c) == PUBLIC_TEXT[c] and public_text(c, "ar") == PUBLIC_TEXT_AR[c]
         assert public_text(c) != public_text(c, "ar") and any("؀" <= ch <= "ۿ" for ch in public_text(c, "ar"))

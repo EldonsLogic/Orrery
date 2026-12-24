@@ -25,6 +25,13 @@ Eldon accepted all four answers below on 2026-12-10. The partner has not answere
 - **Urgent suspension.** Keep two staff admins for every tenant suspension, as item 4 says. Whether a short emergency hold by one admin, confirmed later by a second, is wanted is a separate decision; until it is made, there is none.
 - **Direction.** Accept the direction of this record. It adds no enforcement; item 8 keeps the methods internal until the code lands.
 
+## Three questions this record left open (asked in #1020)
+For each of the three: Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending. Written down here only; the code for them is the next slice of SEC-026.
+
+- **Leaving on one's own.** A member who is neither owner nor admin may leave a company on their own, with a single-use ticket. The last owner may never leave.
+- **Short emergency hold.** It needs two staff admins too, so there is no hold by one admin.
+- **Reason for a suspension.** A suspension carries a written reason of 10 to 500 characters. It has its own field, because the audit detail is cut at 200 characters. It is part of both ticket digests (request and approval), so the approver sees and signs it. It appears in the platform log only, never in the tenant's.
+
 ## Alternatives rejected
 - Any tenant member may revoke any session in the tenant: a compromised low-privilege account could log out the owner during an incident.
 - Time-window step-up for these actions: a stolen live session could act for five minutes (ADR-0047 Alternatives rejected).
@@ -40,9 +47,11 @@ Eldon accepted all four answers below on 2026-12-10. The partner has not answere
 `services/control-plane/identity/revocation.py`, with the digests in `bindings.py`. No route calls it yet.
 - Items 1 to 5 and 7: the methods check their caller, spend a ticket for everything but one's own sessions, and check again after it.
 - Item 3: the store refuses, inside the write, to suspend or remove an owner unless another owner is active and has a second factor, because an owner cannot sign in without one. Who is an owner comes from the tenant's role store, which is not part of that transaction. Taking the owner role away there is not guarded: the role-change path, when it is built, must ask the same rule.
-- Item 4: request and approval by two `platform_admin`s, also for the lift. The founder role alone does not count, linked accounts count as one person, and the person who asked must still be an admin at approval, with an active account and no session ended since they asked. A request lives 24 hours and is void after any suspension or lift. The lift goes back to the status before (trial or active). The tenant's own audit shows the role only. A result record that could not be written stays noted on the request, and the next approve call writes it.
+- Item 4: request and approval by two `platform_admin`s, also for the lift. The founder role alone does not count, linked accounts count as one person, and the person who asked must still be an admin at approval, with an active account and no session ended since they asked. A request lives 24 hours and is void after any suspension or lift. The lift goes back to the status before (trial or active). The tenant's own audit shows the role only. A result record that could not be written stays noted on the request, and the next approve call writes it and answers that the request is already done (IDN-088). Nothing lists such requests yet.
+- One gap stays in item 4 until a real store exists: the staff role lives in a store of its own, so a role taken away after the last question and before the write is not seen. That is normally milliseconds, but nothing limits the time. For the approver the same holds for account and sessions. Two things close it: taking a staff role away must also end that person's sessions, which the write already asks for about the person who asked; and the real store must ask for both people inside the write (ADR-0129).
 - `check_role_grant` still trusts its caller; this ADR does not name it.
-- Refused until decided: a member who is neither owner nor admin leaving on their own; a hold by one admin; any staff role other than `platform_admin` (Q-225 (b)).
+- Not built yet (see the three questions above): a member who is neither owner nor admin leaving on their own is refused, and a suspension records no reason.
+- Refused until decided: any staff role other than `platform_admin` (Q-225 (b)).
 
 ## Supersedes
 None. Extends [ADR-0007](ADR-0007-identity.md) (Accepted). Depends on [ADR-0047](ADR-0047-mfa-design.md) F2.

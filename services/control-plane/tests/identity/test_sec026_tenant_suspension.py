@@ -9,6 +9,7 @@ from test_plt034 import Roles, code, staff
 
 from identity import Channel, IdentityError, TenantChange, TenantStatus
 from identity.bindings import TENANT_APPROVE, TENANT_REQUEST, tenant_change_digest, tenant_request_digest
+from identity.errors import public_text
 from identity.models import PrincipalKind, TenantState
 from identity.repository import AUDITED, InMemoryRepository
 from identity.revocation import TENANT_CHANGE_TTL
@@ -226,7 +227,10 @@ def test_a_request_expires_and_works_once(s):
     assert code(lambda: approve(s, cid)) == "IDN-085"
     cid = ask(s)
     approve(s, cid)
-    assert code(lambda: approve(s, cid, "s-admin3")) == "IDN-085"
+    assert code(lambda: approve(s, cid, "s-admin3")) == "IDN-088"
+    s.clock.advance(TENANT_CHANGE_TTL)
+    assert code(lambda: approve(s, cid, "s-admin3")) == "IDN-088"  # done stays done, also after its day
+    assert s.repo.get_tenant("t-a").suspension_seq == 1
     for bad in ("nope", None, 7):
         assert code(lambda: s.idn.approve_tenant_change(s.staff_claims("s-admin3"), bad, "0" * 64)) == "IDN-085"
 
@@ -322,12 +326,19 @@ def test_one_missing_record_does_not_drop_the_other_and_is_written_later(s, miss
     assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-087" and results(s) == kept
     del s.audit.record
     assert code(lambda: s.idn.approve_tenant_change(customer, cid)) == "IDN-006" and results(s, 1) == kept
-    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-085"  # costs no ticket, changes nothing
+    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-088"  # costs no ticket, changes nothing
     assert sorted(results(s, 1), key=str) == [None, "t-a"] and s.repo.get_tenant("t-a").suspension_seq == 1
     late = [e for e in s.audit.events() if e.action == "tenant.suspend" and e.tenant is None][-1]
     assert late.subject == "s-admin2" and ("logged_by=s-admin3" in late.detail) is (None in missing)
-    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-085"
+    assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-088"
     assert len([e for e in s.audit.events() if e.action == "tenant.suspend"]) == 2  # nothing is left to write
+
+
+@pytest.mark.parametrize("lang, ask_again", [("en", "send a new request"), ("ar", "طلب جديد")])
+def test_a_request_that_is_done_never_says_send_a_new_one(lang, ask_again):
+    """IDN-087 tells the approver to approve again; the answer to that is IDN-088."""
+    assert ask_again in public_text("IDN-085", lang)
+    assert ask_again not in public_text("IDN-088", lang) and public_text("IDN-088", lang) != public_text("?", lang)
 
 
 @pytest.mark.parametrize("busy_before", [0, 7], ids=["first try", "last try"])
@@ -350,7 +361,7 @@ def test_a_lost_answer_is_no_refusal_even_if_another_admin_completed_the_log_fir
 
     def lost_answer(*a):
         write(*a)
-        assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-085"
+        assert code(lambda: s.idn.approve_tenant_change(c, cid)) == "IDN-088"
         return False
     s.repo._cas_tenant_change = lost_answer
     approve(s, cid)
@@ -374,7 +385,7 @@ def test_a_store_that_answers_with_an_error_is_unknown_until_the_next_look(s):
     last = s.audit.events()[-1]
     assert (last.action, last.decision, last.code) == ("tenant.suspend.outcome_unknown", "allow", "IDN-087")
     assert results(s) == []
-    assert code(lambda: s.idn.approve_tenant_change(s.staff_claims("s-admin2"), cid)) == "IDN-085"
+    assert code(lambda: s.idn.approve_tenant_change(s.staff_claims("s-admin2"), cid)) == "IDN-088"
     assert results(s) == [None, "t-a"]
 
 

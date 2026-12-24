@@ -200,6 +200,8 @@ class Revocation:
         """Every check of an approval except its ticket."""
         self._restricted_caller(caller)
         change = self.repo.get_tenant_change(change_id) if isinstance(change_id, str) else None
+        if change is not None and change.status is StaffChangeStatus.APPLIED:
+            raise IdentityError("IDN-088")
         if change is None or change.status is not StaffChangeStatus.PENDING or change.expires_at <= self.now():
             raise IdentityError("IDN-085")
         if caller.subject == change.requested_by:
@@ -215,7 +217,7 @@ class Revocation:
         """`step_up_ticket`: `TENANT_APPROVE`, the change id, `tenant_change_digest(change)`. The tenant row and the
         `applied` mark are one write, so one request works once. The platform log gets the intent before the
         write. IDN-087: saved, or perhaps saved, but not fully logged; that is never logged as a refusal. Approving
-        it again then writes only the records that are missing (no ticket) and answers IDN-085."""
+        it again then writes only the records that are missing (no ticket) and answers IDN-088."""
         me = getattr(caller, "subject", None)
         with self.decision("tenant.change.approve", Realm.STAFF, me, None, f"change={change_id}") as ctx:
             self._finish_tenant_log(ctx, caller, change_id)
@@ -261,7 +263,7 @@ class Revocation:
             return
         ctx["no_deny"] = True  # the records stand in; nothing was approved or refused now
         self._log_tenant_change(change, f" logged_by={caller.subject}")
-        raise IdentityError("IDN-085", "already_applied")
+        raise IdentityError("IDN-088")
 
     def _log_tenant_change(self, change, late="") -> None:
         """The result: the platform log with both staff ids, the tenant's own log with the role only (Q-455).

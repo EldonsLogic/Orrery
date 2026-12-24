@@ -55,6 +55,7 @@ MESSAGES = {
     "IDN-085": "tenant suspension request unknown, expired or already decided",
     "IDN-086": "the second approver must be another person",
     "IDN-087": "tenant suspension outcome not fully recorded",
+    "IDN-088": "tenant suspension request already applied",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -89,6 +90,8 @@ PUBLIC_TEXT = {
                "of the same person does not count.",
     "IDN-087": "We could not confirm that this was saved and logged. Wait a minute, check the "
                "status of the company, then approve the same request again to finish it.",
+    "IDN-088": "This request was already carried out and logged. Nothing more is needed. The status "
+               "of the company shows how it stands now.",
 }
 # The same in Arabic, for the codes a member or a staff admin gets from ADR-0118. The older
 # codes above have no Arabic text yet; `public_text` answers those with the general line.
@@ -102,6 +105,7 @@ PUBLIC_TEXT_AR = {
     "IDN-085": "لم يعد هذا الطلب مفتوحًا. راجع حالة الشركة ثم اطلب من أحد مشرفي المنصة إرسال طلب جديد.",
     "IDN-086": "يجب أن يوافق شخص ثانٍ. اطلب ذلك من مشرف آخر للمنصة، ولا يُحتسب حساب آخر للشخص نفسه.",
     "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة وراجع حالة الشركة، ثم وافق على الطلب نفسه مرة أخرى لإكماله.",
+    "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

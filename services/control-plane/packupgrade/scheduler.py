@@ -31,6 +31,7 @@ from typing import Callable
 
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
+from .approval import ROLL_BACK, action_statement, approval_refusal, founder_rollback
 from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
@@ -50,8 +51,6 @@ REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # emits them). Every other refusal, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
 ROLLBACK_BLOCKING_CODES = frozenset({"target_not_allowed"})
 DONE = ("moved", "current")
-# rolled back: every tenant whose pin may be on the target because of this schedule
-ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
 # at most one schedule per market is in one of these states (the store enforces it on every write)
 OPEN = ("scheduled", "held", "rolling_back")
 UNREAD = object()
@@ -138,11 +137,6 @@ def approval_statement(country, target_version, content_digest, publish_id, wind
     return digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
                              "contentDigest": content_digest, "publishId": publish_id, "cohorts": windows,
                              "approvalRef": approval_ref, "requestId": request_id}))
-
-
-def action_statement(op, schedule_id, request_id, **refs) -> str:
-    """The digest a founder's step-up approves for one release or roll-back of one schedule (single use)."""
-    return digest(canonical({"op": f"{op}_approval", "schedule": schedule_id, "requestId": request_id, **refs}))
 
 
 class UpgradeScheduler:
@@ -397,7 +391,7 @@ class UpgradeScheduler:
                                     approvalRef=approval_ref)
         s.update(seq=seq + 1, rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
                                         "stepUpRef": step_up["ref"], "reasonRef": reason_ref,
-                                        "statementDigest": statement})
+                                        "requestId": request_id, "statementDigest": statement})
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     # 3. advance (the scheduler tick) ------------------------------------------------------------------------
@@ -419,6 +413,9 @@ class UpgradeScheduler:
         _check(actor.kind == "service" or self._founder(actor), "PU-011")
         s = self._load(schedule_id)
         _check(s["state"] in ("scheduled", "rolling_back"), "PU-020")
+        if s["state"] == "rolling_back":  # before anything is written: no approval, no tenant ends a state
+            _check(_port("PU-031", approval_refusal, s, schedule_id, stepups=self.stepups,
+                         trusted=self.trusted) is None, "PU-013")
         ids, moved = [], []
         self._reconcile_undispatched(s, request_id, actor, ids)
         if s["state"] == "rolling_back":
@@ -751,8 +748,7 @@ class UpgradeScheduler:
                 r = self.mover.rollback(self._mover_id(s, tenant, "back", attempt), tenant_id=tenant,
                                         country=s["countryCode"], to_version=back_to, schedule_ref=s["id"],
                                         expected_version=s["targetVersion"], actor=_who(actor),
-                                        # pin schema's founderRollback exactly, as forward moves pass accountantBoundary
-                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"})
+                                        approval=founder_rollback(s["rollback"]))
             except Exception:
                 r = None
             status = r.get("status") if isinstance(r, dict) else None

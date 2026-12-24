@@ -317,6 +317,25 @@ FIELD_ORDER_DEPLOYMENT_PREFIX = "dep_fo_"
 FIELD_ORDER_SEQ_KEY = "fieldOrderSeq"  # #985 H1: the place of an `APPLIED` field order write among ours on that type
 
 
+def with_engine_order(engine_order: list[str], wanted: list[str], native: set[str]) -> list[str]:
+    """#985 item 4: `wanted` with the engine's own fields (`native`) in the engine's order among themselves. Each other
+    field travels with the field the Blueprint puts right before it (fields before the first native one stay first), so
+    a new field stays after its Blueprint predecessor even when two native fields swap places. Equal to `wanted` when the
+    native fields already stand there in the engine's order. We never move an engine field, so this is the only order
+    of them we can write or read back. A change that only asks to move one moves no engine field; our fields that follow
+    one are placed after it, and nothing is written when none of ours changes place (README)."""
+    head: list[str] = []
+    groups: dict[str, list[str]] = {}
+    cur: str | None = None
+    for n in wanted:
+        if n in native:
+            cur = n
+            groups[n] = []
+        else:
+            (head if cur is None else groups[cur]).append(n)
+    return head + [m for n in engine_order if n in groups for m in (n, *groups[n])]
+
+
 def placed_field_order(engine_order: list[str], wanted: list[str], movable: set[str],
                        attached: dict[str, str] | None = None) -> list[str] | None:
     """BPL-033 slice 5 B: the type's whole field order with the Blueprint's fields in `wanted` order, moving as few fields
@@ -466,7 +485,7 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
             outcome_record = {**outcome_record, "outcome": {**outcome, FIELD_CREATION_KEY: created}}
         if (not self.in_memory and isinstance(outcome, dict) and outcome.get("status") == "APPLIED"
                 and str(deployment_id).startswith(FIELD_ORDER_DEPLOYMENT_PREFIX)):
-            # slice 5 B: the stored value is our stamp (`_field_order_drift`); never stamp a row that is not what we wrote
+            # slice 5 B: the stored value is our stamp (`_field_order_last`); never stamp a row that is not what we wrote
             target = self._intent_context.get(deployment_id) or {}
             if read_field_order(self._frappe, target.get("doctype")) != outcome.get("value"):
                 raise DurableEvidenceError("the written field order could not be read back")
@@ -1871,8 +1890,10 @@ class FrappeRuntimeBackend:
           (`_field_order_last`: a person's save, or an older order of ours set again); our stamp with no setter left (the
           layout was reset); with neither, one of
           our fields with an `insert_after` of its own, or, on a type we made and when the step writes, its fields in
-          another order than `previousOrder`. Also when a Blueprint field we did not place stands elsewhere than `order`
-          asks (we never move it), and when the type holds two field order rows or one that is not type level (#985 L1);
+          another order than `previousOrder`. Also when a hand-made Blueprint field we did not place stands elsewhere
+          than `order` asks (we never move it), and when the type holds two field order rows or one that is not type
+          level (#985 L1). The engine's own fields are never judged: they keep the engine's order among themselves, and
+          ours are placed after their Blueprint predecessor (`with_engine_order`, #985 item 4);
         - `subject_missing` for a Blueprint field the engine does not hold and no earlier step (`made`) adds.
         Fields an earlier step of the same run adds are only placed, never judged. #985 H2: a setter equal to our last
         stamp is not compared with `previousOrder`. A person's move changes the setter (refused above); with it unchanged
@@ -1900,6 +1921,11 @@ class FrappeRuntimeBackend:
         before_all = [name_of(k) for k in step["params"]["previousOrder"]]
         on_engine = set(engine_order)
         movable = {n for n in wanted if n not in on_engine or self._adapter_placed(f, tenant_id, doctype, n)}
+        # #985 item 4: the engine's own fields keep the engine's order (a hand-made field we did not place is not one of
+        # them: out of order it is still refused below)
+        custom = {str(r.get("fieldname")) for r in f.get_all("Custom Field", filters={"dt": doctype}, fields=["fieldname"]) or []}
+        native = {n for n in wanted if n in on_engine and n not in movable and n not in custom}
+        wanted = with_engine_order(engine_order, wanted, native)
         try:
             held = read_field_order(f, doctype)
         except FieldOrderRowConflict:
@@ -1910,12 +1936,14 @@ class FrappeRuntimeBackend:
                 raise self._refuse("definition_conflict")
         elif last is not None:
             raise self._refuse("definition_conflict")
-        elif any(f.db.get_value("Custom Field", {"dt": doctype, "fieldname": n}, "insert_after") for n in movable & on_engine):
+        elif any(getattr(df, "insert_after", None) for df in meta.fields if str(df.fieldname) in movable):
+            # #985 item 5: read from the engine's field list, which holds an `insert_after` setter too
             raise self._refuse("definition_conflict")
-        # hand-made custom fields inserted after another field (the engine's `insert_after`): never torn off it
-        attached = {str(r.get("fieldname")): str(r.get("insert_after"))
-                    for r in f.get_all("Custom Field", filters={"dt": doctype}, fields=["fieldname", "insert_after"]) or []
-                    if r.get("insert_after") and not self._adapter_placed(f, tenant_id, doctype, str(r.get("fieldname")))}
+        # hand-made custom fields inserted after another field (the engine's `insert_after`, its setter included): never
+        # torn off it
+        attached = {str(df.fieldname): str(df.insert_after) for df in meta.fields
+                    if str(df.fieldname) in custom and getattr(df, "insert_after", None)
+                    and not self._adapter_placed(f, tenant_id, doctype, str(df.fieldname))}
         new = placed_field_order(engine_order, [n for n in wanted if n in on_engine], movable & on_engine, attached)
         if new is None:
             raise self._refuse("definition_conflict")

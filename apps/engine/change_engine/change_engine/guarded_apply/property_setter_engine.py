@@ -181,7 +181,10 @@ def execute_field_order_deployment(
     """BPL-033 slice 5 B: the type's whole field order (the engine's own type-level `field_order` Property Setter, a JSON
     list of every field name), under the same locks, audit, baseline, clean-refusal and read-back as a field's setter.
     Internal: no RPC reaches it. `db.field_order_check(baseline_value)`, when set, runs under the locks right after the
-    baseline read and before any intent; it raises to refuse, with nothing written."""
+    baseline read and before any intent; it raises to refuse, with nothing written. With no check set the write is
+    refused before any lock (#985 item 9): the drift check is what keeps a person's layout."""
+    if not callable(getattr(db, "field_order_check", None)):
+        raise ZoneSafetyViolation("Field order: no drift check is set, so nothing is written.")
     if (not isinstance(order, list) or not order or len(set(order)) != len(order)
             or not all(isinstance(n, str) and n for n in order)):
         raise ZoneSafetyViolation("Field order: a non-empty list of distinct field names is required.")
@@ -433,8 +436,9 @@ def _run_property_setter_deployment(
         if field_order:
             # slice 5 B: the caller's drift check, under the locks and before any intent (a refusal writes nothing)
             check = getattr(db, "field_order_check", None)
-            if callable(check):
-                check(baseline_value)
+            if not callable(check):  # #985 item 9: refused at the entry too; never written without it
+                raise ZoneSafetyViolation("Field order: no drift check is set, so nothing is written.")
+            check(baseline_value)
 
         base_revision_hash = kwargs.get("base_revision_hash")
         if not base_revision_hash:

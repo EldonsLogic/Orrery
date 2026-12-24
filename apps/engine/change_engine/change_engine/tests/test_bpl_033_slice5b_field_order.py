@@ -18,7 +18,7 @@ from change_engine.adapter import frappe_backend as engine_backend
 from change_engine.adapter.frappe_backend import (
     FIELD_ORDER_DEPLOYMENT_PREFIX, _FieldDeploymentAdapter, field_order_conflict, placed_field_order)
 from change_engine.adapter.harness import make_frappe_adapter
-from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
+from change_engine.guarded_apply.property_setter_engine import ZoneSafetyViolation, execute_property_setter_deployment
 from change_engine.guarded_apply.rollback_engine import execute_rollback
 from change_engine.tests.test_bpl_012_engine_adapter import _seal
 from change_engine.tests.test_erp_046_component_binding import at_rev1, bound, call, snapshot
@@ -442,9 +442,10 @@ def test_a_field_order_row_that_is_not_type_level_is_never_read_as_the_type_s_or
             engine_backend.read_field_order(f, "Customer")
 
 
-def test_a_native_field_the_order_would_move_is_refused():
-    """`tax_id` and `customer_name` are the engine's own fields: an order that puts them the other way round would move a
-    field we did not place, so it never plans."""
+def test_a_native_field_the_order_would_move_is_never_moved():
+    """`tax_id` and `customer_name` are the engine's own fields. An order that names `tax_id`, which is no key of the site's
+    Blueprint, never plans. #985 item 4: an order that puts the two the other way round no longer refuses; they keep the
+    engine's order, each of ours goes right after its Blueprint predecessor, and no engine field moves."""
     a = _site()
     art, _ = _forward_add(V1, "zone", 2, 1)
     art = copy.deepcopy(art)
@@ -454,10 +455,13 @@ def test_a_native_field_the_order_would_move_is_refused():
     assert plan["steps"][1]["disposition"] in ("blocked", "unsupported"), plan
     # the backend's own rule, without the plan's other checks: the two engine fields stand the other way round
     step = dict(_reorder(["tax_id", "customer_name", "phone"], ["tax_id", "customer_name", "phone"], "phone"))
+    names = _engine(a)[0]
     with a.frappe_backend._site_session("t_alpha") as (f, _):
-        with pytest.raises(engine_backend.FrappeBackendError) as err:
-            a.frappe_backend._field_order_plan(f, "t_alpha", step, set())
-    assert err.value.details == {"reasonCode": "definition_conflict"}
+        _, new, held, wanted = a.frappe_backend._field_order_plan(f, "t_alpha", step, set())
+    assert wanted == ["customer_name", "custom_phone", "tax_id"] and held is None
+    natives = [n for n in names if not n.startswith("custom_")]
+    assert new is not None and [n for n in new if n in natives] == natives
+    assert [n for n in new if n in wanted] == wanted
     assert _engine(a)[1] is None
 
 
@@ -960,3 +964,394 @@ def test_985_on_a_type_we_made_every_field_counts_when_the_step_writes_and_none_
         with pytest.raises(engine_backend.FrappeBackendError) as err:
             a.frappe_backend._field_order_plan(f, "t_alpha", _reorder(moved, out_of_place, "phone"), set())
     assert err.value.details == {"reasonCode": "definition_conflict"}
+
+
+# ------------------------------------------------------------------ #985 item 4: the engine's own fields in its order
+# The trading Blueprint puts `paid_amount` before `outstanding_amount` on `sales_invoice` and `purchase_invoice`; the engine
+# holds both natively the other way round (ERPNext 15.129.2, as Eldon's review read it). The simulated invoices get the two
+# native fields in the engine's order, and the site an entity of each with `total_amount` (ours, a custom field) first.
+INVOICES = {"sales_invoice": "Sales Invoice", "purchase_invoice": "Purchase Invoice"}
+INV = ["total_amount", "paid_amount", "outstanding_amount"]
+
+
+@pytest.fixture
+def invoices(monkeypatch):
+    defs = {e: {"id": e, "labels": {"en": e, "ar": "فاتورة"},
+                "fields": [{"id": k, "type": "money", "labels": {"en": k, "ar": "مبلغ"}} for k in INV]} for e in INVOICES}
+    return _invoice_site(monkeypatch, defs)
+
+
+def _invoice_site(monkeypatch, defs):
+    from change_engine.adapter import simulated_frappe as sim
+    from change_engine.tests.test_erp_046_component_binding import _make_initial_build
+
+    for doctype in INVOICES.values():
+        spec = copy.deepcopy(sim._CORE_DOCTYPES[doctype])
+        spec["fields"] = [f for f in spec["fields"] if f["fieldname"] not in ("outstanding_amount", "paid_amount")] + [
+            {"fieldname": "outstanding_amount", "fieldtype": "Currency", "permlevel": 0},
+            {"fieldname": "paid_amount", "fieldtype": "Currency", "permlevel": 0}]
+        monkeypatch.setitem(sim._CORE_DOCTYPES, doctype, spec)
+    init = copy.deepcopy(_make_initial_build())
+    for i, entity in enumerate(INVOICES, start=len(init["steps"]) + 1):
+        defn = copy.deepcopy(defs[entity])
+        init["steps"].append({"seq": i, "phase": 4, "kind": "entity.add", "subject": {"kind": "entity", "id": entity, "parents": []},
+                              "pointer": f"/entities/{entity}", "impact": "data_shape", "ddlImpact": "additive",
+                              "reversible": True, "params": {"definition": defn}, "sourceOps": [f"/entities/{entity}"]})
+    a = make_frappe_adapter(simulated=True, test_hooks=True)
+    at_rev1(a, site_class="sandbox", initial=_seal(init))
+    for doctype in INVOICES.values():
+        with a.frappe_backend._site_session("t_alpha") as (f, _):
+            assert not f.db.exists("Custom Field", {"dt": doctype, "fieldname": "paid_amount"})
+            assert not f.db.exists("Custom Field", {"dt": doctype, "fieldname": "outstanding_amount"})
+            assert f.db.exists("Custom Field", {"dt": doctype, "fieldname": "custom_total_amount"})
+    return a
+
+
+def _inv_name(key):
+    return key if key in ("paid_amount", "outstanding_amount") else "custom_" + key
+
+
+def _inv_step(entity, step):
+    """`step` (a Customer step of the helpers above) addressed to `entity`."""
+    step = json.loads(json.dumps(step).replace("/entities/customer", f"/entities/{entity}")
+                      .replace('"id": "customer"', f'"id": "{entity}"'))
+    return step
+
+
+def _inv_add(entity, before, fid, at, order=None, rev=1):
+    """A field add on `entity` at index `at` of `before`; its reorder asks `order` (default: `before` with `fid` at `at`),
+    `previousOrder` is `before` with `fid` appended (the compiler's shape); the inverse reorders back and quarantines."""
+    after = order or before[:at] + [fid] + before[at:]
+    art = copy.deepcopy(bound())
+    base = {"hash": "sha256:" + f"{rev:x}" * 64, "revision": rev} if rev > 1 else art["blueprint"]["base"]
+    target = {"hash": "sha256:" + f"{rev + 1:x}" * 64, "revision": rev + 1}
+    art["blueprint"].update(base=base, target=target)
+    art["steps"] = [_inv_step(entity, _add(fid)), _inv_step(entity, _reorder(after, before + [fid], fid))]
+    art["postConditions"] = []
+    inv = art["inverse"]
+    inv["blueprint"].update(base=target, target=base)
+    inv["steps"] = [_inv_step(entity, _reorder(before + [fid], after, fid, seq=1)), _inv_step(entity, _quarantine(fid))]
+    inv["postConditions"] = []
+    return art, after
+
+
+def _inv_engine(a, doctype):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.clear_cache(doctype=doctype)
+        fields = f.get_meta(doctype).fields
+        return ([str(df.fieldname) for df in fields], engine_backend.read_field_order(f, doctype),
+                {str(df.fieldname) for df in fields if int(getattr(df, "hidden", 0) or 0)})
+
+
+def _inv_shown(a, doctype, keys):
+    names = _inv_engine(a, doctype)[0]
+    want = {_inv_name(k) for k in keys}
+    return [n for n in names if n in want]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+@pytest.mark.parametrize("at,shown", [
+    (1, ["custom_total_amount", "custom_zone", "outstanding_amount", "paid_amount"]),  # before both
+    (2, ["custom_total_amount", "outstanding_amount", "paid_amount", "custom_zone"]),  # after the first: between them
+    (3, ["custom_total_amount", "outstanding_amount", "custom_zone", "paid_amount"]),  # after the second
+], ids=["before_both", "after_paid_amount", "after_outstanding_amount"])
+def test_985_item4_a_field_add_applies_with_the_engine_s_own_fields_in_its_order_and_goes_back(invoices, entity, at, shown):
+    """Before the fix every field add on these forms was refused `definition_conflict` at plan, with no person involved.
+    The new field stands right after the field the Blueprint puts before it, never after the wrong one of the two."""
+    a, doctype = invoices, INVOICES[entity]
+    art, after = _inv_add(entity, INV, "zone", at)
+    plan, out = _run(a, _seal(art))
+    assert [s["disposition"] for s in plan["steps"]] == ["ok", "ok"], plan
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _inv_shown(a, doctype, after) == shown
+    back = _run(a, _seal(art), "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert _inv_shown(a, doctype, INV) == ["custom_total_amount", "outstanding_amount", "paid_amount"]
+    assert "custom_zone" in _inv_engine(a, doctype)[2]
+
+
+def _swap_add(entity):
+    """One change that puts the two engine fields in the engine's order and adds `zone` after `paid_amount`."""
+    return _inv_add(entity, INV, "zone", 0, order=["total_amount", "outstanding_amount", "paid_amount", "zone"])[0]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+def test_985_item4_the_change_that_swaps_the_two_applies_and_its_undo_applies(invoices, entity):
+    """Before the fix the change applied and its undo was refused `definition_conflict`."""
+    a, doctype = invoices, INVOICES[entity]
+    art = _seal(_swap_add(entity))
+    assert _run(a, art)[1]["result"]["status"] == "applied"
+    assert _inv_shown(a, doctype, INV + ["zone"]) == ["custom_total_amount", "outstanding_amount", "paid_amount", "custom_zone"]
+    back = _run(a, art, "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert _inv_shown(a, doctype, INV) == ["custom_total_amount", "outstanding_amount", "paid_amount"]
+    assert "custom_zone" in _inv_engine(a, doctype)[2]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+def test_985_item4_the_swap_with_a_failing_later_step_goes_back_clean(invoices, entity, monkeypatch):
+    """Before the fix the inverse reorder was refused during compensation and the site ended `recovery_required`."""
+    a, doctype = invoices, INVOICES[entity]
+    art = _swap_add(entity)
+    ptr = f"/entities/{entity}/fields/total_amount"
+
+    def required(before, after_):
+        return {"seq": 3, "phase": 6, "kind": "field.set_property", "pointer": ptr, "impact": "data_shape", "ddlImpact": "none",
+                "subject": {"kind": "field", "id": "total_amount", "parents": [{"kind": "entity", "id": entity}]},
+                "reversible": True, "params": {"property": "/required", "before": before, "after": after_},
+                "sourceOps": [ptr + "/required"]}
+
+    art["steps"].append(required(False, True))
+    art["inverse"]["steps"] = [dict(required(True, False), seq=1)] + [dict(s, seq=s["seq"] + 1) for s in art["inverse"]["steps"]]
+    art = _seal(art)
+    real = engine_backend.FrappeRuntimeBackend.execute_step
+
+    def fail_third(self, *args, **kwargs):
+        step = next((x for x in args if isinstance(x, dict) and "kind" in x), kwargs.get("step"))
+        if step and step.get("kind") == "field.set_property" and step["params"].get("after") is True:
+            raise engine_backend.FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(engine_backend.FrappeRuntimeBackend, "execute_step", fail_third)
+    _, out = _run(a, art)
+    assert (out["result"]["status"], out["result"]["site"]["state"]) == ("compensated", "ready"), out
+    assert [s["status"] for s in out["result"]["steps"]] == ["compensated", "compensated", "failed"], out
+    assert _inv_shown(a, doctype, INV) == ["custom_total_amount", "outstanding_amount", "paid_amount"]
+    assert "custom_zone" in _inv_engine(a, doctype)[2]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+def test_985_item4_a_person_s_swap_of_the_two_engine_fields_is_still_refused_with_nothing_written(invoices, entity):
+    a, doctype = invoices, INVOICES[entity]
+    assert _run(a, _seal(_inv_add(entity, INV, "zone", 2)[0]))[1]["result"]["status"] == "applied"
+    names = _inv_engine(a, doctype)[0]
+    i, j = names.index("outstanding_amount"), names.index("paid_amount")
+    names[i], names[j] = names[j], names[i]
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.make_property_setter({"doctype": doctype, "doctype_or_field": "DocType", "property": "field_order",
+                                "value": json.dumps(names), "property_type": "Data"}, is_system_generated=0)
+        f.db.commit()
+    before = _inv_engine(a, doctype)
+    plan = call(a, "plan", _seal(_inv_add(entity, INV + ["zone"], "area", 1, rev=2)[0]))["result"]
+    assert (plan["steps"][1]["disposition"], plan["steps"][1]["reasonCode"]) == ("blocked", "definition_conflict"), plan
+    assert _inv_engine(a, doctype) == before
+
+
+@pytest.mark.parametrize("wanted,expected", [
+    (["p", "x", "o"], ["o", "p", "x"]),  # a new field after the first: a plain swap of the slots would give o, x, p
+    (["p", "o", "x"], ["o", "x", "p"]),  # after the second: a plain swap would give o, p, x
+    (["x", "p", "o"], ["x", "o", "p"]),  # before both
+    (["p", "x", "o", "y"], ["o", "y", "p", "x"]),  # between them and after the second
+    (["o", "x", "p", "y"], ["o", "x", "p", "y"]),  # already in the engine's order: unchanged
+], ids=["after_the_first", "after_the_second", "before_both", "between_and_after", "in_order"])
+def test_985_item4_each_of_ours_stays_right_after_its_blueprint_predecessor(wanted, expected):
+    assert engine_backend.with_engine_order(["a", "o", "b", "p"], wanted, {"o", "p"}) == expected
+
+
+def test_985_item4_a_hand_made_blueprint_field_out_of_order_is_still_refused():
+    """Only the engine's own fields are put in the engine's order; a field a person made is never moved, so an order
+    that puts it before the engine field it stands after is refused, as before."""
+    a = _site()
+    _hand_field(a, "custom_route", "customer_name")
+    step = _reorder(["route", "customer_name"], ["customer_name", "route"], "route")
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        with pytest.raises(engine_backend.FrappeBackendError) as err:
+            a.frappe_backend._field_order_plan(f, "t_alpha", step, set())
+    assert err.value.details == {"reasonCode": "definition_conflict"}
+
+
+def test_985_item5_an_insert_after_setter_on_one_of_our_fields_is_refused():
+    """The engine reads an `insert_after` property setter before it sorts; the plan reads it from the engine's field list."""
+    a = _site()
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        f.make_property_setter({"doctype": "Customer", "doctype_or_field": "DocField", "fieldname": "custom_phone",
+                                "property": "insert_after", "value": "customer_name", "property_type": "Data"})
+        f.db.commit()
+    plan, _ = _run(a, _forward_add(V1, "zone", 2, 1)[0])
+    assert (plan["steps"][1]["disposition"], plan["steps"][1]["reasonCode"]) == ("blocked", "definition_conflict"), plan
+
+
+def test_985_item9_the_field_order_writer_refuses_with_no_drift_check_and_writes_nothing():
+    a = _site()
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        dep = a.frappe_backend._deployment_adapter(f)
+        assert getattr(dep, "field_order_check", None) is None
+        with pytest.raises(ZoneSafetyViolation, match="no drift check"):
+            engine_backend.execute_field_order_deployment(db=dep, deployment_id="dep_fo_nocheck", site_id="t_alpha",
+                                                          doctype="Customer", order=list(reversed(_engine(a)[0])),
+                                                          user_roles=["System Manager"], idempotency_key="idemp-nocheck")
+        assert engine_backend.read_field_order(f, "Customer") is None
+        audit = a.frappe_backend._AUDIT_TABLE
+        assert not f.db.table_exists(audit) or not [r for r in f.db.sql(f"SELECT deployment_id FROM `{audit}`") or []
+                                                    if r[0] == "dep_fo_nocheck"]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+def test_985_item4_a_change_that_only_moves_the_engine_fields_with_none_of_ours_after_them_writes_nothing(invoices, entity):
+    """The engine's own fields keep the engine's order (README): a reorder that only puts them the other way round, with
+    no field of ours after either, moves nothing, applies and writes no field order; its undo applies too."""
+    a, doctype = invoices, INVOICES[entity]
+    art = _inv_add(entity, INV, "zone", 3)[0]
+    swapped = ["total_amount", "outstanding_amount", "paid_amount"]
+    art["steps"] = [_inv_step(entity, _reorder(swapped, INV, "paid_amount", seq=1))]
+    art["inverse"]["steps"] = [_inv_step(entity, _reorder(INV, swapped, "paid_amount", seq=1))]
+    art = _seal(art)
+    before = _inv_engine(a, doctype)
+    assert _run(a, art)[1]["result"]["status"] == "applied"
+    assert _inv_engine(a, doctype) == before and before[1] is None
+    back = _run(a, art, "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert _inv_engine(a, doctype) == before
+
+
+# ------------------------------------------------------------------ #985 item 4 with the trading Blueprint, compiled
+# The real compiler on the trading fixture (as `_compiler`), with both invoices as the fixture has them, minus what this
+# adapter does not build here: `purchase_invoice.invoice_scan` (an attachment), and on the site the invoice relations (the
+# line tables; the compiler keeps them, unchanged, as the line types name them). The site holds the same two definitions (an initial build entity.add of each), with `customer` / `supplier`,
+# `outstanding_amount` and `paid_amount` the engine's own fields.
+NATIVE_PAIR = ["outstanding_amount", "paid_amount"]  # the engine's order
+
+
+def _trading_invoices():
+    bp, _, compile_ = _compiler()
+    for e in bp["entities"]:
+        if e["id"] in INVOICES:
+            e["fields"] = [f for f in e["fields"] if f["type"] != "attachment"]
+    defs = {e["id"]: {k: copy.deepcopy(v) for k, v in e.items() if k != "relations"}
+            for e in bp["entities"] if e["id"] in INVOICES}  # the compiler keeps the relations (the line types name them)
+    return bp, defs, compile_
+
+
+@pytest.fixture
+def trading(monkeypatch):
+    bp, defs, compile_ = _trading_invoices()
+    a = _invoice_site(monkeypatch, defs)
+    return a, bp, compile_
+
+
+def _revise_entity(bp, entity, edit):
+    bp = copy.deepcopy(bp)
+    bp["meta"]["revision"] += 1
+    edit(next(e for e in bp["entities"] if e["id"] == entity)["fields"])
+    return bp
+
+
+def _keys(bp, entity):
+    return [f["id"] for f in next(e for e in bp["entities"] if e["id"] == entity)["fields"]]
+
+
+def _trading_name(a, doctype, key):
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        meta = f.get_meta(doctype)
+        return "custom_" + key if meta.get_field("custom_" + key) is not None else key
+
+
+def _trading_order_ok(a, doctype, keys):
+    """Every Blueprint field on the form in the order the fix promises: the engine's own fields in the engine's order,
+    each other field right after the field the Blueprint puts before it."""
+    names = [_trading_name(a, doctype, k) for k in keys]
+    shown = [n for n in _inv_engine(a, doctype)[0] if n in set(names)]
+    natives = [n for n in names if not n.startswith("custom_")]
+    assert [n for n in shown if n in NATIVE_PAIR] == NATIVE_PAIR, shown
+    for p, k in zip(names, names[1:]):
+        if k not in natives:
+            assert shown.index(k) == shown.index(p) + 1, (p, k, shown)
+    assert shown == engine_backend.with_engine_order(_inv_engine(a, doctype)[0], names, set(natives)), shown
+
+
+def _swap(fs):
+    i, j = [k for k, f in enumerate(fs) if f["id"] in NATIVE_PAIR]
+    fs[i], fs[j] = fs[j], fs[i]
+
+
+def _place(fs, where, new):
+    at = {"before_both": min(k for k, f in enumerate(fs) if f["id"] in NATIVE_PAIR),
+          "after_paid_amount": next(k for k, f in enumerate(fs) if f["id"] == "paid_amount") + 1,
+          "after_outstanding_amount": next(k for k, f in enumerate(fs) if f["id"] == "outstanding_amount") + 1}[where]
+    fs.insert(at, new)
+
+
+PLACES = ["before_both", "after_paid_amount", "after_outstanding_amount"]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+@pytest.mark.parametrize("where", PLACES)
+@pytest.mark.parametrize("swap", [False, True], ids=["add", "swap_and_add"])
+def test_985_item4_trading_compiled_add_and_swap_apply_and_go_back(trading, entity, where, swap):
+    """The compiled field add on each invoice of the trading Blueprint, at each place around the two engine fields, alone
+    and in one change with the swap of the two; then its undo. Before the fix: the add refused at plan, the undo of the
+    swap refused."""
+    a, bp, compile_ = trading
+    doctype = INVOICES[entity]
+    assert _trading_name(a, doctype, "paid_amount") == "paid_amount"
+
+    def edit(fs):
+        if swap:
+            _swap(fs)
+        _place(fs, where, _new("zone"))
+
+    v2 = _revise_entity(bp, entity, edit)
+    art = _compiled(compile_, v2, bp, 1)
+    plan, out = _run(a, art)
+    assert out["ok"] and out["result"]["status"] == "applied", (plan["steps"], out)
+    _trading_order_ok(a, doctype, _keys(v2, entity))
+    back = _run(a, art, "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    _trading_order_ok(a, doctype, _keys(bp, entity))
+    assert "custom_zone" in _inv_engine(a, doctype)[2]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+def test_985_item4_trading_compiled_swap_and_add_with_a_failing_later_step_goes_back_clean(trading, entity, monkeypatch):
+    """Before the fix the inverse reorder was refused in compensation and the site ended `recovery_required`."""
+    a, bp, compile_ = trading
+    doctype = INVOICES[entity]
+
+    def edit(fs):
+        _swap(fs)
+        _place(fs, "after_paid_amount", _new("zone"))
+
+    art = copy.deepcopy(_compiled(compile_, _revise_entity(bp, entity, edit), bp, 1))
+    ptr = f"/entities/{entity}/fields/total_amount"
+
+    def required(before, after_):
+        return {"seq": len(art["steps"]) + 1, "phase": 6, "kind": "field.set_property", "pointer": ptr, "impact": "data_shape",
+                "ddlImpact": "none", "subject": {"kind": "field", "id": "total_amount", "parents": [{"kind": "entity", "id": entity}]},
+                "reversible": True, "params": {"property": "/required", "before": before, "after": after_},
+                "sourceOps": [ptr + "/required"]}
+
+    art["steps"].append(required(False, True))
+    art["inverse"]["steps"] = [dict(required(True, False), seq=1)] + [dict(s, seq=s["seq"] + 1) for s in art["inverse"]["steps"]]
+    art = _seal(art)
+    real = engine_backend.FrappeRuntimeBackend.execute_step
+
+    def fail_last(self, *args, **kwargs):
+        step = next((x for x in args if isinstance(x, dict) and "kind" in x), kwargs.get("step"))
+        if step and step.get("kind") == "field.set_property" and step["params"].get("after") is True:
+            raise engine_backend.FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(engine_backend.FrappeRuntimeBackend, "execute_step", fail_last)
+    _, out = _run(a, art)
+    assert (out["result"]["status"], out["result"]["site"]["state"]) == ("compensated", "ready"), out
+    _trading_order_ok(a, doctype, _keys(bp, entity))
+    assert "custom_zone" in _inv_engine(a, doctype)[2]
+
+
+@pytest.mark.parametrize("entity", list(INVOICES))
+def test_985_item4_trading_compiled_swap_only_moves_no_engine_field_and_places_ours_after_them(trading, entity):
+    """The trading lists have fields of ours after the pair (`notes` and, on the sales invoice, the e-invoicing fields):
+    a change that only swaps the two moves neither, places ours after the field the Blueprint now puts before them (so it
+    writes an order), and its undo applies."""
+    a, bp, compile_ = trading
+    doctype = INVOICES[entity]
+    v2 = _revise_entity(bp, entity, _swap)
+    art = _compiled(compile_, v2, bp, 1)
+    assert [s["kind"] for s in art["steps"]] == ["field.reorder"], art["steps"]
+    _, out = _run(a, art)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    assert _inv_engine(a, doctype)[1] is not None
+    _trading_order_ok(a, doctype, _keys(v2, entity))
+    back = _run(a, art, "rollback")
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    _trading_order_ok(a, doctype, _keys(bp, entity))

@@ -155,8 +155,13 @@ adapter's `artifactSchemaVersions` (a 0.2.0 artifact is refused, `unsupported_co
 row its form layout tool writes), through the guarded property setter writer (`execute_field_order_deployment`: locks, audit,
 baseline, clean refusal, read-back; a `dep_fo_` deployment). That property is not on the public setter path's allowlist and
 no caller argument opens it. Only fields this adapter placed move (`_adapter_placed`); the engine's own fields, layout fields,
-hidden fields and fields made by hand keep their relative order, and a Blueprint order that would move one of them is refused
-(`definition_conflict`). As few of ours move as possible: the longest run of the Blueprint list already in order on the
+hidden fields and fields made by hand keep their relative order. A Blueprint order that would move a hand-made field is refused
+(`definition_conflict`). The engine's own fields are never judged (#985 item 4): they keep the engine's order among
+themselves, and each of ours stays right after the field the Blueprint puts before it, also when two engine fields stand the
+other way round (the trading Blueprint has `paid_amount` before `outstanding_amount` on both invoices, the engine the other
+way); the read-back checks that same list. A change that only asks to move the engine's own fields moves none of them: the form
+keeps the engine's order for them, our fields that follow one are placed after it, and nothing is written when none of
+ours changes place. As few of ours move as possible: the longest run of the Blueprint list already in order on the
 engine stays put, each other one goes right after its Blueprint predecessor (after any hand-made field inserted after that
 one), or right before its successor when it leads; so a plain add moves only the new field. A field of ours that would move
 while a hand-made field is inserted after it (`insert_after`) is refused, never torn off. After the write the engine order
@@ -167,7 +172,7 @@ even when the type has no setter yet): a field order setter that is not the orde
 stored (each stores its place among ours, `fieldOrderSeq`, taken under the writer's locks; a stamp with no place, or two at
 the top place with different values, is refused too): a person's form layout save (before our first write on that type, any
 such save on a type with custom fields writes one), or an older order of ours set again; our stamp with no setter left (a layout reset); or, before any setter, one of our fields with an `insert_after`
-of its own (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
+of its own, read from the engine's field list so an `insert_after` setter counts too (#985 item 5) (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
 type, or one that is not type level, are refused the same way (`definition_conflict`, not retryable). A label edit in the
 form layout tool after our write does not change the setter (the tool writes it only when the order changes).
 A setter equal to our last stamp is not compared with `previousOrder` (#985 H2). A person's move changes the setter, so

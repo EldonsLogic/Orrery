@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Card, Icon, Mark } from '../../ui';
 import { buildBlueprintView } from '../../blueprint/summary';
@@ -40,7 +41,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, locale, decide, canDecide = false }: { view: View; proposal?: ProposalView | null; locale: string; decide?: DecisionPort; canDecide?: boolean }) {
+export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, after }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** Closes the document: where to go once it is read. */ after?: ReactNode }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -60,9 +61,10 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
   }
 
   const p = view.scope === 'all' ? (proposal ?? null) : null;
+  const draftLabel = fromAnswers ? t('fromAnswers') : undefined;
   const badges = (b: Badges) => (
     <>
-      {b.draft ? <StatusMark status="drafted" size={16} /> : null}
+      {b.draft ? <StatusMark status="drafted" size={16} label={draftLabel} /> : null}
       {b.unverified ? <Badge tone="warning" icon={<Icon name="warning" />}>{t('badge.unverified')}</Badge> : null}
     </>
   );
@@ -152,12 +154,12 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
                     <li key={st.n}>
                       <strong className={styles.stepLine}>{t('flows.line', { action: st.action, from: st.from, to: st.to })}</strong>
                       <div className={styles.muted}>{t('flows.by', { who: st.who })}</div>
-                      {st.rules.length > 0 ? <div className={styles.muted}>{list(st.rules)}</div> : null}
+                      {st.rules.length > 0 ? <div className={styles.muted}>{t('flows.when', { conditions: list(st.rules) })}</div> : null}
                       {st.approval ? <div className={styles.muted}>{tm(st.approval)}</div> : null}
                     </li>
                   ))}
                 </ol>
-                <p className={styles.muted}>{t('flows.legend')}</p>
+                <p className={`${styles.muted} ${styles.legend}`}>{t('flows.legend')}</p>
               </Card>
             ))}
           </>
@@ -261,12 +263,13 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
         </p>
         <div className={styles.titleRow}>
           <h1 id="bp-title" className={styles.title}>{t('title')}</h1>
-          <StatusMark status={view.badges.draft ? 'drafted' : 'approved'} />
+          <StatusMark status={view.badges.draft ? 'drafted' : 'approved'} label={view.badges.draft ? draftLabel : undefined} />
           {view.badges.unverified ? <Badge tone="warning" icon={<Icon name="warning" />}>{t('badge.unverified')}</Badge> : null}
         </div>
-        <p className={styles.intro}>{t(view.scope === 'all' ? 'intro' : 'introDept')}</p>
+        <p className={styles.intro}>{t(view.scope === 'all' ? (view.badges.draft ? 'introDraft' : 'intro') : 'introDept')}</p>
         <div className={styles.journey}>
-          <ProgressMarks buildState={view.buildState} size={20} />
+          {/* After the owner's approval of an interview plan nothing has been built or started (WEB-062). */}
+          <ProgressMarks buildState={view.buildState} size={20} started={!(fromAnswers && view.buildState === 'owner_approved')} />
         </div>
         {p ? (
           <dl className={styles.summary}>
@@ -313,6 +316,7 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
           </nav>
         </div>
         <div className={styles.doc}>
+          {view.scope === 'all' ? origins : null}
           {p ? <ModulesSection p={p} n={num(0)} /> : null}
           {p ? <GapsSection p={p} n={num(1)} /> : null}
           {view.sections.map((s, i) => (
@@ -328,6 +332,7 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
             </section>
           ))}
           {p ? <PriceSection p={p} n={num(lead + view.sections.length)} /> : null}
+          {after}
         </div>
       </div>
     </div>

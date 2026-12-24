@@ -1,0 +1,28 @@
+{
+  "version": "0.1.0",
+  "note": {"ar": "قائمتنا الأولى، ولم نراجعها بعد مع أصحاب شركات في هذا القطاع.", "en": "Our first list, not yet checked with owners in this sector."},
+  "sectors": {
+    "trading_distribution": {"needs": [], "mayNotNeed": []},
+    "retail": {
+      "needs": [{"ref": "sales.till", "labels": {"ar": "نقطة البيع", "en": "Till"}}],
+      "mayNotNeed": ["sales_quote", "sales_order", "delivery_note"]
+    },
+    "restaurant": {
+      "needs": [
+        {"ref": "restaurant.menu_recipes", "labels": {"ar": "قائمة الطعام والوصفات", "en": "Menu and recipes"}},
+        {"ref": "restaurant.tables", "labels": {"ar": "الطاولات", "en": "Tables"}},
+        {"ref": "restaurant.kitchen", "labels": {"ar": "المطبخ", "en": "Kitchen"}},
+        {"ref": "sales.till", "labels": {"ar": "نقطة البيع", "en": "Till"}}
+      ],
+      "mayNotNeed": ["sales_quote", "sales_order", "delivery_note", "price_list"]
+    },
+    "services": {
+      "needs": [{"ref": "services.projects_time", "labels": {"ar": "المشاريع وساعات العمل", "en": "Projects and time"}}],
+      "mayNotNeed": ["delivery_note", "purchase_receipt", "stock_transfer"]
+    },
+    "manufacturing": {
+      "needs": [{"ref": "manufacturing.recipes_work_orders", "labels": {"ar": "وصفات الإنتاج وأوامر التشغيل", "en": "Recipes and work orders"}}],
+      "mayNotNeed": []
+    }
+  }
+}

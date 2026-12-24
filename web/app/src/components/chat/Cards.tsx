@@ -123,13 +123,16 @@ export function ClarifyPrompt({ clarifyKey }: { clarifyKey: string }) {
   );
 }
 
-/** Errors and refusals in plain words. The code only picks a known message; it is never shown. */
-export function ChatError({ code }: { code: string }) {
+/** Errors and refusals in plain words. The code only picks a known message; it is never shown. The online demo has two of its own. */
+export function ChatError({ code, demo = false }: { code: string; demo?: boolean }) {
   const t = useTranslations('chat.errors');
+  const td = useTranslations('demo.chat.error');
   const known = ['forbidden', 'rate_limited', 'unavailable', 'invalid_request', 'cancelled', 'timeout'];
   return (
     <Alert tone={code === 'cancelled' ? 'info' : 'danger'} title={t('title')} className={styles.error}>
-      {t.rich(known.includes(code) ? code : 'unknown', { brand })}
+      {demo && (code === 'signed_out' || code === 'daily_limit')
+        ? td.rich(code, { link: (words) => <Link href="/demo/">{words}</Link> })
+        : t.rich(known.includes(code) ? code : 'unknown', { brand })}
     </Alert>
   );
 }

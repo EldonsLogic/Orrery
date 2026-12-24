@@ -1,6 +1,7 @@
 """Put the owner's interview answers into the draft Blueprint (WEB-062). Pure code: no model call, no network.
 
-`instantiate()` takes the company answers; this takes the rest (`draft_input()["interview"]`, without the defaults).
+`instantiate()` takes the company answers; this takes the rest: `usual_settings()`, then what the owner answered
+(`draft_input()["interview"]`, without the defaults).
 Each answer is applied, or returned in `held` for a person: never dropped. Elements are found by id, not by position,
 because `instantiate()` adds and removes elements. Credit notes, stock tracking, delivery notes, purchasing documents and
 the e-invoicing environment are never removed or changed here: tax records and the ledger depend on them.
@@ -87,6 +88,40 @@ def _size_band(bp: dict, v: str) -> None:
     bp["company"]["sizeBand"] = v
 
 
+def _sector(bp: dict, v: str) -> None:
+    """The plan stays the one template we have; `gap_analysis` reads here which parts it does not cover for this business."""
+    bp["company"]["industry"] = v
+
+
+# The names of a document that is not for a company registered for VAT, in both languages.
+_PLAIN_INVOICE = {"Tax invoice": "Invoice", "Tax invoices": "Invoices", "Tax invoice flow": "Invoice flow",
+                  "Reduces a previously issued tax invoice.": "Reduces a previously issued invoice.",
+                  "فاتورة ضريبية": "فاتورة", "الفواتير الضريبية": "الفواتير", "الفاتورة الضريبية": "الفاتورة",
+                  "مسار الفاتورة الضريبية": "مسار الفاتورة"}
+
+
+def _renamed(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _renamed(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_renamed(v) for v in node]
+    return _PLAIN_INVOICE.get(node, node) if isinstance(node, str) else node
+
+
+def _not_registered(bp: dict) -> None:
+    """An owner who said that the company is not registered for VAT: the document is an invoice, and there is no VAT report. The
+    fields, the tax rules and the functions that compute them stay: they are not decided here."""
+    bp["i18n"]["glossary"] = [t for t in bp["i18n"]["glossary"] if t["term"] != "tax_invoice"]
+    for part in ("entities", "workflows", "i18n"):
+        bp[part] = _renamed(bp[part])
+    bp["reports"] = [r for r in bp["reports"] if r["id"] != "vat_summary"]
+    bp["components"] = [c for c in bp["components"] if c["id"] != "reports.vat_summary"]
+    for role in bp["roles"]:
+        home = role.get("homeView", {})
+        if "reports" in home:
+            home["reports"] = [r for r in home["reports"] if r != "vat_summary"]
+
+
 def _hijri(bp: dict, v: bool) -> None:
     bp["compliance"]["hijriDisplay"]["enabled"] = v
 
@@ -104,9 +139,12 @@ def _drop_field(entity: str, field: str) -> Callable:
     return drop
 
 
-def _drop_entity(entity: str) -> Callable:
-    """Remove a document, its lines, its workflow, links to it, rights on it and components nothing else uses."""
+def _drop_entity(entity: str, needed_by: str = "") -> Callable:
+    """Remove a document, its lines, its workflow, links to it, rights on it and components nothing else uses.
+    Held while `needed_by` is in the draft: that document's component requires this one's, so the plan could not be built."""
     def drop(bp: dict) -> None:
+        if any(e["id"] == needed_by for e in bp["entities"]):
+            raise _Held(needed_by)
         gone = {entity, *(r["target"] for r in _get(bp["entities"], entity).get("relations", []))}
         removed = [e for e in bp["entities"] if e["id"] in gone]
         bp["entities"] = [e for e in bp["entities"] if e["id"] not in gone]
@@ -129,6 +167,7 @@ def _drop_finance(bp: dict) -> None:
 
 
 SET: dict[str, Callable] = {
+    "q_sector": _sector,
     "q_size_band": _size_band,
     "q_sales_order_threshold": _limit("large_sales_order_approval", "sales_order_flow", "total_amount"),
     "q_discount_threshold": _limit("discount_approval", "sales_order_flow", "discount_percent"),
@@ -145,21 +184,35 @@ SET: dict[str, Callable] = {
 DROP: dict[str, Callable] = {
     "q_finance_department": _drop_finance,
     "q_quotes": _drop_entity("sales_quote"),
-    "q_price_lists": _drop_entity("price_list"),
+    "q_price_lists": _drop_entity("price_list", needed_by="sales_quote"),
     "q_stock_transfers": _drop_entity("stock_transfer"),
     "q_credit_limits": _drop_field("customer", "credit_limit"),
     "q_reorder_levels": _drop_field("item", "reorder_level"),
+    "q_vat_registered": _not_registered,  # only the owner's own No: "not sure" keeps the tax invoice for a person to check
 }
 # The only answer that matches the template; any other one needs a person.
 KEEP: dict[str, Any] = {"q_credit_notes": True, "q_delivery_notes": True, "q_purchase_orders": True,
                         "q_goods_receipts": True, "q_stock_tracking": True, "q_einvoice_environment": "sandbox"}
 
 
+# Read after the others, whichever was asked first: "no" to price lists depends on the answer about quotes.
+LAST = ("q_price_lists",)
+
+
+def usual_settings(catalog) -> dict:
+    """{question id: usual setting} of the questions answered here, for the ones the owner left to us. The template
+    differs from the interview in one of them (it has reorder levels, the usual setting is No). A setting that names a
+    rule ("all_roles", "country_pack") is not a value: the template and the country pack already follow it."""
+    return {q.id: q.default for q in catalog.questions
+            if q.fills_by == "interview" and q.type != "text" and q.default not in (None, "country_pack")}
+
+
 def apply_answers(blueprint: dict, answers: dict) -> Applied:
-    """Return a new draft with the validated answers ({question id: value}) in it. The input is not modified."""
+    """Return a new draft with the validated answers ({question id: value}) in it. The input is not modified, and the
+    order of the answers makes no difference to the draft."""
     bp, applied, held = copy.deepcopy(blueprint), [], []
-    for qid, value in answers.items():
-        work = copy.deepcopy(bp)
+    for qid in sorted(answers, key=LAST.__contains__):
+        value, work = answers[qid], copy.deepcopy(bp)
         try:
             if qid in SET:
                 SET[qid](work, value)
@@ -173,4 +226,4 @@ def apply_answers(blueprint: dict, answers: dict) -> Applied:
             continue
         bp = work
         applied.append(qid)
-    return Applied(bp, tuple(applied), tuple(held))
+    return Applied(bp, tuple(q for q in answers if q in applied), tuple(q for q in answers if q in held))

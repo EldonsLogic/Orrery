@@ -259,6 +259,38 @@ describe('createAguiPort', () => {
     await busy.settled();
     expect(busy.got).toEqual([{ type: 'run_error', code: 'unavailable' }]);
   });
+  it('names two refusals of the online demo, which sends no token, and changes none elsewhere (WEB-062)', async () => {
+    const refused = async (status: number, code: string, extra = {}) => {
+      const { port, got, settled } = setup(async () => new Response(JSON.stringify({ error: { code } }), { status, headers: { 'retry-after': '300' } }), extra);
+      port.send({ text: 'x', mode: 'ask' });
+      await settled();
+      return got;
+    };
+    const online = { getToken: undefined };
+    expect(await refused(401, 'signed_out', online)).toEqual([{ type: 'run_error', code: 'signed_out' }]);
+    expect(await refused(429, 'daily_limit', online)).toEqual([{ type: 'run_error', code: 'daily_limit' }]); // no wait of minutes for a limit of a day
+    expect(await refused(429, 'busy', online)).toEqual([{ type: 'run_error', code: 'rate_limited', retryAfter: 300 }]);
+    expect(await refused(401, 'signed_out')).toEqual([{ type: 'run_error', code: 'forbidden' }]);
+    expect(await refused(429, 'daily_limit')).toEqual([{ type: 'run_error', code: 'rate_limited', retryAfter: 300 }]);
+  });
+  it('in the online demo names the latest reply that was shown whole, and no reply that was stopped or cut off (WEB-062)', async () => {
+    const say = (id: string, whole = true) => [frame(started), frame({ type: 'TEXT_MESSAGE_START', messageId: id }), frame({ type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: 'hi' }), ...(whole ? [frame({ type: 'TEXT_MESSAGE_END', messageId: id }), frame(finished)] : [])];
+    const answers = [say('m-1'), say('m-2', false), null, say('m-4'), say('m-5')];
+    const { port, f, got } = setup(
+      (_u, init) => {
+        const next = answers.shift();
+        return next ? Promise.resolve(sseResponse(next)) : new Promise((_r, no) => init.signal!.addEventListener('abort', () => no(init.signal!.reason)));
+      },
+      { getToken: undefined, lastShown: () => 'm-0', newId: () => RUN },
+    );
+    for (const ends of [1, 2, 3, 4, 5]) {
+      port.send({ text: 'x', mode: 'ask' });
+      await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(ends));
+      if (ends === 3) port.cancel();
+      await vi.waitFor(() => expect(got.filter((e) => e.type === 'run_finished' || e.type === 'run_error')).toHaveLength(ends));
+    }
+    expect(f.mock.calls.map(([, init]) => JSON.parse(init.body as string).threadId)).toEqual(['m-0', 'm-1', 'm-1', 'm-1', 'm-4']);
+  });
   it('does not replay after a network failure or a mid-stream drop', async () => {
     const net = setup(async () => {
       throw new TypeError('network');

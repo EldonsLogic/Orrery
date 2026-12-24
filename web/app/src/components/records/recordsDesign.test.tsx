@@ -45,6 +45,11 @@ describe('records list', () => {
     expect(en).toMatch(/<ul[^>]*data-layout="cards"/);
     expect(en.match(/href="\/records\/sales_order\/SO-00002\/"/g)!.length).toBeGreaterThanOrEqual(2);
   });
+  it('names the amount on a card only when there is one', () => {
+    const [first, second] = D.rows.customer!;
+    const cards = render('en', <RecordList data={{ ...D, rows: { ...D.rows, customer: [first!, { ...second!, credit_limit: undefined }] } }} entityId="customer" caller={owner} />).split('data-layout="cards"')[1]!;
+    expect(cards.match(/<li>.*?<\/li>/g)!.map((c) => c.includes('Credit limit'))).toEqual([true, false]);
+  });
   it('marks the sorted column for assistive technology', () => {
     const sorted = render('en', <RecordList data={D} entityId="sales_order" caller={owner} initialQuery={{ sort: { field: 'total_amount', direction: 'desc' } }} />);
     expect(sorted).toContain('aria-sort="descending"');

@@ -3,7 +3,8 @@ import { cx } from './cx';
 import { Spinner } from './Spinner';
 import styles from './Button.module.css';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
+/** `dangerQuiet` is for a destructive choice that stands beside the main one. */
+export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'dangerQuiet' | 'ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export type ButtonProps = ComponentPropsWithRef<'button'> & {

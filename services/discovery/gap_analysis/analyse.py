@@ -306,12 +306,15 @@ def _evidence(pointer: str, item: dict, match: dict | None) -> list[dict]:
     return ev
 
 
-def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
+def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: Any = ()) -> dict:
     """Compare a Blueprint draft with the library.
 
     `library` is a `registry.Registry` or a list of raw manifest dicts (admitted through the registry; anything
     that fails admission provides nothing and is counted in `summary.library_entries_rejected`).
     `environment` is "sandbox" or "production" (any other value makes every component ineligible).
+    `needs` ({"ref": component id, "labels"}) are parts this kind of business needs beside what the Blueprint holds
+    (WEB-062, `sector_needs.json`). Each is a component requirement like a binding: missing, it becomes a component request.
+    One with `"listed": False` stands for a kind of business we have no list for: it stays open for a person and is no request.
     Returns a JSON-safe dict; same input, same output, byte for byte.
     """
     bp = blueprint if isinstance(blueprint, dict) else {}
@@ -348,6 +351,10 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
         cands = lib.component_candidates(cid)
         add("component", cid, f"/components/{_index(bp, 'components', cid)}", b, cands, [("component", cid)],
             _reason("component_unknown", component=cid))
+    for need in needs:
+        if need.get("listed") is not False and need["ref"] not in ctx.bindings:
+            add("component", need["ref"], "/company/industry", need, lib.component_candidates(need["ref"]),
+                [("component", need["ref"])], _reason("component_unknown", component=need["ref"]))
     # 3. entities, workflows, reports: an artifact of the same type and id must be provided
     for coll, atype in (("entities", "entity"), ("workflows", "workflow"), ("reports", "report")):
         seen = set()
@@ -367,10 +374,11 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
         cands = [(cid, ver, cap) for cid, ver in lib.reg.provides(cap)]
         add(kind, cap, pointer, item, cands, [(kind, cap)], _reason("no_provider", ref=cap))
 
-    def add_na(kind: str, ref: str, pointer: str):
-        reason = _reason("area_not_mapped", area=kind)  # params keep the kind id; the labels name the translated kind
-        reason["labels"] = {lg: render("gap.reason.area_not_mapped", {"area": render(f"gap.kind.{kind}", None, lg)}, lg)
-                            for lg in ("ar", "en")}
+    def add_na(kind: str, ref: str, pointer: str, reason: dict | None = None):
+        if reason is None:
+            reason = _reason("area_not_mapped", area=kind)  # params keep the kind id; the labels name the translated kind
+            reason["labels"] = {lg: render("gap.reason.area_not_mapped", {"area": render(f"gap.kind.{kind}", None, lg)}, lg)
+                                for lg in ("ar", "en")}
         reqs.append({
             "id": f"{kind}:{ref}", "kind": kind, "kind_key": f"gap.kind.{kind}", "kind_labels": _lab(f"gap.kind.{kind}"),
             "ref": ref, "subject_labels": {}, "status": "not_analysed", "status_key": "gap.status.not_analysed",
@@ -378,6 +386,9 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
             "match": None, "alternatives": [], "evidence": [{"kind": "blueprint", "id": pointer}],
         })
 
+    for need in needs:
+        if need.get("listed") is False:
+            add_na("component", need["ref"], "/company/industry", _reason("needs_not_listed"))
     ints = bp.get("integrations")
     seen_caps: set = set()
     for i, it in enumerate(ints if isinstance(ints, list) else []):

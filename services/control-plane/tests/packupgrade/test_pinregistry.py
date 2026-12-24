@@ -6,8 +6,9 @@ import pytest
 
 from packpublish.canon import canonical, digest
 from packpublish.fakes import FakeAuditStore, FakeTrustedSigners
-from packupgrade.fakes import FakeIndexHistory, FakePinStore
-from packupgrade.pinregistry import PinRegistry
+from packupgrade import action_statement
+from packupgrade.fakes import FakeIndexHistory, FakePinStore, FakeStepUps, FakeUpgradeStore
+from packupgrade.pinregistry import PinRegistry, schedule_move_key
 from pu_support import D1, D2, D3, FDR, OTHER, T0, index
 
 SVC = {"kind": "service", "subject": "svc:pack-scheduler", "tokenId": "tok:svc-01"}
@@ -31,9 +32,11 @@ class Reg:
         self.audit = FakeAuditStore()
         self.index = FakeIndexHistory({("SA", 3): idx(3)})
         self.store = FakePinStore()
+        self.schedules, self.stepups = FakeUpgradeStore(), FakeStepUps()
         self.reg = PinRegistry(store=self.store, index=self.index, audit=self.audit,
                                trusted=FakeTrustedSigners({}, {FDR: "EldonsLogic"}), key_env="production",
-                               scheduler_subjects={"svc:pack-scheduler"}, clock=lambda: self.now)
+                               scheduler_subjects={"svc:pack-scheduler"}, clock=lambda: self.now,
+                               schedules=self.schedules, stepups=self.stepups)
         assert self.reg.raise_floor("req:floor-1", country="SA", min_index_seq=3, actor=FOUNDER)["status"] == "written"
         for t, cohort in (("tenant-c1", "canary"), ("tenant-g1", "general")):
             sched = SCHED if cohort == "canary" else None
@@ -47,6 +50,19 @@ class Reg:
                                       actor=actor, approval=approval, expected_version=expected)
 
     def back(self, rid, tenant="tenant-c1", to="0.2.0", expected="0.3.0", approval=ROLLBACK):
+        """With the approval stored for SCHED and the registry's own record, as if that schedule had moved the tenant
+        from `to` to `expected`."""
+        pin = self.store.pins[(tenant, "SA")]
+        self.store.schedule_moves[schedule_move_key(SCHED, tenant, "SA")] = {
+            "fromVersion": to, "toVersion": expected, "contentDigest": pin["contentDigest"], "pinSeq": pin["pinSeq"],
+            "fromSeq": 1}
+        statement = action_statement("rollback", SCHED, "req:rb-given", reasonRef="reason:rb-01", approvalRef="appr:rb-01")
+        self.stepups.add("stepup:rb-01", FDR, "2030-03-17T17:46:40Z")
+        assert self.stepups.consume("stepup:rb-01", FDR, statement)
+        self.schedules.schedules[SCHED] = {
+            "id": SCHED, "countryCode": "SA", "targetVersion": expected, "contentDigest": CD.get(expected),
+            "state": "rolling_back", "moves": {tenant: {"status": "moved", "fromVersion": to}},
+            "rollback": {**ROLLBACK, "requestId": "req:rb-given"}}
         return self.reg.rollback(rid, tenant_id=tenant, country="SA", to_version=to, expected_version=expected,
                                  schedule_ref=SCHED, approval=approval, actor=FOUNDER)
 

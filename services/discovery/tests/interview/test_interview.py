@@ -51,6 +51,7 @@ def test_english_happy_path_to_ready_draft(catalog):
     s = iv.start("s1", "en")
     assert iv.prompt(s).qid == "q_company_name" and "legal name" in iv.prompt(s).text
     iv.answer(s, NAME_TEXT)
+    iv.answer(s, "wholesale")
     iv.answer(s, "Saudi Arabia")
     iv.answer(s, "I don't know")   # languages: default used
     assert "q_languages" in s.answers and s.answers["q_languages"]["status"] == "default"
@@ -80,11 +81,53 @@ def test_deterministic_parsing_needs_no_model(catalog):
     assert s.port_calls == 0
 
 
+@pytest.mark.parametrize("qid,texts,stored", [
+    ("q_vat_registered", ("ok, dunno", "yes dunno when", "no dunno", "no comment", "لا علم لي", "لا نعرف", "مش فاهم", "مش فاهمة", "مو فاهم",
+                          "مش دلوقتي"), None),
+    ("q_vat_registered", ("yes?", "ok?", "no?", "is it yes", "نعم؟", "أيوه؟", "لا؟", "صح؟"), None),  # a question
+    ("q_vat_registered", ("not correct", "not ok", "isn't correct", "not so sure", "yes, not really", "yes not yet", "not really",
+                          "not no", "مش صح", "مو صح", "مش صحيح", "مو صحيحة", "مش مظبوط", "غير صحيح", "غير اكيد"), None),
+    ("q_vat_registered", ("not exactly", "مش بالضبط", "مش اوي", "مو كثير", "مش دايما", "ليه لا", "ليش لا", "maybe yes", "yes maybe",
+                          "maybe no", "ربما نعم", "يمكن لا", "no problem", "no preference", "لا مشكلة", "مش مهم", "لا يهم",
+                          "لا بأس", "لا شك", "لا أفهم"), None),
+    ("q_sales_approver", ("not the owner", "it's not the owner", "the owner does not approve orders", "مش المالك", "ليس المالك",
+                          "المالك لا يوافق على الطلبات", "is it the owner?"), None),
+    ("q_vat_filing", ("not monthly", "we don't file monthly", "مو شهري", "monthly is not right"), None),
+    ("q_country", ("Do you support Egypt?", "do you support Egypt", "هل تدعمون مصر؟", "We are not in Egypt", "لا نعمل في مصر"), None),
+    ("q_default_unit", ("not by carton", "ما نبيع بالكرتون"), None),
+    # answers that hold such a word and still say it
+    ("q_vat_registered", ("yes", "yes we do", "ok", "نعم عندنا", "ايوه دلوقتي", "yes registered", "sure, why not", "yes of course",
+                          "نعم مسجلين", "اكيد طبعا", "I think yes"), True),
+    ("q_vat_registered", ("no", "no we don't", "مش مسجلين", "احنا مش مسجلين", "مو مسجلين", "حاليا لا", "no, not really", "no not yet",
+                          "no thanks", "لا شكرا", "مش حاليا", "مش عندنا", "لا نستخدمها"), False),
+    ("q_country", ("Egypt", "in Egypt", "not only Egypt", "مش مصر بس", "Egypt, not Dubai", "Egypt not Dubai", "not big, in Egypt",
+                   "We don't sell outside Egypt", "لا نعمل إلا في مصر", "We are in Egypt, is that ok?", "Egypt. Do you support it?", "Not Just Tiles, Egypt"), "eg"),
+    ("q_default_unit", ("by cartons", "أكثر ما نبيع بالكرتون"), "carton"),
+    ("q_sales_approver", ("the owner", "the owner, not me", "no, the owner", "لا، المالك"), "owner")])
+def test_a_short_answer_that_does_not_say_it_is_asked_again(catalog, qid, texts, stored):
+    for text in texts:
+        iv = Interviewer(catalog)
+        s = iv.start("s")
+        iv.answer(s, text, qid=qid)
+        got = s.answers.get(qid)
+        assert (got and (got["status"], *got["values"].values())) == (stored is not None and ("confirmed", stored) or None), text
+
+
+@pytest.mark.parametrize("name", ["Dunno Coffee", "No Comment Trading", "مش فاهم كافيه", "Not Monthly LLC"])
+def test_a_company_name_that_holds_such_words_is_taken(catalog, name):
+    iv = Interviewer(catalog, FakePort(lambda r: {"values": {"name_en": r["untrusted_text"], "name_ar": r["untrusted_text"]}}))
+    s = iv.start("s")
+    iv.answer(s, name)
+    assert s.answers["q_company_name"]["values"]["name_en"] == name
+
+
 def test_arabic_input_and_arabic_prompts(catalog):
     iv = Interviewer(catalog, name_port())
     s = iv.start("ar1", "ar")
     assert iv.prompt(s).language == "ar" and "الاسم" in iv.prompt(s).text
     iv.answer(s, "شركة النور للتجارة / Al Noor Trading Co.")
+    assert iv.prompt(s).qid == "q_sector"
+    iv.answer(s, "جملة")
     assert iv.prompt(s).qid == "q_country"
     iv.answer(s, "المملكة العربية السعودية")
     assert s.answers["q_country"]["values"] == {"country": "sa"}
@@ -319,6 +362,7 @@ def test_resume_from_json_continues_identically(catalog):
     iv = Interviewer(catalog, name_port())
     s = iv.start("rs", "ar")
     iv.answer(s, NAME_TEXT)
+    iv.answer(s, "جملة")
     iv.answer(s, "الإمارات العربية المتحدة")
     store = InMemoryStore()
     store.save(s)

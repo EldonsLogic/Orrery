@@ -30,7 +30,7 @@ class Outbound:
     locale: str
     text: str
     link: str
-    address: str  # opaque delivery address from the binding (device or sealed number reference)
+    address: str  # the address itself: push endpoint or E.164 number
     idempotency_key: str | None = None  # the attempt id; a real adapter passes it to the provider to de-duplicate
 
 
@@ -67,6 +67,6 @@ class Binding:
 @dataclass(frozen=True)
 class Delivery:
     channel: str
-    status: str  # "sent" | "refused"
+    status: str  # "sent" | "refused" | "unknown"
     reason: str | None = None
     message_id: str | None = None

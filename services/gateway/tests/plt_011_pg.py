@@ -23,7 +23,7 @@ if str(GATEWAY_PARENT) not in sys.path:
 
 from gateway import Attribution, BudgetLayer, BudgetPolicy, BudgetRefusedError, PostgresBudgetStore  # noqa: E402
 
-MIGRATION = GATEWAY_PARENT / "gateway" / "migrations" / "0001_budget_store.sql"
+MIGRATIONS = sorted((GATEWAY_PARENT / "gateway" / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
 TABLES = ("layer", "platform_overrun", "hold", "hold_layer", "attribution")
 
 
@@ -55,7 +55,8 @@ class Database:
         self.name = f"plt011_{secrets.token_hex(6)}"
         self.user, self.password = f"{self.name}_gw", secrets.token_hex(16)
         self.admin(f"CREATE DATABASE {self.name}", database="postgres")
-        self.admin(MIGRATION.read_text(encoding="utf-8"), script=True)
+        for migration in MIGRATIONS:
+            self.admin(migration.read_text(encoding="utf-8"), script=True)
         self.admin("INSERT INTO gateway_budget.store_region (region) VALUES ('r1')")
         self.admin(f"CREATE ROLE {self.user} LOGIN PASSWORD '{self.password}' IN ROLE gateway_budget_runtime")
         self.admin(f"GRANT CONNECT ON DATABASE {self.name} TO {self.user}")
@@ -137,14 +138,14 @@ class Database:
 class LayerLock:
     """Another transaction holding one layer row, to stop a gateway statement in the middle."""
 
-    def __init__(self, db: Database, kind: str) -> None:
-        self._db, self._kind = db, kind
+    def __init__(self, db: Database, kind: str, sql: str | None = None) -> None:
+        self._db = db
+        self._sql = sql or f"SELECT FROM gateway_budget.layer WHERE kind = '{kind}' FOR UPDATE"
         self._loop = asyncio.new_event_loop()
 
     def __enter__(self) -> "LayerLock":
         self._conn = self._loop.run_until_complete(self._db.connect())
-        self._loop.run_until_complete(self._conn.execute(
-            f"BEGIN; SELECT FROM gateway_budget.layer WHERE kind = '{self._kind}' FOR UPDATE"))
+        self._loop.run_until_complete(self._conn.execute(f"BEGIN; {self._sql}"))
         return self
 
     def __exit__(self, *exc) -> None:
@@ -245,12 +246,17 @@ def _work(spec: dict) -> None:
     elif spec["job"] == "one_call":  # the parent kills this process at a chosen step
         hold = store.reserve(tenant, layers, cost_micro_usd=10, tokens=1, attribution=who, ttl_s=600)
         say("reserved")
-        sys.stdin.readline()
-        if spec["end"] == "commit":
-            store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=10, tokens=1)
-        else:
-            store.release(hold.hold_id, tenant_id=tenant)
-        say("ended")
+        for step in spec.get("steps", [spec.get("end")]):
+            sys.stdin.readline()
+            if step == "mark":
+                store.mark_sent(hold.hold_id, tenant_id=tenant)
+                say("marked")
+                continue
+            if step == "commit":
+                store.commit(hold.hold_id, tenant_id=tenant, cost_micro_usd=spec.get("cost", 10), tokens=1)
+            else:
+                store.release(hold.hold_id, tenant_id=tenant)
+            say("ended")
         sys.stdin.readline()
 
 

@@ -6,12 +6,12 @@ catalogue, whatever the layout needs and the record does not say. Nothing is ass
 is computed here (ADR-0031):
 
 * the four special-case flags, the recipient's registration and the supply date come only from the
-  invoice fields below; a blank or unknown value is "not stated" and is refused. The engine has no
-  such fields of its own, so every UAE invoice is refused until they are installed;
+  invoice fields of ``uae_invoice_facts``; a blank or unknown value is "not stated" and is refused;
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;
 * the TRN pattern and the standard VAT rate come from the AE country pack. The pack carries no
-  rate yet, so an invoice with a standard-rated line is refused until it does;
+  rate (packs hold no dated values, Q-657; ADR-0142 point 3 is open), so an invoice with a
+  standard-rated line is refused;
 * outside dev and test the pack's status must be one the pack loader accepts in production, and its
   ``templateRef`` must name this layout: that reference is the release switch of ADR-0125 item 6.
 """
@@ -35,6 +35,10 @@ from .bilingual_tax_invoice import (
 )
 from .brand_tokens import BrandingError
 from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
+# Sales Invoice fields that state what Art. 59 needs and the engine does not hold, installed and
+# defaulted by ``uae_invoice_facts`` (ADR-0142). Each answer is the text "Yes" or "No" with a blank
+# option, never a tick box. The page reads the stored answer and never fills a default.
+from .uae_invoice_facts import BUYER_REGISTERED_FIELD, FLAG_FIELDS, SUPPLY_DATE_FIELD, print_blockers
 from .uae_tax_invoice import (
     KIND,
     UaeTaxInvoiceRefused,
@@ -52,17 +56,6 @@ _AE_PACK = Path("components/compliance/country_pack/packs/ae/0.1.0/pack.json")
 _PRODUCTION_STATUSES = frozenset({"certified", "regulated"})
 _COMPONENTS_ROOT_VAR = "PLATFORM_COMPONENTS_ROOT"  # as in change_engine.compliance
 
-# Sales Invoice fields that state what Art. 59 needs and the engine does not hold. Each answer is
-# the text "Yes" or "No" with a blank default, never a tick box: an unticked box cannot be told
-# from a question nobody answered.
-SUPPLY_DATE_FIELD = "custom_supply_date"
-BUYER_REGISTERED_FIELD = "custom_buyer_vat_registered"
-FLAG_FIELDS = {
-    "reverse_charge": "custom_uae_reverse_charge",
-    "raised_by_buyer": "custom_uae_raised_by_buyer",
-    "agent_supply": "custom_uae_agent_supply",
-    "implementing_state_supply": "custom_uae_implementing_state_supply",
-}
 _ANSWERS = {"Yes": True, "No": False}
 # Markup an editor leaves around words. Any other tag (an image, a table) is content of its own.
 _TEXT_TAG_RE = re.compile(r"</?(?:div|p|br|span|b|strong|i|em|u)\b[^>]*>", re.IGNORECASE)
@@ -216,8 +209,17 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any]) -> dict[str, Any]:
         **{flag: answer(field) for flag, field in FLAG_FIELDS.items()},
     }
     if isinstance(invoice.get("buyer"), Mapping):
-        payload["buyer"] = {**_party(invoice["buyer"]),
-                            "vat_registered": answer(BUYER_REGISTERED_FIELD)}
+        buyer = _party(invoice["buyer"])
+        registered = answer(BUYER_REGISTERED_FIELD)
+        # Only the TRN the posted invoice carries: never the customer record's, read at print time
+        # (ADR-0142 point 8). Posting checked it against the stated registration.
+        trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
+        country = str(buyer["address"].get("country_code") or "")
+        if registered is False and country not in ("", "AE"):
+            # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
+            # blank country is not abroad, as at posting: the number stays and the page refuses it.
+            trn = None
+        payload["buyer"] = {**buyer, "vat_number": trn, "vat_registered": registered}
     return payload
 
 
@@ -283,6 +285,9 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_item_discount_unsupported")
     if payload["totals"].get("apply_discount_on") == "Grand Total":
         codes.append("uae_discount_after_vat_unsupported")
+    # An advance or several deliveries: refused until the lawyer says which dates to show; the draft
+    # is warned by the same test (``uae_invoice_facts.print_blockers``).
+    codes += print_blockers(doc)
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")

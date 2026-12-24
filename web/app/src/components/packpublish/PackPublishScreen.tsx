@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button } from '../../ui';
 import { useConsole } from '../console/ConsoleProvider';
@@ -28,6 +28,20 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
   const allowed = session.status === 'ready' && can(session.roles, 'factory.view');
   const [load, setLoad] = useState<'loading' | ListResult>('loading');
   const [selected, setSelected] = useState<string | null>(null);
+  // On a phone the open item replaces the list, so "Back" puts focus on the row it was opened from, or on the title if the row is gone.
+  const opened = useRef<HTMLButtonElement | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const row = opened.current;
+    if (selected !== null || !row) return;
+    opened.current = null;
+    (row.isConnected ? row : title.current)?.focus();
+  }, [selected]);
+  // A reload that fails, or no longer lists the open item, removes the detail that held focus.
+  useEffect(() => {
+    if (selected === null || load === 'loading' || (load.ok && load.drafts.some((x) => x.id === selected))) return;
+    if (document.activeElement === document.body) title.current?.focus();
+  }, [load, selected]);
 
   // Only the newest list call may set state, and none starts or lands after cleanup (also for reloads from a button or onDone).
   const loader = useMemo(() => createReloader(() => port.list(), setLoad), [port]);
@@ -48,7 +62,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
       return (
         <Alert tone="danger" title={t('error.title')}>
           <p>{te.has(load.code) ? te(load.code) : te('other')}</p>
-          <Button variant="secondary" onClick={() => { setLoad('loading'); reload(); }}>{t('error.retry')}</Button>
+          <Button variant="secondary" onClick={() => { title.current?.focus(); setLoad('loading'); reload(); }}>{t('error.retry')}</Button>
         </Alert>
       );
     const open = load.drafts.find((d) => d.id === selected) ?? null;
@@ -63,7 +77,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
                 const stage = stageOf(d);
                 return (
                   <li key={d.id}>
-                    <button type="button" className={styles.item} aria-current={d.id === selected ? 'true' : undefined} onClick={() => setSelected(d.id)}>
+                    <button type="button" className={styles.item} aria-current={d.id === selected ? 'true' : undefined} ref={(el) => { if (el && d.id === selected) opened.current = el; }} onClick={() => setSelected(d.id)}>
                       <span className={styles.itemTop}>
                         <span className={styles.itemTitle}>{t(`countries.${d.country}`)}</span>
                         <bdi dir="ltr" className={styles.code}>{plainText(d.version, 40)}</bdi>
@@ -81,7 +95,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
         <div className={styles.detailPane}>
           {open ? (
             <>
-              <Button variant="ghost" className={styles.back} onClick={() => setSelected(null)}>{t('detail.back')}</Button>
+              <Button autoFocus variant="ghost" className={styles.back} onClick={() => setSelected(null)}>{t('detail.back')}</Button>
               <PackDetail key={open.id} draft={open} me={load.me} port={port} locale={locale} onDone={() => reload()} />
             </>
           ) : (
@@ -94,7 +108,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
 
   return (
     <section className={styles.screen} aria-labelledby="packs-h">
-      <h1 id="packs-h">{t('title')}</h1>
+      <h1 id="packs-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
       <Alert tone="info">{t('sampleNote')}</Alert>
       {body()}

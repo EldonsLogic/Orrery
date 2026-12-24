@@ -2,10 +2,12 @@
 
 Design: ADR-0053 decision 4 (Proposed), docs/architecture/model-gateway.md section 3.3, binding contract
 contracts/model-call.md section 6. A call reserves its estimated cost on every budget layer at once (all or
-none), then commits the actual cost or releases the hold. Each hold ends exactly once; an open hold past its
-TTL is released by `sweep`. A commit above the hold, or after a TTL release, is an overrun: it is committed,
-alerted, and refuses later reservations only on layers actually over their cap. On the shared platform layer
-another tenant's overrun never counts against a tenant (contract section 6.4).
+none), then commits the actual cost or releases the hold. Each hold ends exactly once. Before the provider is called the
+gateway marks the hold sent (`mark_sent`); if the mark fails, nothing is sent. Past its TTL a hold that was never sent
+ends free, and a sent one keeps counting at its estimate until a commit corrects it to the actual cost or `sweep`
+charges the estimate once (Q-923, partner 2026-12-20, option A). A commit above the hold, or after a TTL release, is
+an overrun: it is committed, alerted, and refuses later reservations only on layers actually over their cap. On the
+shared platform layer another tenant's overrun never counts against a tenant (contract section 6.4).
 
 The durable regional store is `budget_postgres.PostgresBudgetStore` (ADR-0138); `LocalBudgetStore` is in-process and
 for tests and single-process use only. `RegionalBudgetStores` picks the store for a tenant's region and fails closed.
@@ -101,11 +103,18 @@ class BudgetStore(ABC):
         """Commit the actual cost once. Raises `HoldNotFound` for an unknown, ended, pruned or other tenant's hold."""
 
     @abstractmethod
+    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+        """Record durably that the call of this open hold is about to be sent, before the provider is called. A
+        repeat is harmless. Raises `HoldNotFound` for a hold that may not be sent (ended, past its TTL and never
+        marked, or another tenant's), and `BudgetStoreUnavailable` when the mark is not known to have landed: in
+        both cases the provider must not be called."""
+
+    @abstractmethod
     def charge_unreserved(self, tenant_id: str, layers: tuple[BudgetLayer, ...], *, cost_micro_usd: int,
                           tokens: int, attribution: Attribution, late: bool = False) -> CommitOutcome:
-        """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or a late reply whose
-        TTL-released hold was pruned, `late=True`): no cap check, the whole amount is overrun over a zero hold, so
-        later reservations see it."""
+        """Commit spend that had no hold (a zero-estimate `code` call that reported usage, or, with `late=True`,
+        what a late reply exceeds the estimate by after its hold was charged at its TTL and pruned): no cap check, the
+        whole amount is overrun over a zero hold, so later reservations see it."""
 
     @abstractmethod
     def release(self, hold_id: str, *, tenant_id: str) -> bool:
@@ -119,7 +128,9 @@ class BudgetStore(ABC):
         dimension has no cap."""
 
     @abstractmethod
-    def sweep(self) -> tuple[str, ...]: ...
+    def sweep(self) -> tuple[str, ...]:
+        """End holds past their TTL: an unsent one ends free, a sent one is charged its estimate once. Returns their
+        ids. Caps do not depend on it: a sent hold counts at its estimate until it is charged or committed."""
 
     @abstractmethod
     def attribution(self, tenant_id: str) -> AttributionSummary: ...
@@ -152,7 +163,10 @@ class _HoldState:
     keys: tuple[tuple[str, ...], ...]
     policies: tuple[BudgetPolicy, ...]
     attribution: Attribution
-    state: str = "open"  # open -> committed | released (-> committed once, late), then dropped
+    # open -> committed | released (TTL, never sent) | charged (TTL, sent: estimate counted as spent); a released or
+    # charged hold can still take one late commit, then it is dropped.
+    state: str = "open"
+    sent: bool = False
 
 
 def _layer_key(tenant_id: str, layer: BudgetLayer) -> tuple[str, ...]:
@@ -170,10 +184,10 @@ def _add(bucket: dict[str, list[int]], key: str | None, cost: int, tokens: int) 
 class LocalBudgetStore(BudgetStore):
     """Thread-safe in-process store. Holds and counters die with the process: not a durable store.
 
-    A hold released by the TTL sweep is kept so a late reply can still be committed (as an overrun), but only for
-    `released_retention_s` and at most `max_released_holds` of them, oldest pruned first. Both are memory bounds for
-    this in-process store, not a contract value; a late commit after pruning gets `HoldNotFound`, and the router then
-    charges it unreserved (still an overrun, still alerted).
+    A hold ended at its TTL (released, or charged its estimate) is kept so a late reply can still be committed, but
+    only for `released_retention_s` and at most `max_released_holds` of them, oldest pruned first. Both are memory
+    bounds for this in-process store, not a contract value; a late commit after pruning gets `HoldNotFound`, and the
+    router then charges what the cost exceeds the estimate by (an overrun, alerted).
     """
 
     def __init__(self, *, clock: Callable[[], float] = time.monotonic, released_retention_s: float = 3600.0,
@@ -189,7 +203,8 @@ class LocalBudgetStore(BudgetStore):
         self._holds: dict[str, _HoldState] = {}
         self._expiries: list[tuple[float, int, str]] = []  # (expires_at, seq, hold_id) of holds with a TTL
         self._ttl_open = 0  # open holds with a TTL, i.e. live entries in `_expiries`
-        self._released: OrderedDict[str, float] = OrderedDict()  # TTL-released hold id -> released at, oldest first
+        self._released: OrderedDict[str, float] = OrderedDict()  # TTL-ended hold id -> ended at, oldest first
+        self._overdue: dict[str, None] = {}  # sent holds past their TTL, charged by the next explicit `sweep`
         self._retention_s = released_retention_s
         self._max_released = max_released_holds
         self._committed: dict[str, dict[str, dict[str, list[int]]]] = {}
@@ -262,45 +277,62 @@ class LocalBudgetStore(BudgetStore):
                             tuple(layer.policy for layer in layers), attribution,
                             state="released" if late else "open")  # a zero hold: nothing held to end
             self._holds[hs.hold.hold_id] = hs
-            return self._commit_locked(hs, cost_micro_usd, tokens)
+            return self._commit_locked(hs, cost_micro_usd, tokens, self._clock())
+
+    def mark_sent(self, hold_id: str, *, tenant_id: str) -> None:
+        with self._lock:
+            self._sweep_locked(self._clock())  # an unsent hold past its TTL is released first, so it is refused
+            hs = self._holds.get(hold_id)
+            if hs is None or hs.state != "open" or hs.hold.tenant_id != tenant_id:
+                raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
+            hs.sent = True
 
     def commit(self, hold_id: str, *, tenant_id: str, cost_micro_usd: int, tokens: int) -> CommitOutcome:
         require_non_negative_int("cost_micro_usd", cost_micro_usd)  # never a float
         require_non_negative_int("tokens", tokens)
         with self._lock:
-            self._sweep_locked(self._clock())  # a hold past its TTL is released before its commit is judged
+            now = self._clock()
+            self._sweep_locked(now)  # an unsent hold past its TTL is released before its commit is judged
             hs = self._holds.get(hold_id)
             # Checked before any state change; the same error for unknown, ended and other-tenant holds.
-            if hs is None or hs.state not in ("open", "released") or hs.hold.tenant_id != tenant_id:
+            if hs is None or hs.state not in ("open", "released", "charged") or hs.hold.tenant_id != tenant_id:
                 raise HoldNotFound("hold is unknown, already ended, or not this tenant's")
-            return self._commit_locked(hs, cost_micro_usd, tokens)
+            return self._commit_locked(hs, cost_micro_usd, tokens, now)
 
-    def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int) -> CommitOutcome:
-        hold_id = hs.hold.hold_id
-        late = hs.state == "released"  # released by the TTL sweep: the whole cost is overrun
+    def _commit_locked(self, hs: _HoldState, cost_micro_usd: int, tokens: int, now: float) -> CommitOutcome:
         h = hs.hold
-        if late:
+        hold_id = h.hold_id
+        # Late: the TTL passed first. Only a sent hold can still be open then (an unsent one was released).
+        late = hs.state != "open" or (h.expires_at is not None and h.expires_at <= now)
+        # A charged hold's estimate is already spent: the actual cost corrects it, never adds to it.
+        base = (h.cost_micro_usd, h.tokens) if hs.state == "charged" else (0, 0)
+        if hs.state == "open":
+            self._end_hold_locked(hs, "committed")
+        else:
             hs.state = "committed"  # a late hold ends here too: a second commit is refused, never counted again
             self._released.pop(hold_id, None)
-        else:
-            self._end_hold_locked(hs, "committed")
+        self._overdue.pop(hold_id, None)
         del self._holds[hold_id]  # ended for good: a second commit or a release finds nothing
-        over_cost = cost_micro_usd if late else max(0, cost_micro_usd - h.cost_micro_usd)
-        over_tokens = tokens if late else max(0, tokens - h.tokens)
+        # A released hold's room may have gone to other calls, so its whole late cost is overrun; a sent hold kept
+        # its room, so only what exceeds the estimate is.
+        full = late and not hs.sent
+        over_cost = cost_micro_usd if full else max(0, cost_micro_usd - h.cost_micro_usd)
+        over_tokens = tokens if full else max(0, tokens - h.tokens)
+        add_cost, add_tokens = cost_micro_usd - base[0], tokens - base[1]
         alerts: list[OverrunAlert] = []
         for key, policy in zip(hs.keys, hs.policies):
             st = self._layers.setdefault(key, _LayerState())
             was_over = _strictly_over(policy, st.spent)
-            st.spent[0] += cost_micro_usd
-            st.spent[1] += tokens
+            st.spent[0] += add_cost
+            st.spent[1] += add_tokens
             if over_cost or over_tokens:
                 _add(st.overrun_by_tenant, h.tenant_id, over_cost, over_tokens)
                 if key == ("platform",) and not was_over and _strictly_over(policy, st.spent):
                     alerts.append(OverrunAlert("platform_over_cap", h.tenant_id, hold_id, over_cost,
                                                over_tokens, late))
-        if over_cost or over_tokens:
+        if over_cost or over_tokens or late:  # a late reply always alerts (contract section 6.3)
             alerts.insert(0, OverrunAlert("overrun", h.tenant_id, hold_id, over_cost, over_tokens, late))
-        self._attribute(self._committed, h.tenant_id, hs.attribution, cost_micro_usd, tokens)
+        self._attribute(self._committed, h.tenant_id, hs.attribution, add_cost, add_tokens)
         self.alerts.extend(alerts)
         return CommitOutcome(hold_id, late, over_cost, over_tokens, tuple(alerts))
 
@@ -310,12 +342,13 @@ class LocalBudgetStore(BudgetStore):
             if hs is None or hs.state != "open" or hs.hold.tenant_id != tenant_id:
                 return False
             self._end_hold_locked(hs, "released")
+            self._overdue.pop(hold_id, None)
             del self._holds[hold_id]  # the caller released it: no reply can follow, so no late commit
             return True
 
     def sweep(self) -> tuple[str, ...]:
         with self._lock:
-            return self._sweep_locked(self._clock())
+            return self._sweep_locked(self._clock(), charge=True)
 
     def attribution(self, tenant_id: str) -> AttributionSummary:
         def freeze(src: dict[str, dict[str, dict[str, list[int]]]], dim: str) -> dict[str, Spend]:
@@ -325,17 +358,32 @@ class LocalBudgetStore(BudgetStore):
             return AttributionSummary(tenant_id, freeze(self._committed, "agent"), freeze(self._committed, "grant"),
                                       freeze(self._held, "agent"), freeze(self._held, "grant"))
 
-    def _sweep_locked(self, now: float) -> tuple[str, ...]:
-        # Releases holds whose TTL has passed, then prunes: TTL-released holds past retention or over the count
-        # bound, and heap entries of holds that ended before their TTL.
+    def _sweep_locked(self, now: float, charge: bool = False) -> tuple[str, ...]:
+        # Releases unsent holds whose TTL has passed; sent ones keep counting until an explicit sweep (`charge`)
+        # charges their estimate, as the PostgreSQL store does. Then prunes: ended holds past retention or over the
+        # count bound, and heap entries of holds that ended before their TTL.
         expired: list[str] = []
         while self._expiries and self._expiries[0][0] <= now:
             _, _, hold_id = heapq.heappop(self._expiries)
             hs = self._holds.get(hold_id)
-            if hs is not None and hs.state == "open":
+            if hs is not None and hs.state == "open" and hs.sent:
+                self._overdue[hold_id] = None
+            elif hs is not None and hs.state == "open":
                 self._end_hold_locked(hs, "released")
                 self._released[hold_id] = now
                 expired.append(hold_id)
+        for hold_id in list(self._overdue) if charge else ():
+            hs = self._holds[hold_id]
+            del self._overdue[hold_id]
+            self._end_hold_locked(hs, "charged")
+            for key in hs.keys:
+                spent = self._layers[key].spent
+                spent[0] += hs.hold.cost_micro_usd
+                spent[1] += hs.hold.tokens
+            self._attribute(self._committed, hs.hold.tenant_id, hs.attribution, hs.hold.cost_micro_usd,
+                            hs.hold.tokens)
+            self._released[hold_id] = now
+            expired.append(hold_id)
         while self._released:
             oldest, released_at = next(iter(self._released.items()))
             if len(self._released) <= self._max_released and now - released_at < self._retention_s:

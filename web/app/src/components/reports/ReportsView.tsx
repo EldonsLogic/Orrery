@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Select, Spinner, Table, VisuallyHidden } from '../../ui';
+import { onlineDemo } from '../../lib/live';
 import { failureOf, useCooldown, type ListFailure } from '../../lib/liveData';
 import { RetryButton as Retry } from '../RetryButton';
 import { dayText, figureText, periodText } from '../../reports/format';
@@ -91,7 +92,7 @@ type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { k
  * the result as given (money is a string) and only formatted for display. Report labels come from a model, so they are
  * plain text children. Line, bar and pie metrics have a single value in v0 (no dimensions), so they show as key figures.
  */
-export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: string; after?: (result: ReportResult) => ReactNode }) {
+export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: ReactNode; after?: (result: ReportResult) => ReactNode }) {
   const { port, periods = fixturePeriods, currency = fixtureCurrency, notice, after } = props;
   const t = useTranslations('reports');
   const locale = useLocale();
@@ -157,10 +158,11 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
 
   return (
     <section className={styles.page} aria-labelledby="reports-title">
-      {notice ? <Alert tone="info" title={notice} /> : null}
+      {typeof notice === 'string' ? notice && <Alert tone="info" title={notice} /> : notice}
       <div className={styles.title}>
         <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
-        <p className={styles.muted}>{t('intro')}</p>
+        {/* It speaks of the visitor's own records; the online demo shows a sample company's (WEB-062). */}
+        {onlineDemo() ? null : <p className={styles.muted}>{t('intro')}</p>}
       </div>
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>

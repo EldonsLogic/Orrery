@@ -23,7 +23,7 @@ reqs.approve(id, Actor("human", "b", ("component_reviewer",), True), now)   # or
 - A draft is `{manifest, spec, generalisation}`, closed shapes, never repaired; the manifest passes registry admission; owner, licence, origin and certification are set by the pipeline; look-alike letters are hostile; tests need a blocking unit test and an rtl or arabic_text test covering every capability.
 - Clock: `now` may not precede the record's last event or run more than an hour past the latest recorded event; an optional `host_now` bounds it by the host clock. The clock moves only on a recorded event.
 
-Keys: `integrity_key` (or `integrity_keys` by id plus `key_id`) is a master key; the seal, the draft digest and the tenant hash each use their own derived key, records carry `key_id` and `draft_key_id`, so a key can rotate. `approve` also needs `host_now`. The Principal must be the real `agui.ports.Principal`. Link targets also consult library manifests that declare ledger, stock or permission classes; words of the reviewed table never make a new name plain.
+Keys: `integrity_key` (or `integrity_keys` by id plus `key_id`) is a master key; the seal, the draft digest and the tenant hash each use their own derived key, records carry `key_id` and `draft_key_id`, so a key can rotate. A key must be bytes of at least 32; a weak key, an empty key id or an empty ring stops the start. `approve` also needs `host_now`. The Principal must be the real `agui.ports.Principal`. Link targets also consult library manifests that declare ledger, stock or permission classes; words of the reviewed table never make a new name plain.
 
 Reason codes `CRQ-001..017` in `codes.py`, labels in `labels.json` (ar and en, same keys; tested). Open: Q-420 to Q-433.
 

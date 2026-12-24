@@ -366,7 +366,7 @@ def test_what_changes_during_the_audit_write_still_stops_the_move(c, name):
 
 def test_a_pin_moved_after_an_aborted_try_has_an_audit_id_with_no_aborted_entry(c):
     """The hold is saved during the audit write, so the step is not: after the release, `advance` sends the same
-    mover request id again. The clock has moved on, and the move gets an audit id of its own."""
+    mover request id again, also within the same second, and the move gets an audit id of its own."""
     real = c.r.audit.write
 
     def slow(audit_id, entry):
@@ -379,12 +379,34 @@ def test_a_pin_moved_after_an_aborted_try_has_an_audit_id_with_no_aborted_entry(
     c.r.audit.write = real
     assert c.pin() == "0.3.0"
     c.w.release(c.sid)
-    c.w.at(2)
     assert c.w.advance(c.sid)["schedule"]["state"] == "rolled_back" and c.pin() == "0.2.0"
     moved = c.r.store.get_pin("tenant-c1", "SA")["auditId"]
     aborted = [e for e in c.r.audit.entries.values() if e.get("phase") == "aborted"]
     assert len(aborted) == 1 and c.r.audit.entries[moved]["phase"] == "intent"
     assert aborted[0]["requestId"] == c.r.audit.entries[moved]["requestId"]  # the same request, sent again
+    assert moved.replace("audit:pin-", "audit:pin-abort-") not in c.r.audit.entries
+
+
+def test_an_overlapping_step_in_the_same_second_does_not_share_the_audit_id_of_a_stopped_try(c):
+    """Step a writes its intent, then the sign-in service fails once. Step b starts before a has ended, sends the
+    same mover request at the same clock value and moves the pin."""
+    real, b, now = c.r.audit.write, [], c.w.now
+
+    def overlap(audit_id, entry):
+        real(audit_id, entry)
+        if entry["phase"] == "intent" and not b:
+            c.w.stepups.boom = True
+        elif entry["phase"] == "aborted":
+            c.w.stepups.boom = False
+            b.append("runs")
+            b.append(c.w.advance(c.sid))
+
+    c.r.audit.write = overlap
+    refused(c.w.advance, c.sid)  # a's own save loses to b's
+    assert b[1]["schedule"]["state"] == "rolled_back" and c.pin() == "0.2.0" and c.w.now == now
+    moved = c.r.store.get_pin("tenant-c1", "SA")["auditId"]
+    aborted = [e for e in c.r.audit.entries.values() if e.get("phase") == "aborted"]
+    assert len(aborted) == 1 and aborted[0]["requestId"] == c.r.audit.entries[moved]["requestId"]
     assert moved.replace("audit:pin-", "audit:pin-abort-") not in c.r.audit.entries
 
 
@@ -402,6 +424,53 @@ def test_a_retry_that_wins_during_the_audit_write_is_answered_not_refused(c):
     c.r.audit.write = slow
     assert c.back("req:back-1") == won[1] and won[1]["status"] == "moved"
     assert c.r.store.commits == commits + 1 and c.pin() == "0.2.0"
+
+
+def test_a_retry_after_a_lost_save_does_not_end_the_roll_back_when_the_company_is_forward_again(c):
+    """The pin moved back, the step's result was not saved, and the company was moved to the bad version again."""
+    real, puts = c.w.store.put_schedule, []
+
+    def lose_the_second_put(*a):
+        puts.append(1)
+        if len(puts) == 2:  # the first saves the tenant's intent, the second the step's result
+            raise OSError("worker died")
+        return real(*a)
+
+    c.w.store.put_schedule = lose_the_second_put
+    assert refused(c.w.advance, c.sid) == "PU-031"
+    assert c.pin() == "0.2.0"
+    c.forward_again()
+    s = c.w.advance(c.sid)["schedule"]
+    assert (s["state"], s["holdReason"], c.pin()) == ("held", "rollback_failed", "0.3.0")
+    assert s["moves"]["tenant-c1"]["refusalCode"] == "approval_used"
+
+
+# --- one use per schedule and company -----------------------------------------------------------------------------
+
+def test_one_roll_back_moves_every_company_of_the_schedule():
+    w, r = _shared()
+    r.reg.set_row("req:row-tenant-c2", tenant_id="tenant-c2", country="SA", site_class="production",
+                  cohort="canary", schedule_ref=SCHED, actor=SVC)
+    r.store.seed_pin("tenant-c2", "SA", "sa", "0.2.0", r.store.get_pin("tenant-c1", "SA")["contentDigest"],
+                     PID["0.2.0"])
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.advance(sid)
+    w.rollback(sid)
+    s = w.advance(sid)["schedule"]
+    assert s["state"] == "rolled_back"
+    for t in ("tenant-c1", "tenant-c2"):
+        assert (s["moves"][t]["status"], r.store.get_pin(t, "SA")["version"]) == ("rolled_back", "0.2.0")
+
+
+def test_a_later_schedule_can_roll_the_same_company_back_again(c):
+    assert c.w.advance(c.sid)["schedule"]["state"] == "rolled_back"
+    later = c.w.create(cohorts=c.w.cohorts(canary=(100, 130), general=(202, 226)))["schedule"]["id"]
+    c.w.at(101)
+    c.w.advance(later)
+    assert c.pin() == "0.3.0"
+    c.w.rollback(later)
+    assert c.w.advance(later)["schedule"]["state"] == "rolled_back" and c.pin() == "0.2.0"
 
 
 # --- where a refused roll-back leaves the market (review M2, L2: the README's known limits) -------------------------

@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 from datetime import datetime, timezone
 
 from packpublish.canon import canonical, digest, semver
@@ -184,7 +185,7 @@ class PinRegistry:
         """The audited intent, then the pin's one atomic write. `recheck` runs between the two: what it refuses is
         not written, and the intent gets its `aborted` entry."""
         seq = pin["pinSeq"] + 1
-        audit_id = self._audit_id(op, request_id, tenant_id, country, seq, self._now())
+        audit_id = self._audit_id(op, request_id, tenant_id, country, seq, secrets.token_hex(16))
         new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store",
                    "countryCode": country, "packId": pin["packId"], "version": entry["version"],
                    "contentDigest": entry["contentDigest"], "publishId": entry["publishId"],
@@ -313,6 +314,8 @@ class PinRegistry:
                                    "approval": approval}))
             replay = self._replay(request_id, fp)
             if replay is not None:
+                # a stored answer is no longer true when the pin is on the bad version again
+                _need(_read(self.current_version, tenant_id, country) != expected_version, "approval_used")
                 return replay
 
             def approved():

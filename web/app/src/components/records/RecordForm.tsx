@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, Table, TextField, type TableColumn } from '../../ui';
 import { toolFor, usable } from '../../records/access';
@@ -8,15 +8,24 @@ import { executable, summarizeChanges, type ActionModel } from '../../records/ac
 import { buildActivity, buildLines, groupDigits, linkedName, splitTotals, type LinesModel, type TotalLine } from '../../records/detailModel';
 import { buildFormModel, type FormField } from '../../records/formModel';
 import { demoEntity } from '../../records/demoStore';
+import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
-import { submitAction, type SubmitResult } from '../../records/submitAction';
+import { submitAction, type Save, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
 import { CellView, MoneyText } from './Cells';
+import { LangText } from '../../ui/LangText';
 import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
 import styles from './Records.module.css';
 
-export type RecordFormProps = { data: RecordsData; entityId: string; caller: Caller; recordId?: string; /** Workspace for the demo store (WEB-062). */ scope?: string };
+export type RecordFormProps = {
+  data: RecordsData; entityId: string; caller: Caller; recordId?: string; /** Workspace for the demo store (WEB-062). */ scope?: string;
+  save?: Save;
+  /** Said under the title, in place of the read-only line. */
+  note?: ReactNode;
+  /** A new record takes one line: an item and a quantity, under the name this record's lines have for it. */
+  line?: { quantity?: string };
+};
 
 function Control({ f, value, onChange, t }: { f: FormField; value: string; onChange: (v: string) => void; t: (k: string) => string }) {
   const common = { label: f.label, required: f.required, disabled: f.readOnly, requiredMark: f.required ? t('required') : undefined };
@@ -39,7 +48,8 @@ function Control({ f, value, onChange, t }: { f: FormField; value: string; onCha
 
 function Lines({ lines, totals, emptyText, totalsLabel }: { lines: LinesModel; totals: ReadonlyArray<TotalLine>; emptyText: string; totalsLabel: string }) {
   type Row = { key: string; cells: LinesModel['rows'][number]['cells'] };
-  const columns: TableColumn<Row>[] = lines.columns.map((c, i) => ({
+  const told = lines.columns.filter((c, i) => i === 0 || !lines.rows.length || lines.rows.some((r) => r.cells.some((x) => x.columnId === c.id && (x.text || x.money)))); // a column that is empty in every line is left out
+  const columns: TableColumn<Row>[] = told.map((c, i) => ({
     key: c.id, header: c.label, numeric: c.numeric, rowHeader: i === 0,
     render: (r) => <CellView cell={r.cells.find((x) => x.columnId === c.id)} />,
   }));
@@ -48,7 +58,7 @@ function Lines({ lines, totals, emptyText, totalsLabel }: { lines: LinesModel; t
       <h2 id={`lines-${lines.id}`} className={styles.sectionTitle}>{lines.title}</h2>
       <Table className={styles.linesTable} caption={lines.title} captionHidden columns={columns} rows={lines.rows as Row[]} rowKey={(r) => r.key}
         empty={<p className={styles.emptyLine}>{emptyText}</p>} />
-      {lines.rows.length ? <LineCards lines={lines} /> : null}
+      {lines.rows.length ? <LineCards lines={{ ...lines, columns: told }} /> : null}
       {totals.length ? <Totals totals={totals} label={totalsLabel} /> : null}
     </Card>
   );
@@ -94,10 +104,11 @@ function Totals({ totals, label }: { totals: ReadonlyArray<TotalLine>; label: st
   );
 }
 
-export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFormProps) {
+export function RecordForm({ data, entityId, caller, recordId, scope, save = submitAction, note, line }: RecordFormProps) {
   const td = useTranslations('records.demo');
   const t = useTranslations('records.form');
   const ta = useTranslations('records.actions');
+  const te = useTranslations('records.import.errors');
   const locale = useLocale();
   const model = buildFormModel(data, entityId, caller, locale, recordId);
   const initial = Object.fromEntries((model?.fields ?? []).map((f) => [f.id, f.value]));
@@ -105,6 +116,10 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
   const [pending, setPending] = useState<ActionModel | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
+  const answer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (result) answer.current?.focus();
+  }, [result]);
   if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default
 
   const entity = data.entities.find((e) => e.id === entityId)!;
@@ -113,14 +128,18 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
   const lines = buildLines(data, entityId, caller, locale, recordId);
   const activity = recordId ? buildActivity(data, entityId, caller, locale, recordId) : null;
   const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', numberingSystem: 'latn', calendar: 'gregory', timeZone: 'UTC' } as Intl.DateTimeFormatOptions);
+  const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', numberingSystem: 'latn', calendar: 'gregory', timeZone: 'UTC' } as Intl.DateTimeFormatOptions); // an event with a date and no time
 
   const label = (a: ActionModel) => pick(a.labels, locale, ta(a.kind));
   const writable = model.fields.filter((f) => !f.readOnly).map((f) => f.id);
+  // A record the plan names is headed by that name, with its code beside it; `initial` holds only fields the caller may see.
+  const name = model.recordId ? initial[`${entityId}_name`] : undefined;
+  const code = model.recordId ? <bdi dir="ltr" className={styles.recordNumber}>{model.recordId}</bdi> : null;
 
   async function send(a: ActionModel) {
     setBusy(true);
     try {
-      setResult(await submitAction({ entityId, recordId, action: a, values, scope }));
+      setResult(await save({ entityId, recordId, action: a, values, scope }));
     } catch {
       setResult({ status: 'refused' });
     } finally {
@@ -129,7 +148,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
     }
   }
   // A demo order takes one item and a quantity; its amounts are computed from the item's price.
-  const demoLine = !recordId && entityId === 'sales_order' && demoEntity(entityId);
+  const demoLine = !!line || (!recordId && entityId === 'sales_order' && demoEntity(entityId));
   const set = (id: string, v: string) => setValues({ ...values, [id]: v });
   const created = !recordId && result?.status === 'saved_demo';
   const run = (a: ActionModel) => {
@@ -160,8 +179,8 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
     const def = entity.fields.find((x) => x.id === f.id);
     if (def?.type === 'link' && def.target) {
       const may = usable(toolFor(data.tools, def.target, 'get'), caller);
-      const text = linkedName(data, def.target, v, caller) ?? v;
-      return may ? <a className={styles.cellLink} href={`/records/${def.target}/${encodeURIComponent(v)}/`}>{text}</a> : text;
+      const text = <LangText text={linkedName(data, def.target, v, caller) ?? v} />;
+      return may ? <a className={styles.cellLink} href={recordHref(def.target, v)}>{text}</a> : text;
     }
     if (f.control === 'select') return f.options?.find((o) => o.value === v)?.label ?? v;
     if (f.control === 'boolean') return v === 'true' ? t('yes') : t('no');
@@ -173,12 +192,13 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
 
   return (
     <div className={styles.screen}>
-      <a className={styles.back} href={`/records/${entityId}/`}><Icon name="back" />{plural}</a>
+      <a className={styles.back} href={recordHref(entityId)}><Icon name="back" />{plural}</a>
       <header className={styles.recordHead}>
         <div className={styles.headText}>
           {model.recordId ? <p className={styles.eyebrow}>{model.title}</p> : null}
           <div className={styles.titleRow}>
-            <h1 className={styles.title}>{model.recordId ? <bdi dir="ltr" className={styles.recordNumber}>{model.recordId}</bdi> : t('titleNew', { entity: model.title })}</h1>
+            <h1 className={styles.title}>{name ? <LangText text={name} /> : (code ?? t('titleNew', { entity: model.title }))}</h1>
+            {name ? <span className={styles.caption}>{code}</span> : null}
             {model.stateLabel ? <StatusBadge label={model.stateLabel} tone={model.stateTone} /> : null}
           </div>
         </div>
@@ -190,12 +210,13 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
         </div>
       </header>
 
-      {model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
+      {note ?? null}
+      {!note && model.mode === 'view' ? <p className={styles.note}><Icon name="lock" />{t('readOnly')}</p> : null}
       {result ? (
-        <Alert tone={result.status === 'refused' ? 'warning' : 'info'}>
-          {t(`result.${result.status}`)}
+        <Alert ref={answer} tabIndex={-1} tone={['refused', 'invalid', 'not_kept'].includes(result.status) ? 'warning' : result.status === 'saved_demo' ? 'success' : 'info'}>
+          {result.status === 'invalid' ? result.errors.map((e) => <p key={e.fieldId}>{`${model.fields.find((f) => f.id === e.fieldId)?.label ?? (e.fieldId === 'demo_item' ? td('item') : e.fieldId)}: ${te(e.code)}`}</p>) : t(`result.${result.status}`)}
           {created && result.status === 'saved_demo' ? (
-            <> <a className={styles.cellLink} href={`/records/${entityId}/${result.recordId}/`}>{td('open', { id: result.recordId })}</a></>
+            <> <a className={styles.cellLink} href={recordHref(entityId, result.recordId)}>{td('open', { id: result.recordId })}</a></>
           ) : null}
         </Alert>
       ) : null}
@@ -221,7 +242,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
                     <option value="">{t('choose')}</option>
                     {(data.rows.item ?? []).map((r) => <option key={r.id} value={r.id}>{`${r.id} - ${String(r.item_name)}`}</option>)}
                   </Select>
-                  <TextField label={td('quantity')} name="demo_qty" type="number" numeric required requiredMark={t('required')} min={1} max={9999} step={1}
+                  <TextField label={line?.quantity ?? td('quantity')} name="demo_qty" type="number" numeric required requiredMark={t('required')} min={1} max={9999} step={1}
                     value={values.demo_qty ?? ''} onChange={(e) => set('demo_qty', e.target.value)} />
                 </>
               ) : null}
@@ -246,7 +267,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope }: RecordFo
                         {t(`event.${a.event}`, { name: a.by })}
                         {a.stateLabel ? <> <StatusBadge label={a.stateLabel} tone={a.tone} /></> : null}
                       </span>
-                      <time dateTime={a.at} className={styles.eventTime}>{when.format(new Date(a.at))}</time>
+                      <time dateTime={a.at} className={styles.eventTime}>{(a.at.length === 10 ? day : when).format(new Date(a.at))}</time>
                     </li>
                   ))}
                 </ol>

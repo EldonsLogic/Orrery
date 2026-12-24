@@ -39,11 +39,13 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
   const inScope = (e: BpEntity) => scope.all || scope.entities.has(e.id);
   const sys = bp.company.locale.numberSystem;
   const fieldLabel = (entity: string, field: string) => pick(ent(entity)?.fields.find((f) => f.id === field)?.labels, locale, field);
-  const guardMsg = (entity: string, g: BpGuard): Msg =>
-    msg(`guard.${g.op}`, {
-      field: fieldLabel(entity, g.field),
-      value: `${numberText(g.value, locale, sys)}${ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency ? ` ${bp.company.locale.currency}` : ''}`,
-    });
+  // An amount is written as on the approval page: the currency first, held left to right in either language.
+  const amount = (entity: string, g: BpGuard) => {
+    const number = numberText(g.value, locale, sys);
+    const money = ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency;
+    return money ? `\u2066${money}\u00a0${number}\u2069` : number;
+  };
+  const guardMsg = (entity: string, g: BpGuard): Msg => msg(`guard.${g.op}`, { field: fieldLabel(entity, g.field), value: amount(entity, g) });
 
   const sections: Section[] = [];
 

@@ -1,15 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { Alert } from '../../ui';
+import { Alert, Button } from '../../ui';
+import { patientFetch } from '../../demo/patient';
+import { WayOn } from '../../demo/WayOn';
 import { buildBlueprintView } from '../../blueprint/summary';
 import type { Blueprint } from '../../blueprint/types';
-import { demoToken, type LiveServices } from '../../lib/live';
+import { access, type LiveServices } from '../../lib/live';
 import { parseOrigins, type Origins } from '../../blueprint/origins';
 import { PlanOrigins } from '../origins/PlanOrigins';
 import { BlueprintDocument } from './BlueprintView';
+import styles from './Blueprint.module.css';
 
 type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint; origins: Origins | null };
 
@@ -20,16 +23,19 @@ const draftShape = (b: unknown): b is Blueprint =>
 
 export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Promise<State> {
   try {
-    const res = await fetch(`${live.url}/v1/discovery/draft`, {
-      headers: { authorization: `Bearer ${await demoToken(live)}` },
+    const res = await patientFetch(`${live.url}/v1/discovery/draft`, {
+      ...(await access(live)),
       signal,
       cache: 'no-store',
-      credentials: 'omit',
       redirect: 'error',
     });
-    const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown }) : null;
+    const body = res.ok ? ((await res.json()) as { status?: unknown; blueprint?: unknown; buildState?: unknown }) : null;
     if (body?.status === 'incomplete') return { status: 'incomplete' };
-    if (body?.status === 'draft' && draftShape(body.blueprint)) return { status: 'draft', blueprint: body.blueprint, origins: parseOrigins(body) };
+    if (body?.status === 'draft' && draftShape(body.blueprint)) {
+      // The host says when the owner approved this very plan; the plan it sends stays the one that was read.
+      const blueprint = body.buildState === 'owner_approved' ? { ...body.blueprint, meta: { ...body.blueprint.meta, buildState: body.buildState } } : body.blueprint;
+      return { status: 'draft', blueprint, origins: parseOrigins(body) };
+    }
     return { status: 'error' };
   } catch {
     return { status: 'error' };
@@ -39,16 +45,31 @@ export async function fetchDraft(live: LiveServices, signal?: AbortSignal): Prom
 /** The draft the interview produced (WEB-062). Read-only: no price, gaps or decision until those services are connected. */
 export function LiveBlueprint({ services, roles, locale }: { services: LiveServices; roles: ReadonlyArray<string>; locale: string }) {
   const t = useTranslations('blueprint');
+  const td = useTranslations('demo');
   const [state, setState] = useState<State>({ status: 'loading' });
-  const { url, token } = services;
+  const [attempt, setAttempt] = useState(0);
+  const { url, token, online } = services;
   useEffect(() => {
     const abort = new AbortController();
-    void fetchDraft({ url, token }, abort.signal).then((s) => {
+    setState({ status: 'loading' });
+    void fetchDraft({ url, token, online }, abort.signal).then((s) => {
       if (!abort.signal.aborted) setState(s);
     });
     return () => abort.abort();
-  }, [url, token]);
+  }, [url, token, online, attempt]);
 
+  // Before there is a plan to draw, the page still has its heading.
+  const titled = (notice: ReactNode) => (
+    <div className={styles.page}>
+      <h1 className={styles.title}>{t('title')}</h1>
+      {notice}
+    </div>
+  );
+  const failed = titled(
+    <Alert tone="danger">
+      {online ? td('error') : t('live.error')} {online ? <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{td('retry')}</Button> : null}
+    </Alert>,
+  );
   if (state.status === 'draft') {
     try {
       return (
@@ -56,15 +77,18 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
           view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)}
           origins={<PlanOrigins origins={state.origins} />}
           locale={locale}
+          fromAnswers
+          after={online ? <WayOn /> : null}
         />
       );
     } catch {
-      return <Alert tone="danger" title={t('title')}>{t('live.error')}</Alert>; // a malformed draft is not shown
+      return failed; // a malformed draft is not shown
     }
   }
-  return (
-    <Alert tone={state.status === 'error' ? 'danger' : 'info'} title={t('title')}>
+  if (state.status === 'error') return failed;
+  return titled(
+    <Alert tone="info">
       {t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
-    </Alert>
+    </Alert>,
   );
 }

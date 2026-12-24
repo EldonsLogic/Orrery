@@ -36,3 +36,11 @@ Unknown.
 
 ## Next step
 BPL-033 slice 4: Eldon's next-slice list from #938; see the PR body and the result file.
+
+## Fix round 1 (review of 1075b29e, after the merge of #938 at 2aabd667)
+- H1: one id for every report, workflow and role step (pointer, subject, definition) at plan, readiness and execute (`definition_conflict`); the engine is read for the pointer's report.
+- M1: the legacy report is moved in place only when its engine row is exactly what the old code wrote; compared at plan, before the write's first change, and under the report engine's locks (its baseline read, via `_FieldDeploymentAdapter.get_report`). Changed by a person: `protected_subject`, left alone. The separate re-read in its own session is gone.
+- M2: the way on for the owner in the README (refused rollback, half-done fix, changed report); runbook case C text in the coordinator's result file.
+- L1 (side-effect-free read error), L2 ("inf" reads as 0), L3 (report entity list at readiness and execute), 5b (bare-id test), N4 (a person with engine write rights) done.
+- H1 also on entity steps at plan (`subject.id`, `entity.add`'s `definition.id`). Open, named: locations; one code for non-object `fields` at readiness; a report "only ours" rule; a person's save inside the report engine's read and write (needs `report_engine.py`).
+- Tests: the ten files 327 passed; 10 more engine files 202 passed. 19 scratch breaks, all caught (one after a test was added). Checks clean.

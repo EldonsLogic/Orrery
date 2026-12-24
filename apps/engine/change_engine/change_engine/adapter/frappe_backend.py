@@ -226,9 +226,83 @@ def engine_refuses_default(fieldtype: Any, options: Any, default: Any) -> bool:
     if fieldtype == "Check":
         try:
             return int(float(default or 0)) not in (0, 1)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # fix round 1 (L2): "inf", "1e999" too
             return False  # the engine's `cint` reads it as 0
     return illegal_default(fieldtype, options, default)
+
+
+# Kinds whose subject is named by the pointer's second part alone (`/reports/<id>`, `/workflows/<id>`, `/roles/<id>`).
+NAMED_BY_POINTER_KINDS = ("report.", "workflow.", "role.")
+
+
+def named_subject_conflict(step: Any) -> bool:
+    """BPL-033 slice 3, fix round 1 (H1 of the #953 review): a report, workflow or role step whose pointer is not exactly
+    `/<root>/<id>`, whose `subject.id` is not that id, or whose `definition` names another id (an upsert must name it) is a
+    `definition_conflict` at plan, at readiness and on execute: the plan's record, the engine read, the write and the undo
+    must all be about one report (or workflow, or role)."""
+    kind = step.get("kind") if isinstance(step, dict) else None
+    if not isinstance(kind, str) or not kind.startswith(NAMED_BY_POINTER_KINDS):
+        return False
+    segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+    subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition")
+    if len(segs) != 2 or not segs[1] or subject.get("id") != segs[1]:
+        return True
+    if isinstance(defn, dict) and (kind.endswith(".upsert") or "id" in defn):
+        return defn.get("id") != segs[1]
+    return False
+
+
+def report_columns(defn: dict[str, Any]) -> list[dict[str, Any]]:
+    """The columns `_deploy_report` builds from a report's metrics (their `groupBy`), or the ID column alone."""
+    columns: list[dict[str, Any]] = []
+    for m in defn.get("metrics") or []:
+        if not isinstance(m, dict):
+            continue
+        for gb in m.get("groupBy") or []:
+            clean_gb = re.sub(r"[^a-zA-Z0-9_]", "_", str(gb))
+            if clean_gb:
+                columns.append({"fieldname": clean_gb, "label": clean_gb.replace("_", " ").title()})
+    return columns or [{"fieldname": "name", "label": "ID"}]
+
+
+def legacy_report_refusal(row: Any, legacy: dict[str, Any]) -> str | None:
+    """BPL-033 slice 3, fix round 1 (M1 of the #953 review): None when the engine's report row is still exactly what the
+    old code wrote for the record's no-entity definition `legacy`, so moving it in place and putting it back loses nothing.
+    `unsupported_value_type` when it is not on the engine as a report with no entity was left (gone, disabled, on another
+    type): its undo could not be made. `protected_subject` when a person changed it (module, standard flag, report type,
+    who may read it, columns, filters, sort, total row): a hand-made report is never changed or moved. The `json` is what
+    `execute_report_deployment` (Step 6) writes for the payload `_deploy_report` sends; roles compare as a set (the engine
+    keeps child rows with their own names and order)."""
+    if not isinstance(row, dict):
+        return "unsupported_value_type"
+    doctype = entity_to_doctype(FrappeRuntimeBackend.NO_ENTITY_REPORT_TYPE)
+    try:
+        disabled = int(row.get("disabled") or 0)
+    except (TypeError, ValueError):
+        return "protected_subject"
+    if disabled != 0 or row.get("ref_doctype") != doctype:
+        return "unsupported_value_type"
+    try:
+        visible = legacy.get("visibleToRoles")
+        roles = {engine_role_name(r) for r in visible} if isinstance(visible, list) and visible else None
+        held_roles = {r.get("role") if isinstance(r, dict) else getattr(r, "role", None) for r in row.get("roles") or []}
+        held_json = json.loads(row.get("json") or "null")
+    except (EngineNameError, TypeError, ValueError, AttributeError):
+        return "protected_subject"
+    expected_json = {
+        "columns": [[c["fieldname"], doctype] for c in report_columns(legacy)],
+        "filters": [],
+        "sort_by": f"{doctype}.modified",
+        "sort_order": "DESC",
+        "add_total_row": 0,
+        "chart_args": None,
+    }
+    if (row.get("module") != "Change Engine" or row.get("is_standard") != "No" or row.get("report_type") != "Report Builder"
+            or roles is None or held_roles != roles or held_json != expected_json or int(row.get("add_total_row") or 0)):
+        return "protected_subject"
+    return None
 
 
 def options_text(value: Any) -> str:
@@ -256,6 +330,18 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
                 raise DurableEvidenceError("the created field's creation time could not be read back")
             outcome_record = {**outcome_record, "outcome": {**outcome, FIELD_CREATION_KEY: created}}
         super().persist_final_outcome_and_audit(deployment_id, outcome_record)
+
+    # BPL-033 slice 3, fix round 1 (M1): set by `_deploy_report` for an in-place fix of a legacy report. The report engine
+    # reads the report it replaces (its Step 5 baseline) after it took its locks and a fresh read view, in the session that
+    # then writes it, before any intent or write: the check refuses there when that row is no longer what the old code
+    # wrote, and the refusal leaves through the engine's `finally` that releases the locks.
+    report_check: Callable[[Any], None] | None = None
+
+    def get_report(self, report_name: str) -> dict[str, Any] | None:
+        row = super().get_report(report_name)
+        if self.report_check is not None:
+            self.report_check(row)
+        return row
 
 
 def _engine_field_type_known(fld: Any) -> bool:
@@ -374,7 +460,7 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
         if isinstance(fields, list) and any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
             return "unsupported_value_type"
     elif kind == "report.upsert":
-        if not defn.get("entity"):
+        if not defn.get("entity") or not isinstance(defn.get("entity"), str):  # fix round 1 (L3): a list as the plan
             return "unsupported_value_type"
     return None
 
@@ -1081,21 +1167,30 @@ class FrappeRuntimeBackend:
     # A report with no entity was deployed on this type before BPL-033 (`_deploy_report`'s default).
     NO_ENTITY_REPORT_TYPE = _NO_ENTITY_REPORT_TYPE = "sales_order"
 
-    def legacy_report_held(self, tenant_id: str, step: dict[str, Any]) -> bool:
-        """BPL-033 slice 3: the report this step names is on the engine as the old code left a report with no entity:
-        enabled, on Sales Order. Read on the engine (read-only); the engine adapter asks it before it lets a `report.upsert`
-        with an entity replace a no-entity report in place, at plan and again right before the write."""
+    def legacy_report_refusal(self, tenant_id: str, step: dict[str, Any], legacy: dict[str, Any]) -> str | None:
+        """BPL-033 slice 3: the plan's read of whether the report this step's pointer names is on the engine exactly as the
+        old code left the record's no-entity definition `legacy` (`legacy_report_refusal`, read-only); None when it is.
+        The engine adapter asks it before it lets a `report.upsert` with an entity replace that report in place; the write
+        asks it again under the report engine's locks (`_deploy_report`)."""
         with self._site_session(tenant_id) as (f, _):
-            row = f.db.get_value("Report", self._step_report_id(step), ["ref_doctype", "disabled"])
-        return bool(row) and int(row[1] or 0) == 0 and row[0] == entity_to_doctype(self._NO_ENTITY_REPORT_TYPE)
+            return legacy_report_refusal(self._read_report(f, self._step_report_id(step)), legacy)
 
     @staticmethod
     def _step_report_id(step: dict[str, Any]) -> str:
-        params = step.get("params") if isinstance(step.get("params"), dict) else {}
-        defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
-        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        """The report the step's pointer names (H1: the subject and the definition must name the same one)."""
         segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
-        return str(defn.get("id") or subject.get("id") or (segs[-1] if segs else ""))
+        return segs[-1] if segs else ""
+
+    @staticmethod
+    def _read_report(f: Any, rep_id: str) -> dict[str, Any] | None:
+        """The engine's whole report row, or None (no id, or no such report). A failed read is a side-effect-free
+        `engine_unavailable` (fix round 1, L1): nothing has been written when it is read."""
+        if not rep_id:
+            return None
+        try:
+            return f.get_doc("Report", rep_id).as_dict() if f.db.exists("Report", rep_id) else None
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
 
     def _restorable_report(self, f: Any, step: dict[str, Any]) -> str | None:
         """The engine report a no-entity `report.upsert` may enable again, or None: the report the step names exists, is
@@ -1231,10 +1326,14 @@ class FrappeRuntimeBackend:
                 return ("blocked", str(exc.details.get("reasonCode") or exc.code))
         return None
 
-    def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
+    def execute_step(self, tenant_id: str, step: dict[str, Any], legacy_report: dict[str, Any] | None = None) -> None:
+        """`legacy_report`: for a `report.upsert` that fixes a legacy report in place, the record's no-entity definition
+        the engine row must still match at the write (slice 3, M1)."""
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
+        if named_subject_conflict(step):
+            raise self._refuse("definition_conflict")  # fix round 1 (H1): before any session, nothing ran
         pointer = step["pointer"]
         subject = step["subject"]
         params = step.get("params") or {}
@@ -1343,7 +1442,7 @@ class FrappeRuntimeBackend:
                             f.db.commit()
                         dep.clear_doctype_cache(entity_to_doctype(self._NO_ENTITY_REPORT_TYPE))
                     else:
-                        self._deploy_report(f, dep, tenant_id, defn)
+                        self._deploy_report(f, dep, tenant_id, defn, legacy=legacy_report)
 
                 elif kind == "report.disable":
                     rep_id = str(subject.get("id") or segs[-1])
@@ -1644,6 +1743,8 @@ class FrappeRuntimeBackend:
                 raise self._refuse("unsupported_value_type")
             made: set[tuple[str, str]] = set()  # fields an earlier step of this run adds (BPL-033 slice 2)
             for step in steps:
+                if named_subject_conflict(step):
+                    raise self._refuse("definition_conflict")  # fix round 1 (H1): one report, workflow or role
                 if step.get("kind") in ("field.add", "relation.add"):
                     made.add(self._step_field(step))
                 if step.get("kind") not in ("entity.add", "field.add", "relation.add"):  # those: `_check_entity_refusals`
@@ -2333,27 +2434,29 @@ class FrappeRuntimeBackend:
         if status != "APPLIED":
             raise FrappeBackendError("engine_unavailable", stage="execute")
 
-    def _deploy_report(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, defn: dict[str, Any]) -> None:
+    def _deploy_report(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, defn: dict[str, Any],
+                       legacy: dict[str, Any] | None = None) -> None:
+        """`legacy`: the record's no-entity definition of a legacy report this deploy fixes in place (slice 3). The row is
+        compared with what the old code wrote before any write here, and again under the report engine's locks in the
+        session that writes it (`_FieldDeploymentAdapter.report_check`, fix round 1, M1): refused when it differs."""
         report_id = str(defn.get("id") or "report")
         entity_id = str(defn.get("entity") or "sales_order")
         doctype = entity_to_doctype(entity_id)
+
+        def check(row: Any) -> None:
+            reason = legacy_report_refusal(row, legacy) if legacy is not None else None
+            if reason:
+                raise self._refuse(reason)
+
+        check(self._read_report(f, report_id) if legacy is not None else None)
         # SEC-022 (ADR-0051): validate the roles before any write; no roles is refused, never "All" (fail closed).
         visible = defn.get("visibleToRoles")
         if not isinstance(visible, list) or not visible:
             raise self._refuse("unsupported_value_type")
         roles = [self._managed_role(f, r)[0] for r in visible]
+        made_type = legacy is not None and not (getattr(f.db, "table_exists", None) and f.db.table_exists(doctype))
         self._ensure_doctype_exists(f, doctype, {})
-
-        columns: list[dict[str, Any]] = []
-        for m in defn.get("metrics") or []:
-            if not isinstance(m, dict):
-                continue
-            for gb in m.get("groupBy") or []:
-                clean_gb = re.sub(r"[^a-zA-Z0-9_]", "_", str(gb))
-                if clean_gb:
-                    columns.append({"fieldname": clean_gb, "label": clean_gb.replace("_", " ").title()})
-        if not columns:
-            columns = [{"fieldname": "name", "label": "ID"}]
+        columns = report_columns(defn)
 
         rep_payload = {
             "report_name": report_id,
@@ -2363,15 +2466,23 @@ class FrappeRuntimeBackend:
             "roles": roles,
         }
         dep_id = self._next_id("dep_rep")
-        outcome = execute_report_deployment(
-            db=dep,
-            deployment_id=dep_id,
-            site_id=tenant_id,
-            doctype=doctype,
-            report_def=rep_payload,
-            user_roles=self._actor_roles,
-            idempotency_key=f"idemp-{dep_id}",
-        )
+        if legacy is not None:
+            dep.report_check = check  # type: ignore[attr-defined]
+        try:
+            outcome = execute_report_deployment(
+                db=dep,
+                deployment_id=dep_id,
+                site_id=tenant_id,
+                doctype=doctype,
+                report_def=rep_payload,
+                user_roles=self._actor_roles,
+                idempotency_key=f"idemp-{dep_id}",
+            )
+        except FrappeBackendError as exc:
+            raise (self._with_effects(exc) if made_type else exc) from None  # a type made above is a write
+        finally:
+            if legacy is not None:
+                dep.report_check = None  # type: ignore[attr-defined]
         status = outcome.get("status")
         if status == "RECOVERY_REQUIRED":
             raise FrappeBackendError("recovery_required", stage="execute")

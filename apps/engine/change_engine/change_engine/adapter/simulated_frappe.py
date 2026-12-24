@@ -419,7 +419,7 @@ def engine_cint(value: Any) -> int:
     """The engine's `cint`: an integer, or 0 for anything it cannot read as one (`"True"` reads as 0)."""
     try:
         return int(float(value))
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - as the engine's `cint` (frappe v15.131.0 utils/data.py): "inf" reads as 0 too
         return 0
 
 

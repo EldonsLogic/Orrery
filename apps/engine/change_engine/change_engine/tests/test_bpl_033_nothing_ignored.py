@@ -28,6 +28,7 @@ import unittest
 from unittest import mock
 
 from change_engine.adapter import ADAPTER_ID, ChangeEngineAdapter, FrappeBackendError, make_frappe_adapter
+from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
 from change_engine.adapter.simulated_frappe import SimulatedDocument
 from change_engine.adapter.storage import SQLiteAdapterStore
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
@@ -403,16 +404,16 @@ class UndoSite(unittest.TestCase):
         self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
         self.assertEqual(engine_view(self.eng), before, "rolled back, but the engine differs from before the apply")
 
-    def assert_refused_at_plan(self, art: dict, operation: str = "apply") -> None:
+    def assert_refused_at_plan(self, art: dict, operation: str = "apply", code: str = "unsupported_value_type") -> None:
         """Refused before any write: nothing applied, the engine unchanged, the site still ready."""
         before = engine_view(self.eng)
         if operation == "apply":
             plan = self.call("plan", {"artifact": art})
             blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
-            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "unsupported_value_type")]), plan)
+            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, code)]), plan)
             self.adapter.fault("execute", step_seq=2)
         out = self.run_artifact(art, f"idemp_bpl033_refused_{operation}", operation=operation)
-        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", "unsupported_value_type"), out)
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", code), out)
         self.assertEqual(engine_view(self.eng), before)
         self.assertEqual(self.site_state(), "ready")
 
@@ -971,16 +972,101 @@ class TestStockOnHandFixedInPlace(UndoSite):
         self.assert_refused_at_plan(fwd, operation="rollback")
         self.assertEqual(self.report_row(), ("Customer", 0))
 
-    def test_the_engine_is_read_again_right_before_the_write(self) -> None:
-        """The plan saw the report on Sales Order; by the write it is not (read again under the site lock): refused
-        before any write of its own, nothing deployed on Customer."""
-        before = self.report_doc()
-        with mock.patch.object(self.backend, "legacy_report_held", side_effect=[True, True, False]) as held:
+    def test_the_engine_row_is_compared_again_under_the_report_engines_locks(self) -> None:
+        """Fix round 1 (M1): the plan, and the write's own first read, saw the report as the old code left it; a person
+        changed its roles before the report engine read it under its locks (its Step 5 baseline, in the session that
+        writes): refused there, before any intent or write, nothing deployed on Customer, the site ready."""
+        held = copy.deepcopy(self.report_doc())
+        self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]["roles"] = [{"role": "Accounts Manager"}]
+        before, rows = self.report_doc(), self.deployment_rows()
+        with mock.patch.object(FrappeRuntimeBackend, "_read_report", return_value=held):
             out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_reread")
-        self.assertEqual(held.call_count, 3, "plan, the apply's plan check, the write")
         self.assertNotEqual(out["status"], "applied", out)
-        self.assertEqual(out["error"]["details"].get("reasonCode"), "unsupported_value_type", out)
-        self.assertEqual((self.report_doc(), self.site_state()), (before, "ready"))
+        self.assertEqual(out["error"]["details"].get("reasonCode"), "protected_subject", out)
+        self.assertEqual((self.report_doc(), self.deployment_rows(), self.site_state()), (before, rows, "ready"))
+
+    def deployment_rows(self) -> dict:
+        """Every deployment row the report engine keeps (its intent is written before the report)."""
+        return copy.deepcopy(self.eng.current_site_db().rows.get("tabChange Engine Audit", {}))
+
+    HAND_CHANGES = {
+        "who may read it": lambda row: row.update(roles=[{"role": "Accounts Manager"}]),
+        "a filter saved": lambda row: row.update(json=row["json"].replace('"filters": []',
+                                                                         '"filters": [["Sales Order", "status", "=", "Draft", 0]]')),
+        "the sort": lambda row: row.update(json=row["json"].replace('"DESC"', '"ASC"')),
+        "a column taken away": lambda row: row.update(json=row["json"].replace('[["warehouse", "Sales Order"]]', "[]")),
+        "the module": lambda row: row.update(module="Accounts"),
+        "made standard": lambda row: row.update(is_standard="Yes"),
+        "the report type": lambda row: row.update(report_type="Query Report"),
+        "a total row": lambda row: row.update(add_total_row=1),
+    }
+
+    def test_a_report_a_person_changed_is_refused_and_left_alone(self) -> None:
+        """Fix round 1 (M1): only a report that still is exactly what the old code wrote is moved in place; one a person
+        changed is `protected_subject` at plan and at the write, and stays as the person left it."""
+        for name, change in self.HAND_CHANGES.items():
+            with self.subTest(name):
+                self.setUp()
+                change(self.eng.current_site_db().rows["tabReport"]["stock_on_hand"])
+                before = self.report_doc()
+                self.assert_refused_at_plan(self.forward(self.fix, self.restore), code="protected_subject")
+                with self.assertRaises(FrappeBackendError) as err:
+                    self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_REPORT)
+                self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                                 ("protected_subject", True))
+                self.assertEqual(self.report_doc(), before)
+
+    def test_a_changed_report_is_refused_before_the_new_type_is_made(self) -> None:
+        """Fix round 1 (M1): the write compares the row before its first write too, so a fix naming a type the engine does
+        not hold yet makes no type for a report a person changed: refused side-effect free, nothing made."""
+        self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]["roles"] = [{"role": "Accounts Manager"}]
+        before = engine_view(self.eng)
+        self.assertNotIn("Widget", before["types"])
+        widget_fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("widget"), 10)
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, widget_fix, legacy_report=LEGACY_REPORT)
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", True))
+        self.assertEqual(engine_view(self.eng), before)
+
+    def test_a_type_made_before_the_locked_compare_refuses_is_reported(self) -> None:
+        """The write's first read saw the old row, then the type of the fix was made, then the report engine's own read
+        found a person's change: refused, and not side-effect free (a type was made), so the site is never called clean."""
+        held = copy.deepcopy(self.report_doc())
+        self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]["roles"] = [{"role": "Accounts Manager"}]
+        widget_fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("widget"), 10)
+        with mock.patch.object(FrappeRuntimeBackend, "_read_report", return_value=held), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, widget_fix, legacy_report=LEGACY_REPORT)
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", False))
+        self.assertIn("Widget", engine_view(self.eng)["types"])
+
+    def test_the_old_codes_row_passes_the_compare(self) -> None:
+        """Control: the row the old code deployed is what the compare expects (its columns, sort and roles)."""
+        from change_engine.adapter.frappe_backend import legacy_report_refusal
+        self.assertIsNone(legacy_report_refusal(self.report_doc(), LEGACY_REPORT))
+        self.assertIsNone(self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT))
+        shuffled = {**self.report_doc(), "roles": list(reversed(self.report_doc()["roles"])) + self.report_doc()["roles"]}
+        self.assertIsNone(legacy_report_refusal(shuffled, LEGACY_REPORT), "roles compare as a set")
+
+    def test_a_failed_read_at_the_write_is_side_effect_free(self) -> None:
+        """Fix round 1 (L1): the engine read at the write fails with nothing written: a side-effect-free
+        `engine_unavailable`, so the site stays ready (never recovery_required) and the report is untouched."""
+        before = self.report_doc()
+        real_exists = self.eng.db.exists
+
+        def exists(doctype, *args, **kwargs):
+            if doctype == "Report":
+                raise RuntimeError("the database went away")
+            return real_exists(doctype, *args, **kwargs)
+
+        with mock.patch.object(self.eng.db, "exists", side_effect=exists):
+            with self.assertRaises(FrappeBackendError) as err:
+                self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_REPORT)
+            self.assertEqual((err.exception.code, err.exception.side_effect_free), ("engine_unavailable", True))
+            with mock.patch.object(FrappeRuntimeBackend, "legacy_report_refusal", return_value=None):
+                out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_read_fails")
+        self.assertEqual((out["status"], out["error"]["code"], self.site_state()), ("compensated", "engine_unavailable", "ready"))
+        self.assertEqual(self.report_doc(), before)
 
     def test_a_report_with_an_entity_never_drops_it(self) -> None:
         """A new site: the report was deployed on Customer. A step that drops the entity is refused at plan, at the
@@ -1084,3 +1170,97 @@ class TestUndoAfterALaterRefusal(UndoSite):
         self.refused_after(full_step(1, "role.disable", "/roles/clerk", clerk, 14, impact="access"),
                            full_step(2, "role.upsert", "/roles/clerk", clerk, 7, impact="access"))
         self.assertEqual(self.rows(), before)
+
+
+OTHER_REP = {"doctype": "Report", "report_name": "other_rep", "ref_doctype": "Sales Order", "report_type": "Report Builder",
+             "is_standard": "No", "module": "Accounts", "disabled": 0, "roles": [{"role": "Accounts Manager"}],
+             "json": '{"columns": [["name", "Sales Order"]], "filters": []}'}
+
+
+class TestOneReportPerStep(UndoSite):
+    """Fix round 1 (H1 of the #953 review): the pointer's last part, `subject.id` and `definition.id` name one report (and
+    one workflow, one role) at plan, at readiness and on execute (`definition_conflict`), so the engine proof, the write
+    and the undo can never be about different reports. The probe: a hand-made `other_rep` next to the legacy report."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            f.get_doc(copy.deepcopy(OTHER_REP)).insert(ignore_permissions=True)
+
+    def mismatches(self, kind: str, definition: dict, root: str, own: str, phase: int) -> dict:
+        def step(pointer_id: str, subject_id: str, defn_id: str) -> dict:
+            out = full_step(1, kind, f"/{root}/{pointer_id}", {**definition, "id": defn_id}, phase)
+            out["subject"]["id"] = subject_id
+            return out
+        return {"definition names another": step(own, own, "other_rep"),
+                "subject names another": step(own, "other_rep", own),
+                "pointer names another": step("other_rep", own, own)}
+
+    def assert_conflict_everywhere(self, step: dict) -> None:
+        site = self.eng.current_site_db()
+        before = copy.deepcopy({t: site.rows.get(t, {}) for t in ("tabReport", "tabWorkflow", "tabRole", "tabHas Role")})
+        plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision), target=self.revision + 1)})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                         [("blocked", "definition_conflict")], plan)
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                             ("definition_conflict", True))
+        self.assertEqual(copy.deepcopy({t: site.rows.get(t, {}) for t in before}), before)
+
+    def test_a_report_step_naming_two_reports_is_refused_everywhere(self) -> None:
+        for kind, defn, phase in (("report.upsert", report("customer"), 10), ("report.disable", LEGACY_REPORT, 11)):
+            for name, step in self.mismatches(kind, defn, "reports", "stock_on_hand", phase).items():
+                with self.subTest(kind=kind, case=name):
+                    self.assert_conflict_everywhere(step)
+
+    def test_a_workflow_or_role_step_naming_two_is_refused_everywhere(self) -> None:
+        """The same gap: `_deploy_workflow` wrote `definition.id`, the record and `workflow.disable` follow the pointer;
+        `role.upsert` was checked on execute only, `role.disable` nowhere."""
+        cases = [("workflow.upsert", FLOW, "workflows", "customer_flow", 8),
+                 ("workflow.disable", FLOW, "workflows", "customer_flow", 13),
+                 ("role.upsert", role("viewer", "customer"), "roles", "viewer", 7),
+                 ("role.disable", role("viewer", "customer"), "roles", "viewer", 14)]
+        for kind, defn, root, own, phase in cases:
+            for name, step in self.mismatches(kind, defn, root, own, phase).items():
+                with self.subTest(kind=kind, case=name):
+                    self.assert_conflict_everywhere(step)
+
+    def test_the_engine_read_follows_the_pointer(self) -> None:
+        """The engine is read for the report the pointer names, never the definition's id (behind the check above)."""
+        step = full_step(1, "report.upsert", "/reports/stock_on_hand", {**report("customer"), "id": "other_rep"}, 10)
+        self.assertEqual(FrappeRuntimeBackend._step_report_id(step), "stock_on_hand")
+
+    def test_an_entity_step_naming_two_entities_is_refused_at_plan(self) -> None:
+        """The same gap on entity steps: the plan judged the pointer's entity; execute follows `subject.id`, and the record
+        keeps an `entity.add` under its `definition.id`."""
+        UndoSite.setUp(self)  # a fresh site whose record holds customer
+        self.legacy_site([[entity_add(CUSTOMER)]], old_code=False)
+        quarantine = full_step(1, "entity.quarantine", "/entities/customer", CUSTOMER, 16, impact="destructive")
+        quarantine["subject"]["id"] = "supplier"
+        add = full_step(1, "entity.add", "/entities/widget", {**WIDGET, "id": "gadget"}, 4, impact="data_shape",
+                        ddl="additive")  # pointer and subject: widget
+        for step, inverse_step in ((quarantine, entity_add(CUSTOMER, seq=1)), (add, entity_quarantine(WIDGET))):
+            with self.subTest(step["kind"]):
+                inverse = artifact([inverse_step], kind="inverse", base=revision(self.revision + 1), target=self.revision)
+                plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision),
+                                                               target=self.revision + 1, inverse=inverse)})
+                self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                                 [("blocked", "definition_conflict")], plan)
+
+    def test_a_report_entity_that_is_a_list_is_refused_everywhere(self) -> None:
+        """Fix round 1 (L3): the plan refused it; readiness and execute now give the same code, nothing written."""
+        step = full_step(1, "report.upsert", "/reports/stock_on_hand", {**report("customer"), "entity": ["customer"]}, 10)
+        before = engine_view(self.eng)
+        plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision), target=self.revision + 1)})
+        self.assertEqual([s.get("reasonCode") for s in plan["steps"]], ["unsupported_value_type"], plan)
+        for check in (lambda: self.backend.check_ready(bpl027.TENANT, [step]),
+                      lambda: self.backend.execute_step(bpl027.TENANT, step)):
+            with self.assertRaises(FrappeBackendError) as err:
+                check()
+            self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                             ("unsupported_value_type", True))
+        self.assertEqual(engine_view(self.eng), before)

@@ -1318,6 +1318,20 @@ class TestSlice3Defaults(UndoSite):
         self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
         self.assertEqual(self.active_view(), before)
 
+    def test_a_held_yes_no_default_too_big_for_a_number_restores(self) -> None:
+        """Fix round 1 (L2 of the #953 review): "inf", "Infinity" and "1e999" overflowed our reading of the engine's rule
+        (an error, so the restore failed); the engine's `cint` reads them as 0 and passes them, and so do we now."""
+        from change_engine.adapter.frappe_backend import engine_refuses_default
+        from change_engine.adapter.simulated_frappe import engine_cint
+        _, restore = self.quarantine_and_restore()
+        site = self.eng.current_site_db()
+        row = next(r for r in site.rows["tabCustom Field"].values() if (r["dt"], r["fieldname"]) == ACTIVE_FIELD)
+        for value in ("inf", "Infinity", "-inf", "1e999"):
+            with self.subTest(value):
+                self.assertEqual((engine_refuses_default("Check", None, value), engine_cint(value)), (False, 0))
+                row["default"] = value
+                self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [restore]), set())
+
     def test_a_new_field_with_that_default_is_still_refused(self) -> None:
         """Control: only a restore is judged by the engine's rule; a new field still meets the stricter one."""
         flag = {"id": "flag", "type": "boolean", "labels": LABELS, "default": "True"}
@@ -1578,3 +1592,39 @@ class TestAnEntityAddWithARefusedDefault(UndoSite):
                          "property": "hidden", "value": 1, "property_type": "Check"}):
                 with self.subTest(doctype=doc["doctype"]), self.assertRaises(ValueError):
                     f.get_doc(doc).insert(ignore_permissions=True)
+
+
+class TestANativeFieldOfTheBareIdIsCheckedByTheEngineRule(UndoSite):
+    """Merge of #938 into slice 3 (5b of fix round 1): a field of an `entity.add` that the engine holds natively under its
+    bare id (`customer_type`, a choice field of Customer) is only put back, so it is checked by the engine's rule on what
+    the engine holds, at plan and at readiness: a held default outside its choices is refused, a legal one passes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[]], old_code=False)
+
+    def hold(self, default: str) -> None:
+        fields = self.eng.current_site_db().doctype_meta["Customer"]["fields"]
+        next(f for f in fields if f["fieldname"] == "customer_type").update(options="Company\nIndividual", default=default)
+
+    @staticmethod
+    def step() -> dict:
+        legal = {"id": "customer_type", "type": "select", "labels": LABELS, "options": choices("Company", "Individual")}
+        return entity_add({**entity("customer"), "fields": [legal]}, seq=1)
+
+    def test_a_held_default_outside_its_choices_is_refused_at_plan_and_readiness(self) -> None:
+        self.hold("Partnership")
+        step = self.step()
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [step]), {0})
+        plan = self.call("plan", {"artifact": artifact([step], base=revision(self.revision), target=self.revision + 1)})
+        self.assertEqual([(s["disposition"], s.get("reasonCode")) for s in plan["steps"]],
+                         [("blocked", "unsupported_value_type")], plan)
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.check_ready(bpl027.TENANT, [step])
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free),
+                         ("unsupported_value_type", True))
+
+    def test_a_legal_held_default_passes(self) -> None:
+        self.hold("Company")
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [self.step()]), set())
+        self.backend.check_ready(bpl027.TENANT, [self.step()])

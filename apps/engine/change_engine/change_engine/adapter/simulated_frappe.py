@@ -339,10 +339,12 @@ class SimulatedSiteDB:
         self.rows.setdefault(tbl, {})
         self.table_columns.setdefault(tbl, _std_columns())
 
-        if dt == "Report" and not doc.get("modified"):
-            # BPL-033 slice 4 fix round 1: the engine stamps `modified` (DATETIME(6)) on every save; here only a row that has
-            # none (a new report), so older tests that compare whole report rows stay equal. A test's hand save sets its own.
+        if dt in ("Report", "Workflow") and not doc.get("modified"):
+            # BPL-033 slice 3 fix round 2 (Eldon's change 1): the engine's `as_dict` holds `creation` and `modified` as
+            # datetimes (DATETIME(6)). Stamped once, at insert (a saved row carries its own), so tests that compare whole
+            # rows stay equal; the engine moves `modified` on every save.
             doc["modified"] = self.site_now()
+            doc.setdefault("creation", doc["modified"])
         if dt == "Custom Field":
             prev = self.rows[tbl].get(name)
             doc["creation"] = prev.get("creation") if prev is not None else self.site_now()

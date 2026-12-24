@@ -95,9 +95,10 @@ Two more rules, read on the engine at plan, at the readiness check and on execut
 
 **`stock_on_hand` on an older site** (slice 3). The old code deployed a report with no entity on Sales Order (every
 site built from the trading template holds `stock_on_hand` that way). A `report.upsert` that gives it an entity
-replaces it in place only when the engine row is still exactly what the old code wrote for the record's definition:
-enabled, on Sales Order, module Change Engine, not standard, a Report Builder report, read by exactly the managed roles
-of its `visibleToRoles`, with the columns, filters (none), sort and total row the old code wrote (fix round 1). It is
+replaces it in place only when the engine row still matches what the old code wrote for the record's definition on
+these points: enabled, on Sales Order, module Change Engine, not standard, a Report Builder report, read by the managed
+roles of its `visibleToRoles` (none taken away, none added), with the columns, filters (none), sort and total row the old
+code wrote (fix round 1). Letter head, prepared report, time limit and the script fields are not compared. It is
 compared at plan, and again at the write under the report engine's locks, in the session that writes it, before any
 intent or write. A report gone, disabled or on another type is refused (`unsupported_value_type`); one a person changed
 is refused (`protected_subject`) and stays as the person left it. The pointer, `subject.id` and `definition.id` of
@@ -105,16 +106,20 @@ every report, workflow and role step must name one id (`definition_conflict`) at
 report read, the one written and the one an undo puts back are the same. If a later step of the same apply fails,
 compensation puts the report back from what the run kept, whatever the stored inverse holds: the record gets the
 definition it held, the engine gets the report back on Sales Order as it was (the compare proved it is what that
-definition rebuilds). Slice 4: the report engine reads the report again just before its write, as a locking read of its
-name and `modified`, and refuses (`protected_subject`, nothing written, the intent finalized) when it is no longer the
-row it read under its locks. The two `modified` values are compared as times, never as text (fix round 1). A re-read that
-fails, times out or deadlocks, or a time that cannot be read, is no hand change: the step ends `engine_unavailable`
-(`REPORT_REREAD_FAILED`), side-effect free unless the same step made the report's type first, so earlier steps are
-compensated. A failed read at the report engine's own first read of the report (Step 5, under its locks) is never taken
-for "no report" (it is the same refusal).
+definition rebuilds). Before it writes, compensation compares the engine row with what the fix wrote, readers included,
+before its first write and again under the report engine's locks (slice 3, fix round 2): a report a person changed since the
+fix holds the run (`recovery_required`) and stays as the person left it. Slice 4: the report engine reads the report again
+just before its write, as a locking read of its name and `modified`, and refuses (`protected_subject`, nothing written, the
+intent finalized) when it is no longer the row it read under its locks. The two `modified` values are compared as times,
+never as text (fix round 1). A re-read that fails, times out or deadlocks, or a time that cannot be read, is no hand change:
+the step ends `engine_unavailable` (`REPORT_REREAD_FAILED`), side-effect free unless the same step made the report's type
+first, so earlier steps are compensated. A failed read at the report engine's own first read of the report (Step 5, under its
+locks) is never taken for "no report" (it is the same refusal).
 UNVERIFIED on the engine: that its row read and its locking read give `modified` as times that compare equal, and that
-the locking read gives nothing for a missing report (the bench run of another builder). Known gap: a hand edit to the
-fixed report between the write and compensation is overwritten.
+the locking read gives nothing for a missing report (the bench run of another builder). Known gaps: the report engine's lock is
+advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike. A
+`report.upsert` of a report that already has an entity is not compared with the definition the site should hold, on the change
+and on its undo, so a hand change to that report made before the step starts is overwritten.
 The fix's rollback is refused at plan, because it would deploy a report with no entity again. A report that has an entity can
 never drop it. Which entity `stock_on_hand` should name, and its metric binding, wait for the stock report row.
 

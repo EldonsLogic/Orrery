@@ -1332,6 +1332,15 @@ class TestSlice3Defaults(UndoSite):
                 row["default"] = value
                 self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [restore]), set())
 
+    def test_a_held_yes_no_default_2_is_refused_when_the_field_is_put_back(self) -> None:
+        """Fix round 2 (Eldon's change 3): the engine's own rule still refuses a yes/no default it reads as 2, so a field
+        that holds "2" is not put back (the engine would refuse every later save of the type)."""
+        _, restore = self.quarantine_and_restore()
+        site = self.eng.current_site_db()
+        row = next(r for r in site.rows["tabCustom Field"].values() if (r["dt"], r["fieldname"]) == ACTIVE_FIELD)
+        row["default"] = "2"
+        self.assertEqual(self.backend.default_refusals(bpl027.TENANT, [restore]), {0})
+
     def test_a_new_field_with_that_default_is_still_refused(self) -> None:
         """Control: only a restore is judged by the engine's rule; a new field still meets the stricter one."""
         flag = {"id": "flag", "type": "boolean", "labels": LABELS, "default": "True"}

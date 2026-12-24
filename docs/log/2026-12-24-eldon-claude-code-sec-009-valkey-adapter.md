@@ -30,6 +30,8 @@ The next slice of SEC-009, stacked on #1005: the choice of Valkey for the shared
 - First run on GitHub (deb148bc0): 29 tests passed against two real Valkey 9.1.5 servers. `repo-hygiene` was red: the new dependency file was not on the update list. `/services/operate` is on it now; the audit reads the file by its name. #1015 (INF-006) changes other lines of the same files; a trial merge is clean.
 - A check that takes one rule out at a time, on GitHub from a throwaway branch: 28 rules, 25 turned a test red. The other three (a small step back of the server's clock, an owed hit sent twice, the time limit on a connection opened with a longer one) were gaps in the tests. Each has a test now, and the repeat turned all three red.
 - One tenant's burst confirms finding F1 of #1005: with 20 ms more on the way to the store, 250 turns are admitted where 200 are allowed, still less than two limits. The numbers are in the pull request.
+- Partner's round 1 of #1005, merged here with main (7c32b3cc). The adapter's part: `close()` for the connections, and a test that runs the limiter on four real refusals of a real server (full, a read-only copy, a wrong policy, a wrong password): the share, the reason in the log, and the hits handed over afterwards. The hash tag was there already. Seven rules taken out one at a time on GitHub, each turned a test red; 39 tests pass on real servers.
+- `python-tests` was red at 4f390bc39 in `test_cmp_046_reserved_fields.py`, which this change does not touch; the branch was cut before #995. The merge of main brings the fix.
 - No Docker and no Valkey on the founder's machine: everything that needs a server ran on GitHub.
 
 ## Tokens or cost

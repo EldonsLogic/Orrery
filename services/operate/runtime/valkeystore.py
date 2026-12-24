@@ -118,13 +118,15 @@ class ValkeyCounterStore:
         if settings.tls:
             self._given |= {"ssl_cert_reqs": "required", "ssl_check_hostname": True, "ssl_ca_certs": settings.ca_file}
         self._idle: list = []
-        self._slots = _Slots()
+        self._slots, self._closed = _Slots(), False
 
     def check(self) -> None:
         """Raises `StoreFault` unless the server answers and is set up as it must be."""
         self.take((), "", (), MAX_STORE_WAIT_S)
 
     def take(self, windows: tuple, hit: str, owed: tuple, timeout_s: float) -> StoreReply:
+        if self._closed:
+            raise StoreFault("closed")
         end = time.monotonic() + timeout_s
         spans = {w.key: w.window_s for w in (*windows, *owed)}  # the windows first
         place = {key: i for i, key in enumerate(spans, 1)}
@@ -144,6 +146,16 @@ class ValkeyCounterStore:
         return StoreReply(reply[0] == 1, reply[1] / 1e6,
                           tuple((n, wait / 1e6) for n, wait in zip(numbers[::2], numbers[1::2])))
 
+    def close(self) -> None:
+        """For a host that stops, after the `close` of its limiters. A call that is still out closes its connection
+        itself when it is done."""
+        self._closed = True
+        while self._idle:
+            try:
+                self._idle.pop().disconnect()
+            except IndexError:  # another thread took the last one
+                break
+
     # ---- the connection --------------------------------------------------------------------------------------
     def _ask(self, args, end, timeout_s) -> tuple:
         """(reply, None) or (None, why not). A connection with a fault is closed: a late answer to one call must never
@@ -162,6 +174,8 @@ class ValkeyCounterStore:
                 conn.disconnect()
             return None, _word(exc)
         self._idle.append(conn)
+        if self._closed:
+            self.close()
         return reply, None
 
     def _connection(self, timeout_s):

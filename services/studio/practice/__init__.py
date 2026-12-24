@@ -14,8 +14,10 @@ Code only: no AI, network, clock, file write or environment switch, and no team 
 makes its own objects and keeps nothing, so calls may run side by side; the same input gives the same output."""
 from __future__ import annotations
 
+import hmac
 import logging
 import traceback
+from contextlib import contextmanager
 
 from .build import NOTICES, STAND_IN, PracticeError, build_plan, check_plan, checked_output, make_tools
 from .month import check_month, run_month
@@ -24,11 +26,32 @@ __all__ = ["PracticeError", "practise", "release"]
 _LOG = logging.getLogger(__name__)
 
 
-def _run(blueprint: dict, month: dict, approved, with_build: bool, approved_digest: str) -> dict:
-    plan, digest = check_plan(blueprint)   # first: it runs the plan validator, so the rest may read the plan freely
-    if digest != approved_digest:
+def approved_plan(blueprint: dict, approved_digest: str) -> tuple:
+    """(own copy, digest) of the plan, refused when it is not the one the owner approved. First in every call: it runs the plan
+    validator, so the rest may read the plan freely."""
+    plan, digest = check_plan(blueprint)
+    if type(approved_digest) is not str or not hmac.compare_digest(digest.encode(), approved_digest.encode(errors="replace")):
         raise PracticeError("PRACTICE-PLAN", "plan: not the approved one")
+    return plan, digest
+
+
+@contextmanager
+def closed():
+    """A plan or a month the checks let through and this code can't use leaves as a plain PracticeError."""
     try:
+        yield
+    except PracticeError:
+        raise
+    except (ArithmeticError, AttributeError, LookupError, StopIteration, TypeError, ValueError) as exc:
+        # Type and place only, on the server: an error text can repeat a customer's words.
+        _LOG.error("practice run failed type=%s at=%s", type(exc).__name__,
+                   " > ".join(f"{f.name}:{f.lineno}" for f in traceback.extract_tb(exc.__traceback__)))
+        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from None
+
+
+def _run(blueprint: dict, month: dict, approved, with_build: bool, approved_digest: str) -> dict:
+    plan, digest = approved_plan(blueprint, approved_digest)
+    with closed():
         tools = make_tools(plan)
         sample = check_month(month, plan)
         view, held, released = run_month(plan, sample, tools, digest, approved)
@@ -38,13 +61,6 @@ def _run(blueprint: dict, month: dict, approved, with_build: bool, approved_dige
         else:
             out["released"] = released
         return checked_output({**out, "month": view, "held": held})
-    except PracticeError:
-        raise
-    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:   # a plan the validator lets through and this code can't use
-        # Type and place only, on the server: an error text can repeat a customer's words.
-        _LOG.error("practice run failed type=%s at=%s", type(exc).__name__,
-                   " > ".join(f"{f.name}:{f.lineno}" for f in traceback.extract_tb(exc.__traceback__)))
-        raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from None
 
 
 def practise(blueprint: dict, month: dict, *, approved_digest: str) -> dict:

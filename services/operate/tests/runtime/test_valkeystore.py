@@ -338,6 +338,63 @@ def test_a_wrong_password_and_a_user_with_too_few_rights(server):
     assert fault(server.store().take, one(), "a", (), 1.0) in ("sign_in", "error")
 
 
+@pytest.mark.parametrize("why", ["full", "not_primary", "evicts", "sign_in"])
+def test_a_real_refusal_gives_the_share_and_is_handed_over_later(server, caplog, why):
+    """The limiter on a server that really refuses: each server's share, the reason in the log, nothing lost."""
+    admin, word = server.admin, [PASSWORD]
+    asked = ValkeySettings("127.0.0.1", server.port, lambda: (USER, word[0]), enabled=True, tls=False)
+    store = ValkeyCounterStore(asked)
+    lim = SharedRateLimiter(time.monotonic, store, 2, secrets.token_bytes(32), (RateRule("turn", "user", 60, 4),),
+                            wait_s=2.0, sync_every_s=3600.0, rest_s=0)
+    before = admin.config_get("maxmemory")["maxmemory"]
+    try:
+        if why == "full":
+            admin.config_set("maxmemory", 1)
+        elif why == "not_primary":
+            admin.execute_command("REPLICAOF", "127.0.0.1", 1)  # a copy of a server that is not there
+        elif why == "evicts":
+            admin.config_set("maxmemory-policy", "allkeys-lru")
+        else:
+            word[0] = "example_wrong_password"
+        for _ in range(2):
+            lim.admit("turn", "t_a", "u_1")
+        with pytest.raises(RateLimited) as got:
+            lim.admit("turn", "t_a", "u_1")
+        assert got.value.reason == "user_limit" and f"reason={why} servers=2" in caplog.text
+        assert lim.sync() is False
+    finally:
+        admin.execute_command("REPLICAOF", "NO", "ONE")
+        admin.config_set("maxmemory", before)
+        admin.config_set("maxmemory-policy", "noeviction")
+        word[0] = PASSWORD
+    assert lim.sync() is True
+    assert admin.zcard(stored(lim._key(lim.rules[0], "t_a", "u_1"))) == 2
+    lim.close()
+    store.close()
+
+
+def test_close_ends_every_connection_also_the_one_in_use(server):
+    store = server.store()
+    store.check()
+    conn, = store._idle
+    server.admin.client_pause(700, all=True)
+    call = threading.Thread(target=store.take, args=(one(), "a", (), 5.0))
+    call.start()
+    while store._idle:
+        time.sleep(0.001)
+    store.close()
+    assert conn._sock is not None  # the call that is out still gets its answer
+    call.join(20)
+    assert conn._sock is None and store._idle == []
+    assert fault(store.check) == "closed" and store._idle == []
+
+    store = server.store()
+    store.check()
+    conn, = store._idle
+    store.close()
+    assert conn._sock is None
+
+
 def test_a_restart_with_its_data_saved_starts_the_memory_again(server):
     store, w = server.store(), one(window_s=600.0)
     store.take(w, "a", (), 1.0)

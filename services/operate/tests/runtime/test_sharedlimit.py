@@ -11,7 +11,8 @@ import pytest
 from counter_store_contract import Bench, CounterStoreContract
 from counter_store_fake import MemoryCounterStore, Serving
 from runtime import DEFAULT_RULES, RateLimited, RateLimitedTools, RateLimiter, RateRule, ToolRequest
-from runtime.sharedlimit import STORE_WORKERS, TENANT_WORKERS, SharedRateLimiter, StoreReply, _Slots
+from runtime import sharedlimit
+from runtime.sharedlimit import REST_AFTER, STORE_WORKERS, TENANT_WORKERS, SharedRateLimiter, StoreReply, _Slots
 
 SECRET = b"k" * 32
 USER2 = (RateRule("turn", "user", 60, 2),)
@@ -42,10 +43,11 @@ def down(*_):
 
 
 def world(rules=USER2, servers=2, n=None, clock=None, **kw):
-    """`n` servers (default: all of them) with one clock each, on one store that has run for a day."""
+    """`n` servers (default: all of them) with one clock each, on one store that has run for a day. They ask it again
+    at once after a failure; the tests of the rest say how long it lasts."""
     clock = clock or Clock()
     store = Switch(MemoryCounterStore(clock, DAY))
-    kw = {"sync_every_s": FAR, **kw}
+    kw = {"sync_every_s": FAR, "rest_s": 0, **kw}
     return [SharedRateLimiter(clock, store, servers, SECRET, rules, **kw) for _ in range(n or servers)], store, clock
 
 
@@ -241,7 +243,7 @@ def test_an_unknown_or_wrong_server_count_refuses_from_the_first_call(servers):
 
 @pytest.mark.parametrize("bad", [{"key_secret": b"short"}, {"key_secret": "k" * 32}, {"key_secret": None},
                                  {"wait_s": 0}, {"wait_s": float("inf")}, {"wait_s": 30}, {"store": None},
-                                 {"rules": ()}, {"sync_every_s": 0}])
+                                 {"rules": ()}, {"sync_every_s": 0}, {"rest_s": -1}, {"rest_s": None}])
 def test_a_wrong_setup_refuses(bad):
     kw = {"store": MemoryCounterStore(Clock()), "servers": 2, "key_secret": SECRET, "rules": USER2, **bad}
     assert reason(SharedRateLimiter(Clock(), **kw)).reason == "policy_missing"
@@ -380,6 +382,28 @@ def test_a_free_slot_goes_to_the_tenant_served_longest_ago():
     assert not (slots._used or slots._waiting or slots._served)  # nothing is kept for tenants that are gone
 
 
+def test_waiting_tenants_take_turns():
+    """One free slot and three tenants with three calls each, "x" first and "z" last: neither the first nor the last to
+    come is served before the others had their turn."""
+    slots, order = _Slots(), []
+    held = [t for t in "abcd" for _ in range(TENANT_WORKERS)]
+    assert all(slots.take(t, 1) for t in held)
+
+    def wait(tenant):
+        if slots.take(tenant, 30):
+            order.append(tenant)
+            slots.give(tenant)
+    ts = []
+    for tenant in "xyz" * 3:
+        ts.append(threading.Thread(target=wait, args=(tenant,)))
+        ts[-1].start()
+        while sum(slots._waiting.values()) < len(ts):
+            time.sleep(0.001)
+    slots.give(held[0])
+    [t.join(30) for t in ts]
+    assert "".join(order) == "xyz" * 3
+
+
 def test_a_refused_flood_does_not_reach_the_store():
     lims, store, clock = world()
     assert admitted(lims[:1], 3) == 2
@@ -459,6 +483,134 @@ def test_an_outage_is_logged_once_a_minute_without_ids_or_the_raw_error(caplog):
     assert lines == ["rate limit store not usable reason=ConnectionError servers=2: this server counts alone"] * 2
 
 
+# ---- a store that fails again and again is left alone ------------------------------------------------------------
+def keeps_its_limit(_, __, ___, timeout_s):
+    time.sleep(timeout_s)
+    raise TimeoutError
+
+
+def never_answers(*_):
+    time.sleep(3)
+    raise TimeoutError
+
+
+def answers_too_late(_, __, ___, timeout_s):
+    time.sleep(timeout_s * 1.5)
+
+
+@pytest.mark.parametrize("hangs", [keeps_its_limit, never_answers, answers_too_late])
+def test_a_store_that_hangs_holds_up_a_few_calls_and_not_every_one(hangs):
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), wait_s=0.2, rest_s=60)
+    asked = []
+    store.mode = lambda *a: (asked.append(1), hangs(*a))
+    start = time.monotonic()
+    assert admitted([lim], 40) == 40  # 40 of this server's 50; at 0.2 s each they would take 8 s
+    assert time.monotonic() - start < 2.5 and len(asked) <= REST_AFTER
+    assert reason_after(lim, 10).reason == "user_limit"  # its share, as in every outage
+
+
+def reason_after(lim, tries):
+    assert admitted([lim], tries) == tries
+    return reason(lim)
+
+
+def test_one_call_tries_a_store_that_rests_and_all_return_when_it_answers():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), wait_s=5.0, rest_s=0.5)
+    store.mode = down
+    assert admitted([lim], 10) == 10
+    gate, tried = threading.Event(), []
+
+    def slow(*a):
+        tried.append(1)
+        gate.wait(30)
+        return store.inner.take(*a)
+    store.mode = slow
+    lim.admit("turn", "t_a", "u_1")
+    assert tried == []  # it rests
+    time.sleep(0.5)
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", f"t_{i}", "u_1")) for i in range(10)]
+    [t.start() for t in ts]
+    end = time.monotonic() + 30
+    while sum(t.is_alive() for t in ts) > 1 and time.monotonic() < end:
+        time.sleep(0.005)
+    assert len(tried) == 1  # the other nine did not wait for it
+    gate.set()
+    [t.join() for t in ts]
+    before = len(store.inner.calls)
+    assert admitted([lim], 5) == 5 and len(store.inner.calls) == before + 5
+
+
+def test_a_store_whose_try_fails_rests_again():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), rest_s=0.3)
+    asked = []
+    store.mode = lambda *_: (asked.append(1), down())
+    admitted([lim], 10)
+    assert len(asked) == REST_AFTER
+    time.sleep(0.3)
+    admitted([lim], 10)
+    assert len(asked) == REST_AFTER + 1
+
+
+def test_failures_with_an_answer_between_them_do_not_make_it_rest():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), rest_s=60)
+    for _ in range(5):
+        store.mode = down
+        assert admitted([lim], REST_AFTER - 1) == REST_AFTER - 1
+        store.mode = None
+        before = len(store.inner.calls)
+        lim.admit("turn", "t_a", "u_1")
+        assert len(store.inner.calls) == before + 1
+
+
+def test_a_busy_tenant_does_not_make_a_store_rest_that_answers():
+    """Most of a burst finds no slot. The store answered others of it meanwhile, so it is not out."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), wait_s=1.0, rest_s=60)
+    other, gate, answered = lim._key(lim.rules[0], "t_b", "u_1"), threading.Event(), []
+
+    def slow(windows, *a):
+        if windows[0].key != other:
+            if len(answered) >= 4:  # the last two hold both slots until the test is over
+                gate.wait(30)
+            time.sleep(0.02)
+            answered.append(1)
+        return store.inner.take(windows, *a)
+    store.mode = slow
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", "t_a", "u_1")) for _ in range(40)]
+    try:
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        lim.admit("turn", "t_b", "u_1")
+        assert other in [windows[0].key for windows, _, _ in store.inner.calls]
+    finally:
+        gate.set()
+
+
+def _ends_with_a_store_that_hangs():
+    lim = SharedRateLimiter(time.monotonic, Switch(None), 2, SECRET, USER2, wait_s=0.05)
+    lim.store.mode = lambda *_: time.sleep(60)
+    lim.admit("turn", "t_a", "u_1")
+
+
+def test_a_store_that_hangs_does_not_keep_the_process_from_ending():
+    p = multiprocessing.get_context("spawn").Process(target=_ends_with_a_store_that_hangs)
+    p.start()
+    p.join(40)
+    ended = p.exitcode
+    p.kill()
+    assert ended == 0
+
+
+def test_a_closed_limiter_asks_nothing_more():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), sync_every_s=0.05)
+    store.mode = down
+    lim.admit("turn", "t_a", "u_1")
+    lim.close()
+    store.mode = None
+    time.sleep(0.3)
+    assert admitted([lim], 9) == 2 and store.inner.calls == []  # what is left of its share
+    lim.close()
+
+
 # ---- before, during and after an outage --------------------------------------------------------------------------
 def test_what_a_server_admitted_before_the_outage_counts_against_its_share():
     lims, store, _ = world((RateRule("turn", "user", 60, 6),))
@@ -501,6 +653,39 @@ def test_hits_are_handed_over_without_another_call():
     assert store.inner.total() == [3]
 
 
+def test_the_hand_over_is_one_call_for_many_counters_of_a_tenant(monkeypatch):
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6), RateRule("turn", "tenant", 60, 60)))
+    store.mode = down
+    for tenant in ("t_a", "t_b"):
+        assert admitted([lim], 1, "turn", tenant, "u_0") == 1
+        assert all(admitted([lim], 1, "turn", tenant, f"u_{i}") for i in range(1, 9))
+    store.mode = None
+    assert lim.sync() is True and len(store.inner.calls) == 2
+    assert all(len({o.key.split(".")[0] for o in owed}) == 1 for _, _, owed in store.inner.calls)
+    assert store.inner.total() == [9, 9] + [1] * 18
+
+    monkeypatch.setattr(sharedlimit, "SYNC_HITS", 5)  # a call takes about this much, the rest goes with the next ones
+    store.mode = down
+    assert all(admitted([lim], 1, "turn", "t_c", f"u_{i}") for i in range(9))
+    store.mode = None
+    done = [lim.sync() for _ in range(6)]
+    assert done[0] is False and done[-1] is True and max(len(c[2]) for c in store.inner.calls[2:]) <= 5 + 6
+    assert store.inner.total() == [9, 9, 9] + [1] * 27
+
+
+def test_a_busy_tenant_does_not_hold_up_the_hand_over_of_the_others():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=0.1)
+    store.mode = down
+    names = [f"t_{i}" for i in range(6)]
+    assert all(admitted([lim], 1, "turn", t, "u_1") for t in names)
+    store.mode = None
+    busy = lim._key(lim.rules[0], names[0], "").split(".")[0]
+    assert all(lim._slots.take(busy, 1) for _ in range(TENANT_WORKERS))
+    assert lim.sync() is False and store.inner.total() == [1] * 5
+    [lim._slots.give(busy) for _ in range(TENANT_WORKERS)]
+    assert lim.sync() is True and store.inner.total() == [1] * 6
+
+
 def test_a_store_that_restarts_empty_gives_nobody_a_second_full_allowance():
     lims, store, clock = world((RateRule("turn", "user", 60, 6),), servers=3)
     assert admitted(lims[:1], 6) == 6  # all of it on one server, which has not been refused yet
@@ -515,7 +700,7 @@ def test_a_server_that_alone_loses_the_store_adds_at_most_its_share():
     inner = MemoryCounterStore(clock, DAY)
     near, far = Switch(inner), Switch(inner)
     rules = (RateRule("turn", "user", 60, 6),)
-    one, two = (SharedRateLimiter(clock, s, 2, SECRET, rules, sync_every_s=FAR) for s in (near, far))
+    one, two = (SharedRateLimiter(clock, s, 2, SECRET, rules, sync_every_s=FAR, rest_s=0) for s in (near, far))
     far.mode = down
     assert (admitted([one], 9), admitted([two], 9)) == (6, 3)
     far.mode = None
@@ -550,6 +735,22 @@ def test_a_jumping_server_clock_does_not_change_the_shared_count(jump):
     assert admitted([lim], 1) == 1
     jumpy.t += jump
     assert admitted([lim, lims[0]], 6) == 1
+
+
+@pytest.mark.parametrize("scope", ["user", "tenant"])
+def test_one_wrong_reading_in_the_middle_of_a_call_locks_nobody_out(scope):
+    lims, store, clock = world((RateRule("turn", scope, 60, 2),))
+    store.inner._clock = own = Clock()  # the store's machine reads its own clock
+    assert admitted(lims[1:], 2) == 2
+
+    def right_again(*a):
+        clock.t = 1000.0
+        return store.inner.take(*a)
+    clock.t, store.mode = 1e6, right_again  # wrong when the store is asked, right when it has answered
+    assert reason(lims[0]).retry_after_s == 60
+    assert reason(lims[0]).retry_after_s == 60
+    clock.t = own.t = 1060.0
+    lims[0].admit("turn", "t_a", "u_1")
 
 
 def test_a_clock_set_back_during_an_outage_keeps_the_share():
@@ -599,6 +800,20 @@ def test_old_counters_leave_the_servers_memory():
     for i in range(50):
         lims[0].admit("turn", f"v{i}", "u")
     assert len(lims[0]._own) <= 50
+
+
+def test_old_counters_leave_a_slice_at_a_time():
+    """A call holds the lock for a slice only, however many counters there are."""
+    lims, _, clock = world(n=1, sweep_every=1000)
+    lim, slice_ = lims[0], sharedlimit.SWEEP_KEYS
+    for i in range(999):
+        lim.admit("turn", f"t{i}", "u")
+    clock.t += 100
+    left = [len(lim._own)]
+    for i in range(math.ceil(1000 / slice_)):
+        lim.admit("turn", f"v{i}", "u")
+        left.append(len(lim._own))
+    assert all(a - b <= slice_ for a, b in zip(left, left[1:])) and left[-1] <= len(left)
 
 
 def test_tools_give_the_same_error_with_a_shared_count():

@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.9",
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=20.19.0"
   },
   "scripts": {
     "tokens": "node scripts/copy-tokens.mjs",
@@ -21,7 +21,12 @@
     "eslint": "9.39.5",
     "jsdom": "26.1.0",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.73.0",
+    "typescript-eslint": "8.76.0",
     "vitest": "4.1.12"
+  },
+  "pnpm": {
+    "overrides": {
+      "jsdom>parse5": "8.1.1"
+    }
   }
 }

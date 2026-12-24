@@ -98,8 +98,8 @@ def test_deterministic_parsing_needs_no_model(catalog):
     # answers that hold such a word and still say it
     ("q_vat_registered", ("yes", "yes we do", "ok", "نعم عندنا", "ايوه دلوقتي", "yes registered", "sure, why not", "yes of course",
                           "نعم مسجلين", "اكيد طبعا", "I think yes"), True),
-    ("q_vat_registered", ("no", "no we don't", "we are, no", "مش مسجلين", "احنا مش مسجلين", "مو مسجلين", "حاليا لا", "no, not really", "no not yet",
-                          "no thanks", "لا شكرا", "لا داعي", "مش حاليا", "مش عندنا", "لا نستخدمها"), False),
+    ("q_vat_registered", ("no", "no we don't", "مش مسجلين", "احنا مش مسجلين", "مو مسجلين", "حاليا لا", "no, not really", "no not yet",
+                          "no thanks", "لا شكرا", "مش حاليا", "مش عندنا", "لا نستخدمها"), False),
     ("q_country", ("Egypt", "in Egypt", "not only Egypt", "مش مصر بس", "Egypt, not Dubai", "Egypt not Dubai", "not big, in Egypt",
                    "We don't sell outside Egypt", "لا نعمل إلا في مصر", "We are in Egypt, is that ok?", "Egypt. Do you support it?", "Not Just Tiles, Egypt"), "eg"),
     ("q_default_unit", ("by cartons", "أكثر ما نبيع بالكرتون"), "carton"),

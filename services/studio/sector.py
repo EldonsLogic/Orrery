@@ -22,20 +22,24 @@ from interview.free_text import _typed, hide_registration  # noqa: E402
 from privacy.mask import mask  # noqa: E402
 from registry import Registry  # noqa: E402
 
-from .talk import _own, _plain_words, sendable  # noqa: E402
+from .talk import _own, _plain_words, about_vat, sendable  # noqa: E402
 
 SECTOR, OTHER, TRADING = "q_sector", "other", "trading_distribution"
 NEEDS = json.loads((P.REPO / "services/discovery/templates/trading-distribution/sector_needs.json").read_text(encoding="utf-8"))
 BUSINESS = tuple(f"sector_{x}" for x in NEEDS["sectors"] if x != TRADING)  # "your shop", in `apphost_labels.json`
 ASKED_WORDS = "none of the choices: asked for the owner's own words"
 # A message of only these is a greeting or is said to us ("wait", "go back"), as `_plain_words` has it.
-_TO_US = set("hi hello hey there good morning afternoon evening thanks thank you please sorry wait hold on a one moment minute second stop cancel undo"
-             " help me go back start over again restart"
-             " مرحبا اهلا وسهلا هلا السلام سلام عليكم ورحمه الله وبركاته صباح مساء الخير شكرا انتظر لحظه دقيقه توقف الغاء مساعده ساعدني ارجع"
-             " استني رجوع عوده العوده الي الخلف للخلف ابدا من جديد فضلك لو سمحت".split())
+_GREETING = set("hi hello hey there good morning afternoon evening thanks thank you"
+                " مرحبا اهلا وسهلا هلا السلام سلام عليكم ورحمه الله وبركاته صباح مساء الخير شكرا".split())
+_TO_US = _GREETING | set("please sorry wait hold on a one moment minute second stop cancel undo help me go back start over again restart"
+                         " انتظر لحظه دقيقه توقف الغاء مساعده ساعدني ارجع استني رجوع عوده العوده الي الخلف للخلف ابدا من جديد فضلك لو سمحت".split())
 # "No, we are a factory". Not "no, we have a store": that may answer the question on the screen.
 _NO_WE_ARE = re.compile(r"^\s*(?:no|nope|لا|كلا)\b[\s,،.;:!-]*(?=(?:we ?['\u2019]?re|we (?:are|run)|it ?['\u2019]?s|it is|our (?:business|company) is"
                         r"|نحن|[اأإ]حنا|هو|هي)\b)", re.I)
+
+
+def greeting(text: str) -> bool:
+    return set(_plain_words(text).split()) <= _GREETING
 
 
 def _names_a_business(text: str, country) -> bool:
@@ -52,9 +56,12 @@ def _kept(text: str) -> str:
 
 
 def _corrected(iv, s, q, text: str) -> bool:
-    """"No, we are a factory", at any question: the kind of business that code reads in it counts from now on."""
+    """"No, we are a factory", at any question but the one for the name: the kind of business that code reads in it counts from now on.
+    A sentence that also speaks of VAT is left for the usual reading, so that this part is not lost."""
+    if s.current == "q_company_name":
+        return False
     read = parse_deterministic(q, said) if (said := _NO_WE_ARE.sub("", text)) != text else None
-    if not read or read[SECTOR] in (OTHER, (confirmed(s) or ("",))[0]):
+    if not read or about_vat(said) or read[SECTOR] in (OTHER, (confirmed(s) or ("",))[0]):
         return False
     iv.begin_turn(s)
     if iv.propose(s, q, read, _kept(text)):

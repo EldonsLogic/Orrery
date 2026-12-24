@@ -6,6 +6,7 @@ import json
 import select
 import socket
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,40 @@ def test_a_question_that_was_never_shown_takes_no_answer(host, monkeypatch):
     assert words["resume"] in reply and apphost.load_catalog().questions[0].text["en"] in reply and session.answers == {}
     say(host, "Al Noor Trading")  # the question has been shown now
     assert "q_company_name" in session.answers
+
+
+def test_the_sentence_for_a_hidden_reply_says_what_happens_next():
+    """The next message is not read, whatever it says: its reply is the question."""
+    assert apphost.LABELS["en"]["not_shown"].endswith("Send me any message and I'll ask again.")
+    assert apphost.LABELS["ar"]["not_shown"].endswith("أرسل لي أي رسالة وسأسألك من جديد.")
+
+
+def test_a_second_message_waits_until_a_refused_reply_is_dealt_with(monkeypatch):
+    """Sent at the same moment as the one whose reply is refused, it must not answer the question that nobody saw."""
+    runtime, words = apphost.DiscoveryRuntime(), apphost.LABELS["en"]
+    p = apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=("owner",))
+    replies, second = {}, None
+
+    def send(text):
+        ctx = SimpleNamespace(principal=p, locale="en", thread_id="th-1", user_text=text)
+        replies[text] = "".join(x.get("delta", "") for x in runtime.run(ctx))
+
+    def refuse_the_first(event):
+        nonlocal second
+        if second is None:  # the first reply is built and about to be refused: the second message comes now
+            second = threading.Thread(target=send, args=("Al Noor Trading",))
+            second.start()
+            second.join(0.5)
+            return None
+        return event
+    monkeypatch.setattr(apphost, "sanitize", refuse_the_first)
+    send("hello")
+    second.join(10)
+    session = next(iter(runtime._sessions.values()))[0]
+    assert replies["hello"] == words["not_shown"] and session.answers == {}
+    assert words["resume"] in replies["Al Noor Trading"] and "1/35" in replies["Al Noor Trading"]
+    send("Al Noor Trading LLC")  # that question was seen, and its answer counts
+    assert session.answers["q_company_name"]["values"]["name_en"] == "Al Noor Trading LLC"
 
 
 @pytest.mark.parametrize("value", ["Frap" "pe Trading", "Sample \ud800 Trading"])

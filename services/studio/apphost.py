@@ -50,7 +50,7 @@ from .demo_reports import DemoReports  # noqa: E402
 from . import sector  # noqa: E402
 from .origins import origins, vat_open  # noqa: E402
 from .review import owner_view  # noqa: E402
-from .talk import Talk, again, not_registered, propose_not_registered, split_own  # noqa: E402
+from .talk import Talk, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
 
 log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
@@ -71,9 +71,9 @@ class NamePort:
     left to the deterministic parser. Synthetic demo only."""
 
     def extract(self, request: dict):
-        if request.get("question", {}).get("id") != "q_company_name":
-            return None
         text = request.get("untrusted_text", "")
+        if request.get("question", {}).get("id") != "q_company_name" or sector.greeting(text):
+            return None
         parts = [x.strip() for x in text.split("/", 1)]
         en, ar = (parts[0], parts[-1]) if len(parts) == 2 else (text.strip(), text.strip())
         return {"values": {"name_en": en, "name_ar": ar}, "confidence": 1.0}
@@ -93,6 +93,7 @@ class DiscoveryRuntime:
             self.model_id, self.prompt_version = ai.model_id, ai.prompt_version
         self._sessions: dict = {}  # (tenant, subject) -> (Session, thread_id)
         self._lock = threading.Lock()
+        self._replying = threading.Lock()  # a second message waits until the first reply is checked: a refused one hides its question
         # one decision or review at a time: the sealed log's read, check and commit must not interleave (threaded server)
         self._deciding_lock = threading.Lock()
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
@@ -102,9 +103,16 @@ class DiscoveryRuntime:
         self._stamps: dict = {}  # interview session id -> the draft's creation time, fixed once (one version per answers)
 
     def run(self, ctx):
-        text, own = split_own("\n\n".join(self._turn(ctx)))
         mid = f"m-{uuid.uuid4().hex}"
+        with self._replying:
+            parts = self._checked(ctx, mid)
         yield {"type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant"}
+        yield from parts
+        yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
+
+    def _checked(self, ctx, mid: str) -> list:
+        """The reply as events that the stream lets through."""
+        text, own = split_own("\n\n".join(self._turn(ctx)))
         # The list repeats the owner's sentence for each fact, so it can be longer than one event may be: cut between words.
         parts = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": m[0],
                   "own": [(a - m.start(), b - m.start()) for a, b in own if a < m.end() and b > m.start()]}
@@ -118,8 +126,7 @@ class DiscoveryRuntime:
                 # its question was not seen either: the next message is not an answer, and gets the question again
                 self._sessions[(ctx.principal.tenant_id, ctx.principal.subject)] = (session, None)
             parts = [{**parts[0], "delta": LABELS["ar" if ctx.locale == "ar" else "en"]["not_shown"], "own": []}]
-        yield from parts
-        yield {"type": "TEXT_MESSAGE_END", "messageId": mid}
+        return parts
 
     def _turn(self, ctx) -> list:
         """One owner message in, the paragraphs of the reply out."""
@@ -139,17 +146,22 @@ class DiscoveryRuntime:
                     session.retries.pop(q.id, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
+            asked, unread = session.current, False
+            had_vat = session.answers.get("q_vat_registered", {}).get("status") in ("confirmed", "default")
             if thread != ctx.thread_id:  # first message of a chat is a greeting, never an answer
                 fresh = self.talk and not session.answers
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
-            elif not_registered(ctx.user_text) and (took or session.current == "q_vat_registered" and not (
+            elif not_registered(ctx.user_text) and (took or had_vat and not self.talk or asked == "q_vat_registered" and not (
                     self.talk and self.talk.open(session))):  # a plain "no" to that question, also when Yes was taken
                 self.interviewer.begin_turn(session)
                 propose_not_registered(self.interviewer, session, ctx.user_text)
-                self.interviewer.confirm(session, "q_vat_registered")
+                if "q_vat_registered" in session.pending:  # Yes was confirmed before
+                    self.interviewer.resolve_contradiction(session, "q_vat_registered", True)
+                elif session.answers["q_vat_registered"]["status"] == "proposed":
+                    self.interviewer.confirm(session, "q_vat_registered")
                 self.interviewer.advance(session)
                 parts.append(words["vat_no"])
             elif not (self.talk and self.talk.open(session)) and (
@@ -157,10 +169,16 @@ class DiscoveryRuntime:
                 parts += own
             elif self.talk:
                 parts += self.talk.reply(session, ctx.user_text, words, lang)
-            elif session.state != "complete":
-                asked = session.current
-                if asked not in self.interviewer.answer(session, ctx.user_text).accepted and session.current == asked:
+                unread = words["ai_down"] in parts and not self.talk.open(session)
+            else:
+                unread = asked is None or asked not in self.interviewer.answer(session, ctx.user_text).accepted
+                if unread and asked and session.current == asked:
                     parts.append(words[again(self.interviewer.catalog.get(asked))])
+            if unread and had_vat and asked != "q_vat_number" and self._has_vat(session) and about_vat(ctx.user_text):
+                self.interviewer.ask_again(session, "q_vat_registered")  # nothing read these words: the question they are about comes back
+                self.interviewer.advance(session)
+            if had_vat and "q_vat_registered" not in session.answers:
+                parts.append(words["vat_again"])
             if self._took_registered(session) and not took:
                 parts.append(words["vat_assumed"].format(reply=words["unregistered_reply"]))
             if self._yes_without_vat(session) and not without_vat:

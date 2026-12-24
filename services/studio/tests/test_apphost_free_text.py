@@ -290,6 +290,7 @@ def test_the_engine_name_is_not_repeated_in_a_change(host, ai):
 NAME = ("q_company_name", {"name_en": "Al Noor Trading", "name_ar": "Al Noor Trading"}, "Al Noor Trading")
 NAME_AR = ("q_company_name", {"name_en": "النور للتجارة", "name_ar": "النور للتجارة"}, "النور للتجارة")
 VAT = "300012345600003"
+NAMED = f"VAT number {VAT}"  # after a No the number is not asked for, so it is only read with its name
 
 
 @pytest.mark.parametrize("locale,yes,usual,talk", [
@@ -429,7 +430,7 @@ def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai,
     if ai_on:
         ai.on("hello there")
         say(host, "hello there")
-    assert "you said" in say(host, VAT)
+    assert "you said" in say(host, NAMED if said == "No" else VAT)
     say(host, "yes")
     reply = say(host, "usual settings")
     assert "You gave a VAT number" in reply and asked_again in reply and "Restart" not in reply
@@ -449,11 +450,12 @@ def test_no_vat_number_is_a_way_out_and_nothing_is_made_up(host, ai, registered,
         ai.on(no)
     say(host, registered)
     if registered == "No":  # a number after the "no": the number is asked again
-        say(host, VAT)
+        say(host, NAMED)
         say(host, "yes")
         assert "32/35" in say(host, "usual settings")
+    calls = len(ai.calls)
     reply = say(host, no)
-    assert "I've left that number empty" in reply and ai.calls == [] and "q_vat_number" not in s.answers
+    assert "I've left that number empty" in reply and len(ai.calls) == calls and "q_vat_number" not in s.answers
     if registered == "Yes" and "regist" in no + ("regist" if "مسجل" in no else ""):
         assert "You told me Yes before, and I read No now" in reply
         say(host, "yes")
@@ -470,7 +472,7 @@ def test_the_no_about_registration_can_be_changed_when_the_number_is_given_again
     if ai_on:
         ai.on("hello there")
         say(host, "hello there")
-    for text in ("No", VAT, "yes", "usual settings"):
+    for text in ("No", NAMED, "yes", "usual settings"):
         reply = say(host, text)
     for _ in range(2):
         assert "You gave a VAT number" in reply and "32/35" in reply

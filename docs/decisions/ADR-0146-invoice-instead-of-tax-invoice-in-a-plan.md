@@ -20,12 +20,17 @@ off ([qatar-research.md](../compliance/qatar-research.md) Q1, [Q-202](../open-qu
      country packs, so switching VAT on for a country is one value there and one in its pack.
 2. "Not sure", no answer, the usual setting and an answer the owner has not confirmed keep "Tax invoice" and the VAT report in Saudi
    Arabia, the UAE and Egypt. The chat and the plan page tell the owner to check with their accountant.
-3. Plain code decides this. The AI never does.
+3. Plain code decides this. The AI never does. Without the AI, a no counts as a clear No only when the words beside it leave it one
+   ("no thanks", "no, not yet"). "No, registered", "no, we are", "لا، مسجلين" and "لا مانع" are asked again. With the AI its reading of
+   them waits for the owner's yes. Words about VAT that nothing could read bring the question back, also after the last question.
 4. For Qatar the screens say "We found no VAT among the taxes of your country today" and that no accountant has checked it.
    They do not say that the country has no VAT ([marketing-country-facts.md](../research/marketing-country-facts.md) Q2; Q-406 c).
 5. What stays for every company: the VAT number and VAT amount fields, the tax rules and functions, the VAT questions of the
    interview, "Tax invoices" in the app's Records menu and in the sample documents (they show the sample company), and the
-   titles of printed documents, which come from the engine side.
+   titles of printed documents, which come from the engine side. Only the question about the VAT number is left out, for a company with
+   its own clear No and in a country where we found no VAT. It is asked once the No becomes a Yes.
+6. When the country changes to one with VAT, the answer about the registration and the VAT number are asked again, because they were given
+   for the old country. Until they are answered there is no plan to approve.
 
 ## What is UNVERIFIED about the law
 The repo has no source that says what a seller without a VAT registration must, or must not, call its invoice.
@@ -38,7 +43,7 @@ The repo has no source that says what a seller without a VAT registration must, 
 
 ## Open questions
 1. An accountant for each market confirms the name for an unregistered seller, Egypt first (LEG-019 is the sign-off route).
-2. Should a company without VAT also lose the VAT fields and the VAT questions? Recommended: later, as a reviewed change of its own.
+2. Should a company without VAT also lose the VAT fields and the other VAT questions (prices with VAT, filing period, e-invoicing)? Recommended: later, as a reviewed change of its own.
 3. When a country switches VAT on, plans made before that keep "Invoice" until their owner answers again. Who tells them?
 
 ## Alternatives rejected
@@ -48,7 +53,8 @@ The repo has no source that says what a seller without a VAT registration must, 
 
 ## Consequences
 - A plan with a confirmed No, and every plan in Qatar, has new content, so an approval given before has to be given again.
-- Outside Qatar the plan of a registered company is the same, byte for byte (WEB-062).
+- Outside Qatar the plan of a registered company has the same document names and reports as before. For a trading company it is the same,
+  byte for byte; for another kind of business `company.industry` names that kind (WEB-062).
 - Before a real customer sees this: open question 1 (WEB-062, LEG-019).
 
 ## Supersedes

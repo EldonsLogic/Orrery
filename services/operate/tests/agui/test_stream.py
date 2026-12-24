@@ -1,10 +1,11 @@
 import json
+import time
 
 import pytest
 from conftest import HOST, body, collect
 
 from agui import handle_request
-from agui.events import ENGINE_MARKERS, sanitize
+from agui.events import ENGINE_MARKERS, MAX_FIELD_CHARS, sanitize
 
 
 def call(deps, token="tok-a", host=HOST, data=None, headers=None, method="POST"):
@@ -87,6 +88,29 @@ def test_a_line_break_does_not_hide_a_word(gap):
         assert sanitize({"type": "STATE_SNAPSHOT", "snapshot": {"a": [f"Hi{gap}{word}"]}}) is None, word
         assert sanitize(content(f"Hi{gap}{word}", own=[(0, 2)])) is None, word
     assert sanitize(content("a\\frap" "pe")) is None  # a typed backslash is not a line break
+
+
+@pytest.mark.parametrize("text", [
+    "وtabSales Order", "الـtabSales Order", "بtabItem", "الـSQL", "وSQL", "SQLو", "في SQLها", "main.pyو", "ملفmain.py،", "tabItemو", "٣SQL"])
+def test_a_letter_of_another_alphabet_does_not_hide_a_word(text):
+    """Arabic joins "and", "in" and "the" to the next word."""
+    assert sanitize(content(text)) is None and sanitize(content(f"مرحبا\n{text}")) is None
+    assert sanitize({"type": "STATE_SNAPSHOT", "snapshot": {"a": [text]}}) is None
+
+
+@pytest.mark.parametrize("text", [
+    "الTables", "والtablets", "جدول المبيعات وTable 4", "فرع Tabukو", "لدينا 3 فروع في تبوك، و12 طاولة", "النظام يحسب الضريبة ويرسل الفاتورة", "sequel", "mysqlx",
+    "happy.python", "Stable stock", "a_tabB", "SQLite", "قاعدة بيانات", "الإجمالي 1,250.00 ر.س.", "copy.pyramid", "wiki.pyx"])
+def test_ordinary_arabic_and_english_text_passes(text):
+    assert sanitize(content(text)) == content(text)
+
+
+@pytest.mark.parametrize("unit", ["والجدول ", "وtab", "الـsq", ".py_", "tab ", "\n", "ا" * 50, "tabtabtab", "Table و"])
+def test_the_check_stays_fast_on_a_long_text(unit):
+    text = (unit * MAX_FIELD_CHARS)[:MAX_FIELD_CHARS]
+    start = time.perf_counter()
+    assert sanitize(content(text)) == content(text)
+    assert time.perf_counter() - start < 0.5  # a few thousandths of a second, with room for a busy machine
 
 
 @pytest.mark.parametrize("text", [

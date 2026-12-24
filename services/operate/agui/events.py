@@ -29,9 +29,10 @@ _ID = re.compile(r"^[A-Za-z0-9_\-:.]{1,128}$")
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,47}(\.[a-z][a-z0-9_]{0,47}){1,3}$")
 _PATCH_OPS = frozenset({"add", "remove", "replace", "move", "copy", "test"})
 # Engine names, class names, SQL and traces must never be on the wire (ADR-0016).
-# A table name is "tab" and a capital ("tabSales"); "table" and "Tabuk" are ordinary words.
-ENGINE_MARKERS = re.compile(r"frappe|erpnext|doctype|\b(?-i:[Tt]ab[A-Z])|traceback|\bsql\b|\.py\b|site_config|/apps/",
-                            re.IGNORECASE)
+# A table name is "tab" and a capital ("tabSales"); "table" and "Tabuk" are ordinary words. A word ends where Latin letters, digits
+# and "_" end: Arabic joins "and" and "the" to it ("وtabSales", "الـSQL"), and `\b` sees no border there.
+ENGINE_MARKERS = re.compile(r"frappe|erpnext|doctype|(?<![a-z0-9_])(?-i:[Tt]ab[A-Z])|traceback|(?<![a-z0-9_])sql(?![a-z0-9_])|\.py(?![a-z0-9_])"
+                            r"|site_config|/apps/", re.IGNORECASE)
 _ENGINE = re.compile(r"frappe|erpnext", re.IGNORECASE)
 _ESCAPES = re.compile(r"\\(?:[bfnrt]|u00[01][0-9a-f])")  # how JSON text writes a line break, a tab and other controls
 

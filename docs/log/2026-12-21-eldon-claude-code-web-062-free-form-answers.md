@@ -112,6 +112,16 @@ In the local demo an owner can describe the business in their own words. An AI p
 - Checks: 38 of the new cases failed on 997e0e4a first (16 in discovery, 22 in studio), the rest guard behaviour that must stay. services/discovery/tests 1,494 passed (5 expected failures), services/studio/tests 436 passed; docs, hygiene, plan, secret, lane and engine-import checks OK.
 - NOT checked: a real AI call; web tests and a browser (no web file changed).
 
+## Review fixes, eighth round, 2026-12-24 (final read of 54b4c1b8: RULES 42 PASS; the filler list, and older words; Opus 5.6)
+- "I'm not sure", "I have no idea", "no idea at all", "لسه مش عارف" and "لا أعرف بعد" take the usual setting again; the seventh round had them asked once more. "I am, not sure" stays a yes beside a doubt.
+- "sure, later" and "for sure, later" stored No on VAT registration. "sure" may be a yes, so it is no filler now, and both are asked again.
+- Older code, the same on main, without `--ai`: "مش متأكد", "مو عارف", "لا أعلم", "no clue", "لا أذكر", "مش فاكر", "لا فكرة" and "no opinion" were stored as a No the owner had given, because a yes/no question takes a short message with a no word in it. They count as "I don't know" now, so the setting is marked as the usual one.
+- A plain "I don't know" ends a question that was asked again, with the AI on, down and off, also when it is said twice; tested, so nobody is asked for ever.
+- Seen, not changed: "I have no clue" and "not sure at all" are asked again, because "have" and "all" are no fillers. A message with more words that is sent twice is still asked again ("registered, not sure when"): taking the usual setting then would store the opposite.
+- RULES 42 self-review of the diff: words only; the filter and what is masked are not touched. What leaves through `tell` is the same as at 54b4c1b8 for the 60,000 messages; through the chat none of 6,000 sends more digits. It does not replace the review by a different model or founder.
+- Checks: 40 of the new cases failed on 54b4c1b8 first (19 in discovery, 21 in studio), the rest guard behaviour that must stay. services/discovery/tests 1,522 passed (5 expected failures), services/studio/tests 460 passed; docs, hygiene, plan, secret, lane and engine-import checks OK.
+- NOT checked: a real AI call; web tests and a browser (no web file changed).
+
 ## Tokens or cost
 Unknown. No provider spend.
 

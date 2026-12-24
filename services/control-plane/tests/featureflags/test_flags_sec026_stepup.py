@@ -242,7 +242,9 @@ def test_release_ticket_is_bound_to_flag_and_reason(w, other):
 
 
 def test_approve_ticket_is_bound_to_one_proposal(w):
-    p, q = (w.admin.propose(w.fresh("s-1"), "percent", "ramp up", key=R, value=500) for _ in range(2))
+    p = w.admin.propose(w.fresh("s-1"), "percent", "ramp up", key=R, value=500)
+    q = dataclasses.replace(p, proposal_id="same-content")  # same person, same second: only the id differs
+    w.store._proposals[q.proposal_id] = q
     c = w.fresh("s-2")
     refused(w, lambda: w.admin.approve(c, q.proposal_id, w.ticket(c, approve_binding(p))))
     # both proposals outlive the refusal, and a right ticket still applies one

@@ -21,6 +21,9 @@ Restricted feature-flag acts (`propose`, `approve`, one-person `release_kill`) s
 - Propose and release tickets name the kill epoch shown, as `clear_hold` names the head seq: a ticket from one incident cannot serve the next.
 - A refused ticket leaves the proposal open; before, a refused step-up used the proposal up.
 
+## Checks
+- Control-plane suite 1774 passed; each rule removed once on a copy turns a test red. The rule check found one weak test (two proposals that also differed in expiry); it now uses two proposals that differ only in their id.
+
 ## Tokens or cost
 Unknown.
 

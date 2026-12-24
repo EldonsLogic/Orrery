@@ -201,8 +201,9 @@ def _owner_words(quote: str, text: str) -> Iterator[str]:
 # the answer may follow: then the owner is shown more.
 _SHORT_FORMS = set("approx assoc bldg constr contr corp dept dist equip estb excl govt incl intl mgmt misc natl prof sept".split())
 _TAKES_BACK = NO | {"not", "but", "لكن", "ولكن"}
-_LETTER = r"(?:[^\W\d_][\u064B-\u0652]*)"  # with its Arabic vowel marks. A word never starts after a mark: that keeps `_STOP` fast
-_STOP = re.compile(rf"(?<![\w.\u064B-\u0652])({_LETTER}{{4,}})\.(?=\s+({_LETTER}+))")
+_MARKS = r"\u064B-\u0655\u0670"  # Arabic vowel marks, madda, hamza and the small alef of "لٰكن"
+_LETTER = rf"(?:[^\W\d_][{_MARKS}]*)"  # with its marks. A word never starts after a mark: that keeps `_STOP` fast
+_STOP = re.compile(rf"(?<![\w.{_MARKS}])({_LETTER}{{4,}})\.(?=\s+({_LETTER}+))")
 _PAUSE = re.compile(r"[,;:.!?،؛؟](?=\s)|\n")  # a very long sentence is never cut between two of these around the quote
 
 

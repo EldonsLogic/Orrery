@@ -350,7 +350,7 @@ def rule(*needles):
 
 
 def test_warm_up_never_holds_back_an_invoice_and_subdomains_share_it():
-    """Q-939, Q-941, Q-944 (ADR-0157)."""
+    """Q-939, Q-941, Q-944 (ADR-0158)."""
     text = section(10)
     for needle in ("24 hours in a row", "`complete`", "never read for a transactional send", "`warmupDomain`"):
         assert needle in text, needle
@@ -361,7 +361,7 @@ def test_warm_up_never_holds_back_an_invoice_and_subdomains_share_it():
 
 
 def test_the_budget_has_a_field_a_unit_and_a_window_and_no_share_is_invented():
-    """Q-940, Q-942 (ADR-0157): the size of the part for invoices is a founders' number, so the contract gives none."""
+    """Q-940, Q-942 (ADR-0158): the size of the part for invoices is a founders' number, so the contract gives none."""
     text = section(10)
     assert "`kind: send_budget`" in text and "whole tenant" in text and "`transactionalReservePercent`" in text
     share = SCHEMA["$defs"]["sendBudget"]["properties"]["transactionalReservePercent"]
@@ -370,12 +370,12 @@ def test_the_budget_has_a_field_a_unit_and_a_window_and_no_share_is_invented():
 
 
 def test_the_approved_number_of_people_is_the_limit_of_a_campaign():
-    """Q-943 (ADR-0157), connector-interface rule 5."""
+    """Q-943 (ADR-0158), connector-interface rule 5."""
     assert "`recipientCount`" in section(10) and "limit of one campaign" in section(10)
 
 
 def test_section_5_says_what_sns_signs_and_when_a_check_could_not_be_made():
-    """Q-973 (ADR-0157): Amazon signs Timestamp; 503 only where the signature could not be checked."""
+    """Q-973 (ADR-0158): Amazon signs Timestamp; 503 only where the signature could not be checked."""
     text = section(5)
     row = next(ln for ln in text.splitlines() if ln.startswith("| `sns_signature_v2`"))
     assert "`Timestamp`" in row and "UNVERIFIED" not in row and "sns-verify-signature-of-message-verify-message-signature" in row

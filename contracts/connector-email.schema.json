@@ -3,7 +3,7 @@
   "$id": "urn:platform:contract:connector-email:0.2.0",
   "version": "0.2.0",
   "title": "Email sending connector objects",
-  "description": "Draft (ADR-0081 and ADR-0157 Proposed, DSC-025). The seven objects of connector-email.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules: they are enforced at runtime by the email connector service that DSC-026 builds; this contract adds no validator code, and its tests only check that each rule is written.",
+  "description": "Draft (ADR-0081 and ADR-0158 Proposed, DSC-025). The seven objects of connector-email.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules: they are enforced at runtime by the email connector service that DSC-026 builds; this contract adds no validator code, and its tests only check that each rule is written.",
   "x-event-types": ["email.send_requested", "email.delivered", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.suppressed", "email.suppression_lifted", "email.webhook_rejected"],
   "x-validator-rules": [
     "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the verified signature), never from payload text (sections 5 and 12)",

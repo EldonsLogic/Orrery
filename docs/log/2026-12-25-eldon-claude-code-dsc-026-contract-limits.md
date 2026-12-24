@@ -10,12 +10,12 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 
 ## Files touched
 - `contracts/connector-email.md`, `connector-email.schema.json` (0.2.0), five negative and two new examples, `contracts/tests/test_email_contracts.py`, `contracts/README.md`.
-- `docs/decisions/ADR-0157-email-contract-0-2-0-limits-and-webhook-corrections.md` (Proposed) and the index.
+- `docs/decisions/ADR-0158-email-contract-0-2-0-limits-and-webhook-corrections.md` (Proposed) and the index.
 - `connectors/email/email_connector/limits.py`, `gate.py` (the claim names the counts it is in), `memory_store.py` (the interim table `domain_warmups` is gone), the tests, `README.md`.
 - `docs/open-questions.md`, `docs/PLAN.md`.
 
 ## Decisions
-- ADR-0157, Proposed. Q-939 to Q-944 on Eldon's general word of 2026-12-24, partner pending. Q-973 and three open points in the ADR wait for both founders.
+- ADR-0158, Proposed (its number in the first push was ADR-0157, which belongs to another record). Q-939 to Q-944 on Eldon's general word of 2026-12-24, partner pending. Q-973 and three open points in the ADR wait for both founders.
 - The size of the part for invoices and notices is not decided. The code has no default and refuses marketing without it.
 - Q-729: nothing changes now; the placeholders stay until a provider is connected.
 

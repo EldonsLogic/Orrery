@@ -25,7 +25,7 @@ def _marketing_cap(warmup):
 
 
 def _domain_warmup(store, send):
-    """(shared domain, daily cap): the subdomains of one parent share one count (ADR-0157).
+    """(shared domain, daily cap): the subdomains of one parent share one count (ADR-0158).
 
     The parent is ``warmupDomain``, written by the platform when it verifies the domain. The lowest number of the
     tenant's records with that parent holds, so neither a second record nor a second subdomain raises it.

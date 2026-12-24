@@ -69,7 +69,8 @@ def test_a_payment_that_waits_is_named_beside_the_draft():
     drafts = {d["invoice"]: d for d in reminders(plan, month, approved(plan, month, "sales_invoice"))["drafts"]}
     payment = month["documents"]["payment"][0]
     assert drafts[payment["against"]]["paymentsWaiting"] == [{"id": payment["id"], "amount": payment["amount"]}]
-    assert sum(len(d["paymentsWaiting"]) for d in drafts.values()) == len(month["documents"]["payment"])
+    ours = {d["id"] for d in month["documents"]["sales_invoice"]}   # the other payments go to suppliers
+    assert sum(len(d["paymentsWaiting"]) for d in drafts.values()) == sum(p["against"] in ours for p in month["documents"]["payment"]) == 2
     assert not any(d["paymentsWaiting"] for d in reminders(plan, month, approved(plan, month))["drafts"])
 
 
@@ -233,9 +234,10 @@ def test_a_look_ahead_crosses_the_end_of_a_month_and_of_a_year(plus):
     plan = PLANS["ae, registered"]
     month = sample_month(plan)
     month["period"] = [day(d, plus) for d in month["period"]]
-    for docs in month["documents"].values():
+    moves, records = month.get("stock", {}).get("moves", []), month.get("records", {})
+    for docs in (*month["documents"].values(), moves, *(r for r in records.values() if isinstance(r, list))):
         for d in docs:
-            d.update({k: day(d[k], plus) for k in ("date", "due_date") if k in d})
+            d.update({k: day(d[k], plus) for k in ("date", "due_date", "valid_until") if k in d})
     ids = approved(plan, month, "sales_invoice")
     last = month["period"][1]
     now = reminders(plan, month, ids)

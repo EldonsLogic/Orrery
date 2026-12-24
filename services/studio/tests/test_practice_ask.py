@@ -19,7 +19,7 @@ from test_practice_reminders import reminders
 from services.studio import online_practice, practice
 from services.studio.practice import PracticeError, build
 from services.studio.practice import ask as A
-from services.studio.practice import figures as figures_module, records as records_module, reminders as reminders_module
+from services.studio.practice import reminders as reminders_module
 from services.studio.practice.month import minor_to_str
 from services.studio.server import ENGINE_NAME
 
@@ -46,8 +46,7 @@ def plans_validated_once():
         done[key] = done.get(key) or real(plan)
         return json.loads(json.dumps(done[key][0])), done[key][1]
     with pytest.MonkeyPatch.context() as patch:
-        for module in (practice, figures_module, records_module):
-            patch.setattr(module, "check_plan", check)
+        patch.setattr(practice, "check_plan", check)   # figures and records ask practice for the checked plan
         yield
 
 # What a judge may type -> the question it is. "|" separates phrasings.

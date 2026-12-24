@@ -64,16 +64,18 @@ def totals(month, kind) -> dict:
 def expected(month, waiting: set) -> dict:
     sales, bills = totals(month, "sales_invoice"), totals(month, "purchase_invoice")
     entered = {i: t for i, t in sales.items() if i not in waiting}
-    paid = sum((Decimal(p["amount"]) for p in month["documents"]["payment"]
-                if p["id"] not in waiting and p["against"] in entered), Decimal(0))
-    return {"sales": sum((n for n, _ in entered.values()), Decimal(0)),
+
+    def paid(invoices):
+        return sum((Decimal(p["amount"]) for p in month["documents"]["payment"] if p["id"] not in waiting and p["against"] in invoices), Decimal(0))
+    return {"input_vat": sum((v for i, (_, v) in bills.items() if i not in waiting), Decimal(0)),
+            "sales": sum((n for n, _ in entered.values()), Decimal(0)),
             "sales_waiting": sum((n for i, (n, _) in sales.items() if i in waiting), Decimal(0)),
             "sales_all": sum(n for n, _ in sales.values()),
             "output_vat": sum((v for _, v in entered.values()), Decimal(0)),
-            "receivables": sum((n + v for n, v in entered.values()), Decimal(0)) - paid,
+            "receivables": sum((n + v for n, v in entered.values()), Decimal(0)) - paid(entered),
             "purchases": sum((n for i, (n, _) in bills.items() if i not in waiting), Decimal(0)),
             "purchases_all": sum(n for n, _ in bills.values()),
-            "payables": sum((n + v for i, (n, v) in bills.items() if i not in waiting), Decimal(0))}
+            "payables": sum((n + v for i, (n, v) in bills.items() if i not in waiting), Decimal(0)) - paid(bills)}
 
 
 def figures(plan, month, released=()):
@@ -123,6 +125,10 @@ def check_agreement(plan, month, released):
     assert Decimal(accounting["finance.payables_outstanding"]) == want["payables"]
     if out["vatRegistered"]:
         assert Decimal(accounting["vat.output_vat"]) == want["output_vat"]
+        vat = {k: Decimal(v) for k, v in by_metric(out["reports"]["results"]["vat_summary"]["rows"]).items()}
+        assert vat == {"vat.output_vat": want["output_vat"], "vat.input_vat": want["input_vat"], "vat.net_payable": want["output_vat"] - want["input_vat"]}
+    # what waits has a figure only while something waits
+    assert ("sales.waiting" in sales, "purchasing.waiting" in purchasing) == (want["sales_waiting"] > 0, want["purchases"] < want["purchases_all"])
     # once nothing of a kind waits, the entered figure is the month's own "actual"
     kinds = {h["kind"] for h in shown["held"]}
     if "sales_invoice" not in kinds:
@@ -180,6 +186,30 @@ def test_every_amount_has_a_name_that_says_which_side_of_vat_it_is_on(vat):
     assert {m for m, text in said[1].items() if "ضريبة" in text} == {m for m, text in said[0].items() if "VAT" in text}
 
 
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_what_waits_stands_beside_vat_and_the_amounts_owed(country, currency, vat):
+    plan, month = made(country, currency, vat)
+    held = [h["id"] for h in practise(plan, month)["held"]]
+    for released in ([], ["INV-0003", "BILL-0002"], held):
+        out, waiting = figures(plan, month, released), set(held) - set(released)
+        sales, bills = ([t for i, t in totals(month, kind).items() if i in waiting] for kind in ("sales_invoice", "purchase_invoice"))
+        owed = {"receivables": sum((n + v for n, v in sales), Decimal(0)), "payables": sum((n + v for n, v in bills), Decimal(0))}
+        want = {**{f"finance.{k}_{end}": n for k, n in owed.items() for end in ("outstanding", "total")},
+                "vat.output_vat": sum((v for _, v in sales), Decimal(0)), "vat.input_vat": sum((v for _, v in bills), Decimal(0))}
+        want = {k: n for k, n in want.items() if n}
+        seen = {}
+        for part, shown in ((out["departments"], {d: h["figures"] for d, h in out["departments"]["homes"].items()}),
+                            (out["reports"], {i: r["rows"] for i, r in out["reports"]["results"].items()})):
+            for place, beside in part["waiting"].items():
+                assert beside and set(beside) <= {f["metric_id"] for f in shown[place]}   # only beside a figure that is there
+                assert {k: Decimal(v) for k, v in beside.items()} == {k: want[k] for k in beside}
+                seen.update(beside)
+        assert set(seen) == set(want)
+        assert "vat.net_payable" not in seen
+        kpi = next(k for k in out["home"]["kpis"] if k["id"] == "receivables")
+        assert Decimal(kpi.get("waiting", {"amount": 0})["amount"]) == owed["receivables"] and ("waiting" in kpi) is bool(owed["receivables"])
+
+
 def test_vat_in_the_price_is_taken_out_of_sales():
     plan, month = made("ae", "AED", True, (("q_prices_include_vat", True),))
     assert month["prices_include_vat"] is True
@@ -212,11 +242,47 @@ def test_a_part_the_plan_leaves_out_is_absent_never_zero(gone, absent):
     assert all(r["metric_id"] != absent for report in module._reports(books, plan)["results"].values() for r in report["rows"])
 
 
-def test_no_stock_part_without_stock_and_no_figure_the_month_cannot_give():
-    plan, month = made("ae", "AED", False, (("q_track_stock", False),))
+@pytest.mark.parametrize("gone,vat", [((), {"output_vat", "input_vat", "net_payable"}), (("purchase_invoice",), {"output_vat"}),
+                                      (("sales_invoice",), {"input_vat"}), (("sales_invoice", "purchase_invoice"), set())])
+def test_departments_and_the_vat_report_show_vat_by_one_rule(gone, vat):
+    plan, month = made("ae", "AED", True)
+    books = figures_mod._Books(plan, month, {"held": []})
+    books.has = books.has - set(gone)
+    report = by_metric(figures_mod._reports(books, plan)["results"].get("vat_summary", {"rows": []})["rows"])
+    accounting = by_metric(figures_mod._department_figures(books).get("accounting", []))
+    assert set(report) == {"vat." + v for v in vat}
+    assert {k: v for k, v in accounting.items() if k.startswith("vat.")} == {k: v for k, v in report.items() if k != "vat.net_payable"}
+
+
+def test_the_plan_and_the_month_are_read_once(monkeypatch):
+    """Whoever changes them while the answer is made changes nothing in it, and the digest that goes out is the approved one."""
+    from services.studio import practice
+    plan, month = made("ae", "AED", True)
+    digest, want = digest_of(plan), figures(plan, month, ["INV-0003"])
+    real = practice.run_month
+
+    def meanwhile(*args):
+        out = real(*args)
+        plan["company"]["legalName"]["en"], month["documents"]["sales_invoice"][0]["lines"][0]["quantity"] = "Another", "999"
+        return out
+    for module in (practice, figures_mod):
+        monkeypatch.setattr(module, "run_month", meanwhile, raising=False)
+    assert figures_mod.figures(plan, month, (i for i in ["INV-0003"]), approved_digest=digest) == want
+    assert want["planDigest"] == digest
+
+
+def test_released_may_be_given_once():
+    plan, month = made("ae", "AED", False)
+    waiting = [h["id"] for h in practise(plan, month)["held"]]
+    out = figures(plan, month, iter(waiting))
+    assert out == figures(plan, month, waiting) and "approved" in json.dumps(out["departments"])
+
+
+def test_no_figure_the_month_cannot_give():
+    plan, month = made("ae", "AED", False)
     out = figures(plan, month)
     text = json.dumps(out)
-    for never in ("cash", "stock_value", "low_stock", "trend", "change", "overdue", "revenue_by", "order_list", "on_hand"):
+    for never in ("trend", "change", "overdue", "revenue_by", "order_list"):
         assert never not in text
 
 

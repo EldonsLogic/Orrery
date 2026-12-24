@@ -58,7 +58,7 @@ def kpis(b):
 def test_every_page_moves_together_and_agrees(make):
     b = approved(make(Provider()))
     first, ids = b.call("GET", PATH).json, waiting(b)
-    assert kpis(b)["sales_month"]["amount"] == "0.00" and len(ids) == 15
+    assert kpis(b)["sales_month"]["amount"] == "0.00" and len(ids) == 16
     seen = []
     for step in (["INV-0003"], ["PAY-0001", "SO-0012"], ids):
         r = release(b, *step)

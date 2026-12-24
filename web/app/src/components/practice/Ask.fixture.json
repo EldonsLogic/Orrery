@@ -46,7 +46,7 @@
   "question": "waiting",
   "title": "Waiting for a person",
   "figure": {
-   "count": 15
+   "count": 16
   },
   "text": "None of these goes ahead until a person says yes.",
   "how": "Your plan decides this: orders its approval rules stop, and invoices and payments before they are entered.",
@@ -184,6 +184,17 @@
     "note": "Your plan leaves this for a person to approve."
    },
    {
+    "what": "Payment to a supplier",
+    "ref": "PAY-0003",
+    "type": "payment",
+    "label": "Al Shorouk Distribution LLC",
+    "value": {
+     "amount": "2988.09",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
     "what": "Sales order",
     "ref": "SO-0012",
     "type": "sales_order",
@@ -235,7 +246,7 @@
   "question": "waiting",
   "title": "بانتظار قرار شخص",
   "figure": {
-   "count": 15
+   "count": 16
   },
   "text": "لا يمضي أي من هذه العناصر قبل موافقة شخص.",
   "how": "خطتك تحدد ذلك: الأوامر التي توقفها قواعد الاعتماد، والفواتير والدفعات قبل تقييدها.",
@@ -368,6 +379,17 @@
     "label": "الينابيع للتوزيع ذ.م.م",
     "value": {
      "amount": "5116.02",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "دفعة لمورد",
+    "ref": "PAY-0003",
+    "type": "payment",
+    "label": "الشروق للتوزيع ذ.م.م",
+    "value": {
+     "amount": "2988.09",
      "currency": "AED"
     },
     "note": "خطتك تترك الموافقة على هذا المستند لشخص."

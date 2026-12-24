@@ -3394,12 +3394,18 @@
         "receivables_outstanding_vat": "Customers owe you, with VAT",
         "payables_outstanding_vat": "You owe suppliers, with VAT",
         "receivables_total_vat": "Customers owe you in total, with VAT",
-        "payables_total_vat": "You owe suppliers in total, with VAT"
+        "payables_total_vat": "You owe suppliers in total, with VAT",
+        "cash_position": "Money in the bank and the cash box"
       },
       "vat": {
         "output_vat": "VAT on sales",
         "input_vat": "VAT on purchases",
         "net_payable": "VAT on sales less VAT on purchases"
+      },
+      "inventory": {
+        "stock_value": "Stock value at cost price",
+        "items_in_stock": "Items in stock",
+        "low_stock_items": "Items at or below their reorder level"
       }
     },
     "entities": {

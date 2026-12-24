@@ -139,7 +139,15 @@ def test_invalid_or_unreadable_definitions_are_not_listed(make_deps, world):
 
 def test_list_is_capped_at_100(make_deps, world):
     world.reports["t_acme"] = [dict(REPORT, id=f"r_{i:03d}") for i in range(150)]
-    assert len(body(call(make_deps()))["reports"]) == 100
+    deps = make_deps()
+    assert len(body(call(deps))["reports"]) == 100
+    assert deps.counter.total("/v1/reports", "list_cut") == 1  # operations sees that reports are missing
+
+
+def test_a_full_list_is_not_reported_as_cut(make_deps, world):
+    world.reports["t_acme"] = [dict(REPORT, id=f"r_{i:03d}") for i in range(100)]
+    deps = make_deps()
+    assert len(body(call(deps))["reports"]) == 100 and deps.counter.total("/v1/reports", "list_cut") == 0
 
 
 def allow_list_registry():

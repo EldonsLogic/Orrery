@@ -41,17 +41,37 @@ _ACT_VERB = (r"(?:create|make|draft|issue|add|post|record|register|send|submit|c
              r"اعد|غير|عدل|حدث|خلي)")
 _DESIRE = (r"(?:i want to|i need to|i would like to|i'd like to|we need to|we want to|let's|lets|go ahead and|"
            r"ابغي ان|ابي ان|ابغي|ابي|ودي ان|ودي|عايز ان|عايزه|عايز|بدي|اريد ان|اريد|نبي|نحتاج ان|احتاج ان)")
-# Saving a report changes the setup (OPR-008): "create, add, build, save ... a report". Showing, running or "make a
-# report of ..." do not, an expense report is a record, and "add a note to the report" adds something else.
+# Saving a report changes the setup (OPR-008), so the report must be the thing that is made. The word before it says
+# what a report shows or how often ("monthly sales report"), never another noun: an inspection, delivery or expense
+# report is a record, and "a field called report" is a field. The word after it starts a description or ends the
+# sentence: "a report date field" is a field. Anything else keeps the route it had. "Make a report of ..." is a read.
+_RPT_WORD = (r"(?:an?|the|this|that|my|our|new|another|simple|short|quick|detailed|full|summary|overview|daily|weekly|"
+             r"monthly|quarterly|yearly|annual|month-end|year-end|month|quarter|year|sales|revenues?|income|turnover|net|"
+             r"orders?|purchases?|invoices?|payments?|receivables?|payables?|accounts|ag(?:e)?ing|overdue|outstanding|customers?|"
+             r"suppliers?|products?|stock|inventory|branch(?:es)?|company|business|financial|finance|management|"
+             r"executive|performance|kpi)")
+_RPT_NEXT = (r"(?=$| ?[.,;:!()\"]| (?:of|for|on|about|by|per|in|with|without|that|which|showing|covering|including|called|"
+             r"named|titled|please|now|and|then|every|each|daily|weekly|monthly|"
+             r"to (?:show|see|track|follow|compare|monitor|check|list))(?: |$))")
+_RPT_SUBJECT_AR = (r"(?:مبيعات|ايرادات?|مستحقات|ذمم|عملاء|زبائن|فواتير|طلبات|اوامر|مشتريات|مدفوعات|موردين|منتجات|مخزون|"
+                   r"ارباح|دخل|اداء|شركه|فرع|فروع|ماليه?|شهر|سنه|ربع)")
+_RPT_NEXT_AR = (rf"(?=$| ?[.,;:!()\"]| (?:(?:ال|بال|لل|ب|ل)?{_RPT_SUBJECT_AR}|(?:ال)?(?:جديد|يومي|اسبوعي|شهري|سنوي|ربعي|"
+                r"مفصل|مختصر|بسيط|موجز|اداري)(?:ه|ا)?|عن|يعرض|تعرض|يظهر|تظهر|يوضح|توضح|يبين|يشمل|فيه|فيها|باسم|بعنوان|"
+                r"لكل|كل|حسب|من فضلك|لو سمحت|ثم)(?: |$|[.,;:!]))")
 _REPORT_SAVE = re.compile(
     rf"^(?:{_DESIRE} (?:to )?)?(?:"
-    r"(?:create|add|build|save|set up) (?:me |us )?(?:(?!(?:expense|and|then|to|for|of|in|on|from|with|show)\b)[\w-]+ ){0,4}"
-    r"(?:report|dashboard)s?\b|"
-    r"(?:احفظ|انشئ|انشي|اضف|اضيف|ضيف) (?:لي |لنا )?(?:هذا |هذه )?(?:ال)?(?:تقرير|لوحه)(?!\w))")
+    rf"(?:create|add|build|save|set up) (?:me |us )?(?:{_RPT_WORD} (?:and (?={_RPT_WORD} ))?){{0,7}}(?:report|dashboard)s?{_RPT_NEXT}|"
+    r"(?:احفظ|حفظ|انشئ|انشيء?|انشا|انشاء|اضف|اضيف|ضيف|اضافه) (?:لي |لنا )?(?:هذا |هذه )?(?:ال)?"
+    rf"(?:تقريرا?|تقارير|لوحه (?:ال)?(?:متابعه|معلومات|بيانات|مؤشرات|موشرات|تحكم|قياده)){_RPT_NEXT_AR})")
+_REPORT_NAME = re.compile(r"\breports?\b|\bdashboards?\b|تقرير|تقارير|لوحه")
 _IMPERATIVE = re.compile(rf"^(?:{_DESIRE} (?:to )?)?{_ACT_VERB}(?: |$)")
 _ACT_ANYWHERE = re.compile(rf"(?:^| )(?:and |then |ثم |و)?{_ACT_VERB}(?: |$)")
 _THEN_ACT = re.compile(rf"(?: and | then | ثم | و ?|, ?|; ?){_ACT_VERB}(?: |$)")
 _THEN_READ = re.compile(r"(?: and | then | ثم | و ?|, ?|; ?)(?:show|list|display|find|check|اعرض|اظهر|ابحث)(?: |$)")
+# A second order after a report request, beyond the two above: it must not be dropped in silence.
+_THEN_MORE = re.compile(r"(?: and |, ?|; ?)(?:give|grant|make|let|allow|invite|enable|disable|turn|switch|configure|"
+                        r"rename|require|share|email|tell|run|open|export|print|build|save|set up)(?: |$)| then |"
+                        r"(?: ثم | و ?|, ?|; ?)(?:اعط|امنح|اجعل|خل|شارك|فعل|عطل|وقف|احفظ|اطبع|صدر|ابعث|افتح)\w{0,3}(?: |$)")
 _CONFIG_NOUN = re.compile(
     r"\b(?:custom )?fields?\b|\bworkflows?\b|\broles?\b|\bpermissions?\b|\btemplates?\b|\bsettings?\b|"
     r"\bconfig(?:uration)?\b|\bblueprint\b|\bapproval (?:steps?|stages?|workflows?|rules?|limits?|thresholds?|polic(?:y|ies)|chains?|levels?)\b|"
@@ -112,6 +132,12 @@ def strip_meta(t: str) -> tuple:
     return re.sub(r"\s+", " ", clean).strip(), clean != t
 
 
+def _saves_report(t: str, entity_names=()) -> bool:
+    """A request to save a report, unless the words name a kind of record this company has ("Sales report")."""
+    return bool(_REPORT_SAVE.match(t)) and not any(
+        _REPORT_NAME.search(e) and re.search(rf"(?<!\w){re.escape(e)}(?!\w)", t) for e in map(normalise, entity_names))
+
+
 def rule_risk(t: str, mode: str) -> str:
     if mode not in ("act", "change"):
         return "R0"
@@ -136,7 +162,7 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         body = SLASH.sub("", t, count=1)
         if mode in ("act", "change") and _ACT_BARE.match(body) and _is_bare_ref(body, entity_names):
             extra.add("ambiguous_reference")  # an explicit command still has to say which record
-        if mode == "change" and _REPORT_SAVE.match(body):
+        if mode == "change" and _saves_report(body, entity_names):
             return RuleResult(mode, "high", frozenset(reasons | extra | {REPORT_REQUEST}), True, "R2", meta, True)
         return RuleResult(mode, "high", frozenset(reasons | extra), True, rule_risk(t, mode), meta, True)
     t = _FILLER.sub("", t)
@@ -162,8 +188,8 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         if _THEN_ACT.search(t):
             return done(None, "low", {"mixed_intent"})
         return done("ask", "high", {"read_verb"})
-    if _REPORT_SAVE.match(t):
-        if _THEN_READ.search(t) or _THEN_ACT.search(t):
+    if _saves_report(t, entity_names):
+        if any(p.search(t) for p in (_THEN_READ, _THEN_ACT, _THEN_MORE)):
             return done(None, "low", {"mixed_intent"})
         # R2 whatever roles the words name: this turn can only end in one new report, or in nothing
         return RuleResult("change", "high", frozenset(reasons | {"imperative_action", REPORT_REQUEST}), True, "R2", meta)

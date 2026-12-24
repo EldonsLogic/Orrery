@@ -25,10 +25,11 @@ METRIC_NAMES = {
 }
 _DISPLAYS = {"table": ("table", "جدول"), "kpi": ("key figure", "رقم رئيسي"), "line": ("line chart", "رسم خطي"),
              "bar": ("bar chart", "رسم أعمدة"), "pie": ("pie chart", "رسم دائري")}
+_KINDS = {"report": ("report", "تقرير"), "dashboard": ("dashboard", "لوحة متابعة")}
 _LINES = {
-    "en": ("Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}",
+    "en": ("Kind: {kind}", "Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}",
            "The figures are for the whole company: the report has no filter and is not sent out by itself."),
-    "ar": ("الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}",
+    "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}",
            "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه."),
 }
 
@@ -76,7 +77,7 @@ class ReportChecks:
                    for m in report["metrics"]]
         readers = [(role_names.get(r) or {}).get(lang) or r for r in report["visibleToRoles"]]
         parts = {"name": report["labels"][lang], "other": report["labels"][other], "metrics": sep.join(metrics),
-                 "readers": sep.join(readers)}
+                 "readers": sep.join(readers), "kind": _KINDS[report["kind"]][i]}
         return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in _LINES[lang])
 
 

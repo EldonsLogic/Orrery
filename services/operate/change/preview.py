@@ -34,10 +34,25 @@ def _shown(o) -> str:
     return _clip(o.get("after"), MAX_VALUE_CHARS) if o["code"] == "BPD-REPORT-ADDED" else _clip(o.get("after"))
 
 
+# A renamed report in words: in the reader's language, for the English and the Arabic name. Arabic is UNREVIEWED.
+_RENAMED = {"en": {"en": "English name of the report", "ar": "Arabic name of the report"},
+            "ar": {"en": "اسم التقرير بالإنجليزية", "ar": "اسم التقرير بالعربية"}}
+
+
+def _renamed(path, o, lang: str) -> str:
+    if len(path) != 4 or path[0] != "reports" or path[2] != "labels" or path[3] not in _RENAMED[lang]:
+        return ""
+    old, new = ("الاسم الحالي", "الاسم الجديد") if lang == "ar" else ("now", "new")
+    return f"{_RENAMED[lang][path[3]]}: {old} \"{o['before']}\", {new} \"{o['after']}\""
+
+
 def build_preview(p: Proposal, locale: str = "en", lines: tuple = ()) -> Preview:
     ops = tuple({"code": o["code"], "impact": o["impact"], "subject": o["subject"], "property": o["property"],
                  "pointer": _esc(str(o["pointer"])), "op": o["op"], "before": _clip(o.get("before")),
                  "after": _shown(o), "labels": o.get("labels")} for o in p.diff["ops"][:MAX_PREVIEW_OPS])
+    words = [_renamed(d["path"], o, "ar" if _ar(locale) else "en") for d, o in zip(p.diff["ops"], ops)]
+    if not lines and any(words):
+        lines = tuple(w or f"{o['pointer']}: {o['before']} -> {o['after']}" for w, o in zip(words, ops))
     risk = p.diff["risk"]
     n = len(p.diff["ops"])
     if _ar(locale):

@@ -10,11 +10,14 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from router.text import normalise
+
 from .errors import ChangeRefused
 
 MAX_EDITS = 20
 MAX_DEPTH = 12
 MAX_VALUE_CHARS = 20_000
+MAX_REPORTS = 100  # per tenant: what the report list serves (readroutes MAX_LIST)
 OPS = ("set", "add", "remove")
 # Areas a chat change may touch. Everything else (meta, company, compliance, components, roles, approvals, assistants,
 # integrations) is refused here, before any diff: those are reviewed in Studio (ADR-0027, action-policy R3/R4).
@@ -90,9 +93,14 @@ def decode_draft(raw) -> tuple:
     return tuple(out)
 
 
-def _names(report) -> set:
-    labels = report.get("labels") if isinstance(report, dict) else None
-    return {(loc, " ".join(v.split()).casefold()) for loc, v in (labels or {}).items() if isinstance(v, str)}
+def _names(labels) -> set:
+    return {(loc, normalise(v)) for loc, v in (labels or {}).items() if isinstance(v, str)}
+
+
+def name_taken(labels, reports) -> bool:
+    """Whether one of `reports` has one of these names. Case, spacing, accents and hidden characters do not make two
+    names different: a person could not tell the reports apart."""
+    return any(_names(labels) & _names(r.get("labels")) for r in reports if isinstance(r, dict))
 
 
 def new_report(report: dict, blueprint: dict) -> Edit:
@@ -101,7 +109,9 @@ def new_report(report: dict, blueprint: dict) -> Edit:
     held = blueprint.get("reports")
     if not isinstance(held, list):
         raise ChangeRefused("change_needs_review")  # a whole new part of the setup: the compiler has no step for it
-    if any(_names(report) & _names(r) for r in held):
+    if len(held) >= MAX_REPORTS:
+        raise ChangeRefused("change_report_limit")
+    if name_taken(report["labels"], held):
         raise ChangeRefused("change_report_exists")
     ids, n = {r.get("id") for r in held if isinstance(r, dict)}, 2
     rid = report["id"]

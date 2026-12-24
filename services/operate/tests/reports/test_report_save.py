@@ -18,6 +18,7 @@ for _p in (ROOT / "services/blueprint/events", OPERATE.parent, OPERATE / "tests/
 from metrics import MetricService, default_registry  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from change import ChangeRefused, ChangeService  # noqa: E402
+from change.edits import MAX_REPORTS  # noqa: E402
 from change.policy import check_new_report  # noqa: E402
 from chat import ChatService, IntentRouterAdapter, MemoryChatStore  # noqa: E402
 from chat_helpers import Factory, collect, texts  # noqa: E402
@@ -29,6 +30,7 @@ from reports.save import METRIC_NAMES, ReportRefused, wire_report_save  # noqa: 
 from router import IntentRouter  # noqa: E402
 from runtime import SequentialIds  # noqa: E402
 from toolapi.errors import load_catalog  # noqa: E402
+from readroutes.core import MAX_LIST  # noqa: E402
 
 ENTRIES = {e["id"]: e for e in load_catalog()["entries"]}
 OWNER = Principal(TENANT, "u1", ("owner",), SESSION)
@@ -80,7 +82,7 @@ def refused(code, fn, *a, **k):
 def test_a_report_asked_for_in_the_chat_is_shown_first_and_saved_only_after_yes():
     w = World()
     shown = w.say(ASK)
-    for part in ("Monthly sales", "المبيعات الشهرية", "Sales revenue", "Receivables outstanding", "Owner",
+    for part in ("Kind: report", "Monthly sales", "المبيعات الشهرية", "Sales revenue", "Receivables outstanding", "Owner",
                  "Accountant", "whole company"):
         assert part in shown, (part, shown)
     assert "null" not in shown and "{" not in shown and "/reports/" not in shown  # words, not the raw definition
@@ -97,7 +99,7 @@ def test_a_report_asked_for_in_the_chat_is_shown_first_and_saved_only_after_yes(
 def test_the_same_in_arabic():
     w = World()
     shown = w.say(ASK_AR)
-    for part in ("المبيعات الشهرية", "إيرادات المبيعات", "الشركة كلها", METRIC_NAMES["sales.revenue"]["ar"]):
+    for part in ("النوع: تقرير", "المبيعات الشهرية", "إيرادات المبيعات", "الشركة كلها", METRIC_NAMES["sales.revenue"]["ar"]):
         assert part in shown, (part, shown)
     assert "Sales revenue" not in shown
     w.say("نعم")
@@ -303,6 +305,66 @@ def test_a_taken_id_gets_a_number_and_a_taken_name_is_refused():
     assert w.bps.submitted[0][1]["ops"][0]["pointer"] == "/reports/monthly_sales_2"
     bp["reports"][-1]["labels"] = {"ar": "آخر", "en": " monthly  SALES"}
     assert "already" in World(bp=bp).say(ASK)
+
+
+@pytest.mark.parametrize("name", ["Monthly\u200b sales", "MONTHLY SÁLES", "Monthly\tsales"])
+def test_a_name_that_only_looks_different_is_taken(name):
+    bp = blueprint()
+    bp["reports"].append({**FULL, "id": "other", "labels": {"ar": "آخر", "en": name}})
+    refused("change_report_exists", World(bp=bp).propose)
+
+
+@pytest.mark.parametrize("kind,en,ar", [("report", "Kind: report", "النوع: تقرير"),
+                                        ("dashboard", "Kind: dashboard", "النوع: لوحة متابعة")])
+def test_the_preview_says_whether_it_is_a_report_or_a_dashboard(kind, en, ar):
+    w = World({**GOOD, "kind": kind})
+    assert w.propose().lines[0] == en and w.propose(locale="ar").lines[0] == ar
+
+
+def test_a_company_can_have_a_hundred_reports_and_is_told_so():
+    def held(n):
+        bp = blueprint()
+        bp["reports"] += [{**FULL, "id": f"r_{i:03d}", "labels": {"ar": f"تقرير {i}", "en": f"Report {i}"}}
+                          for i in range(n - len(bp["reports"]))]
+        return bp
+    World(bp=held(MAX_REPORTS - 1)).propose()
+    w = World(bp=held(MAX_REPORTS))
+    assert "100 reports" in w.say(ASK) and w.bps.submitted == []
+    assert "100 تقرير" in ChangeRefused("change_report_limit").text("ar")
+    assert MAX_REPORTS == MAX_LIST  # a saved report is always one the list can show
+
+
+# ---- a rename keeps the rules of the save ----------------------------------------------------------------------------
+def rename(value, path=("labels", "en"), others=()):
+    bp = blueprint()
+    bp["reports"] += [copy.deepcopy(FULL), *others]
+    svc, bps, _, clock, _ = make([{"op": "set", "path": ["reports", "monthly_sales", *path], "value": value}], bp=bp)
+    return svc, bps, clock
+
+
+def test_a_rename_shows_the_old_and_the_new_name_and_is_saved_after_yes():
+    svc, bps, clock = rename("Sales by month")
+    pv = svc.propose(OWNER, SESSION, "x", change_decision())
+    assert pv.lines == ('English name of the report: now "Monthly sales", new "Sales by month"',)
+    svc.confirm(OWNER, SESSION, confirm_decision("yes", pv, clock))
+    assert len(bps.submitted) == 1
+    ar = rename("مبيعات الشهر", ("labels", "ar"))[0].propose(OWNER, SESSION, "x", change_decision(), "ar").lines[0]
+    assert "المبيعات الشهرية" in ar and "مبيعات الشهر" in ar and "اسم التقرير بالعربية" in ar
+
+
+@pytest.mark.parametrize("name", ["Sales 9,999,999", "Sales 2026", "Up 5%", "Two million", "٩٩٩٩ ريال", "...", "\u00a0"])
+def test_a_rename_that_reads_like_a_result_or_hides_the_report_is_refused(name):
+    e = refused("change_report_name", rename(name)[0].propose, OWNER, SESSION, "x", change_decision())
+    assert "Choose another name" in e.text("en") and "اختر" in e.text("ar")
+
+
+def test_a_rename_cannot_add_a_language_the_report_screens_do_not_have():
+    refused("change_report_name", rename("Ventes", ("labels", "fr"))[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("name", ["Sales overview", " sales  OVERVIEW", "Sales\u200b overview"])
+def test_a_rename_to_the_name_of_another_report_is_refused(name):
+    refused("change_report_exists", rename(name)[0].propose, OWNER, SESSION, "x", change_decision())
 
 
 def test_a_setup_without_a_reports_part_needs_the_full_review():

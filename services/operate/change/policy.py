@@ -12,7 +12,9 @@ display name and colours). Before that, every op is checked for:
 Pure functions; no model, no I/O."""
 from __future__ import annotations
 
-from .edits import FORBIDDEN_KEYS, _deep_keys
+from reports.names import name_ok
+
+from .edits import FORBIDDEN_KEYS, _deep_keys, name_taken
 from .errors import ChangeRefused
 
 STOCK_RISK = "R3"
@@ -193,6 +195,19 @@ def _check_new_field(sp, op) -> None:
         raise ChangeRefused("change_forbidden_path")
 
 
+def _check_report_name(path, current, target) -> None:
+    """A renamed report keeps the rules it was saved under: a name the report screens accept (another one would hide
+    the report) and that no other report has."""
+    if path[:1] != ("reports",) or path[2:3] != ("labels",):
+        return
+    old, new = ((_by_id(doc.get("reports"), path[1]) or {}).get("labels") or {} for doc in (current, target))
+    changed = {loc: v for loc, v in new.items() if v != old.get(loc)}
+    if not set(changed) <= {"ar", "en"} or not all(name_ok(v) for v in changed.values()):
+        raise ChangeRefused("change_report_name")
+    if name_taken(changed, [r for r in target["reports"] if r.get("id") != path[1]]):
+        raise ChangeRefused("change_report_exists")
+
+
 REPORT_KEYS = frozenset({"id", "kind", "labels", "metrics", "visibleToRoles", "provenance"})
 
 
@@ -235,4 +250,5 @@ def check_diff(diff: dict, current: dict, target: dict) -> str:
         _check_locked_field(path, current, target)
         _check_new_field(sp, op)
         _check_max_length(sp, op)
+        _check_report_name(path, current, target)
     return risk

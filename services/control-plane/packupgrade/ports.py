@@ -13,9 +13,10 @@ class UpgradeStore(Protocol):
         """The market's newest schedule (by creation) that is `completed` now and names `cohort`, or None. One that was
         rolled back, or whose roll-back runs, is not completed."""
     def stopped_after(self, schedule_id: str) -> bool:
-        """True when a schedule of the same market and `contentDigest` that was created later was stopped by a person:
-        its roll-back is approved, running or ended, or it is held with `staff`. An earlier completed schedule then no
-        longer gives that content to a new company."""
+        """True when a person stopped another schedule of the same market and `contentDigest` at or after the creation of
+        this one: its roll-back is approved, running or ended, or it is held with `staff`. The time of the stop counts
+        (`stoppedAt`, written by the scheduler with the stop), not when that schedule was created; a stop without a
+        time counts as later. This completed schedule then no longer gives that content to a new company."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:

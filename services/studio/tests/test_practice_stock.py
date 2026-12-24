@@ -1,0 +1,204 @@
+"""WEB-062: the practice company counts its stock. Every expected number is worked out here by hand-written sums over the month."""
+from __future__ import annotations
+
+import copy
+import json
+from collections import Counter
+from decimal import Decimal
+
+import pytest
+
+from test_practice import digest_of, plan, release, sample_month
+from test_practice_figures import COMPANIES, by_metric, figures, made
+from interview.apply_answers import _drop_entity, _drop_field
+from services.studio.practice import PracticeError, build, figures as figures_mod
+from services.studio.practice.records import company_records
+
+VAT = {"vat_registered": True}
+
+
+def cut(bp, *kinds):
+    """The plan without these record types, as the interview takes one out."""
+    bp = copy.deepcopy(bp)
+    for kind in kinds:
+        _drop_entity(kind)(bp)
+    return bp
+
+
+def held(bp, month, ids=()):
+    return [h["id"] for h in release(bp, month, list(ids))["held"]]
+
+
+def by_hand(month, waiting, delivery_alone=True, receipt_alone=True):
+    """(pieces, still to deliver) for each (warehouse, item), read off the month's own lists."""
+    pieces, due, waiting = Counter(), Counter(), set(waiting)
+    for r in month["stock"]["opening"]:
+        pieces[r["warehouse"], r["item"]] = int(r["quantity"])
+    for o in month["documents"]["sales_order"]:
+        for ln in o["lines"] if o["id"] not in waiting else []:
+            due[o["warehouse"], ln["item"]] += int(ln["quantity"])
+    for m in month["stock"]["moves"]:
+        delivery = m["kind"] == "delivery"
+        waits = m.get("order") if (delivery_alone if delivery else receipt_alone) else m["invoice"]
+        for ln in m["lines"] if waits not in waiting else []:
+            pieces[m["warehouse"], ln["item"]] += int(ln["quantity"]) * (-1 if delivery else 1)
+            if delivery and m["order"] not in waiting:
+                due[m["warehouse"], ln["item"]] -= int(ln["quantity"])
+    return pieces, due
+
+
+def table(out):
+    [found] = out["reports"]["tables"]["stock_on_hand"]
+    return found, [dict(zip([c["id"] for c in found["columns"]], row)) for row in found["rows"]]
+
+
+def check(bp, month, ids, **alone):
+    out, waiting = figures(bp, month, ids), held(bp, month, ids)
+    pieces, due = by_hand(month, waiting, **alone)
+    found, rows = table(out)
+    assert {(r["warehouse"], r["item"]): r["on_hand"] for r in rows} == dict(pieces) and min(pieces.values()) >= 0
+    assert all(r["to_deliver"] == due[r["warehouse"], r["item"]] >= 0 for r in rows)
+    cost = {i["id"]: Decimal(i["cost_price"]) for i in month["items"]}
+    assert all(Decimal(r["value"]) == r["on_hand"] * cost[r["item"]] for r in rows)
+    value = sum(n * cost[item] for (_, item), n in pieces.items())
+    shown = by_metric(out["departments"]["homes"]["inventory"]["figures"])
+    assert Decimal(shown["inventory.stock_value"]) == value
+    assert shown["inventory.items_in_stock"] == len({i for (_, i), n in pieces.items() if n}) == len(month["items"])
+    assert shown["inventory.low_stock_items"] == 0
+    assert by_metric(out["reports"]["results"]["stock_on_hand"]["rows"]) == {k: shown[k] for k in ("inventory.stock_value", "inventory.items_in_stock")}
+    assert {r[c] for r in rows for c in ("warehouse", "item")} <= set(out["names"])   # each name once, beside the tables
+    return out, pieces
+
+
+@pytest.mark.parametrize("branches", [1, 2, 3, 5, 50])
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_the_stock_is_the_sum_of_its_moves(country, currency, vat, branches):
+    bp = plan(country=country, currency=currency, branches=branches, **(VAT if vat else {}))
+    month = sample_month(bp)
+    _, first = check(bp, month, [])
+    _, last = check(bp, month, held(bp, month))
+    assert first == last   # with the usual limits no delivered order waits, so goods have moved before anyone approves an invoice
+
+
+def test_the_stock_follows_each_approval_and_a_delivery_waits_with_its_order():
+    bp = plan(limit="2000", branches=2, **VAT)
+    month = sample_month(bp)
+    waiting = held(bp, month)
+    late = {m["id"]: m["order"] for m in month["stock"]["moves"] if m.get("order") in waiting}
+    assert late == {"DN-0003": "SO-0003", "DN-0004": "SO-0004", "DN-0005": "SO-0005"}
+    approved, seen = [], [by_hand(month, waiting)[0]]
+    for ident in sorted(waiting, key=lambda i: i.startswith("PAY")):   # an invoice before its payment
+        approved.append(ident)
+        _, now = check(bp, month, approved)
+        assert (now != seen[-1]) is (ident in late.values()), ident
+        seen.append(now)
+    assert seen[0]["wh_main", "ITEM-002"] - seen[-1]["wh_main", "ITEM-002"] == 21 and seen[0]["wh_2", "ITEM-005"] - seen[-1]["wh_2", "ITEM-005"] == 24
+
+    notes = {r["id"]: r for r in company_records(bp, month, ["SO-0003"], approved_digest=digest_of(bp))["rows"]["delivery_note"]}
+    assert {i for i, r in notes.items() if r["state"] == "draft"} == {"DN-0004", "DN-0005"}
+    assert notes["DN-0003"]["state"] == "recorded" and not any("waiting" in r for r in notes.values())
+
+
+def test_the_sample_company_of_the_emirates():
+    bp = plan(branches=2, **VAT)
+    out = figures(bp, sample_month(bp))
+    assert by_metric(out["departments"]["homes"]["inventory"]["figures"])["inventory.stock_value"] == "224534.13"
+    found, rows = table(out)
+    assert [c["id"] + ":" + c["unit"] for c in found["columns"]] == ["warehouse:name", "item:name", "on_hand:count", "to_deliver:count", "value:money"]
+    assert len(rows) == 26 and found["alone"] == {"delivery": True, "receipt": True} and found["madeUp"] is True
+    assert rows[7] == {"warehouse": "wh_main", "item": "ITEM-008", "on_hand": 371, "to_deliver": 1613, "value": "686.35"}
+    assert out["names"]["ITEM-008"]["en"] == "Corrugated box M" and out["names"]["wh_2"]["en"] == "Branch 2 warehouse"
+
+
+def test_the_records_show_the_same_stock():
+    bp = plan(branches=3, **VAT)
+    month = sample_month(bp)
+    rows = company_records(bp, month, approved_digest=digest_of(bp))["rows"]
+    pieces, _ = by_hand(month, held(bp, month))
+    assert {r["id"]: int(r["total_stock"]) for r in rows["item"]} == {i["id"]: sum(n for (_, x), n in pieces.items() if x == i["id"]) for i in month["items"]}
+    orders, notes = {r["id"]: r for r in rows["sales_order"]}, rows["delivery_note"]
+    assert len(notes) == 7 and all(n["lines"] and n["warehouse"] == orders[n["sales_order"]]["warehouse"] for n in notes)
+    assert all(orders[n["sales_order"]]["delivery_date"] == n["delivery_date"] and orders[n["sales_order"]]["customer"] == n["customer"] for n in notes)
+
+
+@pytest.mark.parametrize("gone,alone", [("delivery_note", {"delivery_alone": False}), ("purchase_receipt", {"receipt_alone": False})])
+def test_without_the_document_goods_move_with_the_approved_invoice(gone, alone):
+    bp = cut(plan(branches=2, **VAT), gone)
+    month = sample_month(bp)
+    waiting = held(bp, month)
+    out, first = check(bp, month, [], **alone)
+    assert table(out)[0]["alone"] == {"delivery": gone != "delivery_note", "receipt": gone != "purchase_receipt"}
+    invoice, cell = ("INV-0001", ("wh_main", "ITEM-001")) if gone == "delivery_note" else ("BILL-0001", ("wh_main", "ITEM-002"))
+    _, now = check(bp, month, [invoice], **alone)
+    assert now[cell] - first[cell] == (-10 if gone == "delivery_note" else 20)
+    check(bp, month, waiting, **alone)
+    rows = company_records(bp, month, approved_digest=digest_of(bp))["rows"]
+    assert ("delivery_note" in rows) is (gone != "delivery_note")
+
+
+def test_whether_goods_need_a_person_is_read_off_the_tool_list(monkeypatch):
+    bp = plan(branches=2, **VAT)
+    month, real = sample_month(bp), build.make_tools
+
+    def stricter(p):
+        tools = real(p)
+        return {**tools, "tools": [{**t, "risk_class": "R3"} if t["name"] == "delivery_note.submit" else t for t in tools["tools"]]}
+    monkeypatch.setattr(figures_mod, "make_tools", stricter)
+    check(bp, month, [], delivery_alone=False)
+
+
+def test_a_plan_without_stock_shows_none():
+    bp = cut(plan(branches=2, **VAT), "stock_transfer", "delivery_note", "purchase_receipt")
+    month = sample_month(bp)
+    out = figures(bp, month)
+    assert "inventory" not in out["departments"]["homes"] and "stock_on_hand" not in {**out["reports"]["tables"], **out["reports"]["results"]}
+    assert "Stock on hand by warehouse" in [w["en"] for w in out["reports"]["without"]] and "inventory." not in json.dumps(out)
+    assert not any("total_stock" in r for r in company_records(bp, month, approved_digest=digest_of(bp))["rows"]["item"])
+
+
+@pytest.mark.parametrize("field,gone", [("cost_price", "inventory.stock_value"), ("reorder_level", "inventory.low_stock_items")])
+def test_a_figure_the_plans_items_cannot_give_is_absent_never_zero(field, gone):
+    bp = plan(branches=2, **VAT)
+    _drop_field("item", field)(bp)
+    out = figures(bp, sample_month(bp))
+    shown = by_metric(out["departments"]["homes"]["inventory"]["figures"])
+    assert gone not in shown and len(shown) == 2
+    assert ("value" in [c["id"] for c in table(out)[0]["columns"]]) is (field != "cost_price")
+
+
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_nothing_else_changes(country, currency, vat):
+    """The same month without its stock gives every other figure, record and waiting item as it is."""
+    bp, month = made(country, currency, vat)
+    bare = {k: v for k, v in month.items() if k != "stock"}
+    for ids in ([], held(bp, month)):
+        assert release(bp, month, ids) == release(bp, bare, ids)
+        now, before = figures(bp, month, ids), figures(bp, bare, ids)
+        assert now["departments"]["homes"]["inventory"].pop("figures") and before["departments"]["homes"]["inventory"].pop("figures") == []
+        assert now["reports"]["results"].pop("stock_on_hand") and now["reports"]["tables"].pop("stock_on_hand")
+        now["reports"]["reports"] = [r for r in now["reports"]["reports"] if r["id"] != "stock_on_hand"]
+        before["reports"]["without"] = [w for w in before["reports"]["without"] if w["en"] != "Stock on hand by warehouse"]
+        assert set(before.pop("names")) < set(now.pop("names")) and now == before
+
+
+@pytest.mark.parametrize("change,where", [
+    (lambda s: s["opening"].__setitem__(0, {**s["opening"][0], "quantity": "1"}), "stock below zero"),
+    (lambda s: s["opening"].__setitem__(0, {**s["opening"][0], "quantity": "1.5"}), "opening stock"),
+    (lambda s: s["opening"].__setitem__(0, {**s["opening"][0], "warehouse": "wh_9"}), "opening stock"),
+    (lambda s: s["moves"][0].update(lines=[{"item": "ITEM-999", "quantity": "1"}]), "DN-0001"),
+    (lambda s: s["moves"][0].update(invoice="INV-9999"), "stock move"),
+    (lambda s: s["moves"][0].update(kind="loss"), "stock move"),
+    (lambda s: s["moves"][0].update(invoice="BILL-0001"), "stock move"),   # a delivery goes with a sales invoice
+    (lambda s: s["moves"][0].update(order="INV-0001"), "stock move"),
+    (lambda s: s["moves"][0].update(id="DN \u202e"), "stock move"),
+    (lambda s: s["moves"][1].update(id="DN-0001"), "stock move"),
+    (lambda s: s["moves"][0].update(date="soon"), "DN-0001 date"),
+    (lambda s: s["moves"].append({**s["moves"][0], "id": "DN-0099"}), "stock below zero")])   # more delivered than ordered
+def test_a_stock_that_cannot_be_is_refused_not_shown(change, where):
+    bp = plan(branches=2, **VAT)
+    month = sample_month(bp)
+    change(month["stock"])
+    for read in (figures, lambda *a: company_records(*a, approved_digest=digest_of(bp))):
+        with pytest.raises(PracticeError) as stopped:
+            read(bp, month)
+        assert (stopped.value.code, stopped.value.where) == ("PRACTICE-MONTH", "month: " + where)

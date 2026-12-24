@@ -49,6 +49,10 @@ def special_orders(month, country="AE"):
     return [o for o in month["documents"]["sales_order"] if o["id"] not in dataset_ids(country)]
 
 
+def special_purchases(month):
+    return [o for o in month["documents"]["purchase_order"] if "made_up" not in o]
+
+
 def every_document(month):
     return [(kind, doc) for kind, docs in month["documents"].items() for doc in docs]
 
@@ -144,7 +148,7 @@ def test_amounts_are_exact_text_and_references_resolve(country, registered):
     start, end = month["period"]
     for kind, doc in every_document(month):
         assert start <= doc["date"] <= end
-        assert doc["party"] in (suppliers if kind.startswith("purchase") else customers)
+        assert doc["party"] in (suppliers if kind.startswith("purchase") or doc.get("payment_type") == "pay" else customers)
         assert doc.get("due_date", doc["date"]) >= doc["date"]
         if kind == "payment":
             assert doc["lines"] == [] and isinstance(doc["amount"], str) and Decimal(doc["amount"]) > 0
@@ -168,11 +172,12 @@ def test_bills_are_at_cost_and_orders_at_selling_price():
 @pytest.mark.parametrize("country,registered", REGISTERED)
 def test_payments_match_their_invoice(country, registered):
     month = sample_month(plan(country, registered))
-    invoices = {i["id"]: i for i in month["documents"]["sales_invoice"]}
+    invoices = {i["id"]: i for kind in ("sales_invoice", "purchase_invoice") for i in month["documents"][kind]}
     rate = month["tax"]["rate"]
     paid = []
     for payment in month["documents"]["payment"]:
         invoice = invoices[payment["against"]]
+        assert payment["payment_type"] == ("pay" if payment["against"].startswith("BILL") else "receive")
         assert payment["party"] == invoice["party"] and payment["date"] >= invoice["date"]
         amount = Decimal(payment["amount"])
         if amount == total(invoice, rate):
@@ -181,7 +186,7 @@ def test_payments_match_their_invoice(country, registered):
         else:
             assert 0 < amount < total(invoice, rate)
             paid.append("part")
-    assert sorted(paid) == ["full", "part"]
+    assert sorted(paid) == ["full", "full", "part"]   # two from customers, one to a supplier
 
 
 def test_prices_that_include_vat_are_not_taxed_twice():
@@ -198,7 +203,7 @@ def test_orders_just_above_and_below_each_limit(country, registered, sales, purc
     price = {i["id"]: Decimal(i["selling_price"]) for i in month["items"]}
     step = price["ITEM-008"] * (1 + Decimal(rate)) + 2  # the cheapest item used to top up
     plain = [o for o in special_orders(month, country) if "discount_percent" not in o]
-    for orders, limit in ((plain, sales), (month["documents"]["purchase_order"], purchase)):
+    for orders, limit in ((plain, sales), (special_purchases(month), purchase)):
         assert all(ln["item"] != "ITEM-013" for o in orders for ln in o["lines"])
         totals = sorted(total(o, rate) for o in orders)
         assert len(totals) == 2
@@ -315,8 +320,7 @@ def test_orders_differ_and_stay_within_the_customers_credit_limit(country, regis
     assert len({json.dumps([o["party"], o["lines"]]) for o in orders}) == len(orders)
     limits = {c["id"]: Decimal(c["credit_limit"]) for c in month["customers"]}
     assert all(total(o, month["tax"]["rate"]) <= limits[o["party"]] for o in orders)
-    for pair in ([o for o in special_orders(month, country) if "discount_percent" not in o],
-                 month["documents"]["purchase_order"]):
+    for pair in ([o for o in special_orders(month, country) if "discount_percent" not in o], special_purchases(month)):
         assert len({o["party"] for o in pair}) == 2
 
 

@@ -125,7 +125,8 @@ def _order_reason(plan: dict, rules: list) -> dict:
 
 
 def check_month(month, plan: dict) -> SimpleNamespace:
-    """Every part checked, then the month as the simulator's rows. Other keys are ignored; anything odd is refused."""
+    """Every part checked, then the month as the simulator's rows, with the own copy it read (`month`). Other keys are ignored; anything
+    odd is refused."""
     try:
         month = plain(month)
     except BuildStateError as exc:
@@ -203,7 +204,7 @@ def check_month(month, plan: dict) -> SimpleNamespace:
             doc["partyName"] = people["out" if shown in ("purchase_order", "purchase_invoice", "payment_out") else "in"][party]
             by_id[d["id"]] = doc
     return SimpleNamespace(period=(period[0], period[1]), currency=currency, code=tax["code"], rate=rate, included=included, rows=rows,
-                           docs=by_id, orders=sum(len(docs.get(k, [])) for k in ORDERS))
+                           docs=by_id, month=month, orders=sum(len(docs.get(k, [])) for k in ORDERS))
 
 
 class StandIn(SimulatedPort):

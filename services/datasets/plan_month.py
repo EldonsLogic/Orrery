@@ -12,6 +12,8 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from .loader import load_market
 from .money import compute_totals, d, s
 from .names import MARKETS
+from .plan_bank import PAID_ON, sample_bank, supplier_payment
+from .plan_stock import order_bills, sample_records, sample_stock
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 WEEKEND = {"AE": ("sat", "sun")}  # the others rest on Friday and Saturday (services/blueprint/validator/defaults.py)
@@ -262,15 +264,22 @@ def sample_month(blueprint: dict) -> dict:
                          "against": p["sales_invoice"], "amount": s(total * share), "payment_type": "receive",
                          "method": p["method"] if code == "SA" or p["method"] != "mada" else "cheque",
                          "bank_reference": p["bank_reference"]})
+    if "purchase_invoice" in month.entities:
+        payments.append(supplier_payment(f"PAY-{len(payments) + 1:04d}", bills[0], s(month.total(bills[0]["lines"])),
+                                         _workday(PAID_ON, month.weekend), f"SYN-{code}-{len(payments) + 1:04d}"))
 
     purchases = []
     _limit_orders(month, blueprint.get("approvals") or [], orders, purchases)
+    order_bills(month, bills, purchases)
     _cover_credit(month, orders)
 
     documents = {"sales_order": orders, "sales_invoice": invoices, "purchase_invoice": bills, "payment": payments,
                  "purchase_order": purchases}
     documents = {kind: docs if kind in month.entities else [] for kind, docs in documents.items()}
     rate = month.rate_percent / 100
+    more = {"stock": sample_stock(month.entities, market, documents), "bank": sample_bank(month.entities, code),
+            "records": sample_records(month, market, documents)}
     return {"period": list(PERIOD), "currency": month.currency, "prices_include_vat": month.included,
             "tax": {"code": "VAT" if rate else "ZERO", "rate": _value(rate) if rate else "0"},
-            "customers": month.customers, "suppliers": month.suppliers, "items": month.items, "documents": documents}
+            "customers": month.customers, "suppliers": month.suppliers, "items": month.items, "documents": documents,
+            **{part: made for part, made in more.items() if made}}   # a part the plan does not have is absent

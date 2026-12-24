@@ -193,6 +193,22 @@ def _check_new_field(sp, op) -> None:
         raise ChangeRefused("change_forbidden_path")
 
 
+REPORT_KEYS = frozenset({"id", "kind", "labels", "metrics", "visibleToRoles", "provenance"})
+
+
+def check_new_report(diff: dict, report_id: str) -> None:
+    """The one diff a report from the report builder may make: exactly that report is added, and it holds names, metric
+    references and readers only (no entity, filter, split or schedule). It changes no ledger, tax or access setup, so
+    `check_diff` does not apply; whose metrics it shows to whom is the report check's part (service)."""
+    ops = diff.get("ops") or []
+    op = ops[0] if len(ops) == 1 else {}
+    after = op.get("after")
+    if not (op.get("op") == "add" and _schema_path(op) == ("reports", "*") and op.get("path") == ["reports", report_id]
+            and isinstance(after, dict) and set(after) == REPORT_KEYS
+            and all(isinstance(m, dict) and set(m) <= {"ref", "display"} for m in after["metrics"])):
+        raise ChangeRefused("change_forbidden_path")
+
+
 def check_diff(diff: dict, current: dict, target: dict) -> str:
     """Refuse anything off the allow-list; return the entity-class risk floor (R0 or R3)."""
     risk = "R0"

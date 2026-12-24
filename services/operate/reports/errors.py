@@ -9,6 +9,7 @@ CODES = {
     "RPT-006": "draft_failed",
     "RPT-007": "metric_refused",
     "RPT-008": "unverified_figure",
+    "RPT-009": "option_not_supported",
 }
 
 

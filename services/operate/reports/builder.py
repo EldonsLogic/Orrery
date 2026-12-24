@@ -3,6 +3,8 @@
 `drafter(principal, request_text, catalog) -> dict` is an injected port. It sees the caller's metric catalog
 (ids, label keys, units, grains) and the user's request as data, never the events. Its output is untrusted:
 it is checked against the Blueprint `report` shape and the caller's own permissions before anything is returned.
+A drafter carries a filter, split or schedule the person asked for into the draft, so it is refused in clear words
+(RPT-009) and never dropped in silence.
 """
 from __future__ import annotations
 
@@ -91,7 +93,26 @@ class ReportBuilder:
         if not isinstance(raw, dict):
             raise ReportError("RPT-006")
         report = {k: copy.deepcopy(v) for k, v in raw.items() if k != "provenance"}
+        if _asks_more(report):
+            raise ReportError("RPT-009")
         self._shape(report, _DRAFT_KEYS)
+        self._permitted(p, report, allowed)
+        report["provenance"] = dict(PROVENANCE)
+        return report
+
+    def check_save(self, principal, report) -> None:
+        """The checks of `draft()` once more on a definition about to be saved, with the rights `principal` has now."""
+        p = self._principal(principal)
+        r = self.check_definition(report)
+        if report.get("provenance") != PROVENANCE:
+            raise ReportError("RPT-001")
+        try:
+            allowed = {m["id"] for m in self._svc.catalog(p)}
+        except Exception:
+            raise ReportError("RPT-007") from None
+        self._permitted(p, r, allowed)
+
+    def _permitted(self, p, report, allowed) -> None:
         for m in report["metrics"]:
             # unknown and unreadable look the same, so a caller cannot probe which metric ids exist
             if m["ref"] not in allowed:
@@ -100,8 +121,6 @@ class ReportBuilder:
         for ref in (m["ref"] for m in report["metrics"]):
             if not set(report["visibleToRoles"]) <= self._definition(p, ref)["roles"]:
                 raise ReportError("RPT-005")
-        report["provenance"] = dict(PROVENANCE)
-        return report
 
     # ---- run ---------------------------------------------------------------------------------------------
     def run(self, principal, report, params, *, events=None, cache=True, checkpoint=None) -> dict:
@@ -249,6 +268,13 @@ class ReportBuilder:
             raise ReportError("RPT-001")
         if "filters" in r or "schedule" in r or "entity" in r:  # v0: metric refs only; filters need dimensions
             raise ReportError("RPT-001")
+
+
+def _asks_more(draft) -> bool:
+    """A filter, a split or a schedule: well meant, but a saved report cannot hold it yet (README, Limits)."""
+    metrics = draft.get("metrics")
+    return bool(draft.get("filters") or draft.get("schedule")
+                or any(isinstance(m, dict) and m.get("groupBy") for m in (metrics if isinstance(metrics, list) else ())))
 
 
 def _refusal(code) -> str:

@@ -4,6 +4,12 @@ from __future__ import annotations
 TABLE = {
     "change_not_change_mode": ("This is not a change request.", "هذا ليس طلب تغيير."),
     "change_no_permission": ("You may not change the configuration from chat.", "لا يمكنك تغيير الإعدادات من المحادثة."),
+    "change_report_no_permission": (
+        "Only people who may change the setup can save a report. You can still ask me for the figures you may see.",
+        "حفظ التقارير متاح فقط لمن يحق له تغيير الإعدادات. ما زال بإمكانك أن تسألني عن الأرقام المسموح لك برؤيتها."),
+    "change_report_exists": (
+        "There is already a report with this name. Open that one, or ask for the new report under another name.",
+        "يوجد تقرير بهذا الاسم بالفعل. افتح ذلك التقرير، أو اطلب التقرير الجديد باسم آخر."),
     "change_draft_failed": ("I could not turn that into a change. Please say exactly what to change.",
                             "لم أستطع تحويل ذلك إلى تغيير. يرجى توضيح ما تريد تغييره بالضبط."),
     "change_draft_invalid": ("I could not turn that into a safe change. Please rephrase it.",

@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .models import max_risk
+from .models import REPORT_REQUEST, max_risk
 from .text import normalise
 
 _FILLER = re.compile(r"^(?:(?:please|pls|kindly|hey|ok|okay|so|well|then|now|طيب|الحين|الان|يلا|لو سمحت|من فضلك) )+")
@@ -41,6 +41,13 @@ _ACT_VERB = (r"(?:create|make|draft|issue|add|post|record|register|send|submit|c
              r"اعد|غير|عدل|حدث|خلي)")
 _DESIRE = (r"(?:i want to|i need to|i would like to|i'd like to|we need to|we want to|let's|lets|go ahead and|"
            r"ابغي ان|ابي ان|ابغي|ابي|ودي ان|ودي|عايز ان|عايزه|عايز|بدي|اريد ان|اريد|نبي|نحتاج ان|احتاج ان)")
+# Saving a report changes the setup (OPR-008): "create, add, build, save ... a report". Showing, running or "make a
+# report of ..." do not, an expense report is a record, and "add a note to the report" adds something else.
+_REPORT_SAVE = re.compile(
+    rf"^(?:{_DESIRE} (?:to )?)?(?:"
+    r"(?:create|add|build|save|set up) (?:me |us )?(?:(?!(?:expense|and|then|to|for|of|in|on|from|with|show)\b)[\w-]+ ){0,4}"
+    r"(?:report|dashboard)s?\b|"
+    r"(?:احفظ|انشئ|انشي|اضف|اضيف|ضيف) (?:لي |لنا )?(?:هذا |هذه )?(?:ال)?(?:تقرير|لوحه)(?!\w))")
 _IMPERATIVE = re.compile(rf"^(?:{_DESIRE} (?:to )?)?{_ACT_VERB}(?: |$)")
 _ACT_ANYWHERE = re.compile(rf"(?:^| )(?:and |then |ثم |و)?{_ACT_VERB}(?: |$)")
 _THEN_ACT = re.compile(rf"(?: and | then | ثم | و ?|, ?|; ?){_ACT_VERB}(?: |$)")
@@ -129,6 +136,8 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         body = SLASH.sub("", t, count=1)
         if mode in ("act", "change") and _ACT_BARE.match(body) and _is_bare_ref(body, entity_names):
             extra.add("ambiguous_reference")  # an explicit command still has to say which record
+        if mode == "change" and _REPORT_SAVE.match(body):
+            return RuleResult(mode, "high", frozenset(reasons | extra | {REPORT_REQUEST}), True, "R2", meta, True)
         return RuleResult(mode, "high", frozenset(reasons | extra), True, rule_risk(t, mode), meta, True)
     t = _FILLER.sub("", t)
     if not t:
@@ -153,6 +162,11 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         if _THEN_ACT.search(t):
             return done(None, "low", {"mixed_intent"})
         return done("ask", "high", {"read_verb"})
+    if _REPORT_SAVE.match(t):
+        if _THEN_READ.search(t) or _THEN_ACT.search(t):
+            return done(None, "low", {"mixed_intent"})
+        # R2 whatever roles the words name: this turn can only end in one new report, or in nothing
+        return RuleResult("change", "high", frozenset(reasons | {"imperative_action", REPORT_REQUEST}), True, "R2", meta)
     if _DISCOVERY.search(t):
         return done("discover", "high", {"discovery_phrase"})
     if _IMPERATIVE.match(t):

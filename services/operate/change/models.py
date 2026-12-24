@@ -27,6 +27,16 @@ class ChangeDrafterPort(Protocol):
         untrusted: it is decoded and applied by code, then validated, diffed and risk-classified."""
 
 
+class ReportPort(Protocol):
+    """What the change path asks the report builder about a report somebody wants to save (OPR-008, ADR-0149)."""
+
+    def check(self, principal, report: dict) -> None:
+        """Raise unless `report` is a valid definition that `principal` may save with their own metric rights now."""
+
+    def describe(self, report: dict, role_names: dict, locale: str) -> tuple:
+        """The report in plain lines for the preview. `role_names`: role id -> the names the Blueprint gives it."""
+
+
 class BlueprintPort(Protocol):
     """The existing Blueprint path. The only way a change reaches the engine; chat never writes the engine."""
 
@@ -80,6 +90,7 @@ class Preview:
     needs_ddl_plan_gate: bool
     text: str                    # deterministic bilingual summary line
     locale: str
+    lines: tuple = ()            # the change in plain words; when given, the chat shows these and not `ops`
 
 
 @dataclass(frozen=True)

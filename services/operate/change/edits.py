@@ -31,6 +31,7 @@ class Edit:
     op: str
     pointer: tuple      # path segments; a segment inside a list is the element's `id`
     value: Any = None
+    report: bool = False  # set only by `new_report`, never decoded: the one edit that may add a report (ADR-0149)
 
     def to_json(self) -> dict:
         return {"op": self.op, "path": list(self.pointer), "value": self.value}
@@ -89,8 +90,30 @@ def decode_draft(raw) -> tuple:
     return tuple(out)
 
 
+def _names(report) -> set:
+    labels = report.get("labels") if isinstance(report, dict) else None
+    return {(loc, " ".join(v.split()).casefold()) for loc, v in (labels or {}).items() if isinstance(v, str)}
+
+
+def new_report(report: dict, blueprint: dict) -> Edit:
+    """The edit that adds a report the report builder checked. A taken id gets a number; a taken name is refused, so
+    two reports never look the same to a person."""
+    held = blueprint.get("reports")
+    if not isinstance(held, list):
+        raise ChangeRefused("change_needs_review")  # a whole new part of the setup: the compiler has no step for it
+    if any(_names(report) & _names(r) for r in held):
+        raise ChangeRefused("change_report_exists")
+    ids, n = {r.get("id") for r in held if isinstance(r, dict)}, 2
+    rid = report["id"]
+    while rid in ids:
+        rid, n = f"{report['id'][:58]}_{n}", n + 1
+    return Edit("add", ("reports",), {**copy.deepcopy(report), "id": rid}, report=True)
+
+
 def check_allowed(edits: tuple) -> None:
     for e in edits:
+        if e.report:  # decided by `policy.check_new_report` and the person's metric rights (service)
+            continue
         if e.pointer[0] not in ALLOWED_ROOTS or len(e.pointer) == 1:
             raise ChangeRefused("change_forbidden_path")
         if e.op == "set" and e.pointer[0] in WHOLE_SECTIONS and len(e.pointer) <= 2:

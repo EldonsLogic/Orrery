@@ -839,9 +839,11 @@ def test_record_grant_revoked_before_the_first_frame_sends_nothing(make, second)
     evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
     assert notes(evs) == [] and "live.update" not in raw and "Layla" not in raw
     assert evs[-1]["type"] == "RUN_FINISHED" and calls.count(1) == 2
-    assert _ping_cursors(evs) == ["1"]  # past the refused item, as within the connection; it is not replayed
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
-    assert reasons == ["record_not_authorized"]
+    if isinstance(second, Exception):  # no answer is not a no: the position stays before the item, to ask again
+        assert _ping_cursors(evs) == ["0"] and reasons == []
+    else:  # past the refused item, as within the connection; it is not replayed
+        assert _ping_cursors(evs) == ["1"] and reasons == ["record_not_authorized"]
 
 
 def test_full_drain_batch_with_no_valid_sequence_is_audited_before_the_fault(make):

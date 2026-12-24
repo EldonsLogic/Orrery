@@ -465,9 +465,9 @@ def grant_gaps(f, bp: dict) -> dict:
     return {"missing": missing, "extra": extra, "levels": sorted(set(levels))}
 
 
-def ctx() -> dict:
+def ctx(version: str = "0.1.2") -> dict:
     return {
-        "contractVersion": "0.1.2",
+        "contractVersion": version,
         "requestId": "01J00000000000000000000027",
         "correlationId": "corr_bpl027_01",
         "tenantId": TENANT,
@@ -522,14 +522,17 @@ def fingerprint() -> dict:
         return {t: f.db.count(t) for t in FINGERPRINT_TABLES}
 
 
-def compile_revision(bp: dict, base: dict) -> dict:
+def compile_revision(bp: dict, base: dict, artifact_schemas: list | None = None) -> dict:
     """The incremental artifact from ``base`` to ``bp`` with the real BPL-004 compiler (BPL-039: it carries its compiled
-    inverse), retargeted to this adapter like ``compile_for_adapter``, inverse included, and resealed."""
+    inverse), retargeted to this adapter like ``compile_for_adapter``, inverse included, and resealed. BPL-033 slice 5 B:
+    ``artifact_schemas`` is the adapter's ``capabilities().artifactSchemaVersions``; with it a derived reorder compiles to
+    schema 0.3.0 (sent at contract 0.3.0), without it to 0.2.0, which this adapter does not list and refuses."""
     compile_blueprint, Registry = _import_compiler()
     reg = Registry.from_manifests(
         [json.loads(p.read_text(encoding="utf-8")) for p in sorted((SERVICES_BP_DIR / "fixtures" / "registry").glob("*.json"))]
     )
-    result = compile_blueprint(bp, reg, json.loads(MAPPING.read_text(encoding="utf-8")), environment="sandbox", base=base)
+    result = compile_blueprint(bp, reg, json.loads(MAPPING.read_text(encoding="utf-8")), environment="sandbox", base=base,
+                               artifact_schemas=artifact_schemas)
     if not result.ok:
         raise AssertionError([str(e) for e in result.errors])
     art = copy.deepcopy(result.artifact)
@@ -1531,6 +1534,227 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self.assertEqual((self._report_row(), engine_rows()), (v1, before))
         self._rollback(fwd, "idemp_bpl033_c252_sa_hand_back")
         self.assertEqual(engine_rows(), before)
+
+    # ------------------------------------------------------------------ BPL-033 slice 5 B: the owner adds a field
+    # A compiled field add is a `field.add` and the derived `field.reorder` of the entity's list (contract 9.4), schema
+    # 0.3.0 at contract 0.3.0 (the adapter lists 0.1 and 0.3; a 0.2.0 artifact is refused by design). The reorder writes
+    # the type's whole field order as the engine's own type-level setter and moves only fields this adapter placed. Its
+    # inverse gives the base revision's Blueprint order, not the engine's earlier order (v1's fields carry no
+    # `insert_after`, so the engine sorts them its own way until the first reorder), and our setter row stays.
+    def _field_revision(self, base: dict, fid: str, at: int) -> dict:
+        bp = next_revision(base)
+        cust = next(e for e in bp["entities"] if e["id"] == "customer")
+        cust["fields"].insert(at, {"id": fid, "type": "string", "labels": {"en": fid.replace("_", " ").title(), "ar": "حقل"}})
+        return bp
+
+    def _field_add(self, bp: dict, base: dict) -> dict:
+        from change_engine.adapter.engine import ARTIFACT_SCHEMA_VERSIONS
+
+        fwd = compile_revision(bp, base, list(ARTIFACT_SCHEMA_VERSIONS))
+        self.assertEqual((fwd["artifactSchema"], [s["kind"] for s in fwd["steps"]], [s["kind"] for s in fwd["inverse"]["steps"]]),
+                         ("0.3.0", ["field.add", "field.reorder"], ["field.reorder", "field.quarantine"]), fwd["steps"])
+        return fwd
+
+    def _apply3(self, art: dict, key: str) -> dict:
+        res = self.adapter.call("plan", ctx("0.3.0"), {"artifact": art})
+        self.assertTrue(res["ok"], res)
+        plan = res["result"]
+        self.assertEqual([s["disposition"] for s in plan["steps"]], ["ok"] * len(plan["steps"]), plan)
+        out = self.adapter.call("apply", ctx("0.3.0"), {"idempotencyKey": key, "artifact": art, "planToken": plan["planToken"],
+                                                         "approvals": self.FWD_APPROVALS})
+        self.assertTrue(out["ok"], out)
+        return out["result"]
+
+    def _back3(self, fwd: dict, key: str) -> dict:
+        rb = self.adapter.call("rollback", ctx("0.3.0"), {"idempotencyKey": key, "forwardArtifact": fwd,
+                                                           "reason": "owner_request", "approvals": self.BACK_APPROVALS})
+        self.assertTrue(rb["ok"], rb)
+        self.assertEqual(rb["result"]["status"], "applied", rb)
+        return rb["result"]
+
+    @staticmethod
+    def _customer(bp: dict) -> list[str]:
+        return [f["id"] for f in next(e for e in bp["entities"] if e["id"] == "customer")["fields"]]
+
+    @staticmethod
+    def _engine_order() -> tuple[list[str], str | None, set[str], tuple]:
+        """Read on the engine: Customer's field names in the order its form shows them, the type's field order setter
+        (value), the hidden fields, and the setter row (name, value, modified, is_system_generated) or ()."""
+        with site_db() as f:
+            f.clear_cache(doctype="Customer")
+            meta = f.get_meta("Customer")
+            row = f.db.get_value("Property Setter", {"doc_type": "Customer", "property": "field_order"},
+                                 ["name", "value", "modified", "is_system_generated"]) or ()
+            return ([df.fieldname for df in meta.fields], row[1] if row else None,
+                    {df.fieldname for df in meta.fields if int(df.hidden or 0)}, tuple(str(v) for v in row))
+
+    def _assert_blueprint_order(self, keys: list[str]) -> None:
+        names = self._engine_order()[0]
+        # a key the engine holds as its own field (customer_name, customer_type, customer_group, disabled) binds to it;
+        # every other key is our custom field. Each must be on the engine.
+        want = [_sanitize_custom_fieldname(k) if _sanitize_custom_fieldname(k) in names else k for k in keys]
+        self.assertTrue(set(want) <= set(names), (want, names))
+        self.assertEqual([n for n in names if n in want], want, names)
+
+    def test_16_a_compiled_field_add_in_the_middle_applies_reads_back_and_goes_back(self) -> None:
+        """The owner adds `delivery_zone` after `customer_group`. Before: no field order setter, v1's fields not in
+        Blueprint order on the engine (printed for the log). After the apply: the engine shows the v2 Blueprint order,
+        the setter holds the whole order and our audit row stamps it. After the compiled inverse: the v1 Blueprint order,
+        the field hidden (soft quarantine, as test_08), the adapter's record back at v1."""
+        self.need("applied")
+        names, held, _, _ = self._engine_order()
+        print("BPL-033 5B v1 engine order of Customer:", names, "setter:", held)
+        self.assertIsNone(held)
+        v2 = self._field_revision(self.bp, "delivery_zone", 4)
+        fwd = self._field_add(v2, self.bp)
+        out = self._apply3(fwd, "idemp_bpl033_c253_sb_add")
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self._assert_blueprint_order(self._customer(v2))
+        names, held, hidden, _ = self._engine_order()
+        self.assertEqual(json.loads(held), names)
+        self.assertNotIn("custom_delivery_zone", hidden)
+        with site_db() as f:
+            stamps = [json.loads(o).get("value") for d, s, o in f.db.sql(
+                "SELECT deployment_id, status, outcome_json FROM `tabChange Engine Audit` WHERE doctype = %s",
+                ("Customer",)) if str(d).startswith("dep_fo_") and s == "APPLIED"]
+        self.assertIn(held, stamps)
+        back = self._back3(fwd, "idemp_bpl033_c253_sb_add_back")
+        self.assertEqual(back["exportHash"], self.state["applied"]["exportHash"], "rollback did not reach v1")
+        self._assert_blueprint_order(self._customer(self.bp))
+        self.assertIn("custom_delivery_zone", self._engine_order()[2])
+
+    def test_17_two_field_adds_in_a_row_go_back_newest_first_and_the_first_comes_back_again(self) -> None:
+        self.need("applied")
+        v2 = self._field_revision(self.bp, "zone_b", 1)
+        v3 = self._field_revision(v2, "route_b", 7)
+        fwd2, fwd3 = self._field_add(v2, self.bp), self._field_add(v3, v2)
+        self.assertEqual(self._apply3(fwd2, "idemp_bpl033_c253_sb_two_a")["status"], "applied")
+        self.assertEqual(self._apply3(fwd3, "idemp_bpl033_c253_sb_two_b")["status"], "applied")
+        self._assert_blueprint_order(self._customer(v3))
+        self._back3(fwd3, "idemp_bpl033_c253_sb_two_b_back")
+        self._assert_blueprint_order(self._customer(v2))
+        self.assertIn("custom_route_b", self._engine_order()[2])
+        self._back3(fwd2, "idemp_bpl033_c253_sb_two_a_back")
+        self._assert_blueprint_order(self._customer(self.bp))
+        # the hidden field of ours comes back (restore), then its reorder
+        self.assertEqual(self._apply3(fwd2, "idemp_bpl033_c253_sb_two_a_again")["status"], "applied")
+        self._assert_blueprint_order(self._customer(v2))
+        self.assertNotIn("custom_zone_b", self._engine_order()[2])
+        self._back3(fwd2, "idemp_bpl033_c253_sb_two_a_again_back")
+        self._assert_blueprint_order(self._customer(self.bp))
+
+    def test_18_a_refused_field_order_write_puts_the_add_back_and_leaves_the_setter_as_it_was(self) -> None:
+        """The second step is refused at the engine call that writes the setter (injected, as test_09b: this proves the
+        adapter's handling of a refusal there, not an engine rule). The guarded writer reads the setter back unchanged,
+        so the add is compensated (hidden), the site is ready, the record is v1 and the setter row is identical."""
+        self.need("applied")
+        from change_engine.adapter.frappe_backend import _FieldDeploymentAdapter
+
+        before = self._engine_order()
+        real, fired = _FieldDeploymentAdapter.apply_property_setter, []
+
+        def refuse(dep, doctype, fieldname, property_name, value, property_type="Data"):
+            if property_name == "field_order":
+                fired.append(doctype)
+                raise RuntimeError("injected engine refusal")
+            return real(dep, doctype, fieldname, property_name, value, property_type)
+
+        fwd = self._field_add(self._field_revision(self.bp, "fail_order", 2), self.bp)
+        with mock.patch.object(_FieldDeploymentAdapter, "apply_property_setter", refuse):
+            out = self._apply3(fwd, "idemp_bpl033_c253_sb_refused")
+        self.assertEqual(fired, ["Customer"])
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
+        self.assertEqual(out["exportHash"], self.state["applied"]["exportHash"])
+        after = self._engine_order()
+        self.assertEqual(after[3], before[3], "the setter row changed")
+        self.assertIn("custom_fail_order", after[2])
+        self.assertEqual([n for n in after[0] if n != "custom_fail_order"], before[0])
+
+    def test_18b_a_hand_made_field_inserted_after_one_of_ours_stays_with_it_when_a_field_is_added(self) -> None:
+        """After our writes a person adds `custom_hand_note` with the engine's own call, inserted after `custom_phone`
+        (no field order row is written: the engine's custom field code never touches it). The next field add goes right
+        after the phone in the Blueprint: only the new field moves, the note stays right after the phone and every other
+        field keeps its place. The rollback hides the new field; the hand field is then deleted (the engine's own call)."""
+        self.need("applied")
+        with site_db() as f:
+            f.get_doc({"doctype": "Custom Field", "dt": "Customer", "fieldname": "custom_hand_note", "label": "Hand note",
+                       "fieldtype": "Data", "insert_after": "custom_phone"}).insert(ignore_permissions=True)
+            f.db.commit()
+        before = self._engine_order()
+        self.assertEqual(before[0][before[0].index("custom_phone") + 1], "custom_hand_note", before[0])
+        keys = self._customer(self.bp)
+        v2 = self._field_revision(self.bp, "after_phone", keys.index("phone") + 1)
+        fwd = self._field_add(v2, self.bp)
+        self.assertEqual(self._apply3(fwd, "idemp_bpl033_c253_sb_hand_field")["status"], "applied")
+        names = self._engine_order()[0]
+        self._assert_blueprint_order(self._customer(v2))
+        self.assertEqual(names[names.index("custom_phone") + 1], "custom_hand_note", names)
+        self.assertEqual([n for n in names if n != "custom_after_phone"], before[0])
+        self._back3(fwd, "idemp_bpl033_c253_sb_hand_field_back")
+        self._assert_blueprint_order(keys)
+        with site_db() as f:
+            f.delete_doc("Custom Field", "Customer-custom_hand_note", ignore_permissions=True, force=True)
+            f.db.commit()
+            f.clear_cache(doctype="Customer")
+            self.assertFalse(f.db.exists("Custom Field", "Customer-custom_hand_note"))
+
+    def test_19_a_field_order_a_person_set_is_refused_and_left_as_it_was(self) -> None:
+        """A person moves two of our fields in the form layout tool, which writes the type's field order the way the engine
+        does it (frappe v15.131.0 custom/doctype/customize_form/customize_form.py:299-307: a type-level setter, not system
+        generated). The next field add is blocked at plan (`definition_conflict`) and refused at apply with nothing run;
+        the person's row keeps its value and `modified`, the record stays v1."""
+        self.need("applied")
+        names = self._engine_order()[0]
+        i, j = names.index("custom_vat_number"), names.index("custom_phone")
+        names[i], names[j] = names[j], names[i]
+        with site_db() as f:
+            f.make_property_setter({"doctype": "Customer", "doctype_or_field": "DocType", "property": "field_order",
+                                    "value": json.dumps(names)}, is_system_generated=False)
+            f.db.commit()
+        person = self._engine_order()
+        self.assertEqual(person[3][3], "0")
+        fwd = self._field_add(self._field_revision(self.bp, "after_hand", 3), self.bp)
+        plan = self.adapter.call("plan", ctx("0.3.0"), {"artifact": fwd})["result"]
+        self.assertEqual((plan["verdict"], plan["steps"][1]["disposition"], plan["steps"][1]["reasonCode"]),
+                         ("rejected", "blocked", "definition_conflict"), plan)
+        out = self.adapter.call("apply", ctx("0.3.0"), {"idempotencyKey": "idemp_bpl033_c253_sb_hand", "artifact": fwd,
+                                                         "planToken": plan["planToken"], "approvals": self.FWD_APPROVALS})
+        self.assertEqual(out["result"]["status"], "rejected", out)
+        self.assertEqual(self._engine_order(), person)
+        self.assertEqual(self.adapter.call("site_status", ctx(), {})["result"]["applied"]["revision"],
+                         self.art["blueprint"]["target"])
+
+    def test_20_the_write_s_last_field_order_read_sees_a_row_committed_after_its_snapshot(self) -> None:
+        """The guard `read_field_order(..., for_update=True)` runs inside the write's own transaction. On a type with no
+        field order row (our first write there), a plain read is served from the transaction's snapshot and misses a row
+        another session commits after it; the locking read must see it. Two real sessions on the bench database; the
+        row is removed at the end. Supplier: no field order row in this class."""
+        self.need("applied")
+        import frappe.database  # type: ignore[import-not-found]
+        from change_engine.adapter.frappe_backend import read_field_order
+
+        name, value = "Supplier-main-field_order", json.dumps(["supplier_name"])
+        with site_db() as f:
+            self.assertIsNone(read_field_order(f, "Supplier"))  # the snapshot starts here
+            conf = f.conf
+            other = frappe.database.get_db(host=conf.db_host, port=conf.db_port, user=conf.db_user or conf.db_name,
+                                           password=conf.db_password, cur_db_name=conf.db_name, socket=conf.db_socket)
+            try:
+                other.sql("INSERT INTO `tabProperty Setter` (name, creation, modified, owner, modified_by, doctype_or_field,"
+                          " doc_type, property, property_type, value, is_system_generated) VALUES (%s, NOW(6), NOW(6),"
+                          " 'Administrator', 'Administrator', 'DocType', 'Supplier', 'field_order', 'Data', %s, 0)",
+                          (name, value))
+                other.commit()
+                self.assertIsNone(read_field_order(f, "Supplier"), "the plain read was expected to be the snapshot's")
+                self.assertEqual(read_field_order(f, "Supplier", for_update=True), value)
+            finally:
+                f.db.rollback()
+                other.sql("DELETE FROM `tabProperty Setter` WHERE name = %s", (name,))
+                other.commit()
+                other.close()
+        with site_db() as f:
+            self.assertFalse(f.db.exists("Property Setter", name))
 
 
 if __name__ == "__main__":

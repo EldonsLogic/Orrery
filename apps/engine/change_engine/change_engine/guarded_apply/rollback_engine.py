@@ -18,7 +18,7 @@ try:
 except ImportError:
     frappe = None
 
-from .property_setter_engine import _refuse_options_on_virtual_field
+from .property_setter_engine import FIELD_ORDER_PROPERTY, _refuse_options_on_virtual_field
 from .report_engine import report_fingerprint
 from .safety_guardrails import TIER_1_GOVERNANCE_ROLES
 from .schema_reconciler import (
@@ -341,6 +341,20 @@ def execute_rollback(
             }
         # Everything below acts on the record as seen under the lock: a copy, because the hold rewrites the stored one.
         record = dict(fresh)
+        if str(deployment_id).startswith("dep_fo_") or record.get("property_name") == FIELD_ORDER_PROPERTY:
+            # BPL-033 slice 5 B: a type's field order is the adapter's own step; it goes back only by the adapter's
+            # rollback (its compiled inverse and drift check), never by this endpoint. Refused before any hold.
+            return {
+                "deployment_id": deployment_id,
+                "status": "REJECTED",
+                "success": False,
+                "stage": "INSPECT",
+                "disposition": "DEPLOYMENT_NOT_REVERTIBLE",
+                "reason_code": "adapter_rollback_only",
+                "reason": "A field order is taken back by the change's own rollback, not by this endpoint.",
+                "doctype": doctype,
+                "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            }
 
         # Step 5: Classify deployment type (Report vs Workflow vs Property Setter vs Custom Field)
         is_report = (

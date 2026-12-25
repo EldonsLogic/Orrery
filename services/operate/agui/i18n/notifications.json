@@ -19,6 +19,9 @@
   "notifications.agents.run_drafts": "Your agent prepared drafts for you to check: {count}. Nothing was sent.",
   "notifications.agents.run_failed": "Your agent's last run did not finish. It tries again on its next run; if this happens again, contact support.",
   "notifications.agents.run_capped": "Your agent reached the limit of what it may use, so its last run stopped. It goes on with its next run; if this happens again, contact support.",
+  "notifications.agents.run_off": "Your agent was stopped and does not run. It runs again once the stop is lifted; ask your administrator if you do not know why it was stopped.",
+  "notifications.agents.run_not_allowed": "Your agent does not run, because a permission it needs is missing or has ended. Ask your administrator to check it.",
+  "notifications.agents.run_not_in_country": "Your agent may not run in the country of your company yet. Contact support if you need it.",
   "notifications.agents.paused_permission": "An agent is paused because its owner no longer has the role it works with. To use it again, the owner needs that role back and then switches the agent on.",
   "notifications.agents.paused_budget": "An agent is paused because it has used its budget. Its owner can switch it on again when the budget period is over.",
   "notifications.agents.paused_failures": "An agent is paused after three failed runs in a row. Contact support, then its owner can switch it on again."
@@ -43,6 +46,9 @@
   "notifications.agents.run_drafts": "عدد المسودات التي أعدّها وكيلك لتراجعها: {count}. لم يُرسل أي شيء.",
   "notifications.agents.run_failed": "لم يكتمل آخر تشغيل لوكيلك. سيحاول مجددًا في تشغيله القادم؛ وإن تكرر ذلك فتواصل مع الدعم.",
   "notifications.agents.run_capped": "بلغ وكيلك حد الاستخدام المسموح له، فتوقف آخر تشغيل له. سيكمل في تشغيله القادم؛ وإن تكرر ذلك فتواصل مع الدعم.",
+  "notifications.agents.run_off": "أُوقف وكيلك ولا يعمل حاليًا. سيعمل من جديد بعد رفع الإيقاف؛ اسأل مسؤول النظام إن كنت لا تعرف سبب الإيقاف.",
+  "notifications.agents.run_not_allowed": "لا يعمل وكيلك لأن إذنًا يحتاج إليه غير موجود أو انتهى. اطلب من مسؤول النظام التحقق منه.",
+  "notifications.agents.run_not_in_country": "لا يُسمح لوكيلك بالعمل في بلد شركتك بعد. تواصل مع الدعم إن كنت تحتاج إليه.",
   "notifications.agents.paused_permission": "أُوقف وكيل مؤقتًا لأن صاحبه لم يعد لديه الدور الذي يعمل به. لاستخدامه من جديد يحتاج صاحبه إلى استعادة هذا الدور ثم تشغيل الوكيل.",
   "notifications.agents.paused_budget": "أُوقف وكيل مؤقتًا لأنه استهلك ميزانيته. يمكن لصاحبه تشغيله من جديد عند انتهاء فترة الميزانية.",
   "notifications.agents.paused_failures": "أُوقف وكيل مؤقتًا بعد ثلاث مرات تشغيل فاشلة متتالية. تواصل مع الدعم، ثم يمكن لصاحبه تشغيله من جديد."

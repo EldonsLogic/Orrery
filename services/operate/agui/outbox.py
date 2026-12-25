@@ -38,7 +38,7 @@ VERBS = {"created": ("item_created", "created"), "updated": ("item_updated", "up
          "transitioned": ("item_updated", "updated"), "deleted": ("item_removed", "removed")}
 APPROVAL_REQUESTED = "approval.requested"
 NOTICE_SENT = "agent.notice_sent"
-NEEDS_SOMEBODY = frozenset({"run_drafts", "paused_permission", "paused_budget", "paused_failures"})
+NEEDS_SOMEBODY = frozenset({"run_drafts", "run_not_allowed", "paused_permission", "paused_budget", "paused_failures"})
 AUDIT_SERVICE = "operate.agui"  # the `source.service` that `audit.Auditor` stamps on the stream's own events
 
 

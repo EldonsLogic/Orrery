@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from .admin_notice import STATES
+
 WAIT_S = 2.0                # how long one call waits for the others; a stop must not wait longer (D-6)
 MAX_PERIOD_S = 366 * 86400  # the longest spend window
 KEEP_S = 2 * MAX_PERIOD_S   # spend is forgotten after this; the second year is for a clock that ran ahead
@@ -346,24 +348,27 @@ class Tx:
     def end_of_run(self, sch: Schedule, notice, again_s: float, started: bool) -> None:
         """Queues how a run ended, in place of the notice `_settle` left for it and of an older one of the same kind that
         still waits. Left out: the same news as in the last `again_s` seconds, and all of it for an owner who stopped the
-        agent or is told of its pause. Always told: drafts to decide on, and the true end of a run that another worker
-        took for gone and told as failed. While that worker may still be sending, the true end waits, so it comes last."""
+        agent or is told of its pause. That it may not run (`STATES`) is told once, until a run starts again or the reason
+        is another one. Always told: drafts to decide on, and the true end of a run that another worker took for gone and
+        told as failed. While that worker may still be sending, the true end waits, so it comes last."""
         own = (sch.tenant_id, notice.notice_id)
         left = self.c.execute("SELECT attempts, due FROM notice WHERE tenant_id=? AND notice_id=?", own).fetchone()
         wrong = started and notice.reason != "run_failed" and (left is None or left[0] != 0)
         self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?", own)
         told = json.loads(self.c.execute("SELECT told FROM schedule WHERE tenant_id=? AND id=?",
                                          (sch.tenant_id, sch.id)).fetchone()[0])
-        news = sch.active and not 0 <= notice.at - told.get(notice.reason, -again_s) < again_s
-        if not (news or notice.drafts or wrong):
-            return
-        older = (sch.tenant_id, sch.id, notice.reason)            # its failures go on counting until one is delivered
+        over = STATES - {notice.reason} if started or notice.reason in STATES else frozenset()
+        again = notice.reason in told and (notice.reason in STATES or 0 <= notice.at - told[notice.reason] < again_s)
+        tell = notice.drafts or wrong or sch.active and not again
+        told = {k: at for k, at in told.items() if k not in over} | ({notice.reason: notice.at} if tell else {})
+        self.c.execute("UPDATE schedule SET told=? WHERE tenant_id=? AND id=?", (json.dumps(told), sch.tenant_id, sch.id))
+        older = [sch.tenant_id, sch.id, *over, *([notice.reason] if tell else [])]
+        kinds = ", ".join("?" * (len(older) - 2))
         tried = self.c.execute("SELECT COALESCE(MAX(attempts), 0), COALESCE(MAX(alerted), 0) FROM notice WHERE tenant_id=? "
-                               "AND schedule_id=? AND reason=? AND typeof(attempts)='integer'", older).fetchone()
-        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason=?", older)
-        self.c.execute("UPDATE schedule SET told=? WHERE tenant_id=? AND id=?",
-                       (json.dumps(told | {notice.reason: notice.at}), sch.tenant_id, sch.id))
-        self.add_notice(notice, left[1] if wrong and left else 0, *tried)
+                               f"AND schedule_id=? AND reason IN ({kinds}) AND typeof(attempts)='integer'", older).fetchone()
+        self.c.execute(f"DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason IN ({kinds})", older)
+        if tell:                                                  # the failures go on counting until one is delivered
+            self.add_notice(notice, left[1] if wrong and left else 0, *tried)
 
     # -- the platform's clock: one for all tenants --------------------------------------------------------------------
     def clock(self) -> tuple:

@@ -26,15 +26,15 @@ def test_drafts_that_were_not_kept_are_not_announced(world):
     assert told(world) == [("run_failed", 0, ["u_owner"])] and items(world, sch) == []
 
 
-def test_a_run_without_permission_is_told_once_a_day(world):
-    world.host.set_up(WHO, "accountant")
+def test_an_agent_without_permission_is_told_once_and_as_that(world):
+    sch = world.host.set_up(WHO, "accountant")
+    for _ in range(3):
+        world.host.tick()
+        world.later()
+    assert told(world) == [("run_not_allowed", 0, ["u_owner"])]
+    world.allow(sch)
     world.host.tick()
-    world.t += DAY / 2
-    world.host.tick()
-    assert told(world) == [("run_failed", 0, ["u_owner"])]
-    world.later()
-    world.host.tick()
-    assert told(world) == [("run_failed", 0, ["u_owner"])] * 2
+    assert [kind for kind, _, _ in told(world)] == ["run_not_allowed", "run_drafts"]
 
 
 def test_a_role_that_is_gone_is_told_to_the_admins_and_to_the_owner_while_they_are_in_the_company(world):

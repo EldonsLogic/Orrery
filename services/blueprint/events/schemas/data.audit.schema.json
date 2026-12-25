@@ -494,6 +494,9 @@
             "run_drafts",
             "run_failed",
             "run_capped",
+            "run_off",
+            "run_not_allowed",
+            "run_not_in_country",
             "paused_permission",
             "paused_budget",
             "paused_failures"

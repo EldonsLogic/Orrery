@@ -23,7 +23,8 @@ from typing import Iterable, Protocol
 from .ports import Principal
 
 ITEM_KINDS = ("item_created", "item_updated", "item_removed", "mention", "approval_needed")
-AGENT_KINDS = ("run_done", "run_drafts", "run_failed", "run_capped", "paused_permission", "paused_budget", "paused_failures")
+AGENT_KINDS = ("run_done", "run_drafts", "run_failed", "run_capped", "run_off", "run_not_allowed", "run_not_in_country",
+               "paused_permission", "paused_budget", "paused_failures")
 KINDS_OF = dict.fromkeys(("board", "inbox", "hr"), ITEM_KINDS) | {"agents": AGENT_KINDS}
 SURFACES, KINDS = tuple(KINDS_OF), ITEM_KINDS + AGENT_KINDS
 CHANGES = ("created", "updated", "removed")

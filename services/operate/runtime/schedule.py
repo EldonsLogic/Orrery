@@ -73,6 +73,9 @@ MAX_DRAFTS = 50                         # proposals per run (keeps the review qu
 NOTICE_BASE_S, NOTICE_MAX_BACKOFF_S = 300, 86400  # notice retry: doubling from 5 minutes, at most a day apart
 TELL_AGAIN_S = 20 * 3600                # an owner hears the same end of a run once a day (a daily run may come early)
 LIMITS = frozenset({"run_cap_reached", "run_cap_exceeded", "daily_cap_reached", "budget_refused"})  # details of port_refused
+MAY_NOT = {("kill_switch_engaged", "engaged"): "run_off", ("market_not_approved", ""): "run_not_in_country",
+           **dict.fromkeys([("grant_not_active", "missing"), ("grant_not_active", "revoked"), ("grant_not_active", "expired"),
+                            ("data_class_missing", "owner")], "run_not_allowed")}      # of a run that did not start
 NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
 DAMAGED = "store_damaged"               # detail of platform_unavailable: a row of that company cannot be read
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
@@ -764,14 +767,15 @@ class Scheduler:
             return
         reason = ("run_drafts" if drafts else "run_done" if not code
                   else "run_capped" if code == "port_refused" and detail in LIMITS else "run_failed")
+        if rec.outcome == "refused" or rec.code == "market_not_approved":
+            reason = MAY_NOT.get((rec.code, rec.detail), reason)
         try:
             with self._tx() as db:
                 self._tell_end(db, rec.tenant_id, rec.schedule_id, rec.run_id, reason, drafts, rec.outcome != "refused")
         except Exception as exc:                                  # what `_settle` queued is sent instead
             log.error("run %s: how it ended was not queued: %s", rec.run_id, type(exc).__name__)
 
-    def _tell_end(self, db, tenant_id: str, schedule_id: str, run_id: str, reason: str, drafts: int = 0,
-                  started: bool = False) -> None:
+    def _tell_end(self, db, tenant_id: str, schedule_id: str, run_id: str, reason: str, drafts: int, started: bool) -> None:
         kept = db.get(tenant_id, schedule_id)
         db.end_of_run(kept.sch, self._end_notice(kept.sch, run_id, reason, drafts), TELL_AGAIN_S, started)
 
@@ -828,7 +832,7 @@ class Scheduler:
                 with self._tx() as db:
                     db.forget_run(run.sch.tenant_id, run.run_id)
                     if self._notifier is not None:
-                        self._tell_end(db, run.sch.tenant_id, run.sch.id, run.run_id, "run_failed")
+                        self._tell_end(db, run.sch.tenant_id, run.sch.id, run.run_id, "run_failed", 0, True)
                     in_a_row = db.count_interrupted(run.sch, True)
                 self._alert_interrupted(run.sch, in_a_row)
             except ScheduleRefused as exc:                        # a later tick tells it

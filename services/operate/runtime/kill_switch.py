@@ -142,7 +142,7 @@ class RunGate:
         return self.stop
 
     def _look(self, now) -> tuple | None:
-        began, held, grant = time.monotonic(), None, None
+        began, held, grant, answered = time.monotonic(), None, None, False
         if self._ids[0] in self._silent:
             return "kill_switch_engaged", "unreachable"
         try:
@@ -152,12 +152,14 @@ class RunGate:
         if held is not False:
             return "kill_switch_engaged", "engaged" if held is True else "unreachable"
         try:
-            grant = self._switch.grant(*self._ids)
+            grant, answered = self._switch.grant(*self._ids), True
         except Exception as exc:
             self._unheard(exc)
         if time.monotonic() - began > LOOKUP_TIMEOUT_S:
             self._silent.add(self._ids[0])
             return "kill_switch_engaged", "unreachable"           # the switch may have moved since it answered
+        if answered and grant is None:
+            return "grant_not_active", "missing"
         return self._judge(grant, now)
 
     def _unheard(self, exc: Exception) -> None:
@@ -168,7 +170,7 @@ class RunGate:
         if not (type(g) is Grant and type(g.tenant_id) is str and type(g.agent_id) is str
                 and (g.tenant_id, g.agent_id) == self._ids and type(g.version) is int and g.version > 0
                 and type(g.active) is bool and type(g.expires_at) is int):
-            return "grant_not_active", "unreachable"              # no grant and another tenant's grant look the same
+            return "grant_not_active", "unreachable"              # a grant that is not this agent's says nothing about it
         if self._version is None:
             self._version = g.version
         if not g.active or g.version != self._version:

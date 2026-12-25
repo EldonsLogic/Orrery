@@ -7,11 +7,12 @@ import pytest
 
 from runtime import schedule as S
 from runtime.admin_notice import PAUSES, RUN_ENDS, AgentNotice, AppNotifier, NoTenantAdmins, notice_for
+from runtime.kill_switch import Grant
 from runtime.schedule import Principal, ReadRefused
 from runtime.schedule_store import ScheduleStore
 from schedule_state import rows
 from schedule_worker import scheduler
-from test_schedule import DAY, OWNER, SPEC, Clock, call, digest_agent, match_the_registry
+from test_schedule import CLASSES, DAY, OWNER, SPEC, Clock, call, digest_agent, match_the_registry
 
 OTHER = Principal("t_beta", "u_9", ("sales",))
 ROOM = SPEC | {"period_cap": 50_000}
@@ -133,11 +134,99 @@ def test_a_run_refused_because_the_one_before_is_still_open_is_no_news():
     assert [k for k, _ in w.told] == ["run_done"]
 
 
-def test_a_run_that_was_not_allowed_to_start_is_told():
+def never_granted(w, sch):
+    w.s._kill.source.grants["t_acme", S.gateway_agent_id(sch.id)] = None
+
+
+def expired(w, sch):
+    w.s._kill.source.grants["t_acme", S.gateway_agent_id(sch.id)] = Grant("t_acme", S.gateway_agent_id(sch.id), 1, True, 5)
+
+
+def as_before(w, sch):
+    w.s._kill.release("platform")
+    w.s._kill.source.grants.clear()
+    w.s._market_for, w.s._person_class = lambda t: "SA", CLASSES["person_class"]
+
+
+def market(answer):
+    return lambda w, sch: setattr(w.s, "_market_for", lambda t: answer)
+
+
+STATES = {"stopped": (lambda w, sch: w.s._kill.engage("platform"), "run_off"),
+          "no permission yet": (never_granted, "run_not_allowed"), "permission ended": (expired, "run_not_allowed"),
+          "country not open": (market("EG"), "run_not_in_country"),
+          "data class unknown": (lambda w, sch: setattr(w.s, "_person_class", lambda t, u: None), "run_not_allowed")}
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_an_agent_that_may_not_run_is_told_as_that_once_until_it_runs_again(state):
+    w = World()
+    sch = w.s.create(OWNER, **ROOM)
+    (begins, kind), notices = STATES[state], []
+    begins(w, sch)
+    for day in range(5):
+        assert w.tick(quiet, 1000 + day * DAY)[0].outcome != "completed"
+        notices.append(w.told)
+    assert notices == [[(kind, ["u_1"])]] * 5, "once, and never as a run that failed"
+    as_before(w, sch)
+    w.tick(quiet, 1000 + 5 * DAY)
+    begins(w, sch)
+    w.tick(quiet, 1000 + 6 * DAY)
+    assert [k for k, _ in w.told] == [kind, "run_done", kind], "it is news again"
+
+
+def test_the_state_that_holds_now_is_the_one_that_is_told():
+    w = World()
+    sch = w.s.create(OWNER, **ROOM)
+    for day, state in enumerate(("no permission yet", "stopped", "no permission yet", "stopped")):
+        as_before(w, sch)
+        STATES[state][0](w, sch)
+        w.tick(quiet, 1000 + day * DAY)
+    assert [k for k, _ in w.told] == ["run_not_allowed", "run_off"] * 2
+
+
+def test_a_state_that_is_over_is_told_no_more():
+    """Its notice could not be sent while it held. What follows takes its place and goes on counting its failures."""
+    w = World()
+    sch = w.s.create(OWNER, **ROOM)
+    w.down.add("agent.notice_sent")
+    never_granted(w, sch)
+    w.tick(quiet, 1000)
+    assert [n.reason for n in w.s.pending_notices("t_acme")] == ["run_not_allowed"]
+    w.s._kill.engage("platform")
+    w.tick(quiet, 1000 + DAY)
+    assert [n.reason for n in w.s.pending_notices("t_acme")] == ["run_off"]
+    as_before(w, sch)
+    w.tick(quiet, 1000 + 2 * DAY)
+    assert [n.reason for n in w.s.pending_notices("t_acme")] == ["run_done"]
+    assert rows(w.s, "SELECT attempts FROM notice") == [(3,)]
+
+
+@pytest.mark.parametrize("break_it", [lambda w: w.s._kill.source.flags.update({("platform",): None}),
+                                      lambda w: setattr(w.s._kill.source, "grant", lambda *a: 1 / 0),
+                                      lambda w: setattr(w.s, "_market_for", lambda t: 1 / 0),
+                                      lambda w: setattr(w.s, "_person_class", lambda t, u: 1 / 0),
+                                      lambda w: setattr(w.s, "_agent_classes", lambda t, role: [])],
+                         ids=["switch", "grant", "market", "class", "our own definition"])
+def test_what_we_could_not_look_up_is_no_state_of_the_agent(break_it):
     w = World()
     w.s.create(OWNER, **ROOM)
-    w.s._kill.engage("platform")
-    assert w.tick(quiet, 1000)[0].code == "kill_switch_engaged" and w.told == [("run_failed", ["u_1"])]
+    break_it(w)
+    w.tick(quiet, 1000)
+    assert w.told == [("run_failed", ["u_1"])], "our fault: it tries again, and support helps if it stays"
+
+
+def test_a_run_that_was_stopped_in_the_middle_did_not_finish():
+    w = World()
+    w.s.create(OWNER, **ROOM)
+
+    def agent(ctx):
+        w.s._kill.engage("platform")
+        call(ctx)
+    w.tick(agent, 1000)
+    w.tick(quiet, 1000 + DAY)
+    w.tick(quiet, 1000 + 2 * DAY)
+    assert [k for k, _ in w.told] == ["run_failed", "run_off"]
 
 
 def test_after_a_stop_of_their_own_or_a_pause_the_owner_is_not_told_twice():

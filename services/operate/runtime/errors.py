@@ -33,9 +33,10 @@ def map_tool_error(error) -> dict:
     """Return {"code", "message_key", "retryable", "params"?} safe for the model and the trace."""
     code = error.get("code") if isinstance(error, dict) else None
     if _is_report_error(error):  # before the class codes: a report's `retryable` is the catalog's, not the class's
-        return map_report_error(error)
+        err = map_report_error(error)
+        return {**err, **_said(err)}
     if isinstance(code, str) and code in TOOL_API_CODES:
-        return {"code": code, "message_key": f"errors.{code}", "retryable": code in RETRYABLE}
+        return {"code": code, "message_key": f"errors.{code}", "retryable": code in RETRYABLE, **_said(error)}
     if isinstance(code, str):
         built = build_error(code, error.get("params") if isinstance(error, dict) else None, _catalog(),
                             uuid.uuid4().hex)
@@ -44,6 +45,23 @@ def map_tool_error(error) -> dict:
             return {"code": dom["code"], "message_key": f"errors.domain.{dom['code']}",
                     "retryable": bool(built.get("retryable")), "params": dom.get("params", {})}
     return {"code": "internal_error", "message_key": "errors.internal_error", "retryable": False}
+
+
+def _said(error: dict) -> dict:
+    """The catalog's own sentence for a refusal, in Arabic and English, for the person who asked. Only for an entry
+    without parameters (so no record value travels in it) whose class is the error's; anything else says nothing."""
+    domain = error.get("domain")
+    if not isinstance(domain, dict):
+        return {}
+    entry = next((e for e in _catalog().get("entries", []) if e.get("id") == domain.get("code")), {})
+    if entry.get("class") != error.get("code") or entry.get("params") != {} or not both_languages(entry.get("messages")):
+        return {}
+    return {"said": dict(entry["messages"])}
+
+
+def both_languages(v) -> bool:
+    """`{"ar", "en"}` with a text in each: the one shape of `said` that goes on the chat stream."""
+    return isinstance(v, dict) and set(v) == {"ar", "en"} and all(isinstance(x, str) and 0 < len(x) <= 2000 for x in v.values())
 
 
 def _is_report_error(error) -> bool:

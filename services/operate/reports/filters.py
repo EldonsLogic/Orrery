@@ -1,4 +1,4 @@
-"""The one filter a report can have: one branch of the company (OPR-008, ADR-0168 items 8 to 11).
+"""The one filter a report can have: one branch of the company (OPR-008, ADR-0168 items 9 to 12).
 
 Stored in the Blueprint's own shape, `[{"field": "branch_id", "type": "select", "default": "<branch id>"}]`. It means
 "is exactly this branch"; there is no other operator. `branch_id` is a dimension the metrics declare

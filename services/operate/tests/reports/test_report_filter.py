@@ -1,4 +1,4 @@
-"""OPR-008: the one filter a report can have, one branch of the company (ADR-0168 items 8 to 11): saved in the report or
+"""OPR-008: the one filter a report can have, one branch of the company (ADR-0168 items 9 to 12): saved in the report or
 asked for in the chat, checked against the live setup, never dropped in silence and named wherever the figures are shown."""
 import copy
 import json
@@ -93,6 +93,7 @@ def test_a_figure_that_is_not_counted_per_branch_takes_no_filter():
 @pytest.mark.parametrize("filters", [[], {}, None, RIYADH * 2, [{"field": "branch_id", "type": "select"}], ["riyadh"],
                                      [{"field": "branch_id", "type": "text", "default": "riyadh"}],
                                      [{"field": "customer_id", "type": "select", "default": "C1"}],
+                                     [{"field": "customer_id", "type": "select", "default": "riyadh"}],
                                      [{"field": "branch_id", "type": "select", "default": 7}],
                                      [{"field": "branch_id", "type": "select", "default": "Riyadh "}],
                                      [{**RIYADH[0], "op": "neq"}]])
@@ -128,8 +129,10 @@ def test_a_credit_note_without_a_branch_gives_no_filtered_figure():
 @pytest.mark.parametrize("rid", ["riyadh_sales", "monthly_sales", "no_such_report"])
 def test_a_filter_opens_nothing_for_a_limited_role_and_its_answer_tells_nothing(rid, filters):
     """Also for the role's own branch: the answer is one and the same, so nobody learns which branches exist."""
-    w = world(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]})])
-    refused("RPT-011", w.run, rid, ("accountant",), filters=filters, **NOV)
+    hiding = role("clerk", permissions=[{"entity": "sales_invoice", "actions": ["read"], "hiddenFields": ["customer"]}])
+    w = world(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]}), hiding])
+    for who in ("accountant", "clerk"):
+        refused("RPT-011", w.run, rid, (who,), filters=filters, **NOV)
     assert w.loads == 0
 
 
@@ -178,6 +181,28 @@ def test_a_draft_with_another_filter_is_refused_in_words(change, code):
     assert e.value.code == code
 
 
+@pytest.mark.parametrize("branch", ["riyadh", "dammam"])
+def test_a_filter_does_not_tell_that_a_figure_somebody_may_not_see_exists(branch):
+    """The same answer as without a filter, and the same for an unknown figure: which of them is counted per branch, and
+    which branches there are, stays untold."""
+    clerk = Principal(T, "u2", frozenset({"clerk"}))
+    for ref in ("sales.revenue", "finance.receivables_outstanding", "sales.secret"):
+        r = {**SAVED, "metrics": [{"ref": ref}], "visibleToRoles": ["clerk"], "filters": [{**RIYADH[0], "default": branch}]}
+        for go in (builder(r)[0].run, builder(r)[0].grains):
+            with pytest.raises(ReportError) as e:
+                go(clerk, r, *([{"period": "2026-11", "currency": "SAR"}] if go.__name__ == "run" else []))
+            assert e.value.code == "RPT-004"
+
+
+def test_a_figure_that_may_not_be_read_is_refused_as_such_before_the_filter_is():
+    """Whatever stands before it in the report, and also where no branches are known."""
+    r = {**SAVED, "metrics": [{"ref": "finance.receivables_outstanding"}, {"ref": "sales.secret"}]}
+    for places in (PLACES, None):
+        with pytest.raises(ReportError) as e:
+            builder(r, places)[0].run(OWNER, r, {"period": "2026-11", "as_of": "2026-11-30", "currency": "SAR"})
+        assert e.value.code == "RPT-004"
+
+
 def test_without_the_list_of_branches_no_filter_is_drafted_saved_or_run():
     b, seen = builder(DRAFT, None)
     for go in (lambda: b.draft(OWNER, "x"), lambda: b.check_save(OWNER, SAVED),
@@ -212,12 +237,14 @@ def test_the_tool_offers_the_branches_of_the_setup_and_no_other_field(reports):
 
 def test_the_tool_offers_no_filter_where_none_is_possible():
     assert _tool([OPEN])["properties"] == {} and _tool([PLAIN], PLACES[2:])["properties"] == {}
+    rows = {**PLAIN, "entity": "sales_invoice"}  # a report that lists records: its figures and a branch are not one thing
+    assert "branch_id" not in _tool([rows])["properties"]
 
 
 def test_through_the_chat_a_filtered_figure_arrives_with_its_branch():
     w = world()
     model, ends = _chat(w, {"report_id": "monthly_sales", "period": "2026-11", "filters": {"branch_id": "riyadh"}})
-    assert ends[0]["status"] == "ok"
+    assert ends[0]["status"] == "ok" and "branch Riyadh only" in ends[0]["said"]["en"] and "الرياض" in ends[0]["said"]["ar"]
     seen = json.loads(model.requests[-1].data[-1].text)
     assert seen["rows"][0]["value"] == "50.00" and "الرياض" in seen["counting"]["ar"] and "Riyadh" in seen["counting"]["en"]
 
@@ -225,7 +252,7 @@ def test_through_the_chat_a_filtered_figure_arrives_with_its_branch():
 @pytest.mark.parametrize("filters,entry", [({"branch_id": "nowhere"}, "report_branch_not_valid"), ({"customer_id": "C1"}, "report_option_not_supported")])
 def test_through_the_chat_a_refused_filter_names_its_sentence(filters, entry):
     _, ends = _chat(world(), {"report_id": "monthly_sales", "period": "2026-11", "filters": filters})
-    assert ends[0]["message_key"] == f"errors.domain.{entry}"
+    assert ends[0]["message_key"] == f"errors.domain.{entry}" and ends[0]["said"] == ENTRIES[entry]["messages"]
     assert "nowhere" not in json.dumps(ENTRIES[entry]) and ENTRIES[entry]["params"] == {}
 
 

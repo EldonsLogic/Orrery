@@ -1,8 +1,9 @@
 """ToolPort for `report.run` (OPR-008, ADR-0168): a saved report, run for the month or day the person chose.
 
 The caller's tenant, user and roles come from the verified `ToolRequest`, never from the arguments. The model gets the
-figures and the rule they are counted by, never records, sequence numbers or report names. Report refusals keep their
-`RPT-` code, whose class and words come from the catalog. Anything else fails closed."""
+figures and the rule they are counted by, never records, sequence numbers or report names. The person reads that rule
+from code (`said`), whatever the model writes. Report refusals keep their `RPT-` code, whose class and words come from
+the catalog. Anything else fails closed."""
 from __future__ import annotations
 
 import logging
@@ -28,6 +29,7 @@ def _err(code: str) -> ToolResponse:
 class ReportToolPort:
     def __init__(self, saved: SavedReports, inner=None, catalog: dict | None = None):
         self._saved, self._inner, self._catalog = saved, inner, catalog or load_catalog()
+        self.supports_propose = getattr(inner, "supports_propose", False)  # the loop asks the outermost port
 
     def call(self, request: ToolRequest) -> ToolResponse:
         if request.tool != "report.run":
@@ -42,7 +44,7 @@ class ReportToolPort:
                                 filters=args.get("filters"))
             rows = [{"metric": x["metric_id"], **{k: x[k] for k in _SHOWN}} for x in r["rows"]]
             return ToolResponse(status="ok", result={"report_id": r["report_id"], "rows": rows,
-                                                     "counting": r["counting"]})
+                                                     "counting": r["counting"]}, said=r["counting"])
         except ReportError as e:
             return ToolResponse(status="error", error={"code": e.code})
         except MetricError as e:

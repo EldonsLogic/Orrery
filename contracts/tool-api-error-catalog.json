@@ -459,14 +459,14 @@
       "owner_action": "fix_input"
     },
     {
-      "id": "report_needs_whole_company",
+      "id": "report_not_for_role",
       "class": "permission_denied",
       "retryable": false,
       "params": {},
-      "message_key": "errors.domain.report_needs_whole_company",
+      "message_key": "errors.domain.report_not_for_role",
       "messages": {
-        "en": "Your role covers one part of the company, and reports in the chat do not work for such a role yet, so ask the owner for the figure you need.",
-        "ar": "دورك يشمل جزءًا واحدًا من الشركة، والتقارير في المحادثة لا تعمل بعد لمثل هذا الدور، لذلك اطلب من المالك الرقم الذي تحتاج إليه."
+        "en": "Reports in the chat do not work for your role yet, so ask the owner for the figure you need.",
+        "ar": "التقارير في المحادثة لا تعمل لدورك بعد، لذلك اطلب من المالك الرقم الذي تحتاج إليه."
       },
       "review": "unreviewed",
       "owner_action": "ask_owner"

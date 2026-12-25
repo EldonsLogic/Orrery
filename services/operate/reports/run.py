@@ -1,11 +1,14 @@
 """Running a saved report from the chat (OPR-008, ADR-0168).
 
-Who saved a report plays no part: the live setup is read at every run and decides whether this person may open it.
+Who saved a report plays no part: the live setup (reports, readers, what each role covers) is read at every run and
+decides whether this person may open it. Which roles the person holds comes from the verified request.
 Checked in this order, and the first refusal ends the run before any record is read:
 1. a verified person, and a setup that can be read;
-2. a role the chat may act for and that covers the whole company. Every figure covers the whole company, and the metric
-   layer cannot narrow one, so a role limited to a branch, a warehouse or its own records gets none (RPT-011). This comes
-   before the report is looked up: the answer is the same for a report that exists and for one that does not;
+2. a role the chat may act for and that covers the whole company, and no field that is hidden from any role of the person.
+   Every figure covers the whole company and the metric layer cannot narrow one; nothing says which fields a figure is
+   counted from, so one hidden field stops all of them (ADR-0153 item 7). Asked here, so that no host can forget it.
+   Either refuses alike (RPT-011), before the report is looked up: the answer is the same for a report that exists and
+   for one that does not;
 3. the report has that role among its readers. If several of the person's roles are readers, all of them must cover the
    whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer alike (RPT-005);
 4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
@@ -41,10 +44,10 @@ class SavedReports:
         p = ReportBuilder._principal(principal)
         try:
             setup = self._blueprint(p.tenant_id)
-            mine, reports = _setup(setup, p.role_ids)
+            mine, hidden, reports = _setup(setup, p.role_ids)
         except Exception:
             raise ReportError("RPT-007") from None
-        if mine and not any(mine.values()):
+        if mine and (hidden or not any(mine.values())):
             raise ReportError("RPT-011")
         report = _opened(reports, report_id, mine)
         p = Principal(p.tenant_id, p.user_id, frozenset(r for r, whole in mine.items() if whole))
@@ -67,14 +70,27 @@ class SavedReports:
         except Exception:
             raise ReportError("RPT-007") from None
         out = builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
-        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branches(setup)[branch_of(definition)] if "filters" in definition else None)}
+        branch = branches(setup)[branch_of(definition)] if "filters" in definition else None
+        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branch)}
 
 
 def _setup(bp: dict, role_ids) -> tuple:
-    """(the person's roles that the chat may act for -> does it cover the whole company, the stored reports)"""
-    mine = {r["id"]: r["scope"] == COMPANY for r in bp["roles"]
-            if r["id"] in role_ids and r.get("canUseChatActions", True) is True}
-    return mine, list(bp.get("reports") or [])
+    """(the person's roles that the chat may act for -> does it cover the whole company, is a field hidden from any role
+    of the person, the stored reports)"""
+    held = [r for r in bp["roles"] if r["id"] in role_ids]
+    entities = {e["id"]: e for e in bp["entities"]}
+    hidden = any(_hides(r["id"], p, entities) for r in held for p in r["permissions"])
+    mine = {r["id"]: r["scope"] == COMPANY for r in held if r.get("canUseChatActions", True) is True}
+    return mine, hidden, list(bp.get("reports") or [])
+
+
+def _hides(role: str, permission: dict, entities: dict) -> bool:
+    """A field of this record type, or of the rows inside it, is kept from the role (as `field_access` of the tool
+    generator reads the setup)."""
+    entity = entities[permission["entity"]]
+    rows = [entities[r["target"]] for r in entity.get("relations") or [] if r.get("kind") == "child_table"]
+    return bool(permission.get("hiddenFields")) or any(
+        f.get("visibleToRoles") and role not in f["visibleToRoles"] for e in (entity, *rows) for f in e.get("fields") or [])
 
 
 def _opened(reports: list, report_id, mine: dict) -> dict:

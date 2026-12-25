@@ -18,13 +18,18 @@ A saved report can be run from the chat for one month or one day (ADR-0168, Prop
 
 ## Decisions
 - ADR-0168 (Proposed). A role limited to a part of the company gets no figure while the metric layer cannot narrow one.
-- Months stay cut at midnight UTC by the time a record was written. The answer says so; the change of the cut needs its own decision and no plan row owns it.
+- Months stay cut at midnight UTC by the time a record was written. The answer says so; the change of the cut needs its own decision record and follows in this row.
 
 ## Checks
 Tests were written before the code. Each rule was broken once in a scratch copy to see a test turn red. The first breakage run was void, because the copy lacked a folder and the unbroken code failed there too; it was repeated on a complete copy. One breakage was then not caught (the metric rights check in `grains`, which a second check covers); a test for it was added. Results are in the PR.
 
 ## Tokens or cost
 Unknown.
+
+## After the first review (different model, 2 Medium, 3 Low)
+- The run itself refuses a person with a hidden field in any role they hold, also a field in the rows of a record; before, it relied on an authorizer that no code puts in front. One sentence for this and for a limited role (`report_not_for_role`).
+- The reason of a refusal and the time a figure covers now reach the person from code: a new optional `said` on the chat stream's tool result, shown by the web chat in Arabic or English. The model gets the refusal's sentence too.
+- The tool port passes on whether the port behind it can park a write. The contract says that the roles a person holds come from the session. The decision index says "tool result".
 
 ## Next step
 Filters in a saved report, on a branch on top of this one.

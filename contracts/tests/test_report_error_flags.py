@@ -46,19 +46,19 @@ def test_a_request_a_report_cannot_hold_names_the_part_and_the_way_out():
 
 
 def test_the_refusals_of_a_run_name_the_way_out_and_no_report():
-    period, part = E["report_period_not_valid"], E["report_needs_whole_company"]
+    period, part = E["report_period_not_valid"], E["report_not_for_role"]
     assert (period["class"], period["owner_action"]) == ("invalid_arguments", "fix_input")
     assert (part["class"], part["owner_action"]) == ("permission_denied", "ask_owner")
     for lang in ("en", "ar"):
         assert "2026-11" in period["messages"][lang] and "2026-11-30" in period["messages"][lang]
-    # a limited role reads about its own role only: nothing says that a figure or a report is kept from it
-    assert "Your role" in part["messages"]["en"] and "ask the owner" in part["messages"]["en"]
+    # it speaks of the person's own role only: nothing says that a figure, a field or a report is kept from it
+    assert "your role" in part["messages"]["en"] and "ask the owner" in part["messages"]["en"]
     assert "this report" not in part["messages"]["en"] and "هذا التقرير" not in part["messages"]["ar"]
 
 
 def test_text_and_flags_agree():
     for cid in ("report_draft_failed", "report_unverified_figure", "report_option_not_supported",
-                "report_period_not_valid", "report_needs_whole_company", "report_branch_not_valid"):
+                "report_period_not_valid", "report_not_for_role", "report_branch_not_valid"):
         e = E[cid]
         assert e["retryable"] == (e["owner_action"] in ("retry_later", "retry_after_refresh")), cid
         assert e["params"] == {}, cid  # no slot: no engine, tenant or model text reaches the message

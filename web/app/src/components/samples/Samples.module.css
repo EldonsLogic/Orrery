@@ -67,9 +67,10 @@
   font-weight: var(--text-strong-weight);
 }
 
-/* Why the chosen row is marked: it stays in view while the rows are read. */
+/* Why the chosen row is marked: it stays in view while the rows are read, above the table's header (z-index 2). */
 .why {
   position: sticky;
+  z-index: 3;
   inset-block-end: calc(var(--dock-height) + var(--space-1));
   box-shadow: 0 0 0 var(--space-1) var(--color-background);
 }

@@ -19,6 +19,7 @@ import { fixtureRequests } from './factory/fixture';
 import { fixturePort as factoryPort } from './factory/port';
 import { fixtureData as records } from './records/fixture/rows';
 import { buildExportModel } from './records/exportModel';
+import { RecordList } from './components/records/RecordList';
 import practiceFixture from './components/practice/fixture.json';
 import toolsFixture from './practice-tools/answers.fixture.json';
 import { OwnerApprovalView } from './components/approval/OwnerApprovalView';
@@ -160,6 +161,24 @@ describe('F10 and F14: a phone', () => {
     expect(css('styles/foundation.css')).toContain('--dock-height');
     expect(css('components/shell/Shell.module.css')).toContain('var(--dock-height)');
     expect(css('components/samples/Samples.module.css')).toMatch(/\.why\s*\{[^}]*inset-block-end:\s*calc\(var\(--dock-height\) \+ var\(--space-1\)\)/);
+  });
+  it("paints the reason above the table's header, which would cover its first line", () => {
+    const header = Number(/z-index: (\d+)/.exec(css('ui/Table.module.css').split('PR 376 review M1')[1]!)![1]);
+    const card = /\n\.why\s*\{([^}]*)\}/.exec(css('components/samples/Samples.module.css'))![1]!;
+    expect(Number(/z-index: (\d+)/.exec(card)?.[1])).toBeGreaterThan(header);
+  });
+  it('names the other side on a card whose first link is empty (F13)', () => {
+    // The same list with a first link column that holds nothing, as a payment to a supplier has no customer.
+    const data = structuredClone(records);
+    const order = data.entities.find((e) => e.id === 'sales_order')!;
+    const link = order.fields.find((f) => f.type === 'link')!;
+    (order.fields as typeof link[]).splice(order.fields.indexOf(link), 0, { ...link, id: 'agent', labels: { en: 'Agent', ar: 'الوكيل' } });
+    const host = document.createElement('div');
+    host.innerHTML = renderToString(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><RecordList data={data} entityId="sales_order" caller={{ roleIds: ['owner'] }} /></NextIntlClientProvider>);
+    const names = [...host.querySelectorAll('[data-layout="cards"] li')].map((li) => li.textContent!);
+    expect(names.length).toBeGreaterThan(0);
+    const customers = data.rows['customer']!.map((r) => String(r['customer_name']));
+    for (const card of names) expect(customers.some((n) => card.includes(n)), card).toBe(true);
   });
   it('writes a name on a card in full', () => {
     const rule = /\n\.cardTitle\s*\{([^}]*)\}/.exec(css('components/records/Records.module.css'))![1]!;

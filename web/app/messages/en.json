@@ -1481,7 +1481,7 @@
         "unknown": "Other action ({code})"
       },
       "codes": {
-        "OK": "No problem",
+        "OK": "Within the rules",
         "IDN-044": "The grant does not cover this"
       }
     },

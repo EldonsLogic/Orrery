@@ -20,6 +20,9 @@ The page findings of the judge walk of the online demo (F2, F4 to F7, F10 to F17
 - The comment in `services/studio/practice/tool_list.py` ("at R1 it would run without it") does not hold against `calls.py`; the file is outside this branch's scope.
 - The component request page showed a message key in place of its plain-text note (`<U+XXXX>` read as a tag); fixed.
 
+## Seen in the browser
+The built pages served by the demo service at `f06837a57` with its stand-in AI: 320, 375 and 1280 px, English and Arabic, light and dark. Two causes showed only there: the table header painted over the file row's reason card, and a payment card named no side when its first link was empty. Both fixed with a check seen red. The import's last step was not opened.
+
 ## Tokens or cost
 Unknown.
 

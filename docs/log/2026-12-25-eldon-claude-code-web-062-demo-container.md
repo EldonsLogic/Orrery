@@ -27,3 +27,9 @@ Unknown. No AI call; the load run talks to a stand-in.
 
 ## Next step
 WEB-062: one small piece is left after this one and #1072: the image job on GitHub (`online-demo-image.yml`), which waits for the partner's word on the base image rule, with its line in the README and `test_online_example.py`, which reads the example story of #1072.
+
+## Before the draft pull request
+- The load run fails when a judge still has no company after the repeats of a page, also with `--slow-is-fine`; a test shows it, and it goes red when the rule is taken out.
+- The reason for the 10 seconds of an approval stands beside the number: ten who press together are heard one after the other, and a page gives up after 20.
+- The README says what the host needs for ten judges at once: one instance on a fast core, so that the last of ten has a company in less than 30 seconds.
+- `test_load_check.py` asked the stand-in for every fact of the example story. The longer story is part of #1072, so here the test asks only that each fact found stands in the story; the full check comes with `test_online_example.py`.

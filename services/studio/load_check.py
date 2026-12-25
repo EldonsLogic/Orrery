@@ -25,8 +25,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 STORY = json.loads((Path(__file__).resolve().parents[2] / "web/app/messages/en.json").read_text(encoding="utf-8"))["demo"]["chat"]["exampleText"]
-PAGE, APPROVAL, COMPANY, MESSAGE = 2.0, 10.0, 20.0, 45.0  # seconds: the slowest good page, approval (ten may press at one moment), look at a company, reply in the chat
-GAPS = (2, 3, 5, 8, 12)  # a page asks a busy service again after these waits, web/app/src/demo/patient.ts
+# Seconds, the slowest that is good: a page; an approval, longer because ten who press together are heard one after the other (pace.Turns)
+# and still half of the 20 seconds after which a page gives up; a look at a company; a reply in the chat.
+PAGE, APPROVAL, COMPANY, MESSAGE = 2.0, 10.0, 20.0, 45.0
+GAPS = (2, 3, 5, 8, 12)  # a page asks a busy service again after these waits, web/app/src/demo/patient.ts; then the judge reads "busy", and the run fails
 
 
 class Stopped(Exception):

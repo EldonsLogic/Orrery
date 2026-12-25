@@ -182,6 +182,8 @@ Ten judges behind one address, all at the same time, on the real host and before
 
 **It does not show the money limits:** the stand-in counts one token per call. With the real AI ten judges behind one address share the dollar a day of that address (ADR-0141, item 5) and may use it up; then the interview goes on without the AI, and a founder gets the alert.
 
+**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20, which leaves room. For comparison, the shared test machine of GitHub, held to one core, with the stand-in (2026-12-25): half of ten judges had their company within 9.9 seconds, the last after 16.4. An earlier version of the service needed up to 37.9 seconds there, too long. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
+
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the step at which a judge could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 
 ### A proxy in front is required

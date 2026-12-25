@@ -2,13 +2,13 @@
 
 // WEB-047: payroll runs, review and approval on fixtures. Approving changes this screen's own state only: nothing is
 // posted, paid or filed. Every figure is shown as stored.
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Alert, Badge, Button, Card, Table, TextField, type TableColumn } from '../../ui';
 import { dayText } from '../../reports/format';
 import { runFor, type PayrollAccess } from './access';
 import { runs, type Issue, type Line, type Run, type RunStatus } from './fixture';
-import { Amount, Blocked, Code, Data, Frame, Money, Status, payslipHref, runHref, useText } from './parts';
+import { Amount, Blocked, Code, Data, EmptyLine, Frame, Money, Status, payslipHref, runHref, useText } from './parts';
 import styles from './Payroll.module.css';
 
 export function RunList({ access, rows }: { access: PayrollAccess; rows: readonly Run[] }) {
@@ -16,15 +16,15 @@ export function RunList({ access, rows }: { access: PayrollAccess; rows: readonl
   if (!access.view) return <Blocked title={t('runs.title')} message="denied" />;
   const columns: Array<TableColumn<Run>> = [
     { key: 'period', header: t('fields.period'), rowHeader: true, render: (r) => <Link href={runHref(r.id)} className={styles.link}>{period(r.period)}</Link> },
-    { key: 'market', header: t('fields.market'), render: (r) => t(`market.${r.market}`) },
     { key: 'status', header: t('fields.status'), render: (r) => <Status status={r.status} /> },
+    { key: 'market', header: t('fields.market'), render: (r) => t(`market.${r.market}`) },
     { key: 'headcount', header: t('fields.people'), numeric: true, render: (r) => <Amount value={String(r.headcount)} /> },
   ];
   if (access.salaries) columns.push({ key: 'net', header: t('fields.net'), numeric: true, render: (r) => (r.totals ? <Money value={r.totals.net} currency={r.currency} /> : null) });
   return (
     <Frame section="runs" exports={access.salaries} title={t('runs.title')} subtitle={t('sampleNotice')}>
       {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
-      <Table caption={t('runs.title')} captionHidden columns={columns} rows={rows.map((r) => runFor(r, access))} rowKey={(r) => r.id} empty={t('runs.empty')} />
+      <Table caption={t('runs.title')} captionHidden columns={columns} rows={rows.map((r) => runFor(r, access))} rowKey={(r) => r.id} empty={<EmptyLine>{t('runs.empty')}</EmptyLine>} />
     </Frame>
   );
 }
@@ -64,6 +64,19 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   useEffect(() => {
     if (decided) result.current?.focus();
   }, [decided]);
+  // After Cancel, focus returns to the button that opened the step.
+  const approveButton = useRef<HTMLButtonElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef<Step>('idle');
+  useEffect(() => {
+    if (step !== 'idle') return;
+    if (cancelled.current === 'approve') approveButton.current?.focus();
+    if (cancelled.current === 'return') returnButton.current?.focus();
+  }, [step]);
+  const cancel = () => {
+    cancelled.current = step;
+    setStep('idle');
+  };
   // Focus moves to the question, not to its answer: a key that is held down must not answer it.
   const question = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -84,33 +97,34 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (!access.approve) body = <p className={styles.muted}>{t('approval.ownerOnly')}</p>;
   else if (step === 'approve')
     body = (
-      <>
+      <Fragment key="approve">
         <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
         <div className={styles.actions}>
-          <Button onClick={() => onStatus('approved')}>{t('approval.confirmApprove')}</Button>
-          <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
+          {/* The question takes a click of its own: the second click of a double-click on "Approve run" can land here. */}
+          <Button onClick={(e) => { if (e.detail < 2) onStatus('approved'); }}>{t('approval.confirmApprove')}</Button>
+          <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
         </div>
-      </>
+      </Fragment>
     );
   else if (step === 'return')
     body = (
-      <>
-        <TextField autoFocus label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <Fragment key="return">
+        <TextField className={styles.reason} autoFocus required requiredMark={t('approval.required')} label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
         <div className={styles.actions}>
           <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
-          <Button variant="ghost" onClick={() => setStep('idle')}>{t('approval.cancel')}</Button>
+          <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
         </div>
-      </>
+      </Fragment>
     );
   else
     body = (
-      <>
+      <Fragment key="idle">
         {blocked ? <p className={styles.muted}>{t('approval.blocked')}</p> : null}
         <div className={styles.actions}>
-          <Button disabled={blocked} onClick={() => setStep('approve')}>{t('approval.approve')}</Button>
-          <Button variant="secondary" onClick={() => setStep('return')}>{t('approval.sendBack')}</Button>
+          <Button ref={approveButton} disabled={blocked} onClick={() => setStep('approve')}>{t('approval.approve')}</Button>
+          <Button ref={returnButton} variant="secondary" onClick={() => setStep('return')}>{t('approval.sendBack')}</Button>
         </div>
-      </>
+      </Fragment>
     );
 
   return (
@@ -160,6 +174,7 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
       subtitle={<><Code>{run.code}</Code> · {t('runs.payDate', { date: dayText(run.payDate, locale) })}</>}
       aside={<Status status={shown} />}
     >
+      <p className={styles.muted}>{t('sampleNotice')}</p>
       {access.salaries ? null : <Alert tone="info">{t('salariesHidden')}</Alert>}
       {run.totals ? (
         <dl className={styles.stats}>
@@ -177,7 +192,7 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
         columns={columns}
         rows={run.lines}
         rowKey={(l) => l.employeeId}
-        empty={t('runs.empty')}
+        empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
       />
       <Decision run={run} access={access} status={shown} onStatus={setStatus} />
     </Frame>

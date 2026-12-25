@@ -14,7 +14,7 @@ def cuts(words, times: int = 1) -> set:
 
 
 _SCALES = (cuts(("thousand", "million", "billion"), 2) | cuts(("hundred", "مليون", "مليار", "ملايين"))
-           | {"تالاف", "الفف", "ءالاف", "الالاف"})
+           | {"افل", "تالاف", "الفف", "ءالاف", "الالاف"})
 _WORDS = {"billing", "milling", "husband", "minion", "محليا", "ماليا", "ليكون"}  # ordinary words that are as near
 
 
@@ -26,12 +26,14 @@ def near_scale(word: str) -> bool:
     return (4 if word.isascii() else 3) < len(word) < 12 and word not in _WORDS and not _SCALES.isdisjoint(cuts((word,)))
 
 
+# Ordinary words that are one letter off "fifty", "ثمانون" and the like.
+ORDINARY = set("""nifty forth thirsty weighty mighty height weight unity elven eileen ائتمان تحسين تعاين تعينه تسميها تسميهم ثلاثيه عشريه
+               تكون ستكون ياتي ميزان مرتين سنتين شهرين بعدين تعيين تسعير تسعيره بعينه تشرين تسميه رسميه""".split())
 # A lone "thousand" is 1,000 behind these words. Behind another one it may be counted: "a few thousand", "fivty thousand", "fifty odd thousand".
 BEFORE_ONE = set("""a an above over than exceed exceeds exceeding beyond below under within to from at is are be about around approx approximately nearly almost
     least most upto up reach reaches hits by with pay pays only just exactly till until if when sar aed egp qar usd eur sr qr le dh dhs riyal riyals rial rials dirham dirhams
     pound pounds dollar dollars limit limits amount amounts value total sum worth order orders sales purchases
-    for the this and or not my our your give live line fine mine nice hour there these then
-    تكون ستكون ياتي ميزان مرتين سنتين شهرين بعدين تعيين تسعير تسعيره بعينه""".split())
+    for the this and or not my our your give live line fine mine nice hour there these then""".split()) | ORDINARY
 COUNTS = {"few", "couple", "several", "some", "many", "of", "per", "every", "each", "dozens", "كام", "كم", "بضع", "بضعه", "عده", "كل", "كذا"}
 # Nobody has hundreds of these: "above five hundred 2 managers sign".
 SIGNERS = set("manager managers director directors partner partners owner owners accountant accountants signature signatures approval approvals approver approvers"

@@ -13,7 +13,7 @@ from typing import NamedTuple, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .number_spelling import BEFORE_ONE, COUNTS, SIGNERS, cuts, near_scale
+from .number_spelling import BEFORE_ONE, COUNTS, ORDINARY, SIGNERS, cuts, near_scale
 
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
 # so that it is never cut short ("1,000SAR" is not 1).
@@ -74,7 +74,7 @@ _NEAR_COUNT = cuts(w for table in (_ONES, _TEENS, _TENS, _HUNDREDS) for w in tab
                    if len(w) > 3 and (w.isascii() or table in (_TENS, _HUNDREDS)))  # "fivty thousand", "خمسن ألف"
 _ORDINAL = re.compile(r"second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\w+(?:ieth|teenth|teen)")
 # Words written together: "fivehundred", "onehundredandfifty".
-_TOGETHER = sorted((w for w in (*_ONES, *_TEENS, *_TENS, *_HUNDRED, *_SCALES, "and") if w.isascii() and len(w) > 2), key=len, reverse=True)
+_TOGETHER = sorted((w for w in (*_ONES, *_TEENS, *_TENS, *_HUNDRED, *_SCALES, "and") if w.isascii() and len(w) > 2 and w[-1] != "s"), key=len, reverse=True)
 _GLUED, _PIECE = re.compile(rf"(?:{'|'.join(_TOGETHER)}){{2,}}"), re.compile("|".join(_TOGETHER))
 _LOOSE = re.compile(r"(?:[\s\-]+[^\W\d_]+){0,2}[\s\-]+")  # what may stand between "fifty" and its "thousand"
 # "above fifty thousand and ten branches" are two numbers: nobody has thousands of these. People and orders may be thousands.
@@ -131,6 +131,15 @@ class _Part(NamedTuple):
     hundreds: bool = False    # it has a "hundred"
 
 
+_NEAR_TENS = cuts(w for table in (_TEENS, _TENS, _HUNDREDS) for w in table if len(w) > 4 + (table is _HUNDREDS))
+
+
+@lru_cache(maxsize=2048)
+def _misspelt(word: str) -> bool:
+    """`word` is nearly "thousand" or "fifty": "thousnd", "fivty five thousand"."""
+    return near_scale(word) or 4 < len(word) < 12 and word not in ORDINARY and not _ORDINAL.fullmatch(word) and not _NEAR_TENS.isdisjoint(cuts((word,)))
+
+
 @lru_cache(maxsize=4096)
 def _flat(c: str) -> str:
     copy = c if c in "¼½¾" else number_copy(c)
@@ -179,7 +188,7 @@ def _tokens(copy: str) -> list:
         elif len(word) <= 40 and _GLUED.fullmatch(word):
             for piece in _PIECE.finditer(word):
                 add(*_KINDS[piece[0]], a + piece.start(), a + piece.end(), piece[0])
-        elif near_scale(word):
+        elif _misspelt(word):
             add("typo", 0, a, b, word)
     return out
 
@@ -349,9 +358,13 @@ class _Reader:
     def phrase(self, i: int) -> Optional[tuple]:
         """(value or None, the token after it) of the longest number that starts at token `i`. A misspelt word in it leaves it unread."""
         if self.kind(i, False) == "typo" and self.tokens[i][4] != "oh":  # "hundrd fifty thousand"
-            found = (None, i) if self.kind(i + 1) in _NUMERIC else None
+            found = (None, i) if self.kind(self.skip(i + 1, "and")) in _NUMERIC else None
         else:
             found = self._phrase(i)
+        if found is None and self.kind(i, False) in ("hundred", "scale"):  # the "thousand" of "fivty thousand and ten"
+            found = None, i + 1
+            while self.kind(found[1]):
+                found = None, found[1] + 1
         if found is None:
             return None
         value, to = found

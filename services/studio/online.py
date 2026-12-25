@@ -991,21 +991,31 @@ class App(Answers):
         ids = body.get("ids")
         if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
-        line = self._line if space.kept_practice(self._approved_plan(space)) is None else self._approvals
-        with self._turn(space, line), worked_out_anew():
-            plan = self._approved_plan(space)
-            if body["planDigest"] != content_digest(plan):
-                raise Refused(409, "not_waiting")
-            made = space.kept_practice(plan) or self._build(space, plan)
-            if made.get("ok") is False:
-                return self._json(409, made)
-            self._count(space)
-            began = time.monotonic()
-            try:
-                made, refused = space.approve_items(plan, made, ids)
-            except online_practice.NotWaiting:
-                raise Refused(409, "not_waiting") from None
-            log("practice_release", space=space.sid[:8], items=len(ids), refused=refused, ms=round((time.monotonic() - began) * 1000))
+        with self._turn(space, self._approvals), worked_out_anew():
+            done = self._approve(space, body, make=False)
+        if done is None:  # no company is kept yet, so this one waits with the others who make one
+            with self._turn(space), worked_out_anew():
+                done = self._approve(space, body, make=True)
+        return done
+
+    def _approve(self, space: Space, body: dict, make: bool):
+        """The answer to an approval, on this judge's turn: all that it stands on is read here. None: the company must be made first."""
+        plan, ids = self._approved_plan(space), body["ids"]
+        if body["planDigest"] != content_digest(plan):
+            raise Refused(409, "not_waiting")
+        made = space.kept_practice(plan)
+        if made is None and not make:
+            return None
+        made = made or self._build(space, plan)
+        if made.get("ok") is False:
+            return self._json(409, made)
+        self._count(space)
+        began = time.monotonic()
+        try:
+            made, refused = space.approve_items(plan, made, ids)
+        except online_practice.NotWaiting:
+            raise Refused(409, "not_waiting") from None
+        log("practice_release", space=space.sid[:8], items=len(ids), refused=refused, ms=round((time.monotonic() - began) * 1000))
         if refused:
             return self._json(409, made)
         return self._json(200, {"approved": len(made["practice"]["approved"]), "waiting": len(made["practice"]["held"])})

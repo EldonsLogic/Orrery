@@ -295,6 +295,19 @@ def test_approvals_have_a_measured_share_per_judge_and_per_address_that_no_quest
     assert [release(judge, "INV-9").status for judge in (a, b, a, b)] == [409, 409, 409, 429] and release(far, "INV-1").status == 200
 
 
+def test_nothing_that_is_read_before_the_judges_turn_refuses_an_approval(make, small):
+    """In another tab a message is being read, and in the middle of it the answers make another plan."""
+    b = approved(make(Provider()))
+    assert waiting(b)
+    space, sent = b.app.spaces.get(sid(b)), {"ids": ["INV-1"], "planDigest": digest(b)}
+    before = b.answers()["q_branches"]["values"]
+    with space.busy:
+        b.answers()["q_branches"]["values"] = {"branches": 9}
+        assert refused(b.call("POST", RELEASE, sent), 429, "busy")  # to be sent again, and not "approve your plan first"
+        b.answers()["q_branches"]["values"] = before
+    assert b.call("POST", RELEASE, sent).status == 200
+
+
 def test_an_approval_that_must_make_the_company_first_waits_with_the_others_who_make_one(make, small):
     b = approved(make(Provider()))
     before, space = waiting(b), b.app.spaces.get(sid(b))

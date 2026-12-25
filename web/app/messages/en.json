@@ -3040,6 +3040,9 @@
       "remove": "Remove: {name}",
       "duplicate": "Duplicate: {name}",
       "duplicated": "{name} duplicated at position {position} of {total}",
+      "added": "{name} added at position {position} of {total}",
+      "full": "An email holds up to {max} blocks. Remove one to add another.",
+      "notDropped": "Nothing changed. Drop the block inside the block list.",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },
@@ -3103,19 +3106,27 @@
       "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
       "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
       "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "abSubjects": "The test uses these subjects in place of the one in the Design step:",
       "approver": "Someone other than you approves, and confirms their identity again.",
       "request": "Request approval",
       "requested": "Approval requested for this email and plan. Any change withdraws the request.",
       "cancel": "Withdraw request",
       "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
       "missing": {
+        "inBlock": "{language}, block {position} ({type}): fix {field}",
+        "inMessage": "{language}, message settings: fix {field}",
         "segment": "Recipients: choose a segment.",
         "date": "Date: pick the sending date.",
         "time": "Time: pick a time between {from} and {to}.",
-        "content": "Content: fix the marked fields in the Design step ({languages}).",
+        "content": "Content: some fields need fixing ({languages}).",
         "past": "Date: pick a day and time that have not passed.",
         "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
       }
+    },
+    "newBlock": {
+      "text": "New text",
+      "alt": "Describe the picture",
+      "button": "Order now"
     },
     "platform": {
       "unsubscribeLead": "You receive this because you agreed to our offers.",

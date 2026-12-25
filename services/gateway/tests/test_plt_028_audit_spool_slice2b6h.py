@@ -42,8 +42,10 @@ def err(name: str, cls=sqlite3.OperationalError) -> sqlite3.Error:
 
 
 # Each class of passing error (item 19): disk I/O, cannot open, another process's lock, rights, full disk, WAL race.
+# Slice 2b-6i: CORRUPTFS too (the partner's answer of 2026-12-25 09:41Z; it was in the damage list below before).
 PASSING = ("SQLITE_IOERR_READ", "SQLITE_IOERR_FSTAT", "SQLITE_IOERR_SHMMAP", "SQLITE_CANTOPEN", "SQLITE_BUSY",
-           "SQLITE_LOCKED", "SQLITE_READONLY_RECOVERY", "SQLITE_PERM", "SQLITE_FULL", "SQLITE_PROTOCOL")
+           "SQLITE_LOCKED", "SQLITE_READONLY_RECOVERY", "SQLITE_PERM", "SQLITE_FULL", "SQLITE_PROTOCOL",
+           "SQLITE_IOERR_CORRUPTFS")
 
 
 def fail_sql(transaction: str, sql: str, error: sqlite3.Error):
@@ -317,7 +319,7 @@ class PassingErrorTests(Case):
         for step in ("step4", "step7"):
             for name, state in (("SQLITE_CORRUPT", "corrupt"), ("SQLITE_NOTADB", "corrupt"),
                                 ("SQLITE_IOERR_SHORT_READ", "failed_closed"), ("SQLITE_IOERR_DATA", "failed_closed"),
-                                ("SQLITE_IOERR_CORRUPTFS", "failed_closed"), ("SQLITE_ERROR", "failed_closed"),
+                                ("SQLITE_ERROR", "failed_closed"),
                                 # #1063 L1: a hot journal, a file moved while open, a link at the path
                                 ("SQLITE_READONLY_ROLLBACK", "failed_closed"), ("SQLITE_READONLY_DBMOVED", "failed_closed"),
                                 ("SQLITE_CANTOPEN_SYMLINK", "failed_closed")):

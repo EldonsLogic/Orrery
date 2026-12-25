@@ -280,6 +280,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._page("start_interrupted", f"{self.stream}: {exc}")
             elif isinstance(exc, MainFileUnseen):  # items 10 and 17 of #947: from any step, one page (a step that paged
                 self._unseen(exc, "start")  # already is inside the minute) and no marker; the next start looks again
+            elif isinstance(exc, MemoryError):  # #1063 L2: in the open or TX0 (steps 4 to 7 raise `StartInterrupted`)
+                self._page("start_interrupted", f"{self.stream}: start:MemoryError")
             self.close()
             raise
         return self
@@ -478,7 +480,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_CORRUPT, OWNER_DIFFERS)
 
     def _tx0(self) -> None:
-        conn = self._conn
+        conn, committing = self._conn, False
         try:
             self._call_hook("tx0.before_begin")
             self._check_main_file("tx0")
@@ -486,13 +488,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             conn.execute("UPDATE owner SET epoch = epoch + 1, boot_id = ? WHERE one = 1", (uuid.uuid4().hex,))
             (epoch,) = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
             self._call_hook("tx0.before_commit")
+            committing = True
             conn.execute("COMMIT")
             self._check_main_file("tx0")  # and after it, as in `_transaction` (review T1)
         except SpoolNotServing:  # the check of every write stopped it, and paged
             return
         except sqlite3.DatabaseError as exc:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
+            self._rollback(conn)  # a ROLLBACK that fails no longer escapes the start without a page
+            # c287 item 3: a passing error before COMMIT, rolled back, is no proof of damage. No marker either way; only
+            # the page's word changes. A COMMIT error keeps `corrupt` (whether it took is not known).
+            if not committing and not conn.in_transaction and is_passing_read(exc):
+                raise StartInterrupted(f"tx0:{_classify(exc)}") from exc
             self._stop_writer(STATE_CORRUPT, f"tx0:{getattr(exc, 'sqlite_errorname', '')}")
             return
         self.epoch = epoch
@@ -519,7 +525,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17, #814 item 1); a fenced or
                 # corrupt file keeps its state
                 _raise_if_unseen(exc)
-                _raise_if_full(exc, "step4_usage_rewrite", reads=True)
+                self._interrupt_if_passing("step4_usage_rewrite", exc)
                 if self.state == STATE_STARTING:
                     self._fail_closed(f"step4_usage_rewrite:{type(exc).__name__}")
                 return
@@ -532,12 +538,24 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """7.3: CORRUPT or NOTADB makes the file corrupt; any other error is a local-volume failure (#789 L17). A look
         at the path that failed ends the start without a marker (Eldon's item 16 of #934; steps 5 and 7 come here)."""
         _raise_if_unseen(exc)
-        if step in ("step4", "step7") and is_passing_read(exc):  # #1034 item 19: SQLite could not read now; no proof
-            raise StartInterrupted(f"{step}:{_classify(exc)}") from exc  # of damage, so no marker
+        self._interrupt_if_passing(step, exc)  # only at start: a read of a serving file never comes here with one
         if is_corrupt(exc):
             self._stop_writer(STATE_CORRUPT, f"{step}:{_classify(exc)}")
         else:
             self._fail_closed(f"{step}:{_classify(exc)}")
+
+    def _interrupt_if_passing(self, step: str, exc: BaseException) -> None:
+        """#1034 item 19, and for step 5, TX6 and the source key the partner's answer of 2026-12-25 09:41Z (Eldon's side
+        yes): during a start of an old file, an error that only says SQLite could not read now (`_passing_cause`) ends
+        the start as `StartInterrupted`: one page, no marker, and the next start checks the whole file again. Never
+        later (a read or a deferred step 5 or 7 of a serving file keeps its own rule and its thread), and never in step 5
+        of a file this start created: there `.failed` keeps step 5's rule for a fresh file (F9: any store checkpoint is a
+        mismatch), which the next start, seeing an old file, would apply only to a checkpoint above 0."""
+        if self.state != STATE_STARTING or (self._created and step == "step5"):
+            return
+        cause = _passing_cause(exc)
+        if cause is not None:
+            raise StartInterrupted(f"{step}:{_classify(cause)}") from exc
 
     def _step6(self) -> None:
         for audit_id in self._open_ids:  # in seq order
@@ -549,7 +567,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 )
             except Exception as exc:  # noqa: BLE001 - never escapes start() (#814 item 1, review L4)
                 _raise_if_unseen(exc)
-                _raise_if_full(exc, "tx6")
+                self._interrupt_if_passing("tx6", exc)  # rows closed by earlier TX6 commits stay closed
                 if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED, STATE_CORRUPT):
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
@@ -787,7 +805,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 raise SpoolCorrupt(corrupt_reason)
             try:
                 conn.execute("COMMIT")
-            except sqlite3.Error as exc:
+            except (sqlite3.Error, MemoryError) as exc:  # #1063 L2: SQLITE_NOMEM is a MemoryError; rolled back here too
                 if is_io_error(exc):  # F7: an I/O error raised by COMMIT itself fails the file closed at once
                     self._fail_closed(f"{name}_commit_io_error")
                     raise SpoolFailedClosed(f"{name}: I/O error on COMMIT") from exc
@@ -800,7 +818,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                     raise SpoolFailedClosed(f"{name}: COMMIT failed and ROLLBACK did not end the transaction") from exc
                 if is_full(exc):  # #789 L22: 7.2 says rolled back, 503, keep serving; 7.4 has no FULL trigger
                     raise SpoolFull(f"{name}: COMMIT SQLITE_FULL") from exc
-                failed = SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}")
+                failed = SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
                 failed.at_commit = True  # #1034 item 19: an error on COMMIT keeps its marker at start
                 raise failed from exc
             # Review M1: the look after COMMIT runs before the ledger settles. A change between the check and `BEGIN`
@@ -1088,16 +1106,18 @@ def _raise_if_unseen(exc: BaseException) -> None:
         raise exc
 
 
-def _raise_if_full(exc: BaseException, name: str, *, reads: bool = False) -> None:
-    """#947's question, under the answer to #1034 item 19: a full disk in a write of the start (`SpoolFull`: SQLITE_FULL
-    or the volume floor, always after a ROLLBACK that took) stops the start without a marker. With `reads` (step 4's
-    usage rewrite) so does a passing SQLite error before COMMIT (`BEGIN`, the reads of the rewrite). An I/O error on
-    COMMIT and a ROLLBACK that did not take have failed the file closed in `_transaction` already, and any other error
-    on COMMIT (`at_commit`) keeps its marker."""
-    if isinstance(exc, SpoolFull):
-        raise StartInterrupted(f"{name}:{_classify(exc.__cause__ or exc)}") from exc
-    if reads and type(exc) is SpoolError and not getattr(exc, "at_commit", False) and is_passing_read(exc.__cause__):
-        raise StartInterrupted(f"{name}:{_classify(exc.__cause__)}") from exc
+def _passing_cause(exc: BaseException) -> BaseException | None:
+    """The error to name if `exc` is no proof of damage, else None. Passing: a full disk (`SpoolFull`: SQLITE_FULL or the
+    volume floor, always after a ROLLBACK that took; #947), a `MemoryError` (#1063 L2; on COMMIT `_transaction` makes it
+    an `at_commit` error first), a passing SQLite error (`is_passing_read`) raised directly (step 4, the reads of step 7,
+    the source key) or by `_transaction` before COMMIT (its `BEGIN` and statements, rolled back). Never: an I/O error on
+    COMMIT or a ROLLBACK that did not take (`_transaction` has failed the file closed already), any other error on
+    COMMIT (`at_commit`), a failed check of the rows (`_Fail`), CORRUPT, NOTADB and the codes of `_NOT_PASSING`."""
+    if isinstance(exc, (SpoolFull, MemoryError)):
+        return exc.__cause__ or exc
+    if type(exc) is SpoolError and not getattr(exc, "at_commit", False) and exc.__cause__ is not None:
+        return exc.__cause__ if is_passing_read(exc.__cause__) else None
+    return exc if is_passing_read(exc) else None
 
 
 def _classify(exc: BaseException) -> str:

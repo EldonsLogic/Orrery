@@ -42,9 +42,11 @@ class MainFileUnseen(SpoolError):
 
 
 class StartInterrupted(MainFileUnseen):
-    """#1034 item 19 (both founders' answer, 2026-12-24): an error at start that is no proof of damage (a passing read
-    or open error of SQLite in step 4 or 7, or a full disk in the usage rewrite or TX6, #947). The start stops without
-    serving, pages `start_interrupted` once and writes no marker, so the next start checks the file again."""
+    """#1034 item 19 (both founders' answer, 2026-12-24; steps 5, TX6 and the source key: the partner's answer of
+    2026-12-25 09:41Z, Eldon's side yes): an error at start that is no proof of damage (a passing SQLite error in steps
+    4 to 7, the usage rewrite, TX6, the read of the source key or before TX0's COMMIT, a full disk, a `MemoryError`).
+    The start stops without serving, pages `start_interrupted` once and writes no marker, so the next start checks the
+    file again."""
 
 
 def error_name(exc: OSError) -> str:
@@ -135,14 +137,16 @@ def is_full(exc: BaseException) -> bool:
 _PASSING = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY,
                       sqlite3.SQLITE_IOERR, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_PROTOCOL})
 # Extended codes inside those primaries that are never passing (they keep today's marker rule, `.failed`):
-# SHORT_READ (the file is shorter than SQLite expects) and DATA (a failed checksum) are possible damage. CORRUPTFS is
-# what a real disk error (EIO) on a read becomes in SQLite 3.45.1 (measured 2026-12-25 with `strace` fault injection:
-# the early reads of the main file and of its `-wal`; later reads, while the statement runs, give SQLITE_CORRUPT); it
-# stays `.failed` until both founders decide (#1063 Q2, the stricter side chosen by the coordinator meanwhile).
+# SHORT_READ (the file is shorter than SQLite expects) and DATA (a failed checksum) are possible damage.
 # READONLY_DBMOVED (the file was moved or removed while open), READONLY_ROLLBACK (a hot rollback journal, which a
 # WAL-mode file never has of its own) and CANTOPEN_SYMLINK (a link at the path) are signs of a moved or planted file
-# (#1063 L1).
-_NOT_PASSING = {"SQLITE_IOERR_SHORT_READ": 522, "SQLITE_IOERR_DATA": 8202, "SQLITE_IOERR_CORRUPTFS": 8458,
+# (#1063 L1). CORRUPTFS, what a real disk error (EIO) on a read becomes in SQLite 3.45.1 (measured 2026-12-25 with
+# `strace` fault injection: the early reads of the main file and of its `-wal`; later reads give SQLITE_CORRUPT), IS
+# passing (the partner's answer of 2026-12-25 09:41Z, Eldon's side recommends it): the start is refused either way and
+# the next one reads the whole file again (`quick_check` and step 4), so a damaged file is still found there, and only
+# the page that failed decided before. The cost: a failing disk pages `start_interrupted` at each start instead of
+# staying shut by a marker. On COMMIT it is an I/O error and fails closed as before (`_transaction`).
+_NOT_PASSING = {"SQLITE_IOERR_SHORT_READ": 522, "SQLITE_IOERR_DATA": 8202,
                 "SQLITE_READONLY_ROLLBACK": 776, "SQLITE_READONLY_DBMOVED": 1032, "SQLITE_CANTOPEN_SYMLINK": 1550}
 
 

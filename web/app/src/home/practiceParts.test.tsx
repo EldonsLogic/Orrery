@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
-// The fixtures are real answers of `figures()` of services/studio/practice at commit e4d37d769 (branch
-// web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only
-// the waiting purchase order PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late`
-// (payment terms of 7 days). The service is a fake. To write the fixture again, from the root of the repo:
+// The fixtures are real answers of `figures()` of services/studio/practice, written with the code of the commit they stand in,
+// for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only the waiting purchase order
+// PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late` (payment terms of 7 days). The
+// service is a fake. When an answer changes, write the fixture again, from the root of the repo:
 //   PYTHONPATH=.:services:services/studio/tests:services/discovery:services/discovery/templates \
 //   uv run --no-project --python 3.11 --with-requirements services/blueprint/requirements.txt --with 'pydantic>=2' --with pytest \
 //   python -c "import sys, test_practice_stock as t; sys.stdout.write(t.pages_fixture_text())" > web/app/src/home/practiceParts.fixture.json
@@ -238,6 +238,22 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
       expect(text).not.toContain(p.aging);
       expect(await axeClean()).toEqual([]);
     }
+  });
+
+  it('says each state a document can have in its own words, on a department page and in the list of orders', async () => {
+    const all = Object.keys(p.states);
+    expect(all).toContain('part_paid');
+    const from: Loose = structuredClone(data.after);
+    const { sales } = from.departments.homes;
+    sales.recent = all.map((state, n) => ({ ...sales.recent[0], id: `INV-9${n}`, title: `INV-9${n}`, state, state_key: state }));
+    const [orders] = from.reports.tables.my_orders;
+    orders.rows = all.map((state, n) => orders.columns.map((c: { id: string }, at: number) => (c.id === 'state' ? state : c.id === 'document' ? `SO-9${n}` : orders.rows[0][at])));
+    serve(from);
+    await mount(dept('sales'), locale);
+    expect([...host.querySelectorAll('table tbody tr')].map((r) => r.lastElementChild!.textContent)).toEqual(Object.values(p.states));
+    await mount(<ReportsPage />, locale);
+    await report('my_orders', from, locale);
+    expect(rows(p.tables.orders).map((r) => r.at(-1))).toEqual(Object.values(p.states));
   });
 
   it('stock names the branch and the item, its value, and says what is made up', async () => {

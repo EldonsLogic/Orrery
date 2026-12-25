@@ -23,6 +23,7 @@ STATES = {
     "invoiced": {"en": "Invoiced", "ar": "تمت الفوترة"},
     "submitted": {"en": "Submitted", "ar": "مُصدرة"},
     "recorded": {"en": "Recorded", "ar": "مسجّلة"},
+    "part_paid": {"en": "Partly paid", "ar": "تم سداد جزء منها"},
     "paid": {"en": "Paid", "ar": "مسددة"},
 }
 MOVED = {"sales_order": "delivered", "purchase_order": "received"}
@@ -38,8 +39,8 @@ class Step(NamedTuple):
 def progress(plan: dict, sample, month: dict, waiting, released, stock) -> dict:
     """Document id -> its steps, the first one first. `sample` and `month` are the checked month, `waiting` and `released` the ids that
     wait for a person and those the visitor approved, `stock` what `count_stock` gave for them."""
-    flows = {w["id"]: {s["id"] for s in w["states"]} for w in plan["workflows"]}
-    own = {e["id"]: flows.get(e.get("workflow"), set()) for e in plan["entities"]}
+    flows = {w["id"] for w in plan["workflows"]}
+    own = {e["id"] for e in plan["entities"] if e.get("workflow") in flows}
     entered = [d for kind in (*INVOICES, "payment") for d in month["documents"].get(kind, []) if d["id"] not in waiting]
     out = {}
     for kind in (*ORDERS, *INVOICES, "payment"):
@@ -53,10 +54,11 @@ def progress(plan: dict, sample, month: dict, waiting, released, stock) -> dict:
             if kind in ORDERS:
                 steps += [Step(day, "approved" if mine else "no_approval", mine), *_fulfilled(d, MOVED[kind], against, released, stock)]
             else:
-                steps.append(Step(day, "submitted" if own.get(kind) else "recorded", mine))
-                if "paid" in own.get(kind, ()) and against and sum(sample.docs[p["id"]]["total"] for p in against) == sample.docs[ident]["total"]:
+                steps.append(Step(day, "submitted" if kind in own else "recorded", mine))
+                if against:   # the entered payments of an invoice, the customer's or the supplier's, whichever steps the plan has for it
                     last = max(against, key=lambda p: (p["date"], p["id"]))
-                    steps.append(_through("payment", last["date"], "paid", last["id"] in released))
+                    whole = sum(sample.docs[p["id"]]["total"] for p in against) >= sample.docs[ident]["total"]
+                    steps.append(_through("payment", last["date"], "paid" if whole else "part_paid", last["id"] in released))
             out[ident] = steps
     return out
 

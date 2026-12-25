@@ -3401,6 +3401,7 @@
       "done": "Practice build done",
       "skip": "Show all steps",
       "stepsLabel": "Build steps, in order",
+      "sample": "(sample)",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
       "tools": "Actions it can take",
@@ -3554,6 +3555,7 @@
       "part_invoiced": "Partly invoiced",
       "invoiced": "Invoiced",
       "submitted": "Submitted",
+      "part_paid": "Partly paid",
       "recorded": "Recorded",
       "paid": "Paid"
     },

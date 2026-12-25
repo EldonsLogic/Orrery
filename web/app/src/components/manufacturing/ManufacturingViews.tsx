@@ -6,7 +6,6 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Card, Table, type BadgeTone } from '../../ui';
-import { cx } from '../../ui/cx';
 import { StatusBadge } from '../records/StatusBadge';
 import { dayText, figureText } from '../../reports/format';
 import {
@@ -65,14 +64,13 @@ function Status({ status }: { status: WorkOrderStatus | JobCard['status'] }) {
 const bomHref = (id: string) => `/manufacturing/boms/${id}/`;
 const orderHref = (id: string) => `/manufacturing/work-orders/${id}/`;
 
-/** Denied and not-found keep a page heading; it never names a record. A missing record leads back to its list. */
-function Blocked({ title, message, section }: { title: string; message: 'denied' | 'notFound'; section?: Section }) {
+/** Denied and not-found keep a page heading; it never names a record. */
+function Blocked({ title, message }: { title: string; message: 'denied' | 'notFound' }) {
   const { t } = useText();
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>{title}</h1>
       <Alert tone="warning">{t(message)}</Alert>
-      {message === 'notFound' && section && <Link href={SECTIONS[section]} className={cx(styles.link, styles.back)}>{t(`nav.${section}`)}</Link>}
     </div>
   );
 }
@@ -122,7 +120,7 @@ function Fields({ label, items: fields }: { label: string; items: ReadonlyArray<
   );
 }
 
-/** The shared table gives an empty sentence no room of its own. */
+/** The shared table gives an empty sentence its sides, but no room above and below. */
 const Empty = ({ children }: { children: ReactNode }) => <p className={styles.emptyLine}>{children}</p>;
 
 export function WorkOrderList({ allowed, rows }: { allowed: boolean; rows: readonly WorkOrder[] }) {
@@ -162,7 +160,7 @@ export function WorkOrderRecord({ allowed, id, settings = manufacturing }: Recor
   const { t, locale, itemName, label } = useText();
   const order = workOrders.find((o) => o.id === id);
   const bom = boms.find((b) => b.id === order?.bomId);
-  if (!allowed || !order || !bom) return <Blocked title={t('workOrders.record')} message={allowed ? 'notFound' : 'denied'} section="workOrders" />;
+  if (!allowed || !order || !bom) return <Blocked title={t('workOrders.record')} message={allowed ? 'notFound' : 'denied'} />;
   return (
     <Frame section="workOrders" record title={<Code>{order.code}</Code>} status={<Status status={order.status} />}
       subtitle={<>{t('workOrders.record')} · <Data>{itemName(bom.itemId)}</Data></>}>
@@ -171,7 +169,7 @@ export function WorkOrderRecord({ allowed, id, settings = manufacturing }: Recor
         items={[
           ['planned', <span key="q" className={styles.figure}><Quantity value={order.quantity} itemId={bom.itemId} /></span>],
           ['produced', <span key="p" className={styles.figure}><Quantity value={order.produced} itemId={bom.itemId} /></span>],
-          ['start', <time key="d" dateTime={order.start}>{dayText(order.start, locale)}</time>],
+          ['start', <time key="d" className={styles.number} dateTime={order.start}>{dayText(order.start, locale)}</time>],
           ['bom', <Link key="b" href={bomHref(bom.id)} className={styles.link}><Code>{bom.code}</Code></Link>],
         ]}
       />
@@ -230,7 +228,7 @@ export function BomList({ allowed, rows }: { allowed: boolean; rows: readonly Bo
 export function BomRecord({ allowed, id, settings = manufacturing }: RecordProps) {
   const { t, locale, item, itemName, label } = useText();
   const bom = boms.find((b) => b.id === id);
-  if (!allowed || !bom) return <Blocked title={t('boms.record')} message={allowed ? 'notFound' : 'denied'} section="boms" />;
+  if (!allowed || !bom) return <Blocked title={t('boms.record')} message={allowed ? 'notFound' : 'denied'} />;
   const sub = (line: BomLine) => boms.find((b) => b.id === line.bomId);
   return (
     <Frame section="boms" record title={<Code>{bom.code}</Code>} subtitle={<>{t('boms.record')} · <Data>{itemName(bom.itemId)}</Data></>}>

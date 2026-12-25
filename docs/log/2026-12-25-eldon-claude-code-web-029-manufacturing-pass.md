@@ -9,7 +9,10 @@ Plan IDs: WEB-029
 Design pass on the manufacturing screens (work orders, bills of materials and their records).
 
 ## Files touched
-- web/app/src/components/manufacturing: record headers (number, status, what it makes, sample notice), larger figures, item under the number on phones, padded empty states, way back from a missing record, tests
+- web/app/src/components/manufacturing: record headers (number, status, what it makes, sample notice), larger figures, item under the number on phones, padded empty states, tests
+
+## Review (Claude Opus 5.6)
+Four Lows taken in: empty sentence in line with its table, record date on one line, cells checked against the stored values and units, unreachable link back removed.
 
 ## Decisions
 - None. No new sentences; no change under web/app/src/ui.

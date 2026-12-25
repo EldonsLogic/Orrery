@@ -214,16 +214,53 @@ describe.each(['en', 'ar'] as const)('manufacturing design pass (%s)', (locale) 
       expect(dom(el).querySelector('td [class*="emptyLine"]')!.textContent).toBe(sentence);
     }
   });
-  it('gives a record that is not found a way back to its list, and a refused role none', () => {
-    for (const [el, href, label] of [
-      [<WorkOrderRecord key="w" allowed id="nope" />, '/manufacturing', t.nav.workOrders],
-      [<BomRecord key="b" allowed id="nope" />, '/manufacturing/boms', t.nav.boms],
-    ] as const) {
-      const link = dom(el).querySelector('a')!;
-      expect(link.getAttribute('href')!.replace(/\/$/, '')).toBe(href);
-      expect(link.textContent).toBe(label);
+  it('starts an empty sentence in line with its table, and keeps a record date on one line', () => {
+    const sheet = readFileSync(join(__dirname, 'Manufacturing.module.css'), 'utf8');
+    const empty = sheet.match(/\.emptyLine \{[^}]*\}/)![0];
+    expect(empty).toContain('padding-block: var(--space-2);');
+    expect(empty).not.toMatch(/padding(-inline)?:/); // the cell already gives the sides
+    for (const o of workOrders) expect(dom(<WorkOrderRecord allowed id={o.id} />).querySelector('dd time')!.className).toMatch(/number/);
+  });
+
+  // Each cell against the stored value and its unit, under its own header.
+  const amount = (value: string, itemId: string) => `${value} ${t.unit[items.find((i) => i.id === itemId)!.unit]}`;
+  const tables = (el: ReactElement) =>
+    [...dom(el).querySelectorAll('table')].map((table) => {
+      const heads = [...table.querySelectorAll('thead th')].map((h) => h.textContent!);
+      return [...table.querySelectorAll('tbody tr')].map((row) => Object.fromEntries([...row.children].map((c, i) => [heads[i]!, c.textContent!])));
+    });
+  const fields = (el: ReactElement) => Object.fromEntries([...dom(el).querySelectorAll('dt')].map((d) => [d.textContent!, d.nextElementSibling!.textContent!]));
+  const columns = (rows: Array<Record<string, string>>, keys: string[]) => rows.map((row) => keys.map((k) => row[k]));
+  const made_ = (o: (typeof workOrders)[number]) => boms.find((b) => b.id === o.bomId)!.itemId;
+
+  it('shows the stored planned and produced quantities, with units, in the work order list and on each record', () => {
+    const [list] = tables(<WorkOrderList allowed rows={workOrders} />);
+    expect(columns(list!, [t.fields.planned, t.fields.produced])).toEqual(workOrders.map((o) => [amount(o.quantity, made_(o)), amount(o.produced, made_(o))]));
+    for (const o of workOrders) {
+      const card = fields(<WorkOrderRecord allowed id={o.id} />);
+      expect([card[t.fields.planned], card[t.fields.produced]]).toEqual([amount(o.quantity, made_(o)), amount(o.produced, made_(o))]);
     }
-    expect(render(locale, <WorkOrderRecord allowed={false} id="wo-1" />)).not.toContain('<a ');
+  });
+  it('shows the stored required, transferred, planned and completed quantities on a work order', () => {
+    for (const o of workOrders.filter((x) => x.materials.length && x.jobCards.length)) {
+      const [materials, cards] = tables(<WorkOrderRecord allowed id={o.id} />);
+      expect(columns(materials!, [t.fields.required, t.fields.transferred])).toEqual(o.materials.map((m) => [amount(m.required, m.itemId), amount(m.transferred, m.itemId)]));
+      expect(columns(cards!, [t.fields.planned, t.fields.completed])).toEqual(o.jobCards.map((c) => [amount(c.quantity, made_(o)), amount(c.completed, made_(o))]));
+    }
+  });
+  it('shows the stored quantities of each bill of materials in the list and on its record', () => {
+    const [list] = tables(<BomList allowed rows={boms} />);
+    expect(columns(list!, [t.fields.makes])).toEqual(boms.map((b) => [amount(b.quantity, b.itemId)]));
+    for (const b of boms) {
+      expect(fields(<BomRecord allowed id={b.id} />)[t.fields.makes]).toBe(amount(b.quantity, b.itemId));
+      const [components] = tables(<BomRecord allowed id={b.id} />);
+      expect(columns(components!, [t.fields.quantity])).toEqual(b.lines.map((l) => [amount(l.quantity, l.itemId)]));
+    }
+  });
+  it('hides the item column where the item already stands under the number', () => {
+    const table = dom(<WorkOrderList allowed rows={workOrders} />).querySelector('table')!;
+    const item = [...table.querySelectorAll('thead th')].findIndex((h) => h.textContent === t.fields.item);
+    for (const row of table.querySelectorAll('tr')) expect(row.children[item]!.className).toMatch(/wide/);
   });
 });
 

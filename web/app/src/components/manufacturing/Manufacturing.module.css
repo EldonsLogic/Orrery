@@ -114,16 +114,9 @@
   font-weight: var(--text-h3-weight);
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  min-block-size: var(--touch-target);
-}
-
 .emptyLine {
   margin: 0;
-  padding: var(--space-2);
+  padding-block: var(--space-2);
   color: var(--color-text-muted);
 }
 

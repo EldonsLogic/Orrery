@@ -14,6 +14,7 @@ WORDS="a word of a judge that belongs in no log"  # as in try_parts.py
 failed=0
 umask 077
 
+trap 'rm -f "$WORK/sampling" "$WORK/early"' EXIT  # what runs beside this ends with it
 die() { echo "STOP: $1" >&2; exit 1; }
 say() { printf '\n== %s\n' "$1"; }
 proof() {  # proof "what it shows" command...

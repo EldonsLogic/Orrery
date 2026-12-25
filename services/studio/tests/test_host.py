@@ -276,7 +276,7 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert start(f"{now} 7000\n") == 7000 and server.called("nft").count("nft -f -") == 1
     assert start("2000-01 7000\n") == start("") == 0
     rules = (server.root / "rules").read_text()
-    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop }', rules, re.S)
+    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop; }', rules, re.S)
     out = [x.strip() for x in re.search(r"chain leaving \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
     assert out == ["type filter hook output priority 0; policy accept;", 'oifname { "lo", "demo0" } accept',  # what stays on the server
                    'tcp sport { 80, 443 } add @visitors { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month

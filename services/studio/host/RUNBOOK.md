@@ -12,58 +12,70 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 |---|---|
 | `install.sh` | puts everything below in its place; safe to run again |
 | `nginx.conf` | the front door: https, whole requests, limits, no list of visitors |
-| `demo-firewall` | keeps the container away from the address where Google hands out the server's rights; caps connections |
+| `demo-firewall` | keeps the container away from the address where Google hands out the server's rights; caps connections and the traffic of a month |
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
-| `demo-watch` | one message to the owner's phone when a disk is more than 80 % full |
+| `demo-watch` | every minute: one message to Eldon's phone when a disk is more than 80 % full; closes the site when the month's traffic is used up |
 | `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies |
 | `check_front.py` | checks the front door from outside |
 
 ---
 
-## A. What the owner does by hand
+## A. What people do by hand
 
-Do A1 to A5, then somebody runs part B. The text says when it is your turn again.
+**Nothing is created, the project included, before the partner has agreed the price.** The demo gets a project of its own in the company's account at Google Cloud, which is on the partner's side. The partner does P1 to P5 once. Eldon does A1 to A8; the text says when it is Eldon's turn. Part B runs with Eldon's sign-in.
 
-**Never into a chat, a mail, a screenshot or the vault:** the passcode, the AI key, the alert address, your Google password, sign-in codes, card numbers. **Fine to share:** the project ID, the demo's address on the internet, the server's IP number, everything part B prints.
+**Never into a chat, a mail, a screenshot or the vault:** the passcode, the AI key, the alert address, a Google password, sign-in codes, card numbers. **Fine to share:** the project ID, the demo's address on the internet, the server's IP number, everything part B prints.
+
+### The partner, once
+
+These steps need rights on the company's account that an owner of one project does not have.
+
+**P1. The project.** https://console.cloud.google.com > the project name at the top > **New project**. Name: `demo`, billing account: the company's. This needs the right to make projects and, on the billing account, **Billing Account Administrator**, or **Billing Account User** and **Viewer** together (https://docs.cloud.google.com/billing/docs/how-to/modify-project). Tell Eldon the **Project ID** (it stands under the name).
+
+**P2. The free trial.** While the account is on the trial, Google stops the server when the 90 days or the credit are over, and deletes it 30 days later. If that day is before the end of the event: **Billing** > **Activate** (upgrade); what is left of the credit stays usable (https://docs.cloud.google.com/free/docs/free-cloud-features). Only a Billing Account Administrator can.
+
+**P3. The budget.** **Billing** > **Budgets & alerts** > **Create budget** > **Alerts only**, for this project alone, with the agreed price of a month. Keep 50, 90 and 100 percent, and tick **Email alerts to project owners** too, so that Eldon hears of it. It writes mails; it does not stop the spending. What does stands in part D, "What limits the cost". An owner of the project can make this budget as well (https://docs.cloud.google.com/billing/docs/how-to/budgets).
+
+**P4. Eldon as owner of this project only.** In the project: **IAM & Admin** > **IAM** > **Grant access** > Eldon's Google address > role **Owner**. It has to be done in the console, not by a command (https://docs.cloud.google.com/iam/docs/granting-changing-revoking-access). If the company's account has an organisation and Eldon's address is from outside it, two more things, both for an administrator of the organisation:
+- Google may refuse the address: organisations made since May 2024 admit only their own domain (https://docs.cloud.google.com/resource-manager/docs/secure-by-default-organizations). An exception for this project solves it.
+- To reach the server, Eldon needs the role **Compute OS Login External User**, which is given on the organisation (https://docs.cloud.google.com/compute/docs/oslogin/set-up-oslogin).
+
+A Google address inside the company's domain for Eldon makes both unnecessary.
+
+**P5. Who may look.** Every **Owner** can read the secrets, also those who have the role from above, from the organisation or a folder; **IAM** shows them too. Leave only the people whom both founders want there.
+
+### Eldon
 
 Use the Mac's own Terminal app when a step says Terminal, not the terminal panel beside a Claude chat: Claude can read that panel. Do not sign in to Google Cloud with a tool on your Mac: whoever works there, an AI agent too, could then read the secrets. Part B runs in the browser instead.
 
-**A1. Account.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then open https://console.cloud.google.com and sign in. Read and accept Google's terms yourself.
-
-**A2. Project.** Click the project name at the top, then **New project**. Name: `demo`. Click **Create**. Write down the **Project ID** (it stands under the name).
-
-**A3. Payment.** Menu (three lines, top left) > **Billing**. Create a billing account and type the card yourself. A person who is new to Google Cloud gets 300 USD for 90 days. Without an upgrade Google stops the server when they are over and deletes it 30 days later. So click **Activate** (upgrade) now; the credit stays usable (https://docs.cloud.google.com/free/docs/free-cloud-features).
-
-**A4. Budget.** Billing > **Budgets & alerts** > **Create budget** > **Alerts only**. Amount: 60 USD a month (100 with the faster machine). Keep 50, 90 and 100 percent, keep the e-mail box ticked, **Finish**. It writes to you; it does not stop the spending (https://docs.cloud.google.com/billing/docs/how-to/budgets).
-
-**A5. Who may look.** Menu > **IAM & Admin** > **IAM**. Every person with the role **Owner** can read the secrets. Leave only you, and your partner if that is what you both want.
+**A1. Your sign-in.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then https://console.cloud.google.com, sign in, read and accept Google's terms yourself, and choose the project `demo` at the top. You open no account of your own and type no card.
 
 *Now part B, steps B1 to B5. B3 prints the server's IP number.*
 
-**A6. The address.** Where your domain is managed, add a record: type `A`, name = the part before your domain (for example `demo`), value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
+**A2. The address.** Where your domain is managed, add a record: type `A`, name = the part before your domain (for example `demo`), value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
 
-**A7. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
+**A3. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
 - **Scope:** this one workspace. A key for the whole organisation does not work here.
 - **Expiration:** a custom date, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
-- Keep the page open until A9, then close it.
+- Keep the page open until A5, then close it.
 
-**A8. The alert.** You need an address that takes a message and shows it on your phone, for example Slack: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose a channel only you read > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+**A4. The alert.** You need an address that takes a message and shows it on your phone, for example Slack: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose a channel only you read > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
 
-**A9. Put in the two secrets.** In the Google console, search for **Secret Manager**. Four names are there, made by B5. For `ANTHROPIC_API_KEY`: three dots at the right > **Add new version** > paste the key > **Add new version**. The same for `DEMO_ALERT_URL` with the address from A8. Leave the other two: B5 has filled them, `DEMO_PASSCODE` with one for testing only.
+**A5. Put in the two secrets.** In the Google console, search for **Secret Manager**. Four names are there, made by B5. For `ANTHROPIC_API_KEY`: three dots at the right > **Add new version** > paste the key > **Add new version**. The same for `DEMO_ALERT_URL` with the address from A4. Leave the other two: B5 has filled them, `DEMO_PASSCODE` with one for testing only.
 
 *Now steps B6 to B9, then part C. C4 needs you for a few minutes.*
 
-**A10. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `"ok": true`. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
+**A6. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `"ok": true`. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
 
-**A11. The real passcode, last.** After C1 to C9 have passed, open Terminal on your Mac and paste:
+**A7. The real passcode, last.** After C1 to C9 have passed, open Terminal on your Mac and paste:
 
 ```bash
 python3 -c 'import secrets; w=[x.strip() for x in open("/usr/share/dict/words") if x.strip().isascii() and x.strip().isalpha() and x.strip().islower() and 5<=len(x.strip())<=7]; print("-".join(secrets.choice(w) for _ in range(4)))'
 ```
 
-It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A9. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
+It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A5. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
 
-**A12. The word.** Only after every line of part C has its tick, say in the chat that the demo may open.
+**A8. The word.** Only after every line of part C has its tick, say in the chat that the demo may open.
 
 ---
 
@@ -89,7 +101,9 @@ END
 . ~/demo.env && gcloud config set project "$PROJECT"
 ```
 
-When Cloud Shell was closed, start again with `. ~/demo.env`. The faster machine, should C4 ask for it: `MACHINE=c4d-standard-2` and `DISK=hyperdisk-balanced`. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month, third-party list, UNVERIFIED: about 47 or 87 USD with disks, address and backups.
+When Cloud Shell was closed, start again with `. ~/demo.env`. The faster machine, should C4 ask for it: `MACHINE=c4d-standard-2` and `DISK=hyperdisk-balanced`. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month stands in the price sheet that the partner agrees to.
+
+**The rights for all of part B:** Owner of the project is enough. If Google answers with the word `constraint`, the organisation has a rule of its own: send that line to the partner.
 
 **B2. Services, two helpers with few rights, the image store [first time]**
 
@@ -129,7 +143,7 @@ gcloud compute addresses create demo-ip --region="$REGION"
 gcloud compute addresses describe demo-ip --region="$REGION" --format='value(address)'
 ```
 
-The last line prints the IP number for A6. Port 22 is open only to Google's own tunnel, which asks for a Google sign-in. Flow logs and firewall logs, which would record visitors' addresses, stay off: switch neither on. The server gets no IPv6 address, so there is no second firewall to forget.
+The last line prints the IP number for A2. Port 22 is open only to Google's own tunnel, which asks for a Google sign-in. Flow logs and firewall logs, which would record visitors' addresses, stay off: switch neither on. The server gets no IPv6 address, so there is no second firewall to forget.
 
 **B4. Backups, disk, server [first time]**
 
@@ -160,7 +174,7 @@ openssl rand -hex 32 | tr -d '\n' | gcloud secrets versions add DEMO_SECRET --da
 openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add DEMO_PASSCODE --data-file=-
 ```
 
-Neither value is shown or lands in the list of past commands. The passcode is one for testing. *Now A6 to A9.*
+Neither value is shown or lands in the list of past commands. The passcode is one for testing. *Now A2 to A5.*
 
 **B6. The image, from reviewed code [the package and the image: tried; the rest: first time]**
 
@@ -217,7 +231,7 @@ The day is the first one on which the demo is closed (UTC). It takes a few minut
 
 **B8. The certificate and the front door [the front door: tried; the certificate: first time]**
 
-Needs the record of A6. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: the owner decides that.
+Needs the record of A2. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: Eldon decides that.
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --deploy-hook "systemctl reload nginx"
@@ -272,7 +286,7 @@ touch /run/demo/load-run && systemctl restart demo
 sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_in": true
 ```
 
-The owner, in Terminal on the Mac. The test passcode is in Secret Manager: `DEMO_PASSCODE` > three dots at the version > **View secret value** > copy. The check asks for it; paste it there, it is not shown:
+Eldon, in Terminal on the Mac. The test passcode is in Secret Manager: `DEMO_PASSCODE` > three dots at the version > **View secret value** > copy. The check asks for it; paste it there, it is not shown:
 
 ```bash
 cd FOLDER_OF_THE_REPO
@@ -288,10 +302,23 @@ rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
 sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_in": false
 ```
 
-**C5. The front door.** On the Mac, from the repo. Both must end with `PASS`:
+**C5. Slow visitors, invented addresses, two networks.** Two steps, **right after each other and with no restart of the demo in between**: the second one proves something only while the wrong passcodes of the first are still counted, 15 minutes. On the Mac, from the repo:
 
 ```bash
-python3 services/studio/check_proxy.py https://DEMO_HOSTNAME        # slow visitors, invented addresses; about two minutes
+python3 services/studio/check_proxy.py https://DEMO_HOSTNAME        # about two minutes
+```
+
+When it says `PASS`, switch the phone's Wi-Fi off, share its connection with the Mac (Personal Hotspot), and at once:
+
+```bash
+python3 services/studio/check_proxy.py https://DEMO_HOSTNAME --other-network
+```
+
+It must say `PASS` too. `FAIL` means that all judges would share one limit: do not open. If more than 15 minutes went by, or the demo was restarted, do both again. Then put the Mac back on its own network.
+
+**C6. The rest of the front door.** On the Mac. It must end with `PASS`:
+
+```bash
 python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, the share of one address
 ```
 
@@ -302,17 +329,9 @@ Then in Cloud Shell. Both must fail:
 curl -m 5 "http://$IP:8080/healthz"; nc -zvw 5 "$IP" 22
 ```
 
-These two checks type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. Do C6 within these minutes; it ends with a restart, which clears the count.
+The checks of C5 and C6 type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. On the server, `systemctl restart demo` clears the count.
 
-**C6. Visitors are told apart.** Within 15 minutes of C5, from a second network: switch the phone's Wi-Fi off, share its connection with the Mac (Personal Hotspot), and on the Mac:
-
-```bash
-python3 services/studio/check_proxy.py https://DEMO_HOSTNAME --other-network
-```
-
-It must say `PASS`. `FAIL` means that all judges would share one limit: do not open. Then put the Mac back on its own network, and on the server: `systemctl restart demo`.
-
-**C7. The message to the phone.** `demo-watch test`: the owner's phone shows the test message.
+**C7. The message to the phone.** `demo-watch test`: Eldon's phone shows the test message.
 
 **C8. It comes back by itself.** Sign in, send one message (this one uses the real AI), approve the plan. Then `reboot`. After three minutes: the page opens, you are still signed in, the plan is still approved, and `started` says `"spaces": 1` or more. Repeat C3.
 
@@ -345,9 +364,9 @@ gcloud beta compute recoverable-snapshots list --project="$PROJECT" --format='ya
 
 Look at the last answer: from making to final deletion no snapshot may take more than 7 days. Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
 
-For the mail of A10: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
+For the mail of A6: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
 
-**C10. The real passcode (after A11).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. The owner signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
+**C10. The real passcode (after A7).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. Eldon signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
 
 ---
 
@@ -365,6 +384,13 @@ sudo systemctl restart demo
 
 Then C1, C2 and one walk through the pages.
 
+**What limits the cost.** The budget of P3 only writes mails. These do limit it:
+- **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.
+- **Traffic to visitors: never more than 200 GB a month.** The server counts what its front door sends, in the kernel, and keeps the number across a restart. At 150 GB the site closes by itself with one sentence, "This demo is closed for now", Eldon's phone gets a message, and only 15 KB a second still leave, enough for that sentence. Signing in to the server goes on as before. With a new month (UTC) it opens by itself. To open it earlier, on Eldon's word: `demo-watch open`. It starts the count again, so the same cost can come again. Where the number stands: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
+- **The AI:** the monthly limit of A3 at the provider, and the service's own limits before it.
+- **Backups:** 3 days of one small disk.
+- **The last stop** is the partner's: taking the project off the billing account stops everything at once, and what is on the server may be lost.
+
 **Going back.** `sudo cp /etc/demo/image.before /etc/demo/image && sudo systemctl restart demo`. The database needs no restore as long as a new version only adds columns, which the old one ignores (`online_store.py`). Check that for each new version before you update.
 
 **A backup by hand before an update** is only needed when the database changes. Make it as in C9 with the name `demo-before`, and **delete it the same day**: the schedule never deletes a snapshot made by hand.
@@ -379,7 +405,7 @@ Then C1, C2 and one walk through the pages.
 
 **A disk is full.** The service then keeps running but saves nothing new and stops asking the AI; the phone gets "the demo's database failed". `/healthz` only reads, so it can stay green and the mail may not come. The warning at 80 % comes first. Data disk: in Cloud Shell `gcloud compute disks resize demo-data --size=20GB --zone="$ZONE"`, then on the server `resize2fs /dev/disk/by-id/google-demo-data`, no restart. System disk: `docker image prune -a`, which keeps the running image.
 
-**Restore from a backup.** Only when the database is broken, and only on the owner's word, because a restore brings back words that a judge has deleted since, and sets the counted AI spending back. The limit of 50 USD in the Claude Console still holds. If no judge's work is worth it, start with an empty disk instead: the same steps without `--source-snapshot`, and on the server `install.sh` in the place of `mount /data`; it formats an empty disk.
+**Restore from a backup.** Only when the database is broken, and only on Eldon's word, because a restore brings back words that a judge has deleted since, and sets the counted AI spending back. The limit of 50 USD in the Claude Console still holds. If no judge's work is worth it, start with an empty disk instead: the same steps without `--source-snapshot`, and on the server `install.sh` in the place of `mount /data`; it formats an empty disk.
 
 ```bash
 # on the server
@@ -408,9 +434,9 @@ Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup i
 
 The sign-in page promises: words are deleted 30 days after the last visit at the latest, backups 7 days later. Deleting earlier keeps the promise. **No copy of the database is made at the end.** All of it is **[first time]**.
 
-1. **On the end day** the demo closes by itself: nobody signs in, the AI is not called. "Sign out" goes on deleting. The owner deletes the AI key (https://platform.claude.com/keys/api-keys) and the webhook at Slack.
-2. **Within 7 days**, first the owner deletes the `A` record of A6. First, because an address that still points to a number we gave back can be taken over by a stranger.
-3. Then, on the owner's word, in Cloud Shell. This cannot be undone:
+1. **On the end day** the demo closes by itself: nobody signs in, the AI is not called. "Sign out" goes on deleting. Eldon deletes the AI key (https://platform.claude.com/keys/api-keys) and the webhook at Slack.
+2. **Within 7 days**, first Eldon deletes the `A` record of A2. First, because an address that still points to a number we gave back can be taken over by a stranger.
+3. Then, on Eldon's word, in Cloud Shell. This cannot be undone:
 
 ```bash
 . ~/demo.env
@@ -448,6 +474,6 @@ gcloud projects delete "$PROJECT"
 
 **The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. Google keeps for 400 days who of us changed what in the project.
 
-**Tried on a Debian 13 machine on GitHub**, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections; the closed address inside, also after a restart of Docker, of the firewall and of the machine; where the container can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the search for secrets, addresses and words in logs and command lines.
+**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections; the closed address inside, also after a restart of Docker, of the firewall and of the machine; where the container can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the cap on a month's traffic; the search for secrets, addresses and words in logs and command lines.
 
-**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; how fast the machine is with ten judges (C4); the real AI key; the message on the owner's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.
+**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; how fast the machine is with ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

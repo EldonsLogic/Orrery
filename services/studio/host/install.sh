@@ -18,7 +18,7 @@ echo "$IMAGE" | grep -Eqx '[^[:space:]]+@sha256:[0-9a-f]{64}' || stop "the image
 timedatectl set-timezone Etc/UTC
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -qy --no-install-recommends docker.io docker-cli iptables nginx certbot curl ca-certificates unattended-upgrades
+apt-get install -qy --no-install-recommends docker.io docker-cli iptables nftables nginx certbot curl ca-certificates unattended-upgrades
 
 # The data disk. It is formatted only when nothing at all is found on it.
 found=0; blkid -p "$DISK" || found=$?
@@ -29,6 +29,7 @@ case $found in
 esac
 line="$DISK /data ext4 discard,nofail,nodev,nosuid,noexec 0 2"
 mkdir -p /data /etc/demo
+install -d -m 755 /var/lib/demo  # nginx looks in there whether the month's traffic is used up
 grep -qxF "$line" /etc/fstab || echo "$line" >> /etc/fstab
 systemctl daemon-reload
 mountpoint -q /data || mount /data

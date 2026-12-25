@@ -233,6 +233,29 @@ def test_a_judge_is_not_put_away_while_the_ai_reads_their_question(make, monkeyp
     assert out == [200] and space.closed and sid(a) not in app.spaces._open
 
 
+@pytest.mark.parametrize("what", ["message", "approval"])
+def test_a_judge_is_not_put_away_while_their_message_or_approval_is_at_work(make, monkeypatch, what):
+    """With more spaces open than the service keeps in memory: what is being worked out would be thrown away."""
+    app = make(Provider())
+    a, b = Browser(app).sign_in(), Browser(app, ip="203.0.113.10").sign_in()
+    if what == "approval":
+        a.to_plan()
+    space, there = app.spaces.get(sid(a)), []
+    name = {"message": "stream", "approval": "decision"}[what]
+    work = getattr(online.Space, name)
+
+    def another_judge_comes(self, *args):
+        done = work(self, *args)
+        app.spaces.get(sid(b))
+        there.append((app.spaces._open.get(sid(a)) is space, space.closed))
+        return done
+    monkeypatch.setattr(online, "MAX_RUNTIMES", 1)
+    monkeypatch.setattr(online.Space, name, another_judge_comes)
+    assert (a.send("hello") if what == "message" else a.approve()).status == 200 and there[-1] == (True, False)
+    app.spaces.get(sid(b))
+    assert space.closed and sid(a) not in app.spaces._open  # then it may go; its answers are kept
+
+
 # ---- who may ask, and for what
 def both(b, **env):
     return b.call("GET", REMINDERS, **env), asks(b, "sales this month", **env)

@@ -175,6 +175,21 @@ def test_nothing_is_served_without_signing_in(make):
     assert b.call("GET", "/v1/discovery/draft").status == 401
 
 
+def test_a_message_that_does_not_say_it_is_json_is_refused(make):
+    b = Browser(make(ai := Provider())).sign_in()
+    for kind in ("text/plain", "application/x-www-form-urlencoded", None):
+        assert b.send(STORY, CONTENT_TYPE=kind).status == 400, kind
+    assert not ai.calls and b.send(STORY, CONTENT_TYPE="application/json; charset=utf-8").status == 200
+
+
+def test_the_health_check_adds_nothing_up(make, monkeypatch):
+    app = make()
+    monkeypatch.setattr(app.store, "spent", lambda *_: pytest.fail("the whole list was added up"))
+    assert Browser(app).call("GET", "/healthz").status == 200
+    app.store.close()
+    assert Browser(app).call("GET", "/healthz").status == 500  # a database that does not answer
+
+
 def test_the_cookie_is_locked_down_and_a_second_sign_in_keeps_the_space(make):
     app = make()
     b = Browser(app)

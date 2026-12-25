@@ -13,8 +13,8 @@ from typing import NamedTuple, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .number_vocabulary import (ALONE, AND, BEFORE_ONE, BEFORE_TEN, COUNTED, COUNTS, FRACTIONS, GLUED, HUNDRED, HUNDREDS, MANY,
-                                NEAR_COUNT, ONES, ORDINAL, PARTS, PIECE, POINT, SCALES, SIGNERS, TEENS, TENS, TO, TWO_SCALES,
+from .number_vocabulary import (ALONE, AND, BEFORE_ONE, BEFORE_TEN, COUNTED, COUNTS, FRACTIONS, GLUED, HUNDRED, HUNDREDS, MANY, MONTHS,
+                                NEAR_COUNT, ONES, ORDINAL, PARTS, PIECE, POINT, SCALES, SIGNERS, TEENS, TENS, TO, TWO_SCALES, UNITS,
                                 WHOLE, cuts, misspelt, word_table)
 
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
@@ -41,6 +41,8 @@ def number(run: str) -> Optional[float]:
 
 _WORD_BEFORE = re.compile(r"(?:\d|([^\W\d_]+))[\s\-]*$")
 _LOOSE = re.compile(r"(?:[\s\-]+[^\W\d_]+){0,2}[\s\-]+")  # what may stand between "fifty" and its "thousand"
+# "until 31 December", "till 5 pm", "until 12:00": when, not how much.
+_WHEN = re.compile(rf"(?:(?:st|nd|rd|th)(?: of)?)?\s*(?:{'|'.join(MONTHS)}|[ap]m|o'? ?clock)(?![^\W_])|[:/]\d")
 _FOR = re.compile(r"(?:^|\s)(?:for\s|لل)")  # "50,000 for sales plus 20,000 for purchases" are two amounts
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
@@ -48,7 +50,7 @@ _NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثن�
 # Something is taken away from the amount: "a million riyals less ...", "a million, less ...", "مليون ريال إلا ...". "إلا" and "but" may
 # also begin an exception ("إلا أنا", "but we also sell"), and after a comma "less" may begin a sentence ("less is fine").
 _LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+){0,5})??)(?:\s+|(?=\+)|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
-                   r"(?:(?P<sure>less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|tak(?:e|en|ing) (?:away|off)|(?:deduct|subtract)(?:ed|ing)?)"
+                   r"(?:(?P<sure>less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|(?<!we )(?<!they )(?<!\bi )(?:tak(?:e|en|ing) (?:away|off)|(?P<deduct>(?:deduct|subtract)(?:ed|ing)?)))"
                    r"|(?P<more>plus|\+|and another|زائد|زايد)|الا|but|except|without|بدون|من غير)(?:(?<=\+)|(?![^\W_]))\s*")
 _ENDED = re.compile(r"[^\W\d_]{3}\.(?!\S)")  # a sentence ends between them
 _OFF = re.compile(r"(?:the |any |our |a )?(?:discounts?|vat|tax|taxes|fees?|returns?|costs?)(?![^\W_])")
@@ -345,13 +347,17 @@ class _Reader:
             if not scale:
                 break
         more = self.part(to + 1) if self.kind(to) in ("to", "point") and self.kind(to + 1) else None
-        if more and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and self._counted(more.to - 1)):
+        if more and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and (self._counted(more.to - 1) or self._when(to, more.to - 1))):
             return None, more.to  # "a million or two", "fifty thousand point five", but not "fifty thousand or 2 managers"
         return value, to
 
+    def _when(self, to: int, last: int) -> bool:
+        """The number that ends at token `last` is a date or a time behind "until". "A million or two may need me" is no date."""
+        return self.tokens[to][4] not in ("or", "او", "ولا") and bool(_WHEN.match(self.copy, self.tokens[last][3]))
+
     def _counted(self, last: int) -> bool:
         """The number that ends at token `last` counts something, or is a percent: it changes no amount."""
-        return self.percent(last) or self.after(last) in COUNTED | MANY | SIGNERS or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
+        return self.percent(last) or self.after(last) in COUNTED | MANY | SIGNERS | UNITS or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
 
     def _listed(self, more: _Part, joined: bool) -> bool:
         """`more` numbers the next line of a list: "1. 10K 2. 15%"."""
@@ -377,7 +383,10 @@ class _Reader:
                 larger = None not in (value, taken[0]) and taken[0] >= value  # "but a million goes to Sara"
                 last = taken[1] - 1  # "إلا 3 عملاء" and "but 10% discount" are exceptions, "but 10%" is taken away
                 own = not self.percent(last) or m["more"] or _OWN_RULE.match(self.copy, self.tokens[last][3])
-                apart = self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
+                money = _MONEY.match(self.copy, self.tokens[last][3])
+                other = m["more"] and _FOR.match(self.copy, money.end() if money else self.tokens[last][3])  # "plus 20,000 for purchases"
+                other = other or m["deduct"] and far  # "above 50,000 need my approval, then deduct 500 from commission"
+                apart = other or self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
                 return (value, to) if apart else (None, taken[1])
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j
             if self.kind(j, False) in ("part", "fraction") and not (far and exception and self.after(j) in _WHOLE_OF):

@@ -269,8 +269,8 @@ def builder(draft, places=PLACES):
     def drafter(principal, text, catalog):
         seen.append(catalog)
         return copy.deepcopy(draft)
-    known = None if places is None else (lambda tenant: branches({"locations": places}))
-    return ReportBuilder(MetricService(default_registry(), lambda t: []), drafter, branches=known), seen
+    setup = None if places is None else (lambda tenant: {**World().bp, "locations": places})
+    return ReportBuilder(MetricService(default_registry(), lambda t: []), drafter, blueprint=setup), seen
 
 
 def test_a_draft_hands_over_the_words_of_the_person_and_code_finds_the_branch():

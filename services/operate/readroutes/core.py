@@ -19,7 +19,7 @@ from metrics import MetricError, Principal
 from metrics.rights import opens, with_rights
 from reports import ReportError
 from reports.builder import ReportBuilder
-from reports.filters import FIELD, branch_of
+from reports.filters import FIELD, branch_of, branches
 from reports.period import DAY, MONTH, company_day, day_ok, fmt, month_ok
 from runtime.ratelimit import RateLimited, RateLimiter, RateRule
 
@@ -69,7 +69,6 @@ class Dependencies:
     slots: Any  # SlotPool
     watermark_secret: Any  # bytes from the secret store, shared by every instance
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
-    branches: Optional[Callable[[str], dict]] = None  # tenant id -> `reports.filters.branches` of the live Blueprint
     time_limit_s: float = 5.0  # proposed (ADR-0126 item 16 (d))
     origin_scheme: str = "https"
 
@@ -240,9 +239,9 @@ def _readable(deps, p: Principal) -> dict:
 
 
 def _branches(deps, p: Principal) -> dict:
-    """The branches a saved filter can name. Without the port there are none, so such a report is not listed."""
+    """The branches of the live setup, for a caller whose right to a report of one branch was asked."""
     try:
-        return {} if deps.branches is None else dict(deps.branches(p.tenant_id))
+        return branches(deps.blueprint(p.tenant_id))
     except Exception:
         raise _Refusal(500, "other") from None
 
@@ -358,13 +357,15 @@ def _report_run(deps, p: Principal, h: dict, body: bytes, audit: _Audit, templat
     if not isinstance(secret, bytes) or len(secret) < MIN_SECRET_BYTES:
         raise _Refusal(500, "other")
     params = {"period": req["period"], "as_of": req["as_of"], "currency": currency}
-    known = _branches(deps, p) if "filters" in report else {}
+    branch = _branches(deps, p).get(branch_of(report)) if "filters" in report else None
+    if "filters" in report and branch is None:  # it left the setup since the list was made
+        raise _Refusal(403, "RPT-005")
 
     def work(deadline):
         deadline.check()
         snap = deps.metrics.snapshot(p)
         deadline.check()
-        return ReportBuilder(deps.metrics, None, branches=lambda _tenant: known).run(
+        return ReportBuilder(deps.metrics, None, blueprint=deps.blueprint).run(
             p, report, params, events=snap, cache=False, checkpoint=deadline.check)
     result = _compute(deps, p.tenant_id, work, template, "RPT-007", {})
     rows = []
@@ -372,7 +373,7 @@ def _report_run(deps, p: Principal, h: dict, body: bytes, audit: _Audit, templat
         row["params"].pop(FIELD, None)  # the reader gets the branch's name, not its id
         row = dict(row, watermark=watermark(secret, p.tenant_id, row["metric_id"], row["watermark"]))
         rows.append(row)
-    names = {k: clean_text(v) for k, v in known[branch_of(report)].items()} if "filters" in report else None
+    names = {k: clean_text(v) for k, v in branch.items()} if branch else None
     return {"report_id": report["id"], "labels": labels, "rows": rows, **({"branch": names} if names else {})}, len(rows)
 
 

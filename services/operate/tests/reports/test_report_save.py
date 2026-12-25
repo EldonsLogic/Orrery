@@ -26,7 +26,6 @@ from helpers import SESSION, TENANT, Clock, FakeBlueprints, ScriptedDrafter, blu
 from metrics import Principal as Reader  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import CODES  # noqa: E402
-from reports.filters import branches  # noqa: E402
 from reports.save import METRIC_NAMES, ReportRefused, wire_report_save  # noqa: E402
 from router import IntentRouter  # noqa: E402
 from runtime import SequentialIds  # noqa: E402
@@ -53,8 +52,7 @@ class World:
             if isinstance(draft, Exception):
                 raise draft
             return copy.deepcopy(draft)
-        self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter,
-                                     branches=lambda tenant: branches(self.bps.current(tenant)))
+        self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter, blueprint=self.bps.current)
         self.port = wire_report_save(self.builder, blueprints=self.bps, drafter=ScriptedDrafter([]), clock=self.clock,
                                      allowed_roles=set(allowed), audit=self.audit.append,
                                      **(switch or {"save_reports": True}))
@@ -246,6 +244,13 @@ BRANCH = {**GOOD, "id": "head_office_sales", "labels": {"ar": "مبيعات ال
           "metrics": [{"ref": "sales.revenue"}], "filters": {"branch": "Head office"}}  # the words of the person
 
 
+def place(bid, en, ar):
+    return {"id": bid, "kind": "branch", "labels": {"ar": ar, "en": en}}
+
+
+TWO = [place("hq_a", "Head office A", "المقر أ"), place("hq_b", "Head office B", "المقر ب")]
+
+
 @pytest.mark.parametrize("ask,parts,absent", [
     (ASK, ("branch Head office - Riyadh only", "without a branch, or of a branch that is no longer in the setup", "not sent out by itself"), "has no filter"),
     (ASK_AR, ("تخص فرع المقر الرئيسي - الرياض فقط", "من دون فرع", "لم يعد ضمن إعداد الشركة", "لا يُرسل"), "ليس في التقرير تصفية")])
@@ -260,23 +265,51 @@ def test_a_report_of_one_branch_says_so_before_the_yes_and_is_saved_with_it(ask,
 
 def test_a_name_that_fits_two_branches_is_asked_about_before_anything_is_drafted_for_a_yes():
     w = World(BRANCH)
-    w.builder._branches = lambda tenant: {"a": {"ar": "المقر أ", "en": "Head office A"}, "b": {"ar": "المقر ب", "en": "Head office B"}}
+    w.bps.bp["locations"] = TWO
     shown = w.say(ASK)
     assert "Head office A" in shown and "Head office B" in shown and "Which one" in shown
     assert "المقر أ" in w.say(ASK_AR) and w.bps.submitted == []
 
 
+LIMITED = [{"scope": {"type": "branch", "values": ["hq_a"]}}, {"permissions": []},
+           {"permissions": [{"entity": e, "actions": ["read"], "hiddenFields": ["total"]} for e in ("sales_invoice", "credit_note")]},
+           {"canUseChatActions": False}]
+
+
+@pytest.mark.parametrize("now", LIMITED)
+def test_who_has_no_right_to_the_figures_learns_no_branch_while_a_report_is_drafted(now):
+    """Two branches fit, one does, none does, or they cannot be read: the same sentence, also for the role's own branch."""
+    accountant, said = dataclasses.replace(OWNER, subject="u2", role_ids=("accountant",)), set()
+    for words in ("Head office", "Head office A", "Head office B", "nowhere", None):
+        w = World({**BRANCH, "filters": {"branch": words}}, allowed=("owner", "accountant"))
+        w.bps.bp["locations"] = copy.deepcopy(TWO) if words else [{"id": "hq_a", "kind": "branch"}]
+        next(r for r in w.bps.bp["roles"] if r["id"] == "accountant").update(copy.deepcopy(now))
+        said.add(refused("RPT-011", w.propose, accountant).text("en"))
+        if words == "Head office":
+            assert "Head office B" in refused("RPT-013", w.propose).text("en")  # the owner is asked back
+    assert len(said) == 1 and "ffice" not in said.pop()
+
+
+@pytest.mark.parametrize("now", LIMITED)
+def test_a_right_that_is_taken_away_after_the_preview_stops_the_save_of_a_report_of_one_branch(now):
+    w = World(BRANCH)
+    pv, setup = w.propose(), w.bps.current(TENANT)
+    next(r for r in setup["roles"] if r["id"] == "owner").update(copy.deepcopy(now))
+    w.builder._blueprint = lambda tenant: setup
+    refused("RPT-011", w.confirm, pv)
+    assert w.bps.calls == []
+
+
 def test_a_branch_that_leaves_the_setup_after_the_preview_stops_the_save():
     w = World(BRANCH)
     pv = w.propose()
-    w.builder._branches = lambda tenant: {}
+    w.builder._blueprint = lambda tenant: {**w.bps.current(tenant), "locations": []}
     refused("RPT-012", w.confirm, pv)
     assert w.bps.calls == []
 
 
 def test_a_branch_nobody_can_name_is_not_put_up_for_a_yes():
     w = World(BRANCH)
-    w.builder._branches = lambda tenant: {"gone": {"ar": "x", "en": "x"}, "hq_riyadh": {"ar": "x", "en": "x"}}
     checks = w.port._changes.reports
     with pytest.raises(KeyError):
         checks.describe({**BRANCH, "filters": [{**HEAD_OFFICE[0], "default": "gone"}]}, {"roles": {}, "branches": {}}, "en")

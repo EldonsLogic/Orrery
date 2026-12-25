@@ -261,31 +261,35 @@ def test_a_report_whose_readers_are_not_a_list_opens_for_nobody(make_deps, world
 
 
 PORTS = {"enabled", "verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics", "limiter",
-         "audit", "counter", "slots", "watermark_secret", "now", "time_limit_s", "origin_scheme", "branches"}
+         "audit", "counter", "slots", "watermark_secret", "now", "time_limit_s", "origin_scheme"}
 
 
 def test_a_report_limited_to_a_branch_asks_for_the_same_right(make_deps, world):
     """The owner sees the reports of both branches; a role limited to a branch sees none, also not of its own branch, and
-    the names of the branches are not even asked for (ADR-0168 item 11). A new port of the routes turns the first check
-    red: say here who may reach it."""
-    asked = []
-    new = {"branches": lambda t: asked.append(t) or {b: names for b in ("riyadh", "jeddah")}}
+    the branches are not even looked at: here they cannot be read, and the answer is the same (ADR-0168 item 11). A new
+    port of the routes turns the first check red: say here who may reach it."""
     assert {f.name for f in fields(Dependencies)} == PORTS
-    setup, names = world.setup["t_acme"], {"ar": "فرع", "en": "Branch"}
-    setup["locations"] = [{"id": b, "kind": "branch", "labels": names} for b in ("riyadh", "jeddah")]
+    setup, asked = world.setup["t_acme"], []
+    setup["locations"] = [{"id": b, "kind": "branch"} for b in ("riyadh", "jeddah")]
     setup["roles"][1] = role("accountant", {"type": "branch", "values": ["riyadh"]})
     world.reports["t_acme"] = [REPORT] + [
         {**REPORT, "id": f"{b}_sales", "filters": [{"field": "branch_id", "type": "select", "default": b}]}
         for b in ("riyadh", "jeddah")]
-    limited, both = (Ways(make_deps, world, r, **new) for r in ({"accountant"}, {"owner", "accountant"}))
+    limited, both = (Ways(make_deps, world, r) for r in ({"accountant"}, {"owner", "accountant"}))
     limited.no_figure()
     assert both.get("/v1/reports") == (200, {"reports": []})
     for rid in ("riyadh_sales", "jeddah_sales"):
         assert limited.run(report_id=rid) == both.run(report_id=rid) == (403, {"code": "RPT-005"})
         assert limited.chat_run(rid) == "RPT-011" and both.chat_run(rid) == "RPT-005"
-    assert world.loads == 0 and asked == []
-    listed = Ways(make_deps, world, {"owner"}, **new).get("/v1/reports")[1]["reports"]
-    assert [r["id"] for r in listed] == ["monthly_sales", "riyadh_sales", "jeddah_sales"] and asked == ["t_acme"]
+    assert world.loads == 0
+    owner = Ways(make_deps, world, {"owner"}, blueprint=lambda t: asked.append(t) or setup)
+    assert owner.get("/v1/reports") == owner.run(report_id="riyadh_sales") == (500, {"code": "other"})
+    for place in setup["locations"]:
+        place["labels"] = {"ar": "فرع", "en": "Branch"}
+    asked.clear()
+    listed = owner.get("/v1/reports")[1]["reports"]
+    assert [r["id"] for r in listed] == ["monthly_sales", "riyadh_sales", "jeddah_sales"]
+    assert asked == ["t_acme"] * 2  # once for the rights and once for all the branches
 
 
 # ---- what a refusal tells ------------------------------------------------------------------------------------------

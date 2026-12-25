@@ -55,7 +55,7 @@ class SavedReports:
             raise ReportError("RPT-011")
         report = _opened(reports, report_id, mine)
         definition = ReportBuilder.check_definition(report)
-        builder = ReportBuilder(self._metrics, None, branches=lambda _tenant: branches(setup))
+        builder = ReportBuilder(self._metrics, None, blueprint=lambda _tenant: setup)
         asked = filters not in (None, {})
         try:
             grains = builder.grains(p, definition, by_branch=asked)

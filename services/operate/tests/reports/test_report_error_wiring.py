@@ -179,6 +179,14 @@ def test_chat_stream_carries_the_message_key():
                     "said": ENTRIES["report_draft_failed"]["messages"]}
 
 
+def test_a_record_of_another_company_is_told_to_nobody():
+    """It is logged for operations. The person and the model learn only that the call was refused."""
+    model = Model()
+    _, ends = _run(Tools(build_error("metric_tenant_mismatch", {}, CATALOG)), model)
+    assert ends == [{"call_id": ends[0]["call_id"], "status": "error", "code": "permission_denied"}]
+    assert model.requests[-1].steps[0].calls[0][1] == "error: permission_denied retryable=false"
+
+
 def test_a_refused_metric_also_brings_its_sentence_and_a_record_value_never_does():
     said = ENTRIES["metric_permission_denied"]["messages"]
     assert rterrors.map_tool_error(build_error("metric_permission_denied", {}, CATALOG))["said"] == said

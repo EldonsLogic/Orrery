@@ -14,7 +14,8 @@ Checked in this order, and the first refusal ends the run before any record is r
 3. the report has a role that covers the whole company among its readers. If several of the person's roles are readers,
    all of them must cover the whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer
    alike (RPT-005);
-4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
+4. the stored definition is valid (RPT-001) and every figure is one the person may read; if not, the answer is that of
+   step 3, as on the report routes;
 5. the period fits the figures (RPT-010, `period.py`).
 Then the records are read once and `MetricService` computes every figure, all of them or none."""
 from __future__ import annotations
@@ -51,7 +52,10 @@ class SavedReports:
             raise ReportError("RPT-011")
         report = _opened(reports, report_id, mine)
         definition = ReportBuilder.check_definition(report)
-        grains = self._builder.grains(p, definition)
+        try:
+            grains = self._builder.grains(p, definition)
+        except ReportError as e:  # a report shared with the person tells nothing about a figure in it they may not read
+            raise ReportError("RPT-005" if e.code == "RPT-004" else e.code) from None
         try:
             now = self._now()
             currency, zone, today = company_day(self._profile(p.tenant_id), now)

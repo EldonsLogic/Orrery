@@ -307,7 +307,7 @@ def test_a_role_the_chat_may_not_act_for_opens_nothing():
 def test_a_role_that_opens_nothing_lends_its_figures_to_no_other_role(owner):
     w = World(reports=[report("r1", "sales.revenue", readers=("accountant",))], roles=[owner, role("accountant")])
     w.registry["sales.revenue"] = dataclasses.replace(w.registry["sales.revenue"], roles=frozenset({"owner"}))
-    refused("RPT-004", w.run, "r1", ("owner", "accountant"), period="2026-11")
+    refused("RPT-005", w.run, "r1", ("owner", "accountant"), period="2026-11")
 
 
 def test_a_reader_who_may_not_read_a_figure_gets_none_of_them():
@@ -316,10 +316,10 @@ def test_a_reader_who_may_not_read_a_figure_gets_none_of_them():
     refused("RPT-011", w.run, "r1", ("sales_rep",), period="2026-11")  # no figure at all is open to the role
     count = w.registry["sales.order_count"]
     w.registry["sales.order_count"] = dataclasses.replace(count, roles=frozenset({"sales_rep"}))
-    refused("RPT-004", w.run, "r1", ("sales_rep",), period="2026-11")
+    refused("RPT-005", w.run, "r1", ("sales_rep",), period="2026-11")  # as for a report that is not shared, and as the routes answer
     assert w.loads == 0
     w.metrics.definition = lambda p, ref: 1 / 0  # a fault while reading its definition would tell that it exists
-    refused("RPT-004", w.run, "r1", ("sales_rep",), period="2026-11")
+    refused("RPT-005", w.run, "r1", ("sales_rep",), period="2026-11")
 
 
 @pytest.mark.parametrize("bad", [None, "monthly_sales", Principal("", "u1", frozenset({"owner"})),
@@ -486,11 +486,35 @@ def test_through_the_chat_a_refusal_names_its_sentence_in_both_languages(roles, 
     assert ends[0]["said"] == e["messages"] and set(e["messages"]) == {"ar", "en"}
 
 
-def test_through_the_chat_code_tells_the_person_what_a_figure_covers():
+def test_through_the_chat_code_tells_the_person_every_figure_and_what_it_covers():
     """Whatever the model writes: the text comes from the run itself, beside the model's answer."""
     w = World()
     _, ends = _chat(w, {"report_id": "monthly_sales", "period": "2026-11"})
-    assert ends == [{"call_id": ends[0]["call_id"], "status": "ok", "said": w.run(period="2026-11")["counting"]}]
+    counting = w.run(period="2026-11")["counting"]
+    assert ends == [{"call_id": ends[0]["call_id"], "status": "ok", "said": {
+        "en": "Sales revenue in 2026-11: SAR 100.01\nNumber of sales invoices issued in 2026-11: 1\n" + counting["en"],
+        "ar": "إيرادات المبيعات في 2026-11: SAR 100.01\nعدد فواتير المبيعات الصادرة في 2026-11: 1\n" + counting["ar"]}}]
+
+
+def test_every_figure_of_the_answer_names_its_own_month_or_day():
+    said = World().call({"report_id": "overview", "period": "2026-10", "as_of": "2026-11-10"}).said
+    assert said["en"].splitlines()[:2] == ["Sales revenue in 2026-10: SAR 40.00", "Receivables outstanding on 2026-11-10: SAR 155.01"]
+    assert said["ar"].splitlines()[:2] == ["إيرادات المبيعات في 2026-10: SAR 40.00", "المستحقات غير المحصّلة في 2026-11-10: SAR 155.01"]
+
+
+@pytest.mark.parametrize("total,kind,shown", [("1234567.5", "invoice", "SAR 1,234,567.50"), ("20.00", "credit_note", "SAR -20.00"),
+                                              ("0.00", "invoice", "SAR 0.00"), ("123456789012345678.99", "invoice", "SAR 123,456,789,012,345,678.99")])
+def test_an_amount_is_shown_whole_with_its_sign(total, kind, shown):
+    w = World(events=[doc(1, "2026-11-02T10:00:00Z", total, kind)])
+    said = w.call({"report_id": "monthly_sales", "period": "2026-11"}).said
+    assert all(said[lang].splitlines()[0].endswith(": " + shown) for lang in ("en", "ar")), said
+
+
+def test_a_figure_a_report_holds_many_times_is_told_once():
+    """The stream carries at most 2000 characters of such a text; a longer one would be left out."""
+    w = World(reports=[report("monthly_sales", *["sales.revenue"] * 20)])
+    out = w.call({"report_id": "monthly_sales", "period": "2026-11"})
+    assert len(out.result["rows"]) == 20 and out.said["en"].count("Sales revenue") == 1 and len(out.said["ar"]) < 2000
 
 
 def test_the_port_says_whether_the_one_behind_it_can_park_a_write():

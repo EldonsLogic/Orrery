@@ -2,7 +2,8 @@
 
 It yields allow-listed AG-UI event dicts and `RuntimeUsage` items only. The endpoint owns the run envelope and writes
 `agent.run_*` events, so the loop is built with `emit_run_events=False` here. Tool results are not streamed: the chat
-renders records itself; the stream carries the call, its status and any approval id.
+renders records itself; the stream carries the call, its status, any approval id and `said`, the text code wrote for the
+person: the figures of a metric or report with what they cover, or the sentence of a refusal (ADR-0168 item 7).
 
 Tenant binding (H2): the model port is built per request by `model_for(principal, run_id)` (for the gateway:
 `gateway_port.gateway_model_for(router)`), so budgets and metering land on the caller's tenant. The older shared

@@ -206,7 +206,7 @@ def test_only_the_figures_whose_records_one_role_may_read(make_deps, world, role
             {"metric": "finance.receivables_outstanding", "as_of": "2026-11-21", "currency": "SAR"})
     first, *others = [dict(ways.tool(a).error, correlation_id=None) for a in asks]
     assert first["domain"]["code"] == "metric_unknown" and others == [first] * 3
-    assert ways.chat_run() == "RPT-004" and world.loads == 0
+    assert ways.chat_run() == "RPT-005" and world.loads == 0
     assert ways.home("sales") == (["sales.order_count"], [roles[0]["id"]])
     assert ways.tool({"metric": "sales.order_count", "period": "2026-11"}).result["value"] == 2
 
@@ -215,7 +215,7 @@ def test_what_is_owed_counts_payments_too(make_deps, world):
     world.setup["t_acme"]["roles"][1] = role("accountant", permissions=reads("sales_invoice", "credit_note"))
     ways = Ways(make_deps, world, {"accountant"})
     assert ways.run()[0] == 200 and ways.get("/v1/departments") == (200, {"departments": ["sales"]})
-    assert ways.run(report_id="receivables") == (403, {"code": "RPT-005"}) and ways.chat_run("receivables") == "RPT-004"
+    assert ways.run(report_id="receivables") == (403, {"code": "RPT-005"}) and ways.chat_run("receivables") == "RPT-005"
 
 
 @pytest.mark.parametrize("gone", ["sales_invoice", "credit_note"])

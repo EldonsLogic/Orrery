@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from metrics import Principal
 from metrics.rights import with_rights
+from metrics.words import METRIC_NAMES
 
 from change import ChangeRefused, ChangeService
 from change.preview import esc_text
@@ -17,13 +18,7 @@ from toolapi.errors import load_catalog, render_message
 
 from .errors import ReportError
 
-# Names of the platform's metrics in the preview; a metric without one is shown by its id. Arabic is UNREVIEWED.
-METRIC_NAMES = {
-    "sales.revenue": {"en": "Sales revenue", "ar": "إيرادات المبيعات"},
-    "sales.revenue_net": {"en": "Sales revenue before VAT", "ar": "إيرادات المبيعات قبل ضريبة القيمة المضافة"},
-    "sales.order_count": {"en": "Number of sales invoices issued", "ar": "عدد فواتير المبيعات الصادرة"},
-    "finance.receivables_outstanding": {"en": "Receivables outstanding", "ar": "المستحقات غير المحصّلة"},
-}
+# Words of the preview. Arabic is UNREVIEWED.
 _DISPLAYS = {"table": ("table", "جدول"), "kpi": ("key figure", "رقم رئيسي"), "line": ("line chart", "رسم خطي"),
              "bar": ("bar chart", "رسم أعمدة"), "pie": ("pie chart", "رسم دائري")}
 _KINDS = {"report": ("report", "تقرير"), "dashboard": ("dashboard", "لوحة متابعة")}

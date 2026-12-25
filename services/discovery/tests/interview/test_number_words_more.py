@@ -20,12 +20,12 @@ SENTENCES = ("{}", "orders above {}", "Orders above {} need me", "الطلبات
     ("مليون ريال سعودي في السنة ناقص خمسين ألف", None, (1000000, 50000)), ("a million riyals in a year minus 50,000", None, (1000000, 50000)), ("مليون ينقص ربع", 750000, (1000000,)),
     ("a million plus 50 thousand", None, (1000000, 50000, 50)), ("a million + 50k", None, (1000000, 50000)), ("a million plus a quarter", None, (1000000, 250000)), ("1 million riyals plus 50 thousand", None, (1000000, 50000)),
     ("1,000,000 + 50,000", None, (1000000, 50000)), ("مليون زائد خمسين ألف", None, (1000000, 50000)), ("مليون + ربع", None, (1000000,)), ("a million and another 50 thousand", None, (1000000, 50000)),
-    ("a million or two", None, (1000000, 2)), ("a million or 2", None, (1000000, 2)), ("fifty thousand or sixty", None, (50000, 60)), ("مليون أو اثنين", None, (1000000, 2)), ("50 thousand to 60", None, (50000, 60)),
+    ("a million or two", None, (1000000, 2)), ("a million or 2", None, (1000000, 2)), ("fifty thousand or sixty", None, (50000, 60)), ("مليون أو اثنين", None, (1000000, 2)), ("مليون ولا اتنين", None, (1000000, 2)), ("خمسين ألف ولا ستين", None, (50000, 60)), ("50 ولا 60 ألف", None, (50, 60000)), ("50 thousand to 60", None, (50000, 60)),
     ("two dozen thousand", 24000, (1000, 2, 2000, 12)), ("a dozen thousand", 12000, (1000, 12)), ("dozens thousand", None, (1000, 12)), ("fivehundred thousand", 500000, (1000, 100000, 500)),
     ("fiftythousand", 50000, (50, 1000)), ("onehundredfifty thousand", 150000, (1000, 50000, 150)), ("one hundred andfifty thousand", 150000, (1000, 100, 50000)),
     ("the fiftieth thousand", None, (1000, 50)), ("fifty thousnd", None, (50,)), ("50 thousnd", None, (50,)), ("50 thousan", None, (50,)), ("50 tousand", None, (50,)), ("1.5 milloin", None, (1.5, 1)), ("2 milon", None, (2,)),
     ("one hundrd fifty thousand", None, (1, 50000)), ("one hundred fivty thousand", None, (1, 100, 1000)), ("fivty thousand", None, (1000,)), ("fifty odd thousand", None, (50, 1000)), ("fifty or so thousand", None, (50, 1000)),
-    ("fifty\nthousand", None, (50, 1000)), ("umpteen thousand", None, (1000,)), ("خمسن ألف", None, (1000,)), ("مية وخمسيين ألف", None, (100, 1000)), ("2 ملوين", None, (2,)), ("خمسين تالاف", None, (50,)),
+    ("fifty\nthousand", None, (50, 1000)), ("umpteen thousand", None, (1000,)), ("50 thousandish", None, (50,)), ("خمسن ألف", None, (1000,)), ("مية وخمسيين ألف", None, (100, 1000)), ("2 ملوين", None, (2,)), ("خمسين تالاف", None, (50,)),
     ("one oh five", None, (1, 5, 105)), ("fifty thousand point five", None, (50000, 5))])
 def test_a_part_of_an_odd_wording_is_never_the_amount(typed, value, never):
     for text in (s.format(typed) for s in SENTENCES):
@@ -39,7 +39,7 @@ def test_a_part_of_an_odd_wording_is_never_the_amount(typed, value, never):
 @pytest.mark.parametrize("text,limit,count", [
     ("above 50 thousand 2 managers approve", 50000, 2), ("above 50 thousand and 2 managers approve", 50000, 2), ("over 50k 2 signatures", 50000, 2), ("over 20 thousand 2 times", 20000, 2), ("20 thousand 15 per day", 20000, 15),
     ("10 thousand 15 employees", 10000, 15), ("fifty thousand and ten employees", 50000, 10), ("خمسين الف وعشر موظفين", 50000, 10), ("فوق خمسين ألف و 3 مدراء", 50000, 3), ("فوق 50 ألف توقيعين", 50000, None),
-    ("above fifty thousand two managers sign", 50000, 2), ("5 thousand 3 employees sign", 5000, 3), ("above a million three directors sign", 1000000, 3), ("above 50 thousand or 2 managers", 50000, 2),
+    ("above fifty thousand two managers sign", 50000, 2), ("5 thousand 3 employees sign", 5000, 3), ("over fifty thousand two of us sign", 50000, 2), ("above a million three directors sign", 1000000, 3), ("above 50 thousand or 2 managers", 50000, 2),
     ("فوق 50 ألف 2 توقيع", 50000, 2), ("50 thousand plus 2 signatures", 50000, 2), ("50,000 plus 5% VAT", 50000, 5), ("50,000 + VAT", 50000, None), ("a million plus 15% tax", 1000000, 15)])
 def test_a_count_behind_the_amount_leaves_the_limit_alone(text, limit, count):
     assert number_values(text) == {limit, *([count] if count else [])}
@@ -49,8 +49,9 @@ def test_a_count_behind_the_amount_leaves_the_limit_alone(text, limit, count):
 
 
 @pytest.mark.parametrize("text,values", [
-    ("two thousand and ten employees", {2010}), ("2 thousand 500 employees", {2500}), ("50 thousand 500", {50500}), ("fifty thousand and ten", {50010}), ("a million and 50 thousand", {1050000}), ("مليون وربع", {1250000}),
-    ("above thousand riyals", {1000}), ("limit is million", {1000000}), ("SAR thousand", {1000}), ("(thousand)", {1000}), ("مبلغ مليون", {1000000}), ("قيمته ألف", {1000}), ("a dozen branches", {12}), ("two dozen", {24}),
+    ("two thousand and ten employees", {2010}), ("2 thousand 500 employees", {2500}), ("2 thousand 50 people", {2050}), ("30 thousand 200 employees", {30200}), ("one hundred thousand five hundred employees", {100500}), ("50 thousand 500", {50500}), ("fifty thousand and ten", {50010}), ("a million and 50 thousand", {1050000}), ("مليون وربع", {1250000}),
+    ("above thousand riyals", {1000}), ("limit is million", {1000000}), ("SAR thousand", {1000}), ("(thousand)", {1000}), ("مبلغ مليون", {1000000}), ("قيمته ألف", {1000}), ("الحد مليون", {1000000}), ("حدي مليون ونصف", {1500000}), ("سعره مليون", {1000000}), ("الميزانية تكون مليون", {1000000}), ("50 ألف محليا", {50000}),
+    ("we sell for million", {1000000}), ("the million limit", {1000000}), ("threshold million", {1000000}), ("revenue million", {1000000}), ("roughly thousand", {1000}), ("the first million", {1000000}), ("between 10 thousand and million", {10000, 1000000}), ("we sell for مليون a year", {1000000}), ("a dozen branches", {12}), ("two dozen", {24}),
     ("we often sell for 50 thousand", {50000}), ("5 melons", {5}), ("10 there", {10}), ("50,000.5", {50000.5}), ("no.5 in line", {5}), ("50,000 ,5 branches", {50000, 5}), ("above 50,000. 5 branches", {50000, 5}),
     ("above 50,000 for sales plus 20,000 for purchases", {50000, 20000}), ("50 thousand or more", {50000}), ("a thousand or so", {1000}), ("50 thousand to me", {50000}), ("a million without me", {1000000}),
     ("from 5 thousand to 10 thousand", {5000, 10000}), ("above a million riyals goes to Sara but 50,000 goes to Ali", {1000000, 50000}), ("above 50,000 riyals. Then less than 10 a day", {50000, 10})])
@@ -61,6 +62,7 @@ def test_what_reads_right_already_stays(text, values):
 def test_a_point_in_front_is_half_and_not_five():
     assert stated(PERCENT, "discounts above .5%") == {0.5} and not grounded(PERCENT, {PERCENT.id: 5}, "discounts above .5%")
     assert told("discounts above .5%", PERCENT, 5, ".5%") is None
+    assert not stated(LIMIT, "-.5 million") and told("-.5 million", LIMIT, 500000, "-.5 million") is None  # below zero is no limit
 
 
 def test_the_other_questions_do_not_take_a_part_either():

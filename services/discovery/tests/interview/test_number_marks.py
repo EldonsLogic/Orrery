@@ -1,8 +1,6 @@
 """WEB-062: how a typed number is read. A mark that could be a decimal or a thousands mark gives no number, never a guess."""
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from interview import Interviewer
@@ -10,6 +8,7 @@ from interview.catalog import load_catalog
 from interview.extract import grounded, numbers, parse_deterministic, unclear_number
 from interview.free_text import supported, tell
 from interview.number_words import day_values, number_values
+from test_number_words import times_longer
 
 CATALOG = load_catalog()
 LIMIT, PERCENT = CATALOG.get("q_sales_order_threshold"), CATALOG.get("q_discount_threshold")
@@ -178,8 +177,10 @@ def test_a_date_is_no_amount():
 
 @pytest.mark.parametrize("run", ["1,", "1.", "1,,"])
 def test_a_long_run_of_marks_is_read_quickly(run):
-    start = time.perf_counter()
-    assert numbers(run * 20_000 + "1x") == [] and number_values(run * 20_000 + "1x") == set() and time.perf_counter() - start < 1
+    def check(text):
+        assert numbers(text) == [] and number_values(text) == set()
+
+    assert times_longer(check, lambda size: run * (size * 5_000) + "1x") < 8
 
 
 # ---- the partner-side read of 2026-12-24T23:23Z
@@ -193,13 +194,11 @@ class Many(Port):
         self.reply = {"facts": [fact] * 60, "other_requests": []}
 
 
-@pytest.mark.parametrize("text,quote", [("1 " * 2000, "1"), ("1 " * 1999 + "5 ", "5"), ("1 " * 2000, "1 " * 99 + "1"), ("ten " * 1000, "ten"), ("1.5 " * 1000, "5")])
-def test_sixty_quotes_from_a_message_full_of_numbers_are_checked_quickly(text, quote):
+@pytest.mark.parametrize("again,tail,quote", [("1 ", "", "1"), ("1 ", "5 ", "5"), ("1 ", "", "1 " * 99 + "1"), ("ten ", "", "ten"), ("1.5 ", "", "5")])
+def test_the_time_for_sixty_quotes_from_a_message_full_of_numbers_grows_with_it(again, tail, quote):
     """The cut places were looked up again for every place of a quote: half a second for one quote, 30 for a turn."""
     iv = Interviewer(CATALOG)
-    s, start = iv.start("s1"), time.process_time()
-    tell(iv, s, text, Many(BRANCHES, 1, quote))
-    assert time.process_time() - start < 3
+    assert times_longer(lambda text: tell(iv, iv.start("s1"), text, Many(BRANCHES, 1, quote)), lambda size: again * (size * 1000 // len(again)) + tail) < 8
 
 
 LONG = ["0.99999999999999999", "9999999999999999", "12345678901234567", "1,000,000,000,000,000.5", "1.0000000000000001", "٠٫٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩", "1000000000000000000"]

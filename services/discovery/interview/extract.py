@@ -26,7 +26,7 @@ _RUN = re.compile(RUN)
 _NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d)")
 _SPACED = re.compile(rf"(?<![\d+])(?<!\d[ '\u2019\-])[1-9]\d{{0,2}}(?:{_GROUP})+(?![ \-]?\d)")  # not a part of a code or a phone number
 _DASH = r"[-\u2010-\u2015\u2212]"
-_BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}(?=\d)|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )")
+_BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}(?=\.?\d)|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )")
 _MINUS_AFTER = re.compile(rf" ?{_DASH}\s*$")  # "5-", when nothing follows
 _DOCUMENT = re.compile(r"(?<![^\W_])(?:po|lpo|pr|rfq|inv|invoice|ref)[ .:#]{1,3}\d+(?![.,]?\d)|#\d")  # "PO 12345", but not "PO 50,000"
 _DOTS_AS_GROUPS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")

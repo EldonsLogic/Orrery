@@ -13,7 +13,7 @@ from typing import NamedTuple, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .number_spelling import BEFORE_ONE, COUNTS, NO_COUNT, SIGNERS, cuts, near_scale
+from .number_spelling import BEFORE_ONE, COUNTS, SIGNERS, cuts, near_scale
 
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
 # so that it is never cut short ("1,000SAR" is not 1).
@@ -68,9 +68,11 @@ _ALONE = set("thousand million billion trillion lakh crore dozen الف مليو
 _PARTS = {**_table({"0.5": "half نصف نص ½", "0.25": "quarter ربع ¼"}), "¾": "0.75"}
 _FRACTIONS = set("quarters third thirds fifth tenth ارباع ثلث ثلثي ثلثين".split())  # "three quarters of a million" is not read
 _POINT = {"point", "فاصل", "فاصله"}
-_AND, _TO = {"and", "&", "و"}, {"or", "to", "till", "until", "او", "الي", "حتي"}
+_AND, _TO = {"and", "&", "و"}, {"or", "to", "till", "until", "او", "الي", "حتي", "ولا"}
 _WORD_BEFORE = re.compile(r"(?:\d|([^\W\d_]+))[\s\-]*$")
-_NEAR_COUNT = cuts(w for table in (_ONES, _TEENS, _TENS, _HUNDREDS) for w in table if not w.isascii() and len(w) > 3)
+_NEAR_COUNT = cuts(w for table in (_ONES, _TEENS, _TENS, _HUNDREDS) for w in table
+                   if len(w) > 3 and (w.isascii() or table in (_TENS, _HUNDREDS)))  # "fivty thousand", "خمسن ألف"
+_ORDINAL = re.compile(r"second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\w+(?:ieth|teenth|teen)")
 # Words written together: "fivehundred", "onehundredandfifty".
 _TOGETHER = sorted((w for w in (*_ONES, *_TEENS, *_TENS, *_HUNDRED, *_SCALES, "and") if w.isascii() and len(w) > 2), key=len, reverse=True)
 _GLUED, _PIECE = re.compile(rf"(?:{'|'.join(_TOGETHER)}){{2,}}"), re.compile("|".join(_TOGETHER))
@@ -175,7 +177,7 @@ def _tokens(copy: str) -> list:
                     break
         if word in _KINDS and not (len(word) == 1 and word.isascii() and re.match(r"\.[^\W\d_]", copy[b:b + 2])):  # the K of "K.S.A." is no thousand
             add(*_KINDS[word], a, b, word)
-        elif _GLUED.fullmatch(word):
+        elif len(word) <= 40 and _GLUED.fullmatch(word):
             for piece in _PIECE.finditer(word):
                 add(*_KINDS[piece[0]], a + piece.start(), a + piece.end(), piece[0])
         elif near_scale(word):
@@ -291,18 +293,18 @@ class _Reader:
         a = self.tokens[i][2]
         return bool(re.search(r"[^\W_]\.$|(?:^|\s),$", self.copy[max(0, a - 2):a]))
 
-    def _vague(self, i: int) -> bool:
-        """The "thousand" at token `i` is not one thousand: "a few thousand", "hundreds thousand", "fivty thousand", "خمسن ألف"."""
+    def _vague(self, i: int, behind: bool = False) -> bool:
+        """The "thousand" at token `i` is not one thousand: "a few thousand", "hundreds thousand", "fivty thousand", "خمسن ألف".
+        `behind`: a number stands a word or two in front, and only a word like "above" keeps the two apart."""
         if self.kind(i) and self.kind(i - 1, False) in ("hundred", "scale"):
             return True
         a = self.tokens[i][2]
         m = _WORD_BEFORE.search(self.copy[max(0, a - 24):a])
         word = (m[1] or "0").replace("ة", "ه").replace("ى", "ي") if m else ""
-        if word.isascii():
-            return bool(word) and word not in BEFORE_ONE
-        bare = word[1:] if word[0] == "و" else word
-        return not self.tokens[i][4].isascii() and (bool({word, bare} & (COUNTS | _COUNTING))
-                                                    or len(bare) > 3 and bare not in NO_COUNT and not _NEAR_COUNT.isdisjoint(cuts((bare,))))
+        bare = word[1:] if word[:1] == "و" else word
+        if behind and word.isascii() and word not in BEFORE_ONE or word == "0" or {word, bare} & (COUNTS | _COUNTING) or _ORDINAL.fullmatch(word):
+            return True
+        return len(bare) > 3 and bare not in BEFORE_ONE and not _NEAR_COUNT.isdisjoint(cuts((bare,)))
 
     def _loose(self, to: int) -> int:
         """The token after a "thousand" that stands a word or two behind the number, when it is not one thousand: "fifty odd thousand", or 0."""
@@ -310,7 +312,7 @@ class _Reader:
         while self.kind(k, False) in ("and", "to", "a", "of"):
             k += 1
         found = self.kind(k, False) in ("scale", "hundred") and _LOOSE.fullmatch(self.copy, self.tokens[to - 1][3], self.tokens[k][2])
-        return k + 1 if found and self._vague(k) else 0
+        return k + 1 if found and self._vague(k, True) else 0
 
     def part(self, i: int) -> Optional[_Part]:
         """One number with its own "thousand" or "million"."""
@@ -424,9 +426,9 @@ class _Reader:
     def _apart(self, more: _Part, joined: bool, comma: bool, value: Optional[Decimal]) -> bool:
         """`more`, a number under a thousand after `value` ("fifty thousand"), is a number of its own: "and ten percent", "and 3 branches"."""
         after = self.after(more.to - 1)
-        if self.percent(more.to - 1) or after in _APART or self._listed(more, joined):
+        if self.percent(more.to - 1) or after in _APART or _OWN_RULE.match(self.copy, self.tokens[more.to - 1][3]) or self._listed(more, joined):
             return True
-        if after in _MANY and value is not None and (value >= 10000 or more.digits and more.value is not None and (joined or more.value < 100)):
+        if after in _MANY and None not in (value, more.value) and (value >= 10000 and more.value < 100 or more.digits and (joined or more.value < 10)):
             return True  # "above fifty thousand and ten employees sign", but "we are two thousand and ten employees"
         if more.digits:
             return comma or more.value is None or more.value % 1 != 0

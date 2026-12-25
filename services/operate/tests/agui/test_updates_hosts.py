@@ -48,7 +48,7 @@ def test_many_spellings_of_one_address_are_one_address_and_another_company_is_se
     hosts = list(spellings(128))
     assert len(set(hosts)) == 128
     statuses = within(5, lambda: {connect(deps, h).status for h in hosts})  # nobody is signed in
-    assert statuses == {500} and set(asked) == {HOST} and deps.updates._lookups.stuck() == len(asked) == 4
+    assert statuses == {500} and set(asked) == {HOST} and deps.updates._connecting.stuck() == len(asked) == 4
     deps.updates.call_seconds = 5
     res = connect(deps, OTHER, "tok-b")
     assert res.status == 200 and len(notes(collect(res)[0])) == 1
@@ -58,10 +58,10 @@ def test_invented_names_that_hang_use_up_no_place_of_an_open_stream(seen):
     deps, _ = seen
     deps.updates.call_seconds = 5
     res = connect(deps, OTHER, "tok-b")
-    deps.updates._lookups._most, deps.updates.call_seconds = 8, SOON
+    deps.updates._connecting._most, deps.updates.call_seconds = 8, SOON
     for i in range(12):
         assert connect(deps, f"made-up-{i}.example.test").status == 500
-    assert deps.updates._lookups.stuck() == 8 and deps.updates._calls.stuck() == 0
+    assert deps.updates._connecting.stuck() == 8 and deps.updates._calls.stuck() == 0
     deps.updates.call_seconds = 5
     assert connect(deps, OTHER, "tok-b").status == 500  # the limit for lookups: nobody new can connect
     assert len(notes(collect(res)[0])) == 1

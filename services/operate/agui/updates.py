@@ -20,6 +20,7 @@ from . import cursor as cursors
 from . import events as ev
 from .alerts import Alerts
 from .calls import BoundedCalls, CallRefused, NotAsked
+from .connects import Connects
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
 from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
@@ -60,6 +61,9 @@ class UpdatesConfig:
     max_events: int = 500
     step_workers: int = 16  # threads that run the steps of async streams; separate from the pool the chat stream uses.
     # More than `max_streams_per_tenant`: the streams of a tenant whose service hangs must not hold them all
+    max_connects_per_tenant: int = 10  # requests to open a stream that are being answered at the same moment, on threads
+    max_connects_total: int = 40  # of their own (`connects.py`): all streams of a company can come back at once, and
+    # one company never takes every place
     call_seconds: float = 2.0  # the longest wait for one answer of the verifier, the authorizer or the audit store
     feed_seconds: float = 5.0  # the same for one read of the feed; above the feed's own `read_seconds`
     page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay
@@ -71,14 +75,17 @@ class UpdatesConfig:
     authorize_failed_count: int = 0  # per process, every `authorize` call that raised (a plain denial is not counted)
     call_refused_count: int = 0  # per process, every call that got no answer in time or was refused at a cap
     given_up_count: int = 0  # per process and stream, every item given up undecided
+    connect_refused_count: int = 0  # per process, every connect refused at its company's share or at the total
     _pool: object = None
     _open: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self):
         self._alerts = Alerts(self.on_alert)
-        # lookups come before any sign-in: whatever hangs there takes no place of a stream
-        self._calls, self._lookups = BoundedCalls(self.step_workers), BoundedCalls(self.step_workers)
+        # what a connect asks has limits of its own: anybody can send one, and whatever hangs there takes no place of an
+        # open stream. A place for every thread that may ask
+        self._calls, self._connecting = BoundedCalls(self.step_workers), BoundedCalls(self.max_connects_per_tenant)
+        self.connects = Connects(self.max_connects_per_tenant, self.max_connects_total)
 
     def acquire(self, key) -> bool:
         """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
@@ -125,10 +132,17 @@ class UpdatesConfig:
                   tenant_id, person, ",".join(screens), minute, count, type(error).__name__)
         self._alerts.send("checks_not_recorded", tenant_id)
 
-    def ask(self, kind: str, tenant_id: str, seconds: float, fn, *args):
+    def connect_refused(self, host: str) -> None:
+        """No place for a connect. Nobody has signed in yet, so the hook is given no name, as in `look_up`."""
+        with self._lock:
+            self.connect_refused_count += 1
+        log.error("agui alert name=connect_refused host=%s", host)
+        self._alerts.send("connect_refused", "")
+
+    def ask(self, kind: str, tenant_id: str, seconds: float, fn, *args, calls: BoundedCalls | None = None):
         """An outside call under a time limit (`calls.py`). `CallRefused` is no answer: nothing may be shown on it."""
         try:
-            return self._calls.run((tenant_id, kind), seconds, fn, *args)
+            return (calls or self._calls).run((tenant_id, kind), seconds, fn, *args)
         except CallRefused:
             with self._lock:
                 self.call_refused_count += 1
@@ -140,7 +154,7 @@ class UpdatesConfig:
         """The tenant of a host. The hook is given no name: the host is whatever a stranger typed, and one alert per
         invented name would use up the alerts of everybody."""
         try:
-            return self._lookups.run((host, "tenant"), self.call_seconds, resolve_tenant, host)
+            return self._connecting.run((host, "tenant"), self.call_seconds, resolve_tenant, host)
         except CallRefused:
             with self._lock:
                 self.call_refused_count += 1
@@ -158,21 +172,23 @@ class UpdatesConfig:
 
 
 class _TimedVerifier:
-    def __init__(self, cfg, verifier):
-        self._cfg, self._verifier = cfg, verifier
+    def __init__(self, cfg, verifier, calls):
+        self._cfg, self._verifier, self._calls = cfg, verifier, calls
         # both or neither: a yes that is not recorded by itself must be counted
         self.counts = all(callable(getattr(verifier, name, None)) for name in ("verify_again", "record_count"))
 
     def verify(self, token: str, tenant_id: str):
-        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, self._verifier.verify, token, tenant_id)
+        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, self._verifier.verify, token, tenant_id,
+                             calls=self._calls)
 
     def verify_again(self, token: str, tenant_id: str):
         again = self._verifier.verify_again if self.counts else self._verifier.verify
-        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, again, token, tenant_id)
+        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, again, token, tenant_id, calls=self._calls)
 
     def record_count(self, p, *args) -> None:
         if self.counts:
-            self._cfg.ask("count", p.tenant_id, self._cfg.call_seconds, self._verifier.record_count, p, *args)
+            self._cfg.ask("count", p.tenant_id, self._cfg.call_seconds, self._verifier.record_count, p, *args,
+                          calls=self._calls)
 
 
 class _Checks:
@@ -210,12 +226,12 @@ class _Checks:
 class _TimedAuditor:
     """The auditor never raises, and a write that takes too long is counted and left behind: it cannot hold a stream."""
 
-    def __init__(self, cfg, auditor):
-        self._cfg, self._auditor = cfg, auditor
+    def __init__(self, cfg, auditor, calls):
+        self._cfg, self._auditor, self._calls = cfg, auditor, calls
 
     def _write(self, tenant_id, write, *args) -> bool:
         try:
-            return self._cfg.ask("audit", tenant_id, self._cfg.call_seconds, write, *args)
+            return self._cfg.ask("audit", tenant_id, self._cfg.call_seconds, write, *args, calls=self._calls)
         except CallRefused:
             return False
 
@@ -241,13 +257,13 @@ def _served(domain: str, host) -> str | None:
     return found[1] if found else None
 
 
-def _timed(cfg, deps: Dependencies) -> Dependencies:
-    """The same dependencies with a time limit on every call the stream makes to them."""
+def _timed(cfg, deps: Dependencies, calls: BoundedCalls) -> Dependencies:
+    """The same dependencies with a time limit on every call made to them, counted in `calls`."""
     def tenant_of(host):
         name = _served(cfg.product_domain, host)
         return cfg.look_up(deps.resolve_tenant, name) if name else None
-    return replace(deps, verifier=_TimedVerifier(cfg, deps.verifier), auditor=_TimedAuditor(cfg, deps.auditor),
-                   resolve_tenant=tenant_of)
+    return replace(deps, verifier=_TimedVerifier(cfg, deps.verifier, calls),
+                   auditor=_TimedAuditor(cfg, deps.auditor, calls), resolve_tenant=tenant_of)
 
 
 def _binding(p, surfaces) -> list:
@@ -328,6 +344,26 @@ def _count_foreign(cfg, tenant_id: str, batch) -> None:
             cfg.tenant_mismatch(tenant_id)
 
 
+def _busy() -> Response:
+    payload = json.dumps({"error": {"code": "rate_limited", "message_key": "errors.rate_limited"}}).encode()
+    return Response(429, (("content-type", "application/json"), ("retry-after", "5")), iter([payload]))
+
+
+async def answer_updates_request(deps: Dependencies, answer, *, method: str, host: str) -> Response:
+    """`answer()`, which is `handle_updates_request` with its arguments, off the event loop and in a place of the
+    company's share. What is refused without asking anybody (method, route off, a host we do not serve) takes none."""
+    cfg = getattr(deps, "updates", None)
+    asks = cfg is not None and method.upper() == "POST" and _domain_ok(cfg.product_domain)
+    company = _served(cfg.product_domain, host) if asks else None
+    if company is None:
+        return answer()
+    res = await cfg.connects.answer(company, answer)
+    if res is None:
+        cfg.connect_refused(company)
+        return _busy()
+    return res
+
+
 def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, host: str, body: bytes,
                            sleep=time.sleep, clock=time.monotonic, max_polls: int | None = None,
                            max_events: int | None = None) -> Response:
@@ -340,7 +376,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
             or not callable(getattr(cfg, "authorize", None)) or not callable(cfg.surface_roles)
             or not _domain_ok(cfg.product_domain)):
         return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
-    deps = _timed(cfg, deps)
+    streaming, deps = _timed(cfg, deps, cfg._calls), _timed(cfg, deps, cfg._connecting)
     try:
         principal = authenticate(deps, headers, host)
         surfaces, cursor = _parse(body)
@@ -363,9 +399,8 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
         return _json_error(exc, locale)
     key = (principal.tenant_id, principal.subject)
     if not cfg.acquire(key):
-        payload = json.dumps({"error": {"code": "rate_limited", "message_key": "errors.rate_limited"}}).encode()
-        return Response(429, (("content-type", "application/json"), ("retry-after", "5")), iter([payload]))
-    gen = _stream(deps, cfg, principal, allowed, start, locale, headers, clock,
+        return _busy()
+    gen = _stream(streaming, cfg, principal, allowed, start, locale, headers, clock,
                   max_polls if max_polls is not None else cfg.max_polls,
                   max_events if max_events is not None else cfg.max_events)
     return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep, cfg.executor))

@@ -8,20 +8,10 @@ import pytest
 
 import test_online
 from services.studio import online
+from services.studio.stand_in_ai import FACTS
 from studio_testlib import REPO
 from test_online import Browser, Provider, make, static  # noqa: F401  (fixtures)
 
-FACTS = {  # question: the value, and the words of the story that say it, in both languages
-    "q_company_name": ("Al Noor Trading", "Al Noor Trading", "النور للتجارة"),
-    "q_country": ("ae", "in Dubai", "في دبي"),
-    "q_sector": ("trading_distribution", "a wholesale company", "نبيع بالجملة"),
-    "q_branches": ("2", "two branches", "لدينا فرعان"),
-    "q_vat_registered": ("true", "We are registered for VAT", "نحن مسجلون في ضريبة القيمة المضافة"),
-    "q_sales_order_threshold": ("75000", "Any sales order above 75,000 needs my approval", "أي طلب بيع فوق 75,000 يحتاج موافقتي"),
-    "q_sales_approver": ("owner", "needs my approval, I'm the owner", "يحتاج موافقتي، فأنا المالك"),
-    "q_reorder_levels": ("true", "We keep a minimum stock for each item", "لكل صنف لدينا حد أدنى للمخزون"),
-    "q_customer_terms": ("45", "Customers pay within 45 days", "ويدفع العملاء خلال 45 يومًا"),
-}
 STORY = {lang: json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]["exampleText"] for lang in ("en", "ar")}
 
 

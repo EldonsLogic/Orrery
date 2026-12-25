@@ -347,7 +347,7 @@ def test_an_outage_of_the_provider_does_not_take_the_demo_down(host, capsys, err
     host.says = getattr(host, error)
     assert online.create_app()
     said = events(capsys)
-    assert {"event": "ai_unchecked", "type": error}.items() <= said[0].items() and said[1]["event"] == "started" and said[1]["ai"] is True
+    assert {"event": "ai_unchecked", "type": error}.items() <= said[0].items() and [x["event"] for x in said[1:]] == ["rehearsed", "started"] and said[2]["ai"] is True
     assert "sk-" not in json.dumps(said)
 
 
@@ -516,53 +516,109 @@ def test_a_message_and_a_question_are_charged_to_the_address_they_came_from_toda
 
 # ------------------------------------------------------------------ a room full of judges sends at one moment
 class Room:
-    """A provider that takes a moment for each message and remembers the most money that was set aside at once."""
-    def __init__(self, seconds=1.5):
-        self.ai, self.seconds, self.app, self.most, self.inside, self.waited = Provider(), seconds, None, 0, 0, 0
+    """A provider that keeps every message until `open` is set, so that a slow machine changes nothing in who waits for whom."""
+    def __init__(self):
+        self.ai, self.app, self.most, self.inside, self.open = Provider(), None, 0, 0, threading.Event()
         self._lock = threading.Lock()
 
     def __call__(self, *request):
         with self._lock:
             self.inside += 1
             self.most = max(self.most, self.app.store.spent())
-        time.sleep(self.seconds)
-        self.waited = max(self.waited, sum(w.waits for w in self.app.spaces._line._line))
+        assert self.open.wait(120)
         return self.ai(*request)
 
+    def waiting(self) -> int:
+        return sum(w.waits for w in self.app.spaces._line._line)
 
-def together(judges, text=STORY):
-    said = [None] * len(judges)
+
+def together(judges, settled, room):
+    """All send at the same moment, and nobody is let go before `settled(answered)` holds. The answers, and how many came before that."""
+    said, begin = [None] * len(judges), threading.Barrier(len(judges))
 
     def go(i):
-        said[i] = judges[i].send(text)
+        begin.wait(60)
+        said[i] = judges[i].send(STORY)
     threads = [threading.Thread(target=go, args=(i,)) for i in range(len(judges))]
     for t in threads:
         t.start()
+    until, answered = time.monotonic() + 60, 0
+    while not settled(answered) and time.monotonic() < until:
+        time.sleep(0.01)
+        answered = sum(r is not None for r in said)
+    early = [room.inside, room.waiting(), answered]
+    room.open.set()
     for t in threads:
         t.join(60)
-    return said
+    return said, early
 
 
 def one_by_one(r) -> bool:
     return "one question at a time" in "".join(json.loads(x[6:]).get("delta", "") for x in r.raw.decode().splitlines() if x.startswith("data: "))
 
 
-def test_ten_judges_behind_one_address_who_send_at_the_same_moment_are_all_read(make):
-    room = Room()
-    app = room.app = make(room)
-    said = together([Browser(app).sign_in() for _ in range(10)])
+@pytest.fixture()
+def room(make, monkeypatch):
+    monkeypatch.setattr(pace, "LINE_SECONDS", 600.0)  # the end of the wait has a test of its own
+    found = Room()
+    found.app = make(found)
+    yield found
+    found.open.set()
+
+
+def test_ten_judges_behind_one_address_who_send_at_the_same_moment_are_all_read(room):
+    app = room.app
+    said, early = together([Browser(app).sign_in() for _ in range(10)], lambda answered: room.inside + room.waiting() + answered == 10, room)
+    assert early == [6, 4, 0]  # six at once, four in the line, and nobody was turned away
     assert [r.status for r in said] == [200] * 10 and not any(map(one_by_one, said)) and room.inside == 10
-    assert room.waited == 4  # six at once, and nobody else was turned away
     assert room.most <= app.store.limits.source_micro_usd  # the share of the address holds at every moment
     assert not app.pace._inside and not app.spaces._line._line
 
 
-def test_who_waits_is_bounded_and_the_rest_hear_at_once(make, monkeypatch):
+def test_who_waits_is_bounded_and_the_rest_hear_at_once(room, monkeypatch):
     monkeypatch.setattr(pace, "LINE_ADDRESS", 2)
-    room = Room()
-    app = room.app = make(room)
-    said = together([Browser(app).sign_in() for _ in range(10)])
-    assert room.inside == 8 and sum(map(one_by_one, said)) == 2
+    said, early = together([Browser(room.app).sign_in() for _ in range(10)], lambda answered: room.inside + room.waiting() + answered == 10, room)
+    assert early == [6, 2, 2]  # the two who are over the bound had their answer while all the others still waited
+    assert room.inside == 8 and sum(map(one_by_one, said)) == 2 and [r.status for r in said] == [200] * 10
+
+
+@pytest.mark.parametrize("addresses,bound", [(1, "LINE_ADDRESS"), (4, "LINE_ALL")])
+def test_the_bound_of_the_line_holds_when_all_come_at_the_same_moment(addresses, bound):
+    """The first one is held inside the look at the money until everybody else stands at the door."""
+    line, most, crowd = pace.Line(), getattr(pace, bound), 24
+    first, go, counts, refused = threading.Event(), threading.Event(), [], []
+
+    def attempt(_turn):
+        counts.append(sum(w.waits for w in line._line))
+        first.set()
+        assert go.wait(60)
+        raise online.SpendRefused("source", soon=True)
+    left = []
+
+    def come(i):
+        try:
+            line.hold(f"address {i % addresses}", attempt, lambda: bool(left))
+        except online.SpendRefused:
+            refused.append(i)
+        except pace.Gone:
+            pass
+    threads = [threading.Thread(target=come, args=(i,)) for i in range(crowd)]
+    for t in threads:
+        t.start()
+    assert first.wait(10)
+    go.set()
+    until = time.monotonic() + 60
+    while len(refused) + sum(w.waits for w in line._line) < crowd and time.monotonic() < until:
+        time.sleep(0.01)
+    with line._moved:
+        waiting = [w.address for w in line._line if w.waits]
+        assert len(waiting) == most == crowd - len(refused) and max(counts) <= most
+        assert max(map(waiting.count, waiting)) <= pace.LINE_ADDRESS
+        left.append(True)
+    line.moved()
+    for t in threads:
+        t.join(10)
+    assert not line._line
 
 
 def test_an_address_that_used_up_its_share_hears_so_at_once_and_a_founder_too(make, monkeypatch):

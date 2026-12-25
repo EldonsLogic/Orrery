@@ -85,6 +85,8 @@ WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in ("en", "ar")}
 
 def log(event: str, **fields) -> None:
     """Event names, counts and error types only: never a message, name, code, cookie or passcode."""
+    if getattr(_request, "rehearsal", False):  # no judge did this (rehearsal.py, which logs what came of it)
+        return
     print(json.dumps({"t": int(time.time()), "event": event, **fields}), file=sys.stderr, flush=True)
 
 
@@ -1101,9 +1103,12 @@ def create_app() -> App:
         if good is None:  # their outage, not our mistake: the interview goes on without the AI until they are back
             log("ai_unchecked", type=why)
         send = transport(client, anthropic)
+    if time.time() < end_of(env["DEMO_END_DAY"]):  # afterwards nobody signs in
+        from .rehearsal import rehearse  # it imports this module
+        log("rehearsed", **rehearse(Path(env["DEMO_STATIC"])))
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], end_day=env["DEMO_END_DAY"],
               store=Store(env["DEMO_DB"], Limits()), static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
               alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background)
-    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
+    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, ai_stand_in=bool(send and env.get("ANTHROPIC_BASE_URL")), alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
         spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

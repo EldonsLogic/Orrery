@@ -969,7 +969,7 @@
     "bar": {
       "real": "Your real company: build not started",
       "practice": "Practice company: built and tested",
-      "practiceLater": "Practice company: built and tested as soon as you approve this plan",
+      "practiceLater": "Practice company: we build it and test it once you approve this plan",
       "open": "Open it"
     },
     "title": "Business blueprint",

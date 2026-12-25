@@ -20,5 +20,6 @@
 1. Download the file from the source above and compare it with `public_suffix_list.dat` at the commit it names.
 2. Replace the file and, if it changed, the licence text. Change `LIST_SHA256` in `../registered_domain.py` and the version, commit, date and hash in the table above, in one reviewed pull request.
 3. Run `python3 -m pytest connectors/email/tests/test_registered_domain.py`. Read the changes to `sa`, `ae`, `eg` and `qa`.
+4. Compare the registered domain of every stored sender domain under the old and the new copy. Where it changes, that company must publish its code at the new place before the release; until then its next check would fail and stop its mail.
 
 When: before a real email provider is connected, with every release that touches this connector, and at once when a company's real domain is refused as an unknown ending. An old copy is safe but strict: a new ending is refused, and companies under a new shared ending cannot prove their domain until the list is renewed.

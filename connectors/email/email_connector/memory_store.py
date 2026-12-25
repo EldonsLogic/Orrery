@@ -85,17 +85,20 @@ class MemoryStore:
         """Write a checked sender domain and its audit ``row`` in one atomic step; at most one company has a name.
 
         Another company that has the name ``verified`` keeps it: nothing is written but an alert (EML-019), and the
-        answer is False. If that company is in ``gone``, its record fails in this same step instead.
+        answer is False. The companies in ``gone`` have lost the registered domain: all their names under it fail in
+        this same step, so they cannot stop a new owner or go on sending.
         """
         with self._lock:
             self._check("domains")
             self._check("audit")
-            holders = [k for k, other in self.domains.items() if k[0] != key[0] and record["state"] == "verified"
-                       and other["domain"] == record["domain"] and other["state"] == "verified"]
-            if any(tenant not in gone for tenant, _ in holders):
+            others = [(k, other) for k, other in self.domains.items() if k[0] != key[0]
+                      and other["state"] == record["state"] == "verified"]
+            if any(other["domain"] == record["domain"] and tenant not in gone for (tenant, _), other in others):
                 self.audit.append(dict(row, code="EML-019", alert=True))
                 return False
-            for tenant, ref in holders:
+            lost = [k for k, other in others if k[0] in gone and (
+                other["domain"] == record["domain"] or other.get("warmupDomain") == record["warmupDomain"])]
+            for tenant, ref in lost:
                 self.domains[(tenant, ref)] = dict(self.domains[(tenant, ref)], state="failed")
                 self.audit.append(dict(row, tenantId=tenant, domainRef=ref, code="domain_moved", alert=True))
             self.domains[key] = record

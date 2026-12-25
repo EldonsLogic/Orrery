@@ -77,9 +77,9 @@ One message to one recipient counts as one. Just before each provider call, the 
 - The typed name is untrusted: `clean_name` puts right only capital letters, spaces around the name and one dot at the end, and refuses the rest with a reason. `sender_domain_labels.json` has the words for each reason in English and Arabic. ASCII look-alikes (`examp1e.com`) cannot be told from real names; the proof is what stops a domain of somebody else.
 - `registered_domain` uses a pinned copy of the public suffix list ([provenance](email_connector/suffix_list/PROVENANCE.md): source, licence MPL-2.0, how it is renewed). A missing or changed copy and an ending that is not on the list are refused. Sending does not read the list, so a broken copy stops no invoice.
 - `verified` needs the tenant's own code among the TXT values and every mail check of the contract. A domain that was never verified stays `pending`; one that no longer passes is `failed` with an alert, and its mail is refused (`EML-003`), invoices too. An outage or an answer in another shape changes nothing.
-- `EML-019` is told only after the tenant's own code was found, and names nobody. A holder whose code is no longer published loses the domain in the same step, with an alert.
+- `EML-019` is told only after the tenant's own code was found, and names nobody. A holder whose code is no longer published loses all its names under the registered domain in the step that verifies the new company, with an alert.
 - **The port.** `dns.read(domain, code_name)` returns `{"txt": [values at code_name], "checks": {the contract's checks}}` or raises. The real reader must ask the servers that answer for the domain, not a cache: with an old answer a company that sold its domain could take it back for a while. It must join the parts of a long TXT value, and take SPF and DKIM from what the tenant's provider expects.
-- A new domain starts at the contract's 50 marketing mails a day (a placeholder, Q-729) or takes the lowest numbers that the tenant's names under the same registered domain have. A domain that comes back keeps its numbers.
+- A new domain starts at the contract's 50 marketing mails a day (a placeholder, Q-729) or takes the lowest numbers that the tenant's names under the same registered domain have. A domain that comes back never gets a higher number than it had.
 
 
 ## Webhook receiver (`email_connector/webhook.py`, `receive_webhook`)
@@ -131,7 +131,7 @@ From the contract: the sync of the suppression list to the provider (section 7; 
 
 Contract 0.2.0 ([ADR-0158](../../docs/decisions/ADR-0158-email-contract-0-2-0-limits-and-webhook-corrections.md), Proposed) holds the answers to Q-939 to Q-944 and the corrections of section 5 (Q-973). Answered on Eldon's side, on Eldon's general word; partner: pending. The placeholders of Q-729 stay until a provider is connected.
 
-For sender domains ([ADR-0163](../../docs/decisions/ADR-0163-sender-domain-proved-at-the-registered-domain.md) Proposed, Q-976 open): the job that repeats each check (a sold domain is noticed only at the next check, and stored domains must be checked again after a renewal of the list), a limit on checks for each tenant, removing a domain, and the pages where a person does all this. The JSON schema itself still accepts `com.sa`; `clean_name` refuses it.
+For sender domains ([ADR-0163](../../docs/decisions/ADR-0163-sender-domain-proved-at-the-registered-domain.md) Proposed, Q-976 open): the job that repeats each check (a sold domain is noticed only at the next check; it should ask again before a verified domain fails, as that stops invoices too), a limit on checks for each tenant, removing a domain, and the pages where a person does all this. The JSON schema itself still accepts `com.sa`; `clean_name` refuses it.
 
 The per-second rate has no part for invoices, so a running campaign can make an invoice wait a moment (`EML-007`, send again).
 

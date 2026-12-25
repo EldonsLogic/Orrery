@@ -3,7 +3,7 @@
 Status: Proposed
 Owner: eldon
 Approved by: pending on both sides (Eldon and the partner). Tier 3 (a contract and tenant separation): needs a security review by a different model (RULES 42).
-Diff: the pull request that adds this file, on top of [PR #1051](https://github.com/EldonsLogic/Orrery/pull/1051)
+Diff: [PR #1070](https://github.com/EldonsLogic/Orrery/pull/1070), on top of [PR #1051](https://github.com/EldonsLogic/Orrery/pull/1051)
 
 ## Context
 [ADR-0081](ADR-0081-email-sending-connector.md) and [ADR-0158](ADR-0158-email-contract-0-2-0-limits-and-webhook-corrections.md) (both Proposed) say that a company sends from its own domain, that one company has each sender domain (`EML-019`), and that subdomains of one registered domain share a warm-up. Three things were open:
@@ -20,7 +20,7 @@ Contract 0.3.0, section 4, and the connector:
 1. **The list.** A pinned, unchanged copy with its hash, licence and [provenance](../../connectors/email/email_connector/suffix_list/PROVENANCE.md). Both parts count, the public endings and the private ones (`sa.com`). A missing or changed copy refuses every new name and every check; domains that are verified already go on sending. An ending that is not on the list is refused, although the list's own default would accept it.
 2. **The name is untrusted text.** Taken is a plain ASCII domain name. Refused, each with words that say what to do, are addresses, URLs, IP addresses, endings alone, too long names and letters outside ASCII. Names in Arabic letters are taken in their `xn--` form; an `xn--` label in any other script is refused, because Cyrillic, Greek or Persian letters can copy another name.
 3. **The proof is a code at the registered domain.** Each company gets one random code for each registered domain and publishes it as a TXT record at `_seshna-check.<registered domain>`, also when it sends from a subdomain. The owner of the domain therefore agrees to each company. Strangers on one shared domain cannot both send from it; a group with two companies can.
-4. **`EML-019` after the proof.** Only a company whose own code was found hears that the domain is taken, and never by whom. If the holder's code is gone (the domain was sold), the holder's record fails and the new company gets the domain, in one step, with an alert.
+4. **`EML-019` after the proof.** Only a company whose own code was found hears that the domain is taken, and never by whom. If the holder's code is gone (the domain was sold), all names the holder has under the registered domain fail in the step that verifies the new company, with an alert.
 5. **DNS stays behind a port.** This slice reads no DNS. The port answers with the TXT values and the results for SPF, DKIM and DMARC; an answer that fails or has another shape changes nothing.
 
 ## Open points (founders, Q-976)
@@ -37,7 +37,7 @@ The code does the stricter thing until they are answered:
 - Refusing the second company under one registered domain always: Q-944 allows it, for a group with two companies.
 
 ## Consequences
-- The copy must be renewed (steps and moments in the provenance file). An old copy is strict, not open: a new ending is refused. After a renewal, the stored domains are checked again, since an ending that moved also moves the shared warm-up.
+- The copy must be renewed (steps and moments in the provenance file). An old copy is strict, not open: a new ending is refused. If a new copy changes which domain is the registered one for a stored name, that company needs its code at the new place first; the provenance file has the step.
 - A company that controls only a subdomain needs the owner of the domain to add one record.
 - Two companies whose owner let both in can still hurt each other at a mailbox provider. That is the owner's choice; each has its own count.
 - Left: the real DNS reader, the job that repeats the check, and the list in "Not yet built" of `connectors/email/README.md`.

@@ -142,8 +142,8 @@ def _mail_ready(checks):
             and dmarc["aligned"])
 
 
-def _first_warmup(store, tenant, registered):
-    """The lowest numbers the company's names under this registered domain have, else the start (Q-944)."""
+def _warmup(store, tenant, registered):
+    """The lowest numbers the company's names under this registered domain have, this one included, else the start."""
     known = [row["warmup"] for (owner, _), row in store.items("domains")
              if owner == tenant and row.get("warmupDomain") == registered and "warmup" in row]
     return dict(min(known, key=lambda warmup: warmup["marketingDailyCap"], default=START_WARMUP))
@@ -154,7 +154,7 @@ def check_domain(store, dns, tenant, user, ref, now):
     """Read DNS now and set the state: ``verified`` with this company's code and every mail check, else not.
 
     ``EML-019`` is told only to a company that has proved the domain. A holder whose own code is no longer published
-    has lost the domain (it was sold): it fails in the same step and the new company gets it.
+    has lost the domain (it was sold): its names there fail in the same step and the new company gets the name.
     """
     _only_admin(store, tenant, user)
     old = store.get("domains", (tenant, ref))
@@ -166,15 +166,12 @@ def check_domain(store, dns, tenant, user, ref, now):
     reason = "no_code" if code not in published else "verified" if _mail_ready(checks) else "mail_checks"
     record = dict(old, checks=checks, checkedAt=_time(now))
     if reason == "verified":
-        record.update(state="verified", warmupDomain=registered,
-                      warmup=old.get("warmup") or _first_warmup(store, tenant, registered))
+        record.update(state="verified", warmupDomain=registered, warmup=_warmup(store, tenant, registered))
     elif old["state"] != "pending":
         record["state"] = "failed"
-    gone = set()  # companies that have a code for this registered domain, and it is no longer there
-    for (owner, _), row in store.items("domains"):
-        theirs = store.get("domain_codes", (owner, registered)) if row.get("domain") == name else None
-        if theirs is not None and CODE_VALUE % theirs not in published:
-            gone.add(owner)
+    # companies that have a code for this registered domain, and it is no longer there
+    gone = {owner for (owner, at), theirs in store.items("domain_codes")
+            if at == registered and CODE_VALUE % theirs not in published}
     row = {"event": "email.sender_domain", "tenantId": tenant, "domainRef": ref, "code": record["state"],
            "alert": record["state"] == "failed"}
     if not store.settle_domain((tenant, ref), record, gone, row):

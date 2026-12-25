@@ -70,7 +70,8 @@ class World:
 
     def publish(self, typed=NEWS, tenant=T):
         record = self.name(typed, tenant)["publish"]
-        self.dns.txt.setdefault(record["name"], []).append(record["value"])
+        values = self.dns.txt.setdefault(record["name"], [])
+        values += [] if record["value"] in values else [record["value"]]
 
     def verified(self, typed=NEWS, tenant=T):
         self.publish(typed, tenant)
@@ -106,7 +107,7 @@ REFUSED = {
                      "example.com..", "-a.example.com", "a-.example.com", "a_b.example.com", "*.example.com",
                      "news example.com", "example.com\nevil.com", "exa\x00mple.com", "a" * 64 + ".com", "example.com,b.com",
                      "[1.2.3.4]", "%65xample.com", "xn--example-.com", "xn--.com"],
-    "too_long": [".".join(["a" * 60] * 4) + ".com", "a" * 100000],
+    "too_long": [".".join(["a" * 60] * 5) + ".com", "a" * 100000],
     "whole_address": ["https://example.com", "example.com/news", "hello@example.com", "example.com:25", "::1", "[2001:db8::1]"],
     "ip_address": ["192.168.1.1", "10.0.0.1.", "127.1", "example.1"],
     "other_letters": ["ex\u0430mple.com", "\u0645\u062b\u0627\u0644.com", "example\u3002com", "\uff45xample.com", "e\u200bxample.com",
@@ -115,7 +116,9 @@ REFUSED = {
                    "xn--99999999999.com", "news." + FAR + ".com.sa",
                    "xn--" + "\u0627\u0644\u0631\u0627\u062c\u062d\u06cc".encode("punycode").decode() + ".com",  # Persian yeh
                    "xn--" + "\u0645a".encode("punycode").decode() + ".com", "xn--" + "1\u0645".encode("punycode").decode() + ".com",
-                   "xn--" + "\u0645\u064e\u062b".encode("punycode").decode() + ".com"],  # a vowel mark
+                   "xn--" + "\u0645\u064e\u062b".encode("punycode").decode() + ".com",  # a vowel mark
+                   "zz--" + "\u0645\u062b\u0627\u0644".encode("punycode").decode() + ".com",
+                   "xn---" + "\u0645\u062b\u0627\u0644".encode("punycode").decode() + ".com"],  # a second spelling of one name
     "unknown_ending": ["example.test", "example.con", "example.com.saa", "server.local", "example.example"],
     "ending_only": ["com.sa", "co.uk", "COM.SA.", "com.eg", "sa.com", "test.ck", "github.io"],
 }
@@ -216,7 +219,7 @@ def malformed():
         yield {"txt": [], "checks": dict(GOOD, **{key: value})}
 
 
-@pytest.mark.parametrize("answer", malformed(), ids=repr)
+@pytest.mark.parametrize("answer", list(malformed()), ids=repr)
 def test_an_answer_that_fails_or_has_another_shape_changes_nothing(w, answer):
     w.verified()
     before = copy.deepcopy((w.store.domains, w.store.audit))
@@ -290,11 +293,45 @@ def test_a_domain_that_was_sold_moves_to_the_company_its_owner_names_now(w):
     assert w.check() == ("EML-019", "taken")
 
 
+def test_the_old_company_loses_every_name_under_the_sold_domain_and_nothing_else(w):
+    for name in ("a.example.com.sa", "b.example.com.sa", "a.example.com.eg"):
+        w.verified(name)
+    third = "t_third"
+    w.store.users[(third, "usr_admin")] = {"human": True, "isAdmin": True}
+    w.verified("c.example.com.sa", third)
+    old = w.name()["publish"]["value"]
+    w.publish(tenant=OTHER)
+    w.dns.txt["_seshna-check.example.com.sa"].remove(old)
+    w.dns.checks[NEWS] = dict(GOOD, spf="fail")
+    assert w.check(tenant=OTHER) == ("pending", "mail_checks")  # not verified yet: nobody else's record is touched
+    assert w.state("a.example.com.sa") == "verified"
+    w.dns.checks.clear()
+    assert w.check(tenant=OTHER) == ("verified", "verified")
+    assert [w.state(n) for n in ("a.example.com.sa", "b.example.com.sa", "a.example.com.eg")] == ["failed", "failed", "verified"]
+    assert w.state("c.example.com.sa", third) == "verified"  # its code is still there
+    assert [r["tenantId"] for r in w.store.audit if r["code"] == "domain_moved"] == [T, T]
+
+
+def test_a_holder_from_an_older_copy_of_the_list_still_keeps_its_name(w):
+    w.verified()["warmupDomain"] = NEWS  # as an older copy of the list said
+    code = w.store.domain_codes.pop((T, "example.com.sa"))
+    w.dns.txt.clear()
+    w.publish(tenant=OTHER)
+    assert w.check(tenant=OTHER) == ("EML-019", "taken")
+    w.store.domain_codes[(T, "example.com.sa")] = code  # now it has a code for the new place, and that is not published
+    assert w.check(tenant=OTHER) == ("verified", "verified") and w.state() == "failed"
+
+
 def test_a_holder_whose_code_is_lost_in_our_store_keeps_the_domain(w):
     w.verified()
     w.publish(tenant=OTHER)
     del w.store.domain_codes[(T, "example.com.sa")]
     assert w.check(tenant=OTHER) == ("EML-019", "taken")
+
+
+def test_a_company_is_not_kept_out_by_its_own_older_record(w):
+    w.store.domains[(T, "dom_old")] = dict(w.verified(), domainId="dom_old")
+    assert w.check() == ("verified", "verified") and w.store.audit[-1]["code"] == "verified"
 
 
 def test_of_many_checks_at_once_one_company_gets_the_domain(w):

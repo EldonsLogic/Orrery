@@ -44,7 +44,7 @@
     "warmupDomain is the registrable parent of domain (or domain itself), written by platform code at verification, never typed; the sender domains of one tenant with the same warmupDomain share one count, and the lowest marketingDailyCap among them holds; a warmupDomain that is not the domain or a parent of it refuses marketing",
     "the domain of a sender_domain is typed by a human user of the tenant whose role has isAdmin and is refused unless it is a name below an ending of the pinned public suffix list; an xn-- label holds Arabic letters, digits and hyphens only; a list that is missing or changed refuses every name and every check (section 4)",
     "a sender_domain becomes verified only when the TXT records at _seshna-check.<registered domain> hold the tenant's own code for that registered domain and every check passes; an answer that cannot be read changes nothing (section 4)",
-    "a domain that is verified for one tenant is refused for another tenant (EML-019), which is told so only after its own code was found; if the code of the first tenant is no longer published, the record of the first tenant fails in the same step and the domain moves"
+    "a domain that is verified for one tenant is refused for another tenant (EML-019), which is told so only after its own code was found; if the code of the first tenant is no longer published, every record of the first tenant under the registered domain fails in the step that verifies the other tenant"
   ],
   "type": "object",
   "required": ["kind", "tenantId"],

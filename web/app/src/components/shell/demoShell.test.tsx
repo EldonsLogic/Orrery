@@ -30,6 +30,7 @@ import { DocumentTemplatesScreen } from '../settings/documents/DocumentTemplates
 import { Providers } from '../Providers';
 import AskPage from '../../app/(app)/ask/page';
 import RemindersPage from '../../app/(app)/reminders/page';
+import { AppShell } from './AppShell';
 import { GroupNotice } from './GroupNotice';
 import { SessionProvider } from './SessionProvider';
 import { SideNav } from './SideNav';
@@ -170,6 +171,12 @@ describe('menu', () => {
       '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/branding/', '/settings/documents/',
       '/records/customer/', '/records/item/', '/records/sales_order/', '/records/sales_invoice/',
     ]);
+    for (const at of ['/home/', '/records/', '/reports/', '/departments/sales/']) {
+      path.now = at;
+      await mount(<Providers initialLocale="en"><SessionProvider initial={session}><AppShell>{null}</AppShell></SessionProvider></Providers>);
+      const dock = host.querySelector(`nav[aria-label="${messages.en.shell.dock.label}"] a`);
+      expect(dock?.getAttribute('href')?.replace(/\/?$/, '/'), at).toBe('/chat/'); // Ask is a page of the demo only
+    }
   });
 });
 

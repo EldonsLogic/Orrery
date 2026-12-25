@@ -107,7 +107,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   const undecided = !settled && !isApproved;
   const mine = status.kind === 'done' || view.blockers.some((b) => b.key === 'already_decided');
   const mayDecide = status.kind !== 'done' && view.decisions.some((d) => d.allowed);
-  const canDraft = !!draftNote && undecided && mayDecide;
+  const canDraft = !!draftNote && undecided && !stale && status.kind !== 'done' && view.decisions.some((d) => d.key === 'approve' && d.allowed);
   const closed = settled !== null && !mayDecide;
   const next = isApproved && !mayDecide ? approved : null; // a second owner may still decide on an approved plan
   const [sent, setSent] = useState<DecisionKey | null>(null); // the choice on the form may move on after a refusal

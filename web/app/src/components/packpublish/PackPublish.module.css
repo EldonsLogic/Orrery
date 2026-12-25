@@ -1,14 +1,43 @@
+/* Staff pack publishing (WEB-050, design WEB-029). Foundation roles only; logical properties, no shadows. */
 .screen {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 2);
+  gap: var(--space-2);
   min-inline-size: 0;
+  max-inline-size: 72rem;
+}
+
+/* The explanation carries the two-person rule: close under the title, in full text colour. */
+.screen > p {
+  margin: 0;
+  max-inline-size: var(--measure);
+  color: var(--color-text);
 }
 
 .screen h1,
 .detail h2,
 .block h3 {
   margin: 0;
+}
+
+.detail h2 {
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+.block h3 {
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .detail h2 {
+  line-height: var(--text-h2-line-ar);
+}
+
+:lang(ar) .block h3 {
+  line-height: var(--text-h3-line-ar);
 }
 
 .layout {
@@ -28,8 +57,14 @@
   min-inline-size: 0;
 }
 
+/* Room between the parts of a draft, so evidence, changes, sign-offs and publishing read as four steps. */
+.detail {
+  gap: var(--space-3);
+  container-type: inline-size;
+}
+
 .block {
-  gap: var(--space-unit);
+  gap: var(--space-1);
 }
 
 .layout[data-selected='true'] .listPane,
@@ -73,18 +108,22 @@
   color: var(--color-text);
   font: inherit;
   text-align: start;
-  border: 1px solid color-mix(in srgb, var(--color-text) 20%, transparent);
-  border-radius: var(--radius-control);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
-.item:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+@media (hover: hover) {
+  .item:hover {
+    background: var(--state-hover);
+  }
 }
 
+/* The open draft: a tint and a thick start edge, which also shows without colour. */
 .item[aria-current='true'] {
+  background: var(--state-selected);
   border-color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary);
+  border-inline-start-width: var(--space-0_5);
 }
 
 .item:focus-visible {
@@ -135,7 +174,7 @@
 }
 
 .facts dt {
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
+  color: var(--color-text-muted);
 }
 
 .facts dd {
@@ -144,9 +183,11 @@
 }
 
 .tableWrap {
+  position: relative;
   overflow-x: auto;
-  border: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
-  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
 }
 
 .table {
@@ -158,14 +199,38 @@
 .table td {
   padding: var(--space-unit) calc(var(--space-unit) * 1.5);
   text-align: start;
-  border-block-end: 1px solid color-mix(in srgb, var(--color-text) 12%, transparent);
+  border-block-end: var(--hairline);
   vertical-align: top;
+}
+
+.table td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A value breaks between words, and inside one only when the word alone is wider than its place. */
+.table .code {
+  overflow-wrap: break-word;
+}
+
+/* Wide: fixed columns, so a long value wraps in its column and After and Kind stay in view above the sign buttons. */
+@container (width >= 36rem) {
+  .table {
+    table-layout: fixed;
+  }
+
+  .table thead th:first-child {
+    inline-size: 36%;
+  }
+
+  .table thead th:last-child {
+    inline-size: 7.25rem;
+  }
 }
 
 .table thead th {
   font-size: var(--text-small-size);
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
-  background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface));
+  color: var(--color-text-muted);
+  font-weight: var(--text-label-weight);
 }
 
 .table tbody tr:last-child td,
@@ -181,6 +246,53 @@
 .after {
   color: color-mix(in srgb, var(--color-success) 80%, var(--color-text));
   font-weight: var(--text-h3-weight);
+}
+
+/* Narrow: the field takes its own line, then Before and After share one under their headers, then the kind.
+   The Field and Kind headers stay for screen readers; the name and the badge say what they are. */
+@container (width < 36rem) {
+  .table,
+  .table thead,
+  .table tbody {
+    display: block;
+  }
+
+  .table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-block-end: var(--hairline);
+  }
+
+  .table tbody tr:last-child {
+    border-block-end: 0;
+  }
+
+  .table th,
+  .table td {
+    min-inline-size: 0;
+    border-block-end: 0;
+  }
+
+  .table tbody th {
+    grid-column: 1 / -1;
+    padding-block-end: 0;
+  }
+
+  .table tbody td:last-child {
+    grid-column: 1 / -1;
+    padding-block-start: 0;
+  }
+
+  .table thead th:first-child,
+  .table thead th:last-child {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .slots {
@@ -199,8 +311,8 @@
   gap: var(--space-unit);
   padding: calc(var(--space-unit) * 2);
   background: var(--color-surface);
-  border: 1px solid color-mix(in srgb, var(--color-text) 20%, transparent);
-  border-radius: var(--radius-card);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
 }
 
 .slot[data-done='true'] {
@@ -211,17 +323,24 @@
   font-weight: var(--text-h3-weight);
 }
 
+/* One panel, a hairline between the pieces of evidence. */
 .evidence {
   margin: 0;
-  padding-inline-start: calc(var(--space-unit) * 3);
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-unit) / 2);
+  padding: 0;
+  list-style: none;
+  background: var(--color-surface);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
 }
 
 .evItem {
   display: flex;
   flex-direction: column;
+  padding: var(--space-1) var(--space-1_5);
+}
+
+.evItem + .evItem {
+  border-block-start: var(--hairline);
 }
 
 .buttons {
@@ -232,6 +351,6 @@
 
 .why {
   margin: 0;
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
+  color: var(--color-text);
   font-size: var(--text-small-size);
 }

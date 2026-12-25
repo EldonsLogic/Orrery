@@ -61,6 +61,9 @@ describe('records list', () => {
     expect(paged).toMatch(/>1–2<\/bdi> of 6/);
     expect(paged).toMatch(/<nav[^>]*aria-label="Pages"/);
   });
+  it('marks the link a held table follows when a row is clicked', () => {
+    expect(render('en', <RecordList data={D} entityId="sales_order" caller={owner} />)).toMatch(/<a [^>]*data-row-link="true"[^>]*>SO-/);
+  });
   it('has empty states with a way out', () => {
     const none = render('en', <RecordList data={D} entityId="sales_order" caller={owner} initialQuery={{ search: 'zzz' }} />);
     expect(none).toContain('No records match');
@@ -162,7 +165,7 @@ describe('review fixes: copyable ids, encoded links, drops', () => {
     expect(form).toMatch(/<bdi dir="ltr" class="[^"]*">SO-00002<\/bdi>/);
   });
   it('layers the sticky header above in-row links, with no container-query gap at 36rem (PR 376 review M1, Low 3)', () => {
-    expect(css('../../ui/Table.module.css')).toMatch(/thead \.cell \{[^}]*z-index: 2/);
+    expect(css('../../ui/Table.module.css')).toMatch(/thead \.cell \{[^}]*z-index: 3/);
     const sheet = css('Records.module.css');
     expect(sheet).not.toMatch(/35\.99rem/);
     expect(sheet).toMatch(/@container \(width < 36rem\)/);

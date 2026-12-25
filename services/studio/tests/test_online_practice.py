@@ -541,6 +541,19 @@ def test_companies_made_ahead_let_the_approvals_of_the_room_go_first(jobs, built
     assert len(built) == 1
 
 
+def test_a_judge_whose_page_stopped_asking_is_told_to_try_again(jobs):
+    """While a page asks again by itself it shows a line of its own. The service's sentence is read when the page has stopped."""
+    b, ahead = jobs
+    b.app._making._takes = 60.0
+    with b.app._making.mine(sid(b)):
+        said = b.call("GET", PATH)
+    assert refused(said, 429, "busy") and said.json["error"]["making"] is True
+    message = said.json["error"]["message"]
+    assert "still being prepared" in message["en"] and "شركتك التجريبية" in message["ar"]
+    assert "try again" in message["en"] and "حاول مرة أخرى" in message["ar"]
+    assert "by itself" not in message["en"] and "وحدها" not in message["ar"]
+
+
 def test_what_was_waited_for_approvals_is_not_taken_for_the_time_a_company_needs():
     now, asked = [100.0], []
     line = online_practice.Ahead(clock=lambda: now[0])

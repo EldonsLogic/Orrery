@@ -25,6 +25,7 @@ The merge of #1081 at e6a1e76b: 527 of 528 touched tests passed. The red one com
 
 ## Decisions
 - Nothing is shared between judges. What is remembered across spaces is a digest that a contract schema accepted, never a plan or a word of it. A memory by the content of the plan was left out: all judges of the load run tell the same story, so it would only have made the test look fast.
+- The service's sentence for `"making": true` is read when a page has stopped asking, so it says "try again" (review of #1083). While the page asks, it shows its own line.
 - The waiting limits stay, and so does the load run's own limit of 30 seconds for a page that is only busy.
 - The two last places of the twelve are for addresses that have nobody inside (review of #1073, L1). Money that nobody settled is not waited for after 50 seconds, when every call has ended (L2).
 - Tried and taken out: remembering the shades of a brand colour. It hid the rule that colours that cannot be worked out are an error, for five per cent of one company.

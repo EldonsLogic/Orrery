@@ -147,6 +147,22 @@ describe('what is sent', () => {
     expect(card().textContent).toContain('Sales this month');
     expect(host.querySelector('input')!.value).toBe('who owes us');
     expect(status.textContent).toBe('');
+    await press(messages.en.practiceAsk.questions.receivables); // the next question starts without the remark
+    expect(status.textContent).toContain(messages.en.practiceAsk.working);
+    expect(status.textContent).not.toContain(messages.en.practiceAsk.oneAtATime);
+  });
+
+  it('starts every answer with its first rows, the same one asked again too', async () => {
+    const all = messages.en.practiceAsk.allRows.split('{')[0]!;
+    const more = () => [...card().querySelectorAll('button')].find((b) => b.textContent!.startsWith(all));
+    serve(200, fixture.waiting);
+    await mount();
+    for (let turn = 0; turn < 2; turn++) {
+      await ask('what is waiting');
+      expect(more()).toBeDefined();
+      await act(async () => more()!.click());
+      expect(more()).toBeUndefined();
+    }
   });
 
   it('keeps the button that was pressed in reach while the answer is on its way', async () => {
@@ -538,7 +554,7 @@ describe('what the page says of itself', () => {
     serve(200, fixture.sales);
     await mount(locale);
     const intro = host.querySelector('header p')!.textContent!;
-    for (const part of locale === 'en' ? ['go to an AI service only when code', 'customers, suppliers and items are hidden first', 'other names and spellings are not'] : ['خدمة ذكاء اصطناعي', 'عملاء الشركة التجريبية ومورديها وأصنافها', 'فلا تُخفى'])
+    for (const part of locale === 'en' ? ["If code can't place your question, an AI service may read your words", 'customers, suppliers and items are hidden first', 'other or misspelt names are not'] : ['فقد تقرأ خدمة ذكاء اصطناعي كلماتك', 'العملاء والموردين والأصناف المعروفة', 'أما الأسماء الأخرى أو المكتوبة خطأً فلا تُخفى'])
       expect(intro).toContain(part);
   });
 

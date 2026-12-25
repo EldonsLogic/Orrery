@@ -112,7 +112,6 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
   const [look, setLook] = useState<Look>(null);
   const [again, setAgain] = useState(false); // a second try after a failure: its message and its button stay until the answer is there
   const asking = useRef<AbortController | null>(null);
-  const section = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const pressed = useRef(false); // the button that was pressed last goes away with the answer
   const aheadLine = useRef<HTMLParagraphElement>(null);
@@ -136,7 +135,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
   useEffect(() => {
     if (!pressed.current || again) return;
     pressed.current = false;
-    if (!section.current?.contains(document.activeElement)) title.current?.focus();
+    if (!document.activeElement || document.activeElement === document.body) title.current?.focus(); // only when it was lost with the button
   }, [again, state]);
 
   const retry = () => {
@@ -281,7 +280,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
   };
 
   return (
-    <section ref={section} className={styles.panel} aria-labelledby="practice-reminders">
+    <section className={styles.panel} aria-labelledby="practice-reminders">
       <header className={styles.head}>
         <Heading id="practice-reminders" ref={title} tabIndex={-1} className={Heading === 'h1' ? styles.title : styles.heading}>
           {t('title')}

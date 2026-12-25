@@ -3496,7 +3496,7 @@
   "practiceAsk": {
     "nav": "Ask",
     "title": "Ask your practice company",
-    "intro": "Type a question in English or Arabic. Code works out every answer from the made-up month. Your words go to an AI service only when code can't place your question, and it may only pick which question you mean. Digits and the names of the practice company's customers, suppliers and items are hidden first; other names and spellings are not.",
+    "intro": "Type a question in English or Arabic. Code works out every answer from the made-up month. If code can't place your question, an AI service may read your words, only to pick which question you mean. Digits and the names of known customers, suppliers and items are hidden first; other or misspelt names are not.",
     "label": "Your question",
     "hint": "For example: Who owes us money?",
     "send": "Ask",
@@ -3601,7 +3601,7 @@
     "none_entered": "No sales invoice is entered, so there is nobody to remind. An invoice counts once a person says yes.",
     "none_late": "No entered invoice was past its due date on {day}. There is nobody to remind.",
     "next": "The first one to fall due is <doc>{invoice}</doc>, on {day}.",
-    "lateAt": "These invoices are late on {day}, the last day of the practice month.",
+    "lateAt": "What is late on {day}, the last day of the practice month.",
     "seeAhead": "See the drafts for {day}",
     "lookingAhead": "Looking ahead to {day}, if nobody pays by then.",
     "backTo": "Back to {day}",

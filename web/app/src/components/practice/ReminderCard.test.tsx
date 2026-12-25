@@ -208,6 +208,9 @@ describe('a service that cannot answer now', () => {
     let answer = later();
     await act(async () => again.click());
     expect([again.isConnected, again.disabled, again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([true, false, 'true', true]);
+    expect([...host.querySelectorAll('[role="status"]')].map((e) => e.textContent)).toContain(messages.en.practiceReminders.loading);
+    await act(async () => again.click()); // a second press while it runs asks nothing more
+    expect(fetch).toHaveBeenCalledTimes(1);
     await answer(500, {});
     await settle();
     expect([again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([null, true]);
@@ -217,6 +220,19 @@ describe('a service that cannot answer now', () => {
     await settle();
     expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
     expect(document.activeElement).toBe(host.querySelector('h1'));
+  });
+
+  it('leaves the reading place where the visitor put it meanwhile', async () => {
+    serve(500, {});
+    await mount();
+    const elsewhere = document.body.appendChild(document.createElement('button'));
+    const answer = later();
+    await press('Try again');
+    elsewhere.focus();
+    await answer(200, fixture.drafts);
+    await settle();
+    expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('does not lead anybody to the sign-in who has left the page', async () => {

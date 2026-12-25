@@ -51,6 +51,15 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 ## A red check on #1003
 - The test came in from #1003 and is fixed there (its log says how). Here the load test no longer looks for a stuck call in a window of 0.1 s; the cells whose service never answers check that column instead. No product code changed.
 
+## After the second re-check (Claude Sonnet 5.6, 2026-12-25)
+- The Medium (connects shared the step threads of the open streams) is fixed on #1003 and came in through it. Here a connect also asks for the map from screen to role; that call counts with the connects too, with a test that was red before.
+- New test_updates_places.py: asks the feed and the check of the tool calls (#1011) the same question for each kind of scope and every pair of places. It is skipped while `toolapi/authorize.py` is not on the tree. On a merged tree with #1011 at e92ed861b it is red for the four scopes with places: a transfer between two warehouses showed in the feed to somebody whose tool call is refused, and a record in a warehouse did not show to the lead of its branch.
+- The change that makes it one rule is written out in the text of PR #1013. Tried on that merged tree: the agui tests (464 passed) and three of the four test_authorize files (111 passed; test_authorize_table.py not run).
+- updates_load.py opens its streams through the connect pool, as the route does, and counts stuck calls of connects too.
+- Checked locally: the agui tests (458 passed, 2 skipped).
+- The probe of the reviewer on this branch (192 connects, call limit 0.5 s, poll 0.25 s): the other company's open stream is silent for 0.25 s at most, in both cases (6.0 s and 5.4 s before, by the reviewer's count).
+- Load measurement again: all five cells pass, 95 of 100 events within 2.17 to 2.97 s, longest silence 4.1 s. Identity service at 0.7 s and 2 s: 0 and 10 failed streams of ten, the others within 2.39 s. Price of the fix: up to 111 threads in the process when 30 screens open at the same moment, where the reviewer counted 58 to 60 before. Idle threads stay.
+
 ## Tokens or cost
 Unknown.
 

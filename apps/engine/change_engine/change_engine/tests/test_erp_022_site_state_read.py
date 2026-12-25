@@ -1,7 +1,7 @@
 """ERP-022: a tenant's saved site state that cannot be read is never taken for a new site.
 
-`load_site_state` returns None only when the site does not exist (the engine's "this site does not exist" at init) or
-holds no row; a missing table is made before the read. Any other failure (table check, read) is a retryable refusal, a
+`load_site_state` returns None only when the site does not exist (the engine's "this site does not exist" at init; on
+the real engine only when the site's folder is not there either, test_erp_022_site_session.py) or holds no row; a missing table is made before the read. Any other failure (table check, read) is a retryable refusal, a
 copy that cannot be parsed a refusal that is not retryable, and `provision_site` then writes nothing: no defaults, no
 state copy, no operation-store row. Offline only (the simulated engine runtime, which cannot show a process staying on
 the wrong site: test_erp_022_site_session.py does, with a fake that follows the engine). Synthetic data only.

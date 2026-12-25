@@ -784,7 +784,9 @@ class FrappeRuntimeBackend:
         self._frappe_factory = frappe_factory
         self._actor_roles = list(actor_roles) if actor_roles is not None else list(GOVERNANCE_ACTOR_ROLES)
         self._auto_create_sites = auto_create_sites
-        self._sites_path = sites_path
+        # ERP-022 #1052 Eldon 7: made absolute once, here, so a session inside a session (after the outer one changed
+        # the working folder to it) looks in the same folder. None and "" stay as they are (no folder given).
+        self._sites_path = os.path.abspath(sites_path) if sites_path else sites_path
 
     def _next_id(self, prefix: str) -> str:
         """A deployment id that never repeats, across objects and restarts: the audit table's primary key is the id
@@ -868,9 +870,9 @@ class FrappeRuntimeBackend:
                 stage="execute" if yielded else "acquire",
                 side_effect_free=not yielded,
             )
-            # ERP-022: only the engine's own "this site does not exist" (init raises it when the site has no
-            # site_config.json: no folder, or a folder whose file is missing, as after half a restore) is
-            # told apart; no detail goes into the response. Not limited to before the yield for the simulator: a failed
+            # ERP-022: only the simulator's own "this site does not exist" (a site it never made; it has no folders)
+            # is told apart; no detail goes into the response. On the real engine a folder without its file is a
+            # refusal (`_engine_site_session_once`). Not limited to before the yield for the simulator: a failed
             # init leaves it bound to that site, and its next session meets the missing site in the first query.
             missing = getattr(f, "IncorrectSitePath", None)
             err.site_missing = isinstance(missing, type) and isinstance(exc, missing)
@@ -960,7 +962,10 @@ class FrappeRuntimeBackend:
                 "engine_unavailable", stage="execute" if yielded else "acquire", side_effect_free=not yielded
             )
             missing = getattr(f, "IncorrectSitePath", None)
-            err.site_missing = not yielded and isinstance(missing, type) and isinstance(exc, missing)
+            # ERP-022 #1047/#1052 Eldon 8: the engine says "does not exist" for a site folder without its
+            # site_config.json too (half a restore); only a site whose folder is provably not there is "not found".
+            err.site_missing = (not yielded and isinstance(missing, type) and isinstance(exc, missing)
+                                and self._site_folder_absent(sites_dir, site_name))
             raise err from exc
         finally:
             if owned:
@@ -972,16 +977,40 @@ class FrappeRuntimeBackend:
                     pass
 
     @staticmethod
-    def _site_db_name(sites_dir: str, site_name: str) -> str | None:
+    def _site_dir(sites_dir: str, site_name: str) -> str | None:
+        """The site's folder under `sites_dir`, or None when the name is not one plain folder name inside it (empty,
+        ".", "..", a separator or NUL)."""
+        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
+                os.altsep and os.altsep in site_name):
+            return None
+        return os.path.join(sites_dir, site_name)
+
+    @classmethod
+    def _site_folder_absent(cls, sites_dir: str, site_name: str) -> bool:
+        """True only when the site's folder provably does not exist (ERP-022 Eldon 8). A bad name, a permission error
+        or any other failure to look is False: a refusal, never "new". A dangling link counts as there."""
+        path = cls._site_dir(sites_dir, site_name)
+        if path is None:
+            return False
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return True
+        except Exception:
+            return False
+        return False
+
+    @classmethod
+    def _site_db_name(cls, sites_dir: str, site_name: str) -> str | None:
         """ERP-022 #1052 M1: the `db_name` in the site's own `site_config.json` under `sites_dir`, read fresh; None when
         the name is not one folder inside `sites_dir`, or the file is missing, unreadable, not an object or has no name.
         Nothing from the file leaves this function but the name: the caller raises outside any `except`, so no parse
         error (which carries the file's text, password included) is chained to the refusal."""
-        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
-                os.altsep and os.altsep in site_name):
+        path = cls._site_dir(sites_dir, site_name)
+        if path is None:
             return None
         try:
-            with open(os.path.join(sites_dir, site_name, "site_config.json"), encoding="utf-8") as fh:
+            with open(os.path.join(path, "site_config.json"), encoding="utf-8") as fh:
                 config = json.load(fh)
         except Exception:
             return None
@@ -1067,7 +1096,8 @@ class FrappeRuntimeBackend:
             # ERP-022 #1052 item 8: a database holding another tenant's copy is not this tenant's (a site config copied
             # from another site): refuse before any default or copy is written. The other tenant is never named.
             if f.db.sql(f"SELECT 1 FROM `{_STATE_TABLE}` WHERE tenant_id <> %s LIMIT 1", (tenant_id,)):
-                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy")
+                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy "
+                              "(run book adapter-recovery-required, case: another tenant's copy)")
                 raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
             # ERP-022 (#1047 review L1): a site that already holds a state copy is not new, whatever the read before said
             # (a site folder unreadable then, a restore): refuse before any write; a retry reads the copy. Only a copy
@@ -1223,7 +1253,8 @@ class FrappeRuntimeBackend:
                     as_dict=True,
                 )
         except FrappeBackendError as exc:
-            # ERP-022: only a site that does not exist is "no state" (a new tenant's site may not exist yet). A missing
+            # ERP-022: only a site that does not exist (on the real engine: its folder is not there; a folder without its
+            # site_config.json is a refusal, Eldon 8) is "no state" (a new tenant's site may not exist yet). A missing
             # table is made above and a missing row gives no rows. Any other failure is a refusal that can be retried:
             # read as "new", provision_site would write defaults and the state copy over an existing site.
             if getattr(exc, "site_missing", False):

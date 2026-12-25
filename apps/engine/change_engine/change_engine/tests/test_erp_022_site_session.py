@@ -287,7 +287,7 @@ class TestSiteSession(unittest.TestCase):
 
     def test_a_site_file_that_cannot_give_the_database_is_a_refusal_with_no_secret(self) -> None:
         self._make_b()
-        for raw in ('{"db_name": "db_b", "db_password": "dummy-s3cret-b"', '["db_b"]', '{"db_name": ""}', "{}"):
+        for raw in ('{"db_name": "db_b", "db_password": "dummy-s3cret-b"', '["db_b"]', '{"db_name": ""}', "{}", ""):
             with self.subTest(raw=raw):
                 self._site_file(SITE_B, None, raw=raw)
                 before = len(self.eng.log)
@@ -309,6 +309,16 @@ class TestSiteSession(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(self.backend._site_db_name(self.sites_dir, name))
         self.assertEqual(self.backend._site_db_name(self.sites_dir, SITE_A), "db_a")
+
+    def test_no_name_anywhere_is_refused_by_the_none_guard(self) -> None:
+        self.eng.init(SITE_A)
+        self.eng.connect()  # a caller's binding is reused, so only the checks decide
+        self.eng.local.conf.db_name = None
+        self.eng.reported["db_a"] = None  # the connection reports no database either
+        self._site_file(SITE_A, {})
+        self._refused(self.backend.load_site_state, TA)  # three names agree only as "none": refused
+        self._site_file(SITE_A, {"db_name": ""})
+        self.assertIsNone(self.backend._site_db_name(self.sites_dir, SITE_A), "an empty name is no name")
 
     def test_the_site_file_and_the_bound_config_must_agree(self) -> None:
         self._site_file(SITE_A, {"db_name": "db_b"})  # file B-named, config and connection A: refused
@@ -407,6 +417,87 @@ class TestSiteSession(unittest.TestCase):
         self.assertIn("stays bound", text)
         for secret in ("s3cret", SITE_A, "db_a", "cannot release"):
             self.assertNotIn(secret, text)
+
+    # #1052 Eldon 7: a relative sites folder is made absolute once, so a session inside a session looks in the same place
+    def test_a_relative_sites_folder_is_found_by_a_session_inside_a_session(self) -> None:
+        root = tempfile.mkdtemp(prefix="erp022-root-")
+        elsewhere = tempfile.mkdtemp(prefix="erp022-elsewhere-")
+        self.addCleanup(shutil.rmtree, root, True)
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        self.addCleanup(os.chdir, os.getcwd())  # runs before the folders are removed
+        shutil.copytree(self.sites_dir, os.path.join(root, "sites"))
+        os.chdir(root)
+        backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={TA: SITE_A}),
+                                       frappe_factory=lambda: self.eng, sites_path="sites")
+        os.chdir(elsewhere)  # the working folder changes after the backend is built
+        with backend._site_session(TA), backend._site_session(TA) as (f, _):  # the outer one moved into the folder
+            self.assertEqual(f.db.sql("SELECT DATABASE()")[0][0], "db_a")
+        self.assertEqual(backend.load_site_state(TA)["blueprint_id"], "bp-a")
+        self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(elsewhere))
+
+    # #1047 Eldon 1, #1052 Eldon 8: a site folder without its settings file is a refusal, not "not found"
+    def test_a_site_folder_without_its_file_is_a_refusal_and_a_missing_folder_is_not_found(self) -> None:
+        os.makedirs(os.path.join(self.sites_dir, SITE_B))  # folder there, no site_config.json (half a restore)
+        before = len(self.eng.log)
+        err = self._refused(self.backend.load_site_state, TB)  # the engine raises "does not exist" at init
+        self.assertFalse(getattr(err, "site_missing", False))
+        self.assertNotIn(SITE_B, str(err) + repr(vars(err)))
+        self.assertEqual(len(self.eng.log), before, "nothing read or written")
+        self.assertEqual(self.eng.databases["db_b"], {})
+        self.assert_unbound()
+        os.rmdir(os.path.join(self.sites_dir, SITE_B))
+        self.assertIsNone(self.backend.load_site_state(TB), "no folder: still 'not found'")
+
+    def test_a_folder_that_cannot_be_looked_at_is_a_refusal(self) -> None:
+        with mock.patch("change_engine.adapter.frappe_backend.os.lstat", side_effect=PermissionError("denied")):
+            err = self._refused(self.backend.load_site_state, TB)
+        self.assertFalse(getattr(err, "site_missing", False))
+
+    def test_a_first_setup_of_a_new_company_still_works(self) -> None:
+        self.assertIsNone(self.backend.load_site_state(TB), "before its site exists: not found")
+        self._make_b(with_row=False)  # the setup script made the folder and its file; no copy yet
+        self.assertIsNone(self.backend.load_site_state(TB), "a new site with no copy reads as new")
+        # the fake holds only the state table: the audit table and the ERP-030 rule (tested elsewhere) are stood in
+        with mock.patch.object(FrappeRuntimeBackend, "_ensure_audit_table"), \
+                mock.patch("change_engine.adapter.frappe_backend.apply_sales_discount_rule"):
+            self.backend.provision_tenant_site(TB, {"countryPack": "sa"}, _state("bp-b"))
+        self.assertEqual(self.backend.load_site_state(TB)["blueprint_id"], "bp-b")
+        self.assertNotIn(TB, self.eng.databases["db_a"])
+        self.assert_tenant_stayed_home()
+
+    # #1052 fix-check: a failed look-up of another tenant's copy during provisioning refuses and writes nothing
+    def test_provisioning_refuses_when_the_other_tenant_look_up_fails(self) -> None:
+        self._make_b(with_row=False)
+        boom = RuntimeError("look-up failed")
+        real_sql = _DB.sql
+
+        def sql(db, query, params=(), as_dict=False):
+            if "tenant_id <> %s" in query:
+                db.engine.log.append((db.database, "LOOKUP", tuple(params or ())))
+                raise boom
+            return real_sql(db, query, params, as_dict)
+        before = {db: dict(rows) for db, rows in self.eng.databases.items()}
+        with mock.patch.object(_DB, "sql", sql), self.assertRaises(FrappeBackendError) as raised:
+            self.backend.provision_tenant_site(TB, {"countryPack": "sa"}, _state("bp-b"))
+        self.assertEqual((raised.exception.code, raised.exception.stage, raised.exception.side_effect_free),
+                         ("engine_unavailable", "execute", False))
+        self.assertIs(raised.exception.__cause__, boom)
+        self.assertEqual(self.eng.databases, before, "nothing written")
+        at = [i for i, (_, q, _) in enumerate(self.eng.log) if q == "LOOKUP"][-1]
+        after = [q for _, q, _ in self.eng.log[at + 1:]]
+        self.assertTrue(all(q.startswith("SELECT RELEASE_LOCK") for q in after), after)
+
+    # #1052 fix-check: "." and ".." are refused by the name check itself, even where a settings file is there
+    def test_dot_names_are_refused_by_the_name_check_not_by_a_missing_file(self) -> None:
+        inner = os.path.join(self.sites_dir, "inner")
+        os.makedirs(inner)
+        for folder in (self.sites_dir, inner):
+            with open(os.path.join(folder, "site_config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"db_name": "db_a"}, fh)
+        for name in (".", ".."):
+            with self.subTest(name=name):
+                self.assertIsNone(self.backend._site_db_name(inner, name))
+                self.assertFalse(self.backend._site_folder_absent(inner, name))
 
     # L1: provisioning never writes over a state copy that exists
     def test_insert_only_write_refuses_an_existing_copy(self) -> None:

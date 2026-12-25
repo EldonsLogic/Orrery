@@ -1,2 +1,2 @@
 # Only for the demo host with --ai (WEB-062, ADR-0139). Python 3.10 or later.
-anthropic==2.23.0
+anthropic==2.24.0

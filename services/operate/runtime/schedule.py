@@ -403,7 +403,7 @@ class Scheduler:
     `store` keeps the state and may be shared with other workers; without one it is kept in this process and gone with it.
     `operator(session, tenant, owner)` checks that one of our staff is signed in and may reset that owner's window now. It
     writes who and why to our own audit and gives the reference of that record; it raises or gives None for anybody else,
-    and without it nobody may.
+    and without it nobody may. One approval, one reset: no list of used references is kept here, so it gives each once.
     `on_alert(name, tenant, schedule)` is for our own alerting; it must not block."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, agent_classes, person_class,
@@ -428,7 +428,9 @@ class Scheduler:
         self._store = ScheduleStore.in_memory() if store is None else store
         self._mine: dict = {}         # (tenant, run id) -> schedule id, of the runs open in this process: they are not lost
         self.silent: set = set()      # tenants whose switch or grant gave no answer in this tick; the host shares it
-        self._damaged: dict = {}      # tenant -> a schedule of it with a row that cannot be read: it runs nothing
+        self._damaged: set = set()    # (tenant, schedule) with a row that cannot be read: the tenant runs nothing
+        self._not_audited: set = set()                            # those of them that its audit has not got yet
+        self._unread: set = set()     # (tenant, owner) with an amount that cannot be read: the owner's agents run nothing
         self._last_now = None         # the last accepted reading, as this process last saw it (for the audit)
         self._stopping = False
 
@@ -701,14 +703,12 @@ class Scheduler:
         with self._tx() as db:
             now = self._clock()                                   # inside: workers read the time one after the other
             told, due, lost = self._accept(db, now)
-        for tenant_id, sid in self._damaged.items():
-            if tenant_id not in known:                            # once, not at every tick
-                self._alert("store_damaged", tenant_id, sid)
         for type_, last in told:
             self._clock_event(type_, last)
         if told and told[0][0] == "agent.scheduler_clock_fault":
             raise ScheduleRefused("clock_fault")
         self._last_now, self._post_left, self._post_failed, self.silent = now, NOTICE_PASS_S, set(), set()
+        self._tell_damaged(self._damaged - known)
         if due is None:                                           # the clock was only followed back
             return []
         self._tell_lost(lost)
@@ -781,8 +781,7 @@ class Scheduler:
 
     def _still_here(self, out: list, times: _TickTime) -> None:
         """This worker will tell how these runs ended, however long the rest of its round takes: nobody else does."""
-        at = times.read()
-        if self._notifier is None or at is None:
+        if self._notifier is None or (at := times.read()) is None:
             return
         try:
             with self._tx() as db:
@@ -821,6 +820,19 @@ class Scheduler:
         on, damaged = db.active()
         self._damaged = unclear | damaged
         return told, [k.sch for k in on if self._due(k, now)[0] is not None], lost
+
+    def _tell_damaged(self, new: set) -> None:
+        """Each once, not at every tick: us, and the company's own audit as soon as it takes it."""
+        for tenant_id, sid in new:
+            self._alert("store_damaged", *(v if isinstance(v, str) else None for v in (tenant_id, sid)))
+        self._not_audited = {d for d in self._not_audited | new if d in self._damaged and isinstance(d[0], str)}
+        for tenant_id, sid in sorted(self._not_audited, key=str):
+            try:
+                self._record("agent.run_refused", tenant_id, sid if isinstance(sid, str) else None,
+                             {"code": "platform_unavailable", "detail": DAMAGED, "at": self._last_now})
+                self._not_audited.discard((tenant_id, sid))
+            except ScheduleRefused:
+                log.error("a damaged row was not audited; the next tick tries again")
 
     def _tell_lost(self, lost: list) -> None:
         """A run that nobody settled, because its worker stopped in the middle: its hold is booked as spent, its slot
@@ -1007,7 +1019,7 @@ class Scheduler:
 
     def _owner_now(self, sch: Schedule) -> tuple:
         """(why the owner's agent may not run now or None, its data-class ceiling)."""
-        if sch.tenant_id in self._damaged:
+        if any(tenant_id == sch.tenant_id for tenant_id, _ in self._damaged):
             return ("platform_unavailable", DAMAGED), None
         roles = self._roles(sch)
         if roles is None:
@@ -1121,8 +1133,18 @@ class Scheduler:
         gate = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sid), silent=self.silent)
         stop = gate.check(now)
         refusal, ceiling = self._owner_now(sch) if stop is None else (None, None)
-        with self._tx() as db:
-            claimed = self._claim(db, sch, times, stop, refusal)
+        try:
+            with self._tx() as db:
+                claimed = self._claim(db, sch, times, stop, refusal)
+            self._unread.discard(_owner(sch))
+        except ScheduleRefused as exc:
+            if exc.detail != DAMAGED:
+                raise
+            with self._tx() as db:                                # an amount of this owner: the slot is refused, and audited
+                claimed = self._claim(db, sch, times, stop, (exc.code, DAMAGED))
+            if _owner(sch) not in self._unread:
+                self._unread.add(_owner(sch))
+                self._alert("store_damaged", sch.tenant_id, sid)
         if claimed is None:
             return None
         slot, why, began = claimed
@@ -1135,7 +1157,7 @@ class Scheduler:
             kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
             if why == "budget_exhausted":
                 extra["budget_kind"] = "period"                                      # registry field name
-            if stop is None:                                                         # else it is not about a budget
+            if stop is None and extra.get("detail") != DAMAGED:                      # else it is not about a budget
                 with self._tx(write=False) as db:
                     extra |= {"scope": "period", "spent": db.spent(*_owner(sch), now)}
             self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)

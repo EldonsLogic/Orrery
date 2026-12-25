@@ -23,6 +23,9 @@ The owner of a scheduled agent is told how each run ended, and owner and admins 
 - OPR-013: the new guards were broken one by one. Results are in the PR.
 
 - OPR-013: took the reviewed store of #1097 (its second version) into this branch. A damaged row, which closes its own company there, is an alert here (`store_damaged`), once and not at every tick.
+- OPR-013: the review of 0e410c2d1 found one Medium and four Lows, and three Lows were left from #1097. All are closed here, each in a commit of its own. The Medium: every run replaced the waiting notice and started its count of failures again, so a dead channel was never alerted. Tests were seen red first.
+- OPR-013: an agent that may not run now has three kinds of its own (stopped, no permission, country not open), told once. A missing permission has its own detail in the audit (`missing`), so that it differs from one we could not look up.
+- OPR-013: asking the role again when the list is read is a duty of OPR-027 now; the check for one approval, one reset is a duty of SEC-026.
 
 ## Decisions
 - [ADR-0169](../decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md), Proposed.

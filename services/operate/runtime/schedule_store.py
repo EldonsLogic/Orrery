@@ -31,7 +31,7 @@ class StoreUnavailable(Exception):
 
 
 class DamagedRow(StoreUnavailable):
-    """One row does not hold what a row of its kind holds. Its company runs nothing, the others go on."""
+    """One row does not hold what a row of its kind holds. ADR-0167 item 4 says who runs nothing until it is repaired."""
 
 
 @dataclass(frozen=True)
@@ -386,13 +386,13 @@ class Tx:
         self.c.execute("UPDATE clock SET last=?, backward=? /* ALL_TENANTS */", (last, json.dumps(backward)))
 
     def active(self) -> tuple:
-        """(the schedules that are on, {company: id of one of them that cannot be read})."""
-        good, damaged = [], {}
+        """(the schedules that are on, {(company, id)} of those that cannot be read)."""
+        good, damaged = [], set()
         for row in self.c.execute(f"SELECT {_ROW} FROM schedule WHERE active=1 ORDER BY rowid /* ALL_TENANTS */"):
             try:
                 good.append(_kept(row))
             except DamagedRow:
-                damaged[row[_COLS.index("tenant_id")]] = row[_COLS.index("id")]
+                damaged.add((row[_COLS.index("tenant_id")], row[_COLS.index("id")]))
         return good, damaged
 
     def due_notices(self, now: float) -> list:
@@ -420,11 +420,11 @@ class Tx:
     def take_lost(self, now: float, grace: float, mine) -> tuple:
         """Runs whose worker is gone: nobody settled them by `until`. Each costs its whole hold, dated at its deadline,
         and stays open until its end is audited (`forget_run`); a worker that stops before that leaves it to the next
-        one, `grace` seconds later. Second: {company: schedule id} of runs that cannot be read. Nothing is guessed about
+        one, `grace` seconds later. Second: {(company, schedule id)} of runs that cannot be read. Nothing is guessed about
         them, and they stay open."""
         found = self.c.execute("SELECT tenant_id, run_id, schedule_id, owner_id, version, slot, held, until FROM open_run "
                                "WHERE until<? ORDER BY rowid /* ALL_TENANTS */", (now,)).fetchall()
-        out, damaged = [], {}
+        out, damaged = [], set()
         for tenant_id, run_id, schedule_id, owner_id, version, slot, held, until in found:
             if (tenant_id, run_id) in mine:                       # open in this very process: not lost
                 continue
@@ -433,7 +433,7 @@ class Tx:
             except DamagedRow:
                 kept = None
             if kept is None or kept.sch.owner_id != owner_id or any(type(v) is not int for v in (version, slot, held)):
-                damaged[tenant_id] = schedule_id
+                damaged.add((tenant_id, schedule_id))
                 continue
             if held:
                 self._book(tenant_id, owner_id, run_id, until - grace, held)

@@ -409,6 +409,46 @@ def damage(path, sql, *args):
 ROW = "UPDATE schedule SET {} WHERE tenant_id='t_acme' AND id=?"
 
 
+def refusals(events):
+    """Who may not run because a row cannot be read, as the company's own audit has it."""
+    return [(e["tenant_id"], e["subject"], e["data"]["detail"]) for e in events
+            if e["type"] == "agent.run_refused" and e["data"]["code"] == "platform_unavailable"]
+
+
+def test_every_damaged_schedule_is_in_the_audit_also_when_the_audit_was_down_and_again_after_a_repair(path):
+    alerts, down = [], [True]
+    s, clock, events = worker(path, on_alert=lambda *a: alerts.append(a))
+    s._emit = lambda e: 1 / 0 if down[0] and e["type"] == "agent.run_refused" else events.append(e)
+    bad, worse = s.create(OWNER, **ROOM), s.create(OWNER, **ROOM)
+    for sch in (bad, worse):
+        damage(path, ROW.format("tools='{'"), sch.id)
+    for clock.t in (1000, 1015):
+        s.tick(digest_agent)
+    down[0] = False
+    for clock.t in (1030, 1045):
+        s.tick(digest_agent)
+    both = {("t_acme", bad.id, "store_damaged"), ("t_acme", worse.id, "store_damaged")}
+    assert len(refusals(events)) == 2 == len(alerts) and set(refusals(events)) == both
+    match_the_registry(events)
+    damage(path, ROW.format("tools='[\"customer.get\"]'"), bad.id)
+    s.tick(digest_agent)
+    damage(path, ROW.format("tools='{'"), bad.id)
+    s.tick(digest_agent)
+    told = ("t_acme", bad.id, "store_damaged")
+    assert refusals(events)[2:] == [told] * 2 and len(alerts) == 3, "first its slot, for the other row; then its own row"
+
+
+@pytest.mark.parametrize("sql,alerted", [("UPDATE schedule SET id=x'ff' WHERE id=?", 1), ("UPDATE schedule SET tenant_id=x'ff' WHERE id=?", 0)])
+def test_a_row_whose_own_id_or_company_is_damaged_stops_no_tick(path, sql, alerted):
+    alerts = []
+    s, clock, events = worker(path, on_alert=lambda *a: alerts.append(a))
+    bad, other = s.create(OWNER, **ROOM), s.create(OTHER, **ROOM)
+    damage(path, sql, bad.id)
+    clock.t = 1000
+    assert [(r.schedule_id, r.outcome) for r in s.tick(digest_agent)] == [(other.id, "completed")]
+    assert len(alerts) == 1 and refusals(events) == [("t_acme", None, "store_damaged")] * alerted
+
+
 @pytest.mark.parametrize("sql", [ROW.format(x) for x in (
     "tools='{'", "tools='5'", "tools='[1]'", "cadence_s=0", "cadence_s='x'", "start_at='x'", "period_cap='x'", "version='x'",
     "last_slot='x'", "claimed_at='x'", "fails='x'", "owner_id=x'ff'", "agent_role=CAST(x'ff' AS TEXT)",
@@ -421,8 +461,7 @@ def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
     clock.t = 3000
     assert [(r.schedule_id, r.outcome, r.code, r.detail) for r in s.tick(digest_agent)] == [
         (good.id, "refused", "platform_unavailable", "store_damaged"), (other.id, "completed", "", "")]
-    assert [(e["tenant_id"], e["data"]["code"], e["data"]["detail"]) for e in events if e["type"] == "agent.run_refused"] == [
-        ("t_acme", "platform_unavailable", "store_damaged")]
+    assert refusals(events) == [("t_acme", bad.id, "store_damaged"), ("t_acme", good.id, "store_damaged")], "both, once"
     match_the_registry(events)
     assert s.tick(digest_agent) == [], "told once for each slot"
     refused("platform_unavailable", s.get, OWNER, bad.id)
@@ -434,7 +473,8 @@ def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
             assert exc.code == "clock_fault"
     clock.t = 1000 + DAY
     assert [(r.schedule_id, r.outcome) for r in s.tick(digest_agent)] == [(other.id, "completed")]
-    assert [a[:2] for a in alerts] == [("store_damaged", "t_acme")], "once, not at every tick"
+    assert alerts == [("store_damaged", "t_acme", bad.id)], "once, not at every tick"
+    assert refusals(events)[2:] == [], "the good one is off, and the bad one was told"
 
 
 @pytest.mark.parametrize("sql", [
@@ -478,14 +518,21 @@ def test_a_damaged_notice_holds_back_no_other_company(path):
 
 @pytest.mark.parametrize("sql", ["UPDATE owner_window SET window_s='x' WHERE tenant_id='t_acme'",
                                  "UPDATE open_run SET held='x' WHERE tenant_id='t_acme'"])
-def test_an_owner_whose_budget_cannot_be_read_runs_nothing(path, sql):
-    s, clock, _ = worker(path)
+def test_an_owner_whose_budget_cannot_be_read_runs_nothing_and_the_others_of_the_company_go_on(path, sql):
+    alerts = []
+    s, clock, events = worker(path, on_alert=lambda *a: alerts.append(a))
     sch, _ = s.create(OWNER, **ROOM), s.create(OTHER, **ROOM)
+    s.create(S.Principal("t_acme", "u_2", ("sales",)), **ROOM)
     with s._store.tx() as db:                                         # another run of that owner, still inside its time
-        db.open_run(S.replace(sch, id="sch_else"), "srun_else", 0, 5000)
-    damage(path, sql)
+        db.open_run(S.replace(sch, id="sch_else"), "srun_else", 0, 3 * DAY)
+    damage(path, sql + " AND owner_id='u_1'")
     clock.t = 1000
-    assert [(r.outcome, r.code) for r in s.tick(digest_agent)] == [("failed", "platform_unavailable"), ("completed", "")]
+    assert [(r.outcome, r.code) for r in s.tick(digest_agent)] == [("refused", "platform_unavailable"), *[("completed", "")] * 2]
+    assert s.tick(digest_agent) == [] and refusals(events) == [("t_acme", sch.id, "store_damaged")], "once for each slot"
+    match_the_registry(events)
+    clock.t = 1000 + DAY
+    s.tick(digest_agent)
+    assert len(refusals(events)) == 2 and alerts == [("store_damaged", "t_acme", sch.id)]
     refused("platform_unavailable", s.period_spent if "window" in sql else s.period_held, OWNER, sch.id)
 
 

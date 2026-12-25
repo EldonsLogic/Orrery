@@ -38,9 +38,13 @@ The channel has durable stores, a way to link a phone to a person and to end tha
 - A question to the identity service has 2 seconds, and no answer means no message.
 
 ## Second re-check of PR #1016 (Claude Sonnet 5.6, at 6ab9ee13): 1 Medium, 1 Low
-- Medium, a mistake of the time limit from the round before: the 50 open questions had no share for each company, so one company whose directory hangs stopped the reminders and the withdrawals of all. Now a company has 10 of the 50. The first try refused the eleventh question at once, and the older test of 200 parallel sends showed that a healthy company would lose messages that way; so it waits for a place, unless the questions that hold them are overdue.
+- Medium, a mistake of the time limit from the round before: the 50 open questions had no share for each company, so one company whose directory hangs stopped the reminders and the withdrawals of all. Now a company has 10 of the 50. The first try refused the eleventh question at once, and the older test of 200 parallel sends showed that this refuses the messages of a healthy company as soon as eleven come at once; so a question waits for a place, unless the questions that hold them are overdue, and is refused when its 2 seconds pass.
 - A withdrawal asks the identity service nothing any more: the verified session is enough to take rights away. A STOP never asked.
 - Low: that the provider sends a STOP again after an error is now a condition before any real message in section 13.
+
+## Third re-check of PR #1016 (Claude Sonnet 5.6, at 7745baed): passed, 1 Low, words only
+- The ADR promised that a company with many reminders at once loses none. The wait counts inside the 2 seconds: with 0.3 s for each question, 40 of 100 at once were refused in the reviewer's run. Corrected here, in the ADR and in the PR.
+- Section 13 names what the HTTP route for a withdrawal needs.
 
 ## Checks
 - The channel tests ran on GitHub and on a throwaway PostgreSQL 17 on the Mac, which is deleted. No Docker on the Mac.

@@ -3,6 +3,7 @@
 set -eu
 mountpoint -q /data || { echo "the data disk is not there" >&2; exit 1; }
 /usr/local/sbin/demo-firewall
+chmod 700 /var/lib/containerd  # Docker keeps the settings of a running container in there, in a file that every user may read
 umask 077
 mkdir -p /run/demo  # in memory only, gone after a restart of the server
 cat /etc/demo/settings > /run/demo/env.new

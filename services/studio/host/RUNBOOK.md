@@ -272,16 +272,16 @@ touch /run/demo/load-run && systemctl restart demo
 sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_in": true
 ```
 
-The owner, in Terminal on the Mac. The test passcode is in Secret Manager: `DEMO_PASSCODE` > three dots at the version > **View secret value**. Typing it is not shown:
+The owner, in Terminal on the Mac. The test passcode is in Secret Manager: `DEMO_PASSCODE` > three dots at the version > **View secret value** > copy. The check asks for it; paste it there, it is not shown:
 
 ```bash
 cd FOLDER_OF_THE_REPO
-read -rs "DEMO_PASSCODE?Passcode (not shown): " && export DEMO_PASSCODE
 python3 services/studio/load_check.py https://DEMO_HOSTNAME
-unset DEMO_PASSCODE
 ```
 
-`PASS`: keep the machine. `FAIL` with `SLOW`: run it once more; if it fails again, take the faster machine (part D, last point). Three runs a day from one network at most. Then on the server, always:
+Where nobody can type, add `--passcode-file FILE`: a file with the passcode that only you can open (`chmod 600 FILE`), deleted right afterwards.
+
+`PASS` means that every judge came to the end and nobody waited too long: keep the machine. `FAIL` with `SLOW`: run it once more; if it fails again, take the faster machine (part D, last point). `does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. Three runs a day from one network at most. Then on the server, always:
 
 ```bash
 rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
@@ -291,8 +291,8 @@ sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_
 **C5. The front door.** On the Mac, from the repo. Both must end with `PASS`:
 
 ```bash
-python3 services/studio/check_proxy.py https://DEMO_HOSTNAME        # it waits for slow visitors, about two minutes
-python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, invented addresses, the share of one address
+python3 services/studio/check_proxy.py https://DEMO_HOSTNAME        # slow visitors, invented addresses; about two minutes
+python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, the share of one address
 ```
 
 Then in Cloud Shell. Both must fail:
@@ -302,9 +302,15 @@ Then in Cloud Shell. Both must fail:
 curl -m 5 "http://$IP:8080/healthz"; nc -zvw 5 "$IP" 22
 ```
 
-These checks type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". Do C6 within these minutes; it ends with a restart, which clears the count.
+These two checks type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. Do C6 within these minutes; it ends with a restart, which clears the count.
 
-**C6. Visitors are told apart.** Right after C5, on a phone with Wi-Fi off: a wrong passcode there must say "not right", not "wait". Then on the server: `systemctl restart demo`.
+**C6. Visitors are told apart.** Within 15 minutes of C5, from a second network: switch the phone's Wi-Fi off, share its connection with the Mac (Personal Hotspot), and on the Mac:
+
+```bash
+python3 services/studio/check_proxy.py https://DEMO_HOSTNAME --other-network
+```
+
+It must say `PASS`. `FAIL` means that all judges would share one limit: do not open. Then put the Mac back on its own network, and on the server: `systemctl restart demo`.
 
 **C7. The message to the phone.** `demo-watch test`: the owner's phone shows the test message.
 
@@ -438,8 +444,10 @@ gcloud projects delete "$PROJECT"
 
 ## What was proved, and what only the real server can show
 
-**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own file on the system disk while the demo runs, and in its copy under `/run` (memory). That disk is encrypted and never backed up. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
+**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. Docker writes one of these files so that every user of the server may read it; the start of the demo closes the folder around it. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
 
 **The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. Google keeps for 400 days who of us changed what in the project.
 
-@@TRIED@@
+**Tried on a Debian 13 machine on GitHub**, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections; the closed address inside, also after a restart of Docker, of the firewall and of the machine; where the container can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the search for secrets, addresses and words in logs and command lines.
+
+**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; how fast the machine is with ten judges (C4); the real AI key; the message on the owner's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

@@ -3,7 +3,7 @@
     python3 services/studio/host/check_front.py https://demo.example.com
 
 Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large is refused. A visitor
-cannot pretend to come from another address. One address holds at most 240 connections. It types 16 wrong passcodes, so nobody on this network
+cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240 connections. It types 13 wrong passcodes, so nobody on this network
 may mistype one for 15 minutes afterwards; the right passcode still works. A restart of the demo clears the count.
 Standard library only; it changes nothing."""
 from __future__ import annotations
@@ -19,8 +19,7 @@ ONCE = ("strict-transport-security", "content-security-policy", "x-frame-options
 MOST_BYTES = 300 * 1024  # client_max_body_size in nginx.conf
 MOST_LINES, TRIED = 240, 300  # connections of one address: allowed by demo-firewall, and opened here
 WRONG = b'{"passcode": "a wrong one, on purpose"}'
-INVENTED = ("X-Forwarded-For: 198.51.100.77", "x-forwarded-for: 198.51.100.77, 198.51.100.78", "X_Forwarded_For: 198.51.100.77",
-            "X-Forwarded-For: 198.51.100.77\r\nX-Forwarded-For: 198.51.100.78", "X-Real-IP: 198.51.100.77\r\nForwarded: for=198.51.100.77")
+INVENTED = ("x-forwarded-for: 198.51.100.77, 198.51.100.78", "X-Forwarded-For: 198.51.100.77\r\nX-Forwarded-For: 198.51.100.78")  # check_proxy.py tries one address at a time
 
 
 class Front:

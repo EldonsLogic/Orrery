@@ -96,8 +96,7 @@ def test_the_front_door_writes_down_no_visitor_and_no_word():
 def test_the_front_door_takes_whole_requests_and_answers_to_one_name():
     assert all(f"{x} on;" in FRONT for x in ("proxy_request_buffering", "proxy_buffering", "ssl_reject_handshake"))
     servers = re.split(r"\n  server \{", FRONT)[1:]
-    assert [("default_server" in s, "return 444;" in s or "ssl_reject_handshake on;" in s) for s in servers] == [(True, True), (True, True), (False, False), (False, True)]
-    assert "if ($host != __HOST__) { return 444; }" in servers[3]
+    assert [("default_server" in s, "return 444;" in s, "server_name __HOST__;" in s) for s in servers] == [(True, True, False)] * 2 + [(False, False, True)] * 2
     assert online.MAX_BODY_BYTES < check_front.MOST_BYTES
     slow = {name: int(re.search(rf"{name} (\d+)s;", FRONT)[1]) for name in ("client_header_timeout", "client_body_timeout", "send_timeout", "proxy_read_timeout")}
     assert slow["client_header_timeout"] > check_proxy.HEADERS_OVER and slow["send_timeout"] > check_proxy.REPLY_AFTER
@@ -114,7 +113,7 @@ class Server:
             (root / d).mkdir()
         self.calls.write_text("")
         (root / "etc/settings").write_text("DEMO_ORIGIN=https://demo.example.com\nDEMO_END_DAY=9999-12-31\nDEMO_IP_HEADER=X-Forwarded-For\n")
-        for name in ("docker", "iptables", "demo-firewall", "mountpoint"):
+        for name in ("docker", "iptables", "demo-firewall", "mountpoint", "chmod"):
             self.program(name)
         self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
 
@@ -157,6 +156,7 @@ def test_a_start_writes_all_settings_for_the_administrator_alone(server):
     assert server.env.stat().st_mode & 0o777 == 0o600 and server.env.parent.stat().st_mode & 0o777 == 0o700
     order = [x.split()[0] for x in server.calls.read_text().splitlines()]
     assert order[:2] == ["mountpoint", "demo-firewall"] and server.called("docker") == ["docker rm -f demo"]
+    assert server.called("chmod") == ["chmod 700 /var/lib/containerd"]  # the settings lie in there while the container runs
     assert not any("value of" in x for x in server.calls.read_text().splitlines())
 
 
@@ -255,7 +255,7 @@ class Pretending(check_front.Front):
         return [socket.socket() for _ in range(min(count, self.told["holds"]))]
 
 
-@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"trusts": "X_Forwarded_For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False)])
+@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False)])
 def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connections(answers, good):
     front = Pretending(**answers)
     assert all([check_front.tell(part(front), lambda _: None) for part in (check_front.pretend, check_front.share)]) is good

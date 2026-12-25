@@ -53,6 +53,41 @@ def test_the_places_of_one_visitor_one_address_and_all(monkeypatch):
         assert got == most and not p._inside and not p._waiting  # every place is given back
 
 
+@pytest.mark.parametrize("rooms", [("home", "home"), ("home", "office")])
+def test_an_address_with_nobody_inside_finds_a_place_beside_two_full_rooms(monkeypatch, rooms):
+    """Who waits for a place holds a thread too, and counts among the twelve."""
+    monkeypatch.setattr(pace, "PATIENCE", 20)
+    p, ends, come = pace.Pace(), threading.Event(), []
+
+    def stay(n, address):
+        try:
+            with p.one(f"{address}{n}", address):
+                ends.wait(20)
+        except pace.Busy:
+            come.append(address)
+    threads = [threading.Thread(target=stay, args=(n, rooms[n % 2]), daemon=True) for n in range(24)]
+    for t in threads:
+        t.start()
+    until = time.monotonic() + 10
+    while p._inside["all"] + len(come) < 24 and time.monotonic() < until:
+        time.sleep(0.01)
+    assert p._inside["all"] == pace.ALL_AT_ONCE - pace.NEWCOMERS and len(come) == 14
+    try:
+        with p.one("a", "hotel"), p.one("b", "airport"):
+            with pytest.raises(pace.Busy), p.one("c", "hotel"):
+                pass
+    finally:
+        ends.set()
+        for t in threads:
+            t.join(20)
+    assert not p._inside and not p._waiting
+
+
+def test_one_room_alone_has_all_its_places_and_they_leave_threads_for_the_health_check():
+    assert pace.ADDRESS_AT_ONCE + pace.WAITING == pace.ALL_AT_ONCE - pace.NEWCOMERS == 10
+    assert pace.ALL_AT_ONCE + pace.MESSAGES_AT_ONCE == 36 < 48
+
+
 def test_questions_and_approvals_have_counts_of_their_own_per_visitor_and_per_address():
     p = pace.Pace(lambda: 0.0)
     assert left(lambda: p.work("a", "home"), 100) == left(lambda: p.work("a", "home", "approves"), 100) == pace.WORK_SPACE[0]

@@ -102,7 +102,7 @@ The practice company of the approved plan ("Practice company" above) has three a
 | `GET /v1/demo/accountant` | `accountant_rows(...)` of `practice/accountant.py`: what the plan sets up for the books and taxes, for the owner's accountant to read |
 | `POST /v1/demo/search` with exactly `{"role", "text"}` | `find(...)` of `practice/find.py`: names in the practice company, as one role of the plan. The text is in the body, so it reaches no log |
 
-The plan and the month are the service's own. `approved_digest` is the digest stored when the judge approved. The browser names ids and the `planDigest` of the list it shows, and nothing else. Document numbers repeat from plan to plan, so a list of another plan is refused as a whole. An id that the space's own month does not hold as waiting refuses the whole request, and one that was approved before changes nothing. All three parts are worked out together from one month and one list of approved ids, so no two pages can disagree. That takes about one second for a new plan and half a second for an approval, one at a time for all judges with three more waiting. The service starts on a new plan's company as soon as the judge has approved the plan, so the first visit usually finds it made; when that was not possible, the first visit makes it. It is stored with the space (at most 400,000 characters, sealed for this space, plan and code version; the approved ids have a seal of their own and outlive a new code version) and deleted with it: at once with "Start again" and "Sign out", else 30 days after the last visit. A new approval of a plan starts with nothing approved. The checks it counts are checks inside the practice company, not on a real system.
+The plan and the month are the service's own. `approved_digest` is the digest stored when the judge approved. The browser names ids and the `planDigest` of the list it shows, and nothing else. Document numbers repeat from plan to plan, so a list of another plan is refused as a whole. An id that the space's own month does not hold as waiting refuses the whole request, and one that was approved before changes nothing. All three parts are worked out together from one month and one list of approved ids, so no two pages can disagree. That takes about one second for a new plan and half a second for an approval, one at a time for all judges with three more waiting. The service starts on a new plan's company as soon as the judge has approved the plan, so the first visit usually finds it made; when that was not possible, the first visit makes it. These companies let every approval of the room go first, for at most 8 seconds, and then come one at a time: first those whose judge already asked, each group in the order of the approvals. A visit that comes too early waits when the company is about 5 seconds away; otherwise it is answered 429 `busy` with `"making": true`, and the page asks again. It is stored with the space (at most 400,000 characters, sealed for this space, plan and code version; the approved ids have a seal of their own and outlive a new code version) and deleted with it: at once with "Start again" and "Sign out", else 30 days after the last visit. A new approval of a plan starts with nothing approved. The checks it counts are checks inside the practice company, not on a real system.
 
 | Answer | When | Body |
 |---|---|---|
@@ -112,14 +112,14 @@ The plan and the month are the service's own. `approved_digest` is the digest st
 | 409 `PRACTICE-DATE` | reminders for a day outside the 90 after the month | the practice package's own words, same shape |
 | 409 `PRACTICE-PAYMENT` | a payment without its invoice; nothing was approved | the practice package's own words, same shape |
 | 409 `PRACTICE-...` | this approved plan or its month cannot be run | the practice package's own plain text, same shape: show it as it is |
-| 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks again by itself every two seconds for about half a minute, with one line that says so, then offers "Try again" |
+| 429 `busy` (with `Retry-After`) | nothing was done: a limit below, a full line, or another request of this space is running | same shape; the page asks again by itself every two seconds for about half a minute, with one line that says so, then offers "Try again". With `"making": true` this judge's own company is being made: ask again after the time given, until it is there |
 | 429 `daily_limit` | the space's messages of the day are used up; a build and a release count as one each. A question that the AI reads counts beside a chat message, never against a build or a release | same shape |
 
 Reminders and questions (`online_answers.py`) are worked out when they are asked, from the stored company, in a fraction of a second each, and are not stored. They have a line of their own, so an approval or a new company never waits behind them; only a question before the company exists makes it first, in the line of the builds. Approvals, of the plan and in the company, have a line of their own too, so a room that opens its companies holds up nobody who approves. One is worked out at a time, first come, first served, and up to eleven more wait for their turn, for at most 15 seconds: ten judges may press at one moment. Everything an approval stands on is read on its own turn. Who waited too long, or finds the line full, reads that the demo is busy and presses again; nothing was approved. Code places the typed words. Only when it cannot, the AI picks one of our fixed questions. It gets the list and the words. Phone numbers, emails and the like are hidden in them, digits read "number", and document numbers and the names of the sample customers, suppliers and items are taken out. A misspelt name of a record, or the name of anyone else, goes to the AI as it was typed. The AI is asked before the place in the line is taken, so a slow AI holds no calculation up, and the judge can approve items meanwhile. It reads at most 20 questions of one company a day, inside the day's messages; the same words sent again within two minutes, for example after `busy`, get the pick they had (only a digest of them is kept, in memory). Without the AI, at a money limit or after the day's share, the visitor gets the three nearest questions as buttons, and with `aiLimit` the page says that the share is used up.
 
 A question that names one customer, supplier or item never gets the company's figure. The answer says that Ask answers for the whole company, links to the page where that record stands, and offers what can be asked: the orders of that customer and what they owe. Titles and texts say whether amounts are before VAT or include it, and every answer names the last day of its month.
 
-**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 6 being answered, and four more wait up to two seconds for a place. The whole service: 12 of the 48 threads. Questions and lists of reminders have a share of their own on top: 20 at one moment and then one every five seconds for one space, 200 at one moment and then 3 a second for one address. In a load run, 19 judges at one address asked 153 times in their busiest minute, and this share refused none of them. While a message is with the AI, the most it can cost (about 16 cents) is set aside, so one address has money for six at the same moment. A chat message that finds none left waits in line for up to 20 seconds, first come, first served, and the page shows that Seshna is working. At most eight of one address and ten in all wait. Over that, after 20 seconds, or when the money is really spent, the interview goes on at once without the AI, one question at a time. A judge who closes the page, presses stop, starts again or signs out leaves the line, and the interview stays as it was before that message. A question to the practice company does not wait: the page offers the nearest questions. A request takes its place when the whole of it has arrived. One address may have 16 of them on their way at one moment, and 8 more that sign in, so slow senders do not hold the others up. A chat message, or a question to the practice company, may wait for the AI for seconds, and an approval for its turn, so these have places of their own: one message or question and one approval per space, 24 in all, at most 10 of them for questions, and nobody who waits keeps another judge from the pages. While the AI reads a chat message, that judge's own plan and practice pages answer `busy` and ask again, so they hold no place either. The last 12 threads are for `/healthz`, the pages and signing in. The plan of a space is made once and kept in memory while its answers stay the same.
+**How much one visitor may take at once** (`pace.py`). Every request of a signed-in visitor passes three limits. One space: 60 requests at one moment and 2 a second after that, 3 being answered. One address, which may be a room full of judges: 300 and 10 a second, 6 being answered, and four more wait up to two seconds for a place. The whole service: 12 of the 48 threads, and the last two of them are for addresses that have nobody inside, so two full rooms keep no third visitor out. Questions and lists of reminders have a share of their own on top: 20 at one moment and then one every five seconds for one space, 200 at one moment and then 3 a second for one address. In a load run, 19 judges at one address asked 153 times in their busiest minute, and this share refused none of them. While a message is with the AI, the most it can cost (about 16 cents) is set aside, so one address has money for six at the same moment. A chat message that finds none left waits in line for up to 20 seconds, first come, first served, and the page shows that Seshna is working. At most eight of one address and ten in all wait. Over that, after 20 seconds, or when the money is really spent, the interview goes on at once without the AI, one question at a time. A judge who closes the page, presses stop, starts again or signs out leaves the line, and the interview stays as it was before that message. A question to the practice company does not wait: the page offers the nearest questions. A request takes its place when the whole of it has arrived. One address may have 16 of them on their way at one moment, and 8 more that sign in, so slow senders do not hold the others up. A chat message, or a question to the practice company, may wait for the AI for seconds, and an approval for its turn, so these have places of their own: one message or question and one approval per space, 24 in all, at most 10 of them for questions, and nobody who waits keeps another judge from the pages. While the AI reads a chat message, that judge's own plan and practice pages answer `busy` and ask again, so they hold no place either. The last 12 threads are for `/healthz`, the pages and signing in. The plan of a space is made once and kept in memory while its answers stay the same.
 
 **Leaving.** "Sign out" and "Start again" work at once, also while a message or a question waits for the AI or a company is being made. "Sign out" passes no limit. What such a request brings back later is neither stored nor sent to anyone; after "Start again" the other tab reads that the demo is busy, and its next question is about the new space. The cookie is set again whenever a page opens, so it lasts as long as the stored words and "Sign out" always finds them.
 
@@ -127,7 +127,7 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 
 ### The container
 
-`docker build -f services/studio/Dockerfile .` from the repo root builds the screens and the service into one image. The host builds it from the repo; no secret goes into the build. It listens on `PORT` (8080 unless the host sets it), runs without root and keeps its database at `/data/demo.sqlite`, so mount a disk at `/data` that user 10001 may write to. One instance only.
+`docker build -f services/studio/Dockerfile .` from the repo root builds the screens and the service into one image. It needs BuildKit, Docker's usual builder: the older one does not read `Dockerfile.dockerignore` and would take files into the image that do not belong there, so the build then stops and says so. The host builds it from the repo; no secret goes into the build. It listens on `PORT` (8080 unless the host sets it), runs without root and keeps its database at `/data/demo.sqlite`, so mount a disk at `/data` that user 10001 may write to. One instance only.
 
 | Setting | Secret | Value |
 |---|---|---|
@@ -137,7 +137,7 @@ Without `ANTHROPIC_API_KEY` the interview asks one question at a time. Keys and 
 | `DEMO_END_DAY` | no | the day the demo ends, written `YYYY-MM-DD`. From its first moment on (UTC, the server's clock) nobody signs in and the AI is not called |
 | `DEMO_IP_HEADER` | no | the header in which the host's proxy puts the visitor's address. Required on a public address. Its last entry counts and must be the visitor's address alone, without a port. If it is missing, unreadable or an inner network address, every sign-in is refused, the log says `visitor_address_unreadable` and a founder is told. Check on the real host that two networks count apart (see below), and that a header sent by the visitor changes nothing |
 | `ANTHROPIC_API_KEY` | yes | a key used for this demo only, with its own monthly spending limit at the provider |
-| `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today, one address's share, no usable visitor address, a database that takes no write, and a call that the AI provider refused: no credit, a wrong key, or too many calls). Try it once by hand before the event |
+| `DEMO_ALERT_URL` | yes | an https incoming webhook that accepts `{"text": "..."}`; a founder gets one message a day per limit (AI spending today, AI spending in all, new visitors today, one address's share, no usable visitor address, a database that takes no write, a call that the AI provider refused: no credit, a wrong key, or too many calls, and a stand-in for the AI that was left on). Try it once by hand before the event |
 
 A call that the provider refused before it read it (no credit, the spending limit of the key, a wrong key, too many calls, too long) costs our limits nothing. Every other failure keeps its worst case charged.
 
@@ -147,11 +147,15 @@ An error in a part shared with the product is logged by its kind, the part and t
 
 Before the service lets the first visitor in, it goes a judge's whole way once by itself, on a store in memory and with a stand-in for the AI (`rehearsal.py`): a second or two on a fast core, no cost, and nothing of it in the database. So no judge is the first to need a part that is loaded late. The line `rehearsed` says how it went. With `"ok": false` it names the step that stopped; the demo still opens, and this step will fail for judges too.
 
-**Check the address header before the event** with `check_proxy.py` ("A proxy in front is required"): it shows that an address a visitor invents changes nothing, and, from a second network, that two networks count apart. One address may open 40 spaces and use 1 US dollar of AI a day, whenever and wherever its spaces were opened; IPv6 visitors count together per /48 network.
+**Check the address header before the event** with `check_proxy.py` ("A proxy in front is required"): it shows that an address a visitor invents changes nothing, and, with a change to a second network, that two networks count apart. One address may open 40 spaces and use 1 US dollar of AI a day, whenever and wherever its spaces were opened; IPv6 visitors count together per /48 network.
 
 ### Steps for the person who sets up the host
 
 Do them in this order, and write no value of a secret anywhere but in the host's secret store.
+
+**These wait for a founder's yes:** the account at the host, the place, and what the server, the disk and the backups cost a month (before step 1); the end day (step 2); the AI key and its monthly spending limit (step 3); the demo's name on the internet (step 6); letting judges in (step 10); deleting it all (step 11). Terms of a host or a provider are accepted by a founder only. The rest needs no question.
+
+**Stop now**, when something is wrong, in one step: set `DEMO_END_DAY` to yesterday and restart the container. From then on nobody signs in, the AI is not called, and the sign-in page says that the demo has ended. "Sign out" still deletes, and nothing is lost: with a later end day and a restart it goes on. If even the pages must not open, stop the container at the host; judges then see the host's error page. A new passcode with a restart ends every session, but whoever has the new one still comes in.
 
 1. **Build** from the reviewed commit on `main`, by the host, from the repo. A build from a working folder would take untracked files with it.
 2. **Settings** (the table above). `DEMO_ORIGIN` is the one address the service answers to. `DEMO_PASSCODE` is what the judges type. `DEMO_SECRET` is what every session, approval and stored practice company is sealed with; it has to be a random value of its own. `DEMO_END_DAY` is the first day on which the demo is closed. From then on every page leads to the sign-in page, which says in both languages that the demo has ended and where to write; "Sign out" still deletes, and the 30 days go on. A message that was sent before that moment is still answered. To go on longer, set a later day and restart. `DEMO_IP_HEADER` is where the limits per visitor get the visitor's address from. The start stops when one of these is missing or weak.
@@ -162,7 +166,8 @@ Do them in this order, and write no value of a secret anywhere but in the host's
 7. **One instance** only, with 1 GB of memory or more, and never two at once, also not while a new version starts: one process holds the database. In the host's settings choose that the old container stops first and the new one starts after it. A second container on the same disk waits 5 seconds, writes `database is locked` in its log and stops; the first one goes on. So a new version or setting means a short break. In it an open page says that the demo could not be reached and lets the judge try again, and a newly opened page shows the host's own error page. Nobody is signed out, and answers and approvals stay. A message that was on its way may have to be sent again. Do it when no judge is at work.
 8. **The health check** on `/healthz`, with a time limit of several seconds, so that a busy moment is no reason to restart, and with a start time of more than 120 seconds in which no answer is no failure: the start asks the AI provider about the key and may wait that long for it.
 9. **Check it**: the load run first (below), then the settings for judges. The `rehearsed` line must say `"ok": true`. The `started` line must say `"ai": true`, `"ai_stand_in": false` and `"alert": true` and name the header and the end day. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the check of the proxy and of the address header (below).
-10. **When the event ends**: the service closes by itself on `DEMO_END_DAY`. **Make no copy of the database**, also not a last one: the sign-in page promises that judges' words are deleted. Then, within a week, in this order:
+10. **Let judges in**, on a founder's word on the day. Right before it, open `https://<the demo address>/healthz` in a browser. It must show `{"ok": true}` and nothing else. If `aiStandIn` stands there too, the stand-in for the AI is still on and judges would get its answers: do step 4 of "The load run" first. Then see that the uptime monitor, which looks for the same text ("Is it up?"), is on and green.
+11. **When the event ends**: the service closes by itself on `DEMO_END_DAY`. **Make no copy of the database**, also not a last one: the sign-in page promises that judges' words are deleted. Then, within a week, in this order:
     1. the AI key and the alert address;
     2. the demo's name on the internet, before its number is given back, so that it never points to somebody else's server;
     3. the container and the disk;
@@ -182,6 +187,8 @@ Ten judges behind one address, all at the same time, on the real host and before
    python3 services/studio/load_check.py https://demo.example.com
    ```
 
+   Run it three times, one right after the other. The host is good enough when all three pass.
+
    It asks for the passcode and does not show it. Do not type the passcode in front of the command: there it stays in the shell's history. Where nobody can type, `--passcode-file` names a file that only its owner can open (`chmod 600`).
 
    Before it sends anything, it asks the service (`/healthz`) whether its AI is the stand-in. If not, it stops: ten stories would go to the real AI and cost money. `--real-ai` allows that, and the end of the run says which one answered.
@@ -189,13 +196,25 @@ Ten judges behind one address, all at the same time, on the real host and before
    It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: every judge came to the end (the line `10 of 10 judges came to the end`), no page took longer than 2 seconds, no approval longer than 10, and no look at the practice company, the first one and the one after an approval, longer than 20. The waits of a page that asks a busy service again count as waiting.
 4. Take the address away, set the real key, stop the second container and restart the demo. `started` must say `"ai_stand_in": false`. Until then judges would get the answers of the stand-in, which knows one story only.
 
+**When it is left on by mistake**, three things say so: the uptime monitor, because `/healthz` answers more than `{"ok": true}`; step 10 above; and, an hour after the start, the service itself. It then stops asking the stand-in, the interview goes on one question at a time, and a founder gets a message. So a load run more than an hour after the start needs a restart first. The service can't refuse the stand-in on the public address from the start, because the load run has to go through that address.
+
 **It does not show the money limits:** the stand-in counts one token per call. With the real AI ten judges behind one address share the dollar a day of that address (ADR-0141, item 5) and may use it up; then the interview goes on without the AI, and a founder gets the alert.
 
-**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20, which leaves room. For comparison, the shared test machine of GitHub, held to one core, with the stand-in, two runs on 2026-12-25: half of ten judges had their company within 9.9 and 11.1 seconds, the last after 16.4 and 17.2. An earlier version of the service needed up to 37.9 seconds there, too long. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
+**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20. **Whether a machine can do it depends on its core, and only the run on the host tells.** For comparison, the shared test machines of GitHub, held to one core, with the stand-in, on 2026-12-25, four kinds of processor (AMD EPYC 9V45 and 9V74, Intel Xeon 6975P and Platinum 8573C):
+
+| Judges at once | Runs, all came to the end | The last one had their company after | The slowest approval of the plan |
+|---|---|---|---|
+| 10 behind one address | 16 | 5.0 to 11.6 s | 1.1 to 3.5 s |
+| 10 at ten addresses | 8 | 5.0 to 13.3 s | 1.7 to 4.2 s |
+| 14 behind one address | 8 | 5.3 to 15.3 s | 1.2 to 4.2 s |
+| 15 at three addresses | 8 | 10.3 to 20.1 s | 2.4 to 5.9 s |
+| 20 at four addresses | 8 | 14.2 to 25.4 s | 3.5 to 11.3 s |
+
+The slowest processor seen there, an AMD EPYC 7763, was not among them: with the version before, the last look took up to 31 seconds on it and one judge was turned away as busy. More than 14 chat messages at one moment from one address are too many: six are read, eight wait, and the next judge is asked one question at a time (`LINE_ADDRESS` in `pace.py`). With ten judges nobody meets that. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
 
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the judge and the step at which they could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 
-GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run with one judge, with three and with ten (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host.
+GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run with one judge, with three, with ten behind one address and with ten at ten addresses (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host; the name of its processor stands beside the times.
 
 ### A proxy in front is required
 
@@ -224,25 +243,26 @@ With 48 threads the same sum gives about a third of these times, and 1,000 slow 
 address judges open:
 
 ```bash
-python3 services/studio/check_proxy.py https://demo.example.com
+python3 services/studio/check_proxy.py https://demo.example.com --ip-header X-Forwarded-For
 ```
 
-It takes about two minutes and must end with `PASS`.
+After `--ip-header` stands the name in `DEMO_IP_HEADER`; the `started` line in the log shows it as `ip_header`. The check does not
+start without it, and its result holds for this name only: with another one it could not see that a visitor can invent an address.
+It takes about two minutes, then asks you to change the network twice. It must end with `PASS`.
 1. Two visitors send their request more slowly than the container allows (headers over 10 seconds, a body over 25): only a proxy
    that receives whole requests gets them an answer. A third reads a reply after 40 seconds.
 2. It types up to 11 wrong passcodes, each with another invented address in every header that proxies use for one. The service must
-   count them all as one visitor, so it must say "too many tries" at last. If `DEMO_IP_HEADER` is not `X-Forwarded-For`, name it
-   with `--ip-header`. For a quarter of an hour after that, only the right passcode is taken from this network.
+   count them all as one visitor, so it must say "too many tries" at last. For a quarter of an hour after that, only the right
+   passcode is taken from this network.
 3. 160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2 seconds every time.
+4. It asks you to connect the computer to a second network (a phone without Wi-Fi shares its connection), and then to go back. One
+   wrong passcode on the second network must not be counted with the others, and back on the first one the next must still be refused.
+   A header that names one address for everybody can't be invented either, and then all judges would share one limit.
 
-**Then, within that quarter of an hour, from a second network** (a phone without Wi-Fi shares its connection with the computer):
-
-```bash
-python3 services/studio/check_proxy.py https://demo.example.com --other-network
-```
-
-One wrong passcode there must not be counted with the others. This also must say `PASS`: a header that names one address for
-everybody can't be invented either, and then all judges would share one limit.
+`--one-network` leaves part 4 out, for a machine where nobody can change the network. It never says `PASS`: it names what is not shown.
+- `FAIL` on two networks, "one address for both": the header names something in front of the service, such as a load balancer, or
+  the computer did not change its network. With "can't tell", the service was restarted in between or a quarter of an hour went by:
+  run the whole check again.
 - `FAIL` on a slow visitor: the proxy passes requests on as they arrive, or its own time limit is shorter than the check. Look
   in its settings for request and response buffering. Do not open the demo until the check passes.
 - `FAIL` on the slow body only: first look in the log for `visitor_address_unreadable`; if it is there, fix `DEMO_IP_HEADER`.
@@ -250,8 +270,8 @@ everybody can't be invented either, and then all judges would share one limit.
   of the connection and nothing else, or add that entry at the end.
 - `FAIL` only on the 160, with `/healthz answered 429` or `503`, or too few connections opened: this may be the proxy's own
   cap refusing your computer. Run the check again while a second computer on another network runs the same command with
-  `--watch`, which follows `/healthz` for five minutes. That one must say `PASS`. If it does, and the three slow visitors
-  passed, the demo may open.
+  `--watch`, which follows `/healthz` for five minutes. That one must say `PASS`. If it does, and the lines of
+  the three slow visitors, the invented address and the two networks say `pass`, the demo may open.
 - It cannot see three things, so check them by hand: response buffering is on in the host's settings (the demo's files are
   small enough that the reply lines pass without it); the connection cap, in the host's settings; and the container's own
   address, if it has one, tried from outside, must not answer. If the host cannot do these, use another host or put your own
@@ -272,5 +292,5 @@ somebody doing it on purpose, and the limit stays: it stops guessing. Judges who
 
 `GET /healthz` answers `200 {"ok": true}` when the process runs and its database can be read, and anything else when not. It needs no sign-in and shows nothing about judges.
 - **Host health check:** path `/healthz`.
-- **Uptime monitor (any free one):** `https://<the demo address>/healthz`, every 5 minutes or faster, alert after two failures in a row, expect status 200 and the text `"ok": true`, message to a founder's phone or email.
+- **Uptime monitor (any free one):** `https://<the demo address>/healthz`, every 5 minutes or faster, alert after two failures in a row, expect status 200 and the exact text `{"ok": true}`, with both brackets, message to a founder's phone or email. While the stand-in for the AI is on, the answer is `{"ok": true, "aiStandIn": true}`, so this monitor also tells when it was left on after a load run. During the load run its alert is right.
 - **A second monitor** on `https://<the demo address>/demo/`, expecting status 200, notices missing screens.

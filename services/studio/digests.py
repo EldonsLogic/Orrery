@@ -22,17 +22,19 @@ _moment = threading.local()
 
 @contextmanager
 def worked_out_anew():
-    """Around the moment of a decision, in its thread: every digest, and the plan of the answers (`Space._build`), is worked out from
-    the content itself, whatever an earlier page left in memory."""
-    before, _moment.deciding = deciding(), True
+    """Around the moment of a decision, in its thread: every digest, and once in it the plan of the answers (`Space._build`), is worked
+    out from the content itself, whatever an earlier page left in memory."""
+    before = deciding()
+    _moment.deciding = before or object()
     try:
         yield
     finally:
         _moment.deciding = before
 
 
-def deciding() -> bool:
-    return getattr(_moment, "deciding", False)
+def deciding():
+    """The decision this thread is in, a mark of its own for each, or None."""
+    return getattr(_moment, "deciding", None)
 
 
 def content_digest(content) -> str:

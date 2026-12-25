@@ -51,19 +51,57 @@ def test_an_invented_address_changes_nothing_or_the_check_fails(behind, kind, sa
     assert said in problem and bool(said) == bool(problem)
 
 
-@pytest.mark.parametrize("kind,good", [("writes one entry", True), ("adds a balancer behind the visitor", False)])
-def test_another_network_is_another_visitor_or_the_check_fails(behind, kind, good):
-    """The second half: a header that names one address for everybody can't be invented either."""
-    here = [VISITOR]
-    site = behind(lambda sent: PROXIES[kind](sent).replace(VISITOR, here[0]))
-    assert check_proxy.invented(site, HEADER) == ""
-    here[0] = "198.51.100.20"
-    assert check_proxy.other_network(site) == ("" if good else "the service sees one address for every visitor, so all judges would share one limit")
+SECOND = "198.51.100.20"
+
+
+@pytest.mark.parametrize("kind,then,said", [
+    ("writes one entry", "", ""),
+    ("adds a balancer behind the visitor", "", "one address for both"),
+    ("writes one entry", "nobody changes the network", "one address for both"),
+    ("writes one entry", "nobody goes back", "can't tell"),
+    ("writes one entry", "a restart before the second network", "can't tell"),
+    ("writes one entry", "a restart after the second network", "can't tell"),
+    ("adds a balancer behind the visitor", "a restart before the second network", "can't tell"),
+    ("writes one entry", "a quarter of an hour", "can't tell"),
+    ("adds a balancer behind the visitor", "a quarter of an hour", "can't tell")])
+def test_two_networks_count_apart_or_the_check_fails(static, monkeypatch, kind, then, said):  # noqa: F811
+    """A header that names one address for everybody can't be invented either. A count that is gone looks like a second visitor, so it proves nothing."""
+    here, now, asked = [VISITOR], [T.time.time()], []
+    make = lambda: online.App(origin=T.ORIGIN, passcode=T.PASS, secret=T.HOST_KEY, end_day=T.END, store=Store(":memory:", Limits()), static=static,  # noqa: E731
+                              ip_header=HEADER, clock=lambda: now[0])
+    app = [make()]
+
+    def wrong_passcode(site, more=""):
+        invented = dict(x.split(": ") for x in more.split("\r\n") if x).get(HEADER, "")
+        r = T.Browser(app[0]).call("POST", "/v1/demo/sign-in", {"passcode": "not it"}, **{KEY: PROXIES[kind](invented).replace(VISITOR, here[0])})
+        return r.json["error"]["code"]
+    monkeypatch.setattr(check_proxy, "wrong_passcode", wrong_passcode)
+
+    def change(words):
+        asked.append(words)
+        second = "second network" in words
+        if then != ("nobody changes the network" if second else "nobody goes back"):
+            here[0] = SECOND if second else VISITOR
+        if then == f"a restart {'before' if second else 'after'} the second network":
+            app[0] = make()
+        if second and then == "a quarter of an hour":
+            now[0] += online.TRY_WINDOW
+    assert check_proxy.invented(None, HEADER) == ""
+    problem = check_proxy.two_networks(None, change)
+    assert said in problem and bool(said) == bool(problem) and "second network" in asked[0]
+
+
+def test_a_network_that_is_not_up_yet_is_asked_again_and_not_for_ever(monkeypatch):
+    words, asked = iter(["got no answer", "got no answer", "wrong_passcode", "too_many_tries"]), []
+    monkeypatch.setattr(check_proxy, "wrong_passcode", lambda site: next(words))
+    assert check_proxy.two_networks(None, asked.append) == "" and len(asked) == 4 and "does not answer yet" in asked[1]
+    monkeypatch.setattr(check_proxy, "wrong_passcode", lambda site: "got no answer")
+    assert "too little to tell" in check_proxy.two_networks(None, asked.append)
 
 
 def test_a_service_that_does_not_answer_is_a_failure_with_words(behind):
     site = check_proxy.Site("http://127.0.0.1:9")  # nobody listens there
-    assert "too little to tell" in check_proxy.invented(site, HEADER) and "too little to tell" in check_proxy.other_network(site)
+    assert "too little to tell" in check_proxy.invented(site, HEADER) and "too little to tell" in check_proxy.two_networks(site, lambda words: None)
 
 
 def test_the_header_the_service_reads_is_always_among_the_invented_ones(behind):
@@ -98,14 +136,76 @@ def test_each_run_claims_addresses_of_its_own(monkeypatch):
     assert not first & set(sent)
 
 
-@pytest.mark.parametrize("problem", ["", "a visitor can invent an address, so every limit per address is gone"])
-def test_the_whole_check_fails_with_it(monkeypatch, problem):
+@pytest.fixture()
+def parts(monkeypatch):
+    """The parts of the check, each made up and good; `parts["invented"] = ...` changes one."""
     for name, value in {"healthy": lambda site: (True, 200), "largest_file": lambda site: "/a.js", "slow_headers": lambda site: True, "slow_body": lambda site: True,
-                        "slow_reply": lambda site, path: True, "stays_up": lambda *a: "", "invented": lambda site, header: problem if header == "X-Visitor" else "?"}.items():
+                        "slow_reply": lambda site, path: True, "stays_up": lambda *a: "", "invented": lambda site, header: "" if header == "X-Visitor" else "?",
+                        "two_networks": lambda site, change: ""}.items():
         monkeypatch.setattr(check_proxy, name, value)
+    return monkeypatch
+
+
+@pytest.mark.parametrize("name", ["invented", "two_networks"])
+def test_the_whole_check_fails_with_one_of_its_parts(parts, name):
     said = []
-    assert check_proxy.check("https://demo.example.com", said.append, "X-Visitor") is (not problem)
-    assert said[-1].startswith("FAIL" if problem else "PASS") and ("--other-network" in said[-1]) is (not problem)
+    assert check_proxy.check("https://demo.example.com", "X-Visitor", said.append, print) is True and said[-1].startswith("PASS")
+    parts.setattr(check_proxy, name, lambda *a: "what happened")
+    assert check_proxy.check("https://demo.example.com", "X-Visitor", said.append, print) is False
+    assert said[-1].startswith("FAIL") and any(x.startswith("FAIL") and "what happened" in x for x in said)
+
+
+@pytest.mark.parametrize("name,tried", [("stays_up", True), ("slow_reply", True), ("invented", False)])
+def test_the_second_network_is_tried_after_another_failure_too_when_this_one_is_refused(parts, name, tried):
+    """The proxy's own cap can fail the many connections, and the README lets that pass; the two networks must be known then."""
+    said, asked = [], []
+    parts.setattr(check_proxy, name, lambda *a: False if name == "slow_reply" else "what happened")
+    parts.setattr(check_proxy, "two_networks", lambda site, change: asked.append(1) or "")
+    assert check_proxy.check("https://demo.example.com", "X-Visitor", said.append, print) is False
+    assert bool(asked) == tried == ("pass  two networks: each is counted by itself" in said) and said[-1].startswith("FAIL")
+
+
+def test_the_result_says_for_which_header_it_holds_and_what_is_not_shown(parts, capsys):
+    """M1: the wrong name, or one network alone, must not read like a full PASS."""
+    parts.setattr(check_proxy.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    address = ["https://demo.example.com", "--ip-header", "X-Visitor"]
+    assert check_proxy.main(address) == 0
+    said = capsys.readouterr().out
+    assert "PASS: " in said and '"ip_header": "X-Visitor"' in said and "an invented address in X-Visitor and 7 usual headers" in said
+    assert check_proxy.main([*address, "--one-network"]) == 0
+    said = capsys.readouterr().out
+    assert "PASS" not in said and '"ip_header": "X-Visitor"' in said and "all judges count as one address" in said.splitlines()[-1]
+
+
+@pytest.mark.parametrize("words,typed,why", [
+    ([], True, "--ip-header"), (["--one-network"], True, "--ip-header"), (["--ip-header", "X-Visitor"], False, "--one-network"), (["--ip-header", "a b"], True, "header name")])
+def test_it_does_not_start_what_it_cannot_tell(monkeypatch, capsys, words, typed, why):
+    for name, value in {"healthy": lambda site: (True, 200), "largest_file": lambda site: "/a.js", "slow_headers": lambda site: True,
+                        "slow_body": lambda site: True, "slow_reply": lambda site, path: True}.items():
+        monkeypatch.setattr(check_proxy, name, value)
+    monkeypatch.setattr(check_proxy.sys, "stdin", SimpleNamespace(isatty=lambda: typed))
+    with pytest.raises(SystemExit) as stop:
+        check_proxy.main(["https://demo.example.com", *words])
+    said = capsys.readouterr()
+    assert stop.value.code != 0 and why in said.err and "PASS" not in said.out
+
+
+def test_whoever_stops_at_the_question_gets_no_pass(parts, capsys):
+    def ended(site, change):
+        raise EOFError
+    parts.setattr(check_proxy, "two_networks", ended)
+    parts.setattr(check_proxy.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    assert check_proxy.main(["https://demo.example.com", "--ip-header", "X-Visitor"]) == 1
+    said = capsys.readouterr().out
+    assert "FAIL" in said and "PASS" not in said
+
+
+@pytest.mark.parametrize("trouble", ["", "/healthz answered 503"])
+def test_the_watch_from_a_second_network_needs_no_header(monkeypatch, capsys, trouble):
+    held = []
+    monkeypatch.setattr(check_proxy, "stays_up", lambda site, first, visitors, hold: held.append((visitors, hold)) or trouble)
+    assert check_proxy.main(["https://demo.example.com", "--watch"]) == (1 if trouble else 0) and held == [(0, 300)]
+    assert capsys.readouterr().out.startswith("FAIL" if trouble else "PASS")
 
 
 @pytest.mark.parametrize("name", ["X-Forwarded-For\r\nX-More: 1", "", "a b", "X:Y"])

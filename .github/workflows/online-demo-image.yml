@@ -53,6 +53,7 @@ jobs:
             echo "DEMO_PASSCODE=$(openssl rand -hex 16)"
             echo "DEMO_SECRET=$(openssl rand -hex 32)"
             echo "DEMO_END_DAY=9999-12-31"
+            echo "DEMO_IP_HEADER=X-Forwarded-For"
             echo "ANTHROPIC_API_KEY=made-up"
             echo "ANTHROPIC_BASE_URL=http://127.0.0.1:9000"; } > "$RUNNER_TEMP/settings"
           docker volume create demo-data
@@ -62,24 +63,28 @@ jobs:
           grep -q '"ai": true, "ai_stand_in": true' "$RUNNER_TEMP/log"
           test "$(docker exec demo id -u)" = 10001
 
-      - name: One judge, then three, then ten go the whole way
+      - name: One judge, three, ten in one room and ten in ten places go the whole way
         run: |
           set -euo pipefail
           DEMO_PASSCODE="$(sed -n 's/^DEMO_PASSCODE=//p' "$RUNNER_TEMP/settings")"
           export DEMO_PASSCODE
           # A shared runner says nothing about the speed of the host, so here a slow page is named and does not fail the job.
-          # One judge alone is what a normal visit feels like; ten are a room that starts together.
-          for judges in 1 3 10; do
-            python3 services/studio/load_check.py "$ORIGIN" --judges "$judges" --slow-is-fine | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+          # One judge alone is what a normal visit feels like; ten are a room that starts together, behind one address, or ten people at home.
+          # The runners differ: the same code took twice as long on one as on another, so the processor stands beside the times.
+          grep -m 1 "model name" /proc/cpuinfo | tee -a "$GITHUB_STEP_SUMMARY"
+          while read -r judges rooms; do
+            echo "from $rooms address(es):" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 services/studio/load_check.py "$ORIGIN" --judges "$judges" --ip-header X-Forwarded-For --rooms "$rooms" --slow-is-fine < /dev/null | tee -a "$GITHUB_STEP_SUMMARY"
+          done <<< $'1 1\n3 1\n10 1\n10 10'
           docker stats --no-stream --format 'memory {{.MemUsage}}' demo | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: A restart keeps what a judge did, and the log holds no words and no passcode
         run: |
           set -euo pipefail
           passcode="$(sed -n 's/^DEMO_PASSCODE=//p' "$RUNNER_TEMP/settings")"
-          signed_in() { curl -fsS -b "$RUNNER_TEMP/cookie" -c "$RUNNER_TEMP/cookie" "$ORIGIN/v1/demo/session" | grep -q '"signedIn": *true'; }
-          curl -fsS -c "$RUNNER_TEMP/cookie" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -d "{\"passcode\": \"$passcode\"}" "$ORIGIN/v1/demo/sign-in" > /dev/null
+          from="X-Forwarded-For: 203.0.113.99"  # no proxy stands in front here, so the visitor's address is made up
+          signed_in() { curl -fsS -H "$from" -b "$RUNNER_TEMP/cookie" -c "$RUNNER_TEMP/cookie" "$ORIGIN/v1/demo/session" | grep -q '"signedIn": *true'; }
+          curl -fsS -H "$from" -c "$RUNNER_TEMP/cookie" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -d "{\"passcode\": \"$passcode\"}" "$ORIGIN/v1/demo/sign-in" > /dev/null
           signed_in
           docker restart demo
           for _ in $(seq 60); do curl -fsS "$ORIGIN/healthz" && break; sleep 1; done

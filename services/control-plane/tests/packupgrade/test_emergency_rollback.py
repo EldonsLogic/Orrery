@@ -178,7 +178,7 @@ def test_a_company_that_is_elsewhere_stays_there(r):
 def test_a_draft_is_not_rolled_back(r):
     r.reg.set_row("req:row-s", tenant_id="t_co_s", country="SA", site_class="sandbox", cohort="general", actor=SVC)
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa", "countryCode": "SA", "version": "0.3.0"}))
-    first.repo_pin("req:repo-1", tenant_id="t_co_s", country="SA", version="0.3.0", actor=SVC,
+    first.repo_pin("req:repo-1", tenant_id="t_co_s", country="SA", version="0.3.0", actor=FOUNDER,
                    approval={"kind": "repo_draft", "ref": "review:pr-0001"})
     stopped(r, r.go(tenant="t_co_s"), "pin_not_store", True)
 
@@ -299,7 +299,7 @@ def test_the_same_version_number_with_other_content_does_not_count(r):
 def test_a_draft_of_that_version_does_not_count(r):
     new_company(r, None, site="sandbox")
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa", "countryCode": "SA", "version": "0.2.0"}))
-    assert first.repo_pin("req:repo-1", tenant_id="t_co_n", country="SA", version="0.2.0", actor=SVC,
+    assert first.repo_pin("req:repo-1", tenant_id="t_co_n", country="SA", version="0.2.0", actor=FOUNDER,
                           approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
     r.store.seed_pin("t_co_n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
     assert r.go(tenant="t_co_n") == never_live([])
@@ -335,7 +335,7 @@ def test_a_draft_of_another_pack_in_the_history_is_no_obstacle(r):
     """A sandbox company may have tried a draft of another pack before its first signed version."""
     new_company(r, None, site="sandbox")
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa_trial", "countryCode": "SA", "version": "0.1.0"}))
-    assert first.repo_pin("req:repo-1", tenant_id="t_co_n", country="SA", version="0.1.0", actor=SVC,
+    assert first.repo_pin("req:repo-1", tenant_id="t_co_n", country="SA", version="0.1.0", actor=FOUNDER,
                           approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
     for v in ("0.2.0", "0.3.0"):
         r.store.seed_pin("t_co_n", "SA", "sa", v, CD[v], PID[v])

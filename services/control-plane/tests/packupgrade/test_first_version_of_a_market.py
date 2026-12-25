@@ -229,8 +229,9 @@ def test_the_real_72_hours_hold_when_an_answer_came_late():
     real = m.r.reg.check_upgrade
 
     def slow(*a, **k):
+        out = real(*a, **k)
         m.w.at(30)
-        return real(*a, **k)
+        return out
 
     m.r.reg.check_upgrade = slow
     m.w.advance(sid)

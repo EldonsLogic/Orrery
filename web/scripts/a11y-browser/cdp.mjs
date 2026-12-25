@@ -23,12 +23,18 @@ export async function launch() {
   const waiting = new Map();
   let id = 0;
   let buffer = '';
+  let gone = null; // why Chrome is no longer there: every call then fails at once, naming its page
+  const thrown = new Map(); // sessionId -> the errors the page did not catch
   child.stdio[4].setEncoding('utf8');
   child.stdio[4].on('data', (chunk) => {
     const parts = (buffer + chunk).split('\0');
     buffer = parts.pop();
     for (const part of parts) {
       const message = JSON.parse(part);
+      if (message.method === 'Runtime.exceptionThrown') {
+        const { exception, text } = message.params.exceptionDetails;
+        thrown.get(message.sessionId)?.push((exception?.description ?? text).split('\n')[0]);
+      }
       const call = waiting.get(message.id);
       if (!call) continue;
       waiting.delete(message.id);
@@ -39,15 +45,25 @@ export async function launch() {
   });
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
+      if (gone) return reject(new Error(`${method}: ${gone}`));
       id += 1;
       const timer = setTimeout(() => reject(new Error(`${method}: no answer in 60 s`)), 60_000);
       waiting.set(id, { resolve, reject, timer, method });
       child.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.once('exit', (code, signal) => {
+    gone = `Chrome stopped (${signal ?? `exit ${code}`})`;
+    for (const call of waiting.values()) {
+      clearTimeout(call.timer);
+      call.reject(new Error(`${call.method}: ${gone}`));
+    }
+    waiting.clear();
+  });
+  child.stdio[3].on('error', () => {}); // writing to a dead Chrome is reported by the exit above
   const close = async () => {
-    const gone = new Promise((resolve) => child.once('exit', resolve));
-    child.kill();
-    await gone;
+    if (!gone) child.kill();
+    await exited;
     try {
       rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
@@ -55,7 +71,7 @@ export async function launch() {
     }
   };
   const version = (await send('Browser.getVersion')).product;
-  return { send, close, version };
+  return { send, close, version, thrown };
 }
 
 /** One page (never more than one is open); closed by the caller with close(). */
@@ -64,6 +80,9 @@ export async function openPage(browser, { width, height, scheme, storage = {} })
   const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params) => browser.send(method, params, sessionId);
   await send('Page.enable');
+  const thrown = [];
+  browser.thrown.set(sessionId, thrown);
+  await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await send('Emulation.setEmulatedMedia', {
@@ -96,7 +115,11 @@ export async function openPage(browser, { width, height, scheme, storage = {} })
       if (document.readyState === 'complete') settle(); else addEventListener('load', settle, { once: true });
     })`);
   };
-  return { send, evaluate, press, goto, close: () => browser.send('Target.closeTarget', { targetId }) };
+  const close = () => {
+    browser.thrown.delete(sessionId);
+    return browser.send('Target.closeTarget', { targetId });
+  };
+  return { send, evaluate, press, goto, thrown, close };
 }
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain', '.webmanifest': 'application/manifest+json', '.xml': 'text/xml' };

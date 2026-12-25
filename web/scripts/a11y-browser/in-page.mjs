@@ -43,6 +43,8 @@ export function install() {
     stop() {
       const el = document.activeElement;
       if (!el || el === document.body || el === document.documentElement) return { end: true };
+      // A native date or time field has a stop for each of its parts: the same element again is not a trap.
+      if (el === window.qa014prev && el.matches('input[type="date"], input[type="time"], input[type="datetime-local"], input[type="month"], input[type="week"]')) return { within: true, who: describe(el) };
       const again = el.hasAttribute('data-qa014-seen');
       // Tab may wrap from the last control to the first one; a return to any other control is a trap.
       const wrapped = again && el.hasAttribute('data-qa014-first');
@@ -83,6 +85,17 @@ export function install() {
     repeatedBlock() {
       return tabbables().some((el) => el.closest('header, nav') && !el.closest('main'));
     },
+    /** What screen this is: is there a main area with text, and is it the not-found or the error screen. */
+    screen() {
+      const main = document.querySelector('main');
+      return {
+        main: Boolean(main),
+        text: main?.innerText.trim().length ?? 0,
+        screen: document.querySelector('[data-page-state]')?.dataset.pageState ?? null,
+      };
+    },
+    /** True when something in the main area takes focus. */
+    mainHasControls: () => tabbables().some((el) => el.closest('#main')),
     /** Controls Tab never reached, and things that act on a click but take no focus. */
     missed() {
       const unreached = tabbables().filter((el) => !el.hasAttribute('data-qa014-seen')).map(describe);

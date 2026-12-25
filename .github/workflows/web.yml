@@ -58,6 +58,7 @@ jobs:
         working-directory: web
         run: |
           node public/scripts/copy-tokens.mjs
+          node scripts/a11y-browser/build-demo.mjs
           node scripts/a11y-browser/run.mjs --jobs 4
       - name: No engine code and no GPL or AGPL licence in shipped bundles (ADR-0074 rule 2, QA-026)
         working-directory: web

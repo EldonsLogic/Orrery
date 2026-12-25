@@ -14,6 +14,7 @@ test('one red part makes the whole run red, and what it printed (the page) is sh
   const script = 'const k = process.argv.at(-1); if (k === "2/3") { console.log("app en /broken/"); process.exit(1); }';
   const code = await runParts(3, ['-e', script, '--'], (text) => printed.push(text));
   assert.equal(code, 1);
-  assert.match(printed.join(''), /part 2\/3[\s\S]*app en \/broken\//);
+  assert.match(printed.join(''), /\[2\/3\] app en \/broken\/\n/);
+  assert.match(printed.join(''), /\[2\/3\] FAILED/);
   assert.equal(await runParts(2, ['-e', '', '--'], () => {}), 0);
 });

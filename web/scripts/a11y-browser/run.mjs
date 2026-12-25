@@ -2,29 +2,32 @@
 //   node web/scripts/a11y-browser/run.mjs [app|marketing|public ...] [--only <regex on the address>] [--all]
 // --jobs N splits the visits into N parts that run at the same time (the Web check uses 4).
 // --all visits every marketing page; without it one article of each kind stands for the rest.
-// Needs a build first (`pnpm -C web build`, and `node web/public/scripts/copy-tokens.mjs`) and Chrome (or CHROME_PATH).
+// Needs a build first (`pnpm -C web build`, `node web/scripts/a11y-browser/build-demo.mjs` and `node web/public/scripts/copy-tokens.mjs`) and Chrome (or CHROME_PATH).
 // One page is open at a time. It first proves on a broken page that each check can fail. Exit code 1 on any finding.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, openPage, serve, staticHandler } from './cdp.mjs';
-import { axe, keyboard, openers, reflow } from './checks.mjs';
+import { axe, keyboard, openers, reflow, screen } from './checks.mjs';
 import { control } from './control.mjs';
 import { dialog, FLOWS } from './flows.mjs';
 import { OPEN } from './open.mjs';
 import { part, runParts } from './parts.mjs';
+import { languageFindings, missingPages, staleEntries } from './verdict.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
 const axeSource = readFileSync(createRequire(join(web, 'package.json')).resolve('axe-core/axe.min.js'), 'utf8');
 const DESKTOP = { width: 1280, height: 800 };
 const ZOOMED = { width: 320, height: 256 }; // 1280 x 1024 at 400 %
+const RAIL = { width: 853, height: 533 }; // 1280 x 800 at 150 %: the side navigation is a rail there
+const RAIL_PAGES = ['/home/', '/records/customer/', '/departments/accounting/'];
 const LOCALES = ['en', 'ar'];
 
 /** One exported page for each route: ids (digits, or a segment below a dynamic folder) collapse into one. */
-function exportedPages(app, routeOf) {
-  const out = join(web, app, 'out');
-  if (!existsSync(out)) throw new Error(`${app}/out is missing: run \`pnpm -C web build\` first.`);
+function exportedPages(app, routeOf, folder = 'out') {
+  const out = join(web, app, folder);
+  if (!existsSync(out)) throw new Error(`${app}/${folder} is missing: run \`pnpm -C web build\`${folder === 'out' ? '' : ' and `node web/scripts/a11y-browser/build-demo.mjs`'} first.`);
   const pages = new Map();
   for (const file of readdirSync(out, { recursive: true }).sort()) {
     const parts = file.split(sep);
@@ -33,38 +36,62 @@ function exportedPages(app, routeOf) {
     const route = routeOf(path);
     if (!pages.has(route)) pages.set(route, path);
   }
-  return [...pages.values()];
+  return pages;
 }
 
-/** The route of an app address, from the page files, so that a new page is picked up without editing this list. */
+/** The app's routes, from the page files, so that a new page is picked up without editing this list. */
 function appRoutes() {
   const root = join(web, 'app/src/app');
-  const patterns = readdirSync(root, { recursive: true })
-    .filter((f) => f.endsWith(`${sep}page.tsx`))
-    .map((f) => relative(root, join(root, f, '..')).split(sep).filter((s) => !s.startsWith('(')))
-    .sort((a, b) => a.filter((s) => s.startsWith('[')).length - b.filter((s) => s.startsWith('[')).length);
-  return (path) => {
+  const found = readdirSync(root, { recursive: true })
+    .filter((f) => f === 'page.tsx' || f.endsWith(`${sep}page.tsx`))
+    .map((f) => {
+      const segments = relative(root, join(root, f, '..')).split(sep).filter((s) => s && !s.startsWith('('));
+      // These pages are "not found", or blank, unless the build has the demo and preview switches on.
+      return { segments, route: `/${segments.join('/')}`, demo: /onlineDemo\(\)|LoginPreview/.test(readFileSync(join(root, f), 'utf8')) };
+    })
+    .sort((a, b) => a.segments.filter((s) => s.startsWith('[')).length - b.segments.filter((s) => s.startsWith('[')).length);
+  const routeOf = (path) => {
     const parts = path.split('/').filter(Boolean);
-    const hit = patterns.find((p) => p.length === parts.length && p.every((s, i) => s.startsWith('[') || s === parts[i]));
-    return hit ? `/${hit.join('/')}` : path;
+    const hit = found.find((p) => p.segments.length === parts.length && p.segments.every((s, i) => s.startsWith('[') || s === parts[i]));
+    return hit ? hit.route : path;
   };
+  return { routes: found, routeOf };
 }
 
 const TARGETS = {
   async app() {
+    const { routes, routeOf } = appRoutes();
+    const built = exportedPages('app', routeOf);
+    const demo = exportedPages('app', routeOf, 'out-demo');
+    const pages = routes.filter((r) => !r.demo).flatMap((r) => built.get(r.route) ?? []);
+    const demoPages = routes.filter((r) => r.demo).flatMap((r) => demo.get(r.route) ?? []);
+    if (built.has('/404')) pages.push(built.get('/404'));
+    missingPages('app', pages, routes.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route));
     const server = await serve(staticHandler(join(web, 'app/out')));
-    const pages = exportedPages('app', appRoutes());
+    const demoServer = await serve(staticHandler(join(web, 'app/out-demo')));
     const visits = LOCALES.flatMap((locale) => {
       const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true };
-      return [...pages.map((path) => ({ ...app, path })), ...FLOWS.map((flow) => ({ ...app, path: flow.path, flow }))];
+      return [
+        ...pages.map((path) => ({ ...app, path, rail: RAIL_PAGES.includes(path) })),
+        ...demoPages.map((path) => ({ ...app, path: path === '/login/preview/' ? `${path}?tenant=sample-trading` : path, origin: demoServer.origin, demo: true })),
+        ...FLOWS.map((flow) => ({ ...app, path: flow.path, flow })),
+      ];
     });
-    return { server, visits };
+    return { server: { origin: server.origin, close: () => Promise.all([server.close(), demoServer.close()]) }, visits };
   },
   async marketing() {
-    const server = await serve(staticHandler(join(web, 'marketing/out')));
     // Articles of one kind share their template: one of each kind stands for the rest. Tools are each their own screen.
     const kind = (p) => p.replace(/^(\/(?:ar|en)\/(?:compare|countries|features|glossary|guides|modules|solutions)\/)[^/]+\/$/, '$1*');
-    const pages = exportedPages('marketing', all ? (p) => p : kind).filter((p) => p !== '/');
+    const every = new Set(exportedPages('marketing', (p) => p).values());
+    const pages = [...exportedPages('marketing', all ? (p) => p : kind).values()].filter((p) => p !== '/');
+    // The sitemaps are the site's own list of what it has: each address in them must have been exported.
+    const listed = LOCALES.flatMap((locale) => {
+      const file = join(web, 'marketing/out', `sitemap-${locale}.xml`);
+      const found = existsSync(file) ? [...readFileSync(file, 'utf8').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname) : [];
+      return found.length ? found : [`sitemap-${locale}.xml`];
+    });
+    missingPages('marketing', pages, listed.filter((path) => !every.has(path)));
+    const server = await serve(staticHandler(join(web, 'marketing/out')));
     return { server, visits: pages.map((path) => ({ path, locale: path.startsWith('/ar') ? 'ar' : 'en', storage: {}, skipLink: true })) };
   },
   async public() {
@@ -90,12 +117,14 @@ const TARGETS = {
       ...paths.map((p) => ({ path: `${p}?lang=${locale}`, locale })),
       ...[link('unsubscribe'), link('accept')].map((p) => ({ path: `${p}?lang=${locale}`, locale, submit: true })),
     ]);
+    missingPages('public', visits, []);
     return { server, visits };
   },
 };
 
-async function visit(browser, origin, v) {
+async function visit(browser, origin, v, undecided) {
   const found = [];
+  const expectNotFound = /\/404\/$/.test(v.path);
   const on = async (viewport, scheme, label, checks) => {
     const page = await openPage(browser, { ...viewport, scheme, storage: v.storage });
     try {
@@ -106,8 +135,11 @@ async function visit(browser, origin, v) {
         await new Promise((r) => setTimeout(r, 500));
       }
       const direction = await page.evaluate('({ lang: document.documentElement.lang, dir: document.documentElement.dir })');
-      if (direction.lang !== v.locale || (direction.dir || 'ltr') !== (v.locale === 'ar' ? 'rtl' : 'ltr')) found.push(`language: the page is ${direction.lang} ${direction.dir}, asked for ${v.locale}`);
+      found.push(...languageFindings(direction, v.locale));
+      // Before anything else: is this the page that was asked for?
+      found.push(...(await screen(page, { expectNotFound })).map((f) => `[${label}] ${f}`));
       for (const check of checks) found.push(...(await check(page)).map((f) => `[${label}] ${f}`));
+      found.push(...page.thrown.map((error) => `[${label}] crashed: ${error}`));
     } finally {
       await page.close();
     }
@@ -116,9 +148,10 @@ async function visit(browser, origin, v) {
     await on(DESKTOP, 'light', 'dialog', [(p) => axe(p, axeSource).then(() => dialog(p, v.flow))]);
     return found;
   }
-  await on(DESKTOP, 'light', 'light', [(p) => axe(p, axeSource), (p) => keyboard(p, v), openers]);
-  await on(DESKTOP, 'dark', 'dark', [(p) => axe(p, axeSource)]);
+  await on(DESKTOP, 'light', 'light', [(p) => axe(p, axeSource, undecided), (p) => keyboard(p, v), openers]);
+  await on(DESKTOP, 'dark', 'dark', [(p) => axe(p, axeSource, undecided)]);
   await on(ZOOMED, 'light', '320px', [reflow, (p) => keyboard(p, v), openers]);
+  if (v.rail) await on(RAIL, 'light', 'rail', [(p) => keyboard(p, v)]);
   return [...new Set(found)];
 }
 
@@ -141,6 +174,7 @@ const browser = await launch();
 let failures = 0;
 let known = 0;
 let pages = 0;
+let unsure = 0;
 try {
   console.log(`Accessibility browser pass (QA-014), ${browser.version}`);
   await control(browser, axeSource);
@@ -149,12 +183,13 @@ try {
     const { server, visits } = await TARGETS[name]();
     try {
       for (const v of part(visits, k, n)) {
-        const address = `${name} ${v.locale} ${v.path.replace(/\/(pay|unsubscribe|accept)\/[\w.-]{20,}/, '/$1/<link>')}${v.submit ? ' (sent)' : ''}${v.flow ? ` (${v.flow.name})` : ''}`;
+        const address = `${name} ${v.locale} ${v.path.replace(/\/(pay|unsubscribe|accept)\/[\w.-]{20,}/, '/$1/<link>')}${v.submit ? ' (sent)' : ''}${v.flow ? ` (${v.flow.name})` : ''}${v.demo ? ' (demo build)' : ''}`;
         if (only && !only.test(address)) continue;
         pages += 1;
-        const found = await visit(browser, server.origin, v).catch((error) => [`the check itself failed: ${error.message}`]);
+        const found = await visit(browser, v.origin ?? server.origin, v, (count) => (unsure += count)).catch((error) => [`the check itself failed: ${error.message}`]);
         const mine = found.filter((f) => !OPEN.some((o) => o.address.test(address) && o.finding.test(f)));
         known += found.length - mine.length;
+        mine.push(...staleEntries(OPEN, address, found));
         failures += mine.length;
         if (mine.length) console.log(`\n${address}\n  ${mine.join('\n  ')}`);
       }
@@ -166,4 +201,5 @@ try {
   await browser.close();
 }
 console.log(`\n${pages} pages checked, ${failures} findings, ${known} listed as open in open.mjs.`);
+console.log(`axe could not decide ${unsure} elements (text over pictures or gradients, mostly); a person looks at those.`);
 process.exitCode = failures || !pages ? 1 : 0;

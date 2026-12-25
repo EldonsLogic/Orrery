@@ -1,5 +1,6 @@
 // QA-014: what is checked on one page. Every finding is a plain sentence that starts with its kind.
 import { install } from './in-page.mjs';
+import { screenFindings } from './verdict.mjs';
 
 const INSTALL = `window.qa014 = (${install.toString()})(); true`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -12,13 +13,14 @@ export async function keyboard(page, { skipLink }) {
   for (const who of positive) found.push(`order: positive tabindex on ${who}`);
   let stops = 0;
   let ended = false;
-  for (let i = 0; i < tabbable + 40; i += 1) {
+  for (let i = 0; i < tabbable * 3 + 40; i += 1) {
     await page.press('Tab');
     const s = await page.evaluate('qa014.stop()');
     if (s.end || s.again) {
       ended = Boolean(s.end || s.wrapped);
       break;
     }
+    if (s.within) continue;
     stops += 1;
     await page.evaluate('qa014.frames()');
     if (s.hidden) found.push(`focus not visible: ${s.who} is off the screen or has no size`);
@@ -43,6 +45,8 @@ async function skip(page) {
   if (!first.main) return [`skip link: the first Tab stop is ${first.who}, not a link to the one #main`];
   await page.press('Enter');
   await sleep(50);
+  // With nothing to focus in the main area, the next stop is rightly beyond it.
+  if (!(await page.evaluate('qa014.mainHasControls()'))) return [];
   await page.press('Tab');
   const inside = await page.evaluate('!document.activeElement || document.activeElement === document.body || Boolean(document.getElementById("main").contains(document.activeElement))');
   return inside ? [] : ['skip link: after using it, the next Tab stop is outside the main area'];
@@ -91,16 +95,22 @@ export async function openers(page) {
   return found;
 }
 
+export async function screen(page, expect) {
+  await page.evaluate(INSTALL);
+  return screenFindings({ ...(await page.evaluate('qa014.screen()')), thrown: page.thrown }, expect);
+}
+
 export async function reflow(page) {
   await page.evaluate(INSTALL);
   return (await page.evaluate('qa014.reflow()')).map((f) => `reflow: ${f}`);
 }
 
 /** axe in a real browser: the WCAG A and AA rules up to 2.2, with colour contrast and target size. */
-export async function axe(page, source) {
+export async function axe(page, source, undecided = () => {}) {
   await page.evaluate(INSTALL); // stills animations, so that colours are measured where they end up
   await page.evaluate(`${source}; true`);
   const result = await page.evaluate(`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } })
-    .then((r) => r.violations.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target.join(' ') + ((n.any[0]?.data?.contrastRatio) ? ' ' + n.any[0].data.contrastRatio + ':1' : '')) })))`);
-  return result.flatMap((v) => v.nodes.slice(0, 6).map((n) => `axe ${v.id}: ${n} (${v.help})`));
+    .then((r) => ({ undecided: r.incomplete.reduce((sum, v) => sum + v.nodes.length, 0), violations: r.violations.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target.join(' ') + ((n.any[0]?.data?.contrastRatio) ? ' ' + n.any[0].data.contrastRatio + ':1' : '')) })) }))`);
+  undecided(result.undecided);
+  return result.violations.flatMap((v) => v.nodes.slice(0, 6).map((n) => `axe ${v.id}: ${n} (${v.help})`));
 }

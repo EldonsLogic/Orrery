@@ -17,6 +17,10 @@ The shared table says when more is to a side, and keeps the first column in view
 - Payroll runs, payroll run, Qatar file, record list, consent, work orders at 375, 768 and 1280, both languages, light and dark: measured; a selection viewed as pictures.
 - Found and fixed there: the table widened its parent on the CRM pipeline; a 192 px first column could never be held on a phone; the arrow covered titles; the fade cut through a title.
 
+## First review (Claude Opus 5.6): 2 Medium, 6 Low, all taken in
+- Held column border is always there (the column flickered at some widths); a row of the record list opens by click while held.
+- Tests now run the measuring; Tab keeps the place; focused links fully in sight; corners and scroll bars clear; arrow without a border.
+
 ## Decisions
 - None. Script is used because CSS alone cannot apply the half-width rule or take the tab stop away.
 

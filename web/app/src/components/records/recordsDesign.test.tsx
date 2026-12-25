@@ -61,6 +61,9 @@ describe('records list', () => {
     expect(paged).toMatch(/>1–2<\/bdi> of 6/);
     expect(paged).toMatch(/<nav[^>]*aria-label="Pages"/);
   });
+  it('marks the link a held table follows when a row is clicked', () => {
+    expect(render('en', <RecordList data={D} entityId="sales_order" caller={owner} />)).toMatch(/<a [^>]*data-row-link="true"[^>]*>SO-/);
+  });
   it('has empty states with a way out', () => {
     const none = render('en', <RecordList data={D} entityId="sales_order" caller={owner} initialQuery={{ search: 'zzz' }} />);
     expect(none).toContain('No records match');

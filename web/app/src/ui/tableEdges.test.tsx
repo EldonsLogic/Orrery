@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { TableView } from './Table';
 import { NO_EDGES, tableEdges, watchTable, type TableEdges } from './tableEdges';
 
-const box = (over: Partial<Parameters<typeof tableEdges>[0]> = {}) => ({ scrollLeft: 0, scrollWidth: 600, clientWidth: 300, scrollHeight: 100, clientHeight: 100, ...over });
+const box = (over: Partial<Parameters<typeof tableEdges>[0]> = {}) => ({ scrollLeft: 0, scrollWidth: 600, clientWidth: 300, scrollHeight: 100, clientHeight: 100, offsetWidth: 300, offsetHeight: 100, ...over });
 
 describe('tableEdges', () => {
   it('says nothing for a table that fits', () => {
@@ -17,16 +17,19 @@ describe('tableEdges', () => {
     ['left to right', 1],
     ['right to left (scrollLeft runs negative)', -1],
   ])('follows the scroll position, %s', (_n, sign) => {
-    expect(tableEdges(box(), 90)).toEqual({ scrolls: true, before: false, after: true, pin: 0 });
-    expect(tableEdges(box({ scrollLeft: 120 * sign }), 90)).toEqual({ scrolls: true, before: true, after: true, pin: 90 });
-    expect(tableEdges(box({ scrollLeft: 299.5 * sign }), 90)).toEqual({ scrolls: true, before: true, after: false, pin: 90 });
+    expect(tableEdges(box(), 90)).toEqual({ ...NO_EDGES, scrolls: true, after: true });
+    expect(tableEdges(box({ scrollLeft: 120 * sign }), 90)).toEqual({ ...NO_EDGES, scrolls: true, before: true, after: true, pin: 90 });
+    expect(tableEdges(box({ scrollLeft: 299.5 * sign }), 90)).toEqual({ ...NO_EDGES, scrolls: true, before: true, pin: 90 });
   });
   it('lets the first column go when it would take more than half of the width', () => {
     expect(tableEdges(box({ scrollLeft: 50 }), 150).pin).toBe(150);
     expect(tableEdges(box({ scrollLeft: 50 }), 151).pin).toBe(0);
   });
   it('counts a table that only scrolls downwards as scrolling, with no side signs', () => {
-    expect(tableEdges(box({ scrollWidth: 300, scrollHeight: 400 }), 90)).toEqual({ scrolls: true, before: false, after: false, pin: 0 });
+    expect(tableEdges(box({ scrollWidth: 300, scrollHeight: 400 }), 90)).toEqual({ ...NO_EDGES, scrolls: true });
+  });
+  it('measures the room a scroll bar takes, so that the signs end before it', () => {
+    expect(tableEdges(box({ offsetWidth: 315, offsetHeight: 112 }), 90)).toMatchObject({ barInline: 15, barBlock: 12 });
   });
 });
 
@@ -88,25 +91,33 @@ describe('TableView', () => {
     expect(out).not.toMatch(/tabindex|role="region"|aria-labelledby|data-edge|data-pinned/);
   });
   it('a table that scrolls is focusable and named by its caption', () => {
-    const out = render({ scrolls: true, before: false, after: true, pin: 0 });
+    const out = render({ ...NO_EDGES, scrolls: true, before: false, after: true, pin: 0 });
     const id = out.match(/role="region" aria-labelledby="([^"]+)" tabindex="0"/)?.[1];
     expect(id).toBeTruthy();
     expect(out).toContain(`<caption id="${id}"`);
   });
   it('shows a sign only on the side that hides something, out of reach of a screen reader', () => {
-    const after = render({ scrolls: true, before: false, after: true, pin: 0 });
+    const after = render({ ...NO_EDGES, scrolls: true, before: false, after: true, pin: 0 });
     expect(after.match(/data-edge="\w+"/g)).toEqual(['data-edge="after"']);
     expect(after).toMatch(/aria-hidden="true" data-edge="after"/);
     expect(after).toContain('data-icon="pageForward"');
-    const both = render({ scrolls: true, before: true, after: true, pin: 90 });
+    const both = render({ ...NO_EDGES, scrolls: true, before: true, after: true, pin: 90 });
     expect(both.match(/data-edge="\w+"/g)).toEqual(['data-edge="before"', 'data-edge="after"']);
     expect(both).toContain('data-icon="pageBack"');
   });
   it('marks the table as pinned and gives the sign the width of that column', () => {
-    const out = render({ scrolls: true, before: true, after: false, pin: 90 });
+    const out = render({ ...NO_EDGES, scrolls: true, before: true, after: false, pin: 90 });
     expect(out).toContain('data-pinned="true"');
     expect(out).toContain('--table-pin:90px');
-    expect(render({ scrolls: true, before: true, after: false, pin: 0 })).not.toContain('data-pinned');
+    expect(render({ ...NO_EDGES, scrolls: true, before: true, after: false, pin: 0 })).not.toContain('data-pinned');
+  });
+});
+
+describe('TableView with scroll bars', () => {
+  it('tells the sheet how much room they take', () => {
+    const out = renderToStaticMarkup(<TableView caption="Cap" columns={[]} rows={[]} rowKey={() => 0} edges={{ ...NO_EDGES, scrolls: true, after: true, barBlock: 12, barInline: 15 }} />);
+    expect(out).toContain('--table-bar-block:12px');
+    expect(out).toContain('--table-bar-inline:15px');
   });
 });
 
@@ -118,9 +129,29 @@ describe('Table.module.css on a phone', () => {
     expect(screenOnly).toMatch(/\[data-pinned\] thead \.cell:first-child\s*\{[^}]*inset-inline-start: 0;[^}]*z-index: 4/);
     expect(css).toMatch(/thead \.cell \{[^}]*z-index: 3/);
   });
-  it('points the fade the other way in right to left', () => {
-    expect(css).toMatch(/\[dir='rtl'\] \.after/);
-    expect(css).toMatch(/\[dir='rtl'\] \.before/);
+  it('points each fade the other way in right to left', () => {
+    const towards = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector} \\{[^}]*linear-gradient\\(to (\\w+)`))?.[1];
+    expect([towards('\\.before'), towards('\\.after')]).toEqual(['left', 'right']);
+    expect([towards("\\[dir='rtl'\\] \\.before"), towards("\\[dir='rtl'\\] \\.after")]).toEqual(['right', 'left']);
+  });
+  it('settles: holding the column changes no size, so measuring it gives the same answer', () => {
+    const held = [...css.matchAll(/(?<!:not\()(\[data-pinned\][^{}]*)\{([^}]*)\}/g)].flatMap((m) => [...m[2]!.matchAll(/([a-z-]+)\s*:/g)].map((d) => d[1]!));
+    const sizeless = ['position', 'inset-inline-start', 'z-index', 'background', 'border-inline-end-color', 'cursor', 'scroll-margin-inline-start'];
+    expect(held.filter((p) => !sizeless.includes(p))).toEqual([]);
+    expect(screenOnly).toMatch(/\n {2}\.cell:first-child \{\s*border-inline-end: var\(--border-width\) solid transparent;/);
+  });
+  it('keeps a focused link clear of the held column and the fade, and a held link where it is', () => {
+    expect(screenOnly).toMatch(/scroll-padding-inline: calc\(var\(--table-pin, 0px\) \+ var\(--space-4\)\) var\(--space-4\);/);
+    expect(screenOnly).toMatch(/\.cell:first-child :is\(a, button\) \{\s*scroll-margin-inline-start: calc\(\(var\(--table-pin, 0px\) \+ var\(--space-4\)\) \* -1\);/);
+  });
+  it('rounds the fades with the frame and ends them before a scroll bar', () => {
+    expect(css).toMatch(/\.after \{[^}]*border-start-end-radius: inherit;\s*border-end-end-radius: inherit;/);
+    expect(css).toMatch(/:not\(\[data-pinned\]\) ~ \.before \{[^}]*border-start-start-radius: inherit;\s*border-end-start-radius: inherit;/);
+    expect(css).toMatch(/\.more \{[^}]*inset-block: 0 var\(--table-bar-block, 0px\);/);
+    expect(css).toMatch(/\.after \{[^}]*inset-inline-end: var\(--table-bar-inline, 0px\);/);
+  });
+  it('draws the arrow as a mark, not as a button', () => {
+    expect(css.match(/\.chip \{[^}]*\}/)![0]).not.toMatch(/border|cursor/);
   });
   it('prints without signs and draws no shadow', () => {
     expect(css).toMatch(/@media print\s*\{\s*\.more\s*\{\s*display: none/);

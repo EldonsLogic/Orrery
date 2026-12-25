@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type Key, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type FocusEvent, type Key, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { cx } from './cx';
 import { Icon } from './Icon';
 import { NO_EDGES, watchTable, type TableEdges } from './tableEdges';
@@ -48,6 +48,21 @@ export function Table<Row extends Record<string, unknown>>(props: TableProps<Row
   return <TableView {...props} edges={edges} scrollerRef={scroller} />;
 }
 
+// A held column is a box of its own, so a row link stretched over the row stops at its edge. This passes a click on the
+// rest of the row on to the link marked `data-row-link`. Links, controls, modified clicks and selections keep their own.
+function followRowLink(e: MouseEvent<HTMLElement>) {
+  const hit = e.target as Element;
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (hit.closest('a, button, input, select, textarea, label') || window.getSelection()?.toString()) return;
+  hit.closest('tbody tr')?.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
+}
+
+// The browser leaves a focused link where it is while part of it shows. By keyboard it is brought fully into sight; a
+// pointer focus moves nothing, or the table would slide away from under the click.
+function revealFocused(e: FocusEvent<HTMLElement>) {
+  if (e.target !== e.currentTarget && e.target.matches(':focus-visible')) e.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
 /** The table drawn for a given state of its edges. Screens use `Table`, which measures them. */
 export function TableView<Row extends Record<string, unknown>>({
   edges,
@@ -61,16 +76,19 @@ export function TableView<Row extends Record<string, unknown>>({
   className,
 }: TableProps<Row> & { edges: TableEdges; scrollerRef?: Ref<HTMLDivElement> }) {
   const captionId = useId();
+  const sizes = Object.entries({ '--table-pin': edges.pin, '--table-bar-block': edges.barBlock, '--table-bar-inline': edges.barInline }).filter(([, px]) => px);
   const cell = (row: Row, c: TableColumn<Row>): ReactNode =>
     c.render ? c.render(row) : (row[c.key] as ReactNode);
   return (
     // The frame holds the signs still while the box inside it scrolls.
-    <div className={cx(styles.frame, className)} style={edges.pin ? ({ '--table-pin': `${edges.pin}px` } as CSSProperties) : undefined}>
+    <div className={cx(styles.frame, className)} style={sizes.length ? (Object.fromEntries(sizes.map(([name, px]) => [name, `${px}px`])) as CSSProperties) : undefined}>
       {/* A box that scrolls takes keyboard focus (WCAG 2.1.1) and is named by the caption; one that does not is plain. */}
       <div
         ref={scrollerRef}
         className={styles.wrap}
         data-pinned={edges.pin ? 'true' : undefined}
+        onClick={edges.pin ? followRowLink : undefined}
+        onFocus={revealFocused}
         {...(edges.scrolls ? { role: 'region', 'aria-labelledby': captionId, tabIndex: 0 } : {})}
       >
         <table className={styles.table}>

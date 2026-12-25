@@ -41,6 +41,12 @@ class MainFileUnseen(SpoolError):
         return cls(f"{what}: {error_name(exc)}")
 
 
+class StartInterrupted(MainFileUnseen):
+    """#1034 item 19 (both founders' answer, 2026-12-24): an error at start that is no proof of damage (a passing read
+    or open error of SQLite in step 4 or 7, or a full disk in the usage rewrite or TX6, #947). The start stops without
+    serving, pages `start_interrupted` once and writes no marker, so the next start checks the file again."""
+
+
 def error_name(exc: OSError) -> str:
     """The short name of an OS error (EIO, EACCES), never `str(exc)`, which holds the path (#1034 item 15)."""
     return errno.errorcode.get(exc.errno or 0, type(exc).__name__)
@@ -121,6 +127,24 @@ def is_io_error(exc: BaseException) -> bool:
 
 def is_full(exc: BaseException) -> bool:
     return sqlite_primary(exc) == sqlite3.SQLITE_FULL
+
+
+# #1034 item 19: primary codes of an error that says the disk or another process did not let SQLite read now, not that
+# the bytes are wrong. Anything else (CORRUPT, NOTADB, ERROR, CONSTRAINT, an error without a code) keeps today's rule.
+_PASSING = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY,
+                      sqlite3.SQLITE_IOERR, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_PROTOCOL})
+# I/O codes that say the file is shorter than SQLite expects or fails a checksum: possible damage, never passing.
+_DAMAGE_IOERR = {"SQLITE_IOERR_SHORT_READ": 522, "SQLITE_IOERR_DATA": 8202, "SQLITE_IOERR_CORRUPTFS": 8458}
+
+
+def is_passing_read(exc: BaseException) -> bool:
+    """#1034 item 19: a SQLite error whose primary code is in `_PASSING` and that is not one of `_DAMAGE_IOERR`."""
+    if not isinstance(exc, sqlite3.Error):
+        return False
+    if getattr(exc, "sqlite_errorcode", None) in _DAMAGE_IOERR.values() \
+            or getattr(exc, "sqlite_errorname", None) in _DAMAGE_IOERR:
+        return False
+    return sqlite_primary(exc) in _PASSING
 
 
 def is_corrupt(exc: BaseException) -> bool:

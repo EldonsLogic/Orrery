@@ -44,8 +44,8 @@ from .recovery import (
 from . import rows
 from .errors import (
     EpochFenced, MainFileUnseen, RecordRefused, SpoolCorrupt, SpoolError, SpoolFailedClosed, SpoolLocked,
-    SpoolNotServing,
-    SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error,
+    SpoolNotServing, StartInterrupted,
+    SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error, is_passing_read,
 )
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .reads import ReadCalls
@@ -276,7 +276,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._set_state(STATE_SERVING, "")
             self._start_deferred()
         except BaseException as exc:
-            if isinstance(exc, MainFileUnseen):  # items 10 and 17 of #947: from any step, one page (a step that paged
+            if isinstance(exc, StartInterrupted):  # #1034 item 19: one page, no marker; the next start checks again
+                self._page("start_interrupted", f"{self.stream}: {exc}")
+            elif isinstance(exc, MainFileUnseen):  # items 10 and 17 of #947: from any step, one page (a step that paged
                 self._unseen(exc, "start")  # already is inside the minute) and no marker; the next start looks again
             self.close()
             raise
@@ -318,6 +320,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         if journal is not None and not stat.S_ISREG(journal):  # SQLite opens it at once to look for a hot journal,
             self._stop_writer(STATE_CORRUPT, "journal_not_regular")  # and a pipe there would hang the start (#947)
             return
+        if self._hard_link_refused():  # #1034 item 33: before the `-wal` is opened (closing a descriptor of a file
+            return  # that is another log's main file would end that log's locks) and before a fresh file is created
         fresh = not _present(self.path, "the database file")  # item 15: `exists` said False for a path not seen
         if fresh and (journal is not None or _present(self.path + "-wal", "the -wal file")):
             self._stop_writer(STATE_CORRUPT, "journal_without_database")
@@ -362,6 +366,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 raise SpoolStartRefused("Python 3.12 or later is needed (SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE)")
             conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             conn.text_factory = strict_text
+            if self._hard_link_refused():  # again before SQLite's first statement opens the `-wal` and `-shm` (#1034
+                return  # item 33): the first connection cuts the `-shm` and rebuilds it
             self._set_pragmas(conn)
             if fresh:
                 self._create(active_key_id)
@@ -379,8 +385,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 return
             self._main_file_size = found.st_size
             self._check_opened()
-            try:  # `quick_check` has read the file, so the connection holds its `-wal`
-                found = os.stat(self.path + "-wal")
+            try:  # `quick_check` has read the file, so the connection holds its `-wal`; a link is never followed
+                found = os.stat(self.path + "-wal", follow_symlinks=False)
                 pinned_wal = None if wal is None else _identity(os.fstat(wal))  # #1034 L9: named as the -wal
             except FileNotFoundError:  # never seen: refused, without a marker, so the next start looks again
                 if self.state == STATE_STARTING:
@@ -391,6 +397,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if pinned_wal is not None and (found.st_dev, found.st_ino) != pinned_wal:
                 if self.state == STATE_STARTING:  # swapped during the open: the connection may hold the pinned one
                     self._stop_writer(STATE_CORRUPT, "wal_replaced")
+                return
+            if not stat.S_ISREG(found.st_mode):  # a link put in after the pin found none: never taken as the `-wal`
+                if self.state == STATE_STARTING:
+                    self._stop_writer(STATE_CORRUPT, "wal_symlink" if stat.S_ISLNK(found.st_mode) else "wal_not_regular")
                 return
             self._wal_id = found.st_dev, found.st_ino
         except sqlite3.DatabaseError as exc:
@@ -509,6 +519,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             except Exception as exc:  # noqa: BLE001 - never escapes start() (#789 L17, #814 item 1); a fenced or
                 # corrupt file keeps its state
                 _raise_if_unseen(exc)
+                _raise_if_full(exc, "step4_usage_rewrite", reads=True)
                 if self.state == STATE_STARTING:
                     self._fail_closed(f"step4_usage_rewrite:{type(exc).__name__}")
                 return
@@ -521,6 +532,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """7.3: CORRUPT or NOTADB makes the file corrupt; any other error is a local-volume failure (#789 L17). A look
         at the path that failed ends the start without a marker (Eldon's item 16 of #934; steps 5 and 7 come here)."""
         _raise_if_unseen(exc)
+        if step in ("step4", "step7") and is_passing_read(exc):  # #1034 item 19: SQLite could not read now; no proof
+            raise StartInterrupted(f"{step}:{_classify(exc)}") from exc  # of damage, so no marker
         if is_corrupt(exc):
             self._stop_writer(STATE_CORRUPT, f"{step}:{_classify(exc)}")
         else:
@@ -536,6 +549,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 )
             except Exception as exc:  # noqa: BLE001 - never escapes start() (#814 item 1, review L4)
                 _raise_if_unseen(exc)
+                _raise_if_full(exc, "tx6")
                 if self.state not in (STATE_FAILED_CLOSED, STATE_FENCED, STATE_CORRUPT):
                     self._fail_closed(f"tx6_failed:{audit_id}:{type(exc).__name__}")
                 return
@@ -786,7 +800,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                     raise SpoolFailedClosed(f"{name}: COMMIT failed and ROLLBACK did not end the transaction") from exc
                 if is_full(exc):  # #789 L22: 7.2 says rolled back, 503, keep serving; 7.4 has no FULL trigger
                     raise SpoolFull(f"{name}: COMMIT SQLITE_FULL") from exc
-                raise SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
+                failed = SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}")
+                failed.at_commit = True  # #1034 item 19: an error on COMMIT keeps its marker at start
+                raise failed from exc
             # Review M1: the look after COMMIT runs before the ledger settles. A change between the check and `BEGIN`
             # stops the writer and the call fails, though it committed in the file opened first: the steps after COMMIT
             # then never run, so `_stop_writer` finds the TX9 batch still buffered (held, or counted as
@@ -978,7 +994,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             return "cut"
         self._main_file_size = found.st_size  # only from the file opened at start
         try:
-            wal = os.stat(self.path + "-wal")
+            wal = os.stat(self.path + "-wal", follow_symlinks=False)  # a link in its place is `wal replaced`
         except FileNotFoundError:
             return "wal gone"
         except OSError as exc:
@@ -990,7 +1006,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         `-wal` at the path is the writer's own and empty (a checkpoint or the truncation emptied it), and not when there is
         none (items 18 and 30 of #947, our L4)."""
         try:
-            wal = os.stat(self.path + "-wal")
+            wal = os.stat(self.path + "-wal", follow_symlinks=False)
         except FileNotFoundError:
             return ""
         except OSError:
@@ -1017,6 +1033,31 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_for(how)
             raise (EpochFenced if how == "replaced" else SpoolCorrupt)(
                 f"{self.stream}: {name}: the file at the path is {how}")
+        if self.state != STATE_STARTING:  # #1034 item 33: after the identity, and only in a start (a backup link made
+            return  # while running passes)
+        try:
+            refused = self._hard_link_refused()
+        except MainFileUnseen as exc:  # paged as any failing look here (after a COMMIT the start goes on, not ready)
+            self._unseen(exc, name)
+            raise
+        if refused:
+            raise SpoolCorrupt(f"{self.stream}: {name}: {self.reason}")
+
+    def _hard_link_refused(self) -> bool:
+        """#1034 item 33 (both founders' answer, 2026-12-24): a plain `-wal` or `-shm` with a second name refuses the
+        start as `corrupt` (`wal_hard_link`, `shm_hard_link`), one page and no marker, so the next start serves once
+        the other name is gone. By `lstat` only: nothing is opened. A hard link at the main file passes, as before."""
+        for suffix, what in (("-wal", "the -wal file"), ("-shm", "the -shm file")):
+            try:
+                found = os.lstat(self.path + suffix)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise MainFileUnseen.of(what, exc) from exc
+            if stat.S_ISREG(found.st_mode) and found.st_nlink > 1:
+                self._stop_writer(STATE_CORRUPT, f"{suffix[1:]}_hard_link")
+                return True
+        return False
 
     def _unseen(self, exc: MainFileUnseen, name: str) -> None:
         """D14: `ready` says no, and `main_file_unseen` pages at most once a minute."""
@@ -1045,6 +1086,18 @@ def _raise_if_unseen(exc: BaseException) -> None:
     A real failure of the same steps keeps its marker."""
     if isinstance(exc, MainFileUnseen):
         raise exc
+
+
+def _raise_if_full(exc: BaseException, name: str, *, reads: bool = False) -> None:
+    """#947's question, under the answer to #1034 item 19: a full disk in a write of the start (`SpoolFull`: SQLITE_FULL
+    or the volume floor, always after a ROLLBACK that took) stops the start without a marker. With `reads` (step 4's
+    usage rewrite) so does a passing SQLite error before COMMIT (`BEGIN`, the reads of the rewrite). An I/O error on
+    COMMIT and a ROLLBACK that did not take have failed the file closed in `_transaction` already, and any other error
+    on COMMIT (`at_commit`) keeps its marker."""
+    if isinstance(exc, SpoolFull):
+        raise StartInterrupted(f"{name}:{_classify(exc.__cause__ or exc)}") from exc
+    if reads and type(exc) is SpoolError and not getattr(exc, "at_commit", False) and is_passing_read(exc.__cause__):
+        raise StartInterrupted(f"{name}:{_classify(exc.__cause__)}") from exc
 
 
 def _classify(exc: BaseException) -> str:

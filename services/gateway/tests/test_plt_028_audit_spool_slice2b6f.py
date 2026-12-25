@@ -134,7 +134,9 @@ class SweepTests(Case):
         self.assertEqual(self.sweep(self.old_file, fresh=False), 0)
 
     def test_a_fresh_file(self) -> None:
-        self.assertLessEqual(self.sweep(lambda: None, fresh=True), 2)  # the create's own `fstat` and one more look
+        # the create's own `fstat`, one more look, and since 2b-6h the two link looks before SQLite's first statement
+        # (#1034 item 33): a failing look there leaves the first file cut off (item 11, the runbook)
+        self.assertLessEqual(self.sweep(lambda: None, fresh=True), 4)
 
 
 class NamedLookTests(Case):
@@ -268,10 +270,10 @@ class PlantedTests(Case):
                 self.assertFalse(os.path.exists(self.db))
                 self.assertEqual(Path(self.db + suffix).read_bytes(), b"o" * 4096)
 
-    def test_hard_links_at_the_wal_and_shm_pass(self) -> None:
-        """#1034 M1, held as it is today, an open choice for Eldon: a hard link planted at the `-wal` or `-shm` of an old
-        file passes, and SQLite writes into the linked file. Refusing `st_nlink != 1` would also stop a healthy start
-        after a hard-link backup. If he chooses refusal, this test turns into one that expects the new reason word."""
+    def test_hard_links_at_the_wal_and_shm_are_refused(self) -> None:
+        """#1034 item 33, changed on purpose in 2b-6h (both founders' answer, 2026-12-24): a hard link planted at the
+        `-wal` or `-shm` of an old file is refused as `corrupt` without a marker, and the linked file is not written.
+        Before, the start served and SQLite wrote into the linked file."""
         for suffix in ("-wal", "-shm"):
             with self.subTest(at=suffix):
                 self.clear()
@@ -281,12 +283,8 @@ class PlantedTests(Case):
                 if os.path.exists(self.db + suffix):
                     os.unlink(self.db + suffix)
                 os.link(victim, self.db + suffix)
-                s = self.start()
-                s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
-                self.assertEqual((s.state, s.reason), ("serving", ""))
-                s.close()  # only then is the victim read: opening it here would drop SQLite's locks on the -shm
-                self.no_marker()
-                self.assertNotEqual(Path(victim).read_bytes(), b"v" * 100)
+                self.refused(suffix[1:] + "_hard_link")
+                self.assertEqual(Path(victim).read_bytes(), b"v" * 100)
 
     def test_the_pins_open_no_terminal(self) -> None:
         """#1034 L9: `O_NOCTTY` at both pins (a device needs root to plant, so only the flag is checked)."""

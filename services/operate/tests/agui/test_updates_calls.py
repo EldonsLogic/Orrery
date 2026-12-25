@@ -219,8 +219,10 @@ def test_with_fewer_places_than_callers_calls_wait_for_a_place_and_all_are_answe
 
 
 @pytest.mark.parametrize("where,threads", [("stream", UpdatesConfig.step_workers), ("stream", 20),
-                                           ("resolver", UpdatesConfig.step_workers)])
-def test_every_step_thread_finds_a_place_at_once(where, threads):
+                                           ("resolver", UpdatesConfig.step_workers),
+                                           ("lookup", UpdatesConfig.max_connects_per_tenant), ("lookup", 20),
+                                           ("sign-in", UpdatesConfig.max_connects_per_tenant)])
+def test_every_thread_that_asks_finds_a_place_at_once(make, where, threads):
     """A service that is slow but well must not make one stream wait for the answer of another one."""
     met = threading.Barrier(threads)  # opens only when all of them are being answered at the same moment
     if where == "stream":
@@ -228,6 +230,18 @@ def test_every_step_thread_finds_a_place_at_once(where, threads):
 
         def ask():
             cfg.ask("verify", "t_acme", 10, met.wait)
+    elif where == "lookup":
+        cfg = cfg_for(FakeFeed(), max_connects_per_tenant=threads, call_seconds=10)
+
+        def ask():
+            cfg.look_up(lambda host: met.wait(), HOST)
+    elif where == "sign-in":
+        deps, _ = make()
+        deps.updates = cfg_for(FakeFeed(), call_seconds=10)
+        deps.verifier.verify = lambda *a: met.wait()
+
+        def ask():
+            updates(deps, deps.updates, token="tok-a")
     else:
         store = MemoryStore()
         emit(store, "thread")
@@ -298,4 +312,4 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
                         lambda *a, **kw: ran_on.append(threading.current_thread().name) or real(*a, **kw))
     r = TestClient(agui.app.create_app(deps)).post("/v1/agent/updates", json={"surfaces": ["inbox"]},
                                                    headers={"host": HOST, "authorization": "Bearer tok-a"})
-    assert r.status_code == 200 and [name.split("_")[0] for name in ran_on] == ["agui-updates"]
+    assert r.status_code == 200 and [name.split("_")[0] for name in ran_on] == ["agui-connect"]

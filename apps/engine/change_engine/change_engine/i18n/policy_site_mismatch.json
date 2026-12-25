@@ -1,0 +1,20 @@
+{
+  "about": "ERP-022 (ADR-0155): the texts a person reads when the company's stored rules cannot be used: 'refusal' (a change, and a rule saved or removed) and 'refusal_read' (the rules listed) after a restored, copied or renamed site; 'unavailable' when the rules cannot be read at all (the three rule calls). No site name, no command, no engine name (ADR-0016). 'reviewed' is the native Arabic review (ADR-0033).",
+  "strings": {
+    "refusal": {
+      "en": "This change was not saved: your company's business rules need a check by support after a recent move of your workspace. Please contact support.",
+      "ar": "لم يُحفظ هذا التغيير: قواعد شركتك تحتاج إلى مراجعة من فريق الدعم بعد نقل مساحة العمل مؤخرًا. يُرجى التواصل مع الدعم.",
+      "reviewed": false
+    },
+    "refusal_read": {
+      "en": "Your company's business rules cannot be shown right now because they need a check by support after a recent move of your workspace. Please contact support.",
+      "ar": "لا يمكن عرض قواعد شركتك الآن لأنها تحتاج إلى مراجعة من فريق الدعم بعد نقل مساحة العمل مؤخرًا. يُرجى التواصل مع الدعم.",
+      "reviewed": false
+    },
+    "unavailable": {
+      "en": "Your company's business rules could not be loaded, so this request was refused. Please try again later or contact support.",
+      "ar": "تعذّر تحميل قواعد شركتك، لذلك رُفض هذا الطلب. يُرجى المحاولة لاحقًا أو التواصل مع الدعم.",
+      "reviewed": false
+    }
+  }
+}

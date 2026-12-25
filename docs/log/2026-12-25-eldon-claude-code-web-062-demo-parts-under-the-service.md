@@ -26,3 +26,11 @@ Unknown. No AI call.
 
 ## Next step
 WEB-062: C2 (the service) stands on this branch, C3 (container, load run) on C2.
+
+## After the first review (claude-sonnet-5-6, seven Low points)
+- The plan page takes the same turn as a decision before it reads the approval record; a read in the middle of a decision answered with an error.
+- An amount said before a change of country keeps its currency in "you told me ... before" and in "I kept your earlier answer".
+- A database that takes no write reaches the founder, once per run of the service, also when the note about it cannot be written.
+- More words that turn a sentence around, in both languages, also with "and" or "so" in front of an Arabic word.
+- Tests for the long first message, the engine's name in an answer that code reads itself, a leaver in the line, and the end of the wait.
+- Typed questions keep to 10 of the 24 places that may wait; approvals take turns (`Turns`), twelve at most, 15 seconds at most. C2 uses both.

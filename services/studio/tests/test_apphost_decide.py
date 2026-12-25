@@ -268,6 +268,20 @@ def test_a_decision_works_out_the_digest_again_and_takes_nothing_from_an_earlier
     assert view(srv)["state"]["value"] == state
 
 
+def test_the_plan_page_waits_for_a_decision_that_is_being_written(world):
+    """The approval record is read in two steps, and a decision in between would make the page say that it was tampered with."""
+    srv, idn, clock = world
+    assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200
+    got = []
+    t = threading.Thread(target=lambda: got.append(draft_of(srv)))
+    with srv.deps.runtime._deciding_lock:  # as a decision holds it
+        t.start()
+        t.join(0.5)
+        assert not got
+    t.join(10)
+    assert got[0]["buildState"] == "owner_approved"
+
+
 def test_two_decisions_at_once_are_serialised_and_none_is_lost(world, monkeypatch):
     """Partner review M1: with a store whose commit is slow (read, check, pause, write), two decisions sent together
     must not both answer 200 while history keeps only one of them."""

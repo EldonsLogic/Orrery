@@ -112,6 +112,41 @@ def test_a_change_after_the_usual_settings_shows_the_money_in_the_countrys_curre
     assert "AED\u00a075,000" in reply and "AED\u00a060,000" in reply
 
 
+def test_a_waiting_change_of_the_country_leaves_the_old_amount_in_the_old_currency(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    change = "We moved to Egypt, and orders above 90,000 need my approval"
+    ai.on(change, [("q_country", {"country": "eg"}, "to Egypt"), ("q_sales_order_threshold", {"q_sales_order_threshold": 90000}, "orders above 90,000 need my approval")])
+    reply = say(host, change)
+    assert "you told me AED\u00a075,000 before, and EGP\u00a090,000 now" in reply
+    back = "Sorry, orders above 75,000 need my approval"  # the first amount again, while the country still waits
+    ai.on(back, [("q_sales_order_threshold", {"q_sales_order_threshold": 75000}, "orders above 75,000 need my approval")])
+    kept = [line for line in say(host, back).splitlines() if line.startswith("I kept your earlier answer")]
+    assert len(kept) == 1 and "AED\u00a075,000" in kept[0] and session(host).pending == {"q_country": {"country": "eg"}}
+
+
+def test_a_long_first_message_tells_the_story_and_a_short_one_is_a_greeting(host, ai):
+    reply = say(host, STORY)
+    assert len(ai.calls) == 1 and "you said: “Customers pay in 45 days”" in reply and "in your own words" not in reply
+
+
+def test_a_short_first_message_is_never_an_answer(host, ai):
+    reply = say(host, "Al Noor Trading in Dubai, 2 branches")  # as long as SHORT allows
+    assert not ai.calls and "in your own words" in reply and session(host).answers == {}
+
+
+def test_an_answer_that_code_reads_itself_never_keeps_the_engines_name(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    s, word = session(host), "ERP" + "Next"
+    s.answers.pop("q_company_name")
+    s.current = "q_company_name"
+    lines = host.deps.runtime.talk._answer(s, f"{word} Trading", apphost.LABELS["en"])
+    assert "q_company_name" not in s.answers and lines and word not in "".join(lines)
+
+
 def test_an_invented_fact_is_not_shown_as_understood(host, ai):
     say(host, "hello")
     ai.on("We sell tiles", [("q_customer_terms", {"q_customer_terms": 30}, "customers pay in 30 days")])

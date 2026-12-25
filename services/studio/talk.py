@@ -53,10 +53,11 @@ MONEY = ("q_sales_order_threshold", "q_po_threshold")
 PERCENT = ("q_discount_threshold",)
 
 
-def _currency(s) -> str:
-    """The currency the owner named, else the one of the country they named, else none. By code, never by the AI."""
+def _currency(s, waiting: bool = False) -> str:
+    """The currency the owner named, else the one of the country they named, else none. By code, never by the AI. With `waiting`, a change
+    that still waits for their yes counts too: a new amount came with it, an old one did not."""
     said = {k: v for q in ("q_country", "q_currency")
-            for k, v in {**(s.answers.get(q) or {}).get("values", {}), **(s.pending.get(q) or {})}.items()
+            for k, v in {**(s.answers.get(q) or {}).get("values", {}), **((s.pending.get(q) if waiting else None) or {})}.items()
             if v not in SENTINELS}  # a usual setting's marker is no currency
     return str(said.get("currency") or MARKET_CURRENCY.get(str(said.get("country", "")).upper(), ""))
 
@@ -154,8 +155,14 @@ def _sentence(said: dict) -> str:
 
 # Words that can turn the rest of a sentence around ("we are not registered"). A sentence with one of them is never shortened.
 # "were" is no such word here: `_norm` makes it of "we're".
-_TURNS = frozenset(_norm("no not never none neither nor cannot dont doesnt didnt wont wasnt werent arent isnt havent hasnt without only but except unless until instead "
-                         "used was stopped لا ليس ليست لسنا لست لم لن ما غير بدون لكن ولكن فقط الا حتي كنا كان كانت سوي").split())
+_TURNS = frozenset(_norm("no not never none neither nor nobody nothing nowhere cannot cant dont doesnt didnt wont wouldnt couldnt shouldnt mustnt neednt aint wasnt "
+                         "werent arent isnt havent hasnt hadnt without only but except unless until instead rather used was stopped "
+                         "لا ليس ليست ليسوا لسنا لست لم لن ما مش مو مب غير بدون دون بلا عدا لكن فقط الا حتي كنا كان كانت سوي").split())
+
+
+def _turned(text: str) -> bool:
+    """In Arabic "and" and "so" are one letter in front of the word."""
+    return any(w in _TURNS or (w[0] in "وف" and w[1:] in _TURNS) for w in _norm(text).split())
 
 
 class _Quotes:
@@ -166,7 +173,7 @@ class _Quotes:
 
     def of(self, said: dict) -> str:
         whole = _sentence(said)
-        if whole in self._shown and said.get("quote") and _TURNS.isdisjoint(_norm(" ".join(said.get("around", ()))).split()):
+        if whole in self._shown and said.get("quote") and not _turned(" ".join(said.get("around", ()))):
             return _own(sendable(said["quote"]))
         self._shown.add(whole)
         return whole
@@ -263,12 +270,12 @@ class Talk:
     def summary(self, s, lang: str, words: dict) -> list:
         """What is waiting for a yes, in the order of the questions, each with the owner's words (`_Quotes`). A choice or a yes/no
         that code could not read in the quoted words asks the owner to check it; a changed one always does."""
-        lines, currency, quotes = [], _currency(s), _Quotes()
+        lines, currency, before, quotes = [], _currency(s, waiting=True), _currency(s), _Quotes()
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
                 line = words["change" if read_by_code(q, new, "") else "change_unread"]
-                lines.append(line.format(label=NAMES[lang][q.id], old=_value(q, a["values"], lang, currency),
+                lines.append(line.format(label=NAMES[lang][q.id], old=_value(q, a["values"], lang, before),
                                          new=_value(q, new, lang, currency), quote=quotes.of(s.said.get(q.id, {}))))
             elif a and a["status"] == "proposed":
                 line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]

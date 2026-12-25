@@ -140,5 +140,22 @@ class TestSiteStateRead(unittest.TestCase):
         self.assertEqual(self.reader.load_site_state(TENANT), self.copy)
 
 
+    def test_a_provisioning_that_holds_the_site_lock_makes_the_second_wait_and_refuse(self) -> None:
+        # #1052 L-e: two provisions of one tenant at once; the second finds the lock held and writes nothing.
+        import hashlib
+        sim = SimulatedFrappeRuntime()
+        adapter = _adapter(sim)
+        site = adapter.frappe_backend.site_resolver.resolve(TENANT)
+        key = f"ce:provision:{hashlib.sha256(site.encode()).hexdigest()[:24]}"
+        sim.ensure_site(site).locks.add(key)  # the first run holds it
+        res = adapter.call("provision_site", bpl027.ctx(), PROVISION)
+        self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("engine_unavailable", True), res)
+        self.assertIsNone(adapter.store.get_site(TENANT))
+        self.assertIsNone(adapter.frappe_backend.load_site_state(TENANT))
+        sim.ensure_site(site).locks.discard(key)  # the first run ends: the next run goes on and releases the lock
+        self.assertTrue(adapter.call("provision_site", bpl027.ctx(), PROVISION)["ok"])
+        self.assertNotIn(key, sim.ensure_site(site).locks)
+
+
 if __name__ == "__main__":
     unittest.main()

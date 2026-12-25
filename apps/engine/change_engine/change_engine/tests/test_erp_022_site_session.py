@@ -9,6 +9,10 @@ connection, then releases the binding (:434). Every statement is logged with the
 """
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -47,6 +51,10 @@ class _DB:
             return ()
         if "information_schema" in q:
             return ((1,),)
+        if q.startswith(("SELECT GET_LOCK", "SELECT RELEASE_LOCK", "SELECT 1")) and "tenant_id" not in q:
+            return ((1,),)
+        if "WHERE tenant_id <> %s" in q:
+            return [(1,)] if any(t != params[0] for t in rows) else []
         if q.startswith("INSERT INTO"):
             if params[0] in rows and "ON DUPLICATE KEY UPDATE" not in q:
                 raise RuntimeError("Duplicate entry")
@@ -77,6 +85,7 @@ class EngineLike:
         self.sites = {SITE_A: "db_a", **sites}
         self.databases: dict[str, dict] = {db: {} for db in ("db_a", "db_b")}
         self.local, self.log, self.lost, self.refused, self.reported, self.close_fails = _Local(), [], set(), set(), {}, False
+        self.init_fails = False
 
     @property
     def db(self):
@@ -86,7 +95,7 @@ class EngineLike:
         if getattr(self.local, "initialised", None) and not force:
             return
         self.local.site = site
-        if site not in self.sites:
+        if site not in self.sites or self.init_fails:
             raise _IncorrectSitePath(f"{site} does not exist")
         self.local.conf = SimpleNamespace(db_name=self.sites[site])
         self.local.initialised = True
@@ -113,12 +122,22 @@ def _state(blueprint: str) -> dict:
 class TestSiteSession(unittest.TestCase):
     def setUp(self) -> None:
         self.eng = EngineLike()
+        self.sites_dir = tempfile.mkdtemp(prefix="erp022-sites-")
+        self.addCleanup(shutil.rmtree, self.sites_dir, True)
+        self._site_file(SITE_A, {"db_name": "db_a", "db_password": "dummy-s3cret-a"})
         self.backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={TA: SITE_A, TB: SITE_B}),
-                                            frappe_factory=lambda: self.eng)
+                                            frappe_factory=lambda: self.eng, sites_path=self.sites_dir)
         self.backend.persist_site_state(TA, _state("bp-a"))
+
+    def _site_file(self, site: str, config, raw: str | None = None) -> None:
+        """The site's own site_config.json, the source of the expected database (#1052 M1)."""
+        os.makedirs(os.path.join(self.sites_dir, site), exist_ok=True)
+        with open(os.path.join(self.sites_dir, site, "site_config.json"), "w", encoding="utf-8") as fh:
+            fh.write(raw if raw is not None else json.dumps(config))
 
     def _make_b(self, with_row: bool = True) -> None:
         self.eng.sites[SITE_B] = "db_b"
+        self._site_file(SITE_B, {"db_name": "db_b", "db_password": "dummy-s3cret-b"})
         if with_row:
             self.backend.persist_site_state(TB, _state("bp-b"))
 
@@ -237,6 +256,158 @@ class TestSiteSession(unittest.TestCase):
         self._refused(self.backend.load_site_state, TB)
         self.assert_tenant_stayed_home()
 
+    # #1052 M1: the expected database comes from the asked site's own file, never from the binding being checked
+    def _bound_to_a_then_failed_forced_init_of_b(self) -> None:
+        self.eng.init(SITE_A)
+        self.eng.connect()
+        self.eng.init_fails = True
+        with self.assertRaises(_IncorrectSitePath):
+            self.eng.init(SITE_B, force=True)  # the engine sets the new site, then raises: A's config and connection stay
+        self.eng.init_fails = False
+        self.assertEqual((self.eng.local.site, self.eng.local.conf.db_name), (SITE_B, "db_a"))
+
+    def test_a_failed_forced_init_leaves_b_with_as_connection_and_is_refused(self) -> None:
+        self._make_b(with_row=False)
+        self._bound_to_a_then_failed_forced_init_of_b()
+        db = self.eng.db
+        self._refused(self.backend.persist_site_state, TB, _state("bp-wrong"))
+        self._refused(self.backend.load_site_state, TB)
+        self.assertNotIn(TB, self.eng.databases["db_a"])
+        self.assertEqual(self.eng.databases["db_b"], {})
+        self.assertTrue(self.eng.local.initialised, "another caller's binding is never unbound")
+        self.assertIs(self.eng.db, db)
+        self.assertFalse(db.closed)
+
+    def test_a_failed_forced_init_of_a_site_with_no_file_is_refused_not_new(self) -> None:
+        self._bound_to_a_then_failed_forced_init_of_b()
+        err = self._refused(self.backend.load_site_state, TB)
+        self.assertFalse(getattr(err, "site_missing", False))
+        self._refused(self.backend.persist_site_state, TB, _state("bp-wrong"))
+        self.assertNotIn(TB, self.eng.databases["db_a"])
+
+    def test_a_site_file_that_cannot_give_the_database_is_a_refusal_with_no_secret(self) -> None:
+        self._make_b()
+        for raw in ('{"db_name": "db_b", "db_password": "dummy-s3cret-b"', '["db_b"]', '{"db_name": ""}', "{}"):
+            with self.subTest(raw=raw):
+                self._site_file(SITE_B, None, raw=raw)
+                before = len(self.eng.log)
+                err = self._refused(self.backend.load_site_state, TB)
+                self._refused(self.backend.persist_site_state, TB, _state("bp-wrong"))
+                self.assertEqual(self.eng.databases["db_b"][TB]["blueprint_id"], "bp-b")
+                self.assertFalse(any(q.startswith(("SELECT *", "INSERT")) for _, q, _ in self.eng.log[before:]))
+                chain, seen = [], err
+                while seen is not None:
+                    chain.append(repr(seen) + str(seen) + repr(vars(seen)))
+                    seen = seen.__cause__ or seen.__context__
+                self.assertNotIn("s3cret", " ".join(chain))
+                self.assert_unbound()
+
+    def test_a_site_name_outside_the_sites_folder_gives_no_database(self) -> None:
+        os.makedirs(os.path.join(self.sites_dir, "inner"), exist_ok=True)
+        self._site_file(os.path.join("inner", "x"), {"db_name": "db_x"})
+        for name in ("", ".", "..", "../" + os.path.basename(self.sites_dir) + "/" + SITE_A, "inner/x", "a\0b"):
+            with self.subTest(name=name):
+                self.assertIsNone(self.backend._site_db_name(self.sites_dir, name))
+        self.assertEqual(self.backend._site_db_name(self.sites_dir, SITE_A), "db_a")
+
+    def test_the_site_file_and_the_bound_config_must_agree(self) -> None:
+        self._site_file(SITE_A, {"db_name": "db_b"})  # file B-named, config and connection A: refused
+        self._refused(self.backend.load_site_state, TA)
+        self.assert_unbound()
+
+    def test_a_bound_config_other_than_the_site_file_is_refused(self) -> None:
+        self.eng.init(SITE_A)
+        self.eng.connect()  # file and connection say db_a
+        self.eng.local.conf.db_name = "db_b"  # the bound config does not
+        self._refused(self.backend.load_site_state, TA)
+        self.assertTrue(self.eng.local.initialised)
+
+    # #1052 L-h: the three lines no test pinned
+    def test_a_half_bound_process_is_cleared_before_init(self) -> None:
+        stale = self.eng.local.db = _DB(self.eng, "db_a")  # a connection left by a failed init, no `initialised`
+        self.assertEqual(self.backend.load_site_state(TA)["blueprint_id"], "bp-a")
+        self.assertTrue(stale.closed, "the stale connection is closed before this session binds")
+
+    def test_an_error_inside_the_block_is_not_side_effect_free(self) -> None:
+        with self.assertRaises(FrappeBackendError) as raised:
+            with self.backend._site_session(TA):
+                raise ValueError("handler failed")
+        self.assertEqual((raised.exception.code, raised.exception.stage, raised.exception.side_effect_free),
+                         ("engine_unavailable", "execute", False))
+        self.assert_unbound()
+
+    def test_a_copy_that_differs_only_in_history_or_blueprint_is_not_the_same(self) -> None:
+        self.backend.persist_site_state(TA, _state("bp-a"))
+        history = _state("bp-a")
+        history["history"] = [{"op": "x"}]
+        with self.backend._site_session(TA) as (f, _):
+            row = f.db.sql("SELECT * FROM t WHERE tenant_id = %s", (TA,), as_dict=True)[0]
+            self.assertTrue(self.backend._same_site_state(row, _state("bp-a")))
+            self.assertFalse(self.backend._same_site_state(row, history))
+            self.assertFalse(self.backend._same_site_state(row, _state("bp-other")))  # #1052 items 9, 12
+
+    # #1052 items 9, 12: "missing" only before the call starts
+    def test_a_missing_site_error_inside_the_block_is_not_site_missing(self) -> None:
+        with self.assertRaises(FrappeBackendError) as raised:
+            with self.backend._site_session(TA):
+                raise _IncorrectSitePath("raised by the call itself")
+        self.assertFalse(raised.exception.site_missing)
+        self.assertEqual(raised.exception.stage, "execute")
+
+    # #1052 item 5: one engine session per process at a time; a nested session of the same thread is allowed
+    def test_a_session_waits_for_another_threads_session_and_is_refused_after_the_wait(self) -> None:
+        import threading
+
+        from change_engine.adapter import frappe_backend as fb
+        held, done = threading.Event(), threading.Event()
+
+        def other() -> None:
+            with fb._ENGINE_SESSION_LOCK:
+                held.set()
+                done.wait(5)
+        worker = threading.Thread(target=other)
+        worker.start()
+        held.wait(5)
+        try:
+            with mock.patch.object(fb, "_ENGINE_SESSION_WAIT_SECONDS", 0.05):
+                before = len(self.eng.log)
+                self._refused(self.backend.load_site_state, TA)
+                self.assertEqual(len(self.eng.log), before, "nothing ran")
+        finally:
+            done.set()
+            worker.join(5)
+        with self.backend._site_session(TA), self.backend._site_session(TA):  # nested, same thread
+            pass
+        self.assertEqual(self.backend.load_site_state(TA)["blueprint_id"], "bp-a")
+
+    # #1052 item 8: provisioning never writes into a database that holds another tenant's copy
+    def test_provisioning_refuses_a_database_holding_another_tenants_copy(self) -> None:
+        self.eng.sites[SITE_B] = "db_a"  # B's settings file is a copy of A's
+        self._site_file(SITE_B, {"db_name": "db_a"})
+        before, start = {db: dict(rows) for db, rows in self.eng.databases.items()}, len(self.eng.log)
+        with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs, \
+                self.assertRaises(FrappeBackendError) as raised:
+            self.backend.provision_tenant_site(TB, {"countryPack": "sa"}, _state("bp-b"))
+        self.assertEqual((raised.exception.code, raised.exception.side_effect_free), ("engine_unavailable", True))
+        self.assertEqual(self.eng.databases, before, "nothing written")
+        self.assertFalse(any(q.startswith(("INSERT", "UPDATE")) for _, q, _ in self.eng.log[start:]))
+        self.assertNotIn(TA, " ".join(logs.output) + str(raised.exception) + repr(vars(raised.exception)))
+
+    # #1052 L-b: a failed clean-up is told in the internal log, with no site, message or config
+    def test_a_failed_clean_up_is_logged_without_detail(self) -> None:
+        self._make_b()
+        self.eng.close_fails = True
+        with self.assertLogs("change_engine.adapter.frappe_backend", "WARNING") as logs:
+            self.backend.load_site_state(TA)
+        with mock.patch.object(_Local, "__release_local__", side_effect=RuntimeError("cannot release s3cret")):
+            with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as bound:
+                self.backend.load_site_state(TA)
+        text = " ".join(logs.output + bound.output)
+        self.assertIn("binding released", text)
+        self.assertIn("stays bound", text)
+        for secret in ("s3cret", SITE_A, "db_a", "cannot release"):
+            self.assertNotIn(secret, text)
+
     # L1: provisioning never writes over a state copy that exists
     def test_insert_only_write_refuses_an_existing_copy(self) -> None:
         with self.assertRaises(FrappeBackendError) as raised:
@@ -250,6 +421,73 @@ class TestSiteSession(unittest.TestCase):
     def test_an_error_before_the_session_is_a_refusal(self) -> None:
         with mock.patch.object(self.backend.site_resolver, "resolve", side_effect=RuntimeError("resolver down")):
             self._refused(self.backend.load_site_state, TA)
+
+
+class TestSimulatorSiteCheck(unittest.TestCase):
+    """#1052 items 9, 12: the simulator path refuses when the engine is not on the asked site after its init."""
+
+    def test_a_simulator_left_on_another_site_is_refused(self) -> None:
+        from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+        sim = SimulatedFrappeRuntime()
+        sim.ensure_site(SITE_A)
+        sim.ensure_site(SITE_B)
+        backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={TA: SITE_A, TB: SITE_B}),
+                                       frappe_factory=lambda: sim)
+        sim.init(site=SITE_A)
+        with mock.patch.object(sim, "init", lambda *a, **k: None), mock.patch.object(sim, "connect", lambda *a, **k: None):
+            with self.assertRaises(FrappeBackendError) as raised:
+                with backend._site_session(TB):
+                    self.fail("the call ran on the wrong site")
+        self.assertEqual((raised.exception.code, raised.exception.side_effect_free), ("engine_unavailable", True))
+
+
+class TestProvisioningScriptMessages(unittest.TestCase):
+    """#1047 review L4: each failure says whether the site exists and what to do, and never prints a password."""
+
+    def _cli(self, fail_new_site: bool = False, fail_ledger: bool = False, creds_write_fails: bool = False) -> str:
+        import subprocess
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+
+        from change_engine.tests import test_erp_003_tenant_provisioning as erp003
+
+        def run(cmd, **_kwargs):
+            if "list-apps" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": ["frappe", *erp003.DEFAULT_IN_SCOPE_APPS]}), "")
+            if (fail_new_site and erp003.INDEX_SYNC_PY not in cmd and any("new-site" in str(c) for c in cmd)) or (
+                    fail_ledger and erp003.LEDGER_SETTINGS_PY in cmd):
+                return subprocess.CompletedProcess(cmd, 1, "", "Site t-cairo.localhost already exists")
+            return subprocess.CompletedProcess(cmd, *erp003._bench_ok(cmd))
+        out, err = StringIO(), StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
+                mock.patch("provision_tenant_site.secrets.token_urlsafe", return_value="dummy-pw-9f3"), \
+                mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "dummy-root"}), redirect_stdout(out), redirect_stderr(err):
+            patches = [mock.patch("provision_tenant_site._write_reserved_credentials_file",
+                                  side_effect=OSError("disk full"))] if creds_write_fails else []
+            for p in patches:
+                p.start()
+            try:
+                code = erp003.cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project", "platform-test",
+                                        "--credentials-file", os.path.join(tmp, "creds.json")])
+            finally:
+                for p in patches:
+                    p.stop()
+        shown = out.getvalue() + err.getvalue()
+        self.assertEqual(code, 1, shown)
+        self.assertNotIn("dummy-pw-9f3", shown)
+        self.assertNotIn("dummy-root", shown)
+        return shown
+
+    def test_a_failed_new_site_never_advises_removing_a_site_that_existed(self) -> None:
+        shown = self._cli(fail_new_site=True)
+        self.assertIn("if t-cairo.localhost did not exist before this run, it may be part-made", shown)
+        self.assertIn("if it existed, do not remove it", shown)
+
+    def test_a_failed_credentials_write_after_success_says_the_site_exists(self) -> None:
+        self.assertIn("the site t-cairo.localhost exists, but its credentials could not be written", self._cli(creds_write_fails=True))
+
+    def test_the_repair_advice_names_the_compose_project(self) -> None:
+        self.assertIn("--compose-project platform-test", self._cli(fail_ledger=True))
 
 
 if __name__ == "__main__":

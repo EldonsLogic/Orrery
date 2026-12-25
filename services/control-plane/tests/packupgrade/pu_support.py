@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 import pytest
 
 from packpublish.canon import canonical, content_digest
-from packpublish.fakes import FakeAuditStore, FakeTrustedSigners
+from packpublish.fakes import FakeAuditStore
 from packupgrade import Actor, UpgradeError, UpgradeScheduler
-from packupgrade.fakes import FakeIndexSource, FakePinMover, FakeRegistry, FakeStepUps, FakeUpgradeStore
+from packupgrade.fakes import (FakeIndexSource, FakePinMover, FakeRegistry, FakeStepUps, FakeUpgradeSigners,
+                               FakeUpgradeStore)
 
 T0 = 1_900_000_000  # 2030-03-17T17:46:40Z
 HOUR = 3600
@@ -64,7 +65,7 @@ class World:
         ])
         self.mover = FakePinMover({t: "0.2.0" for t in ("t_co_c1", "t_co_c2", "t_co_g1", "t_co_g2")})
         self.registry.mover = self.mover
-        self.trusted = FakeTrustedSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic", FDR2: "sayegh9"})
+        self.trusted = FakeUpgradeSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic", FDR2: "sayegh9"})
         self.stepups = FakeStepUps()
         self.sched = UpgradeScheduler(trusted=self.trusted, audit=self.audit, store=self.store, index=self.index,
                                       registry=self.registry, mover=self.mover, stepups=self.stepups,

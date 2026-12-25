@@ -268,6 +268,15 @@ def test_a_schedule_without_the_companys_cohort_moves_nothing(r):
     nothing_written(r, before)
 
 
+@pytest.mark.parametrize("wrong", ["2030-03-18", "2030-13-45T99:00:00Z", "203\u0660-03-18T17:46:40Z", None, 5])
+@pytest.mark.parametrize("which", ["start", "end"])
+def test_a_window_without_a_clear_time_is_never_open(r, which, wrong):
+    before = world(r)
+    windows = [{**WINDOWS[0], which: wrong}, WINDOWS[1]]
+    refused(r.up("req:up-1", change=lambda s: signed_for(r, s, cohorts=windows)), "approval_not_bound", True)
+    nothing_written(r, before)
+
+
 def test_a_window_that_ends_during_the_audit_write_stops_the_move(r):
     real = r.audit.write
 

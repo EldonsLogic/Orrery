@@ -1,0 +1,14 @@
+{
+ "en": {
+  "emergency_rollback.registry_unavailable": "We could not read the records for this roll-back. The company stays on its current version. Send the same request again in a minute. If it fails again, ask the technical team to check the pin registry and the pack store.",
+  "emergency_rollback.pack_content_mismatch": "What is stored for the current or the older version is missing or does not match that version. The company stays on its current version. Ask the technical team to check the files and the records of both versions in the pack store. Try again when they have finished.",
+  "emergency_rollback.step_up_invalid": "Your sign-in does not count for this roll-back: it is older than five minutes, or it was made for something else. The company stays on its current version. Sign in again for this roll-back, then send it again.",
+  "emergency_rollback.approval_used": "This approval was already used for a roll-back, so it does not count a second time. The company stays on its current version. To take it back again, start a new roll-back and sign in for it."
+ },
+ "ar": {
+  "emergency_rollback.registry_unavailable": "تعذّرت قراءة السجلات اللازمة للرجوع إلى الإصدار الأقدم. بقيت الشركة على إصدارها الحالي. أرسل الطلب نفسه مرة أخرى بعد دقيقة. وإن تعذّر ذلك مجددًا، فاطلب من الفريق التقني فحص سجل إصدارات الشركات ومخزن الحزم.",
+  "emergency_rollback.pack_content_mismatch": "المحفوظ لأحد الإصدارين، الإصدار الحالي أو الإصدار الأقدم، ناقص أو لا يطابق ذلك الإصدار. بقيت الشركة على إصدارها الحالي. اطلب من الفريق التقني فحص ملفات الإصدارين وسجلاتهما في مخزن الحزم. أعد المحاولة بعد أن ينتهي الفحص.",
+  "emergency_rollback.step_up_invalid": "لا يصلح تسجيل دخولك لهذا الرجوع إلى الإصدار الأقدم: إما أنه مضى عليه أكثر من خمس دقائق، وإما أنه كان لطلب آخر. بقيت الشركة على إصدارها الحالي. سجّل الدخول من جديد لهذا الطلب، ثم أرسله مرة أخرى.",
+  "emergency_rollback.approval_used": "استُخدمت هذه الموافقة من قبل في رجوع إلى إصدار أقدم، فلا تُحتسب مرة ثانية. بقيت الشركة على إصدارها الحالي. لإرجاعها إلى الإصدار الأقدم، ابدأ طلبًا جديدًا وسجّل الدخول له."
+ }
+}

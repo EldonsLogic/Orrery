@@ -32,11 +32,12 @@ from .ports import StoreConflict
 
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
-SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")  # release only, as canon.semver
+SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")  # release only, as canon.semver
 RANGE_RE = re.compile(rf">=({SEMVER_RE.pattern}) <({SEMVER_RE.pattern})")  # the one form a pack may use
 PACK_ID_RE = re.compile(r"[a-z]{2}(_[a-z0-9]+)?")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 PUBLISH_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+KID_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 COUNTRIES = ("SA", "AE", "EG", "QA")
 SITE_CLASSES = ("sandbox", "test", "production")
 COHORTS = ("canary", "general")
@@ -78,6 +79,19 @@ def _row_ok(row, tenant_id, country) -> bool:
     return (isinstance(row, dict) and row.get("tenantId") == tenant_id and row.get("countryCode") == country
             and row.get("siteClass") in SITE_CLASSES and row.get("cohort") in COHORTS and _int(row.get("rowSeq"))
             and ("pinSeq" not in row or _int(row["pinSeq"])))
+
+
+def _history(store, pin) -> list:
+    """Every pin the company has had in this market, oldest first, up to `pin`, the current one. One that cannot be
+    read, has a gap, holds a pin of another company, market or pack, or ends elsewhere refuses. A draft may be of
+    another pack: it counts for nothing here."""
+    pins = _read(store.pin_history, pin["tenantId"], pin["countryCode"])
+    _need(isinstance(pins, list) and all(isinstance(p, dict) for p in pins)
+          and [(p.get("tenantId"), p.get("countryCode"), p.get("pinSeq")) for p in pins] == [
+              (pin["tenantId"], pin["countryCode"], n) for n in range(1, pin["pinSeq"] + 1)]
+          and all(p.get("packId") == pin["packId"] for p in pins if p.get("source") != "repo")
+          and pins[-1] == pin, "registry_unavailable")
+    return pins
 
 
 def schedule_move_key(schedule_ref, tenant_id, country) -> str:
@@ -145,6 +159,25 @@ class PinRegistry:
             if pin is not None and (pin["source"], pin["version"], pin.get("contentDigest")) == (
                     "store", version, content_digest):
                 out.append(r["tenantId"])
+        return out
+
+    def first_pins(self, country, version, content_digest, publish_id, approval):
+        """{company: `changedAt`} of the companies whose first signed pin was written here for exactly this version, content,
+        publish and approval, and is still the current one; None when a company of the market ever had another signed
+        version or content. The canary test of a market's first version rests on it (ADR-0152, question A), so the proof
+        is the pin and its history, never the schedule record. What does not fit together raises."""
+        out = {}
+        for r in self.store.list_rows(country):
+            if not (isinstance(r, dict) and _row_ok(r, r.get("tenantId"), country)):
+                raise ValueError("registry row not valid")
+            pin = self._pin(r)
+            had = _history(self.store, pin) if pin else self.store.pin_history(r["tenantId"], country)
+            signed = [p for p in had if p["source"] != "repo"]
+            if any((p["version"], p["contentDigest"]) != (version, content_digest) for p in signed):
+                return None
+            if signed == [pin] and (pin["changeKind"], pin["publishId"], pin["approval"]) == (
+                    "initial", publish_id, approval):
+                out[r["tenantId"]] = pin["changedAt"]
         return out
 
     def current_version(self, tenant_id, country):
@@ -236,6 +269,20 @@ class PinRegistry:
         _need(ok, "pack_content_mismatch")
         return pack
 
+    def _published(self, pack, content_digest, publish_id, idx) -> dict:
+        """What the company's event says about the publish of this version (ADR-0071 sections 4 and 5): `kid`, the key
+        that signed it, and `urgent`, published as an urgent change. Only its publish record says so. It must be the
+        record of exactly this pack, version, content and publish, and only an urgent one has a follow-up."""
+        record = _read(self.packs.get_record, publish_id)
+        want = {**{k: pack[k] for k in ("countryCode", "packId", "version")}, "contentDigest": content_digest,
+                "publishId": publish_id}
+        _need(isinstance(record, dict) and {k: record.get(k) for k in want} == want
+              and record.get("changeKind") in ("scheduled", "urgent") and _full(KID_RE, record.get("kid")),
+              "pack_content_mismatch")
+        urgent = record["changeKind"] == "urgent"
+        _need(urgent or publish_id not in idx["followUpOpen"], "pack_content_mismatch")
+        return {"kid": record["kid"], "urgent": urgent}
+
     def _accepts(self, tenant_id, country, pack) -> None:
         """The company's own settings of today must still be allowed by the pack (the loader's override rules)."""
         _need(_read(self.settings.accepted, tenant_id, country, pack) is True, "overrides_not_allowed")
@@ -287,11 +334,13 @@ class PinRegistry:
         return back.get("origin") if isinstance(back, dict) and back.get("pinSeq") == pin["pinSeq"] else pin["pinSeq"]
 
     def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
-                schedule_ref=None, approval_use=None, schedule_move=None, recheck=None, leaves=None) -> dict:
+                published=None, schedule_ref=None, approval_use=None, schedule_move=None, recheck=None,
+                leaves=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
         fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs
         between the two: what it refuses is not written, and the intent gets its `aborted` entry; for a signed pin it
-        returns the newest index, read again. `leaves`: see `PinStore.commit_pin`."""
+        returns the newest index, read again. `published` (`_published`) is for a signed pin. `leaves`: see
+        `PinStore.commit_pin`."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         last = pin or _read(self.store.get_pin, tenant_id, country)
         _need(last is None or _int(last.get("pinSeq")), "registry_unavailable")
@@ -314,8 +363,10 @@ class PinRegistry:
             newest, follow_ups = recheck() if recheck is not None else None, []
             if newest is not None:
                 new_pin["indexSeqAtPin"], follow_ups = newest["indexSeq"], newest["followUpOpen"]
+                _need(published["urgent"] or new_pin["publishId"] not in follow_ups, "pack_content_mismatch")
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
-                                  approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups),
+                                  approval_use, schedule_move,
+                                  self._event(row, new_pin, from_version, follow_ups, published, schedule_ref is None),
                                   leaves)
         except Exception as e:
             # the stored request decides: a racing try of this same request may have moved the pin, a cancel may have
@@ -335,19 +386,19 @@ class PinRegistry:
         return result
 
     @staticmethod
-    def _event(row, pin, from_version, follow_ups) -> dict:
-        """The company's own record of its pin change, `country_pack.pin_changed` (ADR-0071 section 5, ADR-0093 section
-        9), written with the pin or not at all; when a draft is removed, with the row that loses it. It carries the
-        change's one audit id and never a staff id, a reason or an approver. The store that sends it adds the company's
-        `sequence`."""
+    def _event(row, pin, from_version, follow_ups=(), published=None, emergency=False) -> dict:
+        """The company's own record of its pin change, `country_pack.pin_changed` (contracts/events.md, ADR-0166),
+        written with the pin or not at all; when a draft is removed, with the row that loses it. It carries the change's
+        one audit id and never a staff id, a reason or an approver. `emergency`: a roll-back without a schedule. The
+        store that sends it adds the company's `sequence`."""
         data = {"country": pin["countryCode"], "pack_id": pin["packId"], "from_version": from_version,
                 "to_version": pin["version"], "source": pin["source"], "change_kind": pin["changeKind"],
                 "pin_seq": pin["pinSeq"], "site_class": row["siteClass"]}
         if pin["source"] == "store":
             data.update(content_digest=pin["contentDigest"], publish_id=pin["publishId"],
-                        index_seq=pin["indexSeqAtPin"], follow_up_open=pin["publishId"] in follow_ups)
+                        index_seq=pin["indexSeqAtPin"], **published, follow_up_open=pin["publishId"] in follow_ups)
         if pin["changeKind"] == "rollback":
-            data["approval_ref"] = pin["approval"]["ref"]
+            data.update(approval_ref=pin["approval"]["ref"], emergency=emergency)
         return {"event_id": derive_id(pin["auditId"], "pin_changed"), "type": "country_pack.pin_changed",
                 "schema_version": 1, "occurred_at": pin["changedAt"], "tenant_id": pin["tenantId"],
                 "actor": {"kind": "system", "id": "control-plane"}, "source": {"service": "control-plane"},
@@ -424,6 +475,7 @@ class PinRegistry:
             kind = "republish" if cur == target_version else "upgrade"
             return self._commit(request_id, fp, row, pin, kind, changed_by,
                                 self._signed(pack, content_digest, publish_id, idx), approval, "upgrade",
+                                published=self._published(pack, content_digest, publish_id, idx),
                                 schedule_ref=schedule_ref, recheck=lambda: checked(row),
                                 schedule_move=(schedule_move_key(schedule_ref, tenant_id, country),
                                                {"fromVersion": cur, "toVersion": target_version,
@@ -568,7 +620,9 @@ class PinRegistry:
             pack = self._older_pack(pin, to_version, entry)
             return self._commit(request_id, fp, row, pin, "rollback", changed_by,
                                 self._signed(pack, entry["contentDigest"], entry["publishId"], idx), approval,
-                                "rollback", schedule_ref=schedule_ref, approval_use=use, recheck=again,
+                                "rollback",
+                                published=self._published(pack, entry["contentDigest"], entry["publishId"], idx),
+                                schedule_ref=schedule_ref, approval_use=use, recheck=again,
                                 schedule_move=(pin_origin_key(tenant_id, country),
                                                {"pinSeq": pin["pinSeq"] + 1, "origin": made["fromSeq"]}))
         except _Refused as e:
@@ -578,10 +632,11 @@ class PinRegistry:
 
     def set_row(self, request_id, *, tenant_id, country, site_class, cohort, actor, schedule_ref=None) -> dict:
         """Write a tenant's registry row (site class and cohort). A cohort change, or a first `canary` row, needs
-        the CMP-038 schedule ref; a production row never leaves production; only staff change the site class; moving a
-        row to production needs a current store pin, and a company never gets a production row while it is on a draft in
-        another market. Those two refusals can pass later, so they name the market (`countryCodes`) and what helps there
-        (`ways`). The pin itself is never set here."""
+        the CMP-038 schedule ref; only a founder makes a company a canary company, because its first pin can be the test
+        of a market's first version (ADR-0152); a production row never leaves production; only staff change the site
+        class; moving a row to production needs a current store pin, and a company never gets a production row while it
+        is on a draft in another market. Those two refusals can pass later, so they name the market (`countryCodes`) and
+        what helps there (`ways`). The pin itself is never set here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and site_class in SITE_CLASSES and cohort in COHORTS
@@ -599,6 +654,8 @@ class PinRegistry:
                     pin = self._pin(prior) if site_class == "production" else {"source": "store"}
                     if pin is None or pin["source"] != "store":
                         raise _Refused("unsigned_repo_pack", permanent=False, countryCodes=[country], ways=["first_pin"])
+            if cohort == "canary" and (prior is None or prior["cohort"] != "canary"):
+                _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
             if site_class == "production" and (prior is None or prior["siteClass"] != "production"):
                 drafts = [r["countryCode"] for r in self._other_rows(tenant_id, country) if _read(self._on_repo_pin, r)]
                 if drafts:

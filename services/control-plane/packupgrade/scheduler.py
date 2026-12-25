@@ -31,7 +31,7 @@ from typing import Callable
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
 from .approval import (ROLL_BACK, TENANT_RE, accountant_boundary, action_statement, approval_refusal,
-                       approval_statement, derive_id as _derive_id, founder_rollback, mover_id,
+                       approval_statement, derive_id as _derive_id, founder_rollback, moment, mover_id,
                        schedule_id as _schedule_id)
 from .errors import UpgradeError
 
@@ -44,7 +44,6 @@ MARKETS = ("SA", "AE", "EG", "QA")
 MIN_CANARY_SECONDS = 86400
 MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
-TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # Mover refusal codes that may end a roll-back tenant `rollback_blocked` (final) when marked permanent: target causes
 # only (ADR-0093 section 6: target not allowed, or the version the tenant is on does not allow going back to it). Every
@@ -105,11 +104,9 @@ def _stamp(t: int) -> str:
 
 
 def _secs(s) -> int:
-    _check(isinstance(s, str) and TIME_RE.match(s), "PU-002")
-    try:
-        return int(datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
-    except ValueError:
-        raise UpgradeError("PU-002") from None
+    t = moment(s)
+    _check(t is not None, "PU-002")
+    return int(t.timestamp())
 
 
 def _ref(x) -> bool:
@@ -161,14 +158,10 @@ class UpgradeScheduler:
         """The step-up must be one the identity service verified for `subject` (else `not_theirs`), and its verified
         authTime, never the caller's, must be at most 300 s old (else PU-012)."""
         _check(isinstance(step_up, dict) and set(step_up) == {"ref", "authTime"} and _ref(step_up["ref"])
-               and isinstance(step_up["authTime"], str) and TIME_RE.match(step_up["authTime"]), "PU-012")
+               and moment(step_up["authTime"]) is not None, "PU-012")
         verified = _port("PU-012", self.stepups.verify, step_up["ref"], subject)
-        _check(isinstance(verified, str) and TIME_RE.match(verified), not_theirs)
-        try:
-            age = self.clock() - _secs(verified)
-        except UpgradeError:
-            raise UpgradeError("PU-012") from None
-        _check(0 <= age <= STEP_UP_SECONDS, "PU-012")
+        _check(moment(verified) is not None, not_theirs)
+        _check(0 <= self.clock() - _secs(verified) <= STEP_UP_SECONDS, "PU-012")
 
     def _load(self, schedule_id) -> dict:
         _check(_ref(schedule_id), "PU-001")
@@ -484,6 +477,7 @@ class UpgradeScheduler:
         if _secs(w[0]["end"]) - _secs(w[0]["start"]) < MIN_CANARY_SECONDS or (
                 len(w) > 1 and _secs(w[1]["start"]) - _secs(w[0]["end"]) < MIN_CANARY_GAP_SECONDS):
             return self._auto_hold(s, request_id, actor, "soak_too_short", ids)
+        first = {}  # the first pins that are the canary test, only for a market's very first version
         for c in s["cohorts"]:
             start, end = _secs(c["start"]), _secs(c["end"])
             if now < start:
@@ -509,9 +503,11 @@ class UpgradeScheduler:
                 if unknown:  # a moved canary tenant with no landing time: no proof and no soak start (fail closed)
                     return self._auto_hold(s, request_id, actor, "canary_landing_unknown", ids, tenants=unknown)
                 if c["cohort"] == "canary" and not self._canary_tested(s):
+                    first = self._first_pins(s)
+                if c["cohort"] == "canary" and not self._canary_tested(s, first):
                     return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
-            if c["cohort"] != "canary" and pending and not self._soaked(s, now):
+            if c["cohort"] != "canary" and pending and not self._soaked(s, now, first):
                 return None  # a canary move landed late (a mover call in flight at the window end): wait the full soak
             for tenant in pending[:self.batch]:
                 if self.clock() >= end:  # a slow batch never starts a move after its window ends (soak)
@@ -536,12 +532,13 @@ class UpgradeScheduler:
                       if moves.get(t, {}).get("status") == "moved" and type(moves[t].get("landedAt")) is not int)
 
     @staticmethod
-    def _soaked(s, now) -> bool:
+    def _soaked(s, now, first=None) -> bool:
         """`general` may move tenants only `MIN_CANARY_GAP_SECONDS` after the latest canary landing (ADR-0093 section 2.1,
         Sam #527 High). A landing is the time the mover answered (`landedAt`): a call still in flight at the window end
         can land after it, so the window end alone does not bound the soak. A moved record without `landedAt` is held
-        before this (`_landing_unknown`); here it fails closed (never soaked)."""
-        latest = 0
+        before this (`_landing_unknown`); here it fails closed (never soaked). `first`: the first pins that count as the
+        test, each with its time (`_first_pins`); the latest of them counts."""
+        latest = max((first or {}).values(), default=0)
         for t in s["rosters"]["canary"]["tenants"]:
             m = s["moves"].get(t, {})
             if m.get("status") == "moved":
@@ -552,15 +549,40 @@ class UpgradeScheduler:
         return now >= latest + MIN_CANARY_GAP_SECONDS if latest else True
 
     @staticmethod
-    def _canary_tested(s) -> bool:
+    def _canary_tested(s, first=None) -> bool:
         """`general` may start only when every canary roster tenant is done and at least one was moved by this
         schedule (ADR-0093 section 2). A tenant already on the target (`current`) tested nothing, and a move counts
-        only when `confirmed` is exactly True: False, a missing key (a legacy record) or any other value does not."""
+        only when `confirmed` is exactly True: False, a missing key (a legacy record) or any other value does not. In a
+        market's very first version a first pin counts too (`first`, from `_first_pins`)."""
         tenants = s["rosters"]["canary"]["tenants"]
         statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
         confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed") is True
                         for t in tenants)
-        return bool(tenants) and all(x in DONE for x in statuses) and confirmed
+        return bool(tenants) and all(x in DONE for x in statuses) and (confirmed or bool(first))
+
+    def _first_pins(self, s) -> dict:
+        """{canary company: the time its 72 hours start} for the first pins that count as the canary test (ADR-0152,
+        question A). Only while the market never completed a schedule and none of its companies ever had another signed
+        version; only pins that the registry wrote under this schedule, inside its canary window, and that are still the
+        current ones. The registry says so from its own records, never this schedule. The later of the pin's own time and
+        the time the registry answered the scheduler counts, so a slow write or a clock that is behind never shortens the
+        wait. A schedule for canary companies only opens nothing for `general`, so nothing counts there. Without a clear
+        answer the step is refused (`PU-031`)."""
+        if len(s["cohorts"]) < 2:
+            return {}
+        done = _port("PU-031", self.store.ever_completed, s["countryCode"])
+        _check(type(done) is bool, "PU-031")
+        pins = None if done else _port("PU-031", self.registry.first_pins, s["countryCode"], s["targetVersion"],
+                                       s["contentDigest"], s["publishId"], accountant_boundary(s))
+        if pins is None:
+            return {}
+        _check(isinstance(pins, dict) and all(moment(at) is not None for at in pins.values()), "PU-031")
+        start, end, out = _secs(s["cohorts"][0]["start"]), _secs(s["cohorts"][0]["end"]), {}
+        for t in s["rosters"]["canary"]["tenants"]:
+            answered = s["moves"].get(t, {}).get("landedAt")
+            if t in pins and start <= _secs(pins[t]) < end and type(answered) is int:
+                out[t] = max(_secs(pins[t]), answered)
+        return out
 
     def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
         """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the

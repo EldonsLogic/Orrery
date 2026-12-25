@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: Eldon's side yes (general word); partner: pending.
+Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word, and for the missed window of A by Eldon's own answer in chat, 2026-12-25, which does not cover the two limits named there; the partner 2026-12-25). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
 
 Plan ID: CMP-047.
 
@@ -22,7 +22,7 @@ Plan ID: CMP-047.
 
    A completed schedule also gives nothing when a person stopped the same content later (`content_stopped`): another schedule of the market for exactly that content was rolled back, is being rolled back, or is held by staff. The time of the stop counts, not the age of the schedule that was stopped. So rolling back the older of two schedules stops the newer one too. Only a schedule that was created after the stop, with an approval of its own, gives that content again. Otherwise an approval would go on handing out what a founder or the accountant has just stopped.
 2. **The same live checks as for any move.** The version is published, not withdrawn, at or above the floor, and has the content that the accountant approved. While its follow-up is open, only canary companies get it. The pack's bytes are the signed content, and the company's own settings are allowed by it. There is no earlier signed version, so `compatibilityRange` and `migrationRequired` have nothing to say here.
-3. **The accountant's approval is the stored one, for exactly this version.** This holds for every signed forward move and every first pin. The schedule now stores the request id of its creation. With it the registry computes again what the accountant's step-up was spent on (market, version, content, publish id, windows, approval reference, request) and compares. The approver must be that market's accountant now, and not a founder. A forward move also needs a running schedule that names this company and the version it leaves, and the approved window of the company's cohort must be open.
+3. **The accountant's approval is the stored one, for exactly this version.** This holds for every signed forward move and every first pin. The schedule now stores the request id of its creation. With it the registry computes again what the accountant's step-up was spent on (market, version, content, publish id, windows, approval reference, request) and compares. The approver must be that market's accountant now, or one who has left since (question B), and not a founder. A forward move also needs a running schedule that names this company and the version it leaves, and the approved window of the company's cohort must be open.
 4. **Repo pins are for sandbox and test companies only.** A founder, never a service, names one draft that the code holds, with a review reference (`repo_draft`). It is never chosen automatically. A company with a production row in any market, or on a signed version here, never gets one. A company on a draft is outside the signed rollout. It has two ways off the draft, and only then can it get a production row, in this market or another:
    - a first signed version (point 1);
    - `remove_draft`: a founder takes it off the draft with a written reason, audited. The company's own event stream says so too (`country_pack.pin_changed`, kind `removed`). This is the way out while the market has no approved version yet. The company then has no pack in this market and loads none. The contract allows this only for a sandbox or test row. One founder is enough: the pack rules ask for two people only when the signed index changes (ADR-0071 section 1.8), and one founder may even roll back a production company (Q-655).
@@ -33,51 +33,61 @@ Plan ID: CMP-047.
 7. **Refusals that point to a changed record are written down.** A first pin or draft pin refused for pack bytes that are not the signed ones, for an approval that is missing or does not match, or for a draft for a production company, gets one audit entry (`country_pack.pin.refused`).
 
 ## Questions A and B
-Both need the partner's yes too, so this record stays Proposed. The code refuses both cases until that yes is on record, with its link ([Q-971 and Q-972](../open-questions.md)). The limits below come from the security review of PR #1008. An answer without them is not this answer. One point of question A is open and has no answer yet.
+Both are answered yes ([Q-971 and Q-972](../open-questions.md)). The partner: the partner's own words, in chat, 2026-12-25 13:37Z, "Country tax rules: 7. A, 8. A, 9. A" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8067704223)); cards 7, 8 and 9 are question A, the missed window and question B. Both are built in `services/control-plane/packupgrade/`, with test doubles for the stores and the signer list. Nothing real is connected. The limits below come from the security review of PR #1008. An answer without them is not this answer.
 
 ### A. May first pins count as the canary test for the very first version of a market?
-In a new market no canary company has an older version. So nothing is "moved", the schedule stops at `canary_untested` (ADR-0093 section 2), and general companies cannot start.
+In a new market no canary company has an older version. So nothing is "moved". Without this answer the schedule stops at `canary_untested` (ADR-0093 section 2), and general companies cannot start.
 
-Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner, 2026-12-25: yes.
 
 Limits:
 1. Only for the market's first signed version: the market has no completed schedule, and none of its companies was ever on an earlier signed version.
 2. Only pins that the registry itself made under this schedule, with this version and content, and that are still the current pin. The proof is read from the pin, not from the schedule record.
 3. The 72 hours count from the latest of these pins. The canary window of at least 24 hours stays.
 
-**Open: a missed window.** This was limit 4 in an earlier text. The second security review found that text not safe, so it is not part of the answer above. When the canary window closes and a move is not recorded in time, the schedule holds `cohort_incomplete` and a founder rolls it back. If every canary company already has the version by then, no company is left that could test it. General companies would get no pack until a next version. If that one needs a migration, or its `compatibilityRange` does not hold the first version, they would never get one.
-- Recommended: a founder may choose a new canary company that has no pin yet, and a new schedule for the same version starts the window again for it. Its first pin under that schedule is the test. A closed window is never opened again, and pins of an earlier schedule never count.
-- No founder has answered this yet. It is not built: it is a part of question A, which the code refuses.
-- **It must be answered and built before a real store exists (CMP-054).**
+**A missed window.** This was limit 4 in an earlier text. The second security review found that text not safe, so it was asked on its own. When the canary window closes and a move is not recorded in time, the schedule holds `cohort_incomplete` and a founder rolls it back. If every canary company already has the version by then, no company is left that could test it. General companies would get no pack until a next version. If that one needs a migration, or its `compatibilityRange` does not hold the first version, they would never get one.
+- The rule: a founder may choose a new canary company that has no pin yet, and a new schedule for the same version starts the window again for it. Its first pin under that schedule is the test. A closed window is never opened again, and pins of an earlier schedule never count.
+- Partner, 2026-12-25: yes. Eldon, 2026-12-25, about 17:40Z: Eldon's own answer in chat. Asked "If a tax update misses its test time, may you or Sam restart it with a new test company?", Eldon typed, verbatim: "Yes, restart it" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8072498599) and its [correction](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8073828382)). That was the whole question and the whole answer. Two limits are the partner's answer and what the code does: the new schedule starts the time from the beginning, and a closed window is never opened again. Eldon has not been asked about these two yet.
 
 Known weakness: 72 hours in a company without postings test nothing. At least one canary company should be one that will post. No code can prove that today.
 
-**On the day of the partner's yes:**
-- ADR-0093 sections 2.1 and 4: the tested-canary rule gets this one exception, with the three limits and the answer for a missed window.
-- `scheduler.py` `_canary_tested` and `_soaked`: accept a pin that passes limits 1 and 2, and start the 72 hours at its `changedAt`. The registry gets a read-only answer that gives these pins from its own records.
-- `UpgradeStore`: a way to ask whether the market ever completed a schedule (CMP-054).
-- Tests: each limit alone keeps general closed, and a market goes on after a missed window although every canary company has its pin.
-- `test_the_very_first_version_of_a_market_still_waits_for_the_founders` changes with it.
+**Built (CMP-047):**
+- ADR-0093 sections 2.1 and 4 name this one exception.
+- `scheduler.py` `_first_pins` finds the pins that pass limits 1 and 2; `_canary_tested` and `_soaked` accept them. The registry's read-only answer `first_pins` gives them from its own pins and their full history, never from the schedule record. When a pin and its history do not fit together, the step is refused (`PU-031`) and nothing goes on.
+- `set_row`: only a founder makes a company a canary company. The scheduler service is refused.
+- `UpgradeStore.ever_completed` says whether the market ever completed a schedule, also one that was rolled back later. A clear yes or no, or the step is refused.
+- Tests: `tests/packupgrade/test_first_version_of_a_market.py`.
+
+Three points where the answer left room. The author of the code chose the stricter reading each time. These three are not a part of the partner's answer, and neither founder was asked about them. Each founder can still change them in the review of the PR:
+- **The 72 hours** start at the later of two times: the pin's `changedAt`, and the moment the registry answered the scheduler about it. So a slow write, or a clock that is behind, never shortens the wait.
+- **The pin's time** must lie inside the canary window of its schedule.
+- **An urgent first version** goes to canary companies only while its follow-up is open (ADR-0093 section 2). First pins do not count there: that schedule stops at `canary_untested`, as before. If it completed, the market would no longer be new, and its general companies could not get this version any more. A founder rolls it back, and after the follow-up a new schedule with a new canary company goes on.
+
+**Left:** the real store behind `ever_completed` (CMP-054).
 
 ### B. Does an approval stay valid after its accountant has left?
-Today their earlier approval no longer moves a company, forward or first (`approval_invalid`). New companies of that market wait for a schedule of the new accountant:
+As long as the signed list does not name that person, their earlier approval no longer moves a company, forward or first (`approval_invalid`). New companies of that market then wait for a schedule of the new accountant:
 - A schedule for a newer version serves them all, each when the schedule reaches its cohort (point 1).
-- A schedule for the same version serves new canary companies only. It moves no company, so it stops at `canary_untested` and never reaches the general companies. They wait for the next version, or for the answer to this question. This is the safe side: nobody gets a version that no canary company tested under the new accountant.
+- A schedule for the same version serves new canary companies only. It moves no company, so it stops at `canary_untested` and never reaches the general companies. They wait for the next version, or for the entry in the list. This is the safe side: nobody gets a version that no canary company tested under the new accountant.
 
-Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner, 2026-12-25: yes.
 
 Limits:
 1. Only for a person who left. An accountant who was revoked (fraud, a stolen passkey) gives nothing any more.
-2. Proven by a dated list of former accountants in the signed trust file, with market, end date and reason. A person who is on neither list passes nothing, so the check in `boundary_refusal` stays and gets a second list to look at.
+2. Proven by a dated list of former accountants in the signed trust file, with market, end date and reason. A person who is on neither list passes nothing, so the check in `boundary_refusal` stays and has a second list to look at.
 3. The approval was given before the end date. The date is the verified time of the step-up, never `createdAt` of the schedule, which the accountant did not sign.
 4. Never a founder, as today.
 5. The step-up stays readable for as long as the approval can be used (CMP-054).
 
-**On the day of the partner's yes:**
-- `trusted_signers.json` and its loader (partner's lane): the list of former accountants, and a separate deny-list for revoked ones.
-- `TrustedSigners`: a read that gives the end date of a former accountant of a market, and nothing for a revoked one.
-- `approval.py` `boundary_refusal`: accept a former accountant within limits 1 to 4, with `StepUpVerifier.verify` for the time.
-- Tests: revoked, on neither list, another market, approved after the end date, a founder, and no readable step-up are each refused.
+**Built (CMP-047):**
+- `approval.py` `boundary_refusal` accepts a former accountant within limits 1 to 4, with `StepUpVerifier.verify` for the time.
+- `TrustedSigners.former_accountant` (`ports.py`) gives the moment from which that person is no longer the market's accountant, and nothing for a revoked one, also when both lists name them. When the list gives only a day, the moment is the start of that day in the market (the author's reading too). An approval at exactly that moment is too late. Both times are read as real dates and compared as times; one that is not a plain, existing date refuses.
+- A signer list without this read gives nothing, so every former accountant is still refused.
+- Tests: `tests/packupgrade/test_former_accountant.py`.
+
+**Left:**
+- `trusted_signers.json` and its loader (partner's lane): the list of former accountants, and a separate deny-list for revoked ones. No plan row names it yet; CMP-044 or CMP-045 would fit.
+- The step-up that stays readable (limit 5, CMP-054).
 
 ## Alternatives rejected
 - The newest published version: skips the accountant's approval for companies and the canary order.
@@ -91,6 +101,7 @@ Limits:
 - A company that got its first pin from a schedule is not in that schedule's list of moves. When the schedule is rolled back, this company stays on the version, and the roll-back ends `rollback_blocked` and names it (point 5).
 - A write that is already past its last check can still miss a change of the same moment: a first pin can land while a roll-back ends, and a draft pin while the company joins a rollout or gets a production row. The real stores (CMP-054) must make these checks part of the write. `ports.py` says which, at `put_schedule`, `commit_pin` and `put_row`.
 - The check of a company's own settings needs a public function in the partner's loader (CMP-044) and a stored source of those settings. Until both exist, only a fake answers, and the real adapter must refuse.
+- The evidence and the review reference of a pack version are fixed at its first sign-off, scheduled or urgent. The second sign-off and the publication find the same ones in the store or refuse, and all three steps write them into the audit trail. To correct a reference after the first sign-off takes a new version. The real store (CMP-054) writes them once and never changes or deletes them, also not after a withdrawal.
 
 - A first signed version after a draft is written as `initial`, with the draft as the version it came from (`fromVersion`), and takes the next pin number. It is the company's first signed version, not an upgrade, because a draft was never signed.
 - A service may create a company's first registry row, with the site class that its caller names; it may not change the class later, and it pins no draft. The review reference of a draft and the reason of `remove_draft` are checked for their form only: whether they exist is checked with the real stores (CMP-054).

@@ -1,6 +1,6 @@
 # Event stream
 
-Version: 0.5.0
+Version: 0.7.0
 Status: draft
 Owner: eldon
 
@@ -11,6 +11,8 @@ Contract 4. What happened in a tenant, in a form that agents, the audit trail an
 0.2.0 changes (additive, [ADR-0064](../docs/decisions/ADR-0064-scheduled-agent-authority-and-budgets.md), Q-597): scheduled-agent audit types `agent.schedule_*`, `agent.run_refused`, and the platform clock types `agent.scheduler_*`. All of them are verbs inside the `agent` domain, which is already reserved on main, so no entity name collides and no existing type or field changed. (Earlier drafts reserved new domains: `schedule` and `scheduler`, then `agent_schedule` and `platform_scheduler`. All four are valid entity ids, so reserving them changed how existing `<entity>.*` record types resolve; both were withdrawn after review of PR #286.)
 
 0.4.0 changes (additive, follows the 0.3.0 messaging types, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), PLT-036): `chat.message_*` and `chat.rate_limited`, the memory audit types, the tenant `component_request.*` audit types and the `amended_from_id` relationship (section 3 below).
+
+0.7.0 changes (additive, [ADR-0166](../docs/decisions/ADR-0166-pin-change-event-and-one-way-back.md), CMP-047): the audit type `country_pack.pin_changed`. One exact type and no reserved domain, so an entity named `country_pack` keeps its record types, and no existing type or field changed. (0.6.0 belongs to PR #1006.)
 
 ## 1. Envelope
 Every event is one JSON object:
@@ -71,6 +73,7 @@ Naming `<domain>.<past_tense_verb>`.
 | `support.access_requested`, `support.access_granted`, `support.access_ended`, `support.action_taken` | Just-in-time support access, always with reason and expiry |
 | `data.exported`, `data.deleted`, `tenant.state_changed` | Tenant lifecycle |
 | `data.report_read` | Report and department read routes ([report-routes.md](report-routes.md) section 7, [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md), 0.5.0): one per call with a verified session; closed data `route`, `target_id`, `period`, `as_of`, `outcome`, `code`, `row_count`, `correlation_id`; never a figure, label, title or record value; `data_class: operational` |
+| `country_pack.pin_changed` | A company's country pack version changed ([ADR-0166](../docs/decisions/ADR-0166-pin-change-event-and-one-way-back.md), 0.7.0): one per change, written in the same transaction as the pin (or as the registry row, when a draft is removed); closed data `country`, `pack_id`, `from_version` (null when the company had no version; a first signed version after a draft names the version of the draft), `to_version` (null for `removed`), `source` (`store` or `repo`), `change_kind` (`initial`, `upgrade`, `republish`, `rollback`, `removed`), `pin_seq`, `site_class`; for a signed version (`store`) also `content_digest`, `publish_id`, `index_seq`, `kid` (the key that signed its publish record), `urgent` (this version was published as an urgent change) and `follow_up_open`; for a `rollback` also `approval_ref` and `emergency` (without a schedule); never a staff id, reason or sign-in; the trace holds the change's audit id; `data_class: operational`. A repeated delivery has the same `event_id`; `pin_seq` is no key, because `removed` repeats the number of the draft |
 | `agent.schedule_created`, `agent.schedule_updated` (data: changed field names), `agent.schedule_disabled`, `agent.schedule_suspended` (data: reason `owner_permission_lost`, `budget_exhausted` or `repeated_failures`), `agent.schedule_resumed`, `agent.schedule_change_refused` (data: code) | Scheduled agents (OPR-013, ADR-0064): every schedule change and refused change, with actor, owner, on-behalf-of user, version, role, tools and caps; never tool args or model text |
 
 ### Agent events

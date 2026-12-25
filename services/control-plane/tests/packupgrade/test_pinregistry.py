@@ -12,7 +12,7 @@ from packupgrade import action_statement, approval_statement, schedule_id
 from packupgrade.fakes import (FakeCompanySettings, FakeIndexHistory, FakePackFiles, FakePinStore, FakeStepUps,
                                FakeUpgradeStore)
 from packupgrade.pinregistry import PinRegistry, schedule_move_key
-from pu_support import ACC, D1, D2, D3, FDR, OTHER, PACKS, T0, HOUR, index, stamp
+from pu_support import ACC, D1, D2, D3, FDR, OTHER, PACKS, T0, HOUR, index, pack, stamp
 
 SVC = {"kind": "service", "subject": "svc:pack-scheduler", "tokenId": "tok:svc-01"}
 FOUNDER = {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}
@@ -37,7 +37,7 @@ class Reg:
         self.audit = FakeAuditStore()
         self.index = FakeIndexHistory({("SA", 3): idx(3)})
         self.store = FakePinStore()
-        self.packs, self.settings = FakePackFiles(PACKS), FakeCompanySettings()
+        self.packs, self.settings = FakePackFiles(PACKS, self.index), FakeCompanySettings()
         self.reg = PinRegistry(store=self.store, index=self.index, audit=self.audit,
                                trusted=FakeTrustedSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic"}),
                                key_env="production", scheduler_subjects={"svc:pack-scheduler"},
@@ -48,7 +48,7 @@ class Reg:
         for t, cohort in (("t_co_c1", "canary"), ("t_co_g1", "general")):
             sched = SCHED if cohort == "canary" else None
             assert self.reg.set_row("req:row-" + t, tenant_id=t, country="SA", site_class="production",
-                                    cohort=cohort, schedule_ref=sched, actor=SVC)["status"] == "written"
+                                    cohort=cohort, schedule_ref=sched, actor=FOUNDER)["status"] == "written"
             self.store.seed_pin(t, "SA", "sa", "0.2.0", D2, PID["0.2.0"])
 
     @contextmanager
@@ -276,7 +276,7 @@ def test_cohort_change_needs_a_schedule_ref(r):
                         cohort="canary", actor=SVC)
     refused(out, "cohort_change_needs_schedule", True)
     out = r.reg.set_row("req:row-y", tenant_id="t_co_g1", country="SA", site_class="production",
-                        cohort="canary", schedule_ref=SCHED, actor=SVC)
+                        cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     row = r.store.get_row("t_co_g1", "SA")
     assert out["status"] == "written" and row["cohort"] == "canary" and row["scheduleRef"] == SCHED
     assert row["pinSeq"] == 1 and row["rowSeq"] == 2
@@ -302,7 +302,7 @@ def test_row_write_by_tenant_or_unknown_actor_refused(r):
 
 def test_row_race_refused_by_compare_and_set(r):
     r.store.on_put_row = lambda: r.reg.set_row("req:row-a", tenant_id="t_co_g1", country="SA",
-                                               site_class="production", cohort="canary", schedule_ref=SCHED, actor=SVC)
+                                               site_class="production", cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     refused(r.reg.set_row("req:row-b", tenant_id="t_co_g1", country="SA", site_class="production",
                           cohort="general", actor=SVC), "row_changed", False)
     assert r.store.get_row("t_co_g1", "SA")["cohort"] == "canary"
@@ -423,7 +423,7 @@ def test_refused_move_records_an_abort_after_its_intent(r):
 def test_lost_answer_on_row_and_floor_writes_is_not_a_refusal(r):
     r.store.lose_put = True
     out = r.reg.set_row("req:row-l", tenant_id="t_co_g1", country="SA", site_class="production",
-                        cohort="canary", schedule_ref=SCHED, actor=SVC)
+                        cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     assert out["status"] == "written" and r.store.get_row("t_co_g1", "SA")["rowSeq"] == 2
     r.index.put(idx(4))
     r.store.lose_put = True
@@ -462,6 +462,36 @@ def test_unpinned_row_cannot_move_into_production(r):
     assert r.reg.set_row("req:row-t2", tenant_id="t_co_t", country="SA", site_class="production", cohort="general",
                          actor=FOUNDER) == {"status": "refused", "code": "unsigned_repo_pack", "permanent": False,
                                             "countryCodes": ["SA"], "ways": ["first_pin"]}
+
+
+# --- one version has one spelling ------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("digit", ["\u0660", "\uff10"])
+def test_a_version_in_other_digits_is_refused_wherever_it_is_read(r, digit):
+    """0.10.0 with another zero is the same number and another text: it would count as a second version."""
+    other = f"0.1{digit}.0"
+    cd = pack(other, high="0.11.0")
+    refused(r.up("req:up-other", to=other, content=cd, publish=PID["0.3.0"]), "input_invalid", True)
+    refused(r.up("req:up-from", expected=other), "input_invalid", True)
+    open_range = pack("0.3.0", high=other)
+    i = idx(4)
+    i["published"][2]["contentDigest"] = open_range
+    r.index.put(i)
+    refused(r.up("req:up-range", content=open_range), "outside_compatibility_range", True)
+    for seq, change in enumerate(({"published": i["published"] + [{"version": other, "contentDigest": cd,
+                                                                   "publishId": "01JD000000000000000000000D"}]},
+                                  {"withdrawn": [{"version": other}]}, {"floor": f"0.0.1{digit}"}), 5):
+        r.index.put({**idx(seq), **change})
+        refused(r.up(f"req:up-{seq}"), "registry_unavailable", False)
+    assert r.pin()["version"] == "0.2.0"
+
+
+def test_no_schedule_for_a_version_in_other_digits():
+    from pu_support import World, refused as pu
+    w = World()
+    w.index.indexes["SA"]["published"].append({"version": "0.1\u0660.0", "contentDigest": D3,
+                                               "publishId": "01JD000000000000000000000D"})
+    assert pu(w.create, "0.1\u0660.0") == "PU-001"
 
 
 # --- company ids (ADR-0099 section 1.1) ------------------------------------------------------------------------------

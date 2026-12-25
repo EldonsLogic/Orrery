@@ -2,7 +2,8 @@
 
 The market accountant's approval of a forward move or a first pin (ADR-0093 section 8, ADR-0152, Q-657): the step-up
 was spent on exactly this market, version, content, windows and request (`approval_statement`). `boundary_refusal`
-computes that statement again from the record and asks the step-up service what the step-up was spent on.
+computes that statement again from the record and asks the step-up service what the step-up was spent on. It still
+counts when that accountant has left since, within the limits of ADR-0152, question B (`_given_before_leaving`).
 
 The founder's approval of a scheduled roll-back (ADR-0093 section 6, Q-655, Q-792):
 
@@ -16,14 +17,26 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import datetime, timezone
 
 from packpublish.canon import canonical, digest
 
 TENANT_RE = re.compile(r"t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]")  # ADR-0099 section 1.1, always the whole string
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # `\d` would take other digits too
 FOUNDER_ROLLBACK = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")  # the pin contract's `founderRollback`
 # move states a roll-back covers: every tenant whose pin may be on the target because of this schedule
 ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
+
+
+def moment(s):
+    """The UTC time that `s` names, or None when it is not exactly `YYYY-MM-DDTHH:MM:SSZ` in the digits 0 to 9, or names a
+    day or an hour that does not exist. Times are compared as this, never as text."""
+    try:
+        ok = isinstance(s, str) and TIME_RE.fullmatch(s)
+        return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if ok else None
+    except ValueError:
+        return None
 
 
 def derive_id(seed: str, tag: str) -> str:
@@ -49,14 +62,26 @@ def accountant_boundary(s) -> dict:
     return {"kind": "accountant_boundary", "ref": s["approval"]["ref"], "scheduleRef": s["id"]}
 
 
+def _given_before_leaving(a, market, *, stepups, trusted) -> bool:
+    """Whether approval `a` was given by a former accountant of `market` before that person left (ADR-0152, question B):
+    the signed list gives the end, and the verified time of the step-up is earlier. The dates in the schedule say nothing:
+    the accountant did not sign them. A signer list that cannot name former accountants names none."""
+    read = getattr(trusted, "former_accountant", None)
+    end = moment(read(market, a["approvedBy"])) if read is not None else None
+    given = moment(stepups.verify(a["stepUpRef"], a["approvedBy"])) if end is not None else None
+    return given is not None and given < end
+
+
 def boundary_refusal(s, schedule_ref, *, stepups, trusted):
     """None when schedule `s` holds the approval of its market's accountant, given for this schedule and unchanged
-    since, else a code. The approver must be that accountant now, and never a founder."""
+    since, else a code. The approver must be that accountant now, or have left after giving it, and never a founder."""
     a = s.get("approval") if isinstance(s, dict) else None
     if not isinstance(a, dict) or a.get("kind") != "accountant_boundary" or not all(
             isinstance(a.get(k), str) for k in ("ref", "approvedBy", "stepUpRef", "requestId")):
         return "approval_missing"
-    if not trusted.accountant_name(s.get("countryCode"), a["approvedBy"]) or trusted.founder_login(a["approvedBy"]):
+    market, who = s.get("countryCode"), a["approvedBy"]
+    if trusted.founder_login(who) or not (trusted.accountant_name(market, who) or _given_before_leaving(
+            a, market, stepups=stepups, trusted=trusted)):
         return "approval_invalid"
     statement = approval_statement(s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"),
                                    s.get("publishId"), s.get("cohorts"), a["ref"], a["requestId"])
@@ -87,7 +112,10 @@ def forward_refusal(s, approval, *, tenant_id, country, target_version, content_
         return "approval_not_bound"
     if s.get("state") != "scheduled":
         return "schedule_held" if s.get("state") == "held" else "schedule_ended"
-    return "window_not_open" if now < window["start"] else "window_ended" if now >= window["end"] else None
+    start, end, at = moment(window["start"]), moment(window["end"]), moment(now)
+    if None in (start, end, at):
+        return "approval_not_bound"
+    return "window_not_open" if at < start else "window_ended" if at >= end else None
 
 
 def mover_id(schedule_ref, tenant_id, attempt, direction) -> str:

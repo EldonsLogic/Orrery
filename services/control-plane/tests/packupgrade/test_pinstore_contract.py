@@ -1,5 +1,6 @@
 """CMP-047: what every `PinStore` must do inside its own write, whatever the registry checked before it. CMP-054 adds
-its real store to `STORES`; the test uses the port only. All data is fictional."""
+its real store to `STORES`; the test uses the port only, and `events`, the outbox rows the store has written. All data is
+fictional."""
 import pytest
 
 from packupgrade.fakes import FakePinStore, FakeUpgradeStore
@@ -114,3 +115,34 @@ def test_a_roll_back_without_a_schedule_looks_at_the_open_schedule_inside_its_wr
     assert (store.get_row("t_co_c1", "SA"), store.get_pin("t_co_c1", "SA"), store.get_request("req:1")) == (
         {"rowSeq": 1}, None, None)
     assert not store.approval_used("use-1") and store.pin_history("t_co_c1", "SA") == []
+
+
+@pytest.mark.parametrize("conflict", ["row moved", "request used", "approval used", "open schedule"])
+def test_the_event_is_written_with_the_pin_or_not_at_all(both, conflict):
+    """ADR-0166: the outbox row and the pin are one write, so a company has exactly one event for each change."""
+    store, schedules = both
+    store.put_row("t_co_c1", "SA", 0, {"rowSeq": 1})
+
+    def commit(n, seq=None, rid=None, use=None, leaves=None):
+        store.commit_pin("t_co_c1", "SA", seq or n, {"rowSeq": n + 1, "pinSeq": n}, {"pinSeq": n}, rid or f"req:{n}",
+                         "fingerprint", {"status": "moved"}, use, event={"event_id": f"event-{n}"}, leaves=leaves)
+
+    commit(1, use="use-1")
+    if conflict == "open schedule":
+        schedules.put_schedule("upgrade:1", 0, {"id": "upgrade:1", "countryCode": "SA", "targetVersion": "0.3.0",
+                                                "state": "scheduled", "seq": 1}, "req:create", "fingerprint", {})
+    with pytest.raises(StoreConflict):
+        commit(2, **{"row moved": {"seq": 1}, "request used": {"rid": "req:1"}, "approval used": {"use": "use-1"},
+                     "open schedule": {"leaves": "0.3.0"}}[conflict])
+    assert [e["event_id"] for e in store.events] == ["event-1"]
+    commit(2)
+    assert [e["event_id"] for e in store.events] == ["event-1", "event-2"]
+
+
+def test_a_row_change_with_an_event_is_one_write_too(store):
+    store.put_row("t_co_c1", "SA", 0, {"rowSeq": 1})
+    with pytest.raises(StoreConflict):
+        store.put_row("t_co_c1", "SA", 0, {"rowSeq": 1}, {"event_id": "event-1"})
+    assert store.events == []
+    store.put_row("t_co_c1", "SA", 1, {"rowSeq": 2}, {"event_id": "event-1"})
+    assert [e["event_id"] for e in store.events] == ["event-1"]

@@ -23,7 +23,7 @@ from typing import Callable
 
 from .sharedlimit import MAX_STORE_WAIT_S, StoreFault, StoreReply, Window, _Slots
 
-LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+LOOPBACK = frozenset({"127.0.0.1", "::1"})  # addresses only: where a name such as "localhost" leads, nobody checks
 IDLE_S = 60.0  # a connection without work for longer is replaced: a network may drop it and tell nobody (section 7)
 REFUSALS = {b"evicts": "evicts", b"no_memory_limit": "no_memory_limit",  # what the script says instead of numbers
             b"unknown_server": "unknown_server"}
@@ -94,7 +94,7 @@ class ValkeySettings:
     """All of it from the deploy settings. `credentials` returns (user, password) and is asked for each new connection,
     so a short-lived token works. It must return at once, from a value that the host refreshes outside this call:
     nothing here limits its time, and until it returns it keeps a thread and a place that other calls need. Without TLS
-    only a server on this machine is accepted."""
+    only a server on this machine is accepted, by its address 127.0.0.1 or ::1."""
     host: str
     port: int
     credentials: Callable[[], tuple]

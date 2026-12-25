@@ -119,9 +119,12 @@ def test_it_is_off_unless_switched_on_and_has_no_default_address():
         ValkeySettings(enabled=True)
 
 
-def test_without_tls_only_this_machine_is_accepted():
-    assert fault(ValkeyCounterStore, settings(6379, host="10.0.0.5")) == "needs_tls"
-    assert "10.0.0.5" not in repr(settings(6379, host="10.0.0.5", tls=True))
+@pytest.mark.parametrize("host", ["10.0.0.5", "localhost", "LOCALHOST", "localhost.", "127.0.0.2", "127.1", "[::1]"])
+def test_without_tls_only_the_two_addresses_of_this_machine_are_accepted(host):
+    assert fault(ValkeyCounterStore, settings(6379, host=host)) == "needs_tls"
+    assert host not in repr(settings(6379, host=host, tls=True))
+    for here in ("127.0.0.1", "::1"):
+        ValkeyCounterStore(settings(6379, host=here))
 
 
 @pytest.mark.parametrize("polite", [False, True])

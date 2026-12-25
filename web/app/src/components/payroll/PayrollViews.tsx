@@ -170,9 +170,9 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
   if (!found) return <Blocked title={t('runs.record')} message="notFound" />;
   const run = runFor(found, access);
   const shown = status ?? run.status;
-  const payslipLink = (l: Line) => (
-    <Link href={payslipHref(run.id, l.employeeId)} className={styles.link} aria-label={t('payslip.open', { name: employee(l.employeeId)?.name[locale] ?? '' })}>{t('payslip.view')}</Link>
-  );
+  // Without pay there is no payslip: its page would only say that the record was not found.
+  const payslipLink = (l: Line) =>
+    l.pay ? <Link href={payslipHref(run.id, l.employeeId)} className={styles.link} aria-label={t('payslip.open', { name: employee(l.employeeId)?.name[locale] ?? '' })}>{t('payslip.view')}</Link> : null;
   const columns: Array<TableColumn<Line>> = [
     {
       key: 'employee', header: t('fields.employee'), rowHeader: true, wrap: true,

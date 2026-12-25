@@ -36,5 +36,9 @@ The three items above are done with markup, so "Left for a TSX change" is closed
 - docs/PLAN.md WEB-063: the service reports such pay as a warning.
 - web/app/messages/en.json and ar.json changed.
 
+## Last push (two Lows)
+- The card and the question say how many people the run has; a person without pay has no payslip link.
+- docs/PLAN.md WEB-063: approval bound to the version shown; no empty line for a person without an employee record.
+
 ## Next step
 WEB-029: the screens held by open branches.

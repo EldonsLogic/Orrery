@@ -47,21 +47,21 @@ const paid = (n: number): Line[] => Array.from({ length: n }, (_, i) => ({ ...ru
 
 const SENTENCES = {
   en: {
-    1: ['This run pays 1 person. Their pay is listed below.', 'which pays 1 person?'],
-    2: ['This run pays 2 people. Their pay is listed below.', 'which pays 2 people?'],
-    11: ['This run pays 11 people. Their pay is listed below.', 'which pays 11 people?'],
-    100: ['This run pays 100 people. Their pay is listed below.', 'which pays 100 people?'],
+    1: ['This run has 1 person. Their pay is listed below.', 'run with 1 person?'],
+    2: ['This run has 2 people. Their pay is listed below.', 'run with 2 people?'],
+    11: ['This run has 11 people. Their pay is listed below.', 'run with 11 people?'],
+    100: ['This run has 100 people. Their pay is listed below.', 'run with 100 people?'],
   },
   ar: {
-    1: ['يصرف هذا المسير أجر موظف واحد. أجره مدرج أدناه.', '(موظف واحد)'],
-    2: ['يصرف هذا المسير أجر موظفَين. أجراهما مدرجان أدناه.', '(موظفان)'],
-    11: ['يصرف هذا المسير أجور 11 موظفًا. أجورهم مدرجة أدناه.', '(11 موظفًا)'],
-    100: ['يصرف هذا المسير أجور 100 موظف. أجورهم مدرجة أدناه.', '(100 موظف)'],
+    1: ['في هذا المسير موظف واحد. أجره مدرج أدناه.', '(موظف واحد)'],
+    2: ['في هذا المسير موظفان. أجراهما مدرجان أدناه.', '(موظفان)'],
+    11: ['في هذا المسير 11 موظفًا. أجورهم مدرجة أدناه.', '(11 موظفًا)'],
+    100: ['في هذا المسير 100 موظف. أجورهم مدرجة أدناه.', '(100 موظف)'],
   },
 } as const;
 
 describe.each(['en', 'ar'] as const)('before a run is approved (%s)', (locale) => {
-  it.each([1, 2, 11, 100] as const)('says that %i people are paid, links to them, and asks again with the number', async (n) => {
+  it.each([1, 2, 11, 100] as const)('says that the run has %i people, links to them, and asks again with the number', async (n) => {
     const page = await mounted(locale, paid(n));
     const [sentence, asked] = SENTENCES[locale][n];
     const said = () => [...page.card().querySelectorAll('p')].map((p) => p.textContent);
@@ -99,12 +99,24 @@ describe.each(['en', 'ar'] as const)('before a run is approved (%s)', (locale) =
     expect(page.card().querySelectorAll('li')).toHaveLength(2);
   });
 
-  it('says on a phone that pay is missing and keeps the payslip link, as the table does', async () => {
+  it('counts everyone in the run, not the paid ones only, with the question directly above its buttons', async () => {
+    const page = await mounted(locale, [run.lines[0]!, { employeeId: 'e2' }, run.lines[2]!]);
+    const [sentence, asked] = locale === 'ar'
+      ? ['في هذا المسير 3 موظفين. أجورهم مدرجة أدناه.', '(3 موظفين)']
+      : ['This run has 3 people. Their pay is listed below.', 'run with 3 people?'];
+    const said = () => [...page.card().querySelectorAll('p')];
+    expect(said().map((p) => p.textContent)).toContain(sentence);
+    await page.approve();
+    const question = said().find((p) => p.textContent!.includes(asked))!;
+    expect(question.nextElementSibling!.contains(page.confirm()!)).toBe(true);
+  });
+
+  it('says on a phone that pay is missing, and offers no payslip there or in the table', async () => {
     const page = await mounted(locale, [{ employeeId: 'e2' }]);
     const under = page.host.querySelector('th [class*="phoneOnly"]')!;
     expect(under.querySelector('p')!.textContent).toBe((locale === 'ar' ? ar : en).payroll.runs.noPay);
     expect(under.querySelector('dl')).toBeNull();
-    expect(under.querySelector('a')!.getAttribute('href')).toBe(page.host.querySelector('td a')!.getAttribute('href'));
+    expect(page.host.querySelectorAll('a[href*="payslips"]')).toHaveLength(0);
   });
 });
 

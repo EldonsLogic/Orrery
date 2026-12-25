@@ -299,7 +299,9 @@ class DiscoveryRuntime:
         if asked:
             self.interviewer.ask_again(session, VAT_NUMBER)
         session.current, session.state = VAT_NUMBER, "asking"  # so that a number in the message is read as its answer
-        parts = self.talk.reply(session, text, words, lang) if self.talk and any(map(str.isdigit, text)) else []
+        parts = self.lists.reply(session, text, words, lang) if any(map(str.isdigit, text)) else []
+        if not self.talk:  # code reads the number here too; there is no AI to be down, and `_turn` says how to say no
+            parts = [x for x in parts if x != words["say_no"] and (x != words["ai_down"] or more_than_number(text))]
         if not asked:
             self.interviewer.advance(session)  # the plan is finished again, unless a number waits for a yes
         return parts

@@ -11,7 +11,7 @@ import pytest
 
 from msg_world import FB_PSID, NOW, OTHER, T, World, fx
 from messaging_connector import Refused, withdrawal
-from messaging_connector.contract import inbound_dedup_key, instant, schema_ok
+from messaging_connector.contract import inbound_dedup_key, instant, schema_ok, withdrawal_mark
 from messaging_connector.durable import DurableStore, StoreUnavailable
 from messaging_connector.send import auto_reply_refusal
 
@@ -178,14 +178,15 @@ def test_v030_a_withdrawal_removes_the_words_and_keeps_the_proof(w):
     assert msg["content"] == {"type": "withdrawn", "contentHash": before["contentHash"], "flags": [], "dataClass": "C3"}
     assert schema_ok(msg) and "private" not in json.dumps(w.conn.audit_log)
     assert w.conn.audit_log[-1] == {"event": "message.withdrawn", "tenantId": T, "messageId": msg["messageId"],
-                                    "channel": "instagram"}
+                                    "providerMessageId": "ig_mid.1", "channel": "instagram"}
 
 
-def test_v030_a_withdrawal_is_no_repeat_of_its_message_and_its_own_repeat_adds_nothing(w):
+def test_v030_a_withdrawal_is_no_repeat_of_its_message_and_its_own_repeat_records_nothing(w):
     post(w, item(text="hi"))
     assert len(withdraw(w).objects) == 1
     n = len(w.conn.audit_log)
-    assert withdraw(w).objects == [] and len(w.conn.audit_log) == n and len(stored(w)) == 1
+    withdraw(w)
+    assert len(w.conn.audit_log) == n and len(stored(w)) == 1
 
 
 def test_v030_both_arrival_orders_end_the_same(w):
@@ -197,14 +198,6 @@ def test_v030_both_arrival_orders_end_the_same(w):
     a, b = stored(w, "ig_mid.a")[0], stored(w, "ig_mid.b")[0]
     assert late is b and a["content"] == b["content"] and "text" not in b["content"] and schema_ok(b)
     assert conv(w)["windowOpenUntil"] is None and refused(w.send, reply(w)) == "MSG-003"
-
-
-def test_v030_a_withdrawal_that_came_first_still_holds_after_the_repeat_list_is_emptied(w):
-    withdraw(w)
-    w.tick(hours=20)
-    w.conn.durable.purge_dedup("2027-01-01T00:00:00Z")
-    post(w, item(text="words"))
-    assert stored(w)[0]["content"]["type"] == "withdrawn"
 
 
 @pytest.mark.parametrize("ts,why", [(None, "missing"), ("1767268740000", "malformed"), (NOW_MS - 90 * 24 * HOUR, None),
@@ -302,7 +295,9 @@ def test_v030_a_failure_at_any_step_of_a_withdrawal_is_finished_by_the_repeat(w,
     again = withdraw(w, ts=None)
     assert again.http == 200 and [o["messageId"] for o in again.objects] == [msg["messageId"]]
     assert "text" not in msg["content"] and w.conn.audit_log[-1]["event"] == "message.withdrawn"
-    assert withdraw(w, ts=None).objects == []
+    lines = len(w.conn.audit_log)
+    withdraw(w, ts=None)
+    assert len(w.conn.audit_log) == lines
 
 
 def test_v030_a_withdrawal_is_marked_seen_after_its_audit_line(w, monkeypatch):
@@ -323,8 +318,9 @@ def test_v030_an_old_store_file_gets_the_new_table_and_a_lost_one_is_refused(tmp
     db.executescript("DROP TABLE withdrawn; PRAGMA user_version = 0;")   # a file made by 0.2.0
     db.close()
     s = DurableStore(path)
-    s.keep_withdrawal(REF, "ig_mid.1", "2026-01-01T12:00:00Z")
-    assert s.is_withdrawn(REF, "ig_mid.1") and not s.is_withdrawn("ca_fb_test_1", "ig_mid.1")
+    s.keep_withdrawal(withdrawal_mark(REF, "ig_mid.1", IGSID), "2026-01-01T12:00:00Z")
+    assert s.is_withdrawn(withdrawal_mark(REF, "ig_mid.1", IGSID))
+    assert not s.is_withdrawn(withdrawal_mark("ca_fb_test_1", "ig_mid.1", IGSID))
     s._db.execute("DROP TABLE withdrawn")
     s._db.close()
     with pytest.raises(StoreUnavailable):

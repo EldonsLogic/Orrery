@@ -109,6 +109,18 @@ def test_v030_sources_conflicts_and_open_points_are_recorded():
         assert needle in RULES, needle
 
 
+def test_v030_what_a_withdrawal_reaches_and_what_stays_is_said_plainly():
+    """#1006 review, M1 to M4: the text claims no more than the connector does."""
+    for needle in ("Which stores lose the words today", "`is_withdrawn(tenantId, messageId)`", "SHA-256 with no key",
+                   "the same in every company", "names nobody", "No real Instagram account is connected before that"):
+        assert needle in DOC, needle
+    for needle in ("the JSON value true", "one record and one messageId", "from another sender", "asks is_withdrawn",
+                   "evicted with the dedup keys", "a short text can be guessed", "waits for Q-MT-17 and Q-MT-18"):
+        assert needle in RULES, needle
+    for claim in ("every stored record", "kept as long as the contact's consent records, never evicted"):
+        assert claim not in DOC.split("## 13.", 1)[1] and claim not in RULES, claim
+
+
 def test_v030_questions_are_answered_in_the_open_questions_file():
     rows = (C.parent / "docs/open-questions.md").read_text(encoding="utf-8").splitlines()
     q724 = next(r for r in rows if r.startswith("| Q-724 "))

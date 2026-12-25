@@ -498,6 +498,15 @@ def test_message_events_carry_no_body_or_number(key, field):
     assert not validate_event(stamp(ev, 1)).ok
 
 
+@pytest.mark.parametrize("field", ["message_id", "provider_message_id", "dedup_key"])
+def test_message_withdrawn_names_our_record_and_the_providers_message(field):
+    """#1006 review, M1: a consumer finds its copy by either id, and a repeat by the dedup key."""
+    ev = make("message.withdrawn")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != field}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
 @pytest.mark.parametrize("key", sorted(payment_types()))
 def test_payment_event_data_is_closed(key):
     """#393 round 2 Low 4: no payer name or other extra field on the bus."""

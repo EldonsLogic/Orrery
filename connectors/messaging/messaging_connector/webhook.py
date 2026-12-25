@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from .contract import (FUTURE_SKEW_SECONDS, Refused, inbound_dedup_key, instant, iso, parse_provider_time,
-                       require_schema, status_dedup_key)
+                       require_schema, status_dedup_key, withdrawal_mark)
 from .consent import head_of, standing_revoke
 from .durable import StoreUnavailable
 from .sanitise import sanitise, scrub
@@ -67,10 +67,14 @@ def _clean(value):
 
 def _events_meta(body):
     """Normalised events from a Meta body, one entry, change and message at a time (rule 2). An unknown object, field
-    or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1). A body may be one
-    object or a list of them: Meta's Instagram pages show both (0.3.0). Each event names the channel of its object type,
-    which must be the channel of its account (rule 53)."""
-    for part in body if isinstance(body, list) and body else [body]:   # an empty list is an unknown body
+    or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1). An Instagram body may
+    also be a list of objects, because Meta's pages show both (0.3.0); for every other type a list stays unknown. Each
+    event names the channel of its object type, which must be the channel of its account (rule 53)."""
+    listed = isinstance(body, list)
+    for part in body if listed and body else [body]:   # an empty list is an unknown body
+        if listed and not (isinstance(part, dict) and part.get("object") == "instagram"):
+            yield {"type": "unknown"}
+            continue
         for ev in _events_meta_object(part):
             yield dict(ev, channel=META_CHANNEL.get(part["object"])) if ev["type"] != "unknown" else ev
 
@@ -170,13 +174,14 @@ def _page_item(m, obj):
         return
     account = _clean((m.get("recipient") or {}).get("id")) if isinstance(m.get("recipient"), dict) else None
     sender = _clean(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
-    marks = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
-    if marks.get("is_echo") or marks.get("is_self"):
-        yield {"type": "unknown"}   # rule 53: the business's own message is never a contact's
-    elif marks.get("is_deleted"):   # rule 49: words beside the mark are never read
-        mid = _clean(marks.get("mid"))
-        yield {"type": "message_deletion", "account": account, "providerMessageId": mid, "raw": m.get("timestamp"),
-               "eventId": "%s:deleted" % mid}
+    msg = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
+    echo, own, deleted = marks = [msg.get(k, False) for k in ("is_echo", "is_self", "is_deleted")]
+    if echo or own or not all(isinstance(x, bool) for x in marks):
+        yield {"type": "unknown"}   # rule 53: the business's own message, or a mark that is no boolean
+    elif deleted:                   # rule 49: words beside the mark are never read
+        mid = _clean(msg.get("mid"))
+        yield {"type": "message_deletion", "account": account, "providerMessageId": mid, "from": sender,
+               "raw": m.get("timestamp"), "eventId": "%s:deleted" % mid}
     elif isinstance(m.get("message"), dict):
         msg = m["message"]
         # on Instagram the words count whatever is attached, so a STOP beside a picture is never lost
@@ -450,6 +455,7 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         msg["providerTimeRejected"] = rejected   # no raw value and no time presented as the provider's
     elif channel != "sms":
         msg["providerTimestampRaw"] = ev["raw"]
+    msg = _earlier_record(reg, tenant, msg) or msg
     require_schema(msg)            # validated before the dedup claim, so a refused body is never marked seen
     if rejected:                   # still alerted and audited like the drop it replaces (rule 27, 0.2.0)
         conn.alert("bad_timestamp", messageId=msg["messageId"], kept="opt_out")
@@ -474,6 +480,15 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         raise
 
 
+def _earlier_record(reg, tenant, new):
+    """rule 49: the record an earlier delivery of the same message left (it failed, or a STOP is repeated), so one
+    message has one record and one messageId. Same event, thread and words: an SMS provider may use an event id again."""
+    return next((m for (t, _), m in reg.inbound.items() if t == tenant
+                 and m["webhook"]["dedupKey"] == new["webhook"]["dedupKey"]
+                 and m["conversationId"] == new["conversationId"]
+                 and m["content"]["contentHash"] == new["content"]["contentHash"]), None)
+
+
 def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now):
     reg, channel = conn.registry, cap["channel"]
     if contact is None or adopt:
@@ -491,8 +506,8 @@ def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age
         if conv["lastInboundAt"] is None or t > instant(conv["lastInboundAt"]):
             conv["lastInboundAt"] = iso(t)
             conv["windowOpenUntil"] = iso(t + timedelta(hours=cap["serviceWindowHours"]))
-    if conn.durable.is_withdrawn(cap["channelAccountRef"], msg["providerMessageId"]):
-        erase(reg, tenant, cap, msg["providerMessageId"])   # rule 50: its deletion came first
+    if conn.durable.is_withdrawn(withdrawal_mark(cap["channelAccountRef"], msg["providerMessageId"], handle)):
+        erase(reg, tenant, cap, msg)   # rule 50: its deletion came first
     conn.audit("message.received", tenant, {"messageId": msg["messageId"], "contentHash": chash, "channel": channel})
     if opt_out:
         conn.durable.keep_stop_evidence(dkey, received)   # every opt-out, dated or not (rule 37, Low b)

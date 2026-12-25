@@ -111,8 +111,8 @@ class Answers:
         up). It is asked before the place in the line is taken, so a slow AI keeps no calculation waiting, and it holds only `picking`,
         so this judge can approve meanwhile. The same words within PICK_KEPT get the pick they had."""
         try:
-            words = open_words(text, sample_month(plan))
-        except ValueError:  # no sample month: `_worked_out` says so
+            words = open_words(text, plan, sample_month(plan), approved_digest=space._given(plan))
+        except ValueError:  # no sample month, or another plan than the approved one: `_worked_out` says so
             return None, False
         if not words:
             return None, False

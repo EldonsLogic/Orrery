@@ -603,7 +603,7 @@ def test_an_address_in_the_words_does_not_reach_an_ai():
     chooser = Chooser("none")
     for text in ("write to sec@zebra.com how business is", "كيف العمل، راسل sec@zebra.com", "is business good sec@zebra.com"):
         ask(text, PLAN, MONTH, [], "en", chooser)
-        assert not {"sec", "zebra", "com"} & set(A.open_words(text, MONTH).split())
+        assert not {"sec", "zebra", "com"} & set(A.open_words(text, PLAN, MONTH, approved_digest=digest_of(PLAN)).split())
     assert len(chooser.seen) == 3 and not re.search("sec|zebra", str(chooser.seen))
 
 
@@ -952,6 +952,9 @@ def test_the_web_has_words_for_every_question_and_page():
         block = json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["practiceAsk"]
         for question, words in block["questions"].items():   # a judge may type what a button says
             assert ask(words, PLAN, MONTH, [], lang)["question"] == question, words
+        for words, amount in ((block["stateOf"], False), (block["openOn"], True)):   # nor what it says about one document
+            out = ask(words.format(name="INV-0003"), PLAN, MONTH, [h["id"] for h in release(PLAN, MONTH, [])["held"]], lang)
+            assert (out["question"], out["about"]["id"], "amount" in out["figure"]) == ("record_state", "INV-0003", amount), words
         assert list(block["questions"]) == list(A.IDS) and set(block["pages"]) == {*A.PAGES, "practice"}   # the page that stands in for approvals
 
 
@@ -967,7 +970,9 @@ def A_FIXTURE(held):
     def said(text, lang="en", released=(), choose=None):
         return ask(text, PLAN, MONTH, list(released), lang, choose)
     return {"sales": said("sales this month"), "waiting": said("what is waiting?"), "waiting_ar": said("ما الذي ينتظر الموافقة", "ar"), "owes": said("who owes us", "en", held),
-            "best": said("best customer", "en", held), "state": said("INV-0003"), "chosen": said("how much money do we make", "en", (), lambda *_: "sales_month"),
+            "best": said("best customer", "en", held), "state": said("INV-0003"), "state_entered": said("INV-0003", "ar", held),
+            "still_open": said("how much is left to pay on INV-0003", "en", held), "paper": said("how much is left to pay on INV-0003"),
+            "paid": said("how much was paid on INV-0003", "en", held), "chosen": said("how much money do we make", "en", (), lambda *_: "sales_month"),
             "which": said("orders by customer"), "cannot": said("what is our profit"), "unsure": said("hello"), "unsure_named": said("give me the phone of Al Khaima"),
             "one_customer": said("sales to Al Khaima"), "one_item": said("stock of Notebook A5"), "vat_ar": said("كم الضريبة", "ar", held),
             "stock": said("how much stock do we have"), "low": said("what is running low"), "low_after": said("what is running low", "ar", held), "bank": said("bank balance"), "until": said("when do customers have to pay", "en", held)}

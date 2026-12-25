@@ -110,27 +110,40 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
   const locale = useLocale();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [look, setLook] = useState<Look>(null);
+  const [again, setAgain] = useState(false); // a second try after a failure: its message and its button stay until the answer is there
   const asking = useRef<AbortController | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const pressed = useRef(false); // the button that was pressed last goes away with the answer
   const aheadLine = useRef<HTMLParagraphElement>(null);
   const aheadButton = useRef<HTMLButtonElement>(null);
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const answer = await readReminders(signal);
-    if (signal?.aborted) return;
+  const load = useCallback(async () => {
+    const abort = new AbortController();
+    asking.current = abort;
+    const answer = await readReminders(abort.signal);
+    if (abort.signal.aborted) return;
+    setAgain(false);
     if (answer.kind === 'signedOut') window.location.replace('/demo/');
     else setState(answer);
   }, []);
-  useEffect(() => {
-    const abort = new AbortController();
-    void load(abort.signal);
-    return () => abort.abort();
-  }, [load]);
+  useEffect(() => void load(), [load]);
   useEffect(() => () => asking.current?.abort(), []);
   // the list changed under the button that was pressed: the reading place goes where the change is
   useEffect(() => {
     if (look?.kind === 'shown') aheadLine.current?.focus();
     if (look?.kind === 'back') aheadButton.current?.focus();
   }, [look]);
+  useEffect(() => {
+    if (!pressed.current || again) return;
+    pressed.current = false;
+    if (!document.activeElement || document.activeElement === document.body) title.current?.focus(); // only when it was lost with the button
+  }, [again, state]);
 
+  const retry = () => {
+    if (again) return;
+    pressed.current = true;
+    setAgain(true);
+    void load();
+  };
   const lookAhead = async (on: string) => {
     if (look?.kind === 'working') return;
     const abort = new AbortController();
@@ -144,6 +157,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
     else if (answer.data.drafts.length) setLook({ kind: 'shown', data: answer.data });
     else {
       // the practice company changed since the day was named (started again elsewhere): show what is true now
+      pressed.current = true;
       setLook(null);
       setState({ kind: 'loading' });
       void load();
@@ -160,7 +174,14 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
     }
     if (state.kind === 'ready') {
       const { empty, asOf, ahead } = state.data;
-      if (!empty) return <Drafts data={state.data} heading={sub} />;
+      if (!empty) {
+        return (
+          <>
+            <p className={styles.strong}>{t('lateAt', { day: dayText(asOf, locale) })}</p>
+            <Drafts data={state.data} heading={sub} />
+          </>
+        );
+      }
       if (look?.kind === 'shown') {
         return (
           <>
@@ -242,15 +263,8 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
     return (
       <Alert tone={state.kind === 'busy' ? 'warning' : 'danger'} title={t(state.kind === 'busy' ? 'busy' : 'error')}>
         {state.kind === 'busy' ? null : <p>{t('errorText')}</p>}
-        <Button
-          variant="secondary"
-          size="sm"
-          className={styles.retry}
-          onClick={() => {
-            setState({ kind: 'loading' });
-            void load();
-          }}
-        >
+        <Button variant="secondary" size="sm" className={styles.retry} aria-busy={again || undefined} onClick={retry}>
+          {again ? <Spinner decorative /> : null}
           {t('retry')}
         </Button>
       </Alert>
@@ -259,6 +273,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
 
   /** What a screen reader hears when the list changes, or is about to. */
   const said = () => {
+    if (again) return t('loading');
     if (state.kind !== 'ready' || !look || look.kind === 'failed') return null;
     if (look.kind === 'working') return t('loading');
     return look.kind === 'shown' ? t('nowAhead', { day: dayText(look.data.on!, locale) }) : t('nowBack', { day: dayText(state.data.asOf, locale) });
@@ -267,7 +282,7 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
   return (
     <section className={styles.panel} aria-labelledby="practice-reminders">
       <header className={styles.head}>
-        <Heading id="practice-reminders" className={Heading === 'h1' ? styles.title : styles.heading}>
+        <Heading id="practice-reminders" ref={title} tabIndex={-1} className={Heading === 'h1' ? styles.title : styles.heading}>
           {t('title')}
         </Heading>
         <p className={styles.intro}>{t('intro')}</p>

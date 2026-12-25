@@ -12,7 +12,7 @@ import { inLocale } from './words';
 import styles from './Ask.module.css';
 
 const FIRST_QUESTIONS = 6;
-type Shown = { kind: 'ready'; asked: string | null; data: AskReply } | { kind: 'refusal'; answer: Refusal } | null;
+type Shown = { kind: 'ready'; turn: number; asked: string | null; data: AskReply } | { kind: 'refusal'; answer: Refusal } | null;
 
 /**
  * "Ask your practice company" of the online judge demo (WEB-062). A question goes to the demo's own service, which answers it by code;
@@ -25,10 +25,12 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
   const [text, setText] = useState('');
   const [empty, setEmpty] = useState(false);
   const [working, setWorking] = useState(false);
+  const [second, setSecond] = useState(false); // another question was asked while one is being worked out
   const [all, setAll] = useState(false);
   const [shown, setShown] = useState<Shown>(null);
   const last = useRef<{ request: AskRequest; asked: string | null } | null>(null);
   const running = useRef<AbortController | null>(null);
+  const turn = useRef(0); // a new answer starts with its first rows
   const title = useRef<HTMLHeadingElement>(null);
 
   const reportInlineAsk = useContext(InlineAskContext);
@@ -44,7 +46,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
   }, [shown]);
 
   const ask = async (request: AskRequest, asked: string | null = null) => {
-    if (running.current) return; // one question at a time
+    if (running.current) return setSecond(true); // one question at a time, and the line above the answers says so
     const abort = new AbortController();
     running.current = abort;
     last.current = { request, asked };
@@ -54,10 +56,11 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     if (abort.signal.aborted) return;
     running.current = null;
     setWorking(false);
+    setSecond(false);
     if (answer.kind === 'signedOut') window.location.replace('/demo/');
     else if (answer.kind === 'ready') {
-      setShown({ kind: 'ready', asked, data: answer.data });
-      if (asked) setText('');
+      setShown({ kind: 'ready', turn: ++turn.current, asked, data: answer.data });
+      if (asked) setText((now) => (plainText(now).trim() === asked ? '' : now)); // what was typed meanwhile stays
     } else setShown({ kind: 'refusal', answer });
   };
   const submit = (e: FormEvent) => {
@@ -87,7 +90,8 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     return (
       <Alert tone={r.kind === 'busy' ? 'warning' : 'danger'} title={t(r.kind === 'busy' ? 'busy' : 'error')}>
         {r.kind === 'busy' ? null : <p>{t('errorText')}</p>}
-        <Button variant="secondary" size="sm" className={styles.retry} loading={working} onClick={() => last.current && void ask(last.current.request, last.current.asked)}>
+        <Button variant="secondary" size="sm" className={styles.retry} aria-busy={working || undefined} onClick={() => last.current && void ask(last.current.request, last.current.asked)}>
+          {working ? <Spinner decorative /> : null}
           {t('retry')}
         </Button>
       </Alert>
@@ -119,18 +123,20 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
             setEmpty(false);
           }}
         />
-        <Button type="submit" className={styles.send} loading={working}>
+        {/* Busy buttons stay enabled, so that they keep the focus; see `ask`. */}
+        <Button type="submit" className={styles.send} aria-busy={working || undefined}>
+          {working ? <Spinner decorative /> : null}
           {t('send')}
         </Button>
       </form>
       <p role="status" className={styles.status}>
         {working ? (
           <>
-            <Spinner decorative /> {t('working')}
+            <Spinner decorative /> {t('working')} {second ? t('oneAtATime') : null}
           </>
         ) : null}
       </p>
-      {shown?.kind === 'ready' ? <AskAnswer key={JSON.stringify(shown.data)} asked={shown.asked} reply={shown.data} titleRef={title} heading={Sub} onAsk={(r) => void ask(r)} /> : null}
+      {shown?.kind === 'ready' ? <AskAnswer key={shown.turn} asked={shown.asked} reply={shown.data} titleRef={title} heading={Sub} onAsk={(r) => void ask(r)} /> : null}
       {shown?.kind === 'refusal' ? refusal(shown.answer) : null}
       <div className={styles.suggestions}>
         <Sub className={styles.subheading}>{t('suggestions')}</Sub>

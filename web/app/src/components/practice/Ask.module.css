@@ -102,8 +102,18 @@
   line-height: var(--text-label-line);
 }
 
+/* An empty line takes no room and stays where a screen reader listens: what is written into it later is then read out. */
 .status:empty {
-  display: none;
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A title or a line that only gets the reading place is no control: no frame. Whatever can be pressed keeps its own. */
+.panel [tabindex='-1']:focus-visible {
+  outline: none;
 }
 
 .answer,

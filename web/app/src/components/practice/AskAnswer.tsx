@@ -26,11 +26,14 @@ export function AskFigure({ value }: { value: AskValue }) {
   );
 }
 
-/** The question of a button, in the words of the page; one about a customer names them. */
+/** The question of a button, in the words of the page; one about a customer or a document names it. */
 export function useWording() {
   const t = useTranslations('practiceAsk');
   return ({ question, label }: AskNear) =>
-    label && question === 'customer_orders' ? t('ordersOf', { name: label }) : label && question === 'receivables' ? t('owedBy', { name: label }) : t(`questions.${question}`);
+    label && question === 'customer_orders' ? t('ordersOf', { name: label })
+    : label && question === 'receivables' ? t('owedBy', { name: label })
+    : label && question === 'record_state' ? t('stateOf', { name: label })
+    : t(`questions.${question}`);
 }
 
 export function AskChoices({ near, onAsk }: { near: ReadonlyArray<AskNear>; onAsk: (r: AskRequest) => void }) {
@@ -93,6 +96,8 @@ export function AskAnswer({ asked, reply, titleRef, heading: Heading, onAsk }: {
   const cannot = reply.kind === 'cannot' ? reply : null;
   const page = answer?.page ?? cannot?.page;
   const link = page ? pageLink(page) : null;
+  // The state of a document is a word; an amount says that its money was asked for.
+  const money = answer?.question === 'record_state' && answer.about && answer.figure && 'amount' in answer.figure ? answer.about.name : null;
   const rows = answer?.rows ?? [];
   // One row more than the first few is shown at once: a button for a single row saves nothing.
   const cut = !all && rows.length > FIRST_ROWS + 1;
@@ -106,7 +111,7 @@ export function AskAnswer({ asked, reply, titleRef, heading: Heading, onAsk }: {
       ) : null}
       {asked && answer ? (
         <p className={styles.quiet}>
-          {t('understood')}: {wording({ question: answer.question, label: answer.about?.name })}
+          {t('understood')}: {money ? t('openOn', { name: money }) : wording({ question: answer.question, label: answer.about?.name })}
         </p>
       ) : null}
       <Heading id={id} ref={titleRef} tabIndex={-1} className={styles.answerTitle}>
@@ -125,7 +130,7 @@ export function AskAnswer({ asked, reply, titleRef, heading: Heading, onAsk }: {
       {reply.kind === 'unsure' ? <p>{t(reply.aiLimit ? 'aiLimit' : 'unsureText')}</p> : reply.text ? <p>{reply.text}</p> : null}
       {rows.length ? (
         <>
-          <ul className={styles.rows} aria-label={t('rows')}>
+          <ul aria-label={t('rows')}>
             {(cut ? rows.slice(0, FIRST_ROWS) : rows).map((r, i) => (
               <Row key={r.ref ?? i} row={r} />
             ))}
@@ -165,7 +170,7 @@ export function AskAnswer({ asked, reply, titleRef, heading: Heading, onAsk }: {
         </ul>
       ) : reply.near?.length ? (
         <div className={styles.more}>
-          {answer ? <p className={styles.quiet}>{t('chosen')}</p> : null}
+          {answer?.by === 'ai' ? <p className={styles.quiet}>{t('chosen')}</p> : null}
           {reply.kind === 'unsure' ? null : <p className={styles.strong}>{t(answer ? 'other' : 'canAsk')}</p>}
           <AskChoices near={reply.near} onAsk={onAsk} />
         </div>

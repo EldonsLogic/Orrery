@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { ReadableStream } from 'node:stream/web';
 import { test } from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 import { URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
 import { createHandler } from './http.mjs';
@@ -13,6 +14,7 @@ const stores = JSON.parse(readFileSync(new URL('../fixtures/stores.json', import
 const TRADING = 'demo-trading.localhost';
 const GIFTS = 'demo-gifts.localhost';
 const BOSTA = { country: 'EG', connectionRef: 'con_bosta1' };
+const ITEM = { itemRef: 'ITEM-A', quantity: 1 };
 const never = () => new Promise(() => {});
 
 function setup({ ports, table = stores, checked = true, ...options } = {}) {
@@ -38,8 +40,7 @@ function setup({ ports, table = stores, checked = true, ...options } = {}) {
     };
     // Up to a held order, delivery chosen. `check` is a token the made-up bot check accepts once.
     self.order = async (check = 'person-1') => {
-      await self.send('POST', '/v1/cart');
-      await self.send('PUT', '/v1/cart/lines', { itemRef: 'ITEM-A', quantity: 2 });
+      await self.send('POST', '/v1/cart', { itemRef: 'ITEM-A', quantity: 2 });
       if (host === TRADING) await self.send('PUT', '/v1/cart/delivery', BOSTA);
       return self.send('POST', '/v1/order', { check });
     };
@@ -67,7 +68,7 @@ test('a visitor goes from the catalogue to a placed cash on delivery order over 
   try {
     const { items } = (await send('GET', '/v1/catalogue?lang=en')).body;
     assert.equal(items[0].name, 'Roasted coffee');
-    assert.equal((await send('POST', '/v1/cart')).body.state, 'open');
+    assert.equal((await send('POST', '/v1/cart', { itemRef: items[0].itemRef, quantity: 1 })).body.state, 'open');
     await send('PUT', '/v1/cart/lines', { itemRef: items[0].itemRef, quantity: 2 });
     const { options } = (await send('GET', '/v1/delivery-options?country=EG&lang=en')).body;
     assert.deepEqual(options[0], { connectionRef: 'con_bosta1', cashOnDelivery: true, courier: 'Bosta' });
@@ -201,14 +202,15 @@ test('another visitor cannot read, change, confirm or cancel a cart or an order'
 test('the cart id is only in a cookie that scripts and other sites cannot use', async () => {
   const { browser, log } = setup();
   const shopper = browser();
-  const made = await shopper.send('POST', '/v1/cart');
+  const made = await shopper.send('POST', '/v1/cart', ITEM);
   const cookie = made.headers.get('set-cookie');
   const cartId = shopper.cookie.split('=')[1];
   assert.equal(cookie, `__Host-cart=${cartId}; Path=/; Secure; HttpOnly; SameSite=Lax`);
   assert.equal(JSON.stringify(made.body).includes(cartId), false);
   assert.equal(JSON.stringify((await shopper.send('GET', '/v1/cart')).body).includes(cartId), false);
-  const again = await shopper.send('POST', '/v1/cart'); // the same browser keeps its cart
+  const again = await shopper.send('POST', '/v1/cart', { itemRef: 'ITEM-B', quantity: 2 }); // the same browser keeps its cart
   assert.equal(again.headers.get('set-cookie'), null);
+  assert.deepEqual(again.body.lines, [ITEM, { itemRef: 'ITEM-B', quantity: 2 }]);
   const text = JSON.stringify(log);
   for (const secret of [cartId, '203.0.113.7']) assert.equal(text.includes(secret), false);
 });
@@ -242,7 +244,7 @@ test('the same checkout sent again and again books one order', async () => {
   assert.equal(fakes.calls.stock.filter((c) => c.operation === 'reserve_stock').length, 1);
   assert.equal(fakes.calls.payments.length, 0);
   // A new order starts with a new cart, and an old confirmation cannot book it.
-  await shopper.send('POST', '/v1/cart');
+  await shopper.send('POST', '/v1/cart', ITEM);
   assert.equal((await shopper.send('GET', '/v1/cart')).body.state, 'open');
   assert.equal((await confirm()).body.code, 'order_not_placed');
 });
@@ -250,8 +252,7 @@ test('the same checkout sent again and again books one order', async () => {
 test('two clicks at once, with a check that passes once, make one order', async () => {
   const { browser, fakes } = setup();
   const shopper = browser();
-  await shopper.send('POST', '/v1/cart');
-  await shopper.send('PUT', '/v1/cart/lines', { itemRef: 'ITEM-A', quantity: 1 });
+  await shopper.send('POST', '/v1/cart', ITEM);
   await shopper.send('PUT', '/v1/cart/delivery', BOSTA);
   const both = await Promise.all([1, 2].map(() => shopper.send('POST', '/v1/order', { check: 'person-1' })));
   assert.deepEqual(both.map((r) => r.body.code), [undefined, 'check_needed']);
@@ -267,6 +268,22 @@ test('a cancelled order gives the stock back; the next order needs a new check',
   assert.equal(fakes.held.get('t_demo_trading/ITEM-A'), 0);
   assert.equal((await shopper.send('POST', '/v1/order', { check: 'person-1' })).body.code, 'check_needed');
   assert.equal((await shopper.send('POST', '/v1/order', { check: 'person-2' })).body.ok, true);
+});
+
+test('a cancellation during the bot check is not answered as done while the order goes on', async () => {
+  let pass;
+  const botCheck = { verify: () => new Promise((resolve) => { pass = () => resolve({ human: true }); }) };
+  const { browser, fakes } = setup({ botCheck });
+  const shopper = browser();
+  const placing = shopper.order('x');
+  for (let i = 0; i < 100 && !pass; i += 1) await turn();
+  const cancel = await shopper.send('DELETE', '/v1/order');
+  assert.deepEqual([cancel.status, cancel.body.code], [503, 'order_pending']);
+  assert.equal(fakes.calls.stock.length, 0);
+  pass();
+  assert.equal((await placing).body.ok, true);
+  assert.equal((await shopper.send('DELETE', '/v1/order')).body.ok, true);
+  assert.equal(fakes.held.get('t_demo_trading/ITEM-A'), 0);
 });
 
 test('no stock is held before the bot check says it is a person', async () => {
@@ -302,8 +319,7 @@ test('outside local mode a missing bot check refuses the order', async () => {
     const order = async (options) => {
       const shopper = setup({ ports, mode, checked: false, ...options }).browser(GIFTS);
       const go = (method, path, body) => shopper.send(method, path, body, { origin: `https://${GIFTS}` });
-      await go('POST', '/v1/cart');
-      await go('PUT', '/v1/cart/lines', { itemRef: 'ITEM-A', quantity: 1 });
+      await go('POST', '/v1/cart', ITEM);
       assert.equal((await shopper.send('POST', '/v1/cart')).body.code, 'origin_refused'); // only https pages
       return go('POST', '/v1/order', { check: 'person' });
     };
@@ -335,25 +351,53 @@ test('outside local mode: no online payment, and no order in an Egyptian store w
   const table = { ...stores, 'demo-trading': { ...stores['demo-trading'], eReceiptIssuer: 'someone' } };
   const open = setup({ mode: 'production', ports, botCheck, table }).browser();
   const go = (method, path, body) => open.send(method, path, body, origin);
-  await go('POST', '/v1/cart');
-  await go('PUT', '/v1/cart/lines', { itemRef: 'ITEM-A', quantity: 1 });
+  await go('POST', '/v1/cart', ITEM);
   await go('PUT', '/v1/cart/delivery', BOSTA);
   assert.equal((await go('POST', '/v1/order', { check: 'person' })).body.ok, true);
-  assert.equal((await go('POST', '/v1/order/payment')).body.code, 'payment_unavailable');
+  const refused = await go('POST', '/v1/order/payment');
+  assert.deepEqual([refused.status, refused.body.code], [409, 'payment_closed']); // not "try again shortly"
   assert.equal(fakes.calls.payments.length, 0);
 });
 
 test('one visitor reaches a limit, others and the next minute do not', async () => {
   const { browser, clock } = setup();
   const greedy = browser(TRADING, '2001:db8:1:2::1');
-  for (let i = 0; i < LIMITS.act.visitor; i += 1) assert.equal((await greedy.send('POST', '/v1/cart')).status, 200);
-  const refused = await greedy.send('POST', '/v1/cart');
+  for (let i = 0; i < LIMITS.act.visitor; i += 1) assert.equal((await greedy.send('POST', '/v1/cart', ITEM)).status, 200);
+  const refused = await greedy.send('POST', '/v1/cart', ITEM);
   assert.deepEqual([refused.status, refused.body.code, refused.headers.get('retry-after')], [429, 'too_many_requests', '60']);
-  assert.equal((await browser(TRADING, '2001:db8:1:2:ffff::9').send('POST', '/v1/cart')).status, 429); // the same network
-  assert.equal((await browser(TRADING, '2001:db8:1:3::1').send('POST', '/v1/cart')).status, 200);
+  assert.equal((await browser(TRADING, '2001:db8:1:2:ffff::9').send('POST', '/v1/cart', ITEM)).status, 429); // the same network
+  assert.equal((await browser(TRADING, '2001:db8:1:3::1').send('POST', '/v1/cart', ITEM)).status, 200);
   assert.equal((await greedy.send('GET', '/v1/catalogue')).status, 200); // reading has a limit of its own
   clock.t += 60 * 1000;
-  assert.equal((await greedy.send('POST', '/v1/cart')).status, 200);
+  assert.equal((await greedy.send('POST', '/v1/cart', ITEM)).status, 200);
+});
+
+test('a cart is made with its first item and with nothing else', async () => {
+  const { browser } = setup();
+  const visitor = browser();
+  for (const [body, status, code] of [[undefined, 404, 'item_not_found'], [{ itemRef: 'ITEM-X', quantity: 1 }, 404, 'item_not_found'], [{ itemRef: 'ITEM-A', quantity: 0 }, 400, 'invalid_quantity'], [{ ...ITEM, visitor: 'x' }, 400, 'invalid_request']]) {
+    const answer = await visitor.send('POST', '/v1/cart', body);
+    assert.deepEqual([answer.status, answer.body.code, answer.headers.get('set-cookie')], [status, code, null]);
+  }
+  assert.equal((await visitor.send('GET', '/v1/cart')).body.code, 'cart_not_found');
+  assert.deepEqual((await visitor.send('POST', '/v1/cart', ITEM)).body.lines, [ITEM]);
+  await visitor.send('PUT', '/v1/cart/delivery', BOSTA);
+  await visitor.send('POST', '/v1/order', { check: 'person-1' });
+  assert.equal((await visitor.send('POST', '/v1/cart', ITEM)).body.code, 'cart_locked'); // no way round a placed order
+});
+
+test('four addresses that fill a store with carts shut nobody out', async () => {
+  const { browser, clock } = setup();
+  const early = browser(TRADING, '198.51.100.1');
+  await early.send('POST', '/v1/cart', ITEM);
+  for (let minute = 0; minute < 9; minute += 1) {
+    clock.t += 60 * 1000;
+    for (const n of [1, 2, 3, 4]) for (let i = 0; i < LIMITS.act.visitor; i += 1) await browser(TRADING, `203.0.113.${n}`).send('POST', '/v1/cart', ITEM);
+  }
+  assert.equal((await browser(TRADING, '203.0.113.1').send('POST', '/v1/cart', ITEM)).status, 429);
+  const late = browser(TRADING, '198.51.100.2');
+  assert.equal((await late.order()).body.ok, true);
+  assert.equal((await early.send('GET', '/v1/cart')).body.state, 'open');
 });
 
 test('one visitor gets a quarter of a store\'s stock holds, in however many browsers', async () => {
@@ -391,8 +435,7 @@ test('a store whose books side hangs fills its own places only; another store se
   const waiting = [];
   const shoppers = Array.from({ length: 7 }, (_, i) => browser(TRADING, `203.0.113.${i}`));
   for (const shopper of shoppers) {
-    await shopper.send('POST', '/v1/cart');
-    await shopper.send('PUT', '/v1/cart/lines', { itemRef: 'ITEM-A', quantity: 1 });
+    await shopper.send('POST', '/v1/cart', ITEM);
     await shopper.send('PUT', '/v1/cart/delivery', BOSTA);
   }
   for (const shopper of shoppers.slice(0, 6)) waiting.push(shopper.send('POST', '/v1/order', { check: 'x' }));

@@ -1,6 +1,7 @@
 // Limits of the HTTP surface: per visitor, per store and in total (WEB-046). Counts live in the memory
 // of one process. Half of the total is split evenly between the stores, so each store always has a part
-// that no other store can take; the other half goes to whoever comes first.
+// that no other store can take; the other half goes to whoever comes first. One visitor gets the visitor
+// limit in one store and twice that in all stores together, so nobody takes the shared half alone.
 import { createHmac, randomBytes } from 'node:crypto';
 import { isIPv4, isIPv6 } from 'node:net';
 import { URL } from 'node:url';
@@ -13,24 +14,32 @@ export const LIMITS = Object.freeze({
   open: { visitor: 6, store: 40, total: 100 },
 });
 
+function add(counts, who, n) {
+  const next = (counts.get(who) ?? 0) + n;
+  if (next > 0) counts.set(who, next);
+  else counts.delete(who); // nobody is remembered once everything is given back
+}
+
 export function createShares({ stores, visitor, store, total }) {
   const own = Math.floor(total / 2 / stores);
   const sound = [stores, visitor, store, total, own].every((n) => Number.isSafeInteger(n) && n > 0);
   if (!sound || visitor >= store || store >= total) throw new Error('storefront limits do not fit the number of stores');
   const shared = total - own * stores;
   const used = new Map(); // slug -> { count, visitors }
+  const everywhere = new Map(); // visitor -> count in all stores together
   let extra = 0; // taken above the stores' own parts
 
   return {
     /** Counts one request and returns null, or counts nothing and returns whose limit is reached. */
     take(slug, who) {
       const mine = used.get(slug) ?? { count: 0, visitors: new Map() };
-      const his = mine.visitors.get(who) ?? 0;
-      if (his >= visitor) return 'visitor';
+      const here = mine.visitors.get(who) ?? 0;
+      if (here >= visitor || (everywhere.get(who) ?? 0) >= 2 * visitor) return 'visitor';
       if (mine.count >= store || (mine.count >= own && extra >= shared)) return 'store';
       if (mine.count >= own) extra += 1;
       mine.count += 1;
-      mine.visitors.set(who, his + 1);
+      add(mine.visitors, who, 1);
+      add(everywhere, who, 1);
       used.set(slug, mine);
       return null;
     },
@@ -38,8 +47,8 @@ export function createShares({ stores, visitor, store, total }) {
       const mine = used.get(slug);
       mine.count -= 1;
       if (mine.count >= own) extra -= 1;
-      if (mine.visitors.get(who) > 1) mine.visitors.set(who, mine.visitors.get(who) - 1);
-      else mine.visitors.delete(who);
+      add(mine.visitors, who, -1);
+      add(everywhere, who, -1);
     },
   };
 }

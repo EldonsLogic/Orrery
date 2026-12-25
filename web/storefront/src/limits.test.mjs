@@ -26,6 +26,23 @@ test('a refused request counts for nobody', () => {
   assert.equal(shares.take('a', 'w'), 'store');
 });
 
+test('one visitor in many stores gets twice one store\'s part, and no store loses its own', () => {
+  const stores = Array.from({ length: 100 }, (_, i) => `store-${i}`);
+  const shares = createShares({ stores: 100, visitor: 30, store: 300, total: 1000 });
+  const taken = stores.map((slug) => {
+    let n = 0;
+    while (!shares.take(slug, 'greedy')) n += 1;
+    return n;
+  });
+  assert.deepEqual(taken.slice(0, 3), [30, 30, 0]); // one store alone, even a hanging one, leaves room in another
+  assert.equal(taken.reduce((a, b) => a + b), 60);
+  assert.equal(shares.take('store-99', 'greedy'), 'visitor');
+  for (let i = 0; i < 100; i += 1) assert.equal(shares.take('store-99', `someone-${i}`), null);
+  shares.free('store-0', 'greedy');
+  assert.equal(shares.take('store-50', 'greedy'), null); // given back in one store, free in every store
+  assert.equal(shares.take('store-50', 'greedy'), 'visitor');
+});
+
 test('limits that cannot give every store a part stop the service at the start', () => {
   for (const wrong of [{ stores: 100, total: 100 }, { stores: 0 }, { visitor: 0 }, { visitor: 40 }, { store: 100 }, { store: NaN }, { total: undefined }]) {
     assert.throws(() => createShares({ stores: 2, visitor: 6, store: 40, total: 100, ...wrong }), /limits/, JSON.stringify(wrong));

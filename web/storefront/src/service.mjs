@@ -20,8 +20,9 @@ const MAX_LINES = 50;
 const MAX_QUANTITY = 999;
 const PORT_MS = 10000;
 const TIMESTAMP = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$/; // the contract's
-// Anonymous shoppers must not hold all stock or fill memory. A store may set its own limits (whole
-// numbers above zero, the names below); these apply when it does not or when its value is unusable.
+// These bound what anonymous shoppers can keep in memory and how many holds are open. They count holds, not
+// units: one shopper can still hold all of an item with little stock (README, "Not built yet" item 7).
+// A store may set its own (whole numbers above zero); these apply when it does not or its value is unusable.
 const CART_MS = 2 * 60 * 60 * 1000;
 const LIMITS = { maxUnitsPerCart: 20, maxOpenHolds: 20, maxCarts: 1000, maxCodOrders: 20 };
 // Shipping contract 0.2.0: Egypt and EGP only (SHP-011).
@@ -55,9 +56,13 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   // The books side's end time once it has answered, and never later than the one we asked for.
   const holdEnd = (order) => Date.parse(order.expiresAt ?? order.input.expiresAt);
   const holdLive = (order) => Boolean(order) && now() < holdEnd(order);
-  // A live hold keeps its cart; so do a checkout and a confirmed cash order, for good (see closed).
+  // A live hold keeps its cart, and so does an order being placed; a checkout and a confirmed cash order
+  // keep it for good (see closed).
   const stale = (cart) => now() - cart.createdAt >= CART_MS
-    && !cart.order?.checkout && !cart.order?.cod && !holdLive(cart.order);
+    && !cart.placing && !cart.order?.checkout && !cart.order?.cod && !holdLive(cart.order);
+
+  // `placing` counts requests that wait to place this cart's order; what they place must not change meanwhile.
+  const locked = (cart) => Boolean(cart.order || cart.placing);
 
   function find(slug, cartId) {
     const store = storeFor(slug);
@@ -71,9 +76,21 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   function noRoom(slug, store, name, visitor, counts) {
     const taken = [...carts.get(slug).values()].filter(counts);
     const max = limit(store, name);
-    if (taken.length >= max) return refuse('store_busy');
     const own = taken.filter((c) => c.visitor === visitor).length;
-    return own >= Math.max(1, Math.floor(max / 4)) ? refuse('visitor_limit') : null;
+    if (own >= Math.max(1, Math.floor(max / 4))) return refuse('visitor_limit');
+    return taken.length >= max ? refuse('store_busy') : null;
+  }
+
+  // A full store makes room by dropping one cart: the oldest of the visitor with the most, the new cart
+  // counted too. So whoever fills a store loses carts, not the shoppers who have one. A cart with an order,
+  // or with one being placed, is never dropped.
+  function dropCart(mine, visitor) {
+    const open = [...mine].filter(([, cart]) => !locked(cart));
+    const counts = new Map([[visitor, 1]]);
+    for (const [, cart] of open) counts.set(cart.visitor, (counts.get(cart.visitor) ?? 0) + 1);
+    const most = Math.max(...counts.values());
+    const oldest = open.find(([, cart]) => counts.get(cart.visitor) === most); // a Map keeps the order of making
+    return Boolean(oldest) && mine.delete(oldest[0]);
   }
 
   function catalogue(slug, locale) {
@@ -87,16 +104,21 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return { ok: true, items };
   }
 
-  // `visitor` is an opaque key for whoever asks; callers without one share a single visitor's part.
-  function createCart(slug, visitor = 'unknown') {
+  // A cart starts with its first item, so a visit alone takes no place. `visitor` is an opaque key for
+  // whoever asks; callers without one share a single visitor's part.
+  function createCart(slug, itemRef, quantity, visitor = 'unknown') {
     const store = storeFor(slug);
     if (!store) return refuse('store_not_found');
+    const cart = { visitor, lines: new Map(), delivery: null, order: null, placing: 0, createdAt: now() };
+    const first = putLine(store, cart, itemRef, quantity);
+    if (!first.ok) return first;
+    if (cart.lines.size === 0) return refuse('invalid_quantity');
     const mine = carts.get(slug);
-    for (const [id, cart] of mine) if (stale(cart)) mine.delete(id);
+    for (const [id, old] of mine) if (stale(old)) mine.delete(id);
     const full = noRoom(slug, store, 'maxCarts', visitor, () => true);
-    if (full) return full;
+    if (full && !(full.code === 'store_busy' && dropCart(mine, visitor))) return full;
     const cartId = randomUUID(); // unguessable: whoever holds it is the shopper
-    mine.set(cartId, { visitor, lines: new Map(), delivery: null, order: null, createdAt: now() });
+    mine.set(cartId, cart);
     return { ok: true, cartId };
   }
 
@@ -121,7 +143,10 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   function setLine(slug, cartId, itemRef, quantity) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (cart.order) return refuse('cart_locked');
+    return locked(cart) ? refuse('cart_locked') : putLine(store, cart, itemRef, quantity);
+  }
+
+  function putLine(store, cart, itemRef, quantity) {
     if (typeof itemRef !== 'string' || !Object.hasOwn(store.items, itemRef)) return refuse('item_not_found');
     if (!Number.isInteger(quantity) || quantity < 0) return refuse('invalid_quantity');
     if (quantity > MAX_QUANTITY) return refuse('cart_limit');
@@ -174,11 +199,11 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   async function chooseDelivery(slug, cartId, choice) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (cart.order) return refuse('cart_locked');
+    if (locked(cart)) return refuse('cart_locked');
     const asked = { ...choice }; // our own copy: the caller's object may change while we ask
     const { option, error: refused } = await offeredChoice(store, asked);
     if (refused) return refused;
-    if (cart.order) return refuse('cart_locked'); // placed while we were asking
+    if (locked(cart)) return refuse('cart_locked'); // placed while we were asking
     cart.delivery = { country: asked.country, connectionRef: option.connectionRef };
     return { ok: true, delivery: option };
   }
@@ -260,6 +285,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   async function cancelOrder(slug, cartId) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
+    if (cart.placing) return refuse('order_pending'); // that request could still place an order after a "done"
     const { order } = cart;
     if (order && !order.release) {
       const ended = closed(cart);
@@ -287,16 +313,29 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return refuse('hold_expired');
   }
 
-  async function placeOrder(slug, cartId) {
+  // `check` is asked before a new order only: a repeated request finds the order it already made.
+  async function placeOrder(slug, cartId, check = null) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    // A courier that is gone is found before stock is held, while another one can still be chosen.
-    const chosen = cart.order ? null : cart.delivery;
-    const gone = chosen && (await offeredChoice(store, chosen)).error;
-    if (gone && !cart.order) {
-      if (gone.code === 'delivery_unavailable' && cart.delivery === chosen) cart.delivery = null;
-      return gone;
+    if (cart.order) return place(slug, store, cart);
+    cart.placing += 1; // until the order is saved or refused
+    try {
+      const refused = check && (await check());
+      if (refused) return refused;
+      // A courier that is gone is found before stock is held, while another one can still be chosen.
+      const gone = cart.delivery && (await offeredChoice(store, cart.delivery)).error;
+      if (gone && !cart.order) { // a double click may have placed it meanwhile, or may still do so
+        if (gone.code === 'delivery_unavailable' && cart.placing === 1) cart.delivery = null;
+        return gone;
+      }
+      return place(slug, store, cart);
+    } finally {
+      cart.placing -= 1;
     }
+  }
+
+  // Saves the order before anything is waited for, so what was checked just now still holds.
+  function place(slug, store, cart) {
     const ended = closed(cart);
     if (ended) return ended;
     if (!cart.order) {
@@ -415,8 +454,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     order.confirming ??= cashTotal(store, cart, order, (amount) => {
       if (!order.quote || order.quote.id !== quoteId) return refuse('quote_needed');
       if (order.quote.minor !== amount.minor) return refuse('total_changed');
-      const full = noRoom(slug, store, 'maxCodOrders', cart.visitor, (c) => c.order?.cod);
-      if (full) return full;
+      // A code of its own: a confirmed order cannot be finished or cancelled here, and waiting does not help.
+      if (noRoom(slug, store, 'maxCodOrders', cart.visitor, (c) => c.order?.cod)) return refuse('cod_full');
       order.cod = { ok: true, orderId: order.id, amountDue: amount, holdExpiresAt: order.expiresAt };
       return copy(order.cod);
     }).finally(() => { order.confirming = null; });

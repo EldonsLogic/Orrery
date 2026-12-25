@@ -131,12 +131,13 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
       GET: { kind: 'read', run: ({ slug, cart }) => shop.view(slug, cart) },
       POST: {
         kind: 'act',
-        run: ({ slug, cart, visitor }) => {
+        fields: ['itemRef', 'quantity'],
+        run: ({ slug, cart, visitor, body: { itemRef, quantity } }) => {
           // One cart per browser, until its order is final or waits for the payments service.
           const old = shop.view(slug, cart);
-          if (old.ok && !['cash_confirmed', 'payment_unknown'].includes(old.state)) return old;
-          const made = shop.createCart(slug, visitor);
-          return made.ok ? { ...shop.view(slug, made.cartId), cartId: made.cartId } : made;
+          const keep = old.ok && !['cash_confirmed', 'payment_unknown'].includes(old.state);
+          const { ok, code, cartId } = keep ? shop.setLine(slug, cart, itemRef, quantity) : shop.createCart(slug, itemRef, quantity, visitor);
+          return ok ? { ...shop.view(slug, cartId ?? cart), cartId } : refuse(code);
         },
       },
     },
@@ -155,19 +156,11 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
       POST: {
         kind: 'act',
         fields: ['check'],
-        run: async (visit) => {
-          if (!mayOrder(visit.slug)) return refuse('store_closed');
-          // A repeated request finds the order it already made and holds nothing new, so it needs no new check.
-          if (shop.view(visit.slug, visit.cart).state === 'open') {
-            const refused = await checkPerson(visit.slug, visit.body.check);
-            if (refused) return refused;
-          }
-          return shop.placeOrder(visit.slug, visit.cart);
-        },
+        run: ({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check)) : refuse('store_closed')),
       },
       DELETE: { kind: 'act', run: ({ slug, cart }) => shop.cancelOrder(slug, cart) },
     },
-    '/v1/order/payment': { POST: { kind: 'act', run: ({ slug, cart }) => (mayPay ? shop.startPayment(slug, cart) : refuse('payment_unavailable')) } },
+    '/v1/order/payment': { POST: { kind: 'act', run: ({ slug, cart }) => (mayPay ? shop.startPayment(slug, cart) : refuse('payment_closed')) } },
     '/v1/order/cash-quote': { POST: { kind: 'act', run: ({ slug, cart }) => shop.quoteCash(slug, cart) } },
     '/v1/order/cash': { POST: { kind: 'act', fields: ['quoteId'], run: ({ slug, cart, body }) => shop.confirmCashOnDelivery(slug, cart, body.quoteId) } },
   };

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 import { URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
 import { createStorefront } from './service.mjs';
@@ -18,8 +19,7 @@ function setup(overrides = {}) {
   const now = () => clock.t;
   const fakes = createFakes({ stores, now });
   const shop = createStorefront({ stores, now, ...fakes, ...overrides });
-  const { cartId } = shop.createCart(SLUG);
-  shop.setLine(SLUG, cartId, 'ITEM-A', 2);
+  const { cartId } = shop.createCart(SLUG, 'ITEM-A', 2);
   const operations = () => fakes.calls.stock.map((c) => c.operation);
   return { shop, fakes, clock, cartId, operations };
 }
@@ -52,14 +52,14 @@ test('a cart of one store does not exist in another', async () => {
 test('two stores of one company do not share carts', () => {
   const two = { ...stores, 'demo-outlet': { ...stores[SLUG], items: {} } };
   const shop = createStorefront({ stores: two, ...createFakes({ stores: two }) });
-  const { cartId } = shop.createCart(SLUG);
+  const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
   assert.equal(shop.setLine('demo-outlet', cartId, 'ITEM-A', 1).code, 'cart_not_found');
 });
 
 test('a slash in a store slug cannot reach another store\'s cart', () => {
   const two = { a: stores[SLUG], 'a/b': stores[SLUG] };
   const shop = createStorefront({ stores: two, ...createFakes({ stores: two }) });
-  const { cartId } = shop.createCart('a/b');
+  const { cartId } = shop.createCart('a/b', 'ITEM-A', 1);
   assert.equal(shop.setLine('a', `b/${cartId}`, 'ITEM-A', 1).code, 'cart_not_found');
   assert.equal(shop.setLine('a/b', cartId, 'ITEM-A', 1).ok, true);
 });
@@ -188,7 +188,7 @@ test('a cart with a checkout is never reset when the hold ends, because it may b
     assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 1).code, 'cart_locked');
     assert.equal(fakes.calls.stock.length, 1);
     clock.t += 30 * 24 * 60 * 60 * 1000;
-    shop.createCart(SLUG); // cleanup must not drop it either
+    shop.createCart(SLUG, 'ITEM-A', 1); // cleanup must not drop it either
     assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'payment_unknown');
   }
 });
@@ -201,12 +201,9 @@ function limited(limits) {
   const shop = createStorefront({ stores: configured, now, ...fakes });
   let n = 0;
   const visitor = () => `visitor-${n++}`; // each cart is another shopper's, unless a test says otherwise
-  const filled = (who = visitor()) => {
-    const { cartId } = shop.createCart(SLUG, who);
-    shop.setLine(SLUG, cartId, 'ITEM-A', 1);
-    return cartId;
-  };
-  return { shop, fakes, clock, filled, visitor };
+  const filled = (who = visitor()) => shop.createCart(SLUG, 'ITEM-A', 1, who).cartId;
+  const kept = (list) => list.map((cartId) => shop.view(SLUG, cartId).ok);
+  return { shop, fakes, clock, filled, kept };
 }
 
 test('one cart holds no more units than the store allows, 20 unless it says otherwise', () => {
@@ -239,16 +236,73 @@ test('a store has a limit on live stock holds, freed when a hold ends', async ()
   assert.equal((await shop.placeOrder(SLUG, c)).ok, true);
 });
 
-test('carts expire, and a store keeps only so many', () => {
-  const { shop, clock, filled, visitor } = limited({ maxCarts: 2 });
-  const a = filled();
-  filled();
-  assert.equal(shop.createCart(SLUG, visitor()).code, 'store_busy');
-  assert.equal(shop.createCart('demo-gifts').ok, true);
+test('a cart starts with its first item, so a visit alone takes no place', () => {
+  const { shop } = setup();
+  for (const [itemRef, quantity, code] of [[undefined, 1, 'item_not_found'], ['ITEM-X', 1, 'item_not_found'], ['ITEM-A', undefined, 'invalid_quantity'], ['ITEM-A', 0, 'invalid_quantity'], ['ITEM-A', -1, 'invalid_quantity'], ['ITEM-A', 21, 'cart_limit']]) {
+    assert.deepEqual(shop.createCart(SLUG, itemRef, quantity), { ok: false, code }, `${itemRef} ${quantity}`);
+  }
+  assert.equal(shop.createCart('nope', 'ITEM-A', 1).code, 'store_not_found');
+  const { cartId } = shop.createCart(SLUG, 'ITEM-A', 3);
+  assert.deepEqual(shop.view(SLUG, cartId).lines, [{ itemRef: 'ITEM-A', quantity: 3 }]);
+});
+
+test('carts expire', () => {
+  const { shop, clock, filled, kept } = limited({ maxCarts: 2 });
+  const old = [filled(), filled()];
   clock.t += 2 * 60 * 60 * 1000;
-  assert.equal(shop.setLine(SLUG, a, 'ITEM-A', 1).code, 'cart_not_found');
-  assert.equal(shop.createCart(SLUG, visitor()).ok, true);
-  assert.equal(shop.createCart(SLUG, visitor()).ok, true); // both old carts were removed, not only the one read
+  assert.equal(shop.setLine(SLUG, old[0], 'ITEM-A', 1).code, 'cart_not_found');
+  assert.deepEqual(kept([filled(), filled(), ...old]), [true, true, false, false]);
+  const { shop: other, clock: later } = limited({ maxCarts: 4 });
+  const mine = () => other.createCart(SLUG, 'ITEM-A', 1, 'regular').code;
+  assert.deepEqual([mine(), mine()], [undefined, 'visitor_limit']);
+  later.t += 2 * 60 * 60 * 1000;
+  assert.equal(mine(), undefined); // an ended cart no longer counts against its shopper
+});
+
+test('in a full store where everyone has one cart, a second one costs its own shopper the first', () => {
+  const { filled, kept } = limited({ maxCarts: 8 });
+  const carts = Array.from({ length: 8 }, (_, i) => filled(`shopper-${i}`));
+  const second = filled('shopper-7');
+  assert.deepEqual(kept([...carts, second]), [true, true, true, true, true, true, true, false, true]);
+});
+
+test('addresses that fill a store with carts push out their own, never the shoppers with one', () => {
+  const { shop, filled, kept } = limited({ maxCarts: 16 });
+  const first = filled('first');
+  const attack = ['a', 'b', 'c', 'd'].map((who) => [1, 2, 3, 4].map(() => filled(who)));
+  assert.deepEqual(kept([first]), [true]); // older than all of theirs
+  const late = [1, 2, 3].map((n) => filled(`late-${n}`));
+  assert.deepEqual(kept([first, ...late]), [true, true, true, true]);
+  // Sixteen in all: one place each for the four shoppers, three each for the four who took the most.
+  assert.deepEqual(attack.map((mine) => kept(mine)), Array(4).fill([false, true, true, true]));
+  // Whoever goes on filling it loses another of their own; a request that makes no cart costs nobody one.
+  const again = filled('a');
+  assert.deepEqual(kept([...attack[0], again, first, ...late]), [false, false, true, true, true, true, true, true, true]);
+  shop.createCart(SLUG, 'ITEM-X', 1, 'b');
+  assert.deepEqual(kept(attack[1]), [false, true, true, true]);
+  assert.equal(shop.createCart('demo-gifts', 'ITEM-A', 1, 'a').ok, true); // another store has places of its own
+});
+
+test('a full store never drops a cart with an order, or with one being placed', async () => {
+  let answer;
+  const { shop, fakes, clock, filled, kept } = limited({ maxCarts: 4, maxOpenHolds: 100 });
+  const ordered = [filled(), filled()];
+  for (const cartId of ordered) await shop.placeOrder(SLUG, cartId);
+  const placing = filled();
+  clock.t += 1;
+  const waiting = shop.placeOrder(SLUG, placing, () => new Promise((resolve) => { answer = () => resolve(null); }));
+  const [a, b] = [filled(), filled()];
+  assert.deepEqual(kept([...ordered, placing, a, b]), [true, true, true, false, true]); // the only one without an order
+  clock.t += 2 * 60 * 60 * 1000 - 1; // two hours after it was made, its order still not placed
+  filled();
+  answer();
+  assert.equal((await waiting).ok, true);
+  assert.equal(shop.view(SLUG, placing).state, 'held');
+  assert.equal(fakes.calls.stock.filter((c) => c.operation === 'reserve_stock').length, 3);
+
+  const full = limited({ maxCarts: 1 });
+  await full.shop.placeOrder(SLUG, full.filled());
+  assert.equal(full.shop.createCart(SLUG, 'ITEM-A', 1, 'late').code, 'store_busy');
 });
 
 test('an old cart with a live hold is not removed', async () => {
@@ -257,7 +311,7 @@ test('an old cart with a live hold is not removed', async () => {
   clock.t += 110 * 60 * 1000;
   const order = await shop.placeOrder(SLUG, cartId);
   clock.t += 20 * 60 * 1000;
-  shop.createCart(SLUG);
+  shop.createCart(SLUG, 'ITEM-A', 1);
   assert.deepEqual(await shop.placeOrder(SLUG, cartId), order);
 });
 
@@ -270,8 +324,7 @@ function altered(change) {
     return reply.ok ? { ...reply, result: { ...reply.result, ...change } } : reply;
   };
   const shop = createStorefront({ stores, now: () => clock.t, ...fakes, stock: { call } });
-  const { cartId } = shop.createCart(SLUG);
-  shop.setLine(SLUG, cartId, 'ITEM-A', 2);
+  const { cartId } = shop.createCart(SLUG, 'ITEM-A', 2);
   return { shop, fakes, clock, cartId };
 }
 
@@ -390,15 +443,19 @@ test('another tenant\'s courier connection cannot be chosen', async () => {
 });
 
 test('delivery is chosen from the options, before the order is placed', async () => {
-  const { shop, cartId } = setup();
+  const { shop, fakes, cartId } = setup();
   assert.equal((await shop.chooseDelivery(SLUG, cartId, { country: 'EG', connectionRef: 'con_other' })).code, 'delivery_unavailable');
   assert.equal((await shop.chooseDelivery(SLUG, cartId)).code, 'region_unsupported');
   assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).ok, true);
-  const placing = shop.placeOrder(SLUG, cartId);
-  const pending = shop.chooseDelivery(SLUG, cartId, { country: 'EG', connectionRef: 'con_aramex1' });
-  await placing; // placed while the courier list was being read
-  assert.equal((await pending).code, 'cart_locked');
+  const other = () => shop.chooseDelivery(SLUG, cartId, { country: 'EG', connectionRef: 'con_aramex1' });
+  const before = other();
+  const placing = shop.placeOrder(SLUG, cartId); // while the courier list is being read
+  const after = other();
+  assert.deepEqual([(await before).code, (await after).code, (await placing).ok], ['cart_locked', 'cart_locked', true]);
+  assert.equal(shop.view(SLUG, cartId).delivery.connectionRef, BOSTA.connectionRef);
+  const asked = fakes.calls.shipping.length;
   assert.equal((await shop.chooseDelivery(SLUG, cartId, BOSTA)).code, 'cart_locked');
+  assert.equal(fakes.calls.shipping.length, asked); // refused without asking the couriers
 });
 
 test('cash on delivery takes the total from the books side, never from the cart', async () => {
@@ -438,8 +495,7 @@ test('cash on delivery is off unless the store sets a limit, and the limit holds
     const configured = { ...stores, [SLUG]: { ...stores[SLUG], codMaxMinor } };
     const shop = createStorefront({ stores: configured, ...createFakes({ stores: configured }) });
     assert.equal((await shop.deliveryOptions(SLUG, 'EG')).options[0].cashOnDelivery, false);
-    const { cartId } = shop.createCart(SLUG);
-    shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+    const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
     await shop.chooseDelivery(SLUG, cartId, BOSTA);
     await shop.placeOrder(SLUG, cartId);
     assert.equal((await cash(shop, cartId)).code, 'cod_unavailable');
@@ -506,7 +562,7 @@ test('a confirmed cash order is kept after the hold ends and cannot be ordered a
   const { shop, fakes, clock, cartId } = await delivered();
   const first = await cash(shop, cartId);
   clock.t += 30 * 24 * 60 * 60 * 1000;
-  shop.createCart(SLUG);
+  shop.createCart(SLUG, 'ITEM-A', 1);
   assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'cod_confirmed');
   assert.equal((await shop.startPayment(SLUG, cartId)).code, 'cod_confirmed');
   assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 1).code, 'cart_locked');
@@ -529,15 +585,14 @@ test('a store keeps only so many confirmed cash orders, and online payment stays
   const configured = { ...stores, [SLUG]: { ...stores[SLUG], maxCodOrders: 1 } };
   const shop = createStorefront({ stores: configured, ...createFakes({ stores: configured }) });
   const ready = async () => {
-    const { cartId } = shop.createCart(SLUG);
-    shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+    const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
     await shop.chooseDelivery(SLUG, cartId, BOSTA);
     await shop.placeOrder(SLUG, cartId);
     return cartId;
   };
   const [a, b] = [await ready(), await ready()];
   const results = await Promise.all([cash(shop, a), cash(shop, b)]);
-  assert.deepEqual(results.map((r) => r.code ?? 'ok'), ['ok', 'store_busy']);
+  assert.deepEqual(results.map((r) => r.code ?? 'ok'), ['ok', 'cod_full']);
   assert.equal((await shop.startPayment(SLUG, b)).ok, true);
 });
 
@@ -563,14 +618,12 @@ test('a cash confirmation that lands during an online request wins, and no payme
 test('a store that ships takes no order without a delivery choice', async () => {
   const fakes = createFakes({ stores: fixtures });
   const shop = createStorefront({ stores: fixtures, ...fakes });
-  const { cartId } = shop.createCart(SLUG);
-  shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+  const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
   assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'delivery_not_chosen');
   assert.equal(fakes.calls.stock.length, 0);
   await shop.chooseDelivery(SLUG, cartId, BOSTA);
   assert.equal((await shop.placeOrder(SLUG, cartId)).ok, true);
-  const gifts = shop.createCart('demo-gifts').cartId; // outside the shipping contract
-  shop.setLine('demo-gifts', gifts, 'ITEM-A', 1);
+  const gifts = shop.createCart('demo-gifts', 'ITEM-A', 1).cartId; // outside the shipping contract
   assert.equal((await shop.placeOrder('demo-gifts', gifts)).ok, true);
 });
 
@@ -635,8 +688,8 @@ test('a store limit that is not a whole number above zero falls back to the defa
 test('one visitor gets a quarter of a store\'s carts, stock holds and cash orders, and others go on', async () => {
   const carts = limited({ maxCarts: 8 });
   for (let i = 0; i < 2; i += 1) carts.filled('greedy');
-  assert.equal(carts.shop.createCart(SLUG, 'greedy').code, 'visitor_limit');
-  assert.equal(carts.shop.createCart(SLUG, 'someone').ok, true);
+  assert.equal(carts.shop.createCart(SLUG, 'ITEM-A', 1, 'greedy').code, 'visitor_limit');
+  assert.equal(carts.shop.createCart(SLUG, 'ITEM-A', 1, 'someone').ok, true);
 
   const holds = limited({ maxOpenHolds: 4 });
   assert.equal((await holds.shop.placeOrder(SLUG, holds.filled('greedy'))).ok, true);
@@ -651,8 +704,9 @@ test('one visitor gets a quarter of a store\'s carts, stock holds and cash order
     return cash(orders.shop, cartId);
   };
   assert.equal((await order('greedy')).ok, true);
-  assert.equal((await order('greedy')).code, 'visitor_limit');
-  assert.equal((await order('someone')).ok, true);
+  assert.equal((await order('greedy')).code, 'cod_full'); // a confirmed one cannot be finished or cancelled
+  for (const who of ['someone', 'another', 'last']) assert.equal((await order(who)).ok, true, who);
+  assert.equal((await order('late')).code, 'cod_full'); // the store's own limit gives the same advice
 });
 
 test('a cancelled order gives the stock back once and unlocks the cart', async () => {
@@ -671,6 +725,52 @@ test('a cancelled order gives the stock back once and unlocks the cart', async (
   assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 1).ok, true);
   assert.notEqual((await shop.placeOrder(SLUG, cartId)).orderId, orderId);
   assert.equal((await shop.cancelOrder('demo-gifts', cartId)).code, 'cart_not_found');
+});
+
+test('a cancellation while the order is being placed is not answered as done', async () => {
+  const waits = [];
+  const wait = (answer) => new Promise((resolve, reject) => { waits.push({ go: () => resolve(answer), fail: () => reject(new Error('down')) }); });
+  let slow = false;
+  const { shop, fakes, cartId } = setup({ shipping: { capabilities: () => (slow ? wait([bosta]) : [bosta]) } });
+  await shop.chooseDelivery(SLUG, cartId, BOSTA);
+  slow = true;
+  // The bot check first, then the courier list: the stock is not asked for yet in either.
+  const placing = shop.placeOrder(SLUG, cartId, () => wait(null));
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal((await shop.cancelOrder(SLUG, cartId)).code, 'order_pending', `wait ${i}`);
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 9).code, 'cart_locked'); // what is being placed stays as it was
+    assert.equal(fakes.calls.stock.length, 0);
+    waits.shift().go();
+    await turn();
+  }
+  assert.equal((await placing).ok, true);
+  assert.deepEqual(await shop.cancelOrder(SLUG, cartId), { ok: true });
+  assert.equal(fakes.held.get('t_demo_trading/ITEM-A'), 0);
+  // Two requests at once: one that is refused does not open the cart while the other still waits.
+  slow = false;
+  const two = [1, 2].map((n) => shop.placeOrder(SLUG, cartId, () => wait(n === 1 ? { ok: false, code: 'check_needed' } : null)));
+  waits.shift().go();
+  assert.equal((await two[0]).code, 'check_needed');
+  assert.equal((await shop.cancelOrder(SLUG, cartId)).code, 'order_pending');
+  waits.shift().go();
+  assert.equal((await two[1]).ok, true);
+  assert.deepEqual(await shop.cancelOrder(SLUG, cartId), { ok: true });
+  // Or the first has placed the order and the second would place another after the cancellation.
+  const twice = [1, 2].map(() => shop.placeOrder(SLUG, cartId, () => wait(null)));
+  waits.shift().go();
+  const { orderId } = await twice[0];
+  assert.equal((await shop.cancelOrder(SLUG, cartId)).code, 'order_pending');
+  waits.shift().go();
+  assert.equal((await twice[1]).orderId, orderId);
+  assert.deepEqual(await shop.cancelOrder(SLUG, cartId), { ok: true });
+  assert.equal(fakes.held.get('t_demo_trading/ITEM-A'), 0);
+  // A check that refuses or breaks leaves nothing behind that blocks the shopper.
+  assert.equal((await shop.placeOrder(SLUG, cartId, async () => ({ ok: false, code: 'check_needed' }))).code, 'check_needed');
+  const broken = shop.placeOrder(SLUG, cartId, () => wait(null));
+  waits.shift().fail();
+  await assert.rejects(broken, /down/);
+  assert.deepEqual(await shop.cancelOrder(SLUG, cartId), { ok: true });
+  assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 1).ok, true);
 });
 
 test('a cancellation without a clear answer keeps the order closed and is asked again under the same key', async () => {
@@ -741,6 +841,26 @@ test('a courier that is gone is found before stock is held, and another one can 
   assert.equal((await shop.placeOrder(SLUG, cartId)).ok, true);
 });
 
+test('a courier list that cannot be read, or that changes between two clicks, costs nobody the choice or the order', async () => {
+  const answers = [];
+  const { shop, fakes, cartId } = setup({ shipping: { capabilities: async () => answers.shift()() } });
+  const lists = { has: () => [bosta], gone: () => [{ ...bosta, connectionRef: 'con_new1' }], down: () => { throw new Error('down'); } };
+  answers.push(lists.has, lists.down);
+  await shop.chooseDelivery(SLUG, cartId, BOSTA);
+  assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'shipping_unavailable');
+  assert.equal(shop.view(SLUG, cartId).delivery.connectionRef, BOSTA.connectionRef);
+  for (const order of [['has', 'gone'], ['gone', 'has']]) {
+    answers.push(...order.map((name) => lists[name]));
+    const both = await Promise.all(order.map(() => shop.placeOrder(SLUG, cartId)));
+    const placed = both.find((r) => r.ok);
+    assert.deepEqual(both[1], placed, String(order)); // the second click joins an order the first one made
+    const { order: made, delivery } = shop.view(SLUG, cartId);
+    assert.deepEqual([made.orderId, delivery.connectionRef], [placed.orderId, BOSTA.connectionRef]); // never an order without its courier
+    await shop.cancelOrder(SLUG, cartId);
+  }
+  assert.equal(fakes.calls.stock.filter((c) => c.operation === 'reserve_stock').length, 2);
+});
+
 test('a choice the caller changes while it is checked is stored as it was asked', async () => {
   const { shop, cartId } = setup();
   const choice = { ...BOSTA };
@@ -798,4 +918,12 @@ test('near the end of the hold the shopper is told to order again, not to try th
   clock.t += 25 * 60 * 1000;
   assert.equal((await shop.startPayment(SLUG, cartId)).code, 'hold_ending');
   assert.deepEqual(await shop.cancelOrder(SLUG, cartId), { ok: true });
+});
+
+test('a refusal that ends the cash way sends the shopper to the store, not to a page that may be closed', () => {
+  for (const [lang, end] of [['en', /Contact the store\.$/], ['ar', /تواصل مع المتجر\.$/]]) {
+    const texts = load(`../messages/${lang}.json`);
+    for (const code of ['cod_full', 'cod_limit', 'cod_unavailable', 'delivery_required', 'payment_closed']) assert.match(texts[code] ?? '', end, `${lang} ${code}`);
+    for (const code of ['cod_full', 'cod_limit', 'cod_unavailable', 'delivery_required']) assert.doesNotMatch(texts[code] ?? '', /online|إلكتروني/i, `${lang} ${code}`);
+  }
 });

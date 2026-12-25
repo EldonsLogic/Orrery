@@ -104,3 +104,64 @@ def test_a_yes_or_a_no_is_not_the_companys_name(host, plain_host, lang, text):  
         say(srv, "hello", locale=lang)
         reply = say(srv, text, locale=lang)
         assert W[lang]["needed"] in reply and FIRST[lang] in reply and session(srv).answers == {}
+
+
+# ---- a personal number is never taken (W5)
+PERSONAL = ["784199012345671", "784-1990-1234567-1", "784 1990 1234567 1", "784.1990.1234567.1", "784/1990/1234567/1", "784_1990_1234567_1", "٧٨٤١٩٩٠١٢٣٤٥٦٧١", "٧٨٤-١٩٩٠-١٢٣٤٥٦٧-١",
+            "7841990 1234567 1", "it is 784199012345671", "my VAT number is 784-1990-1234567-1", "رقمي الضريبي ٧٨٤١٩٩٠١٢٣٤٥٦٧١", "هو 784 1990 1234567 1"]  # made up
+REGISTERED = {"q_country": {"country": "ae"}, "q_vat_registered": {"vat_registered": True}}
+
+
+def digits(value) -> str:
+    """Every digit in it, one after the other, in one script."""
+    return "".join(str(int(c)) for c in json.dumps(value, ensure_ascii=False, default=vars) if c.isdigit())
+
+
+def kept_nowhere(srv, ai, reply, caplog):
+    twelve = "199012345671"  # made up; without its first three, so that no other place can hide it
+    for where in (session(srv), reply, ai.calls, [r.getMessage() for r in caplog.records]):
+        assert twelve not in digits(where)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("asked", ["q_vat_number", "q_cr_number", "q_branches", None])
+@pytest.mark.parametrize("typed", PERSONAL)
+def test_an_emirates_id_is_no_registration_number_and_is_kept_nowhere(host, plain_host, ai, caplog, lang, asked, typed):  # noqa: F811
+    for srv in (host, plain_host):
+        s = at(srv, asked or "q_vat_number", REGISTERED)
+        if asked is None:
+            say(srv, W[lang]["no_number_reply"], locale=lang)
+            for q in srv.deps.runtime.interviewer.catalog.questions:
+                s.retries[q.id] = 9
+            srv.deps.runtime.interviewer.advance(s)
+        before = json.dumps([s.answers, s.current], default=vars)
+        reply = say(srv, typed, locale=lang)
+        assert reply.startswith(W[lang]["number_personal"]) and W[lang]["hidden_number"] not in reply and W[lang]["check"] not in reply
+        assert json.dumps([s.answers, s.current], default=vars) == before and ai.calls == []
+        kept_nowhere(srv, ai, reply, caplog)
+
+
+@pytest.mark.parametrize("lang,typed,sent,fact", [
+    ("en", "My ID is 784-1990-1234567-1 and we have 3 branches", "My ID is … and we have 3 branches", ("q_branches", {"branches": 3}, "3 branches")),
+    ("ar", "هويتي 784199012345671 وعندنا 3 فروع", "هويتي … وعندنا 3 فروع", ("q_branches", {"branches": 3}, "3 فروع"))])
+def test_the_rest_of_a_message_with_an_emirates_id_is_read(host, ai, caplog, lang, typed, sent, fact):  # noqa: F811
+    s = at(host, "q_branches")
+    ai.on(sent, [fact])
+    reply = say(host, typed, locale=lang)
+    assert reply.startswith(W[lang]["number_personal"]) and W[lang]["check"] in reply and s.answers["q_branches"]["values"] == {"branches": 3}
+    kept_nowhere(host, ai, reply, caplog)
+
+
+@pytest.mark.parametrize("lang,typed", [("en", "784-1990-1234567-1"), ("ar", "٧٨٤١٩٩٠١٢٣٤٥٦٧١")])
+def test_an_emirates_id_is_not_the_companys_name_or_a_first_message(host, plain_host, ai, caplog, lang, typed):  # noqa: F811
+    for srv in (host, plain_host):
+        for then in (W[lang]["tell"] if srv is host else FIRST[lang], FIRST[lang]):  # the first message, and at the question for the name
+            reply = say(srv, typed, locale=lang)
+            assert reply.startswith(W[lang]["number_personal"]) and then in reply and session(srv).answers == {}
+            kept_nowhere(srv, ai, reply, caplog)
+
+
+@pytest.mark.parametrize("typed", ["100000000000003", "300000000000003", "178419901234567"])  # made up; the last one only holds the three digits
+def test_a_vat_number_is_no_emirates_id(host, typed):  # noqa: F811
+    s = at(host, "q_vat_number", REGISTERED)
+    assert W["en"]["check"] in say(host, typed) and s.answers["q_vat_number"]["values"] == {"vat_number": typed}

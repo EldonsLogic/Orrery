@@ -39,6 +39,7 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
+from interview.catalog import without_personal  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
@@ -151,7 +152,8 @@ class DiscoveryRuntime:
             raise AuthFailure(403)
         lang = "ar" if ctx.locale == "ar" else "en"
         words = self.labels[lang]
-        text = ctx.user_text
+        text = without_personal(ctx.user_text)  # nothing after this line reads an Emirates ID, and nothing keeps one
+        personal = text != ctx.user_text
         with self._lock:
             key = (p.tenant_id, p.subject)
             session, thread = self._sessions.get(key, (None, None))
@@ -169,13 +171,17 @@ class DiscoveryRuntime:
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             fresh = self.talk and not session.answers
+            parts += [words["number_personal"]] if personal else []
+            personal = personal and not more_than_number(text)  # and the message says nothing else
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
             # by the AI, or else as the company's name. What is found in it waits for a yes.
-            if opens and (sector.greeting(text) or not (fresh or new)):
+            if opens and (personal or sector.greeting(text) or not (fresh or new)):
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
+            elif personal:
+                self.interviewer.begin_turn(session)
             elif opens and not self.talk:
                 if _short(text):
                     self.lists.by_code(session, text, words)

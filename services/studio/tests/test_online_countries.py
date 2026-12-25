@@ -347,6 +347,14 @@ def test_a_refused_plan_can_still_be_sent_back(refused_plan):
     assert refused_plan.approve(decision="request_changes").status == 200
 
 
+@pytest.mark.parametrize("typed", ["784/1990/1234567/1", "my ID is ٧٨٤.١٩٩٠.١٢٣٤٥٦٧.١"])  # made up, written in ways that the mask of the store does not know
+def test_an_emirates_id_is_in_nothing_that_is_kept(judge, typed):
+    one = judge("ae")
+    assert W["en"]["number_personal"] in one.say(typed)
+    kept = json.dumps([one.conversation(), vars(one.session())], default=str, ensure_ascii=False)
+    assert one.conversation()["turns"][-2]["text"] in ("…", "my ID is …") and "١٢٣٤٥٦٧" not in kept and "1234567" not in kept
+
+
 def test_any_other_refusal_of_the_check_says_that_nothing_was_approved(refused_plan, monkeypatch):
     monkeypatch.setattr(decide, "plan_errors", lambda plan: ["BP-REF-001"])
     r = refused_plan.approve()

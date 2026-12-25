@@ -17,7 +17,7 @@ from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .catalog import Question, ValueRejected, instantiate_module, validate_values
+from .catalog import Question, ValueRejected, instantiate_module, validate_values, without_personal
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated
 from .number_words import number_values, read
 from .session import MAX_QUOTE, Session
@@ -215,7 +215,7 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
 def hide_registration(text: str, asked: Optional[str] = None) -> str:
     """`text` without the numbers that may identify a company or a person.
 
-    In every message: each unbroken code of five digits or more, unless it reads as an amount: 75,000, or a plain 75000
+    In every message: each Emirates ID (`without_personal`), and each unbroken code of five digits or more, unless it reads as an amount: 75,000, or a plain 75000
     on the same line as a currency beside it or a word such as "above" just before it. SR, LE and QR count after the
     number, but not in "QR code"; SR and LE also between such a word and the number ("above SR 75000").
     In a message that has one of the registration, licence or tax words above (`tell` looks for them before a mask can take
@@ -224,6 +224,7 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way, such as by letters (`tell` takes
     that one out when it is the whole message)."""
+    text = without_personal(text, "[pd:number]")
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
     out, at = [], 0
     for m in (_SPLIT_CODE if strict else _CODE_OR_AMOUNT).finditer(text):

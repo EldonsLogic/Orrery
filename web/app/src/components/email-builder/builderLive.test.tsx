@@ -97,6 +97,19 @@ describe('email builder drag and drop', () => {
     expect(host!.textContent).toContain(T.status.waiting);
     expect(host!.textContent).not.toContain(T.send.withdrawn);
   });
+  it('announces a row moved by drag, and says nothing when it lands where it was', () => {
+    mount();
+    const status = () => host!.querySelector('[role="status"]')!.textContent;
+    const last = [...host!.querySelectorAll('li[data-row]')].at(-1)!;
+    drag(last, 'dragstart');
+    drag(list(), 'drop', { clientY: 10 });
+    expect(status()).toBe('');
+    const first = host!.querySelector('li[data-row]')!;
+    const name = first.querySelector('button[aria-label^="Move down"]')!.getAttribute('aria-label')!.slice('Move down: '.length);
+    drag(first, 'dragstart');
+    drag(list(), 'drop', { clientY: 10 });
+    expect(status()).toBe(`${name} moved to position 3 of 3`);
+  });
   it('hides the landing place when the pointer leaves the list, and keeps it between rows', () => {
     mount();
     const marked = () => list().className.includes('dropEnd') || Boolean(host!.querySelector('li[class*="dropBefore"]'));
@@ -190,6 +203,47 @@ describe('email builder send request', () => {
     drag(add, 'dragend');
     expect(host!.textContent).toContain(T.blocks.addHint);
   });
+  it('empties the live region before saying the same thing again, so it is heard twice', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      const add = chip(T.type.text);
+      const miss = () => { drag(add, 'dragstart'); drag(add, 'dragend', {}, 'none'); };
+      miss();
+      expect(status()).toBe(T.blocks.notDropped);
+      miss();
+      expect(status()).toBe('');
+      act(() => { vi.runAllTimers(); });
+      expect(status()).toBe(T.blocks.notDropped);
+      // A newer message is not overwritten by one still waiting.
+      miss();
+      click(chip(T.type.divider));
+      act(() => { vi.runAllTimers(); });
+      expect(status()).toContain('added at position');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('says only that nothing changed when a drag ends nowhere, by Escape or outside the list', () => {
+    expect(en.emailBuilder.blocks.notDropped).toBe('Nothing changed.');
+    expect(ar.emailBuilder.blocks.notDropped).toBe('لم يتغير شيء.');
+  });
+  it.each([
+    ['segment', T.send.segment, 'contacts_with_mobile'],
+    ['date', T.send.date, '2099-01-11'],
+    ['time', T.send.time, '12:00'],
+  ])('locks the %s while an approval waits, and a change that gets through withdraws it', (_, label, other) => {
+    mount();
+    fillPlan();
+    // A different segment from the one asked for.
+    if (label === T.send.segment) other = [...(input(label) as HTMLSelectElement).options].at(-1)!.value;
+    if (label === T.send.segment) expect(other).not.toBe((input(label) as HTMLSelectElement).value);
+    click(request());
+    expect((input(label) as HTMLInputElement).disabled).toBe(true);
+    type(input(label), other);
+    expect(host!.textContent).toContain(T.send.withdrawn);
+    expect(host!.textContent).not.toContain(T.status.waiting);
+  });
   it('follows the screen language until a person picks the email language', () => {
     mount({ locale: 'ar' });
     show(templates[0]!, ['owner'], 'en');
@@ -240,6 +294,7 @@ describe('email builder send request', () => {
     type(input(T.inspector.subject), '');
     fillPlan();
     expect(request().disabled).toBe(true);
+    expect((byText(T.test.button) as HTMLButtonElement).disabled).toBe(true);
     expect(host!.textContent).toContain(T.send.missing.content.replace('{languages}', `\u2068${T.languages.en}\u2069`));
   });
   it('shows the requester every subject the test will send, in both languages', () => {

@@ -1,0 +1,12 @@
+#!/bin/sh
+# The firewall inside the judges' demo server (WEB-062, RUNBOOK.md, B7). Safe to run again: a rule that stands is not added twice.
+# 169.254.169.254 is where any program on a Google server can fetch the server's own rights, and with them the secrets.
+set -eu
+add() { iptables -w -C "$@" 2>/dev/null || iptables -w -I "$@"; }
+# The front door never needs that address.
+add OUTPUT -d 169.254.169.254/32 -p tcp -m owner --uid-owner www-data -j REJECT --reject-with tcp-reset
+# Connections to the front door: 240 from one address, 4,000 in all.
+add INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 240 --connlimit-mask 32 -j REJECT --reject-with tcp-reset
+add INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 4000 --connlimit-mask 0 -j REJECT --reject-with tcp-reset
+# A container may look up names there (port 53) and nothing else.
+add DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset

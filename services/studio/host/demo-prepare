@@ -1,0 +1,23 @@
+#!/bin/sh
+# Before every start of the judges' demo: the right disk, the closed doors, the settings (WEB-062, RUNBOOK.md, B7).
+set -eu
+mountpoint -q /data || { echo "the data disk is not there" >&2; exit 1; }
+/usr/local/sbin/demo-firewall
+umask 077
+mkdir -p /run/demo  # in memory only, gone after a restart of the server
+cat /etc/demo/settings > /run/demo/env.new
+secret() {
+  value=$(gcloud secrets versions access latest --secret="$1" --quiet)
+  [ -n "$value" ] || { echo "the secret $1 is empty" >&2; exit 1; }
+  printf '%s=%s\n' "$1" "$value" >> /run/demo/env.new
+}
+secret DEMO_PASSCODE
+secret DEMO_SECRET
+secret DEMO_ALERT_URL
+if [ -e /run/demo/load-run ]; then  # the load run: a stand-in for the AI, and the real key is not even fetched
+  printf 'ANTHROPIC_API_KEY=made-up\nANTHROPIC_BASE_URL=http://stand-in:9000\n' >> /run/demo/env.new
+else
+  secret ANTHROPIC_API_KEY
+fi
+mv /run/demo/env.new /run/demo/env
+docker rm -f demo >/dev/null 2>&1 || true  # one instance only: whatever is left of the last one goes first

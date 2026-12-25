@@ -1,0 +1,13 @@
+[Unit]
+Description=The firewall of the judges' demo
+After=docker.service
+Wants=docker.service
+Before=nginx.service demo.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/demo-firewall
+
+[Install]
+WantedBy=multi-user.target

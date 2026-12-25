@@ -1,0 +1,6 @@
+[Unit]
+Description=Warns when a disk of the judges' demo fills up
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/demo-watch

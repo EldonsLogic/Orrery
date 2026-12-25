@@ -1,0 +1,12 @@
+#!/bin/sh
+# Tells the owner once when a disk is more than 80 % full (WEB-062, RUNBOOK.md, B7). "demo-watch test" sends a test message.
+set -eu
+used=$(df -P / /data | awk 'NR > 1 { sub("%", "", $5); if ($5 + 0 > most) most = $5 + 0 } END { print most }')
+if [ "${1:-}" = test ]; then text="Judge demo: this is a test of the warning."
+elif [ "$used" -le 80 ]; then rm -f /run/demo/told; exit 0
+elif [ -e /run/demo/told ]; then exit 0
+else text="Judge demo: a disk of the server is $used % full. See the runbook, part D."; fi
+# The address is a secret: curl reads it from its input, so it stands in no list of running commands.
+sed -n 's/^DEMO_ALERT_URL=\(.*\)$/url = "\1"/p' /run/demo/env \
+  | curl -fsS -m 10 -o /dev/null -K - -H 'Content-Type: application/json' -d "{\"text\": \"$text\"}"
+[ "${1:-}" = test ] || touch /run/demo/told

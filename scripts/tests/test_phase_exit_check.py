@@ -1646,19 +1646,24 @@ def test_adr_0165_covers_its_tags_only_once_accepted(tmp_path):
 
 
 # GOV-088 (ADR-0165): work moved between rows. Deleting one of these phrases drops a duty without any tag changing.
+# Whoever merges a rewrite of the DSC-026 or DSC-034 cell keeps all of these.
+REFUSAL = ["fail closed and with a test", "a marketing message to a recipient in Saudi Arabia or the UAE",
+           "or whose country cannot be established", "until LEG-011 holds the consent answer",
+           "no real send happens before this refusal is built"]
 MOVED_DUTIES = {
     "ERP-041": ["booked to customer advances", "to supplier advances", "go-live blocked unless it is zero",
                 "stays Q-514 (a)", "price differences adjust stock", "approval limit for stock adjustments",
-                "higher precision"],
+                "higher precision", "the final invoice deducts it", "not done before Q-978 is answered",
+                "a test for an already-sold receipt is required", "apply only after the founders adopt each change"],
     "CMP-066": ["advance tax invoice", "supplier advances to 1170", "into 2230"],
-    "CMP-012": ["VAT on a prepayment at the UAE date of supply"],
+    "CMP-012": ["VAT on a prepayment at the UAE date of supply", "the final invoice deducts it"],
     "CMP-048": ["unconfirmed Egypt and Qatar holiday rules"],
     "CMP-014": ["official UAE announced holiday dates"],
     "CMP-016": ["Saudi compensation day", "unconfirmed Saudi holiday rules"],
     "LEG-022": ["marketing consent in Egypt and Qatar", "what a valid revoke (STOP) is", "count as consent"],
     "LEG-011": ["marketing consent in KSA and in the UAE"],
-    "DSC-026": ["a marketing message to a recipient in Saudi Arabia or the UAE", "until LEG-011 holds the consent answer"],
-    "DSC-034": ["a marketing message to a recipient in Saudi Arabia or the UAE", "until LEG-011 holds the consent answer"],
+    "DSC-026": REFUSAL,
+    "DSC-034": REFUSAL,
 }
 
 

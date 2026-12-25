@@ -32,11 +32,11 @@ The rows below change. No row changes owner, gate or status. The partner's rows 
 
 LEG-011 tagged for both markets couples the two releases: the AE release also waits for its Saudi counsel review, and the SA release also waits for the UAE consent answer. No open row could take the UAE consent answer alone, and no row is added.
 
-A pilot with a real company's data counts as release in that market, free or paid: no company in Saudi Arabia or the UAE enters real data before the release of that market is recorded ([checklist 1](../compliance/real-data-and-live-posting-checklists.md)). PLT-006 is the guard in code and is not built yet.
+A pilot with a real company's data counts as release in that market, free or paid: no company in Saudi Arabia or the UAE enters real data before the release of that market is recorded ([checklist 1](../compliance/real-data-and-live-posting-checklists.md)). Under that checklist the market rows apply as soon as real names or figures enter discovery, so a first interview in which a company in Saudi Arabia or the UAE gives its real figures waits too. PLT-006 is the guard in code and is not built yet; it sees a customer being set up, not an interview, and not a UAE company under an Egyptian customer.
 
 Marketing consent follows the recipient. The refusal in DSC-026 and DSC-034 also binds any later row that connects a real sending account. Until it is built nothing real is sent: the email and messaging connectors run in a sandbox with synthetic data.
 
-Rows that serve every market stay whole and untagged, as ADR-0076 item 3 leaves such rows, even where one answer or setting inside is Saudi or UAE: LEG-012 (model providers, all four markets), WEB-043 (public tools for all four markets), INF-018 (secret store for all regions) and CMP-017, LEG-019 and PLT-006.
+Rows that serve every market stay whole and untagged, as ADR-0076 item 3 leaves such rows, even where one answer or setting inside is Saudi or UAE: LEG-012 (model providers, all four markets), WEB-043 (public tools for all four markets), INF-018 (secret store for all regions) and CMP-017, LEG-019, PLT-006 and CMP-052 (Ramadan working hours that follow the announced dates).
 
 Already settled and unchanged: CMP-025 (fiscal year for every market, zakat in CMP-013), PLT-010 (Egypt and Qatar routing), CMP-018 (tagged SA), CMP-015 (Egypt and Qatar, the other parts in CMP-016 and CMP-014), and the ZATCA evidence lines (G1-2 and G1-5 point at SA-release).
 

@@ -110,7 +110,7 @@ The signed original goes to the approved evidence store. The record holds: state
 #### Saudi Arabia
 | ID | Check | Source and confidence | Signs | Result | Reference, name, date |
 |---|---|---|---|---|---|
-| SA-RD0 | The SA-release exit is recorded ([GATES.md](../GATES.md)). A pilot with a real company's data counts, free or paid | [ADR-0165](../decisions/ADR-0165-market-release-rows-saudi-uae.md) (status Proposed); exit log | Founder | | |
+| SA-RD0 | The SA-release exit is recorded ([GATES.md](../GATES.md)). A pilot with a real company's data counts, free or paid | [ADR-0165](../decisions/ADR-0165-market-release-rows-saudi-uae.md); exit log | Founder | | |
 | SA-RD1 | Books, invoices and records are kept in the Kingdom; backups and admin access too until Q-863 is answered (that extension is our reading) | VAT Implementing Regulations Art. 66(3), VERIFIED (unofficial English), 2026-12-10: https://www.zatca.gov.sa/en/RulesRegulations/Taxes/Documents/Implmenting%20Regulations%20of%20the%20VAT%20Law_EN.pdf ([cmp-001](../research/cmp-001-reverification.md) K9) | Lawyer, Founder | | |
 | SA-RD2 | Personal data law duties met: transfer basis, registration with the regulator and data protection officer answered | Registration tracks, partly verified, 2026-12-10: https://dgp.sdaia.gov.sa/wps/portal/pdp/home (cmp-001 K16); transfer regulation v2.0, read 2026-12-03: https://sdaia.gov.sa/Documents/RegulationonPersonalDataEN.pdf ([inf-017](inf-017-in-country-hosting-fact-sheet.md) K2a) | Lawyer | | |
 | SA-RD3 | Customer is not a government body, critical infrastructure operator or SAMA-regulated firm, or a separate review covers it | NCA CCC scope, verified 2026-12-03: https://cdn.nca.gov.sa/api/files/public/upload/6d5408a3-d8e6-4e96-963b-2c7198e5b7c2_CCC-2-2024-EN-.pdf ; government data under CST rules and SAMA approval are secondary, `UNVERIFIED`, 2026-12-03: https://www.morganlewis.com/blogs/sourcingatmorganlewis/2026/03/saudi-arabia-cloud-compliance-part-1-data-residency-and-contractual-expectations ([cmp-019 Saudi](cmp-019-saudi-ai-and-hosting-rules.md) A5 to A10) | Founder, Lawyer | | |
@@ -118,7 +118,7 @@ The signed original goes to the approved evidence store. The record holds: state
 #### United Arab Emirates
 | ID | Check | Source and confidence | Signs | Result | Reference, name, date |
 |---|---|---|---|---|---|
-| AE-RD0 | The AE-release exit is recorded ([GATES.md](../GATES.md)). A pilot with a real company's data counts, free or paid | [ADR-0165](../decisions/ADR-0165-market-release-rows-saudi-uae.md) (status Proposed); exit log | Founder | | |
+| AE-RD0 | The AE-release exit is recorded ([GATES.md](../GATES.md)). A pilot with a real company's data counts, free or paid | [ADR-0165](../decisions/ADR-0165-market-release-rows-saudi-uae.md); exit log | Founder | | |
 | AE-RD1 | Which data protection regime applies (federal law, DIFC or ADGM), and the transfer basis, are answered | Federal Decree-Law 45/2021 in force since 2022-01-02, partly verified, 2026-12-10: https://u.ae/en/about-the-uae/digital-uae/data/data-protection-laws ; executive regulations and ADGM rules `UNVERIFIED` (cmp-001 U13, U14) | Lawyer | | |
 | AE-RD2 | Sector localisation rules checked for the customer's sector | No general rule found, `UNVERIFIED` (cmp-001 U15, [inf-017](inf-017-in-country-hosting-fact-sheet.md)) | Lawyer | | |
 

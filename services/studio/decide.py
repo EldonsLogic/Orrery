@@ -55,10 +55,9 @@ def request_digest(blueprint_id: str, body: dict) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def precheck(body: dict, view: dict):
-    """The error code the flow would answer for this request on its face, or None. It runs before the step-up, so a
-    refusable request does not use up the owner's code. The flow still repeats every check. A note naming the engine
-    is refused here too: the review history would echo it (ADR-0016)."""
+def refused_on_face(body: dict):
+    """The error code of a request that is refused whatever the plan is, or None. A note naming the engine is refused
+    here too: the review history would echo it (ADR-0016)."""
     decision, reason, note = body.get("decision"), body.get("reason"), body.get("note", "")
     if type(decision) is not str or decision not in DECISIONS or type(reason) is not str or reason not in REASONS[decision]:
         return "OA-001"
@@ -70,6 +69,16 @@ def precheck(body: dict, view: dict):
                                   or not all(type(c) is str for c in confirmations)
                                   or tuple(sorted(confirmations)) != CONFIRMATIONS):
         return "OA-014"
+    if type(body.get("seenBlueprintDigest")) is not str or type(body.get("seenQuoteDigest")) is not str:
+        return "OA-006"
+    return None
+
+
+def precheck(body: dict, view: dict):
+    """The error code the flow would answer for this request on its face, or None. It runs before the step-up, so a
+    refusable request does not use up the owner's code. The flow still repeats every check."""
+    if refused := refused_on_face(body):
+        return refused
     if body.get("seenBlueprintDigest") != view.get("blueprintDigest") or body.get("seenQuoteDigest") != view.get("quoteDigest"):
         return "OA-006"
     return None

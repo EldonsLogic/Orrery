@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -26,6 +27,7 @@ class BrandToolsUnavailable(RuntimeError):
 
 
 _loaded: Optional[Tuple[ModuleType, ModuleType]] = None
+_loading = threading.Lock()  # `themelib` is registered for all threads while one loads
 
 
 def _exec(name: str, path: Path) -> ModuleType:
@@ -40,8 +42,13 @@ def _exec(name: str, path: Path) -> ModuleType:
 def load() -> Tuple[ModuleType, ModuleType]:
     """Return (themelib, derive_tenant_theme), loading them on first use."""
     global _loaded
-    if _loaded is not None:
+    with _loading:
+        if _loaded is None:
+            _loaded = _load()
         return _loaded
+
+
+def _load() -> Tuple[ModuleType, ModuleType]:
     t_path, d_path = TOOLS_DIR / "themelib.py", TOOLS_DIR / "derive_tenant_theme.py"
     if not (t_path.is_file() and d_path.is_file()):
         raise BrandToolsUnavailable(f"missing brand tools under {TOOLS_DIR}")
@@ -57,8 +64,7 @@ def load() -> Tuple[ModuleType, ModuleType]:
             sys.modules.pop("themelib", None)
         else:
             sys.modules["themelib"] = prev_mod
-    _loaded = (themelib, derive)
-    return _loaded
+    return themelib, derive
 
 
 def v1_base() -> Dict[str, Dict[str, str]]:

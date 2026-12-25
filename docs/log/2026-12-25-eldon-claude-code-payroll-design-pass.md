@@ -12,6 +12,10 @@ Payroll design pass, styling only, for long values. Approval buttons, hidden sal
 - web/app/src/components/payroll/Payroll.module.css: a total card is never narrower than its total; names, job titles and a typed reason without spaces break inside their place.
 - web/app/src/components/payroll/payrollSheet.test.ts: new.
 
+## Text points of the #1079 review
+- docs/PLAN.md WEB-063: who holds the two server rules, BPL-059 and CMP-048 as preconditions, SEC-006 in Depends, native Arabic read.
+- docs/product/capability-matrix.md line 7.
+
 ## Decisions
 - None.
 

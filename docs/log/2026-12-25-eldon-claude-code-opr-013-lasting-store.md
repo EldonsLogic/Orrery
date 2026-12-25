@@ -20,6 +20,8 @@ What scheduled agents must remember now outlives a restart and is shared by the 
 - OPR-013: every sentence of the row was compared with the code first; the coordinator split the rest into three PRs: this store, then the notices, then the process that calls the tick.
 - OPR-013: tests first, with worker processes of their own. The guards were then broken one by one; four were not noticed, each got a test. Results are in the PR.
 
+- OPR-013: the review of c49896e12 (one Medium, six Low) is closed in one push. The Medium: a run that started late in a long tick could be taken for lost while it was still inside its time, because its lease came from an older reading of the clock than its deadline. Both come from one reading now, taken at the claim. The Lows: a waiting notice no longer stays postponed after the clock is set back; a resume after a reset counts over the window it brings back; a reset that fails after its record is told in the same audit; a damaged row closes its own company only; the missing tests are there; the row names the `operator` check.
+
 ## Decisions
 - [ADR-0167](../decisions/ADR-0167-one-store-for-scheduled-agents.md), Proposed.
 

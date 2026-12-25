@@ -18,7 +18,7 @@ from runtime import schedule_store as B
 from runtime.admin_notice import FakeAdminNotifier
 from runtime.schedule import Principal
 from runtime.schedule_store import ScheduleStore, StoreUnavailable
-from schedule_state import fails, in_flight, ledger, rows, schedules
+from schedule_state import before_the_last_look, fails, in_flight, ledger, rows, schedules
 from schedule_worker import scheduler
 from test_schedule import DAY, OWNER, SPEC, Clock, call, digest_agent, match_the_registry, refused
 
@@ -271,6 +271,82 @@ def test_a_lost_run_whose_end_cannot_be_audited_keeps_its_schedule_shut(path):
     assert s.get(OWNER, sch.id).active
 
 
+@pytest.mark.parametrize("wait", [400, 5_000])
+def test_a_run_that_starts_late_in_its_tick_has_its_whole_time_before_it_counts_as_lost(path, wait):
+    a, clock, events = worker(path)
+    b, other, told = worker(path)
+    a.create(OTHER, **ROOM)
+    sch, start = a.create(OWNER, **ROOM), 1000 + wait
+
+    def roles_of(tenant_id, user_id):
+        if tenant_id == "t_beta":                                     # a slow look-up of a slot that is refused
+            clock.t = start
+            return None
+        return ("sales",)
+
+    def agent(ctx):
+        other.t = start + LEASE
+        b.tick(digest_agent)                                          # the other worker looks for lost runs
+        clock.t = start + S.MAX_RUN_S
+        digest_agent(ctx)
+    a._roles_of, clock.t = roles_of, 1000
+    assert [(r.outcome, r.code, len(r.drafts)) for r in a.tick(agent)] == [
+        ("refused", "roles_unavailable", 0), ("completed", "", 1)]
+    assert "lost" not in [d.get("detail") for d in of(events + told, "agent.run_failed")]
+    assert [c for _, c in ledger(a, KEY)] == [rows(a, "SELECT cost FROM spend")[0][0]] and a.period_held(OWNER, sch.id) == 0
+
+
+def test_the_time_of_a_run_and_its_lease_count_from_the_same_moment(path):
+    s, clock, _ = worker(path)
+    s.create(OWNER, **ROOM)
+
+    def market_for(tenant_id):
+        clock.t += 400                                                # slow, after the claim
+        return "SA"
+    seen = []
+
+    def agent(ctx):
+        seen.extend(rows(s, "SELECT until FROM open_run"))
+        clock.t = 1000 + S.MAX_RUN_S + 1
+        call(ctx)
+    s._market_for, clock.t = market_for, 1000
+    assert s.tick(agent)[0].code == "run_timeout" and seen == [(1000 + LEASE,)]
+
+
+def test_without_a_time_nothing_is_claimed(path):
+    s, clock, _ = worker(path)
+    sch, broken = s.create(OWNER, **ROOM), [True]
+
+    def roles_of(tenant_id, user_id):
+        clock.t = float("nan") if broken else clock.t
+        return ("sales",)
+    s._roles_of, clock.t = roles_of, 1000
+    assert s.tick(digest_agent) == [] and in_flight(s) == set()
+    broken.clear()
+    clock.t = 1001
+    assert [(r.schedule_id, r.slot, r.outcome) for r in s.tick(digest_agent)] == [(sch.id, 0, "completed")]
+
+
+def test_workers_read_the_time_one_after_the_other(path):
+    s, _, _ = worker(path)
+    s.create(OWNER, **ROOM)
+    alone = []
+
+    def clock():
+        c = sqlite3.connect(path, timeout=0, isolation_level=None)
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            alone.append(False)
+        except sqlite3.OperationalError:
+            alone.append(True)                                        # nobody else can be inside
+        finally:
+            c.close()
+        return 1000.0
+    s._clock = clock
+    s.tick(digest_agent)
+    assert alone[:2] == [True, True] and False in alone, "at the start of a tick and at a claim; a step waits for nobody"
+
+
 def test_a_run_that_is_still_open_here_is_not_taken_for_lost(path):
     s, clock, events = worker(path)
     s.create(OWNER, **ROOM)
@@ -297,6 +373,127 @@ def test_after_a_clock_that_ran_ahead_a_lost_run_is_not_waited_for_until_that_ti
     clock.t = 2010 + LEASE
     s.tick(digest_agent)
     assert in_flight(s) == set() and [c for _, c in ledger(s, KEY)] == [2_000]
+
+
+def test_a_notice_waits_no_longer_because_the_clock_ran_ahead(path):
+    state = {"up": False}
+
+    class Channel(FakeAdminNotifier):
+        def notify(self, notice):
+            if not state["up"]:
+                raise OSError("down")
+            super().notify(notice)
+    s, clock, _ = worker(path, roles_of=lambda t, u: ("viewer",), notifier=Channel({"t_acme": ("u_admin",)}))
+    s.create(OWNER, **SPEC)
+    for clock.t in (1000, 1000 + 300 * DAY):                          # a wrong clock: the next attempt lies far ahead
+        s.tick(digest_agent)
+    state["up"] = True
+    for clock.t in (2000, 2060, 2120):                                # it is set right again and followed
+        try:
+            s.tick(digest_agent)
+        except S.ScheduleRefused:
+            pass
+    assert s._notifier.sent == []
+    clock.t = 2120 + LEASE
+    s.tick(digest_agent)
+    assert len(s._notifier.sent) == 1 and s.pending_notices("t_acme") == ()
+
+
+# -- one damaged row ---------------------------------------------------------------------------------------------------
+def damage(path, sql, *args):
+    c = sqlite3.connect(path, isolation_level=None)
+    c.execute(sql, args)
+    c.close()
+
+
+ROW = "UPDATE schedule SET {} WHERE tenant_id='t_acme' AND id=?"
+
+
+@pytest.mark.parametrize("sql", [ROW.format(x) for x in (
+    "tools='{'", "tools='5'", "tools='[1]'", "cadence_s=0", "cadence_s='x'", "start_at='x'", "period_cap='x'", "version='x'",
+    "last_slot='x'", "claimed_at='x'", "fails='x'", "owner_id=x'ff'", "agent_role=CAST(x'ff' AS TEXT)",
+    "tools=CAST(x'ff' AS TEXT)")])
+def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
+    alerts = []
+    s, clock, events = worker(path, on_alert=lambda *a: alerts.append(a))
+    bad, good, other = s.create(OWNER, **ROOM), s.create(OWNER, **ROOM), s.create(OTHER, **ROOM)
+    damage(path, sql, bad.id)
+    clock.t = 1000
+    assert [(r.schedule_id, r.outcome, r.code, r.detail) for r in s.tick(digest_agent)] == [
+        (good.id, "refused", "platform_unavailable", "store_damaged"), (other.id, "completed", "", "")]
+    assert [(e["tenant_id"], e["data"]["code"], e["data"]["detail"]) for e in events if e["type"] == "agent.run_refused"] == [
+        ("t_acme", "platform_unavailable", "store_damaged")]
+    match_the_registry(events)
+    assert s.tick(digest_agent) == [], "told once for each slot"
+    refused("platform_unavailable", s.get, OWNER, bad.id)
+    assert not s.disable(OWNER, good.id).active and s.get(OTHER, other.id) == other
+    for clock.t in (900, 901, 902):                                   # also while a clock that was set back is followed
+        try:
+            s.tick(digest_agent)
+        except S.ScheduleRefused as exc:
+            assert exc.code == "clock_fault"
+    clock.t = 1000 + DAY
+    assert [(r.schedule_id, r.outcome) for r in s.tick(digest_agent)] == [(other.id, "completed")]
+    assert [a[:2] for a in alerts] == [("store_damaged", "t_acme")], "once, not at every tick"
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE open_run SET version='x' WHERE tenant_id='t_acme'", "UPDATE open_run SET held='x' WHERE tenant_id='t_acme'",
+    "UPDATE open_run SET slot='x' WHERE tenant_id='t_acme'", "DELETE FROM schedule WHERE tenant_id='t_acme'",
+    "UPDATE schedule SET tools='{' WHERE tenant_id='t_acme'"])
+def test_a_lost_run_that_cannot_be_read_stays_open_and_stops_no_other_company(path, sql):
+    s, clock, _ = worker(path)
+    sch = s.create(OWNER, **ROOM)
+    s.create(OTHER, **ROOM)
+    with s._store.tx() as db:
+        db.open_run(sch, f"srun_{sch.id}_v1_0", 0, 900)
+    damage(path, sql)
+    clock.t = 1000
+    assert [(r.tenant_id, r.outcome) for r in s.tick(digest_agent) if r.tenant_id == "t_beta"] == [("t_beta", "completed")]
+    assert ledger(s, KEY) == [] and rows(s, "SELECT count(*) FROM open_run") == [(1,)], "nothing is guessed about it"
+
+
+def test_a_row_damaged_while_runs_go_on_costs_only_its_own_drafts(path):
+    s, clock, _ = worker(path)
+    bad, other = s.create(OWNER, **ROOM), s.create(OTHER, **ROOM)
+    before_the_last_look(s, lambda: damage(path, ROW.format("tools='{'"), bad.id))
+    clock.t = 1000
+    assert [(r.schedule_id, r.code, len(r.drafts)) for r in s.tick(digest_agent)] == [
+        (bad.id, "schedule_changed", 0), (other.id, "", 1)]
+
+
+def test_a_damaged_notice_holds_back_no_other_company(path):
+    s, clock, _ = worker(path, roles_of=lambda t, u: ("viewer",))
+    s.create(OWNER, **SPEC)
+    s.create(OTHER, **SPEC)
+    clock.t = 1000
+    s.tick(digest_agent)
+    damage(path, "UPDATE notice SET attempts='x' WHERE tenant_id='t_acme'")
+    s._notifier, clock.t = FakeAdminNotifier({"t_acme": ("u_1",), "t_beta": ("u_9",)}), 1300
+    assert s.tick(digest_agent) == [] and [n.tenant_id for n in s._notifier.sent] == ["t_beta"]
+    assert len(s.pending_notices("t_acme")) == 1
+
+
+@pytest.mark.parametrize("sql", ["UPDATE owner_window SET window_s='x' WHERE tenant_id='t_acme'",
+                                 "UPDATE open_run SET held='x' WHERE tenant_id='t_acme'"])
+def test_an_owner_whose_budget_cannot_be_read_runs_nothing(path, sql):
+    s, clock, _ = worker(path)
+    sch, _ = s.create(OWNER, **ROOM), s.create(OTHER, **ROOM)
+    with s._store.tx() as db:                                         # another run of that owner, still inside its time
+        db.open_run(S.replace(sch, id="sch_else"), "srun_else", 0, 5000)
+    damage(path, sql)
+    clock.t = 1000
+    assert [(r.outcome, r.code) for r in s.tick(digest_agent)] == [("failed", "platform_unavailable"), ("completed", "")]
+    refused("platform_unavailable", s.period_spent if "window" in sql else s.period_held, OWNER, sch.id)
+
+
+@pytest.mark.parametrize("value", ["backward='{'", "backward='5'", "backward='[\"x\"]'", "last='x'"])
+def test_a_shared_clock_that_cannot_be_read_stops_all_with_the_stores_own_refusal(path, value):
+    s, clock, _ = worker(path)
+    s.create(OWNER, **ROOM)
+    damage(path, f"UPDATE clock SET {value}")
+    clock.t = 1000
+    refused("platform_unavailable", s.tick, digest_agent)
 
 
 # -- the store cannot be used ------------------------------------------------------------------------------------------
@@ -607,7 +804,61 @@ def test_a_reset_shortens_the_window_to_what_is_on_and_is_audited_first(path):
         "at": 1000 + 5 * DAY}}, "no staff id: the reference leads to our own audit"
     match_the_registry(events)
     s.resume(OWNER, year.id)                                          # on again: its long window is back
-    assert s.period_spent(OWNER, year.id) > 0
+    assert s.period_spent(OWNER, year.id) == events[-1]["data"]["spent"] > 0
+
+
+def test_a_resume_after_a_reset_counts_over_the_window_that_it_brings_back(path):
+    s, clock, events = worker(path, operator=operator)
+    year = s.create(OWNER, **(SPEC | {"period_s": S.MAX_PERIOD_S}))
+    for day in range(3):
+        clock.t = 1000 + day * DAY
+        last = s.tick(digest_agent)[0]
+    assert last.code == "budget_exhausted" and not s.get(OWNER, year.id).active
+    clock.t = 1000 + 9 * DAY
+    s.tick(digest_agent)
+    assert s.reset_window("good", *KEY) == DAY and s.period_spent(OWNER, year.id) == 0
+    refused("budget_exhausted", s.resume, OWNER, year.id)
+    assert not s.get(OWNER, year.id).active and not of(events, "agent.schedule_resumed")
+    s.update(OWNER, year.id, period_s=2 * DAY)                        # a shorter window of its own is the way on
+    assert s.resume(OWNER, year.id).active
+    clock.t = 1000 + 10 * DAY
+    assert s.tick(digest_agent)[0].outcome == "completed"
+
+
+def test_a_reset_that_fails_after_its_record_says_so_under_the_same_reference(path, monkeypatch):
+    monkeypatch.setattr(B, "WAIT_S", 0.2)
+    s, _, events = worker(path, operator=operator)
+    s.create(OWNER, **(ROOM | {"period_s": S.MAX_PERIOD_S}))
+    s.disable(OWNER, next(iter(schedules(s))))
+    busy = []
+
+    def emit(record):
+        events.append(record)
+        if record["type"] == "agent.spend_window_reset":
+            busy.append(block(path))
+    s._emit = emit
+    refused("platform_unavailable", s.reset_window, "good", *KEY)
+    busy[0].close()
+    assert events[-1] == {"type": "agent.schedule_change_refused", "tenant_id": "t_acme", "subject": None, "data": {
+        "owner_id": "u_1", "audit_ref": "aud_7", "code": "platform_unavailable", "at": None}}
+    match_the_registry(events)
+    assert rows(s, "SELECT window_s FROM owner_window") == [(S.MAX_PERIOD_S,)]
+
+
+def test_a_reset_is_refused_when_a_schedule_was_switched_on_meanwhile(path):
+    a, _, events = worker(path, operator=operator)
+    b, _, _ = worker(path)
+    year = a.create(OWNER, **(ROOM | {"period_s": S.MAX_PERIOD_S}))
+    a.disable(OWNER, year.id)
+
+    def emit(record):
+        events.append(record)
+        if record["type"] == "agent.spend_window_reset":
+            b.resume(OWNER, year.id)
+    a._emit = emit
+    refused("schedule_changed", a.reset_window, "good", *KEY)
+    assert rows(a, "SELECT window_s FROM owner_window") == [(S.MAX_PERIOD_S,)], "its long window is not cut short"
+    assert events[-1]["data"]["code"] == "schedule_changed" and events[-1]["data"]["audit_ref"] == "aud_7"
 
 
 @pytest.mark.parametrize("session", ["nobody", "breaks", "no reference", "a text", None])

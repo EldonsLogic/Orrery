@@ -8,5 +8,8 @@ describe('marketing sheet (WEB-029)', () => {
   // The last column of the consent table (day and who recorded it) was cut off on a 1280 px screen.
   it('lets the consent tables wrap from tablet width', () => {
     expect(css).toMatch(/@media screen and \(width >= 48rem\) \{\s*table:has\(\.second\) th,\s*table:has\(\.second\) td \{[^}]*white-space: normal;/);
+    // Without these two the last column is cut again, or a date breaks in two.
+    expect(css).toMatch(/table:has\(\.second\) td \{[^}]*min-inline-size: 0;/);
+    expect(css).toMatch(/table:has\(\.second\) time \{\s*white-space: nowrap;/);
   });
 });

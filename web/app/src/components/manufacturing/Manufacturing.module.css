@@ -134,7 +134,7 @@
   .phoneOnly {
     display: block;
     max-inline-size: var(--space-12);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     white-space: normal;
     color: var(--color-text-muted);
     font-size: var(--text-caption-size);

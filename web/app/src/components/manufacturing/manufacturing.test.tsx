@@ -207,7 +207,9 @@ describe.each(['en', 'ar'] as const)('manufacturing design pass (%s)', (locale) 
   });
   it('breaks a long name without spaces inside its place, under the number and in the page header', () => {
     const sheet = readFileSync(join(__dirname, 'Manufacturing.module.css'), 'utf8');
-    for (const rule of [/\n\.muted \{[^}]*\}/, /\n {2}\.phoneOnly \{[^}]*\}/]) expect(sheet.match(rule)![0]).toContain('overflow-wrap: anywhere;');
+    expect(sheet.match(/\n\.muted \{[^}]*\}/)![0]).toContain('overflow-wrap: anywhere;');
+    // Under the number `anywhere` narrows the column to the number's width and splits a size such as 1200x600x900.
+    expect(sheet.match(/\n {2}\.phoneOnly \{[^}]*\}/)![0]).toContain('overflow-wrap: break-word;');
   });
   it('pads each empty sentence inside its table', () => {
     for (const [el, sentence] of [

@@ -13,6 +13,10 @@ Marketing design pass, styling only, as far as its own stylesheet reaches: the c
 - web/app/src/components/marketing/marketingSheet.test.ts: new.
 - web/app/src/components/manufacturing/Manufacturing.module.css and manufacturing.test.tsx: a long name without spaces breaks inside its place.
 
+## Review fixes (Claude Opus 5.6, two Lows)
+- The name under the work order number uses `break-word`: the column keeps 96 px and a size such as 1200x600x900 stays whole.
+- Tests now see `min-inline-size: 0`, the one-line date and the sheet class on the "Recorded" cell, and check that a service-only consent reads "No" for marketing (the screen was right already).
+
 ## Decisions
 - None.
 

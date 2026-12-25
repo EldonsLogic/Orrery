@@ -457,7 +457,7 @@ a_day() {  # does the share of one address fit a very busy day of ten judges in 
   visit=$(($(had 31) / 10)); page=$(($(cat "$WORK"/got-* | wc -c) / 10))
   html=$(docker exec demo python -c "
 import json, os, pathlib
-out = pathlib.Path(os.environ['DEMO_STATIC']); pages = [out / p['path'] for p in json.load(open('/app/web/app/demo-pages.json'))]
+out = pathlib.Path(os.environ['DEMO_STATIC']); pages = [out / p['path'] for p in json.load(open('/app/web/app/demo-pages.json')) if (out / p['path'] / 'index.html').is_file()]
 size = lambda files: sum(f.stat().st_size for f in files)
 print(max(size([p / 'index.html']) for p in pages) + size(f for p in pages for f in p.glob('__next*.txt') if '_tree' in f.name or '__PAGE__' in f.name))")
   DEMO_PASSCODE=$(cat "$WORK/secrets/DEMO_PASSCODE"); export DEMO_PASSCODE
@@ -570,15 +570,16 @@ flood() {
 }
 forged_addresses() { flood; page_for 24 && echo "a new visitor is served; on the list: $(listed used), forged: $(listed '198\.1[89]\.')" && [ "$(listed '198\.1[89]\.')" = 0 ] && [ "$(listed '203\.0\.113\.24 ')" = 1 ]; }
 proof "70,000 connection requests from forged addresses: a new visitor is served and gets a share" forged_addresses
-as_it_was() {  # the two rules of the first version
+as_it_was() {  # the two rules of the first version, and the time that Linux takes by itself
   local said=0 total=(INPUT -p tcp --syn -m multiport --dports "80,443" -m connlimit --connlimit-above 4000 --connlimit-mask 0 -j REJECT --reject-with tcp-reset)
   nft delete table inet demo; sed 's/ct status assured //' /usr/local/sbin/demo-firewall | sh -s to-visitors; iptables -I "${total[@]}"
+  sysctl -qw net.netfilter.nf_conntrack_tcp_timeout_syn_recv=60
   flood; page_for 25 && said=1; iptables -D "${total[@]}"
   page_for 25 || said=1; echo "without the total they are served; on the list: $(listed used), the new visitor: $(listed '203\.0\.113\.25 ')"; [ "$(listed '203\.0\.113\.25 ')" = 0 ] || said=1
   return $said
 }
 proof "  this test can fail: with the rules as they were a new visitor is refused, and the list is full" as_it_was
-sysctl -qw net.netfilter.nf_conntrack_max=262144
+sysctl -qw net.netfilter.nf_conntrack_max=262144 net.netfilter.nf_conntrack_tcp_timeout_syn_recv=10
 forgotten() {  # 300 requests in the name of 203.0.113.$1, which nobody has at that moment; then its owner comes
   visitor python3 "$HERE/try_parts.py" forged 300 "203.0.113.$1"; sleep 12; ip -n visitors addr add "203.0.113.$1/24" dev eth0; page_for "$1"
 }

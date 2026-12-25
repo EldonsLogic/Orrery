@@ -4,8 +4,7 @@ name: Demo host, ten judges
 # this file lives on a branch that is never merged. No secret, no call to Google or to an AI provider, nothing is pushed or deployed.
 # Only an AMD EPYC 7763 counts, because the planned machine has its generation and clock. On any other processor the job says so and ends.
 on:
-  pull_request:
-  workflow_dispatch:
+  workflow_dispatch:  # its four runs are done (2026-12-25): 84 load runs on seven machines with an EPYC 7763
 
 concurrency:
   group: demo-ten-judges-${{ github.ref }}

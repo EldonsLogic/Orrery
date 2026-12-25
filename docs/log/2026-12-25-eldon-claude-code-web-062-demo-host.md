@@ -61,20 +61,22 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 - Ten judges at once on an Intel Xeon 6975P-C, 4 cores, not the host: worst first look 15.2 seconds without and 16.1 with the speed limit, worst approval of the plan 5.7 and 5.5.
 - **From the partner's side, as the coordinator passed it on:** five points to see before the demo goes online. C11 of the runbook has one line with a check for each.
 
-## Ten judges at once, with #1093 (runs 51809959676 and 51813538064, AMD EPYC 7763)
+## Ten judges at once, with #1093 (runs 51809959676, 51813538064, 51815696598 and 51819620783, AMD EPYC 7763)
 - The failed load runs above had no #1093, the change that makes ten judges at once possible. With its head 0692f7f51 merged into the try branch only, ten judges ran twelve times through the front door, its limits and its firewall. All ten came to the end each time.
 - 4 cores for the server and the judges together: worst first look 13.2, 15.0 and 15.1 seconds from one address, 13.9, 14.3 and 14.0 from ten; worst approval of the plan 4.4, 4.2 and 4.2, then 5.0, 5.6 and 5.3.
 - One core for the whole server, the judges on the three others: first look 11.8, 10.7 and 10.3 from one address, 12.5, 13.8 and 12.9 from ten; approval 3.6, 3.5 and 4.0, then 4.5, 4.2 and 4.2. The container held 226 MB at most.
 - Run 51813538064 repeated all twelve on two more machines with that processor, now with the `nginx.conf` of the second review. 4 cores: first look 14.3 to 17.4 seconds on one and 11.8 to 13.3 on the other, approval 4.4 to 5.9 and 3.5 to 5.0. One core: 12.0 to 13.8 and 9.6 to 11.9, approval 2.9 to 4.7 and 3.0 to 4.3. All ten at the end each time; nginx held 19 MB at the end.
-- So 36 runs on three machines, and none failed. Four of the 18 with 4 cores took longer than the 15 seconds that C4 wants; none with one core did.
+- Run 51815696598, two more machines, the same settings. 4 cores: 13.3 to 15.1 and 12.7 to 14.0 seconds, approval 4.4 to 6.4 and 3.4 to 5.2. One core: 11.4 to 12.6 and 10.1 to 12.6, approval 3.2 to 4.6 and 3.3 to 4.5.
+- Run 51819620783, two more machines, with the server files after the partner's review. 4 cores: 15.2 to 16.4 and 13.0 to 16.0 seconds, approval 4.6 to 6.0 and 3.6 to 5.7. One core: 11.5 to 14.4 and 11.5 to 13.9, approval 3.5 to 4.9 and 2.8 to 4.7.
+- So 84 runs on seven machines, and none failed. 14 of the 42 with 4 cores took longer than the 15 seconds that C4 wants; none with one core did, the slowest with 0.6 seconds to spare.
 - Without #1093 on the same processor (run 51806186598): 31.2 and 31.5 seconds, 13.8 and 14.0, nobody at the end.
-- Three more jobs landed on an Intel Xeon 6973P-C, a 6975P-C and an AMD EPYC 9V74 and ended at once; they do not count.
+- Five more jobs landed on other processors (an Intel Xeon 6973P-C, a 6975P-C twice, an 8573C, an AMD EPYC 9V74) and ended at once; they do not count.
 - `t2d-standard-1` has a core of the same generation and clock. It looks fast enough, with little room; C4 on the real server decides.
 
 ## The second review (at f697c7b7a: PASS, five Low) and what came of it
 - **Forged addresses.** Only a finished connection puts an address onto the list of shares (`ct status assured`), and the total of 4,000 connections in the kernel is gone, because forged requests would have filled it. nginx bounds the total now: one worker with 8,000 places, for visitors and the service together. When they run out it ends the silent ones. What is left, somebody who forges a judge's own address, stands in part D of the runbook.
 - **The line that shuts an address out** asks for the address, so that it stays out of the list of past commands.
-- **`install.sh`** starts the front door also when its settings are the right ones already and it lies still.
+- **`install.sh`** starts the front door anew each time, so that an earlier run that ended in the middle leaves nothing behind.
 - **`demo-watch`** asks the service first, so a message that cannot be sent no longer keeps old words.
 - **"Stop now"** goes without a question for a password, names the box **Authorize**, and C7 lets everybody who may need it send it once.
 
@@ -84,6 +86,15 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 - Read differently: an owner of the project can make a budget for this one project (Google's page on budgets, read 2026-12-25). Both ways stand in P3.
 - Open: whether the account has an organisation (P4). The partner's side tells us.
 - 16 lines were broken on a copy. One change went unnoticed, the check for an empty project name; its test is there now and finds it.
+
+## The partner's review (at f697c7b7a: no Blocker, no High, three Medium, ten Low; RULES 42 PASS) and what came of it
+- **M1, connections that nobody finishes.** They fill no total any more, and the kernel forgets them early. The try asks for connections from forged addresses and in the name of a judge's address; with the settings as they were both tests fail. What is left stands in the last part of the runbook.
+- **M2, one address and the month.** One address gets 400 MB in 24 hours in the place of 2,000. The partner proposed 200. Against that: each page of the records reads all of the company's records again, so ten judges in one office can need more on a very busy day; the try measures such a day (DAYLOG). The runbook says what a judge sees when the month is used up, and what it costs to open again.
+- **M3, the watch.** A step that goes wrong keeps no later one from being done. The site closes before anything is written, so a full disk does not keep it open. A message that does not get out is tried again each minute. When the watch goes wrong or hangs, `demo-watch-failed.service` tells the owner, once an hour at most. With a full disk each minute would have been a new month; the month now stands in memory too.
+- **L1** the runbook asks everybody on the server, AI tools too, for `docker inspect --format`. **L2** "Stop now" switches the start at night off when somebody was in the program. **L3** see `install.sh` above. **L4** "New version" brings in new rules of the firewall. **L5** the firewall waits for the network and tries again. **L6** the front door may ask Google's name server over TCP too; the try prints which name server it used. **L7** C6 looks for an IPv6 address. **L8** "busy" and "closed" of the front door come in both languages, with two protecting headers. The page for a request that is too large stays nginx's own: no page of ours sends one. **L9** see the second review. **L10** the runbook says that the try does not start by itself.
+- **The runbook:** the price as agreed on #950, A2 after P2 without holding up part B, the demo branch as a start in the place of `main` (Eldon, #950), the roles of somebody who runs the server without being Owner, and curl and the Google Cloud CLI in the licence register.
+- **What no test held:** 21 changes of the partner went unnoticed. The unit tests now hold the times and rates of the front door, the redirect to https, each single empty secret, the rights of the files and the disk, the logs, the updates and the order of the firewall.
+- Not of this change: the sign-in page does not say that the plain address stands in the server's memory for up to 24 hours (partner, Low). Its text belongs to the screens.
 
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.

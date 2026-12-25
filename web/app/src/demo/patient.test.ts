@@ -1,8 +1,10 @@
 // WEB-062: a page that finds the online demo busy asks again by itself. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchReview, livePort } from '../approval/live';
+import { tryOrder } from '../approval/tryOrder';
 import { fetchDraft } from '../components/blueprint/LiveBlueprint';
 import { demoLeave, demoNext, demoSignIn, WAIT_MS } from './api';
+import { sendQuestion } from '../components/practice/AskPort';
 import { approveItems, readCompany } from './company';
 import { BUSY_GAPS, patientFetch } from './patient';
 
@@ -42,6 +44,8 @@ describe('a busy service', () => {
     ['the passcode', () => demoSignIn('x')],
     ['Start again', () => demoLeave('restart')],
     ['Sign out', () => demoLeave('sign-out')],
+    ['a question', () => sendQuestion({ question: 'waiting' }, 'en')],
+    ['a tried order', () => tryOrder(live, 'discount', '5')],
   ] as const)('%s: goes out once, and the page has its answer at once', async (_name, send) => {
     answers = [busy, () => new Response('{"ok":true}')];
     const said = await send();

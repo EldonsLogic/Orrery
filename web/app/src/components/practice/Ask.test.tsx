@@ -183,6 +183,57 @@ describe('what is sent', () => {
     expect([again.disabled, again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([false, 'true', true]);
   });
 
+  it('gives the answer the reading place only when the visitor has not moved on', async () => {
+    let open: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => (open = r))));
+    await mount();
+    const box = () => host.querySelector('input')!;
+    const answered = async () => {
+      await act(async () => open(new Response(JSON.stringify(fixture.sales))));
+      await settle();
+    };
+    box().focus();
+    await ask('sales this month'); // sent with Enter: the box still has the focus and nothing more is typed
+    await answered();
+    expect(document.activeElement).toBe(card().querySelector('h2'));
+
+    box().focus();
+    await ask('sales this month');
+    await type('who owes us'); // the next question is on its way
+    await answered();
+    expect([document.activeElement === box(), box().value]).toEqual([true, 'who owes us']);
+
+    const send = button(messages.en.practiceAsk.send);
+    send.focus();
+    await act(async () => send.click());
+    box().focus(); // went to the box, no key yet
+    await answered();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it.each([
+    [429, { error: { code: 'daily_limit' } }, 'dailyLimit'],
+    [409, { error: { code: 'not_approved' } }, 'notApproved'],
+  ] as const)('keeps a reading place when "Try again" ends in an answer without that button (%s)', async (status, body, words) => {
+    serve(500, {});
+    await mount();
+    await ask('sales');
+    const again = button(messages.en.practiceAsk.retry);
+    again.focus();
+    serve(status, body);
+    await act(async () => again.click());
+    await settle();
+    expect(host.textContent).toContain(messages.en.practiceAsk[words]);
+    expect(again.isConnected).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('h1'));
+
+    host.querySelector('input')!.focus(); // somebody who went on typing keeps the box
+    serve(200, fixture.sales);
+    await type('sales');
+    await press(messages.en.practiceAsk.send);
+    expect(host.querySelector('[data-figure]')).not.toBeNull();
+  });
+
   it('shows six questions first and all of them on request', async () => {
     serve(200, fixture.sales);
     await mount();

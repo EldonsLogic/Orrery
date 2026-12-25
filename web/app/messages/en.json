@@ -3314,13 +3314,14 @@
       "error": "That did not work. Wait a few seconds, then try again."
     },
     "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
+    "draft": "You can approve it as a draft now, then try it with made-up figures.",
     "loading": "Opening the demo",
     "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
     "chat": {
       "title": "Tell me about the company",
       "intro": "Describe a made-up trading company in your own words: where it is, how many branches, who approves what.",
       "example": "Use the sample company",
-      "exampleText": "We're Al Noor Trading in Dubai, with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days.",
+      "exampleText": "We're Al Noor Trading in Dubai, a wholesale company with two branches and 40 people. Any sales order above 75,000 needs my approval, I'm the owner. Customers pay within 45 days. We keep a minimum stock for each item and want a warning when one runs short. We are registered for VAT.",
       "older": "The latest 100 messages are shown, or fewer when they are long. What you said before them still counts.",
       "hidden": "[hidden]",
       "error": {
@@ -3882,6 +3883,7 @@
     "example": "Distribution",
     "text": "Part of a name",
     "role": "Search as",
+    "as": "Search as {role}",
     "roleNote": "This role sees only what your plan allows.",
     "send": "Search",
     "sees": "What this role may find here",

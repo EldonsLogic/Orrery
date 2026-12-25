@@ -5,9 +5,9 @@ import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { onlineDemo } from '../lib/live';
 
-const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice', 'approvals', 'users', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls', 'tools', 'search', 'accountant'] as const;
+const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice', 'approvals', 'reminders', 'ask', 'users', 'accountant', 'tools', 'search', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'] as const;
 /** Pages of the online judge demo alone (WEB-062). In every other build their addresses are not found, and are not named. */
-const DEMO_ONLY: ReadonlyArray<string> = ['practice', 'approvals', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'];
+const DEMO_ONLY: ReadonlyArray<string> = ['practice', 'approvals', 'reminders', 'ask', 'accountant', 'tools', 'search', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'];
 
 /** Page title with the product name isolated (U+2068 FSI ... U+2069 PDI), the plain-text form of <bdi>, so the Latin name never reorders an Arabic title. */
 export const composeTitle = (page: string | null, name: string): string => {
@@ -22,6 +22,8 @@ export function RouteTitle() {
   const own: Partial<Record<(typeof ROUTES)[number], string>> = {
     practice: useTranslations('practice')('title'),
     approvals: useTranslations('approvals')('title'),
+    reminders: useTranslations('practiceReminders')('title'),
+    ask: useTranslations('practiceAsk')('title'),
     users: useTranslations('settingsUsers')('title'),
     notifications: useTranslations('demoNotifications')('title'),
     sampleDocuments: useTranslations('demoDocuments')('title'),

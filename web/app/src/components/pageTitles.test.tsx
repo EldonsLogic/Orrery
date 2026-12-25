@@ -35,7 +35,7 @@ const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
 describe('page title', () => {
   it('names no page of the demo in any other build, where these addresses are not found', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
-    for (const [url, title] of [...['/practice/', '/approvals/', '/notifications/', '/documents/', '/files/', '/connections/', '/memory/'].map((u) => [u, null] as const), ['/console/controls/', messages.en.pwa.pageTitle.console], ['/settings/users/', messages.en.settingsUsers.title], ['/home/', messages.en.pwa.pageTitle.home]] as const) {
+    for (const [url, title] of [...['/practice/', '/approvals/', '/reminders/', '/ask/', '/accountant/', '/tools/', '/search/', '/notifications/', '/documents/', '/files/', '/connections/', '/memory/'].map((u) => [u, null] as const), ['/console/controls/', messages.en.pwa.pageTitle.console], ['/settings/users/', messages.en.settingsUsers.title], ['/home/', messages.en.pwa.pageTitle.home]] as const) {
       path.now = url;
       await mount(<RouteTitle />, 'en');
       expect(document.title, url).toBe(composeTitle(title, messages.en.pwa.name));
@@ -60,7 +60,7 @@ describe('page title', () => {
       root = null;
     }
   });
-  it.each([['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers'], ['/notifications/', 'demoNotifications'], ['/documents/', 'demoDocuments'], ['/files/', 'demoFiles'], ['/connections/', 'demoConnections'], ['/memory/', 'demoMemory'], ['/console/controls/', 'demoControls']] as const)('names %s by its own words', async (url, block) => {
+  it.each([['/ask/', 'practiceAsk'], ['/reminders/', 'practiceReminders'], ['/approvals/', 'approvals'], ['/practice/', 'practice'], ['/settings/users/', 'settingsUsers'], ['/notifications/', 'demoNotifications'], ['/documents/', 'demoDocuments'], ['/files/', 'demoFiles'], ['/connections/', 'demoConnections'], ['/memory/', 'demoMemory'], ['/console/controls/', 'demoControls']] as const)('names %s by its own words', async (url, block) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;
       await mount(<RouteTitle />, locale);
@@ -69,7 +69,7 @@ describe('page title', () => {
       root = null;
     }
   });
-  it.each([['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/settings/branding/', 'branding'], ['/settings/documents/', 'documents']] as const)('names %s', async (url, route) => {
+  it.each([['/accountant/', 'accountant'], ['/tools/', 'tools'], ['/search/', 'search'], ['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/settings/branding/', 'branding'], ['/settings/documents/', 'documents']] as const)('names %s', async (url, route) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;
       await mount(<RouteTitle />, locale);

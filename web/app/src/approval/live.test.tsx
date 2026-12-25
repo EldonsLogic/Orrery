@@ -211,6 +211,7 @@ describe('approval page in live mode', () => {
       const { m } = await send('OA-005', () => new Response(JSON.stringify({ status: 'review', view: approvedView })));
       expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
       expect(host!.textContent).not.toContain(m.error['OA-005']);
+      expect(host!.textContent).toContain(m.try.title);
       expect(document.activeElement).toBe(host!.querySelector('h1'));
     });
     it.each([
@@ -344,13 +345,13 @@ describe('approval page in live mode', () => {
 
   describe('the parts of the online demo', () => {
     /** The plan from the local host or the online demo, which also has a test phone and a next step. */
-    async function show(view: unknown, online: boolean) {
+    async function show(view: unknown, online: boolean, locale: 'ar' | 'en' = 'en') {
       vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', online ? '1' : '');
       const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(
         url.endsWith('/demo/next') ? { next: ['practice'] } : url.endsWith('/demo/phone') ? { code: '123456', seconds: 30 } : { status: 'review', view },
       )));
       vi.stubGlobal('fetch', fetch);
-      await mount();
+      await mount(locale);
       return () => fetch.mock.calls.map(([url]) => url).filter((url) => url.includes('/v1/demo/'));
     }
     it.each([true, false])('shows the test phone with the code field only in the online demo (online: %s)', async (online) => {
@@ -360,6 +361,20 @@ describe('approval page in live mode', () => {
       expect(host!.querySelector('#oa-step-up-code')).not.toBeNull();
       expect(host!.querySelector('#test-phone-title') !== null).toBe(online);
       expect(asked()).toEqual(online ? ['/v1/demo/phone'] : []);
+    });
+    it.each([['en', true], ['ar', true], ['en', false]] as const)('says at once what a judge can do with a plan that cannot go live yet, in the online demo only (%s, online: %s)', async (locale, online) => {
+      const m = messages[locale];
+      const sections = fixtureReview.sections.map((x) => (x.id === 'gaps' ? { ...x, blocksProductionKey: 'oa.gaps.blocks_production' } : x));
+      await show({ ...fixtureReview, sections }, online, locale);
+      const glance = host!.querySelector('section[aria-labelledby="oa-glance"]')!.textContent!;
+      const gaps = host!.querySelector('section[aria-labelledby="oa-gaps"] [role="note"]')!.textContent!;
+      expect(glance.includes(m.ownerApproval.gaps.blocks_production_short + m.demo.draft)).toBe(online); // nothing between them
+      expect(gaps).toBe(m.ownerApproval.gaps.blocks_production + (online ? m.demo.draft : ''));
+      expect(glance).toContain(m.ownerApproval.gaps.blocks_production_short);
+    });
+    it('does not say it of an approved plan', async () => {
+      await show(approvedView, true);
+      expect(host!.textContent).not.toContain(messages.en.demo.draft);
     });
     it.each([true, false])('shows the way on from an approved plan only in the online demo (online: %s)', async (online) => {
       const asked = await show(approvedView, online);

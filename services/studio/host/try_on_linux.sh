@@ -14,6 +14,7 @@ WORDS="a word of a judge that belongs in no log"  # as in try_parts.py
 failed=0
 umask 077
 
+trap 'rm -f "$WORK/sampling" "$WORK/early"' EXIT  # what runs beside this ends with it
 die() { echo "STOP: $1" >&2; exit 1; }
 say() { printf '\n== %s\n' "$1"; }
 proof() {  # proof "what it shows" command...
@@ -234,6 +235,18 @@ limits() {
     && [ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Memory}} {{.HostConfig.NetworkMode}} {{.Config.Image}}' demo)" = "true 2147483648 demo-net $IMAGE" ]
 }
 proof "it runs as user 10001 without any right, read-only, with 2 GB, in its own network, from the pinned image" limits
+
+five_points() {  # the lines of the runbook's C11 that the server itself can answer
+  grep -h Forwarded /etc/demo/settings /etc/nginx/nginx.conf; findmnt -no SOURCE,TARGET -T /data/demo.sqlite; grep underscores /etc/nginx/nginx.conf
+  docker exec demo python -c "from importlib.metadata import version as v; print('gunicorn', v('gunicorn'))"
+}
+as_written() {
+  five_points | tee "$WORK/five"; local x
+  for x in 'DEMO_IP_HEADER=X-Forwarded-For' 'proxy_set_header X-Forwarded-For $remote_addr;' "$(readlink -f "$DISK") */data" 'underscores_in_headers off;' "gunicorn $(sed -n 's/^gunicorn==\([^ ]*\).*/\1/p' "$REPO/services/studio/requirements-online.txt")\$"; do
+    grep -q -- "$x" "$WORK/five" || { echo "missing: $x"; return 1; }
+  done
+}
+proof "the partner's points (runbook, C11): the header, the disk, the underscores, the pinned gunicorn" as_written
 
 say "The front door"
 nginx_files() { find /var/lib/nginx/body /var/lib/nginx/proxy -printf '%p %T@\n' | sort; }

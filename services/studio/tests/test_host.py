@@ -81,8 +81,8 @@ def test_there_is_one_instance():
 
 def test_the_visitors_address_comes_from_the_connection_only():
     assert re.findall(r"X-Forwarded-For\s+(.*?);", FRONT) == ["$remote_addr"]
-    assert not re.search(r"proxy_add_x_forwarded_for|real_ip|set_real_ip_from|underscores_in_headers|ignore_invalid_headers|proxy_protocol|http_x_", FRONT, re.I)
-    assert "DEMO_IP_HEADER=X-Forwarded-For\\n" in read("install.sh")
+    assert not re.search(r"proxy_add_x_forwarded_for|real_ip|set_real_ip_from|underscores_in_headers on|ignore_invalid_headers|proxy_protocol|http_x_", FRONT, re.I)
+    assert "DEMO_IP_HEADER=X-Forwarded-For\\n" in read("install.sh") and FRONT.count("underscores_in_headers off;") == 1
     for block in re.findall(r"location [^{]*\{([^}]*)\}", FRONT):  # a header set in a block would replace all of those above it
         assert "proxy_set_header" not in block
 
@@ -276,7 +276,7 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert start(f"{now} 7000\n") == 7000 and server.called("nft").count("nft -f -") == 1
     assert start("2000-01 7000\n") == start("") == 0
     rules = (server.root / "rules").read_text()
-    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop }', rules, re.S)
+    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop; }', rules, re.S)
     out = [x.strip() for x in re.search(r"chain leaving \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
     assert out == ["type filter hook output priority 0; policy accept;", 'oifname { "lo", "demo0" } accept',  # what stays on the server
                    'tcp sport { 80, 443 } add @visitors { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
@@ -390,6 +390,8 @@ def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
     for block in blocks:
         ran = subprocess.run(["bash", "-n"], input=block, capture_output=True, text=True)
         assert ran.returncode == 0 and not ran.stderr, block
+    pinned = re.search(r"^gunicorn==(\S+)", (STUDIO / "requirements-online.txt").read_text(encoding="utf-8"), re.M)[1]
+    assert f"`gunicorn {pinned}`" in text
     assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text)
 
 

@@ -21,7 +21,7 @@ table inet demo {
   quota sent { over 200000 mbytes used $(sed -n "s/^$(TZ=UTC+9 date +%Y-%m) //p" /var/lib/demo/sent 2>/dev/null | grep . || echo 0) bytes }
   counter refused { }
   set visitors { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }
-  chain monthly { quota name "sent" drop }
+  chain monthly { quota name "sent" drop; }
   chain leaving {
     type filter hook output priority 0; policy accept;
     oifname { "lo", "demo0" } accept

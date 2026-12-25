@@ -59,6 +59,12 @@ export function RoleSearch() {
   const [answer, setAnswer] = useState<Loaded<Found> | null>(null);
   const asking = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // A new language can change the words searched: what was found for the old ones does not stand under them.
+  const [drawn, setDrawn] = useState(example);
+  if (drawn !== example) {
+    setDrawn(example);
+    setAnswer(null);
+  }
   // Only the search's own refusal is about the words or the role; a busy service or a refused plan is not the visitor's fault.
   const wrong = answer?.kind === 'refused' && answer.code === 'PRACTICE-SEARCH' ? answer : null;
 

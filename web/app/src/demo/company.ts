@@ -23,6 +23,7 @@ export async function ask<T>(path: string, init: RequestInit, read: (body: unkno
   const limit = new AbortController();
   const stop = () => limit.abort();
   init.signal?.addEventListener('abort', stop, { once: true });
+  if (init.signal?.aborted) stop(); // no event comes for a signal that is already aborted
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Each try, and each wait for a busy service, has the whole time: together they do not use it up.
   const arm = () => {
@@ -44,6 +45,7 @@ export async function ask<T>(path: string, init: RequestInit, read: (body: unkno
     return { kind: 'error' };
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener('abort', stop);
   }
 }
 

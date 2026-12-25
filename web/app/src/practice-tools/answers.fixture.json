@@ -60,6 +60,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -78,6 +79,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -96,6 +98,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        3,
@@ -112,6 +115,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -129,6 +133,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -147,6 +152,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -173,6 +179,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -190,6 +197,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -207,6 +215,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        5
@@ -222,6 +231,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -238,6 +248,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -254,6 +265,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -270,6 +282,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -294,6 +307,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -314,6 +328,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -334,6 +349,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0
       ],
@@ -348,6 +364,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -364,6 +381,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1
@@ -387,6 +405,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -405,6 +424,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -423,6 +443,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0
       ],
@@ -437,6 +458,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1
@@ -452,6 +474,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1
@@ -475,6 +498,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -493,6 +517,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -511,6 +536,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        3,
        4
@@ -526,6 +552,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -542,6 +569,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        3,
        4
@@ -557,6 +585,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        3,
        4
@@ -580,6 +609,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -599,6 +629,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -618,6 +649,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        3,
@@ -634,6 +666,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -651,6 +684,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -668,6 +702,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": true,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -768,6 +803,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -787,6 +823,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -806,6 +843,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        6
       ],
@@ -820,6 +858,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -836,6 +875,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        6
       ],
@@ -850,6 +890,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        6
       ],
@@ -872,6 +913,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -890,6 +932,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -908,6 +951,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2
       ],
@@ -922,6 +966,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2
       ],
@@ -936,6 +981,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -953,6 +999,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        2
       ],
@@ -982,6 +1029,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1
@@ -997,6 +1045,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        2
       ],
@@ -1019,6 +1068,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1037,6 +1087,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1055,6 +1106,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        3,
        4
@@ -1070,6 +1122,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2,
        4
@@ -1085,6 +1138,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1102,6 +1156,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        4
       ],
@@ -1126,6 +1181,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1144,6 +1200,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1162,6 +1219,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        5
@@ -1177,6 +1235,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -1194,6 +1253,7 @@
       "level": 1,
       "assistant": "does",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1210,6 +1270,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": true,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1296,6 +1357,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1314,6 +1376,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1332,6 +1395,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        6
       ],
@@ -1346,6 +1410,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1,
@@ -1362,6 +1427,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        6
       ],
@@ -1376,6 +1442,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        6
       ],
@@ -1398,6 +1465,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1415,6 +1483,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1432,6 +1501,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2
       ],
@@ -1446,6 +1516,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2
       ],
@@ -1460,6 +1531,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1476,6 +1548,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        2
       ],
@@ -1498,6 +1571,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1514,6 +1588,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1530,6 +1605,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2
       ],
@@ -1544,6 +1620,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        2
       ],
@@ -1558,6 +1635,7 @@
       "level": 2,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1574,6 +1652,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        2
       ],
@@ -1596,6 +1675,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1614,6 +1694,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1632,6 +1713,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        6
       ],
@@ -1646,6 +1728,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        0,
        1
@@ -1661,6 +1744,7 @@
       "level": 1,
       "assistant": "asks",
       "conditional": false,
+      "notAsked": true,
       "roles": [
        6
       ],
@@ -1675,6 +1759,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        6
       ],
@@ -1689,6 +1774,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        6
       ],
@@ -1711,6 +1797,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1727,6 +1814,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1747,6 +1835,7 @@
       "level": 0,
       "assistant": "reads",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1767,6 +1856,7 @@
       "level": 3,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0,
        1,
@@ -1783,6 +1873,7 @@
       "level": 4,
       "assistant": "never",
       "conditional": false,
+      "notAsked": false,
       "roles": [
        0
       ],

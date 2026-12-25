@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from services.operate.toolapi.policy import VERB_LABELS
 
-from .build import STAND_IN, PracticeError, check_plan, checked_output, make_tools
+from . import approved_plan
+from .build import STAND_IN, checked_output, make_tools
 
 COMPANY = {"en": "The whole company", "ar": "الشركة كلها"}
 STATUS = {"en": "Change its status", "ar": "تغيير حالته"}   # an action with several moves; the moves are named below it
@@ -13,14 +14,6 @@ STATUS = {"en": "Change its status", "ar": "تغيير حالته"}   # an actio
 CONFIRM = {"en": "Confirm", "ar": "تأكيد"}
 PLAIN = {"blueprint.propose_change": {"en": "Propose a change to the plan", "ar": "اقتراح تعديل على الخطة"},
          "metric.query": {"en": "Look up a figure", "ar": "الاطلاع على رقم"}}
-
-
-def approved_plan(blueprint: dict, approved_digest: str) -> dict:
-    """The plan, when it is the one the owner approved. Raises PracticeError."""
-    plan, digest = check_plan(blueprint)
-    if digest != approved_digest:
-        raise PracticeError("PRACTICE-PLAN", "plan: not the approved one")
-    return plan
 
 
 def company_name(plan: dict) -> dict:
@@ -48,7 +41,7 @@ def _assistant(tool: dict, level: int) -> str:
 
 def tool_rows(blueprint: dict, *, approved_digest: str) -> dict:
     """`approved_digest` is the digest of the plan the owner approved. Roles are positions in `roles`. Raises PracticeError."""
-    plan = approved_plan(blueprint, approved_digest)
+    plan, _ = approved_plan(blueprint, approved_digest)
     tools = make_tools(plan)["tools"]
     used = {r for t in tools for r in t["requires"]["roles"] + t["approval"]["approver_roles"]}
     roles = [r for r in plan["roles"] if r["id"] in used]
@@ -61,6 +54,8 @@ def tool_rows(blueprint: dict, *, approved_digest: str) -> dict:
         usable += assistant != "never"
         found.setdefault(t["entity"], []).append({
             "label": _label(t), "level": level, "assistant": assistant, "conditional": t["approval"]["conditional"],
+            # A yes the plan asks for and the runtime does not read yet (OPR-004): at R1 it would run without it.
+            "notAsked": assistant == "asks" and level == 1,
             "roles": sorted(place[r] for r in t["requires"]["roles"]), "approvers": sorted(place[r] for r in t["approval"]["approver_roles"]),
             "moves": [{"label": m["labels"], "person": not m["agent_creatable"]} for m in moves] if len(moves) > 1 else []})
     types = [(e["id"], e["labels"]) for e in plan["entities"]] + [(None, COMPANY)]

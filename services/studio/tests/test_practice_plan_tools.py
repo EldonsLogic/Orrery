@@ -18,11 +18,11 @@ from test_practice_records import COUNTRIES, PLANS, changed, company_records
 from services.studio.practice import PracticeError
 from services.studio.practice.accountant import accountant_rows
 from services.studio.practice.build import make_tools
-from services.studio.practice.find import find
+from services.studio.practice.find import _names_only, find
 from services.discovery.accountant_view import build_review
 from services.operate.toolapi.generate import generate_tool_api
 from services.studio.practice import practise
-from services.studio.practice.tool_list import tool_rows
+from services.studio.practice.tool_list import _assistant, tool_rows
 from services.studio.server import ENGINE_NAME
 from runtime.allowlist import resolve_allowlist
 
@@ -76,7 +76,7 @@ def test_the_digest_of_the_approval_has_no_default(ask):
 
 
 KEYS = {"standIn", "realSystemBuilt", "company", "en", "ar", "roles", "total", "assistant", "levels", "types", "label", "actions", "level", "approvers",
-        "conditional", "moves", "person", "role", "sees", "hits", "kind", "type", "id", "name", "matched", "sections", "title", "text", "rows", "value",
+        "notAsked", "conditional", "moves", "person", "role", "sees", "hits", "kind", "type", "id", "name", "matched", "sections", "title", "text", "rows", "value",
         "note", "rules", "applies", "when", "steps", "mode", "hours", "then"}
 INSIDE = re.compile(r"^[a-z]+(_[a-z0-9]+)+$|\b[a-z_]{2,}\.[a-z_]{2,}\b|\bR[0-4]\b|[0-9a-f]{32}|schema|digest|tenant|judge", re.IGNORECASE)
 
@@ -181,7 +181,7 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
     made = make_tools(bp)["tools"]
     allow = resolve_allowlist(made, [r["id"] for r in bp["roles"]])
     types = {e["id"]: e["labels"]["en"] for e in bp["entities"]} | {None: "The whole company"}
-    expected, unread = Counter(), 0
+    expected, unread, told = Counter(), 0, Counter()
     for t in made:
         calls = [{"transition_id": m["id"]} for m in t.get("transitions", [])] or [{}]
         kinds = {allow.classify(t["name"], args, False).kind for args in calls}
@@ -194,12 +194,17 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
             state = "asks"
         elif t["approval"]["agent_required"]:
             state, unread = "asks", unread + 1   # KNOWN_DIFFERENCE
+            told[types[t["entity"]], int(t["risk_class"][1])] += 1
+            # what the page says of these: the runtime asks only after it has read a record or a document
+            assert {allow.classify(t["name"], args, True).kind for args in calls} == {"propose"}, t["name"]
         else:
             state = "does"
         expected[types[t["entity"]], int(t["risk_class"][1]), state] += 1
     out = tools(bp)
     assert Counter((t["label"]["en"], a["level"], a["assistant"]) for t in out["types"] for a in t["actions"]) == expected
     assert out["assistant"] == len(allow.menu)
+    # the page marks exactly the actions whose yes the runtime does not ask for yet
+    assert Counter((t["label"]["en"], a["level"]) for t in out["types"] for a in t["actions"] if a["notAsked"]) == told
     assert unread, f"the runtime now reads {KNOWN_DIFFERENCE}: take the exception out of this test"
 
 
@@ -280,6 +285,48 @@ def test_a_hidden_or_sensitive_field_is_never_in_a_hit():
     assert search("CUST-005", bp=hidden, records=shown)["hits"] == []   # a customer whose name is hidden is not listed at all
 
 
+@pytest.mark.parametrize("mark", [{"standIn": False}, {"standIn": None}, {"standIn": 1}, {"realSystemBuilt": True}, {"realSystemBuilt": None}])
+def test_records_that_are_not_a_stand_in_are_not_searched(mark):
+    records = company_records(UAE, sample_month(UAE))
+    with pytest.raises(PracticeError) as e:
+        search("sugar", records={**records, **mark})
+    assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "records: not a stand-in")
+
+
+@pytest.mark.parametrize("broken", [lambda r: None, lambda r: [], lambda r: {**r, "rows": None}, lambda r: {**r, "rows": {"customer": [{}]}},
+                                    lambda r: {**r, "rows": {"customer": [{"id": "C-1", "customer_name": "sugar"}]}}])
+def test_records_of_a_wrong_shape_are_refused_in_plain_words(broken):
+    with pytest.raises(PracticeError) as e:
+        find(UAE, broken(company_records(UAE, sample_month(UAE))), role="owner", text="sugar", approved_digest=digest_of(UAE))
+    assert e.value.code == "PRACTICE-PLAN"
+
+
+def test_a_name_is_shown_as_the_search_read_it_without_hidden_controls():
+    records = company_records(UAE, sample_month(UAE))
+    records["rows"]["customer"][0]["customer_name"] = {"en": "Sug\u202ear Han\u200bd", "ar": "سكر\u2066"}
+    assert search("sugar han", records=records)["hits"][0]["name"] == {"en": "Sugar Hand", "ar": "سكر"}
+
+
+def test_the_digest_of_the_approval_is_compared_in_one_place():
+    class Like(str):
+        pass
+
+    with pytest.raises(PracticeError):   # only a plain text is a digest, as in the rest of this package
+        tool_rows(UAE, approved_digest=Like(digest_of(UAE)))
+
+
+def test_the_name_is_the_only_field_left_to_search_and_the_tool_itself_is_not_changed():
+    field = {"enum": ["customer_name", "phone", "vat_number"]}
+    tools = [{"name": "customer.list", "input_schema": {"properties": {"filter": {"items": {"properties": {"field": field}}}}}}]
+    assert _names_only(tools)[0]["input_schema"]["properties"]["filter"]["items"]["properties"]["field"]["enum"] == ["customer_name"]
+    assert field["enum"] == ["customer_name", "phone", "vat_number"]
+
+
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_an_action_the_assistant_may_not_start_is_a_persons_at_every_level(level):
+    assert _assistant({"agent_creatable": False, "approval": {"agent_required": False}}, level) == "never"
+
+
 def test_only_names_are_searched():
     """The box says "Part of a name": no code, phone, e-mail, VAT number, city, rate or level of a record finds it."""
     records = company_records(UAE, sample_month(UAE))
@@ -336,7 +383,7 @@ def test_an_odd_text_is_a_plain_refusal_or_an_answer(monkeypatch):
     assert len(search("sugar" + " " * 90, records=records)["hits"]) == 1   # spaces around it do not count
     # the plan stays the same: it is checked and its tools are made once
     monkeypatch.setitem(find.__globals__, "make_tools", lambda _, made=make_tools(UAE): made)
-    monkeypatch.setitem(find.__globals__, "approved_plan", lambda *_: UAE)
+    monkeypatch.setitem(find.__globals__, "approved_plan", lambda *_: (UAE, ""))
     refused, digest = 0, digest_of(UAE)
     for _ in range(1000):
         try:

@@ -28,6 +28,10 @@ class StoreUnavailable(Exception):
     """The store cannot be read or written. The caller runs nothing."""
 
 
+class DamagedRow(StoreUnavailable):
+    """One row does not hold what a row of its kind holds. Its company runs nothing, the others go on."""
+
+
 @dataclass(frozen=True)
 class Schedule:
     id: str
@@ -62,6 +66,7 @@ class LostRun:
 
 
 _COLS = tuple(f.name for f in fields(Schedule))
+_INTS = ("cadence_s", "start_at", "run_cap", "period_s", "period_cap", "version", "active")
 _ROW = ", ".join(_COLS) + ", last_slot, claimed_at, fails"
 MIGRATIONS = (                                                    # forward only: add one, never change one
     ("CREATE TABLE schedule (id TEXT NOT NULL, tenant_id TEXT NOT NULL, owner_id TEXT NOT NULL, agent_role TEXT NOT NULL, "
@@ -130,6 +135,7 @@ class ScheduleStore:
     def tx(self, write: bool = True, *, any_format: bool = False):
         """One transaction: kept when the block ends, undone when it raises. Never one inside another."""
         c = self._enter()
+        c.text_factory = _text
         try:
             if self._shared is None:
                 c.execute("PRAGMA synchronous=FULL")              # what is kept survives a power cut
@@ -171,10 +177,38 @@ class ScheduleStore:
             db.c.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
 
 
+def _text(raw: bytes):
+    """A text that is not UTF-8 stays bytes: it is found out where its row is read, and the other rows are read."""
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        return raw
+
+
+def _json_list(text, kinds: tuple) -> list | None:
+    try:
+        found = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    return found if isinstance(found, list) and all(type(v) in kinds for v in found) else None
+
+
 def _kept(row) -> Kept:
-    values = dict(zip(_COLS, row))
-    return Kept(Schedule(**values | {"tools": tuple(json.loads(values["tools"])), "active": bool(values["active"])}),
-                *row[len(_COLS):])
+    """Checked by type: SQLite keeps any value in any column, and one that does not fit would end the tick for all."""
+    values, (last_slot, claimed_at, fails) = dict(zip(_COLS, row)), row[len(_COLS):]
+    tools = _json_list(values["tools"], (str,))
+    if not (tools is not None and all(type(values[c]) is str for c in ("id", "tenant_id", "owner_id", "agent_role"))
+            and all(type(v) is int for v in (last_slot, fails, *(values[c] for c in _INTS))) and values["cadence_s"] > 0
+            and type(claimed_at) in (int, float, type(None))):
+        raise DamagedRow("a damaged schedule")
+    return Kept(Schedule(**values | {"tools": tuple(tools), "active": bool(values["active"])}), last_slot, claimed_at, fails)
+
+
+def _whole(total) -> int:
+    """SQLite's sum is no whole number as soon as one row is not one."""
+    if type(total) is not int:
+        raise DamagedRow("a damaged amount")
+    return total
 
 
 class Tx:
@@ -218,22 +252,23 @@ class Tx:
     def window(self, tenant_id: str, owner_id: str) -> int | None:
         row = self.c.execute("SELECT window_s FROM owner_window WHERE tenant_id=? AND owner_id=?",
                              (tenant_id, owner_id)).fetchone()
-        return row and row[0]
+        return row and _whole(row[0])
 
     def set_window(self, tenant_id: str, owner_id: str, window_s: int) -> None:
         self.c.execute("INSERT INTO owner_window VALUES (?,?,?) ON CONFLICT (tenant_id, owner_id) "
                        "DO UPDATE SET window_s=excluded.window_s", (tenant_id, owner_id, window_s))
 
-    def spent(self, tenant_id: str, owner_id: str, now: float | None) -> int:
+    def spent(self, tenant_id: str, owner_id: str, now: float | None, at_least_s: int = 0) -> int:
+        """Over the owner's window, or over `at_least_s` when that is longer."""
         if now is None:
             return 0
-        since = now - (self.window(tenant_id, owner_id) or MAX_PERIOD_S)
-        return self.c.execute("SELECT COALESCE(SUM(cost), 0) FROM spend WHERE tenant_id=? AND owner_id=? AND at>?",
-                              (tenant_id, owner_id, since)).fetchone()[0]
+        since = now - max(self.window(tenant_id, owner_id) or MAX_PERIOD_S, at_least_s)
+        return _whole(self.c.execute("SELECT COALESCE(SUM(cost), 0) FROM spend WHERE tenant_id=? AND owner_id=? AND at>?",
+                                     (tenant_id, owner_id, since)).fetchone()[0])
 
     def held(self, tenant_id: str, owner_id: str) -> int:
-        return self.c.execute("SELECT COALESCE(SUM(held), 0) FROM open_run WHERE tenant_id=? AND owner_id=?",
-                              (tenant_id, owner_id)).fetchone()[0]
+        return _whole(self.c.execute("SELECT COALESCE(SUM(held), 0) FROM open_run WHERE tenant_id=? AND owner_id=?",
+                                     (tenant_id, owner_id)).fetchone()[0])
 
     def spend_not_after(self, tenant_id: str, owner_id: str, now: float) -> None:
         """Rows dated ahead of `now` count from now on, for one more window and not for ever."""
@@ -285,6 +320,7 @@ class Tx:
                              (tenant_id, notice_id, now)).fetchone()
         if row is None:
             return None
+        _whole(row[-1])
         self.c.execute("UPDATE notice SET attempts=attempts+1, due=? WHERE tenant_id=? AND notice_id=?",
                        (now + wait(row[-1]), tenant_id, notice_id))
         return row[:-1], row[-1]
@@ -315,14 +351,24 @@ class Tx:
     # -- the platform's clock: one for all tenants --------------------------------------------------------------------
     def clock(self) -> tuple:
         """(the last accepted reading or None, the readings in a row that were earlier than it)."""
-        last, backward = self.c.execute("SELECT last, backward FROM clock /* ALL_TENANTS */").fetchone()
-        return last, json.loads(backward)
+        last, text = self.c.execute("SELECT last, backward FROM clock /* ALL_TENANTS */").fetchone() or (None, "")
+        backward = _json_list(text, (int, float))
+        if backward is None or type(last) not in (int, float, type(None)):
+            raise StoreUnavailable("the clock of all companies is damaged")
+        return last, backward
 
     def set_clock(self, last: float | None, backward: list) -> None:
         self.c.execute("UPDATE clock SET last=?, backward=? /* ALL_TENANTS */", (last, json.dumps(backward)))
 
-    def active(self) -> list:
-        return [_kept(r) for r in self.c.execute(f"SELECT {_ROW} FROM schedule WHERE active=1 ORDER BY rowid /* ALL_TENANTS */")]
+    def active(self) -> tuple:
+        """(the schedules that are on, {company: id of one of them that cannot be read})."""
+        good, damaged = [], {}
+        for row in self.c.execute(f"SELECT {_ROW} FROM schedule WHERE active=1 ORDER BY rowid /* ALL_TENANTS */"):
+            try:
+                good.append(_kept(row))
+            except DamagedRow:
+                damaged[row[_COLS.index("tenant_id")]] = row[_COLS.index("id")]
+        return good, damaged
 
     def due_notices(self, now: float) -> list:
         """One of each tenant first, then their second ones; a notice that failed before comes after a new one."""
@@ -342,25 +388,33 @@ class Tx:
         """The clock is consistently earlier: slot marks only ever rise to `now`, and no open run and no notice waits
         longer than `until`. Spend rows stay as they are, so one ahead of now keeps counting."""
         self.c.execute("UPDATE schedule SET last_slot=MAX(last_slot, CAST(? - start_at AS INTEGER) / cadence_s) "
-                       "WHERE ? >= start_at /* ALL_TENANTS */", (now, now))
+                       "WHERE ? >= start_at AND typeof(cadence_s)='integer' AND cadence_s>0 /* ALL_TENANTS */", (now, now))
         self.c.execute("UPDATE open_run SET until=? WHERE until>? /* ALL_TENANTS */", (until, until))
         self.c.execute("UPDATE notice SET due=? WHERE due>? /* ALL_TENANTS */", (until, until))
 
-    def take_lost(self, now: float, grace: float, mine) -> list:
+    def take_lost(self, now: float, grace: float, mine) -> tuple:
         """Runs whose worker is gone: nobody settled them by `until`. Each costs its whole hold, dated at its deadline,
         and stays open until its end is audited (`forget_run`); a worker that stops before that leaves it to the next
-        one, `grace` seconds later."""
+        one, `grace` seconds later. Second: {company: schedule id} of runs that cannot be read. Nothing is guessed about
+        them, and they stay open."""
         found = self.c.execute("SELECT tenant_id, run_id, schedule_id, owner_id, version, slot, held, until FROM open_run "
                                "WHERE until<? ORDER BY rowid /* ALL_TENANTS */", (now,)).fetchall()
-        out = []
+        out, damaged = [], {}
         for tenant_id, run_id, schedule_id, owner_id, version, slot, held, until in found:
             if (tenant_id, run_id) in mine:                       # open in this very process: not lost
+                continue
+            try:
+                kept = self.get(tenant_id, schedule_id)
+            except DamagedRow:
+                kept = None
+            if kept is None or kept.sch.owner_id != owner_id or any(type(v) is not int for v in (version, slot, held)):
+                damaged[tenant_id] = schedule_id
                 continue
             if held:
                 self._book(tenant_id, owner_id, run_id, until - grace, held)
             self.c.execute("UPDATE open_run SET held=0, until=? WHERE tenant_id=? AND run_id=?",
                            (now + grace, tenant_id, run_id))
             cost = self.c.execute("SELECT cost FROM spend WHERE tenant_id=? AND run_id=?", (tenant_id, run_id)).fetchone()
-            sch = Schedule(**vars(self.get(tenant_id, schedule_id).sch) | {"version": version})
+            sch = Schedule(**vars(kept.sch) | {"version": version})
             out.append(LostRun(sch, run_id, slot, cost[0] if cost else 0))
-        return out
+        return out, damaged

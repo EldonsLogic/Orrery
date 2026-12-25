@@ -19,6 +19,7 @@ BAD_POLICY = {
                                 "outside_compatibility_range"),
 }
 
+DAY = 24 * HOUR
 
 @pytest.fixture
 def r():
@@ -230,7 +231,6 @@ def test_a_genuine_approval_for_something_else_moves_nothing(r, other):
 
 # --- the cohort and the window that the accountant approved ---------------------------------------------------------
 
-DAY = 24 * HOUR
 WHEN = {
     "the last second before the canary window": ("t_co_c1", -HOUR - 1, "window_not_open"),
     "the start of the canary window": ("t_co_c1", -HOUR, None),
@@ -332,6 +332,7 @@ def test_an_unreadable_step_up_service_refuses(r):
                                         ("floor raised", "target_not_allowed"), ("follow-up", "follow_up_open")])
 def test_what_changes_during_the_audit_write_stops_a_forward_move(r, name, code):
     tenant = "t_co_g1" if name == "follow-up" else "t_co_c1"
+    r.now = T0 + 4 * DAY if name == "follow-up" else T0  # a follow-up stops the general cohort only
     late = {"withdrawn": idx(4, withdrawn=("0.3.0",)), "floor raised": idx(4, floor="0.3.1"),
             "follow-up": {**idx(4), "followUpOpen": [PID["0.3.0"]]}}
     real, pins = r.audit.write, copy.deepcopy(r.store.pins)
@@ -444,5 +445,5 @@ def test_a_registry_row_that_is_not_valid_is_never_skipped_silently(r):
 def test_the_stored_approval_time_is_not_judged_again(r):
     """As for the roll-back (Q-792): the accountant signed once, days before the general window."""
     assert r.reg.stepups.verify(r.approved("0.3.0")["approval"]["stepUpRef"], ACC) == stamp(T0)
-    r.now = T0 + 5 * 86400
-    assert r.up("req:up-1")["status"] == "moved"
+    r.now = T0 + 5 * DAY - 1
+    assert r.up("req:up-1", tenant="t_co_g1")["status"] == "moved"

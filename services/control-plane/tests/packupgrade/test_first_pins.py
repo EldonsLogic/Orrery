@@ -257,8 +257,9 @@ def test_only_the_scheduler_service_or_a_founder_pins(r, actor):
 
 
 def test_a_draft_is_pinned_by_a_person_never_by_a_service(r):
+    before = copy.deepcopy((r.store.pins, r.store.rows, r.audit.entries))
     refused(r.pin_repo(actor=SVC), "actor_not_allowed", True)
-    assert r.store.pins == {} and r.audit.entries == {}
+    assert (r.store.pins, r.store.rows, r.audit.entries) == before
     assert r.pin_repo(actor=FOUNDER)["status"] == "moved"
 
 

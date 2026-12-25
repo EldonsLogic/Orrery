@@ -177,7 +177,9 @@ def test_only_scheduler_service_or_founder_may_move(r):
 
 def test_follow_up_open_stops_general_cohort_from_the_registry_row(r):
     r.index.put({**idx(4), "followUpOpen": [PID["0.3.0"]]})
+    r.now = T0 + 4 * 24 * HOUR  # the general window
     refused(r.up("req:up-g", tenant="t_co_g1"), "follow_up_open", False)
+    r.now = T0
     assert r.up("req:up-c")["status"] == "moved"  # canary may take it
 
 

@@ -308,7 +308,7 @@ def test_the_event_says_when_a_follow_up_is_still_open(r):
 def test_a_draft_pin_has_an_event_without_signed_fields(r):
     r.reg.set_row("req:row-s", tenant_id="t_co_s", country="SA", site_class="sandbox", cohort="general", actor=SVC)
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa", "countryCode": "SA", "version": "0.1.0"}))
-    assert first.repo_pin("req:repo-1", tenant_id="t_co_s", country="SA", version="0.1.0", actor=SVC,
+    assert first.repo_pin("req:repo-1", tenant_id="t_co_s", country="SA", version="0.1.0", actor=FOUNDER,
                           approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
     assert r.store.events[0]["data"] == {
         "country": "SA", "pack_id": "sa", "from_version": None, "to_version": "0.1.0", "source": "repo",

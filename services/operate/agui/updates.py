@@ -300,8 +300,8 @@ def _parse(body: bytes):
     return tuple(dict.fromkeys(s)), cursor
 
 
-def _screens(cfg, tenant_id: str) -> dict:
-    return cfg.ask("surfaces", tenant_id, cfg.call_seconds, cfg.surface_roles, tenant_id)
+def _screens(cfg, tenant_id: str, calls: BoundedCalls | None = None) -> dict:
+    return cfg.ask("surfaces", tenant_id, cfg.call_seconds, cfg.surface_roles, tenant_id, calls=calls)
 
 
 def _permitted(screens: dict, principal, surfaces) -> tuple:
@@ -380,7 +380,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
     try:
         principal = authenticate(deps, headers, host)
         surfaces, cursor = _parse(body)
-        allowed = _permitted(_screens(cfg, principal.tenant_id), principal, surfaces)
+        allowed = _permitted(_screens(cfg, principal.tenant_id, cfg._connecting), principal, surfaces)
         if not allowed:
             deps.auditor.denied(principal.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)

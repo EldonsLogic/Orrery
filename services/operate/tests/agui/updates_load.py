@@ -40,6 +40,7 @@ from agui import Dependencies, Principal, UpdatesConfig, handle_updates_request 
 from agui.audit import Auditor  # noqa: E402
 from agui.outbox import OutboxNotificationFeed  # noqa: E402
 from agui.rights import FeedRights, Record  # noqa: E402
+from agui.updates import answer_updates_request  # noqa: E402
 from evstream import Context, MemoryStore, build_event  # noqa: E402
 
 TENANTS = ("t_load0", "t_load1", "t_load2")
@@ -117,9 +118,10 @@ class World:
 
 async def watch(world: World, tenant: str, person: str, polls: int, opened: list) -> dict:
     """One screen: what it got and when, its longest silence and its last frame."""
-    res = await asyncio.get_running_loop().run_in_executor(world.cfg.executor(), partial(
-        handle_updates_request, world.deps, method="POST", headers={"authorization": f"Bearer {person}"},
-        host=f"{tenant[2:]}.example.test", body=b'{"surfaces":["hr"]}', max_polls=polls))
+    to = {"method": "POST", "host": f"{tenant[2:]}.example.test"}
+    res = await answer_updates_request(world.deps, partial(
+        handle_updates_request, world.deps, headers={"authorization": f"Bearer {person}"}, body=b'{"surfaces":["hr"]}',
+        max_polls=polls, **to), **to)
     if res.status != 200:
         raise RuntimeError(f"a stream was refused: {res.status}")
     got, last, silence, end = [], time.monotonic(), 0.0, ""
@@ -150,7 +152,8 @@ async def _run(world: World, polls: int, people: int, every: float) -> dict:
             again = time.monotonic() + every
             while time.monotonic() < again:
                 threads = max(threads, threading.active_count() - others)
-                stuck = max(stuck, world.cfg._calls.stuck() + world.cfg.feed._calls.stuck())
+                counted = world.cfg._calls, world.cfg._connecting, world.cfg.feed._calls
+                stuck = max(stuck, sum(calls_.stuck() for calls_ in counted))
                 await asyncio.sleep(min(every, 0.05))
         streams = [t.result() for t in tasks]
     finally:

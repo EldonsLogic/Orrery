@@ -82,7 +82,8 @@ def test_the_last_record_is_not_written_on_the_event_loop(world, checks):
     res = world.stream(world.sign_in("u_1", "staff"), polls=9, now=lambda: T0, poll_seconds=30)
     cfg, on = world.deps.updates, []
     real = cfg.ask
-    cfg.ask = lambda kind, *a: (on.append(threading.current_thread().name) if kind == "count" else None, real(kind, *a))[1]
+    cfg.ask = lambda kind, *a, **kw: (
+        kind == "count" and on.append(threading.current_thread().name), real(kind, *a, **kw))[1]
 
     async def leave():
         frames = res.body.aiter()

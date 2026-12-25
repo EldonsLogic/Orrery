@@ -52,7 +52,7 @@ def world(make):
     def build(**kw):
         kw = {"call_seconds": 10, "poll_seconds": 0.01, "max_polls": 2, **kw}
         deps.updates = cfg = cfg_for(FakeFeed(), **kw)
-        cfg.surface_roles = {"inbox": ("owner", "sales")}
+        cfg.surface_roles = lambda tenant_id: {"inbox": ("owner", "sales")}
         return create_app(deps), cfg
 
     return deps, build
@@ -174,12 +174,16 @@ def test_a_client_that_goes_away_while_it_connects_leaves_no_place_and_no_slot_b
     assert asyncio.run(run()) == (1, 200) and cfg.connects.running() == 0 and cfg._open == {}
 
 
-def test_what_hangs_while_connecting_takes_no_place_of_an_open_stream(make, hang):
+@pytest.mark.parametrize("where", ["identity service", "screen map"])
+def test_what_hangs_while_connecting_takes_no_place_of_an_open_stream(make, hang, where):
     """Anybody can send connects with a made-up token. They must not get the identity checks of open streams refused."""
     deps, _ = make()
-    cfg = cfg_for(FakeFeed(), call_seconds=SOON)
-    known, deps.verifier.verify = deps.verifier.verify, hang
-    assert [updates(deps, cfg=cfg, token="made-up").status for _ in range(5)] == [500] * 5
+    cfg, known = cfg_for(FakeFeed(), call_seconds=SOON), deps.verifier.verify
+    if where == "screen map":
+        cfg.surface_roles = hang
+    else:
+        deps.verifier.verify = hang
+    assert [updates(deps, cfg=cfg).status for _ in range(5)] == [500] * 5
     assert cfg._connecting.stuck() == 4 and cfg._calls.stuck() == 0
     cfg.call_seconds = 5
     assert cfg.ask("verify", "t_acme", 5, known, "tok-a", "t_acme").subject == "u_1"

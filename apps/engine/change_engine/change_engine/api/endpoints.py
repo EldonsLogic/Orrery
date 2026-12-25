@@ -2302,6 +2302,34 @@ class FrappeDeploymentAdapter:
                 later.append(row[0])
         return later
 
+    def report_named_by_adapter(self, site_id: str, report_name: str) -> bool:
+        """ADR-0161 (#1042 review, question 2): does an ``APPLIED`` report deployment of this site whose id has the
+        adapter's shape (`adapter_made` with the `dep_rep_` prefix, read from the id column, never from the outcome)
+        name exactly ``report_name``? Any such row counts, not only the newest. A failed read, a row of another shape,
+        or such a row whose outcome cannot be read raises (the direct endpoint then refuses); other rows are never
+        parsed."""
+        read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        if self.in_memory:
+            rows = [(dep, rec.get("outcome") if isinstance(rec.get("outcome"), dict) else None)
+                    for dep, rec in self.audit_journal.items()
+                    if rec.get("status") == "APPLIED" and rec.get("site_id") in read_ids]
+        else:
+            self._ensure_audit_table()
+            rows = self._frappe.db.sql(f"""
+                SELECT deployment_id, outcome_json FROM `{self.audit_table}`
+                WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status = 'APPLIED'
+                AND COALESCE(fieldname, '') = '' AND deployment_id LIKE %s AND {_MAIN_ROWS_ONLY}
+            """, (*read_ids, "dep_rep_%")) or ()
+        for row in rows:
+            if not isinstance(row, (tuple, list)) or len(row) < 2:
+                raise DurableEvidenceError("an audit row has an unexpected shape")
+            if not (adapter_made(row[0]) and row[0].strip().lower().startswith("dep_rep_")):
+                continue
+            outcome = row[1] if isinstance(row[1], dict) else self._parse_outcome(row[1])
+            if outcome.get("report_name") == report_name:
+                return True
+        return False
+
     def report_owned_here(self, site_id: str, row: Dict[str, Any]) -> bool:
         """#979 M4: did a report deployment of this site make the report the engine holds (``row``, its `get_report`)?
         Decided from the deployment records, never from the name alone or a field a person can set: an ``APPLIED``

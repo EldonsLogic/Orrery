@@ -1616,6 +1616,20 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                 self.assertEqual(f.get_doc("Report", self.HAND).as_dict(), hand)
             self.assertEqual((engine_rows(), self._direct_status(not_ours["deployment_id"])), (rows, None))
 
+            # ADR-0161: a new report on another type than the call, and the adapter's own report, are refused
+            mismatch = self._direct("apply", doctype="Customer", report_def={
+                "report_name": self.NEW, "ref_doctype": "Sales Invoice", "columns": [{"fieldname": "name"}],
+                "roles": ["Accounts User"]})
+            self.assertEqual(mismatch.get("reason_code"), "report_other_record_type", mismatch)
+            with site_db() as f:
+                adapters = f.get_doc("Report", "my_orders").as_dict()
+            plan_only = self._direct_apply(["Accounts User"], rid="my_orders")
+            self.assertEqual((plan_only["status"], plan_only.get("reason_code")), ("REJECTED", "report_plan_only"), plan_only)
+            with site_db() as f:
+                self.assertEqual((f.db.exists("Report", self.NEW), f.get_doc("Report", "my_orders").as_dict()),
+                                 (None, adapters))
+            self.assertEqual((engine_rows(), self._direct_status(plan_only["deployment_id"])), (rows, None))
+
             made = self._direct_apply(["Accounts User"], rid=self.NEW)
             self.assertEqual(made["status"], "APPLIED", made)
             undone = self._direct("revert", dep=made["deployment_id"])

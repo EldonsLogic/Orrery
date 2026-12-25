@@ -31,6 +31,11 @@ A plan's tool set is made, checked, signed and stored before the sandbox build a
 - The artifact's own check on every load costs time: one `Releases.live` call takes about 103 ms on the trading fixture, about 31 ms before.
 - No company can be in the state with two live plans: no host builds or goes live yet, and the log lives in memory.
 
+## After the re-check (head `da8d4ca6b`, by Claude Sonnet 5.6: pass)
+- Each load compares the artifact's id and its whole `integrity` block with the pin; the full check runs where the set is made. `Releases.live` takes about 24 ms on the trading fixture (median of 30), and a stricter artifact contract no longer shuts a live company out.
+- 18 kinds of edit that the full check refuses are refused at each load too, and so is a well-formed signature that nothing verifies yet. The comparison weakened in 8 ways in a copy: a test turned red each time. 106 store tests passed.
+- Row item 5 says what every build needs and what only a plan with such an assistant needs.
+
 ## Decisions
 - A second live plan has its own sentence (BS-023) in place of the general BS-005, so a person reads what is in the way.
 - Started from main, not stacked on #1011: nothing here depends on the new tool set format, and the only file shared with #1011 and #1037 is `docs/PLAN.md`, on another row.

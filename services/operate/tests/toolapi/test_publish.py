@@ -17,7 +17,7 @@ from toolapi.result import canonical, hash_tools
 from toolapi.signing import DOMAIN
 
 from compiler import compile_blueprint  # on the path through toolapi.releases
-from compiler.artifact import seal
+from compiler.artifact import check, seal
 from registry import Registry
 from validator import ValidationContext
 
@@ -310,9 +310,6 @@ CHANGES = {
     "the plan": (lambda r: r["blueprint"]["locations"][0].update(id="elsewhere"), "blueprint"),
     "the artifact": (lambda r: r["artifact"]["components"][0].update(version="9.9.9"), "artifact"),
     "the artifact, sealed again": (_sealed_again, "artifact"),
-    "the artifact's id": (lambda r: r["artifact"].update(artifactId="art_" + "0" * 32), "artifact"),
-    "the artifact's own hash": (lambda r: r["artifact"]["integrity"].update(contentHash="sha256:" + "0" * 64), "artifact"),
-    "the artifact's shape": (lambda r: r["artifact"].pop("integrity"), "unreadable"),
     "the registry": (lambda r: r.update(registry={"source": "attacker", "entity_classes": {"customer": "ledger"}}), "inputs"),
     "a manifest": (lambda r: r["manifests"][0].update(description="changed"), "inputs"),
     "a manifest less": (lambda r: r["manifests"].pop(), "inputs"),
@@ -333,6 +330,56 @@ def test_a_stored_release_that_was_changed_is_refused(w, bp, _compiled, what):
     assert code in stored_refusal(w.releases.live, A)
     assert w.audit[-1]["action"] == "toolset.stored_refused" and code in " ".join(w.audit[-1]["codes"])
     assert w.publisher.verify(A, "live", bp, w.pins[A])["refusal"] == "stored"
+
+
+SIGNED = {"alg": "ed25519", "keyId": "attacker-key", "value": "A" * 43}
+ARTIFACT_EDITS = {
+    "another id": lambda a: a.update(artifactId="art_" + "0" * 32),
+    "an id of another form": lambda a: a.update(artifactId=a["artifactId"].upper()),
+    "an empty id": lambda a: a.update(artifactId=None),
+    "no id": lambda a: a.pop("artifactId"),
+    "another own hash": lambda a: a["integrity"].update(contentHash="sha256:" + "0" * 64),
+    "an empty own hash": lambda a: a["integrity"].update(contentHash=None),
+    "no own hash": lambda a: a["integrity"].pop("contentHash"),
+    "another algorithm": lambda a: a["integrity"].update(algorithm="none"),
+    "an empty algorithm": lambda a: a["integrity"].update(algorithm=None),
+    "no algorithm": lambda a: a["integrity"].pop("algorithm"),
+    "a signature in text": lambda a: a["integrity"].update(signature="signed"),
+    "a signature that says false": lambda a: a["integrity"].update(signature=False),
+    "no signature field": lambda a: a["integrity"].pop("signature"),
+    "a key more in the block": lambda a: a["integrity"].update(note="x"),
+    "an empty block": lambda a: a.update(integrity=None),
+    "no block": lambda a: a.pop("integrity"),
+    "a key more in the artifact": lambda a: a.update(note="x"),
+    "a part less in the artifact": lambda a: a.pop("steps"),
+}
+
+
+def _full_check_refuses(artifact):
+    try:
+        return bool(check(artifact))
+    except (KeyError, TypeError):
+        return True
+
+
+@pytest.mark.parametrize("what", ARTIFACT_EDITS)
+def test_every_edit_the_full_check_refuses_is_refused_at_each_load(w, bp, _compiled, what):
+    """Each load compares the id and the whole block with the pin; the full check of the artifact runs at publish."""
+    edited = copy.deepcopy(_compiled.artifact)
+    ARTIFACT_EDITS[what](edited)
+    assert not _full_check_refuses(_compiled.artifact) and _full_check_refuses(edited)
+    w.compile = lambda plan, kind: _compiled
+    w.publish(bp)
+    w.change(lambda r: ARTIFACT_EDITS[what](r["artifact"]))
+    assert stored_refusal(w.releases.live, A) == "artifact"
+
+
+def test_a_signature_nobody_checks_is_refused_too(w, bp, _compiled):
+    """The contract keeps this field for later and nothing verifies it yet, so a well-formed one is no better than none."""
+    w.compile = lambda plan, kind: _compiled
+    w.publish(bp)
+    w.change(lambda r: r["artifact"]["integrity"].update(signature=SIGNED))
+    assert stored_refusal(w.releases.live, A) == "artifact"
 
 
 def test_a_set_signed_with_another_key_is_refused(w, bp, _compiled):

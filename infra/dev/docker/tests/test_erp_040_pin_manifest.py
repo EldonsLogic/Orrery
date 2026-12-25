@@ -17,6 +17,9 @@ PINS = MANIFEST["x-pins"]
 BASE_IMAGE = MANIFEST["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]
 IMAGES = [service["image"] for service in MANIFEST["services"].values() if "image" in service]
 WORKFLOWS = DOCKER_DIR.parents[2] / ".github" / "workflows"
+# The one other image a workflow may build (WEB-062): this file, only from this workflow, with nothing but a tag.
+DEMO_DOCKERFILE, DEMO_WORKFLOW = "services/studio/Dockerfile", "online-demo-image.yml"
+DEMO_BUILD = re.compile(rf"docker build -f {re.escape(DEMO_DOCKERFILE)}(?: --tag [\w.:-]+)? \.")
 
 
 def external_base_images(dockerfile_text):
@@ -38,6 +41,18 @@ def base_argument_has_no_default(dockerfile_text):
         return False
     before = re.split(r"^FROM ", dockerfile_text, maxsplit=1, flags=re.M)[0].split("\n")
     return [line for line in before if line.strip() and not line.startswith("#")] == ["ARG ENGINE_BASE_IMAGE"]
+
+
+def dockerfiles_named(line):
+    return set(re.findall(r"\s(?:-f|--file)[ =]*(\S*)", line))
+
+
+def pinned_bases_of_its_own(dockerfile_text):
+    """Every base image carries a sha256 digest, and none is the engine's. Docker allows blanks before FROM."""
+    images = external_base_images(re.sub(r"(?m)^[ \t]+", "", dockerfile_text))
+    engine, digest = BASE_IMAGE.split(":")[0], BASE_IMAGE.split("@")[-1]
+    return bool(images) and all(re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image) and engine not in image and digest not in image
+                                for image in images)
 
 
 def pin_values():
@@ -138,10 +153,37 @@ class PinManifestTests(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertNotIn(BASE_IMAGE.split(":")[-1], text)
                 for line in re.findall(r"^\s*docker (?:buildx )?build\b.*$", text, re.M):
+                    if DEMO_DOCKERFILE in dockerfiles_named(line):
+                        self.assertEqual(path.name, DEMO_WORKFLOW)
+                        self.assertIsNotNone(DEMO_BUILD.fullmatch(line.strip()), line)
+                        continue
+                    self.assertLessEqual(dockerfiles_named(line), {"infra/dev/docker/Dockerfile"})
                     built.add(path.name)
                     self.assertIn('--build-arg "ENGINE_BASE_IMAGE=$base"', line)
                     self.assertIn(read, text)
         self.assertEqual(built, {"engine-image-licences.yml", "engine-image-vulnerabilities.yml"})
+
+    def test_the_online_demos_image_stands_on_pinned_bases_of_its_own(self):
+        text = (DOCKER_DIR.parents[2] / DEMO_DOCKERFILE).read_text(encoding="utf-8")
+        self.assertTrue(pinned_bases_of_its_own(text))
+        for bad in (f"FROM {BASE_IMAGE}", f"  FROM {BASE_IMAGE} AS x", f"FROM docker.io/{BASE_IMAGE}", f"FROM other/name:1@{BASE_IMAGE.split('@')[-1]}",
+                    "FROM python:3.12-slim", "\tFROM python:3.12-slim", "FROM ${BASE}", "FROM python:3.12@sha256:12"):
+            with self.subTest(bad=bad):
+                self.assertFalse(pinned_bases_of_its_own(f"{text}\n{bad}\n"))
+        self.assertFalse(pinned_bases_of_its_own("# no base at all\n"))
+
+    def test_the_online_demos_build_line_takes_no_other_file_or_argument(self):
+        line = f"docker build -f {DEMO_DOCKERFILE}"
+        for good in (f"{line} .", f"{line} --tag online-demo:check ."):
+            self.assertIsNotNone(DEMO_BUILD.fullmatch(good), good)
+        for bad in (f"{line} -f other/Dockerfile .", f"{line} --file=other/Dockerfile .", f"{line} . && docker build -f other/Dockerfile .",
+                    f"{line} \\", f"{line} services", f"{line} --build-context python=docker-image://python:latest ."):
+            with self.subTest(bad=bad):
+                self.assertIn(DEMO_DOCKERFILE, dockerfiles_named(bad))
+                self.assertIsNone(DEMO_BUILD.fullmatch(bad))
+        for other in ("-f other/Dockerfile", "-fother/Dockerfile", "--file other/Dockerfile", "--file=other/Dockerfile"):
+            with self.subTest(other=other):
+                self.assertEqual(dockerfiles_named(f"docker build {other} ."), {"other/Dockerfile"})
 
     def test_compose_stacks_resolve_the_manifest_images(self):
         env = {**os.environ, "DB_ROOT_PASSWORD": "synthetic", "ADMIN_PASSWORD": "synthetic",

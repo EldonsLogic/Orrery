@@ -17,7 +17,7 @@ from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .catalog import Question, ValueRejected, validate_values
+from .catalog import Question, ValueRejected, instantiate_module, validate_values
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated
 from .number_words import number_values, read
 from .session import MAX_QUOTE, Session
@@ -233,6 +233,11 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     return "".join([*out, text[at:]])
 
 
+def without_marks(text: str) -> str:
+    """What `hide_registration` left of a message, without the marks that it put in."""
+    return _HIDDEN.sub(" ", text)
+
+
 def _code_alone(text: str) -> tuple:
     """(the code as typed, the code to store) when the whole message is one code of five digits or more. Else both are empty."""
     code = text.strip().rstrip(" .،,;؛:!?؟")  # "1010123456." is still the number on its own
@@ -240,6 +245,19 @@ def _code_alone(text: str) -> tuple:
     if _DIGITS_AND_MARKS.fullmatch(plain):
         plain = re.sub(r"\D", "", plain)
     return (code, plain) if _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5 else ("", "")
+
+
+def number_alone(text: str) -> str:
+    """The code to store when the whole message is one, else empty."""
+    return _code_alone(text)[1]
+
+
+def unfit_number(q: Question, text: str, named: bool = False) -> bool:
+    """The number given for `q`, a registration number, is one that a plan cannot hold (`instantiate.DIGITS`). It is the whole message, or
+    (`named`) stands in words that name it."""
+    alone = number_alone(text)
+    codes = [alone] if alone else [number_alone(m[0]) for m in _SPLIT_CODE.finditer(text) if not m["amount"]] if named else []
+    return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x) for x in codes)
 
 
 def _registration_facts(asked: Optional[str], catalog, text: str) -> list:
@@ -302,7 +320,7 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     sent = "[pd:number]" if alone else hide_registration(getattr(port, "mask", str)(heard), about)
     out.hidden = alone or len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
     facts = [(f, text) for f in own]
-    if _norm(_HIDDEN.sub(" ", sent)):  # something besides the numbers
+    if _norm(without_marks(sent)):  # something besides the numbers
         reply = iv.call_port(s, port, {
             "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": sent,
             "asked": asked, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions

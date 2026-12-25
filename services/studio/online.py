@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 
 from . import _paths as P
 from . import online_practice, pace, stand_in_ai
-from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
+from .apphost import LABELS, OWNER, SUBJECT, VAT_NUMBER, DiscoveryRuntime, SessionExpired, _Approvals
 from .decide import refused_on_face
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
@@ -79,6 +79,9 @@ NEXT = {"": ["plan", "approval"], "approved": ["practice", "try", "plan"]}  # th
 WAIT_FOR_AI = {"/v1/agent/stream": MAX_BODY_BYTES, "/v1/demo/ask": ASK_BYTES}
 # What each of them is for `Pace.one`, and the approvals, which wait for their turn.
 LONG = {"/v1/agent/stream": "message", "/v1/demo/ask": "question", "/v1/discovery/decision": "approval", "/v1/demo/practice/release": "approval"}
+# A practice company on its way: waited for when it is about this many seconds away, otherwise the page asks again after the time it hears, at
+# most LATER: how long it takes is a guess, and it may be there sooner. A page gives up a wait of 20 seconds (WAIT_MS in web/app/src/demo/api.ts).
+SOON, LATER = 5.0, 5
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -242,6 +245,7 @@ class Space(DiscoveryRuntime):
         self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
+        self._made_in = None  # the decision that plan was made in, if it was one
         self._lacks = (None, "")  # (those answers, what that plan does not cover as text), see `_not_covered`
         lock = _Answers()
         ai = SpaceAI(lock.during(ledger(store, sid, send, notify, line, lambda: self.closed)), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
@@ -301,14 +305,16 @@ class Space(DiscoveryRuntime):
 
     def _build(self, session) -> tuple:
         """The plan these answers make: every page reads it, so it is made once and kept while the answers stay the same. Kept
-        as text, so nobody who gets it can change it. One per space, gone with the space. For a decision it is made anew."""
+        as text, so nobody who gets it can change it. One per space, gone with the space. Each decision makes it anew, once: a
+        decision asks for it more than once, and it was then made in this very decision, from the answers as they still are."""
         def answers():
             return json.dumps([session.to_dict(), self._stamps.get(session.id)], sort_keys=True)
-        if deciding() or self._plan is None or self._plan[0] != answers():
+        now = deciding()
+        if (now and self._made_in is not now) or self._plan is None or self._plan[0] != answers():
             made = super()._build(session)
             if not made[0]:
                 return made
-            self._plan = answers(), json.dumps(made[0]), made[3]
+            self._plan, self._made_in = (answers(), json.dumps(made[0]), made[3]), now
         _, plan, held = self._plan
         return json.loads(plan), None, "", held
 
@@ -356,7 +362,8 @@ class Space(DiscoveryRuntime):
             if self.talk.open(session):
                 return ["confirm"]
             if self.talk.can_finish(session):
-                return ["usual"]
+                asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
+                return [*(["no_number"] if asks_number else []), "usual"]
         draft = self.draft(self.principal)
         if draft["status"] != "draft":
             return []
@@ -505,7 +512,8 @@ class Space(DiscoveryRuntime):
 
     def _decision(self, p, body: dict) -> tuple:
         draft = self.draft(p)
-        if draft["status"] == "draft" and self.decided(draft):  # now or before a restart, so the same press sent twice reads this too
+        # Now or before a restart, so the same press sent twice reads this too. A page that shows another plan hears that the plan changed.
+        if draft["status"] == "draft" and body.get("seenBlueprintDigest") == content_digest(draft["blueprint"]) and self.decided(draft):
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
         if status == 200 and draft["status"] == "draft":
@@ -650,15 +658,15 @@ class App(Answers):
         self._csp, self._pages = page_policy(), demo_pages()
         # What makes a company, what approves (the plan, or items in the company), what only reads a company. None waits behind another.
         self._line, self._approvals, self._reads = online_practice.Line(), Turns(), online_practice.Line()
-        self.pace, self._log, self._later, self._ahead_one = Pace(), log, later, threading.Lock()
+        self.pace, self._log, self._later, self._making = Pace(), log, later, online_practice.Ahead()
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
     def __call__(self, env, start_response):
         try:
             status, headers, body = self._route(env)
         except Refused as r:
-            said = ONLINE_LABELS["refused"].get(r.code)  # plain words for the pages that show them
-            status, headers, body = self._json(r.status, {"error": {"code": r.code, **({"message": said} if said else {})}})
+            said = ONLINE_LABELS["refused"].get("making" if r.making else r.code)  # plain words for the pages that show them
+            status, headers, body = self._json(r.status, {"error": {"code": r.code, **({"message": said} if said else {}), **({"making": True} if r.making else {})}})
             if r.retry_after:
                 headers.append(("Retry-After", str(r.retry_after)))
         except Exception as exc:  # fail closed, no detail on the wire
@@ -986,19 +994,35 @@ class App(Answers):
     def _practice(self, part: str, env) -> tuple:
         """One part of the practice company of the plan this judge approved: from the stored one, or from a new one."""
         space = self._space(env)
-        made = space.kept_practice(self._approved_plan(space))
+        made = self._kept(space)
         if made is None:
             with self._turn(space):
                 plan = self._approved_plan(space)  # read again: this request may have waited behind a decision
-                made = self._build(space, plan)
+                made = space.kept_practice(plan) or self._build(space, plan)
         return self._json(409, made) if made.get("ok") is False else self._json(200, made[part])
+
+    def _kept(self, space: Space):
+        """The stored company of the plan this judge approved, or None: this request has to make it. The one that is made ahead for them is
+        waited for when it is nearly there, in a place of the line. Otherwise the page hears after how many seconds it asks again by itself."""
+        made = space.kept_practice(self._approved_plan(space))
+        if made is not None:
+            return made
+        try:
+            with self._line.place():
+                left = self._making.ready(space.sid, SOON)
+        except online_practice.Full:
+            left = self._making.ready(space.sid, 0)
+        if left:
+            log("practice_not_ready", space=space.sid[:8], seconds=round(left, 1))
+            raise Refused(429, "busy", min(LATER, max(1, round(left))), making=True)
+        return space.kept_practice(self._approved_plan(space))
 
     def _ahead(self, space: Space) -> None:
         """Makes the practice company while the judge reads that the plan is approved, so a room that opens it at one moment
-        finds it made. It takes no place in the line, and one at a time waits for its turn, so a visitor who is there waits
-        behind one of these at most. If anything is in the way, the first visit makes it."""
+        finds it made. It takes no place in the line, and one at a time waits for its turn, so a visitor whose company nobody makes ahead
+        waits behind one of these at most. If anything is in the way, the first visit makes it."""
         try:
-            with self._ahead_one, self._line.turn:
+            with self._making.mine(space.sid, self._approvals.quiet), self._line.turn:
                 self._hold(space)
                 try:
                     plan = self._approved_plan(space)

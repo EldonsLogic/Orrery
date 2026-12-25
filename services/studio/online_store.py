@@ -12,12 +12,14 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Optional
 
 DAY = 86_400
 SEEN = 60  # a visit is written down once a minute: every request asks for its space, and a write costs far more than a read
 MOST = 400_000  # characters of one saved text: the interview with its conversation, or the practice company
+RUNNING = 50  # seconds: every AI call has ended by then (demo_ai.TIMEOUT_S), so money that is still set aside will not come back
 EMPTY = "answers = NULL, stamp = NULL, practice = NULL, practice_seal = NULL, approvals = NULL, approvals_seal = NULL"
 
 
@@ -54,6 +56,7 @@ class Limits:
 
 class Store:
     def __init__(self, path: str, limits: Limits = Limits(), clock=time.time, gate: str = ""):
+        self._held, self._lost = deque(), 0  # (when, number) of the last holds, and the last number that is older than RUNNING
         self.gate = gate  # the caller's digest of the passcode: with another one, no earlier cookie opens a space
         self.limits, self._clock, self._lock = limits, clock, threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -228,20 +231,25 @@ class Store:
                 passed = self._passed(sid, worst, source, today, False)
                 if passed or not turn:
                     raise SpendRefused(passed, soon=not self._passed(sid, worst, source, today, True))
-                return self._db.execute("INSERT INTO spend (space, day, micro_usd, source) VALUES (?, ?, ?, ?)", (sid, today, worst, source)).lastrowid
+                hold = self._db.execute("INSERT INTO spend (space, day, micro_usd, source) VALUES (?, ?, ?, ?)", (sid, today, worst, source)).lastrowid
+                self._held.append((self._now(), hold))
+                return hold
         except sqlite3.Error as exc:
             raise SpendRefused("store") from exc
 
     def _passed(self, sid: str, worst: int, source: str, today: int, spent: bool) -> str:
         """The limit that `worst` more would pass, or "". `spent`: without what is set aside for the calls that are running."""
+        while self._held and self._held[0][0] <= self._now() - RUNNING:
+            self._lost = self._held.popleft()[1]
+        counts = "(settled >= ? OR id <= ?)"
         opened = self._db.execute(
-            "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE settled >= ? AND space IN (SELECT id FROM spaces WHERE source = "
-            "(SELECT source FROM spaces WHERE id = ?))", (spent, sid)).fetchone()[0]
+            f"SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE {counts} AND space IN (SELECT id FROM spaces WHERE source = "
+            "(SELECT source FROM spaces WHERE id = ?))", (spent, self._lost, sid)).fetchone()[0]
         space, here, day, total = self._db.execute(
             "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
             "COALESCE(SUM(CASE WHEN day = ? AND source = ? THEN micro_usd END), 0), "
-            "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend WHERE settled >= ?",
-            (sid, today, source, today, spent)).fetchone()
+            "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend WHERE " + counts,
+            (sid, today, source, today, spent, self._lost)).fetchone()
         lim = self.limits
         return next((name for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
                                                    ("source", max(opened, here), lim.source_micro_usd), ("space", space, lim.space_micro_usd))

@@ -19,7 +19,7 @@ import logging
 import traceback
 from contextlib import contextmanager
 
-from .build import NOTICES, STAND_IN, PracticeError, build_plan, check_plan, checked_output, make_tools
+from .build import NOTICES, STAND_IN, PracticeError, accepted, build_plan, check_plan, checked_output, make_tools
 from .month import check_month, run_month
 
 __all__ = ["PracticeError", "practise", "release"]
@@ -49,6 +49,7 @@ def closed():
         raise PracticeError("PRACTICE-PLAN", f"run: {type(exc).__name__}") from None
 
 
+@accepted.remembered()  # the check of the plan, the compiler and the stand-in read the same plan against the same schema
 def _run(blueprint: dict, month: dict, approved, with_build: bool, approved_digest: str) -> dict:
     plan, digest = approved_plan(blueprint, approved_digest)
     with closed():

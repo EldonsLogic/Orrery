@@ -415,6 +415,8 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
     vat = comp.get("vat")
     if isinstance(vat, dict) and vat.get("registered") is True:
         add_cap("vat", f"vat.{cc}", f"{_COMPLIANCE}/vat", vat) if cc else add_na("vat", "vat.unmapped", f"{_COMPLIANCE}/vat")
+        if not _s(_dig(bp, "company", "vatNumber")):  # the owner gives it: no component covers this, and the plan does not go live without it
+            add_na("vat", "vat.number", "/company/vatNumber", _reason("vat_number_missing"))
     pay = comp.get("payroll")
     if isinstance(pay, dict):
         if pay.get("socialInsurance") not in (None, "none"):

@@ -3394,6 +3394,7 @@
       "part_invoiced": "Partly invoiced",
       "invoiced": "Invoiced",
       "submitted": "Submitted",
+      "part_paid": "Partly paid",
       "recorded": "Recorded",
       "paid": "Paid",
       "no_approval": "No approval needed"

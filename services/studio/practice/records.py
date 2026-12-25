@@ -81,7 +81,8 @@ def _steps(plan: dict, tools: list, entity: dict) -> tuple:
     more = [WAITING] if entity["id"] in ASKED else []
     if own is None:
         entity["workflow"] = entity["id"] + "_practice"
-        return {"id": entity["workflow"], "entity": entity["id"], "states": [DRAFT, *more, RECORDED]}, WAITING["id"], RECORDED["id"]
+        last = {**RECORDED, "kind": "normal"} if entity["id"] in INVOICES else RECORDED   # an invoice still has to be paid
+        return {"id": entity["workflow"], "entity": entity["id"], "states": [DRAFT, *more, last]}, WAITING["id"], RECORDED["id"]
     kinds = {t["id"]: t["kind"] for x in tools if x["entity"] == entity["id"] for t in x.get("transitions", [])}
     first = next(s["id"] for s in own["states"] if s["kind"] == "initial")
     gate = next((t["from"] for t in own["transitions"] if t.get("approval") and entity["id"] in ORDERS), WAITING["id"])
@@ -151,8 +152,8 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
         at = {"waiting": waiting, **({"submitted": after} if kind not in ORDERS and after != RECORDED["id"] else {})}
         words = {at.get(s, s): labels for s, labels in STATES.items() if s in passed}
         own = [{**s, "labels": words.pop(s["id"], s["labels"])} for s in flow["states"]]
-        place = next((n for n, s in enumerate(own, 1) if s["id"] == waiting), len(own))
-        own[place:place] = [{"id": i, "kind": "final" if i == "invoiced" else "normal", "locksEditing": True, "labels": w} for i, w in words.items()]
+        place = next((n for n, s in enumerate(own, 1) if s["id"] == (waiting if kind in ORDERS else after)), len(own))
+        own[place:place] = [{"id": i, "kind": "final" if i in ("invoiced", "paid") else "normal", "locksEditing": True, "labels": w} for i, w in words.items()]
         flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in own]}   # for the colour of its word
         return flow, after, at
 

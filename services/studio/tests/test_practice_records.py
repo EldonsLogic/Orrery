@@ -136,7 +136,7 @@ def test_an_invoice_paid_in_part_is_not_paid():
     bp = plan(branches=2, vat_registered=True)
     by_id = {r["id"]: r for r in company_records(bp, sample_month(bp), ["INV-0003", "PAY-0001"])["rows"]["sales_invoice"]}
     assert [by_id["INV-0003"][k]["value"] for k in ("paid_amount", "outstanding_amount")] == ["1606.00", "1070.68"]
-    assert by_id["INV-0003"]["state"] == "submitted"
+    assert by_id["INV-0003"]["state"] == "part_paid"
 
 
 def test_who_approved_reads_the_same_whichever_role_the_plan_asks():
@@ -149,11 +149,11 @@ def test_who_approved_reads_the_same_whichever_role_the_plan_asks():
     assert {done[i]["history"][0]["by"]["en"] for i in waiting} == {"You"}
 
 
-def test_a_type_without_a_step_paid_stays_as_it_was_entered():
+def test_a_supplier_bill_paid_in_full_says_so_though_the_plan_has_no_step_for_it():
     bp = plan()
     month = sample_month(bp)
     bill = next(r for r in company_records(bp, month, ["BILL-0001", "PAY-0003"])["rows"]["purchase_invoice"] if r["id"] == "BILL-0001")
-    assert (bill["outstanding_amount"]["value"], bill["state"]) == ("0.00", "recorded")
+    assert (bill["outstanding_amount"]["value"], bill["state"]) == ("0.00", "paid")
 
 
 def test_the_rights_are_the_plans_own():
@@ -316,13 +316,24 @@ def test_the_largest_plan_stays_within_the_size_the_route_may_send():
 
 
 def test_the_largest_company_of_the_interview_fits_the_store_one_and_a_half_times():
-    """The demo keeps the three parts of a company as one text. Of all plans tried this one needs the most characters: 50 branches, books
-    with three decimals, limits so low that nearly every order waits, the general manager as approver, and nothing approved yet."""
+    """The demo keeps the three parts of a company as one text and refuses one above MOST characters; the half on top is our own reserve.
+    Of all plans tried this one needs the most: 50 branches, books with three decimals, limits so low that nearly every order waits, the
+    general manager as approver, and nothing approved yet. An approval takes a waiting item away, which is more than the steps and the
+    words it brings ("Partly paid", "Paid", "Invoiced")."""
     bp = changed({"q_sales_approver": "general_manager", "q_sales_order_threshold": "20", "q_po_threshold": "900", "q_discount_threshold": "0.01",
                   "q_customer_terms": 120}, "sa", "KWD", branches=50, vat_registered=True)
     month = sample_month(bp)
-    whole = [practise(bp, month), company_records(bp, month), figures_mod.figures(bp, month, approved_digest=digest_of(bp))]
-    assert len(whole[0]["held"]) == 30 and len(json.dumps(whole, separators=(",", ":"))) * 1.5 < MOST - 2_000   # written as the demo writes it
+    built = practise(bp, month)
+    held = [h["id"] for h in built["held"]]
+
+    def characters(released) -> int:   # written as the demo writes it
+        now = release(bp, month, released) if released else built
+        whole = [{**built, "month": now["month"], "held": now["held"]}, company_records(bp, month, released),
+                 figures_mod.figures(bp, month, released, approved_digest=digest_of(bp))]
+        return len(json.dumps(whole, separators=(",", ":")))
+    first = characters([])
+    assert len(held) == 30 and first * 1.5 < MOST - 2_000, first
+    assert all(characters(held[:n]) < first for n in (3, 15, 30))
 
 
 def test_customers_suppliers_and_items_have_no_history():

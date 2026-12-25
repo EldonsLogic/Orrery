@@ -36,7 +36,7 @@ def test_every_figure_agrees_with_nothing_one_and_everything_approved(country, c
 
     rows = {kind: {r["id"]: r for r in found} for kind, found in company_records(bp, month, everything)["rows"].items()}
     sold, bought = rows["sales_invoice"], rows["purchase_invoice"]
-    assert sold["INV-0004"]["state"] == "paid" and sold["INV-0003"]["state"] != "paid"
+    assert [r["state"] for r in (sold["INV-0004"], sold["INV-0003"], bought["BILL-0001"])] == ["paid", "part_paid", "paid"]
     assert sold["INV-0004"]["outstanding_amount"] == bought["BILL-0001"]["outstanding_amount"] == {"value": "0.000", "currency": currency}
     for kind in ("sales_invoice", "purchase_invoice"):
         for ident, (net, vat) in totals(month, kind).items():

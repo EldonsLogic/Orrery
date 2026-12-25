@@ -89,7 +89,7 @@ Ledger, tax, e-invoicing, payroll maths and audit are deterministic code; agents
 |---|---|---|---|---|---|
 | R1 | The pack holds declarative data only, and no model output is used as a figure, rate or rule at runtime | Component list with versions; review note | Founder | | |
 | R2 | Conformance tests use vectors copied from the official source, with URL and access date beside them (ADR-0031) | Test files and their passing run | Founder | | |
-| R3 | A founder who did not prompt the code reviewed it line by line (ADR-0031) | Pull request links with the reviewer's name and date | Founder | | |
+| R3 | A founder who did not prompt the code reviewed it line by line (ADR-0031); from the merge of ADR-0164: its point 1 was met, and the outside checks of its point 2 are on record | Pull request links with the reviewer's name and date | Founder | | |
 | R4 | The model that wrote the code and its prompt or brief are logged (ADR-0031) | Session log links | Founder | | |
 | R5 | A different model reviewed it, and the ADR and security review for compliance changes exist (RULES 42) | Review and ADR links | Founder | | |
 | R6 | The RULES 21 human floor holds in this market's flows: no agent completes a floor action without the human, or the human-set limit, that the rule requires | Test result per floor action in scope | Founder | | |

@@ -125,3 +125,17 @@ jobs:
         run: |
           git fetch --no-tags origin main
           python3 scripts/phase_exit_check.py --tag-guard
+      - name: Off for real customers until checked (ADR-0164, the list against the code)
+        run: |
+          python3 scripts/check_off_until_checked.py
+      - name: A change of that list, its check or a result needs a founder's own read (ADR-0164 point 6)
+        # Last on purpose: it stays red until a founder has read, and the steps above still report. Main's own copy of
+        # the check decides, so a pull request cannot loosen it for itself.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          GUARD="$RUNNER_TEMP/off_until_checked_guard.py"
+          git show "$BASE_SHA:scripts/check_off_until_checked.py" > "$GUARD" || cp scripts/check_off_until_checked.py "$GUARD"
+          BASE_SHA=$(git merge-base "$BASE_SHA" "$HEAD_SHA")  # diff against the branch point, not the moved main
+          python3 "$GUARD" --guard --base "$BASE_SHA" --head "$HEAD_SHA"

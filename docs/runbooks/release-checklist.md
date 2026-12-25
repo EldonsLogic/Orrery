@@ -21,7 +21,7 @@ Ship a release of the platform to a tenant environment (staging first, then prod
 - [ ] Phase or gate exit run recorded if this release closes one: `python3 scripts/phase_exit_check.py --phase <name>` and the session log with its `Phase exit:` header (see [../GATES.md](../GATES.md)).
 
 ### Review
-- [ ] Review tier recorded for the PR per [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md). Tier 2 has one review by the other founder or a different model. Tier 3 has human line-by-line review.
+- [ ] Review tier recorded for the PR per [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md). Tier 2 has one review by the other founder or a different model. Tier 3 has human line-by-line review, or, from the merge of ADR-0164, the reviews and the approval of its point 1. The parts in [../security/off-until-checked.md](../security/off-until-checked.md) are off, or have their check on record.
 - [ ] Security review done for every Tier 3 change and for any change touching auth, tenancy, contracts or compliance (RULES 42, [../../SECURITY.md](../../SECURITY.md)). Rigid-zone code follows [ADR-0031](../decisions/ADR-0031-rigid-zone-code-authorship.md).
 - [ ] Ledger, tax, e-invoice and payroll logic is deterministic code, not AI-written, and was reviewed by a human (AGENTS.md principle 3).
 

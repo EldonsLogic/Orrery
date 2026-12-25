@@ -29,6 +29,7 @@ jobs:
           python3 scripts/check_docs.py
           python3 scripts/check_repo_hygiene.py
           python3 scripts/scan_secrets.py
+          python3 scripts/check_off_until_checked.py
       - name: Was this push made through a pull request?
         id: viapr
         env:

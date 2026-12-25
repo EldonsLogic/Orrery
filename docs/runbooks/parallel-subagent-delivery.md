@@ -80,7 +80,7 @@ Two branches opened in parallel often pick the same next number.
 ## 10. Review
 - **Tier 1 (docs only):** CI green is enough for the author's merge under ADR-0035. The other founder skims afterwards. Confirm how the GitHub ruleset treats Tier 1 first (ADR-0035 leaves the mechanism UNVERIFIED).
 - **Tier 2 (ordinary code, contracts, ADRs, scripts, CI):** one review from the other founder, with a different model than the author. A fresh reviewer agent is a useful first pass, not a substitute for the founder's review.
-- **Tier 3 (rigid zone and security: tax, e-invoicing, ledger-adjacent, auth, tenancy, policy, secrets):** full review as today, including the line-by-line human review under ADR-0031 and the security review. A subagent review may run first and never replaces the human step.
+- **Tier 3 (rigid zone and security: tax, e-invoicing, ledger-adjacent, auth, tenancy, policy, secrets):** full review as today, including the line-by-line human review under ADR-0031 and the security review. A subagent review may run first and never replaces the human step. From the merge of ADR-0164, its point 1 replaces the line-by-line human review.
 - **Cross-model review for Tier 3:** a read-only reviewer on a different model reads the diff, the relevant decisions and the risks, and writes findings to a file outside the repo. It edits nothing. The fixer applies only real defects in the same worktree and reports the commit it fixed.
 - **Blocking findings only:** a review blocks only for a bug, security issue, broken rule or missing required check. Everything else becomes a follow-up row or open question. Reviewers list blocking items first.
 - **Re-review request:** give the commit last reviewed, the new commit, the findings being answered and the test results ([team-protocol.md](../../agents/team-protocol.md) section 14.3).
@@ -128,4 +128,4 @@ git worktree prune
 This runbook is text only. Revert it through a PR; do not edit it in place without a log entry.
 
 ## Who
-Either founder's orchestrating agent, with the founder who owns the row. The partner's and Eldon's sessions use the same steps; Tier 3 review always needs a human.
+Either founder's orchestrating agent, with the founder who owns the row. The partner's and Eldon's sessions use the same steps; Tier 3 review always needs a human; from the merge of ADR-0164 it needs what its point 1 names.

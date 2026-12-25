@@ -1,12 +1,12 @@
 """OPR-045: the placeholder step and the `placeholder` item of model-call 0.7.0 belong together, and the port refuses
-such an item wherever personal data may not leave (ADR-0160, Proposed). Synthetic data only."""
+every request of that version until both founders accept ADR-0160 (Proposed). Synthetic data only."""
 import copy
 import json
 
 import pytest
 
 from privacy.placeholder import PlaceholderMap, restore, swap, swap_value
-from test_model_call_fake import CONTRACTS, PRINCIPAL, port, refused, registry, valid
+from test_model_call_fake import CONTRACTS, PRINCIPAL, VALIDATOR, port, refused, registry, req, valid
 
 EXAMPLE = json.loads((CONTRACTS / "examples/model-call-request-placeholder.json").read_text(encoding="utf-8"))
 IBAN = "EG380019000500000000263180002"      # the published example IBAN shape, not a real account
@@ -29,14 +29,17 @@ def test_the_example_is_what_the_step_makes():
     assert restore(f"Yes: {question}", pmap) == "Yes: Is 12000 the right salary for Mona Adel?"
 
 
-def test_a_placeholder_item_is_refused_where_personal_data_may_not_leave():
-    assert refused(employee_port(pd_may_leave=False), EXAMPLE) == ("region_policy_refused", "pd_not_allowed")
-    assert valid(employee_port().complete(copy.deepcopy(EXAMPLE)))["kind"] == "reply"       # a policy that admits any PD
+@pytest.mark.parametrize("pd_may_leave", [True, False])
+def test_the_port_refuses_the_version_until_the_record_is_accepted(pd_may_leave):
+    assert list(VALIDATOR.iter_errors(EXAMPLE)) == []                    # not for its shape
+    assert refused(employee_port(pd_may_leave=pd_may_leave), EXAMPLE) == ("invalid_request", "schema")
+    assert refused(port(pd_may_leave=pd_may_leave), req(contract_version="0.7.0")) == ("invalid_request", "schema")
 
 
-@pytest.mark.parametrize("flags", [["pd_none"], ["pd", "pd_none"]])
-def test_the_swap_never_clears_the_personal_data_tag(flags):
-    forged = copy.deepcopy(EXAMPLE)
-    for b in forged["blocks"][1:]:
-        b["flags"] = flags
-    assert refused(employee_port(pd_may_leave=False), forged) == ("invalid_request", "schema")
+def test_the_same_question_without_the_new_item_is_answered():
+    plain = copy.deepcopy(EXAMPLE)
+    plain["contract_version"] = "0.4.0"
+    for b in plain["blocks"][1:]:
+        del b["transform"]
+    assert valid(employee_port().complete(plain))["kind"] == "reply"      # so only the version was refused above
+    assert refused(employee_port(pd_may_leave=False), plain) == ("region_policy_refused", "pd_not_allowed")

@@ -29,6 +29,14 @@ Stacked on PR #1004 (which stays as it is). The follow-ups of its two reviews in
 - Commit 1 on the old code: 24 new cases failed. On the new code: 290 passed (redaction step, chat, fake port, the gateway's redaction check). 37 of 37 guards taken out turned a test red.
 - Commit 2 on the old schema: 33 cases failed. On the new one: 572 passed; one test needs a web file that the copy did not hold (GitHub runs it). 11 of 12 schema rules taken out turned a test red; the 12th is the deleted clause.
 
+## Review round 1 (claude-sonnet-5-6 at d5fafb4c6: RULES 42 PASS, 1 Medium, 5 Low)
+- Medium: the fake port answered a placeholder call where personal data may leave. It now refuses every 0.7.0 request until both founders accept ADR-0160, and the contract and the record say the same.
+- Low 1: the redaction step and its check refuse a parent or flag named twice, and an item that is its own parent.
+- Low 3: beside a placeholder item, the schema refuses a `redact` text with a square bracket, and the contract asks the gateway to verify every `redact` item of such a call.
+- Low 2, 4, 5: ADR-0160 names the rules for the gateway's own check, says what only Operate can enforce, and says "changed no schema". The check of the law comes before a yes to a data class. Both questions stay open.
+- Added to what is left: a sign for the user when a line count was left out, before the `redact` step is wired.
+- Checks: 13 new cases failed on the old code, 327 passed on the new code, 8 of 8 guards taken out turned a test red.
+
 ## Tokens or cost
 Unknown.
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from .redact import verify_redacted
 
 CONTRACT_VERSION = "0.4.0"
-SUPPORTED_VERSIONS = ("0.3.0", "0.4.0", "0.7.0")      # each only adds a transform (`redact`, `placeholder`): old callers keep working
+SUPPORTED_VERSIONS = ("0.3.0", "0.4.0")      # the schema has 0.7.0 too: refused until both founders accept ADR-0160
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "model-call.schema.json"
 TIERS = ("small", "mid", "frontier")                    # weakest to strongest
 TRUST_ORDER = ("platform", "tenant_config", "user", "untrusted")
@@ -191,6 +191,8 @@ class FakeModelCallPort:
                 raise bad("schema")
             if next(_validator().iter_errors(r), None) is not None:
                 raise bad(_classify(r))
+            if r["contract_version"] not in SUPPORTED_VERSIONS:
+                raise bad("schema")                               # under every region policy, like the gateway
         except (UnicodeError, RecursionError, ValueError):
             raise bad("schema") from None
         ids = [b["content_id"] for b in r["blocks"]]

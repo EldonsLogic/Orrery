@@ -137,12 +137,14 @@ def _check_source(source: str) -> None:
 
 def _check_labels(item: dict, flags: list, ids: list) -> None:
     """The other labels copied to the cleared item have the closed types of the contract, and a flag holds no number.
-    `ids` (`content_id`, `parents`) are not scanned: the host makes them, and a random id often looks like a number."""
+    `ids` (`content_id`, then `parents`) are not scanned: the host makes them, and a random id often looks like a
+    number. No id and no flag stands there twice, so an item is never its own parent."""
     turn = item["turn"]
     if (item["role"] not in ("user", "assistant", "tool") or item["data_class"] not in ("C0", "C1", "C2", "C3")
             or type(turn) is not int or not 0 <= turn <= 1023
             or any(not _FLAG.fullmatch(f) or find_identifiers(f) for f in flags)
-            or not all(_ID.fullmatch(i) for i in ids)):
+            or not all(_ID.fullmatch(i) for i in ids)
+            or len(set(ids)) != len(ids) or len(set(flags)) != len(flags)):
         raise RedactionRefused("bad_item")
 
 

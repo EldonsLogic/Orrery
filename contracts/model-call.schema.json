@@ -16,7 +16,8 @@
     "min_output_tokens <= max_output_tokens (limit)",
     "token_id is required for a user actor and forbidden for any other actor_kind (the schema enforces it; the gateway reports a breach as caller_mismatch, not schema); for a user, actor_id is the per-tenant memberRef; both come from the verified claims and are compared like the rest of caller (caller_mismatch); actor_kind comes from the verified claims, never hard-coded",
     "a conversation item is PD when its flags hold pd; it is not PD only when its flags hold pd_none; an item with neither counts as PD (unreadable is PD). A tenant_config block is PD per its resolved Blueprint entry, unreadable counts as PD. A platform block is never PD",
-    "a placeholder item is PD (it holds names); no region policy admits it for being swapped until both founders accept ADR-0160",
+    "until both founders accept ADR-0160 a gateway refuses every request with contract_version 0.7.0 (invalid_request schema)",
+    "a placeholder item is PD (it holds names); a redact item in a call with a placeholder item must pass the check of the redaction step, else the call is invalid_request schema (the schema itself only refuses a square bracket in its text)",
     "a block whose data_class is above the run grant's data class is invalid_request data_class_above_grant; a PD block the region policy does not let leave is region_policy_refused pd_not_allowed",
     "output_schema names a schema in the release manifest of prompt_version (unknown_ref; a differing content_hash is ref_mismatch); a reply that does not conform is filter_blocked output_schema_mismatch, charged, content withheld",
     "a response-cache hit is a reply with cache_hit true, usage all zero, and its own meter_event_id; it is not a dispatch and has no reservation",
@@ -175,7 +176,8 @@
         { "if": { "properties": { "contract_version": { "enum": ["0.3.0", "0.4.0"] } } },
           "then": { "properties": { "blocks": { "items": { "not": { "properties": { "transform": { "const": "placeholder" } }, "required": ["transform"] } } } } } },
         { "if": { "properties": { "blocks": { "contains": { "properties": { "transform": { "const": "placeholder" } }, "required": ["transform"] } } } },
-          "then": { "properties": { "blocks": { "items": { "anyOf": [ { "properties": { "trust": { "enum": ["platform", "tenant_config"] } } }, { "properties": { "transform": { "enum": ["placeholder", "redact"] } }, "required": ["transform"] } ] } } } } }
+          "then": { "properties": { "blocks": { "items": { "anyOf": [ { "properties": { "trust": { "enum": ["platform", "tenant_config"] } } }, { "properties": { "transform": { "const": "placeholder" } }, "required": ["transform"] },
+            { "properties": { "transform": { "const": "redact" }, "text": { "pattern": "^[^\\[]*$" } }, "required": ["transform"] } ] } } } } }
       ]
     },
     "reply": {

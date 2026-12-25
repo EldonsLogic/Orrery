@@ -58,3 +58,11 @@ def test_redacted_items_and_blocks_by_reference_may_stand_beside_a_placeholder_i
     platform, tenant_config, _, redacted = EX["redacted"]["blocks"]
     r["blocks"] = [platform, tenant_config, *r["blocks"][1:], redacted]
     assert ok(r)
+
+
+@pytest.mark.parametrize("text", ["Pay [[SALARY_1]] to Mona Adel", '{"status":"[[ID_1]]"}', "one line\n[[ID_1]]"])
+def test_a_redacted_item_beside_a_placeholder_item_holds_no_placeholder(text):
+    r = copy.deepcopy(EX["placeholder"])
+    r["blocks"].append(dict(EX["redacted"]["blocks"][3], text=text))
+    assert not ok(r)
+    assert ok(dict(r, blocks=[r["blocks"][0], r["blocks"][3]]))           # alone: the gateway's own check decides

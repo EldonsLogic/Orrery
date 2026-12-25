@@ -400,6 +400,20 @@ def test_an_item_id_outside_the_contract_is_refused():
     assert not verify_redacted(dict(good(), content_id="Sara Ali"))
 
 
+@pytest.mark.parametrize("label", [{"parents": ["d_so1"]}, {"parents": ["d_x", "d_x"]}, {"parents": ["d_r"]},
+                                   {"flags": ["pd", "late", "late"]}])
+def test_a_label_named_twice_or_an_item_that_is_its_own_parent_is_refused(label):
+    with pytest.raises(RedactionRefused) as ei:
+        redact_item(item('{"status":"paid"}', **label), P, "d_r")
+    assert ei.value.reason == "bad_item"
+
+
+@pytest.mark.parametrize("label", [{"parents": ["d_x", "d_x"]}, {"parents": ["d_so1", "d_r"]},
+                                   {"flags": ["late", "late", "pd_none"]}, {"flags": ["pd_none", "pd_none"]}])
+def test_the_check_refuses_a_label_named_twice_and_an_item_that_is_its_own_parent(label):
+    assert verify_redacted(good()) and not verify_redacted({**good(), **label})
+
+
 def test_an_unknown_refusal_reason_is_an_error_even_without_asserts():
     with pytest.raises(ValueError):
         RedactionRefused("free text with a name")

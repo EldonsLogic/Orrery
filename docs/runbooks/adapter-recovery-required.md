@@ -46,3 +46,10 @@ Step 6 is undone by `UPDATE adapter_sites SET state = 'recovery_required' WHERE 
 
 ## Who
 On-call engineer (partner lane) runs it; the other founder or a second engineer confirms step 4. Every use is logged in the incident record. An audited admin operation to replace the manual `UPDATE` would need a contract change (`contracts/` is Eldon's lane); it is not planned.
+
+## Case: a damaged site state copy (ERP-022)
+Symptom: every call for the tenant (`site_status`, health, `provision_site`) answers `recovery_required` at stage `acquire`, while `adapter_sites` has no row for it (the copy is read only then). The site's own state copy (table `tabChange Engine Blueprint State` in the tenant's database) cannot be read, and the automatic repair skips a copy it cannot read, so nothing heals it.
+1. Confirm: `SELECT state, lock_id FROM adapter_sites WHERE tenant_id = :t;` gives no row. In the tenant's database, ``SELECT tenant_id, state, sync_version, write_token, JSON_VALID(engine_target_json), JSON_VALID(applied_json), JSON_VALID(applied_ids_json), JSON_VALID(history_json), JSON_VALID(config_json), JSON_VALID(retained_json) FROM `tabChange Engine Blueprint State` WHERE tenant_id = :t;`` shows which column is damaged.
+2. Export that row (`SELECT *`) to the incident record before any change. Never delete it: a site with no copy is taken for a new site, and provisioning would then write its defaults over a live site. Never run `provision_site` for this tenant until step 4 passes.
+3. Restore only that row from the newest backup of the tenant's database taken before the damage, in one `UPDATE ... WHERE tenant_id = :t`, and only if no change was applied to the tenant after that backup (an older row would bring back an old `applied` and `sync_version`); a second engineer confirms the values first. Otherwise, or with no good backup, stop: both founders decide.
+4. Verify: `site_status` no longer answers `recovery_required`; paste the statement and the result into the incident record.

@@ -1,9 +1,10 @@
 """ERP-022: a tenant's saved site state that cannot be read is never taken for a new site.
 
 `load_site_state` returns None only when the site does not exist (the engine's "this site does not exist" at init) or
-holds no row; a missing table is made before the read. Any other failure (connection, table check, read, a copy that
-cannot be parsed) is a retryable refusal, and `provision_site` then writes nothing: no defaults, no state copy, no
-operation-store row. Offline only (the simulated engine runtime). Synthetic data only.
+holds no row; a missing table is made before the read. Any other failure (table check, read) is a retryable refusal, a
+copy that cannot be parsed a refusal that is not retryable, and `provision_site` then writes nothing: no defaults, no
+state copy, no operation-store row. Offline only (the simulated engine runtime, which cannot show a process staying on
+the wrong site: test_erp_022_site_session.py does, with a fake that follows the engine). Synthetic data only.
 """
 from __future__ import annotations
 
@@ -65,28 +66,25 @@ class TestSiteStateRead(unittest.TestCase):
         return mock.patch.object(self.sim.db, "sql", side_effect=sql)
 
     def _failures(self):
-        yield "connect", mock.patch.object(self.sim, "connect", side_effect=RuntimeError("Lost connection"))
-        yield "table check", self._failing_sql("CREATE TABLE IF NOT EXISTS")
-        yield "read", self._failing_sql("FROM `tabChange Engine Blueprint State`")
-        yield "unreadable copy", self._failing_sql("FROM `tabChange Engine Blueprint State`", bad_row=True)
+        # A failed connect is in test_erp_022_site_session.py (trace 3): on the simulator it leaves the runtime bound.
+        yield "table check", self._failing_sql("CREATE TABLE IF NOT EXISTS"), ("engine_unavailable", True)
+        yield "read", self._failing_sql("FROM `tabChange Engine Blueprint State`"), ("engine_unavailable", True)
+        # a retry reads the same bytes: blocked until a person repairs the copy (#1047 review L2)
+        yield "unreadable copy", self._failing_sql("FROM `tabChange Engine Blueprint State`", bad_row=True), \
+            ("recovery_required", False)
 
     def test_a_failed_read_refuses_provision_and_writes_nothing(self) -> None:
-        for name, failure in self._failures():
+        for name, failure, (code, retryable) in self._failures():
             with self.subTest(name):
                 provisioned = mock.Mock(side_effect=AssertionError("defaults written over an existing site"))
-                self.sim.local.site = None
                 with failure, mock.patch.object(self.second.frappe_backend, "provision_tenant_site", provisioned):
                     with self.assertRaises(FrappeBackendError) as raised:
                         self.second.frappe_backend.load_site_state(TENANT)
-                    self.assertEqual((raised.exception.code, raised.exception.side_effect_free), ("engine_unavailable", True))
-                    # A failed connect leaves the runtime bound to the site (pre-existing; reported); start unbound, as a
-                    # new request does, so the next call reaches connect again.
-                    self.sim.local.site = None
+                    self.assertEqual((raised.exception.code, raised.exception.side_effect_free), (code, True))
                     res = self.second.call("provision_site", bpl027.ctx(), PROVISION)
-                self.sim.local.site = None
                 provisioned.assert_not_called()
                 self.assertFalse(res["ok"], res)
-                self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("engine_unavailable", True))
+                self.assertEqual((res["error"]["code"], res["error"]["retryable"]), (code, retryable))
                 self.assertNotIn("details", res["error"], "no engine detail in the response")
                 self.assertIsNone(self.second.store.get_site(TENANT), "no operation-store row")
                 self.assertEqual(self.reader.load_site_state(TENANT), self.copy, "state copy and its token unchanged")
@@ -116,12 +114,47 @@ class TestSiteStateRead(unittest.TestCase):
         sim = SimulatedFrappeRuntime()
         adapter = _adapter(sim)
         self.assertIsNone(adapter.frappe_backend.load_site_state(TENANT))
-        # A failed init leaves the runtime on that site; the second read skips init and must still see "does not exist".
+        # The simulator stays on the missing site and meets it again at the first query; the engine is unbound after a
+        # failed init and runs init again (test_erp_022_site_session.py, trace 1). Either way: still "does not exist".
         self.assertIsNone(adapter.frappe_backend.load_site_state(TENANT))
         self.assertEqual(adapter.call("site_status", bpl027.ctx(), {})["error"]["code"], "tenant_not_found")
         res = adapter.call("provision_site", bpl027.ctx(), PROVISION)
         self.assertTrue(res["ok"], res)
         self.assertEqual(adapter.frappe_backend.load_site_state(TENANT)["blueprint_id"], "bp-offline")
+
+    def test_provision_never_writes_over_an_existing_copy(self) -> None:
+        # The read said "new" although the copy exists (a site folder unreadable at that moment, #1047 review L1).
+        with mock.patch.object(self.second.frappe_backend, "load_site_state", return_value=None), \
+                mock.patch.object(self.sim.db, "set_value") as set_value:
+            res = self.second.call("provision_site", bpl027.ctx(), {**PROVISION, "blueprintId": "bp-other"})
+        set_value.assert_not_called()
+        self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("engine_unavailable", True), res)
+        self.assertIsNone(self.second.store.get_site(TENANT), "no operation-store row")
+        self.assertEqual(self.reader.load_site_state(TENANT), self.copy, "state copy and its token unchanged")
+        # A re-run whose state says the same as the copy (a fresh site, ERP-030's second run) goes on and keeps the copy.
+        # Only the ERP-030 rule is applied again: no settings default is written over the site.
+        same = {k: v for k, v in self.copy.items() if k not in ("tenant_id", "write_token")}
+        with mock.patch.object(self.sim.db, "set_value") as set_value:
+            self.second.frappe_backend.provision_tenant_site(TENANT, PROVISION, same)
+        set_value.assert_not_called()
+        self.assertEqual(self.reader.load_site_state(TENANT), self.copy)
+
+
+    def test_a_provisioning_that_holds_the_site_lock_makes_the_second_wait_and_refuse(self) -> None:
+        # #1052 L-e: two provisions of one tenant at once; the second finds the lock held and writes nothing.
+        import hashlib
+        sim = SimulatedFrappeRuntime()
+        adapter = _adapter(sim)
+        site = adapter.frappe_backend.site_resolver.resolve(TENANT)
+        key = f"ce:provision:{hashlib.sha256(site.encode()).hexdigest()[:24]}"
+        sim.ensure_site(site).locks.add(key)  # the first run holds it
+        res = adapter.call("provision_site", bpl027.ctx(), PROVISION)
+        self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("engine_unavailable", True), res)
+        self.assertIsNone(adapter.store.get_site(TENANT))
+        self.assertIsNone(adapter.frappe_backend.load_site_state(TENANT))
+        sim.ensure_site(site).locks.discard(key)  # the first run ends: the next run goes on and releases the lock
+        self.assertTrue(adapter.call("provision_site", bpl027.ctx(), PROVISION)["ok"])
+        self.assertNotIn(key, sim.ensure_site(site).locks)
 
 
 if __name__ == "__main__":

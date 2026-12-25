@@ -88,6 +88,7 @@ class FakeStepUps:
 
     def __init__(self):
         self.refs, self.boom, self.used, self.issued = {}, False, {}, {}
+        self.left = set()  # people the identity service has removed: they spend nothing new, what they spent stays
 
     def add(self, ref, subject, auth_time, statement=None):
         """`statement`: the digest bound into the challenge when the step-up was issued (the real verifier always
@@ -100,7 +101,7 @@ class FakeStepUps:
         if self.boom:
             raise OSError("identity down")
         hit = self.refs.get(ref)
-        return hit[1] if hit is not None and hit[0] == subject else None
+        return hit[1] if hit is not None and hit[0] == subject and subject not in self.left else None
 
     def consume(self, ref, subject, statement):
         """Single use: the first statement a verified step-up is used for is the only one it can ever approve
@@ -114,6 +115,8 @@ class FakeStepUps:
             return False  # the step-up approves only the statement it was issued for, and stays unspent
         if ref in self.used:
             return self.used[ref] == statement
+        if subject in self.left:
+            return False
         self.used[ref] = statement
         return True
 

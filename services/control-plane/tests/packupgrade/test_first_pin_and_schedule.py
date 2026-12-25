@@ -3,11 +3,12 @@ the accountant can stop first pins, and a roll-back names every company that is 
 import pytest
 
 from packupgrade import Actor, UpgradeError, session_ref
+from packupgrade.emergency import EmergencyRollback
 from packupgrade.fakes import FakeRepoPacks
 from packupgrade.firstpins import FirstPins
 from pu_support import ACC, D1, D2, D3, FDR, HOUR, PACKS, T0, World, refused as pu, staff, stamp
 from test_first_pins import WAITING, r  # noqa: F401
-from test_pinregistry import PID, SVC, _wired, refused
+from test_pinregistry import FOUNDER, PID, SVC, _wired, refused
 
 ACC2 = "staff:acct-sa-02"
 LEFT = "country_pack.upgrade.tenant_left_on_target"
@@ -205,6 +206,36 @@ def test_a_clock_that_was_set_back_never_hides_a_roll_back(cohorts):
     s = m.w.rollback(older)["schedule"]
     assert s["stoppedAt"] == newer["createdAt"] > stamp(m.w.now)
     assert m.w.store.stopped_after(newer["id"]) is True
+
+
+def test_a_schedule_approved_while_the_clock_is_behind_an_earlier_stop_gives_no_first_version():
+    """It looks older than the stop. The safe answer stands until a schedule is approved after that time."""
+    m = Market()
+    old = m.completed("0.3.0")
+    m.w.rollback(old)
+    assert m.w.advance(old)["schedule"]["state"] == "rolled_back"
+    m.company("t_co_n")
+    m.w.at(-20)
+    m.completed("0.3.0", start=-20)
+    refused(m.pin_first("t_co_n"), "content_stopped", False)
+    m.company("t_co_c9", cohort="canary")
+    m.r.store.seed_pin("t_co_c9", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
+    m.w.at(20)
+    m.completed("0.3.0", start=20)
+    assert m.pin_first("t_co_n", rid="req:first-2")["status"] == "moved"
+
+
+def test_one_company_that_goes_back_alone_does_not_stop_the_version_for_others():
+    """ADR-0093 section 6: when the version itself is bad, its schedule is rolled back too."""
+    m = Market()
+    m.completed("0.3.0")
+    m.r.reg.stepups.add("stepup:em-1", FDR, stamp(m.r.reg.clock()))
+    out = EmergencyRollback(m.r.reg).roll_back(
+        "req:em-1", tenant_id="t_co_c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
+        step_up_ref="stepup:em-1", reason_ref="reason:em-01", approval_ref="appr:em-01", actor=FOUNDER)
+    assert (out["status"], m.version("t_co_c1")) == ("moved", "0.2.0")
+    m.company("t_co_n")
+    assert m.pin_first("t_co_n")["status"] == "moved" and m.version("t_co_n") == "0.3.0"
 
 
 def test_a_hold_with_a_clock_that_was_set_back_keeps_the_time_of_the_roll_back():

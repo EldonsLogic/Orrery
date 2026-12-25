@@ -200,6 +200,12 @@ def test_a_schedule_for_a_newer_version_is_no_obstacle(r):
     assert r.go()["status"] == "moved"
 
 
+def test_a_version_that_a_person_took_back_elsewhere_is_the_founders_decision(r):
+    """ADR-0093 section 6: it is still published and allowed, so nothing but the founder's own approval decides."""
+    r.schedule("rolled_back", target="0.2.0", contentDigest=D2, stoppedAt=stamp(T0))
+    assert r.go()["status"] == "moved" and version(r) == "0.2.0"
+
+
 def test_a_hold_that_a_person_put_on_the_roll_back_counts_here_too(r):
     r.schedule("held", heldFrom="rolling_back", holdReason="staff")
     stopped(r, r.go(), "rollback_held", False)

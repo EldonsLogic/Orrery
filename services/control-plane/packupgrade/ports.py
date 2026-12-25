@@ -55,7 +55,7 @@ class StepUpVerifier(Protocol):
 
     def consume(self, ref: str, subject: str, statement: str) -> bool:
         """Bind the step-up `ref` to `statement` (a digest of the exact schedule it approves, or of one release or roll-back) and spend it: True the
-        first time, and again for the same `statement` (a retry); False when `ref` was already spent on a different
+        first time, and again for the same `statement` (a retry after a lost write); False when `ref` was already spent on a different
         statement, is unknown or belongs to someone else. Atomic.
 
         The statement must be bound when the step-up is issued: the real verifier puts the statement digest into
@@ -65,7 +65,8 @@ class StepUpVerifier(Protocol):
 
     def spent_on(self, ref: str, subject: str) -> Optional[str]:
         """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
-        only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
+        only: it never spends. It also answers for a person who is no longer a founder or an accountant: another
+        founder can approve a running roll-back again only then (Q-947). The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
         readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
         refused `PU-013` for good and its market stays blocked. The accountant's step-up of a completed schedule
         must stay readable longer, until a newer schedule of the market has completed: a company's first version

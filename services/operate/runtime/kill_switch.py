@@ -25,6 +25,10 @@ class KillSwitchUnreadable(Exception):
     """A level could not be read as a plain True or False."""
 
 
+class NoAnswer(KillSwitchUnreadable):
+    """Somebody waited, and the store said nothing in the time it had."""
+
+
 @dataclass(frozen=True)
 class Grant:
     """What the scheduler needs of the grant record (agent-least-privilege section 4.2)."""
@@ -92,11 +96,13 @@ class SourceKillSwitch:
                 del self._open[ids]
                 self._turn.notify_all()
         with self._turn:
+            stuck = KillSwitchUnreadable                          # refused at once, which costs the others no time
             while ids in self._open:
                 left = min(until, self._open[ids]) - time.monotonic()
                 if left <= 0:
-                    raise KillSwitchUnreadable("no answer")       # logged by the lookup that is stuck, if there is one
+                    raise stuck("no answer")                      # logged by the lookup that is stuck, if there is one
                 self._turn.wait(left)
+                stuck = NoAnswer
             try:
                 self._open[ids] = until                           # before the start: a stop signal may end this wait
                 threading.Thread(target=work, name="kill-switch-lookup", daemon=True).start()
@@ -107,19 +113,23 @@ class SourceKillSwitch:
             answered = self._turn.wait_for(lambda: bool(out), until - time.monotonic())
         if not answered:
             log.error("kill switch lookup of %s gave no answer in time; counted as engaged", ids[1])
-            raise KillSwitchUnreadable("no answer")
+            raise NoAnswer("no answer")
         good, answer = out[0]
         if not good:
-            raise KillSwitchUnreadable("no answer") from answer
+            raise (NoAnswer if isinstance(answer, TimeoutError) else KillSwitchUnreadable)("no answer") from answer
         return answer
 
 
 class RunGate:
     """One run's check of the switch and the grant. It keeps no released answer, only the first stop, which is final:
-    releasing the switch or granting anew lets the next run start, never this one go on."""
+    releasing the switch or granting anew lets the next run start, never this one go on.
+    `silent` is shared by the runs of one tick: a tenant whose lookup got no answer is in it, and none of its agents is
+    looked up again in that tick, so a tenant with many agents waits once and not once for each."""
 
-    def __init__(self, switch: KillSwitch, tenant_id: str, agent_id: str, version: int | None = None):
+    def __init__(self, switch: KillSwitch, tenant_id: str, agent_id: str, version: int | None = None,
+                 silent: set | None = None):
         self._switch, self._ids = switch, (tenant_id, agent_id)
+        self._silent = set() if silent is None else silent
         self._version = version                                   # the grant version this run started on
         self.stop: tuple | None = None                            # (code, detail), two closed words
 
@@ -132,26 +142,35 @@ class RunGate:
         return self.stop
 
     def _look(self, now) -> tuple | None:
-        began, held, grant = time.monotonic(), None, None
+        began, held, grant, answered = time.monotonic(), None, None, False
+        if self._ids[0] in self._silent:
+            return "kill_switch_engaged", "unreachable"
         try:
             held = self._switch.engaged(*self._ids)
-        except Exception:
-            pass
+        except Exception as exc:
+            self._unheard(exc)
         if held is not False:
             return "kill_switch_engaged", "engaged" if held is True else "unreachable"
         try:
-            grant = self._switch.grant(*self._ids)
-        except Exception:
-            pass
+            grant, answered = self._switch.grant(*self._ids), True
+        except Exception as exc:
+            self._unheard(exc)
         if time.monotonic() - began > LOOKUP_TIMEOUT_S:
+            self._silent.add(self._ids[0])
             return "kill_switch_engaged", "unreachable"           # the switch may have moved since it answered
+        if answered and grant is None:
+            return "grant_not_active", "missing"
         return self._judge(grant, now)
+
+    def _unheard(self, exc: Exception) -> None:
+        if isinstance(exc, NoAnswer):                             # an answer that makes no sense is this agent's alone
+            self._silent.add(self._ids[0])
 
     def _judge(self, g, now) -> tuple | None:
         if not (type(g) is Grant and type(g.tenant_id) is str and type(g.agent_id) is str
                 and (g.tenant_id, g.agent_id) == self._ids and type(g.version) is int and g.version > 0
                 and type(g.active) is bool and type(g.expires_at) is int):
-            return "grant_not_active", "unreachable"              # no grant and another tenant's grant look the same
+            return "grant_not_active", "unreachable"              # a grant that is not this agent's says nothing about it
         if self._version is None:
             self._version = g.version
         if not g.active or g.version != self._version:

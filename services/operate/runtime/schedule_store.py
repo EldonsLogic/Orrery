@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from .admin_notice import COST_UNKNOWN, STATES
+
 WAIT_S = 2.0                # how long one call waits for the others; a stop must not wait longer (D-6)
 MAX_PERIOD_S = 366 * 86400  # the longest spend window
 APPLICATION_ID = 0x53657368 # marks the file as one of ours
@@ -32,7 +34,7 @@ class StoreUnavailable(Exception):
 
 
 class DamagedRow(StoreUnavailable):
-    """One row does not hold what a row of its kind holds. Its company runs nothing, the others go on."""
+    """One row does not hold what a row of its kind holds. ADR-0167 item 4 says who runs nothing until it is repaired."""
 
 
 @dataclass(frozen=True)
@@ -96,7 +98,21 @@ MIGRATIONS = (                                                    # forward only
      "CREATE TABLE clock (one INTEGER PRIMARY KEY CHECK (one = 1), last REAL, backward TEXT NOT NULL)",
      "INSERT INTO clock VALUES (1, NULL, '[]')",
      f"PRAGMA application_id = {APPLICATION_ID}"),
+    ("ALTER TABLE notice ADD COLUMN drafts INTEGER NOT NULL DEFAULT 0",
+     # 1 once the platform was alerted that it cannot be delivered
+     "ALTER TABLE notice ADD COLUMN alerted INTEGER NOT NULL DEFAULT 0",
+     # 1 when it is a pause that only the admins are still to be told of
+     "ALTER TABLE notice ADD COLUMN owner_told INTEGER NOT NULL DEFAULT 0",
+     # when the owner was last told of each way a run can end: {reason: time}
+     "ALTER TABLE schedule ADD COLUMN told TEXT NOT NULL DEFAULT '{}'"),
+    # its last runs in a row that ended with their process
+    ("ALTER TABLE schedule ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",
+     # its last run with a model call whose cost could not be read, and how many costs that run must have in the feed
+     "ALTER TABLE schedule ADD COLUMN owed_run TEXT",
+     "ALTER TABLE schedule ADD COLUMN owed_events INTEGER NOT NULL DEFAULT 0"),
 )
+_NOTICE = ("n.notice_id, n.tenant_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, s.agent_role, n.drafts, "
+           "n.owner_told, n.attempts, n.alerted FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
 
 
 class ScheduleStore:
@@ -134,6 +150,10 @@ class ScheduleStore:
         store._shared = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         store._migrate(True)
         return store
+
+    @property
+    def lasting(self) -> bool:
+        return self._path is not None
 
     @contextmanager
     def tx(self, write: bool = True, *, any_format: bool = False):
@@ -244,6 +264,33 @@ class Tx:
         self.c.execute("UPDATE schedule SET last_slot=?, claimed_at=? WHERE tenant_id=? AND id=?",
                        (slot, at, sch.tenant_id, sch.id))
 
+    def count_interrupted(self, sch: Schedule, interrupted: bool) -> int:
+        """Its runs in a row, this one included, that ended with their process."""
+        self.c.execute("UPDATE schedule SET interrupted=CASE WHEN ? THEN interrupted+1 ELSE 0 END WHERE tenant_id=? AND id=?",
+                       (interrupted, sch.tenant_id, sch.id))
+        return self.c.execute("SELECT interrupted FROM schedule WHERE tenant_id=? AND id=?",
+                              (sch.tenant_id, sch.id)).fetchone()[0]
+
+    def owed(self, sch: Schedule) -> tuple | None:
+        """(run id, costs it must have in the feed) of the run whose cost could not be read, unchecked."""
+        found = self.c.execute("SELECT owed_run, owed_events FROM schedule WHERE tenant_id=? AND id=?",
+                               (sch.tenant_id, sch.id)).fetchone()
+        return found if found is not None and found[0] is not None else None
+
+    def set_owed(self, sch: Schedule, owed: tuple | None) -> None:
+        """None: that pause is over, so the next one is news again."""
+        self.c.execute("UPDATE schedule SET owed_run=?, owed_events=? WHERE tenant_id=? AND id=?",
+                       (*(owed or (None, 0)), sch.tenant_id, sch.id))
+        if owed is None:
+            self._set_told(sch, {k: at for k, at in self._told(sch).items() if k != COST_UNKNOWN})
+
+    def _told(self, sch: Schedule) -> dict:
+        return json.loads(self.c.execute("SELECT told FROM schedule WHERE tenant_id=? AND id=?",
+                                         (sch.tenant_id, sch.id)).fetchone()[0])
+
+    def _set_told(self, sch: Schedule, told: dict) -> None:
+        self.c.execute("UPDATE schedule SET told=? WHERE tenant_id=? AND id=?", (json.dumps(told), sch.tenant_id, sch.id))
+
     def set_fails(self, sch: Schedule, count: int) -> None:
         self.c.execute("UPDATE schedule SET fails=? WHERE tenant_id=? AND id=?", (count, sch.tenant_id, sch.id))
 
@@ -274,9 +321,10 @@ class Tx:
         self.c.execute("UPDATE spend SET at=? WHERE tenant_id=? AND owner_id=? AND at>?", (now, tenant_id, owner_id, now))
 
     # -- runs ---------------------------------------------------------------------------------------------------------
-    def is_open(self, sch: Schedule) -> bool:
-        return self.c.execute("SELECT 1 FROM open_run WHERE tenant_id=? AND schedule_id=?",
-                              (sch.tenant_id, sch.id)).fetchone() is not None
+    def open_of(self, sch: Schedule) -> tuple | None:
+        """(run id, until) of its open run, unchecked."""
+        return self.c.execute("SELECT run_id, until FROM open_run WHERE tenant_id=? AND schedule_id=?",
+                              (sch.tenant_id, sch.id)).fetchone()
 
     def open_run(self, sch: Schedule, run_id: str, slot: int, until: float) -> None:
         """Holds the run's cap. `until`: when a run nobody has settled counts as lost."""
@@ -302,29 +350,68 @@ class Tx:
         self.c.execute("DELETE FROM open_run WHERE tenant_id=? AND run_id=? AND held=0", (tenant_id, run_id))
 
     # -- notices ------------------------------------------------------------------------------------------------------
-    def add_notice(self, n) -> None:
-        self.c.execute("INSERT INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at) "
-                       "VALUES (?,?,?,?,?,?,?) ON CONFLICT (tenant_id, notice_id) DO NOTHING",
-                       (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at))
+    def add_notice(self, n, due: float = 0, attempts: int = 0, alerted: int = 0) -> None:
+        """To be sent from `due` on. The same id again replaces what it says."""
+        self.c.execute("INSERT INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at, drafts, due, "
+                       "attempts, alerted) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (tenant_id, notice_id) DO UPDATE SET "
+                       "reason=excluded.reason, drafts=excluded.drafts, due=excluded.due, attempts=excluded.attempts, "
+                       "alerted=excluded.alerted",
+                       (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, n.drafts, due,
+                        attempts, alerted))
 
     def notices(self, tenant_id: str) -> list:
-        return self.c.execute("SELECT tenant_id, schedule_id, owner_id, reason, version, at FROM notice WHERE tenant_id=? "
-                              "ORDER BY rowid", (tenant_id,)).fetchall()
+        return [(*r[:-3], r[-3] == 1) for r in self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? ORDER BY n.rowid", (tenant_id,))]
 
     def take_notice(self, tenant_id: str, notice_id: str, now: float, wait) -> tuple | None:
-        """Its fields and the attempts before this one, for the one worker that sends it now. The next attempt is due
-        after `wait(attempts)` seconds, also when this worker stops in the middle."""
-        row = self.c.execute("SELECT tenant_id, schedule_id, owner_id, reason, version, at, attempts FROM notice "
-                             "WHERE tenant_id=? AND notice_id=? AND due<=?", (tenant_id, notice_id, now)).fetchone()
+        """Its fields, the attempts before this one and whether the platform was alerted, for the one worker that sends it
+        now. The next attempt is due after `wait(attempts)` seconds, also when this worker stops in the middle."""
+        row = self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? AND n.notice_id=? AND n.due<=?",
+                             (tenant_id, notice_id, now)).fetchone()
         if row is None:
             return None
-        _whole(row[-1])
+        *fields, owner_told, attempts, alerted = row
         self.c.execute("UPDATE notice SET attempts=attempts+1, due=? WHERE tenant_id=? AND notice_id=?",
-                       (now + wait(row[-1]), tenant_id, notice_id))
-        return row[:-1], row[-1]
+                       (now + wait(_whole(attempts)), tenant_id, notice_id))
+        return (*fields, owner_told == 1), attempts, alerted == 1
 
-    def drop_notice(self, tenant_id: str, notice_id: str) -> None:
-        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?", (tenant_id, notice_id))
+    def mark_notice(self, tenant_id: str, notice_id: str, owner_told: bool, alerted: bool) -> None:
+        self.c.execute("UPDATE notice SET owner_told=MAX(owner_told, ?), alerted=MAX(alerted, ?) WHERE tenant_id=? "
+                       "AND notice_id=?", (owner_told, alerted, tenant_id, notice_id))
+
+    def drop_notice(self, tenant_id: str, notice_id: str, reason: str) -> None:
+        """Only while it still says `reason`: another worker may have put the true end of the run there meanwhile."""
+        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=? AND reason=?", (tenant_id, notice_id, reason))
+
+    def put_off(self, tenant_id: str, notice_id: str, until: float) -> None:
+        """The notice that `_settle` left."""
+        self.c.execute("UPDATE notice SET due=? WHERE tenant_id=? AND notice_id=?", (until, tenant_id, notice_id))
+
+    def hold_back(self, tenant_id: str, until: float) -> None:
+        self.c.execute("UPDATE notice SET due=MAX(due, ?) WHERE tenant_id=?", (until, tenant_id))
+
+    def end_of_run(self, sch: Schedule, notice, again_s: float, started: bool) -> None:
+        """Queues how a run ended, in place of the notice `_settle` left for it and of an older one of the same kind that
+        still waits. Left out: the same news as in the last `again_s` seconds, and all of it for an owner who stopped the
+        agent or is told of its pause. That it may not run (`STATES`) is told once, until a run ends otherwise or the reason
+        is another one. Always told: drafts to decide on, and the true end of a run that another worker took for gone and
+        told as failed. While that worker may still be sending, the true end waits, so it comes last."""
+        own = (sch.tenant_id, notice.notice_id)
+        left = self.c.execute("SELECT attempts, due FROM notice WHERE tenant_id=? AND notice_id=?", own).fetchone()
+        wrong = started and notice.reason != "run_failed" and (left is None or left[0] != 0)
+        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?", own)
+        told = self._told(sch)
+        over = STATES - {notice.reason} if started or notice.reason in STATES else frozenset()
+        again = notice.reason in told and (notice.reason in STATES or 0 <= notice.at - told[notice.reason] < again_s)
+        tell = notice.drafts or wrong or sch.active and not again
+        told = {k: at for k, at in told.items() if k not in over} | ({notice.reason: notice.at} if tell else {})
+        self._set_told(sch, told)
+        older = [sch.tenant_id, sch.id, *over, *([notice.reason] if tell else [])]
+        kinds = ", ".join("?" * (len(older) - 2))
+        tried = self.c.execute("SELECT COALESCE(MAX(attempts), 0), COALESCE(MAX(alerted), 0) FROM notice WHERE tenant_id=? "
+                               f"AND schedule_id=? AND reason IN ({kinds}) AND typeof(attempts)='integer'", older).fetchone()
+        self.c.execute(f"DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason IN ({kinds})", older)
+        if tell:                                                  # the failures go on counting until one is delivered
+            self.add_notice(notice, left[1] if wrong and left else 0, *tried)
 
     # -- the platform's clock: one for all tenants --------------------------------------------------------------------
     def clock(self) -> tuple:
@@ -339,17 +426,19 @@ class Tx:
         self.c.execute("UPDATE clock SET last=?, backward=? /* ALL_TENANTS */", (last, json.dumps(backward)))
 
     def active(self) -> tuple:
-        """(the schedules that are on, {company: id of one of them that cannot be read})."""
-        good, damaged = [], {}
+        """(the schedules that are on, {(company, id)} of those that cannot be read)."""
+        good, damaged = [], set()
         for row in self.c.execute(f"SELECT {_ROW} FROM schedule WHERE active=1 ORDER BY rowid /* ALL_TENANTS */"):
             try:
                 good.append(_kept(row))
             except DamagedRow:
-                damaged[row[_COLS.index("tenant_id")]] = row[_COLS.index("id")]
+                damaged.add((row[_COLS.index("tenant_id")], row[_COLS.index("id")]))
         return good, damaged
 
     def due_notices(self, now: float) -> list:
-        return self.c.execute("SELECT tenant_id, notice_id FROM notice WHERE due<=? ORDER BY rowid /* ALL_TENANTS */",
+        """One of each tenant first, then their second ones; a notice that failed before comes after a new one."""
+        return self.c.execute("SELECT tenant_id, notice_id FROM notice WHERE due<=? ORDER BY ROW_NUMBER() OVER "
+                              "(PARTITION BY tenant_id ORDER BY attempts, rowid), attempts, rowid /* ALL_TENANTS */",
                               (now,)).fetchall()
 
     def a_window_is_shorter_than(self, gap: float) -> bool:
@@ -371,11 +460,11 @@ class Tx:
     def take_lost(self, now: float, grace: float, mine) -> tuple:
         """Runs whose worker is gone: nobody settled them by `until`. Each costs its whole hold, dated at its deadline,
         and stays open until its end is audited (`forget_run`); a worker that stops before that leaves it to the next
-        one, `grace` seconds later. Second: {company: schedule id} of runs that cannot be read. Nothing is guessed about
+        one, `grace` seconds later. Second: {(company, schedule id)} of runs that cannot be read, their hold apart. Nothing is guessed about
         them, and they stay open."""
         found = self.c.execute("SELECT tenant_id, run_id, schedule_id, owner_id, version, slot, held, until FROM open_run "
                                "WHERE until<? ORDER BY rowid /* ALL_TENANTS */", (now,)).fetchall()
-        out, damaged = [], {}
+        out, damaged = [], set()
         for tenant_id, run_id, schedule_id, owner_id, version, slot, held, until in found:
             if (tenant_id, run_id) in mine:                       # open in this very process: not lost
                 continue
@@ -383,8 +472,10 @@ class Tx:
                 kept = self.get(tenant_id, schedule_id)
             except DamagedRow:
                 kept = None
-            if kept is None or kept.sch.owner_id != owner_id or any(type(v) is not int for v in (version, slot, held)):
-                damaged[tenant_id] = schedule_id
+            if kept is None or kept.sch.owner_id != owner_id or any(type(v) is not int for v in (version, slot)):
+                damaged.add((tenant_id, schedule_id))
+                continue
+            if type(held) is not int:                             # an amount: it stops its owner only, see `held`
                 continue
             if held:
                 self._book(tenant_id, owner_id, run_id, until - grace, held)

@@ -3,7 +3,7 @@
 A schedule belongs to one tenant and one owner, both from the verified principal; its agent role must be one of the
 owner's own roles, and its tools must be on that role's agent menu (`allowlist.resolve_allowlist`) and pass the
 draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026), and
-every suspension queues a notice for the tenant's admins (`admin_notice`), sent with the store free, retried with back-off.
+every pause and the end of every run queue a notice (`admin_notice`), sent with the store free, retried with back-off.
 A run only sees a `RunContext` (caller, complete, draft, read): the model-call port sits behind a private wrapper that forces
 taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
 enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
@@ -20,7 +20,10 @@ more before they are handed over; nothing executes; no ledger, stock,
 tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
-at the full hold when the cost cannot be attributed. Any error fails closed. Every change, refusal and run is audited.
+at the full hold when the cost cannot be attributed. While that cost cannot be read, no model is called and an agent that
+needs one does not run; after a call whose cost cannot be read, however it ended, or whether it ended at all, not before
+that cost is there or a person starts the agent (Q-599). A run has one model call out at a time.
+Any error fails closed. Every change, refusal and run is audited.
 State: everything that must outlive a run is in the store (`schedule_store`), which several workers may share. A slot is
 claimed, its cap held and its run opened in one transaction, so it runs once; a run that nobody settled in time costs its
 whole hold. Nothing outside is asked inside a transaction: owner, tools and classes are looked up before it, the audit
@@ -42,7 +45,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
 from . import authority as A
-from .admin_notice import notice_for
+from .admin_notice import COST_UNKNOWN, AgentNotice, NoTenantAdmins, notice_for
 from .allowlist import resolve_allowlist
 from .kill_switch import RunGate
 from .model_call_fake import DATA_CLASSES, REF_TRUST, ModelCallRefused, content_hash
@@ -70,11 +73,19 @@ MAX_STEP_S = 31 * 86400                 # a larger forward gap is a fresh start 
 REBASE_AFTER = 3                        # consecutive, mutually consistent backward readings before a rebase
 MAX_EPOCH_S = 4_102_444_800             # 2100-01-01: a larger reading is a clock fault
 MAX_DRAFTS = 50                         # proposals per run (keeps the review queue reviewable)
-NOTICE_BASE_S, NOTICE_MAX_BACKOFF_S = 300, 86400  # admin notice retry: doubling from 5 minutes, at most a day apart
+NOTICE_BASE_S, NOTICE_MAX_BACKOFF_S = 300, 86400  # notice retry: doubling from 5 minutes, at most a day apart
+TELL_AGAIN_S = 20 * 3600                # an owner hears the same end of a run once a day (a daily run may come early)
+LIMITS = frozenset({"run_cap_reached", "run_cap_exceeded", "daily_cap_reached", "budget_refused"})  # details of port_refused
+MAY_NOT = {("kill_switch_engaged", "engaged"): "run_off", ("market_not_approved", ""): "run_not_in_country",
+           **dict.fromkeys([("grant_not_active", "missing"), ("grant_not_active", "revoked"), ("grant_not_active", "expired"),
+                            ("data_class_missing", "owner")], "run_not_allowed")}      # of a run that did not start
 NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
+NO_COST = ("platform_unavailable", "cost_unreadable")    # no way to read what a model call of this run costs (Q-599)
+CALL_OPEN = ("run_failed", "model_call_open")            # an agent asked its model again before it had an answer
 ACT_S = 0.5                             # keeping a run's drafts holds the store; it is memory work, so this is long
 DAMAGED = "store_damaged"               # detail of platform_unavailable: a row of that company cannot be read
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
+MAX_INTERRUPTED = 3                     # consecutive runs that ended with their process: from here on each is an alert
 SELF_CAUSED = frozenset({"run_failed", "tool_not_allowed", "draft_only"})  # platform outages never count
 TRACED = frozenset({"agent.run_started", "agent.run_completed", "agent.run_failed", "agent.tool_proposed",
                     "agent.budget_exceeded"})   # registry: requires_trace
@@ -234,13 +245,16 @@ class _Meter:
     hang is asked (the port, the audit, the switch, the clock, what the agent hands over). It lets its own thread in
     again: Python may drop an object of the agent there, and the `__del__` of that object may take a step."""
 
-    def __init__(self, port, sch: Schedule, run_id: str, times: _TickTime, began, gate: RunGate):
+    def __init__(self, port, sch: Schedule, run_id: str, times: _TickTime, began, gate: RunGate, owed: tuple | None = None):
         self._port, self._sch, self._run_id, self._times = port, sch, run_id, times
         self.deadline, self._gate = began + MAX_RUN_S, gate
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
         self.over: str | None = None                              # the code of the first wrong time
+        self.blind = False                                        # the cost of a model call cannot be read: final too
+        self.owed, self._read, self._unread = owed, 0, 0          # see `_still_owed`; costs of this run, read and not
         self._told: dict = {}                                     # id of a step's refusal -> (weak ref, code, detail)
-        self._door, self._closed, self._out = threading.RLock(), False, 0    # `_out`: model calls that have not ended
+        self._door, self._closed = threading.RLock(), False
+        self._calling = self._out = False                         # a model call is under way; it has gone out as well
         self.interrupted = False                                  # set by the Ctrl-C handler, which may take no lock
 
     def _tell(self, exc, code: str, detail: str = ""):
@@ -265,8 +279,14 @@ class _Meter:
         raise ScheduleRefused(self.over)                          # final for its run, also when the clock recovers
 
     def check_step(self):
-        """Around every step of the run: in time, and neither switched off nor without a good grant right now."""
+        """Around every step of the run: in time, neither switched off nor without a good grant right now, and what its
+        model calls cost can be read."""
         _refuse_if_stopped(self._gate, self.check_deadline())
+        self._refuse_if_blind()
+
+    def _refuse_if_blind(self) -> None:
+        if self.blind:
+            raise self._tell(ScheduleRefused(*NO_COST), *NO_COST)
 
     def _refuse_if_over(self) -> None:
         """Under the door, the last thing before a step takes effect."""
@@ -274,11 +294,13 @@ class _Meter:
             raise self.refuse("run_failed")
 
     def close(self) -> None:
-        """The agent has returned. A call still out may hang, so nobody waits for it: what it costs is not known, and
-        the run settles at the full hold."""
+        """The agent has returned. A call still out may hang, so nobody waits for it: what it costs is not known, so the
+        run settles at the full hold and ends like any other whose cost cannot be read (`_attribute`)."""
         with self._door:
             self._closed = True
-            self.unattributed = self.unattributed or self._out > 0
+            if self._out:
+                self.unattributed = self.blind = True
+                self.owed = self._run_id, self._read + self._unread + 1
 
     def keep(self, drafts: list, draft: dict) -> None:
         with self._door:
@@ -288,26 +310,43 @@ class _Meter:
             drafts.append(draft)
 
     def complete(self, request: dict) -> dict:
+        """One at a time in a run: only then is a new cost in the feed that of the call that just ended. Another one
+        meanwhile is refused, and nobody waits, because the first may hang; the agent may catch that and go on."""
         request = _mask_blocks(_plain(dict(request, thread_tainted=True)))   # unreadable: the agent's own failure
         self.check_step()                                         # after it: reading the request may take long (D-6)
-        before, charged = self._seen(), True
+        with self._door:
+            self._refuse_if_over()
+            if self._calling:
+                raise self._tell(ScheduleRefused(*CALL_OPEN), *CALL_OPEN)
+            self._calling = True
+        try:
+            reply = self._call(request)
+        finally:
+            with self._door:
+                self._calling = False
+        self.check_step()                                         # stopped during the call: the reply is not handed over
+        return reply
+
+    def _call(self, request: dict) -> dict:
+        before, charged = self._seen(), True                      # also when it breaks off: it may have been sent
+        self.blind = self.blind or before is None or self._still_owed()      # then no call goes out
+        self._refuse_if_blind()
         with self._door:
             self._refuse_if_over()
             self.calls += 1
-            self._out += 1
+            self._out = True
         try:
-            reply = copy.deepcopy(self._port.complete(request))
+            reply = copy.deepcopy(self._port.complete(request))   # one given before is not charged again (model-call 2.1)
+            charged = not (isinstance(reply, dict) and reply.get("replayed") is True)
+            return reply
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
-            raise self._tell(exc, "port_refused", exc.code)
+            used_up = exc.code != "budget_refused" or exc.reason == "exceeded"      # else the budget could not be read
+            raise self._tell(exc, "port_refused", exc.code if used_up else "budget_unavailable")
         except Exception as exc:                                  # the port failed, not the schedule
             raise self.refuse("platform_unavailable") from exc
         finally:
             self._attribute(before, charged)
-            with self._door:
-                self._out -= 1                                    # only now: its cost is booked
-        self.check_step()                                         # stopped during the call: the reply is not handed over
-        return reply
 
     def read(self, desk, tools: tuple, tool, args):
         """One read of the run's own session at the record port. Its answer reaches the agent as plain JSON values, and
@@ -335,23 +374,48 @@ class _Meter:
         except Exception:
             return None
 
-    def _attribute(self, before, charged: bool) -> None:
-        """Only meter.ai_usage events of this tenant and run, new since the call began, with an int cost >= 0."""
-        if before is None:
-            self.unattributed = True
-            return
+    def _usage(self, run_id: str, since: int = 0) -> tuple:
+        """(the meter.ai_usage events of this tenant and that run, their costs)."""
+        new = [e for e in self._port.events[since:] if isinstance(e, dict) and e.get("type") == "meter.ai_usage"
+               and e.get("tenant_id") == self._sch.tenant_id and e.get("correlation_id") == run_id]
+        return new, [e["data"]["cost_micro_usd"] for e in new]
+
+    def _still_owed(self) -> bool:
+        """An earlier run of this agent made a call whose cost never appeared, and it has not appeared since: a feed that
+        can be read and stays silent is found out by a paid call only, so there is one, and not one in every slot."""
+        if self.owed is None:
+            return False
         try:
-            new = [e for e in self._port.events[before:] if isinstance(e, dict) and e.get("type") == "meter.ai_usage"
-                   and e.get("tenant_id") == self._sch.tenant_id and e.get("correlation_id") == self._run_id]
-            costs = [e["data"]["cost_micro_usd"] for e in new]
+            run_id, needed = self.owed
+            costs = self._usage(run_id)[1]
+            if len(costs) >= needed and all(_int(c, 0, MAX_CAP) for c in costs):
+                self.owed = None
         except Exception:
-            self.unattributed = True
-            return
-        if any(not _int(c, 0, MAX_CAP) for c in costs) or (charged and not costs):
-            self.unattributed = True      # settle at the full hold (F1, F6)
-        cost = sum(c for c in costs if _int(c, 0, MAX_CAP))
-        with self._door:                                          # calls of several threads may end at once
-            self.cost += cost
+            log.error("schedule %s: a cost that is still owed could not be looked for", self._sch.id)
+        return self.owed is not None
+
+    def _attribute(self, before, charged: bool) -> None:
+        """Only events that are new since the call began, with an int cost >= 0. A cost that is not known settles at the
+        full hold (F1, F6). It is known when the feed has it, or when the port says that nothing was charged. Else this was
+        the last step of the run and the last call of this agent (see `_still_owed`), however the call ended: with an
+        answer, refused or broken off. A feed that cannot be read ends the run in any case."""
+        try:
+            (new, costs), broken = self._usage(self._run_id, before), False
+        except Exception:
+            new, costs, broken = [], [], True
+        good = [c for c in costs if _int(c, 0, MAX_CAP)]
+        owes = len(good) < len(costs) or charged and not costs    # a broken feed has none
+        with self._door:                                          # the agent may have returned meanwhile (`close`)
+            self._out = False                                     # only now: its cost is booked
+            self.cost += sum(good)
+            self._read += len(good)
+            self.unattributed = self.unattributed or broken or owes
+            self.blind = self.blind or broken or owes
+            if owes:
+                self._unread += 1
+                self.owed = self._run_id, self._read + self._unread
+            elif self._closed and not broken:
+                self.owed = None                                  # late, and what it cost is known all the same
         if new and isinstance(new[-1].get("trace"), dict):
             self.last_trace = {k: v for k, v in new[-1]["trace"].items() if k in ("model_id", "prompt_version")}
 
@@ -413,10 +477,11 @@ class Scheduler:
     its process says so itself (`ScheduleStore.in_memory()`).
     `operator(session, tenant, owner)` checks that one of our staff is signed in and may reset that owner's window now. It
     writes who and why to our own audit and gives the reference of that record; it raises or gives None for anybody else,
-    and without it nobody may."""
+    and without it nobody may. One approval, one reset: no list of used references is kept here, so it gives each once.
+    `on_alert(name, tenant, schedule)` is for our own alerting; it must not block."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, agent_classes, person_class,
-                 kill_switch, store, notifier=None, tool_port=None, own_drafts=frozenset(), operator=None):
+                 kill_switch, store, notifier=None, tool_port=None, own_drafts=frozenset(), operator=None, on_alert=None):
         if not (tool_port is None or callable(tool_port)):
             raise TypeError("tool_port must be callable")
         if not (isinstance(own_drafts, frozenset) and all(isinstance(k, str) for k in own_drafts)):
@@ -429,15 +494,19 @@ class Scheduler:
         self._kill = kill_switch
         if notifier is not None and not callable(getattr(notifier, "notify", None)):
             raise TypeError("notifier needs a notify method")
-        self._notifier, self._operator = notifier, operator
+        self._notifier, self._operator, self._on_alert = notifier, operator, on_alert
+        self._post_left, self._post_failed = 0.0, set()           # of this tick: seconds for notices, tenants that failed
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
         self._market_for, self._agent_classes, self._person_class = market_for, agent_classes, person_class
         self._clock, self._emit = clock, emit
         if not isinstance(store, ScheduleStore):
             raise TypeError("store must be a ScheduleStore")
         self._store = store
-        self._mine: set = set()       # (tenant, run id) of the runs open in this process: it knows that they are not lost
-        self._damaged: dict = {}      # tenant -> a schedule of it with a row that cannot be read: it runs nothing
+        self._mine: dict = {}         # (tenant, run id) -> schedule id, of the runs open in this process: they are not lost
+        self.silent: set = set()      # tenants whose switch or grant gave no answer in this tick; the host shares it
+        self._damaged: set = set()    # (tenant, schedule) with a row that cannot be read: the tenant runs nothing
+        self._not_audited: set = set()                            # those of them that its audit has not got yet
+        self._unread: set = set()     # (tenant, owner) with an amount that cannot be read: the owner's agents run nothing
         self._last_now = None         # the last accepted reading, as this process last saw it (for the audit)
         self._stopping = False
 
@@ -450,6 +519,15 @@ class Scheduler:
         except StoreUnavailable as exc:
             log.error("the schedule store cannot be used: %s", exc)
             raise ScheduleRefused("platform_unavailable", DAMAGED if isinstance(exc, DamagedRow) else "") from exc
+
+    @property
+    def lasting(self) -> bool:
+        """Whether what it remembers outlives this process."""
+        return self._store.lasting
+
+    def open_runs(self) -> tuple:
+        """(tenant, schedule id) of the runs open in this process, for the host's watchdog."""
+        return tuple((tenant_id, sid) for (tenant_id, _), sid in self._mine.copy().items())
 
     def announce_stop(self) -> None:
         """For the host's signal handler, before it raises (it takes no lock): the program is stopping. No further run
@@ -481,6 +559,7 @@ class Scheduler:
                     db.set_window(*_owner(sch), max(db.window(*_owner(sch)) or 0, sch.period_s))
                 if type_ == "agent.schedule_resumed":
                     db.set_fails(sch, 0)
+                    db.set_owed(sch, None)                        # a person starts it again: one more call may go out
         except ScheduleRefused as exc:
             self._refused_change(who, sid, exc)
             raise
@@ -711,9 +790,12 @@ class Scheduler:
             log.error("schedule change refusal not audited: %s", exc.code)
 
     # -- runs -------------------------------------------------------------------------------------------------------
-    def tick(self, agent) -> list:
+    def tick(self, agent, hand_over=None) -> list:
+        """Runs what is due. `hand_over(record)` is the host's: it puts the drafts of a run away and gives (how many it
+        kept, why not all of it went well or "", the detail), which is what the owner is told."""
         if self._stopping:                                        # an empty list would read as "nothing was due"
             raise ScheduleRefused("platform_unavailable", "stopping")
+        known = self._damaged
         with self._tx() as db:
             now = self._clock()                                   # inside: workers read the time one after the other
             told, due, lost = self._accept(db, now)
@@ -721,24 +803,35 @@ class Scheduler:
             self._clock_event(type_, last)
         if told and told[0][0] == "agent.scheduler_clock_fault":
             raise ScheduleRefused("clock_fault")
-        self._last_now = now
+        self._last_now, self._post_left, self._post_failed, self.silent = now, NOTICE_PASS_S, set(), set()
+        self._tell_damaged(self._damaged - known)
         if due is None:                                           # the clock was only followed back
             return []
         self._tell_lost(lost)
         out, begun, times = [], {}, _TickTime(self._clock, now)   # begun: run id -> (schedule, meter, gate)
+        cut = None                                                # the stop signal that ended the open run
+        for sch in due:
+            if self._stopping or times.went_back:                 # no time: the slots stay due for the next tick
+                break
+            try:
+                if out:                                           # a pause is told before the next agent starts
+                    self._still_here(out, times)
+                    self._send_notices(now)
+                rec = self._run(sch, times, agent, begun)
+            except HARD_STOP as signalled:                        # the others had finished: theirs is handed over first
+                cut = signalled
+                break
+            except Exception as exc:                               # one schedule never ends the tick for others
+                log.error("schedule %s failed: %s", sch.id, type(exc).__name__)
+                rec = RunRecord(f"srun_{sch.id}_x", sch.id, -1, "failed",
+                                exc.code if isinstance(exc, ScheduleRefused) else "run_failed", tenant_id=sch.tenant_id)
+            if rec is not None:
+                out.append(rec)
+        at = -1                                                   # the place in `out` of the run that is handed over
         try:
-            for sch in due:
-                if self._stopping or times.went_back:             # no time: the slots stay due for the next tick
-                    break
-                try:
-                    rec = self._run(sch, times, agent, begun)
-                except Exception as exc:                           # one schedule never ends the tick for others
-                    log.error("schedule %s failed: %s", sch.id, type(exc).__name__)
-                    rec = RunRecord(f"srun_{sch.id}_x", sch.id, -1, "failed",
-                                    exc.code if isinstance(exc, ScheduleRefused) else "run_failed", tenant_id=sch.tenant_id)
-                if rec is not None:
-                    out.append(rec)
-            self._send_notices(now)
+            if cut is None:
+                self._still_here(out, times)
+                self._send_notices(now)
             for i, rec in enumerate(out):
                 if rec.drafts:
                     out[i] = self._last_look(rec, times, *begun[rec.run_id])
@@ -751,12 +844,71 @@ class Scheduler:
                 off = dict.fromkeys(ready, exc.code)
             for i, code in off.items():
                 out[i] = self._withhold(out[i], *begun[out[i].run_id][:2], code)
-            return out
-        except HARD_STOP:                                         # nobody gets `out`: the drafts of the runs that had
-            for rec in out:                                       # finished are lost, and the audit says so
-                if rec.drafts:
-                    self._withhold(rec, *begun[rec.run_id][:2], "run_failed", "interrupted")
+            for at, rec in enumerate(out):
+                self._end(rec, hand_over)
+        except HARD_STOP:
+            self._left_behind(out, begun, at)
             raise
+        if cut is not None:                                       # the notices are kept, and another process sends them
+            raise cut
+        self._send_notices(now)
+        self._hold_back(now)
+        return out
+
+    def _left_behind(self, out: list, begun: dict, at: int) -> None:
+        """A stop ended the tick before every finished run was handed over. Their drafts are lost, and the audit says so;
+        of the one that was being handed over nobody knows here whether the host kept them, so it gives no number."""
+        for i, rec in enumerate(out):
+            if rec.drafts and i > at:
+                self._withhold(rec, *begun[rec.run_id][:2], "run_failed", "interrupted")
+            elif rec.drafts and i == at:
+                try:
+                    self._audit("agent.run_failed", begun[rec.run_id][0], None, begun[rec.run_id][1], run_id=rec.run_id,
+                                slot=rec.slot, code="run_failed", detail="interrupted")
+                except ScheduleRefused:
+                    log.error("run %s was cut off while it was handed over, and that was not audited", rec.run_id)
+
+    def _end(self, rec: RunRecord, hand_over) -> None:
+        """Hands a run over and queues what its owner is told."""
+        drafts, code, detail = len(rec.drafts), rec.code, rec.detail
+        if hand_over is not None:
+            try:
+                drafts, code, detail = hand_over(rec)
+            except Exception as exc:
+                log.error("run %s was not handed over: %s", rec.run_id, type(exc).__name__)
+                drafts, code, detail = 0, "platform_unavailable", ""
+        if self._notifier is None or rec.slot < 0 or rec.code == "overlap":
+            return
+        reason = ("run_drafts" if drafts else "run_done" if not code
+                  else "run_capped" if code == "port_refused" and detail in LIMITS else "run_failed")
+        if rec.outcome == "refused" or rec.code == "market_not_approved":
+            reason = MAY_NOT.get((rec.code, rec.detail), reason)
+        try:
+            with self._tx() as db:
+                if (rec.code, rec.detail) == NO_COST and db.owed(db.get(rec.tenant_id, rec.schedule_id).sch) is not None:
+                    reason = COST_UNKNOWN                         # else the feed is down, and it tries again by itself
+                self._tell_end(db, rec.tenant_id, rec.schedule_id, rec.run_id, reason, drafts, rec.outcome != "refused")
+        except Exception as exc:                                  # what `_settle` queued is sent instead
+            log.error("run %s: how it ended was not queued: %s", rec.run_id, type(exc).__name__)
+
+    def _tell_end(self, db, tenant_id: str, schedule_id: str, run_id: str, reason: str, drafts: int, started: bool) -> None:
+        kept = db.get(tenant_id, schedule_id)
+        db.end_of_run(kept.sch, self._end_notice(kept.sch, run_id, reason, drafts), TELL_AGAIN_S, started)
+
+    def _still_here(self, out: list, times: _TickTime) -> None:
+        """This worker will tell how these runs ended, however long the rest of its round takes: nobody else does."""
+        if self._notifier is None or (at := times.read()) is None:
+            return
+        try:
+            with self._tx() as db:
+                for rec in out:
+                    db.put_off(rec.tenant_id, f"{rec.run_id}_end", at + MAX_RUN_S + LOST_AFTER_S)
+        except ScheduleRefused:                                   # logged by `_tx`: then another worker may tell it too early
+            return
+
+    def _end_notice(self, sch: Schedule, run_id: str, reason: str, drafts: int = 0) -> AgentNotice:
+        return AgentNotice(f"{run_id}_end", sch.tenant_id, sch.id, sch.owner_id, reason, sch.version, self._last_now,
+                           sch.agent_role, drafts)
 
     def _accept(self, db, now) -> tuple:
         """The reading that starts a tick: (clock events with the last accepted reading, the schedules that are due or
@@ -782,11 +934,27 @@ class Scheduler:
         db.set_clock(now, [])
         lost, unclear = db.take_lost(now, LOST_AFTER_S, self._mine)
         on, damaged = db.active()
-        for tenant_id, sid in (new := unclear | damaged).items():
-            if tenant_id not in self._damaged:                    # once, not at every tick
-                log.error("a row of schedule %s cannot be read: its company runs nothing until it is repaired", sid)
-        self._damaged = new
+        self._damaged = unclear | damaged
         return told, [k.sch for k in on if self._due(k, now)[0] is not None], lost
+
+    def _tell_damaged(self, new: set) -> None:
+        """Each once, not at every tick: us, and the company's own audit as soon as it takes it."""
+        for tenant_id, sid in new:
+            self._alert("store_damaged", *(v if isinstance(v, str) else None for v in (tenant_id, sid)))
+        self._not_audited |= {d for d in new if isinstance(d[0], str)}
+        for tenant_id, sid in sorted(self._not_audited, key=str):
+            try:
+                self._record("agent.run_refused", tenant_id, sid if isinstance(sid, str) else None,
+                             {"code": "platform_unavailable", "detail": DAMAGED, "at": self._last_now})
+                self._not_audited.discard((tenant_id, sid))
+            except ScheduleRefused:
+                log.error("a damaged row was not audited; the next tick tries again")
+
+    def _tell_unread(self, sch: Schedule) -> None:
+        """An amount of this owner cannot be read: we are told once, until it can be read again."""
+        if _owner(sch) not in self._unread and all(tenant_id != sch.tenant_id for tenant_id, _ in self._damaged):
+            self._unread.add(_owner(sch))
+            self._alert("store_damaged", sch.tenant_id, sch.id)
 
     def _tell_lost(self, lost: list) -> None:
         """A run that nobody settled, because its worker stopped in the middle: its hold is booked as spent, its slot
@@ -797,6 +965,10 @@ class Scheduler:
                             detail="lost", cost=run.cost)
                 with self._tx() as db:
                     db.forget_run(run.sch.tenant_id, run.run_id)
+                    if self._notifier is not None:
+                        self._tell_end(db, run.sch.tenant_id, run.sch.id, run.run_id, "run_failed", 0, True)
+                    in_a_row = db.count_interrupted(run.sch, True)
+                self._alert_interrupted(run.sch, in_a_row)
             except ScheduleRefused as exc:                        # a later tick tells it
                 log.error("run %s was lost and that was not audited: %s", run.run_id, exc.code)
 
@@ -851,48 +1023,84 @@ class Scheduler:
         if not (isinstance(tenant_id, str) and tenant_id):
             raise ValueError("tenant_id is required")
         with self._tx(write=False) as db:
-            return tuple(notice_for(*row) for row in db.notices(tenant_id))
+            return tuple(AgentNotice(*row) for row in db.notices(tenant_id))
 
     def _send_notices(self, now) -> None:
-        """On a tick that runs. Never dropped: a notice is taken by one worker, and before it is sent its next attempt is
-        written down, after a doubling interval (at most NOTICE_MAX_BACKOFF_S); it is logged at its first failure and
-        when the interval grows. After one failure a tenant's other notices wait for the next tick, and the pass stops
-        at NOTICE_PASS_S, so one tenant's slow or broken channel cannot hold back the tick. The schedule stays suspended
+        """On a tick that runs, after each run and at its end. Never dropped: a notice is taken by one worker, and before
+        it is sent its next attempt is written down, after a doubling interval (at most NOTICE_MAX_BACKOFF_S); it is
+        logged at its first failure and when the interval grows, and once the interval is the longest there is one alert.
+        A newer end of a run takes the place of a waiting one of the same kind and goes on counting its failures.
+        No tenant holds back another: each has its first notice sent before anybody's second; after one failure all
+        notices of that tenant wait at least NOTICE_BASE_S; a tick spends NOTICE_PASS_S on notices. A pause stays
         whatever happens here."""
-        if self._notifier is None:
-            return                                                # logged once, when the notice was queued
-        failed_tenants, stop_at = set(), time.monotonic() + NOTICE_PASS_S
+        if self._notifier is None or self._post_left <= 0:
+            return                                                # no notifier: logged once, when the notice was queued
+        began = time.monotonic()
         try:
             with self._tx(write=False) as db:
                 todo = db.due_notices(now)
             for tenant_id, notice_id in todo:
-                if tenant_id in failed_tenants or time.monotonic() >= stop_at:
+                if tenant_id in self._post_failed:
                     continue
-                try:
-                    with self._tx() as db:
-                        taken = db.take_notice(tenant_id, notice_id, now, _notice_wait)
-                except ScheduleRefused as exc:
-                    if exc.detail != DAMAGED:
-                        raise
-                    failed_tenants.add(tenant_id)                 # logged by `_tx`; the others go on
-                    continue
-                if taken is None:                                 # another worker has it
-                    continue
-                fields, attempts = taken
-                try:
-                    self._notifier.notify(notice_for(*fields))
-                except Exception as exc:
-                    failed_tenants.add(tenant_id)
-                    if attempts == 0 or _notice_wait(attempts) > _notice_wait(attempts - 1):
-                        log.error("suspension notice %s not delivered (attempt %d, next in %d s): %s", notice_id,
-                                  attempts + 1, _notice_wait(attempts), type(exc).__name__)
-                    continue
-                with self._tx() as db:
-                    db.drop_notice(tenant_id, notice_id)
-                if attempts:
-                    log.info("suspension notice %s delivered after %d failed attempts", notice_id, attempts)
+                if time.monotonic() - began >= self._post_left:
+                    break
+                self._send_notice(tenant_id, notice_id, now)
         except ScheduleRefused:                                   # logged by `_tx`; the notices stay in the store
             return
+        finally:
+            self._post_left -= time.monotonic() - began
+
+    def _send_notice(self, tenant_id: str, notice_id: str, now) -> None:
+        try:
+            with self._tx() as db:
+                taken = db.take_notice(tenant_id, notice_id, now, _notice_wait)
+        except ScheduleRefused as exc:
+            if exc.detail != DAMAGED:
+                raise
+            self._post_failed.add(tenant_id)                      # logged by `_tx`; the others go on
+            return
+        if taken is None:                                         # another worker has it
+            return
+        fields, attempts, alerted = taken
+        try:
+            self._notifier.notify(AgentNotice(*fields))
+        except Exception as exc:
+            self._post_failed.add(tenant_id)
+            wait = _notice_wait(attempts)
+            if attempts == 0 or wait > _notice_wait(attempts - 1):
+                log.error("notice %s not delivered (attempt %d, next in %d s): %s", notice_id, attempts + 1, wait,
+                          type(exc).__name__)
+            told = isinstance(exc, NoTenantAdmins) and exc.owner_told
+            rang = wait >= NOTICE_MAX_BACKOFF_S and not alerted and self._alert("notice_stuck", tenant_id, fields[2])
+            if told or rang:
+                with self._tx() as db:
+                    db.mark_notice(tenant_id, notice_id, told, rang)
+            return
+        with self._tx() as db:
+            db.drop_notice(tenant_id, notice_id, fields[4])
+        if attempts:
+            log.info("notice %s delivered after %d failed attempts", notice_id, attempts)
+
+    def _hold_back(self, now) -> None:
+        """At the end of the tick, so also for what was queued after the failure."""
+        if self._post_failed:
+            try:
+                with self._tx() as db:
+                    for tenant_id in self._post_failed:
+                        db.hold_back(tenant_id, now + NOTICE_BASE_S)
+            except ScheduleRefused:                               # logged by `_tx`: they are only asked a little earlier
+                return
+
+    def _alert(self, name: str, tenant_id: str, schedule_id: str) -> bool:
+        """False when the host's hook failed. Without a hook the log is the alert."""
+        log.error("scheduler alert name=%s tenant=%s schedule=%s", name, tenant_id, schedule_id)
+        try:
+            if self._on_alert is not None:
+                self._on_alert(name, tenant_id, schedule_id)
+            return True
+        except Exception as exc:
+            log.error("scheduler alert hook failed: %s", type(exc).__name__)
+            return False
 
     def _clock_event(self, type_: str, last) -> None:
         try:
@@ -914,16 +1122,18 @@ class Scheduler:
 
     def _claim(self, db, sch: Schedule, times: _TickTime, stop, refusal):
         """In one transaction: re-read the schedule, claim its slot, hold its cap and open its run, or say why not.
-        Returns (schedule, slot, refusal, the run's beginning), or None when there is nothing to do. `stop` is the gate's answer and
-        `refusal` the one about its owner, both looked up just before for the schedule as `sch` says it. The beginning is
-        read here: the tick may have started long ago, and the time a run has and the time after which others take it for
-        lost must count from the same moment."""
+        Returns (schedule, slot, refusal, the run's beginning), or None when there is nothing to do. `stop` is the gate's
+        answer and `refusal` the one about its owner, both looked up just before for the schedule as `sch` says it. The
+        beginning is read here: the tick may have started long ago, and the time a run has and the time after which others
+        take it for lost must count from the same moment."""
         cur, slot = self._due(db.get(sch.tenant_id, sch.id), times.start)
         if cur is None or stop is None and cur != sch:            # taken by another worker, or edited: then due next tick
             return None
         sch = cur
-        if stop is None and db.is_open(sch):
-            return sch, slot, "overlap", None
+        if stop is None and (run := db.open_of(sch)) is not None:
+            if (sch.tenant_id, run[0]) in self._mine or type(run[1]) in (int, float) and run[1] >= times.start:
+                return sch, slot, "overlap", None
+            refusal = refusal or ("platform_unavailable", DAMAGED)       # overdue, and this tick could not take it for lost
         why, began = stop or refusal, None                        # a stopped slot is claimed, so it is dropped (ALP-025)
         if why is None and db.spent(*_owner(sch), times.start) + db.held(*_owner(sch)) + sch.run_cap > sch.period_cap:
             why = "budget_exhausted"
@@ -940,7 +1150,7 @@ class Scheduler:
 
     def _owner_now(self, sch: Schedule) -> tuple:
         """(why the owner's agent may not run now or None, its data-class ceiling)."""
-        if sch.tenant_id in self._damaged:
+        if any(tenant_id == sch.tenant_id for tenant_id, _ in self._damaged):
             return ("platform_unavailable", DAMAGED), None
         try:
             roles = self._roles_of(sch.tenant_id, sch.owner_id)
@@ -1054,14 +1264,22 @@ class Scheduler:
             sch, _ = self._due(db.get(sch.tenant_id, sid), now)
         if sch is None:
             return None
-        gate = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sid))
+        gate = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sid), silent=self.silent)
         stop = gate.check(now)
         refusal, ceiling = self._owner_now(sch) if stop is None else (None, None)
-        with self._tx() as db:
-            claimed = self._claim(db, sch, times, stop, refusal)
+        try:
+            with self._tx() as db:
+                claimed = self._claim(db, sch, times, stop, refusal)
+        except ScheduleRefused as exc:
+            if exc.detail != DAMAGED:
+                raise
+            with self._tx() as db:                                # an amount of this owner: the slot is refused, and audited
+                claimed = self._claim(db, sch, times, stop, (exc.code, DAMAGED))
         if claimed is None:
             return None
         sch, slot, why, began = claimed
+        if why is None or why == "budget_exhausted":              # then the amounts of the owner were read
+            self._unread.discard(_owner(sch))
         run_id = _run_id(sch, slot)
         if why is not None:
             why, extra = why if isinstance(why, tuple) else (why, {})
@@ -1071,13 +1289,20 @@ class Scheduler:
             kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
             if why == "budget_exhausted":
                 extra["budget_kind"] = "period"                                      # registry field name
-            if stop is None:                                                         # else it is not about a budget
-                with self._tx(write=False) as db:
-                    extra |= {"scope": "period", "spent": db.spent(*_owner(sch), now)}
+            damaged = extra.get("detail") == DAMAGED
+            if stop is None and not damaged:                                         # else it is not about a budget
+                extra["scope"] = "period"
+                try:
+                    with self._tx(write=False) as db:
+                        extra["spent"] = db.spent(*_owner(sch), now)
+                except ScheduleRefused as exc:                                       # the refusal is told without it
+                    damaged = exc.detail == DAMAGED
+            if damaged:
+                self._tell_unread(sch)
             self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
             return RunRecord(run_id, sid, slot, "refused", why, extra.get("detail", ""), tenant_id=sch.tenant_id)
-        self._mine.add((sch.tenant_id, run_id))
-        meter, drafts, cost, desk, rec = None, [], 0, None, None
+        self._mine[(sch.tenant_id, run_id)] = sid
+        meter, owed, drafts, cost, desk, rec, stopped = None, None, [], 0, None, None, False
         kinds = self._own_drafts or frozenset(sch.tools)
         try:
             self._check_tools(sch)
@@ -1103,7 +1328,9 @@ class Scheduler:
                 raise ScheduleRefused("tenant_mismatch")
             if "tenant" not in tuple(getattr(port, "layers", ())) or "run" not in tuple(getattr(port, "layers", ())):
                 raise ScheduleRefused("tenant_budget_missing")
-            meter = _Meter(port, sch, run_id, times, began, gate)
+            with self._tx(write=False) as db:
+                owed = db.owed(sch)
+            meter = _Meter(port, sch, run_id, times, began, gate, owed)
             begun[run_id] = sch, meter, gate
             desk = self._open_reads(principal)
             meter.check_step()                                    # switched off meanwhile: the run never starts
@@ -1145,16 +1372,18 @@ class Scheduler:
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
             interrupted = "interrupted" if isinstance(exc, HARD_STOP) else ""    # for the host to count (ADR item 7)
             code, detail = (exc.code, exc.detail) if isinstance(exc, ScheduleRefused) else ("run_failed", interrupted)
-            cut_off = None                                        # the stop signal that ended the look below
+            cut_off, stopped = None, bool(interrupted)            # the stop signal that ended the look below
             if meter is not None and gate.stop is None and not isinstance(exc, HARD_STOP):
                 try:
                     gate.check(now)                               # stopped since the last step that asked (ALP-025)
                 except BaseException as signalled:                # a stop signal meanwhile: record the end first
-                    cut_off = signalled
+                    cut_off, stopped = signalled, True
             if gate.stop is not None:                             # whatever the agent raised after it was stopped
                 code, detail = gate.stop
             elif meter is not None and meter.over is not None:    # the same for a wrong time
                 code, detail = meter.over, interrupted
+            elif meter is not None and meter.blind and code in SELF_CAUSED | {"port_refused", "platform_unavailable"}:
+                code, detail = NO_COST
             cost = meter.settled() if meter is not None else 0
             try:
                 self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,
@@ -1174,7 +1403,8 @@ class Scheduler:
             if meter is not None and cost == 0:
                 cost = meter.settled()
             at, stop = self._settled_at(times, meter)
-            missed = self._settle(sch, run_id, at, max(0, cost), good=rec is not None and rec.outcome == "completed")
+            missed = self._settle(sch, run_id, at, max(0, cost), good=rec is not None and rec.outcome == "completed",
+                                  interrupted=stopped or stop is not None, owed=(owed, meter.owed) if meter else (None, None))
             if desk is not None:
                 try:
                     desk.close()
@@ -1186,20 +1416,33 @@ class Scheduler:
             return self._withhold(rec, sch, meter, missed)
         return rec
 
-    def _settle(self, sch: Schedule, run_id: str, at, cost: int, good: bool) -> str | None:
+    def _settle(self, sch: Schedule, run_id: str, at, cost: int, good: bool, interrupted: bool, owed: tuple) -> str | None:
         """The run's hold becomes its cost, once. When that cannot be written the hold stays and is booked as spent later,
         like that of a run whose worker is gone; the run then hands over nothing. Returns why, or None."""
         try:
             with self._tx() as db:
                 ours = db.settle(*_owner(sch), run_id, at, cost)
+                if ours and self._notifier is not None:           # if this worker stops before `_end`, this is told
+                    db.add_notice(self._end_notice(sch, run_id, "run_failed"), at + MAX_RUN_S + LOST_AFTER_S)
                 if good and ours:
                     db.set_fails(sch, 0)
+                if owed[1] != owed[0]:                            # (before, now): the run whose cost never appeared
+                    db.set_owed(sch, owed[1])
+                in_a_row = db.count_interrupted(sch, interrupted) if ours else 0
+            self._alert_interrupted(sch, in_a_row)
+            if owed[1] not in (None, owed[0]):
+                self._alert(NO_COST[1], sch.tenant_id, sch.id)
             return None if ours else "run_timeout"                # given up as lost: its time was over long ago
         except ScheduleRefused as exc:
             log.error("run %s was not settled: its whole hold counts", run_id)
             return exc.code
         finally:
-            self._mine.discard((sch.tenant_id, run_id))
+            self._mine.pop((sch.tenant_id, run_id), None)
+
+    def _alert_interrupted(self, sch: Schedule, in_a_row: int) -> None:
+        """Not the agent's failure as far as anybody can tell from here, but the same agent every time is no accident."""
+        if in_a_row >= MAX_INTERRUPTED:
+            self._alert("runs_interrupted", sch.tenant_id, sch.id)
 
     def _count_failure(self, sch: Schedule) -> None:
         try:

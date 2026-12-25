@@ -13,7 +13,7 @@ from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler, gateway_agent_id
 from runtime.schedule_store import ScheduleStore
-from schedule_state import fails, ledger, schedules
+from schedule_state import before_the_last_look, fails, ledger, schedules
 from test_schedule import CLASSES, OWNER, REG, call, digest_agent, fake_port, refused
 from test_schedule_kill import RICH, Alike, at_day, make, of, regrant, runs
 
@@ -235,7 +235,7 @@ def test_every_reading_of_a_tick_counts_when_the_clock_is_set_back(seen_by):
             if record["type"] == "agent.run_completed" and record["subject"] == second.id:
                 clock.t = late
         s._emit = emit
-    s._send_notices = lambda now: setattr(clock, "t", 1001)
+    before_the_last_look(s, lambda: setattr(clock, "t", 1001))
     recs = {r.schedule_id: r for r in at_day(s, clock, 0)}
     assert ends(recs[first.id]) == NO_TIME, "its grant had run out when the later time was read"
     assert "start" in seen_by or ends(recs[second.id]) == NO_TIME
@@ -247,7 +247,7 @@ def test_once_set_back_the_time_stays_unknown_for_the_rest_of_the_tick():
     regrant(ks, gateway_agent_id(second.id), expires_at=1100)         # over at the second look: 80 s back and 85 s on
     readings = []
     s._clock = lambda: readings.pop() if readings else clock.t
-    s._send_notices = lambda now: (readings.append(1010), setattr(clock, "t", 1095))
+    before_the_last_look(s, lambda: (readings.append(1010), setattr(clock, "t", 1095)))
 
     def agent(ctx):
         clock.t = 1090
@@ -344,7 +344,8 @@ def test_a_schedule_changed_during_a_later_last_look_hands_over_no_drafts(change
             armed.clear()
             change(s, first.id)
         return quick(tenant_id, agent_id, timeout_s)
-    ks.source.grant, s._send_notices = grant, lambda now: armed.append(1)
+    ks.source.grant = grant
+    before_the_last_look(s, lambda: armed.append(1))
     recs = at_day(s, clock, 0)
     assert told(recs) == {first.id: ("failed", "schedule_changed", 0), second.id: DONE} and armed == []
     data = of(events, "agent.run_failed")[0]["data"]
@@ -363,7 +364,7 @@ def test_a_change_waits_while_the_drafts_are_looked_at_for_the_last_time():
         off.join(0.3)
         late.append(off.is_alive())
         return changed(db, sch)
-    s._send_notices = lambda now: setattr(s, "_changed", looking)
+    before_the_last_look(s, lambda: setattr(s, "_changed", looking))
     assert told(at_day(s, clock, 0)) == {first.id: DONE} and late == [True], "it takes effect after the hand-over"
 
 

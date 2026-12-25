@@ -2775,6 +2775,19 @@
         "item_removed": "HR record removed",
         "mention": "You were mentioned in an HR record",
         "approval_needed": "HR record needs your approval"
+      },
+      "agents": {
+        "run_done": "Your agent finished its run. There is nothing for you to decide.",
+        "run_drafts": "Your agent prepared drafts for you to check. Nothing was sent.",
+        "run_failed": "Your agent's last run did not finish. It tries again on its next run; if this happens again, contact support.",
+        "run_capped": "Your agent reached the limit of what it may use, so its last run stopped. It goes on with its next run; if this happens again, contact support.",
+        "run_off": "Your agent was stopped and does not run. It runs again once the stop is lifted; ask your administrator if you do not know why it was stopped.",
+        "run_not_allowed": "Your agent does not run, because a permission it needs is missing or has ended. Ask your administrator to check it.",
+        "run_not_in_country": "Your agent may not run in the country of your company yet. Contact support if you need it.",
+        "run_cost_unknown": "Your agent is paused, because the cost of one of its AI calls could not be read. While it is paused, it spends nothing more. If its budget has room for another run, it goes on by itself once that cost is known, or you start it by switching it off and on. If its budget has no room, you can switch it on again when the budget period is over. If it is paused again after that, contact support.",
+        "paused_permission": "An agent is paused because its owner no longer has the role it works with. To use it again, the owner needs that role back and then switches the agent on.",
+        "paused_budget": "An agent is paused because it has used its budget. Its owner can switch it on again when the budget period is over.",
+        "paused_failures": "An agent is paused after three failed runs in a row. Contact support, then its owner can switch it on again."
       }
     }
   },

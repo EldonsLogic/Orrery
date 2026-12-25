@@ -81,7 +81,7 @@ def test_catalog_complete_in_both_languages():
         en, ar = message_for(key, "en", {"name": "X"}), message_for(key, "ar", {"name": "X"})
         assert en and ar and en != ar and "{" not in en + ar
         assert any("؀" <= c <= "ۿ" for c in ar)
-    assert len(NOTIFICATION_KEYS) == 15
+    assert len(NOTIFICATION_KEYS) == 26
 
 
 def test_locale_from_accept_language(make):

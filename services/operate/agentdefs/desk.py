@@ -113,21 +113,22 @@ class NoModel:
 
 
 class PilotKillSource:
-    """The scheduler's own look, on every step, at the flags and the grant that `check_run` reads."""
+    """The scheduler's own look, on every step, at the flags and the grant that `check_run` reads. A store is given up
+    after the time that the scheduler allows it, and a company has a share of the places (ADR-0064 item 10)."""
 
-    def __init__(self, defn: dict, flags, grants):
-        self._defn, self._flags, self._grants = defn, flags, grants
+    def __init__(self, defn: dict, flags, grants, ask: Bounded):
+        self._defn, self._flags, self._grants, self._ask = defn, flags, grants, ask
 
     def flag(self, level: str, tenant_id: str, agent_id: str, timeout_s: float):
         keys = {"platform": ("*", self._defn["id"]), "tenant": (tenant_id,), "agent": (grant_agent_id(agent_id),)}
         for key in keys[level]:
-            held = self._flags.get(level, key)
+            held = self._ask.call(tenant_id, self._flags.get, level, key, timeout_s=timeout_s)
             if held is not False:
                 return held
         return False
 
     def grant(self, tenant_id: str, agent_id: str, timeout_s: float) -> Grant | None:
-        g = self._grants.current(tenant_id, grant_agent_id(agent_id))
+        g = self._ask.call(tenant_id, self._grants.current, tenant_id, grant_agent_id(agent_id), timeout_s=timeout_s)
         return g and Grant(g["tenant_id"], agent_id, g["version"], g["state"] == "active",
                            int(grant_expiry(self._defn, g).timestamp()))
 

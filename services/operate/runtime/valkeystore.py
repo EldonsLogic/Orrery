@@ -6,9 +6,10 @@ No host uses this yet: `ValkeySettings.enabled` is off, and there is no default 
 
 - One counter is one sorted set, hit id -> time in microseconds on the server's own clock. The keys of one tenant share
   a hash tag, so a server that is spread over machines keeps them together.
-- One more key says since when this server has forgotten nothing. It names the server's run id and the number of keys it
-  ever threw out. When either differs, or the server's clock was set back, the memory starts again at 0. That covers a
-  restart (with or without saved data), a copy that took over, a restored backup and an emptied store.
+- One more key says since when this server has forgotten nothing. It names the server's run id, the id of its replication
+  history and the number of keys it ever threw out. When one of them differs, or the server's clock was set back, the
+  memory starts again at 0. That covers a restart (with or without saved data), a copy that took over, a primary that
+  was a copy for a while, a restored backup and an emptied store.
 - A server that may throw out counters to save memory (any policy but `noeviction`) is refused on every call.
 - A fault leaves here as `StoreFault` with one fixed word: the client library's own errors name the address."""
 from __future__ import annotations
@@ -31,7 +32,7 @@ PROBE = Window("0" * 32 + "." + "0" * 32, 1.0, 2)
 # The first line makes the server refuse the whole script on a copy, or when memory is full, before it writes anything.
 SCRIPT = """#!lua
 local call = cjson.decode(ARGV[1])
-local info = redis.call('INFO', 'server', 'memory', 'stats')
+local info = redis.call('INFO', 'server', 'memory', 'stats', 'replication')
 local function field(name) return string.match(info, '\\n' .. name .. ':([^\\r\\n]+)') end
 local function text(number) return string.format('%.0f', number) end
 
@@ -39,11 +40,11 @@ if field('maxmemory_policy') ~= 'noeviction' then
   redis.call('DEL', KEYS[1])
   return {'evicts'}
 end
-local run, evicted = field('run_id'), field('evicted_keys')
-if not run or not evicted then return {'unknown_server'} end
+local run, history, evicted = field('run_id'), field('master_replid'), field('evicted_keys')
+if not (run and history and evicted) then return {'unknown_server'} end
 
 local clock = redis.call('TIME')
-local now, life = clock[1] * 1000000 + clock[2], run .. ' ' .. evicted
+local now, life = clock[1] * 1000000 + clock[2], run .. ' ' .. history .. ' ' .. evicted
 local known = redis.call('HMGET', KEYS[1], 'life', 'since', 'last')
 local since, last = tonumber(known[2]), tonumber(known[3])
 if known[1] ~= life or not since or not last or last - now > 5000000 then

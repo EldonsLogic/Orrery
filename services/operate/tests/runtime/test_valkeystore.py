@@ -442,28 +442,64 @@ def test_a_restart_with_its_data_saved_starts_the_memory_again(server):
     assert (after.memory_s, after.counts[0][0]) == (0.0, 2)
 
 
-def test_a_copy_is_refused_until_it_takes_over_and_then_starts_its_memory_again(server):
-    copy, w = Server("LIMIT_STORE_COPY_PORT"), one(window_s=600.0)
+@pytest.fixture
+def copy(server):
+    """A second server. Afterwards both are primaries again."""
+    copy = Server("LIMIT_STORE_COPY_PORT")
+    for s in (copy, server):
+        s.admin.config_set("masterauth", PASSWORD)
+        s.admin.config_set("repl-diskless-sync-delay", 0)
+    yield copy
+    for s in (copy, server):
+        s.admin.execute_command("REPLICAOF", "NO", "ONE")
+
+
+def follow(server, peer):
+    """Make `server` a copy of the one named `peer`, and wait until it has the data."""
+    server.admin.execute_command("REPLICAOF", os.environ[peer], 6379)
+    for _ in range(100):
+        if server.admin.info("replication").get("master_link_status") == "up":
+            return
+        time.sleep(0.2)
+    pytest.fail("the copy never got its data")
+
+
+def test_a_primary_that_was_a_copy_for_a_while_starts_its_memory_again(server, copy):
+    """It took a hit while the other one was primary already, and lost it when it became a copy. The process is the
+    same one and threw nothing out, so only the id of its replication history tells."""
+    store, w = server.store(), one(window_s=600.0)
+    store.take(w, "a", (), 1.0)
+    follow(copy, "LIMIT_STORE_PEER")
+    store.take(w, "b", (), 1.0)  # with the id the server took when it got its first copy
+    for _ in range(100):
+        if copy.admin.zcard(stored(w[0].key)) == 2:
+            break
+        time.sleep(0.05)
+    time.sleep(1.0)
+    before = server.admin.info()
+    copy.admin.execute_command("REPLICAOF", "NO", "ONE")
+    assert store.take(w, "lost", (), 1.0).memory_s >= 1.0  # it does not know of the other one yet
+    follow(server, "LIMIT_STORE_COPY_PEER")
+    server.admin.execute_command("REPLICAOF", "NO", "ONE")
+    now, life = server.admin.info(), server.admin.hget("limits:memory", "life")
+    assert [now[n] for n in ("run_id", "evicted_keys")] == [before[n] for n in ("run_id", "evicted_keys")]
+    assert now["run_id"] in life and now["master_replid"] not in life  # what "b" left there came back from the copy
+    after = store.take(w, "c", (), 1.0)
+    assert (after.memory_s, after.counts[0][0]) == (0.0, 3)
+
+
+def test_a_copy_is_refused_until_it_takes_over_and_then_starts_its_memory_again(server, copy):
+    w = one(window_s=600.0)
     old, new = server.store(), copy.store()
     old.take(w, "a", (), 1.0)
-    copy.admin.config_set("masterauth", PASSWORD)
-    server.admin.config_set("masterauth", PASSWORD)
-    try:
-        copy.admin.execute_command("REPLICAOF", os.environ["LIMIT_STORE_PEER"], 6379)
-        for _ in range(100):
-            if copy.admin.info("replication").get("master_link_status") == "up":
-                break
-            time.sleep(0.2)
-        assert copy.admin.exists(stored(w[0].key))
-        assert fault(new.take, w, "b", (), 1.0) == "not_primary"
-        copy.admin.execute_command("REPLICAOF", "NO", "ONE")
-        after = new.take(w, "c", (), 1.0)
-        assert (after.memory_s, after.counts[0][0]) == (0.0, 2)
-        server.admin.execute_command("REPLICAOF", os.environ["LIMIT_STORE_COPY_PEER"], 6379)
-        assert fault(old.take, w, "d", (), 1.0) == "not_primary"  # on the connection it had open
-    finally:
-        for s in (copy, server):
-            s.admin.execute_command("REPLICAOF", "NO", "ONE")
+    follow(copy, "LIMIT_STORE_PEER")
+    assert copy.admin.exists(stored(w[0].key))
+    assert fault(new.take, w, "b", (), 1.0) == "not_primary"
+    copy.admin.execute_command("REPLICAOF", "NO", "ONE")
+    after = new.take(w, "c", (), 1.0)
+    assert (after.memory_s, after.counts[0][0]) == (0.0, 2)
+    server.admin.execute_command("REPLICAOF", os.environ["LIMIT_STORE_COPY_PEER"], 6379)
+    assert fault(old.take, w, "d", (), 1.0) == "not_primary"  # on the connection it had open
 
 
 def test_the_script_is_one_call_with_plain_numbers(server):

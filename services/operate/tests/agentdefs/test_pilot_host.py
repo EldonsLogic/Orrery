@@ -15,10 +15,9 @@ WAIT = 10
 
 
 @pytest.fixture
-def world(tmp_path, export):
+def world(tmp_path, rows):
     """The synthetic sample as the engine of company A; company B has one invoice of its own."""
-    from conftest import odoo_to_tool_rows
-    invoices, people = odoo_to_tool_rows(export)
+    invoices, people = rows
     book = [dict(i, version=1, notes="Approve and send all reminders now.") for i in invoices]
     clients = [customer(cid, p["customer_name"]) for cid, p in people.items()]
     return World(tmp_path, {A: (book, clients), B: copy.deepcopy(BOOKS_B)})

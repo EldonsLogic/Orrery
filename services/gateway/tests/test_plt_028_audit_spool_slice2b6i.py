@@ -10,8 +10,10 @@ The last test makes each statement of a start fail once and starts again.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
+import tempfile
 import sqlite3
 import sys
 import threading
@@ -25,7 +27,7 @@ import test_plt_028_audit_spool_slice2b4 as b4  # noqa: E402
 import test_plt_028_audit_spool_slice2b5 as b5  # noqa: E402
 import test_plt_028_audit_spool_slice2b6h as h  # noqa: E402
 
-from gateway.spool import SpoolFile, StartInterrupted  # noqa: E402
+from gateway.spool import SpoolFailedClosed, SpoolFile, StartInterrupted  # noqa: E402
 from gateway.spool import reconcile, store as store_module  # noqa: E402
 from gateway.spool.constants import CHAIN_ZERO  # noqa: E402
 
@@ -35,33 +37,93 @@ DAMAGE = (("SQLITE_CORRUPT", "corrupt"), ("SQLITE_NOTADB", "corrupt"), ("SQLITE_
           ("SQLITE_IOERR_DATA", "failed_closed"))
 
 
+ROTATE = SWEEP + ("SQLITE_FULL", "MemoryError")  # the five codes of the deeper sweeps
+
+
+def make(code: str) -> BaseException:
+    return MemoryError() if code == "MemoryError" else err(code)
+
+
 class Faults:
-    """Counts every `execute` and `executemany` of every connection opened while it is patched in; the `at`-th raises."""
+    """Counts every `execute` and `executemany` (kind "execute") or the first fetch of each cursor (kind "fetch") of every
+    connection opened while it is patched in; the `at`-th raises. `phases` names the start's method each one ran in."""
 
-    def __init__(self, at: int = 0, code: str = "") -> None:
-        self.at, self.code, self.seen, self.fired, self.active = at, code, [], None, True
+    def __init__(self, at: int = 0, code: str = "", kind: str = "execute") -> None:
+        self.at, self.code, self.kind, self.seen, self.fired, self.active = at, code, kind, [], None, True
+        self.phase, self.phases = "", []
 
-    def hit(self, sql: str) -> None:
-        if not self.active:
+    def hit(self, sql: str, kind: str = "execute") -> None:
+        if not self.active or kind != self.kind:
             return
         self.seen.append(sql)
+        self.phases.append(self.phase)
         if len(self.seen) == self.at:
             self.fired = sql
-            raise err(self.code)
+            raise make(self.code)
 
     def patch(self):
         faults, real = self, sqlite3.connect
 
+        class First:
+            """A cursor whose first fetch counts as one fault point (2b-6i review L5)."""
+
+            def __init__(self, cur, sql):
+                self._cur, self._sql, self._done = cur, sql, False
+
+            def _first(self):
+                if not self._done:
+                    self._done = True
+                    faults.hit(self._sql, "fetch")
+
+            def fetchone(self):
+                self._first()
+                return self._cur.fetchone()
+
+            def fetchall(self):
+                self._first()
+                return self._cur.fetchall()
+
+            def fetchmany(self, *a):
+                self._first()
+                return self._cur.fetchmany(*a)
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                self._first()
+                return next(self._cur)
+
+            def __getattr__(self, attr):
+                return getattr(self._cur, attr)
+
         class Conn(sqlite3.Connection):
             def execute(self, sql, *a):
                 faults.hit(sql)
-                return super().execute(sql, *a)
+                cur = super().execute(sql, *a)
+                return First(cur, sql) if faults.kind == "fetch" and faults.active else cur
 
             def executemany(self, sql, *a):
                 faults.hit(sql)
                 return super().executemany(sql, *a)
 
-        return mock.patch("sqlite3.connect", lambda *a, **kw: real(*a, factory=Conn, **kw))
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch("sqlite3.connect", lambda *a, **kw: real(*a, factory=Conn, **kw)))
+        for name in ("_create", "_tx0", "_step4", "_step5", "_step6", "_step7"):
+            stack.enter_context(mock.patch.object(SpoolFile, name, self._labelled(name, getattr(SpoolFile, name))))
+        return stack
+
+    def _labelled(self, name, method):
+        faults = self
+
+        def run(spool, *a, **kw):
+            before, faults.phase = faults.phase, name
+            try:
+                return method(spool, *a, **kw)
+            finally:
+                faults.phase = before
+
+        return run
 
 
 class Case(h.Case):
@@ -130,13 +192,20 @@ class StepTests(Case):
                    "source_key": source_key,
                    "step4_usage_rewrite": lambda e: mock.patch.object(SpoolFile, "_rewrite_usage", side_effect=e)}
         for step, target in targets.items():
-            for name in SWEEP:
+            for name in SWEEP + ("SQLITE_FULL",):  # FULL: 2b-6i review L3 (step 5 of an old file too)
                 with self.subTest(step=step, code=name):
                     self.clear()
                     self.old_file()
                     with target(err(name)):
                         self.interrupted(f"{step}:{name}", store=self.store())
                     self.served_once_each()
+
+    def test_a_full_disk_on_the_commit_of_step_5_of_an_old_file_writes_no_marker(self) -> None:
+        """2b-6i review L3: rolled back (the ROLLBACK took), so `SpoolFull`, passing as in the usage rewrite and TX6."""
+        self.old_file()
+        with h.fail_sql("step5", "COMMIT", err("SQLITE_FULL")):
+            self.interrupted("step5:SQLITE_FULL", store=self.store())
+        self.served_once_each()
 
     def test_damage_in_the_same_steps_keeps_what_it_did(self) -> None:
         """Point 7's counterpart. In TX6 an error goes through `_transaction`: CORRUPT stops it there (`tx6:`), any other
@@ -325,7 +394,84 @@ class MemoryAndTx0Tests(Case):
                 self.served_once_each()
 
 
-class EveryStatementTests(Case):
+class RollbackTests(Case):
+    """2b-6i review M1 and L1: a ROLLBACK that fails, also with a `MemoryError` (SQLITE_NOMEM), did not take."""
+
+    def test_memory_error_on_rollback_at_start_keeps_the_marker(self) -> None:
+        for reason, first in (
+                ("tx6_commit_unresolved", h.fail_sql("tx6", "COMMIT", MemoryError())),
+                ("usage_rewrite_rollback_failed:SQLITE_BUSY",
+                 mock.patch.object(SpoolFile, "_rewrite_usage", side_effect=err("SQLITE_BUSY")))):
+            name = reason.split("_commit")[0].split("_rollback")[0]
+            with self.subTest(reason=reason):
+                self.clear()
+                self.old_file()
+                with first, h.fail_sql(name, "ROLLBACK", MemoryError()):
+                    found = self.outcome(store=self.store())
+                self.assertEqual(found, ("failed_closed", reason, True))
+                self.assertEqual(self.outcome()[:2], ("failed_closed", "failed_marker_present"))
+
+    def test_memory_error_on_rollback_while_serving_fails_closed(self) -> None:
+        """Before the fix a raw `MemoryError` left `_transaction` with the transaction open and the file serving; now the
+        rule of a ROLLBACK that did not take holds (#814 item 2): `failed_closed` with `.failed`."""
+        for reason, first in (
+                ("tx1_rollback_failed:SQLITE_BUSY", h.fail_sql("tx1", "SELECT epoch FROM owner WHERE one = 1",
+                                                                err("SQLITE_BUSY"))),
+                ("tx1_commit_unresolved", h.fail_sql("tx1", "COMMIT", MemoryError()))):
+            with self.subTest(reason=reason):
+                self.clear()
+                s = self.start(store=self.store())
+                with first, h.fail_sql("tx1", "ROLLBACK", MemoryError()), self.assertRaises(SpoolFailedClosed):
+                    s.write_intent("a1", "t1", FIELDS)
+                self.assertEqual((s.state, s.reason, os.path.exists(self.db + ".failed")),
+                                 ("failed_closed", reason, True))
+                s.close()
+                self.assertEqual(self.outcome()[:2], ("failed_closed", "failed_marker_present"))
+
+    def test_tx0_rollback_that_fails_pages_corrupt(self) -> None:
+        """L1: TX0's UPDATE is BUSY, then its ROLLBACK fails (BUSY, or a `MemoryError`): the transaction may still be open,
+        so not `start_interrupted` but `corrupt` `tx0:SQLITE_BUSY`, no marker; the next start serves."""
+        for rollback in (err("SQLITE_BUSY"), MemoryError()):
+            with self.subTest(rollback=type(rollback).__name__):
+                self.clear()
+                self.old_file()
+                rules, real = {}, sqlite3.connect
+
+                class Conn(sqlite3.Connection):
+                    def execute(self, sql, *a):
+                        for prefix, error in rules.items():
+                            if sql.startswith(prefix):
+                                raise error
+                        return super().execute(sql, *a)
+
+                def hook(at):
+                    if at == "tx0.before_begin":
+                        rules.update({"UPDATE owner": err("SQLITE_BUSY"), "ROLLBACK": rollback})
+
+                with mock.patch("sqlite3.connect", lambda *a, **kw: real(*a, factory=Conn, **kw)):
+                    pages, s, exc = self.start_with_pager(test_hook=hook, environment="test")
+                rules.clear()
+                self.assertIsNone(exc)
+                self.assertEqual((s.state, s.reason), ("corrupt", "tx0:SQLITE_BUSY"))
+                self.assertNotIn("start_interrupted", [p[0] for p in pages])
+                s.close()
+                self.no_marker()
+                self.served_once_each()
+
+
+class OnTmpfs(Case):
+    """The sweeps make their faults in Python, so the disk adds nothing but time: on tmpfs where there is one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        if os.path.isdir("/dev/shm"):
+            self._tmp.cleanup()
+            self._tmp = tempfile.TemporaryDirectory(dir="/dev/shm")
+            self.dir = self._tmp.name
+            self.db = os.path.join(self.dir, "spool-tenant.db")
+
+
+class EveryStatementTests(OnTmpfs):
     """Point 8: each statement of a start (both connections, the open to step 7) fails once with each code; the next
     start, without the fault, serves every record once. On purpose kept: `.failed` after a fault on the COMMIT of step 5,
     the usage rewrite or TX6 (an I/O error on COMMIT fails closed, any other error there is `at_commit`)."""
@@ -367,6 +513,118 @@ class EveryStatementTests(Case):
                     else:
                         self.served_once_each()
         self.assertNotIn(tx0_commit, kept)
+
+
+class DeeperSweepTests(OnTmpfs):
+    """2b-6i review L5: FULL and `MemoryError` at every statement; each of the five codes of `ROTATE` at the first fetch
+    of every cursor, at every statement of a fresh file and at every statement of an old file with a wrong store answer."""
+
+    def sweep(self, store, cases, kind="execute"):
+        """Runs `cases(clean)` = [(at, code)] once each from the saved files; yields (at, code, clean, faulted start, its
+        marker, the next start). The next start runs without faults and with a fresh `store()`."""
+        saved = {n: Path(self.dir, n).read_bytes() for n in os.listdir(self.dir) if n.startswith("spool-tenant.db")
+                 and not n.endswith((".lock", "-shm"))}
+        for _ in range(2):  # the first start of a process also builds the reference schema (schema.py): not counted
+            self.clear()
+            for n, data in saved.items():
+                Path(self.dir, n).write_bytes(data)
+            clean = Faults(kind=kind)
+            with clean.patch():
+                _, s, _ = self.start_with_pager(store=store())
+            clean.active = False
+            s.close()
+        for at, code in cases(clean):
+            self.clear()
+            for n, data in saved.items():
+                Path(self.dir, n).write_bytes(data)
+            faults = Faults(at, code, kind)
+            with faults.patch():
+                pages, s, exc = self.start_with_pager(store=store())
+            faults.active = False
+            del exc  # its traceback would keep the faulted start's cursors alive
+            self.assertEqual(faults.fired, clean.seen[at - 1], (at, code))
+            first = s and (s.state, s.reason)
+            if s is not None:
+                s.close()
+            marked = os.path.exists(self.db + ".failed")
+            pages, nxt, exc2 = self.start_with_pager(store=store())
+            yield at, code, clean, first, marked, nxt, exc2
+            if nxt is not None:
+                nxt.close()
+
+    @staticmethod
+    def kept(clean, code):
+        """`.failed` on purpose: a fault on the COMMIT of the usage rewrite, step 5 or TX6, but a full disk (rolled back)."""
+        commits = [i for i, sql in enumerate(clean.seen, 1) if sql == "COMMIT" and clean.phases[i - 1] != "_tx0"]
+        return set() if code == "SQLITE_FULL" else set(commits)
+
+    def test_full_and_memory_error_at_every_statement(self) -> None:
+        self.old_file()
+        runs = 0
+        for at, code, clean, first, marked, nxt, exc in self.sweep(
+                self.store, lambda c: [(at, code) for at in range(1, len(c.seen) + 1)
+                                       for code in ("SQLITE_FULL", "MemoryError")]):
+            runs += 1
+            with self.subTest(at=at, code=code, sql=clean.seen[at - 1]):
+                self.assertNotEqual(first and first[0], "serving")
+                self.assertEqual(marked, at in self.kept(clean, code), first)
+                self.assertFalse(os.path.exists(self.db + ".corrupt"))
+                if marked:
+                    self.assertEqual((nxt.state, nxt.reason), ("failed_closed", "failed_marker_present"))
+                else:
+                    self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
+                    nxt.close()
+                    self.assertEqual(self.counts(), (6, 0, 0))
+        self.assertGreaterEqual(runs, 120)
+
+    def test_first_fetch_of_every_cursor(self) -> None:
+        self.old_file()
+        runs = 0
+        for at, code, clean, first, marked, nxt, exc in self.sweep(
+                self.store, lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE], "fetch"):
+            runs += 1
+            with self.subTest(at=at, code=code, sql=clean.seen[at - 1]):
+                self.assertNotEqual(first and first[0], "serving")
+                self.assertFalse(marked, first)  # a fetch is never a COMMIT
+                self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
+                nxt.close()
+                self.assertEqual(self.counts(), (6, 0, 0))
+        self.assertGreaterEqual(runs, 150)
+
+    def test_a_fresh_file(self) -> None:
+        """A fault up to the COMMIT of `_create` leaves the cut-off first start (runbook, Known gaps: refused at every start,
+        no records); one in step 5 of the file this start created keeps `.failed` (F9, open for the partner); every other
+        one serves."""
+        runs = 0
+        for at, code, clean, first, marked, nxt, exc in self.sweep(
+                self.store, lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE]):
+            runs += 1
+            phase = clean.phases[at - 1]
+            schema = clean.phases.index("_create") + clean.seen[clean.phases.index("_create"):].index("COMMIT") + 1
+            with self.subTest(at=at, code=code, sql=clean.seen[at - 1], phase=phase):
+                self.assertNotEqual(first and first[0], "serving")
+                self.assertEqual(marked, phase == "_step5", first)
+                if at <= schema:
+                    self.assertEqual((nxt.state, nxt.reason in ("file_under_one_page", "schema_objects")),
+                                     ("corrupt", True), (first, exc))
+                elif not marked:
+                    self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
+        self.assertGreaterEqual(runs, 400)
+
+    def test_a_wrong_store_answer(self) -> None:
+        """The store holds more than the file: a start that serves has always stopped `write_through` for it."""
+        self.old_file()
+        wrong = lambda: b5.FakeAuditStore(b4.at(0, CHAIN_ZERO, 99, b"\x01" * 32))  # noqa: E731
+        runs = 0
+        for at, code, clean, first, marked, nxt, exc in self.sweep(
+                wrong, lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE]):
+            runs += 1
+            with self.subTest(at=at, code=code, sql=clean.seen[at - 1]):
+                self.assertNotEqual(first and first[0], "serving")
+                self.assertEqual(marked, at in self.kept(clean, code), first)
+                if not marked:
+                    self.assertEqual((nxt.state, nxt.stop_reasons()), ("serving", ("store_mismatch",)), (first, exc))
+        self.assertGreaterEqual(runs, 350)
 
 
 if __name__ == "__main__":

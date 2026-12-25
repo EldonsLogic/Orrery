@@ -27,3 +27,9 @@ Each change shown red by switching it off (10 mutations; the state gate by a dir
 
 ## Next step
 Eldon's line-by-line (ADR-0031) and the RULES 42 review of this slice; then the rest of PLT-028 (late file TX10, the 7.4 exit).
+
+## Fix round 1 (review of f46d7651, RULES 42 FAIL on M1; builder Claude Opus 5.5)
+- M1: `_rollback` also catches `MemoryError`, so a ROLLBACK that did not take keeps `.failed` (`tx6_commit_unresolved`, `usage_rewrite_rollback_failed`). On a serving file the same now fails closed (`<tx>_rollback_failed`, `<tx>_commit_unresolved`) instead of a raw `MemoryError` with the transaction open; at TX0 it pages `corrupt` `tx0:<code>`.
+- L1: tests for TX0's ROLLBACK (`corrupt` `tx0:SQLITE_BUSY`). L3: a full disk in step 5 of an old file named in README and spec (7.4, 7.2), with tests; spec 4.4 row 6 no longer says "a full disk only". L2, L4: runbook words.
+- L5: new `DeeperSweepTests` (FULL and `MemoryError` at every statement; five codes at every first fetch, every statement of a fresh file and of a wrong store answer); the sweeps run on tmpfs.
+- Open for the partner, unchanged: step 5 of a file the start created keeps `.failed`.

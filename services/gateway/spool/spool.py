@@ -859,8 +859,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         try:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
+        except (sqlite3.Error, MemoryError):  # 2b-6i review M1: SQLITE_NOMEM on ROLLBACK too; callers look at
+            pass  # `conn.in_transaction` afterwards, so a rollback that did not take keeps its marker
 
     def _outcome_body(
         self, intent: Mapping[str, Any], audit_id: str, tenant_id: str, seq: int, key_id: str,

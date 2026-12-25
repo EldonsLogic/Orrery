@@ -38,7 +38,8 @@ html { scroll-padding-block-start: var(--site-header-h); -webkit-text-size-adjus
 html.s-lock { overflow: hidden; }
 body {
   margin: 0;
-  min-inline-size: 20rem;
+  /* 320px, or less where a scrollbar takes some of it (WCAG 1.4.10: no sideways scrolling at 400% zoom). */
+  min-inline-size: min(20rem, 100%);
   background: var(--color-background);
   color: var(--color-text);
   font-family: var(--font-body);

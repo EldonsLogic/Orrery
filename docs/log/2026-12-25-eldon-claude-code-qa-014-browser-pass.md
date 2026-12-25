@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-sonnet-5-6
 Plan IDs: QA-014
 
 ## Summary
-Real-browser accessibility pass (WCAG 2.2 AA) over web/app, web/marketing and web/public in English and Arabic, light and dark: a repeatable runner in the Web check, fixes in the shared components (A-21 to A-29), screen-reader script for a person in the spec. No delegated tasks.
+Real-browser accessibility pass (WCAG 2.2 AA) over web/app, web/marketing and web/public in English and Arabic, light and dark: a repeatable runner in the Web check, fixes in the shared components (A-21 to A-31), screen-reader script for a person in the spec. No delegated tasks.
 
 ## Files touched
 - web/scripts/a11y-browser/: the runner, its control page, confirm-dialog flow, open list

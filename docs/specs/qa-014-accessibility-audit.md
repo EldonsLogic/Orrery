@@ -3,7 +3,7 @@
 Status: draft
 Owner: eldon
 Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). The static review used no screen reader, browser or axe run; the axe run added later is described under Automated axe run.
-Result of the static review: 20 findings (0 critical, 3 high, 10 medium, 7 low), all fixed. The real-browser pass added later is described below (A-21 to A-29); the screen-reader checks are pending (see Not verified).
+Result of the static review: 20 findings (0 critical, 3 high, 10 medium, 7 low), all fixed. The real-browser pass added later is described below (A-21 to A-31); the screen-reader checks are pending (see Not verified).
 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
 |---|---|---|---|---|---|
@@ -46,7 +46,7 @@ Only what a person must do:
 | 320 px and 400 % zoom | Viewport 320 x 256 (1280 x 1024 at 400 %): no sideways page scrolling, nothing cut off, only tables scroll sideways |
 | axe in the browser | WCAG 2.0 to 2.2 A and AA rules, colour contrast and target size included, light and dark |
 
-Pages: one for each route of `web/app` (new routes are picked up from the page files); every marketing page with `--all` (the run in the Web check takes one article of each kind); `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). PAGES_RESULT
+Pages: one for each route of `web/app` (new routes are picked up from the page files); every marketing page with `--all` (the run in the Web check takes one article of each kind); `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). Full run of 2026-12-25 on macOS: 311 page visits, no finding beyond the two entries of `open.mjs` (5 lines). The hosted Linux runner draws a 15 px scrollbar inside the 320 px, which found A-30 and A-31.
 
 Limits: pages are checked in the state they load in (fixture data); empty, error and denied states are covered by the jsdom axe run below, not by keyboard or reflow. `/design-system` (a static viewer of the design files) is not part of it. `/demo/` pages not yet on main are picked up when they are merged.
 
@@ -64,6 +64,8 @@ The first full run listed 1,952 lines (the same fault counted on each page, lang
 | A-27 | 2.5.3 | marketing `LocaleSwitch` | The accessible name did not contain the visible word | Fixed: the visible word, in its own language, is the name |
 | A-28 | 2.4.3 | marketing `SiteHeader` | Escape in the phone menu dropped focus to the page | Fixed: focus goes to the menu button |
 | A-29 | 1.4.3 | marketing home, approval step | "Approved" at 4.3:1 | Fixed |
+| A-30 | 1.4.10 | marketing `body` | A 320 px minimum width scrolled sideways where a scrollbar takes part of the 320 px (seen on Linux) | Fixed |
+| A-31 | 1.4.10 | inbox list | The message preview line was cut off at 320 px (seen on Linux) | Fixed: it wraps |
 
 Open:
 

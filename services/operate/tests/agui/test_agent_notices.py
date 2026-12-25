@@ -68,12 +68,15 @@ def test_a_pause_reaches_the_owner_and_the_admin(make):
     assert c.seen_by(make, COLLEAGUE) == []
 
 
-@pytest.mark.parametrize("locale,switch", [("en", "switch it off and on"), ("ar", "أوقفه ثم شغّله")])
-def test_an_owner_whose_agent_waits_for_a_cost_reads_what_to_do(make, locale, switch):
+@pytest.mark.parametrize("locale,switch,room", [
+    ("en", "switching it off and on", "If its budget has no room, you can switch it on again when the budget period is over."),
+    ("ar", "أوقفته ثم شغّلته", "وإن كانت ميزانيته لا تكفي، فيمكنك تشغيله من جديد عند انتهاء فترة الميزانية.")])
+def test_an_owner_whose_agent_waits_for_a_cost_reads_what_to_do_with_and_without_room_in_the_budget(make, locale, switch, room):
     c = Company()
     c.end("run_cost_unknown")
     [n] = c.seen_by(make, OWNER, locale=locale)
     assert (n["kind"], n["severity"]) == ("run_cost_unknown", "attention") and switch in n["message"]
+    assert room in n["message"]
     assert not any(code in n["message"] for code in ("_", "cost_unreadable", "platform")) and c.seen_by(make, BOSS) == []
 
 

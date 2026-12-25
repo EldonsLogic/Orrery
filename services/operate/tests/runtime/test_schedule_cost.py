@@ -225,7 +225,7 @@ def five_tries(ctx):
 
 
 @pytest.mark.parametrize("way,feed", [("answered", "silent"), ("answered", "breaks"), ("refused", "silent"),
-                                      ("refused", "breaks"), ("broke off", "breaks")])
+                                      ("refused", "breaks"), ("broke off", "silent"), ("broke off", "breaks")])
 def test_a_call_whose_cost_cannot_be_read_is_the_last_one_however_it_ended(way, feed):
     """And the other company, whose costs can be read, goes on."""
     w = Feed()
@@ -240,7 +240,7 @@ def test_a_call_whose_cost_cannot_be_read_is_the_last_one_however_it_ended(way, 
     assert w.day(3, five_tries) == UNREADABLE and w.asked.count("t_acme") == 2, "one for each time a person starts it"
 
 
-@pytest.mark.parametrize("way,feed", [("refused", "breaks"), ("broke off", "breaks"), ("refused", "silent")])
+@pytest.mark.parametrize("way,feed", [("refused", "breaks"), ("broke off", "breaks"), ("refused", "silent"), ("broke off", "silent")])
 def test_a_run_that_the_refusal_of_that_call_ended_says_that_its_cost_cannot_be_read(way, feed):
     w = Feed()
     w.ways, w.silent, w.tears = {"t_acme": way}, {"t_acme"}, {"t_acme"} if feed == "breaks" else set()
@@ -256,10 +256,58 @@ def test_a_refused_call_whose_cost_is_known_pauses_nothing(way, silent):
     assert w.s.period_spent(OWNER, w.sch.id) == sum(e["data"]["cost_micro_usd"] for e in w.all) < 3 * CAP
 
 
+def test_a_port_that_raises_while_the_feed_is_readable_but_empty_pauses_the_agent():
+    """It may have been sent and charged before it broke off, and nobody can tell. Sent or not looks the same here."""
+    w = Feed()
+    w.ways, w.silent = {"t_acme": "broke off"}, {"t_acme"}
+    assert [w.day(n, five_tries) for n in range(3)] == [UNREADABLE] * 3 and w.sent == 1
+    w.ways, w.silent = {"t_acme": "broke off"}, set()
+    assert w.day(3, five_tries) == OK and w.sent == 6, "a call that broke off and whose cost is there pauses nothing"
+
+
+@pytest.mark.parametrize("way", ["answered", "refused", "broke off"])
+def test_a_feed_that_is_late_but_complete_does_not_pause_the_agent_for_good(way):
+    w = Feed()
+    w.ways, w.silent = {"t_acme": way}, {"t_acme"}
+    assert w.day(0, five_tries) == UNREADABLE and w.sent == 1
+    w.ways, w.silent = {}, set()
+    assert w.day(1, five_tries) == OK == w.day(2, five_tries) and w.sent == 11, "nobody has to start it"
+    assert len(w.alerts) == 1
+
+
+def no_room():
+    """The budget holds one run in its period of seven days, and the call of the first day is not known to have cost less."""
+    w = Feed()
+    w.s.update(OWNER, w.sch.id, period_cap=CAP * 3 // 2)
+    w.silent = {"t_acme"}
+    assert w.day(0) == UNREADABLE and w.s.period_spent(OWNER, w.sch.id) == CAP
+    return w
+
+
+def test_switching_it_on_again_is_refused_while_the_budget_has_no_room_and_works_when_the_period_is_over():
+    w = no_room()
+    w.s.disable(OWNER, w.sch.id)
+    with pytest.raises(S.ScheduleRefused) as no:
+        w.s.resume(OWNER, w.sch.id)
+    assert no.value.code == "budget_exhausted"
+    w.silent, w.clock.t = set(), 1000 + RICH["period_s"] + 60
+    assert w.s.tick(digest_agent) == []                               # it is off; the process ticks every 15 seconds
+    w.s.resume(OWNER, w.sch.id)
+    assert w.day(8) == OK and w.sent == 2
+
+
+def test_without_room_in_the_budget_it_does_not_go_on_by_itself_when_the_cost_is_there():
+    w = no_room()
+    w.silent = set()
+    assert w.day(1) == ("refused", "budget_exhausted", "") and w.sent == 1
+    assert not w.s.get(OWNER, w.sch.id).active, "its owner has to switch it on again"
+
+
 def test_a_feed_that_breaks_after_a_call_that_cost_nothing_ends_the_run_and_pauses_nothing():
     w = Feed()
     w.ways, w.tears = {"t_acme": "refused for free"}, {"t_acme"}
     assert [w.day(n, five_tries) for n in range(3)] == [UNREADABLE] * 3 and w.sent == 3 and w.alerts == []
+    assert w.s.period_spent(OWNER, w.sch.id) == 3 * CAP, "a feed that cannot be read after a call costs the whole cap"
     w.ways, w.tears = {}, set()
     assert w.day(3) == OK, "nobody has to start it"
 
@@ -328,30 +376,3 @@ def test_the_same_request_again_owes_nothing_and_ends_no_run():
         ctx.draft("customer_note.create", {"text": "follow up"})
     assert w.day(0, again) == OK and got == [False, True] and len(w.all) == 1
     assert w.s.period_spent(OWNER, w.sch.id) == w.all[0]["data"]["cost_micro_usd"] < CAP
-
-
-def test_an_error_of_the_port_with_a_second_try_ends_no_run_and_costs_the_whole_cap():
-    w = Feed()
-    real, broken = w.port, [True]
-
-    def port(principal, budgets):
-        p = real(principal, budgets)
-        go = p.complete
-
-        def complete(request):
-            if broken and broken.pop():
-                raise ConnectionError("gone")
-            return go(request)
-        p.complete = complete
-        return p
-    w.s._factory = port
-
-    def tries_again(ctx):
-        try:
-            call(ctx)
-        except S.ScheduleRefused as exc:
-            assert (exc.code, exc.detail) == ("platform_unavailable", "")
-        digest_agent(ctx)
-    assert w.day(0, tries_again) == OK and w.sent == 1 and w.alerts == []
-    assert w.s.period_spent(OWNER, w.sch.id) == CAP, "what the first try cost is not known"
-    assert w.day(1) == OK

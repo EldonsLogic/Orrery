@@ -292,7 +292,7 @@ class _Meter:
     def complete(self, request: dict) -> dict:
         request = _mask_blocks(_plain(dict(request, thread_tainted=True)))   # unreadable: the agent's own failure
         self.check_step()                                         # after it: reading the request may take long (D-6)
-        before, charged = self._seen(), None                      # None: the call broke off, and nobody can say
+        before, charged = self._seen(), True                      # also when it breaks off: it may have been sent
         self.blind = self.blind or before is None or self._still_owed()      # then no call goes out
         self._refuse_if_blind()
         with self._door:
@@ -361,21 +361,21 @@ class _Meter:
             log.error("schedule %s: a cost that is still owed could not be looked for", self._sch.id)
         return self.owed is not None
 
-    def _attribute(self, before, charged: bool | None) -> None:
+    def _attribute(self, before, charged: bool) -> None:
         """Only events that are new since the call began, with an int cost >= 0. A cost that is not known settles at the
-        full hold (F1, F6). The cost can be read when the feed can, and it has what the port charged. Else this was the
-        last step of the run, however the call ended: with an answer, refused or broken off. Unless the port says that
-        nothing was charged, it was also the last call of this agent (see `_still_owed`)."""
+        full hold (F1, F6). It is known when the feed has it, or when the port says that nothing was charged. Else this was
+        the last step of the run and the last call of this agent (see `_still_owed`), however the call ended: with an
+        answer, refused or broken off. A feed that cannot be read ends the run in any case."""
         try:
             (new, costs), broken = self._usage(self._run_id, before), False
         except Exception:
             new, costs, broken = [], [], True
         good = [c for c in costs if _int(c, 0, MAX_CAP)]
-        owes = len(good) < len(costs) or charged and not costs or broken and charged is not False
+        owes = len(good) < len(costs) or charged and not costs    # a broken feed has none
         with self._door:                                          # calls of several threads may end at once
             self.cost += sum(good)
             self._read += len(good)
-            self.unattributed = self.unattributed or broken or owes or charged is None and not costs
+            self.unattributed = self.unattributed or broken or owes
             self.blind = self.blind or broken or owes
             if owes:
                 self._unread += 1

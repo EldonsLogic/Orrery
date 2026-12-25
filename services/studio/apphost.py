@@ -39,10 +39,11 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
+from interview.catalog import without_personal  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
-from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number, vat_number_in  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -56,7 +57,7 @@ from .letters import name_for  # noqa: E402
 from .naming import name_in  # noqa: E402
 from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import (NAMES, SHORT, Talk, _plain_words, _sentence, _show, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
+from .talk import (NAMES, Talk, _plain_words, _sentence, _short, _show, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
                    not_registered, propose_not_registered, split_own)
 from .try_plan import read_amount, try_order  # noqa: E402
 
@@ -82,7 +83,7 @@ class NamePort:
 
     def extract(self, request: dict):
         text = request.get("untrusted_text", "")
-        if request.get("question", {}).get("id") != "q_company_name" or sector.greeting(text):
+        if request.get("question", {}).get("id") != "q_company_name" or sector.greeting(text) or plain_yes_no(text) is not None:
             return None
         if (name := name_in(text)) is None:
             return None
@@ -151,16 +152,18 @@ class DiscoveryRuntime:
             raise AuthFailure(403)
         lang = "ar" if ctx.locale == "ar" else "en"
         words = self.labels[lang]
+        text = without_personal(ctx.user_text)  # nothing after this line reads an Emirates ID, and nothing keeps one
+        personal = text != ctx.user_text
         with self._lock:
             key = (p.tenant_id, p.subject)
             session, thread = self._sessions.get(key, (None, None))
-            parts = []
-            if session is None:
+            parts, new, opens = [], session is None, thread != ctx.thread_id
+            if new:
                 session = self.interviewer.start(uuid.uuid4().hex, lang)
             for q in self.interviewer.catalog.questions:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
-            if unclear_number(ctx.user_text) or long_number(ctx.user_text):  # it is never guessed, so its question comes back until it is answered
+            if unclear_number(text) or long_number(text):  # it is never guessed, so its question comes back until it is answered
                 session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
@@ -168,43 +171,59 @@ class DiscoveryRuntime:
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             fresh = self.talk and not session.answers
-            # the first message of a chat is a greeting, never an answer, unless it already tells the story
-            if thread != ctx.thread_id and not (fresh and len(ctx.user_text.split()) > SHORT):
+            parts += [words["number_personal"]] if personal else []
+            personal = personal and not more_than_number(text)  # and the message says nothing else
+            # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
+            # by the AI, or else as the company's name. What is found in it waits for a yes.
+            if opens and (personal or sector.greeting(text) or not (fresh or new)):
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
+            elif personal:
+                self.interviewer.begin_turn(session)
+            elif opens and not self.talk:
+                if _short(text):
+                    self.lists.by_code(session, text, words)
+                parts += [] if self.lists.open(session) else [words["resume"]]
             elif waiting and not self.talk:  # only a yes or a no is read; anything else shows the list again
-                if (answer := plain_yes_no(ctx.user_text)) is not None:
+                if (answer := plain_yes_no(text)) is not None:
                     self.lists._settle(session, answer)
                     parts.append(words["saved" if answer else "removed"])
             # "Not registered": No to the VAT question at that question, at the one for the VAT number (with an AI, `Talk` reads it
             # there) and as the reply to our offer to take back the Yes that a VAT number stands for. Beside a Yes, confirmed or
             # taken, it waits for the owner's yes at any other question. At the one for the commercial registration it is about that one.
-            elif asked != "q_cr_number" and not_registered(ctx.user_text) and (offered or not waiting and (
+            elif asked != "q_cr_number" and not_registered(text) and (offered or not waiting and (
                     asked == "q_vat_registered" or took or (not self.talk if asked == "q_vat_number" else vat == "confirmed"))):
                 self.interviewer.begin_turn(session)
-                propose_not_registered(self.interviewer, session, ctx.user_text)
+                propose_not_registered(self.interviewer, session, text)
                 if session.answers["q_vat_registered"]["status"] == "proposed" and (offered or asked in ("q_vat_registered", "q_vat_number")):
                     self.interviewer.confirm(session, "q_vat_registered")  # nothing was confirmed before
                 self.interviewer.advance(session)
                 if "q_vat_registered" not in self.lists.open(session):
                     parts.append(words["vat_no"])
-            elif not waiting and self._means_number(session, asked, ctx.user_text) and not (beside := self._says_more(ctx.user_text)):
-                parts += self._about_number(session, asked, ctx.user_text, words, lang)
-            elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
+            elif not waiting and self._means_number(session, asked, text) and not (beside := self._says_more(text)):
+                parts += self._about_number(session, asked, text, words, lang)
+            elif not waiting and (own := sector.own_words(self.interviewer, session, text, words)) is not None:
                 parts += own
-            elif not self.talk and asked and no_number(self.interviewer.catalog.get(asked), ctx.user_text):
-                parts += self.lists.without_number(session, self.interviewer.catalog.get(asked), ctx.user_text, words)
+            elif not self.talk and asked and no_number(self.interviewer.catalog.get(asked), text):
+                parts += self.lists.without_number(session, self.interviewer.catalog.get(asked), text, words)
+            elif not self.talk and asked in REGISTRATION and any(map(str.isdigit, text)):
+                parts += self._numbers(session, text, words, lang)
             elif self.talk:
-                parts += self.talk.reply(session, ctx.user_text, words, lang)
-                parts += self._number_form(session, asked, ctx.user_text, words, by_code=words["ai_down"] in parts and not waiting)
-                unread = words["ai_down"] in parts and not self.talk.open(session)
+                parts += self.talk.reply(session, text, words, lang)
+                parts += self._number_form(session, asked, text, words, by_code=self.talk.unheard and not waiting)
+                unread = self.talk.unheard and not self.talk.open(session)
+                if opens and parts == [words["nothing"]]:  # nothing about the business in it: the same as a greeting
+                    self._sessions[key] = (session, ctx.thread_id)
+                    return [words["tell"]]
+                if opens and parts == [words["needed"]]:  # the first question is not on the screen yet
+                    parts = [words["resume"]]
             else:
-                unread = asked is None or asked not in self.interviewer.answer(session, ctx.user_text).accepted
+                unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:
-                    parts += [words[again(self.interviewer.catalog.get(asked))], *self._number_form(session, asked, ctx.user_text, words, by_code=True)]
-            if unread and vat and asked not in REGISTRATION and self._has_vat(session) and about_vat(ctx.user_text):
+                    parts += [words[again(self.interviewer.catalog.get(asked))], *self._number_form(session, asked, text, words, by_code=True)]
+            if unread and vat and asked not in REGISTRATION and self._has_vat(session) and about_vat(text):
                 q, a = self.interviewer.catalog.get("q_vat_registered"), session.answers["q_vat_registered"]
                 if vat == "confirmed" and a["values"]["vat_registered"]:  # only the owner's yes to a change replaces it
                     parts.append(words["kept"].format(question=q.text[lang], value=_show(q, a["values"], lang)))
@@ -287,7 +306,7 @@ class DiscoveryRuntime:
         alone = number_alone(text) if asked is None else ""
         if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text):
             return False
-        return bool(alone) or names_vat_number(text) or bool(_VAT_NUMBER.search(_plain_words(text)))
+        return bool(alone) or names_vat_number(text) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
 
     def _says_more(self, text: str) -> bool:
         """The message names the number, gives none and says something else too: it is read like any other message."""
@@ -299,9 +318,16 @@ class DiscoveryRuntime:
         if asked:
             self.interviewer.ask_again(session, VAT_NUMBER)
         session.current, session.state = VAT_NUMBER, "asking"  # so that a number in the message is read as its answer
-        parts = self.talk.reply(session, text, words, lang) if self.talk and any(map(str.isdigit, text)) else []
+        parts = self._numbers(session, text, words, lang) if any(map(str.isdigit, text)) else []
         if not asked:
             self.interviewer.advance(session)  # the plan is finished again, unless a number waits for a yes
+        return parts
+
+    def _numbers(self, session, text: str, words: dict, lang: str) -> list:
+        """Reads the number that answers the question for a registration number, with an AI or without."""
+        parts = self.lists.reply(session, text, words, lang)
+        if not self.talk:  # code reads the number here too; there is no AI to be down, and `_turn` says how to say no
+            parts = [x for x in parts if x != words["say_no"] and (x != words["ai_down"] or more_than_number(text))]
         return parts
 
     def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:
@@ -502,7 +528,7 @@ class DiscoveryRuntime:
         try:
             state = world.decide(with_ticket(claims, ticket), body)
         except OwnerApprovalError as exc:
-            if exc.code == "OA-015":  # the gate refused, so the decision that was written does not count
+            if exc.code == "OA-015":  # the gate refused it, or nobody can say whether it counted
                 return 409, {"error": {"code": "no_effect", "message": self._both("decision_no_effect")}}
             return 409, {"error": {"code": exc.code}}
         finally:

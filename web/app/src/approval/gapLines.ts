@@ -9,6 +9,8 @@ type Gap = GapsSection['items'][number];
 export type GapLine = readonly [Gap, ...Gap[]];
 
 const MODULE = 'reports.';
+/** The module that a Saudi plan names for its e-invoicing. The other countries' plans name none. */
+const E_INVOICING: Readonly<Record<string, string>> = { 'einvoicing.zatca_phase1': 'compliance.zatca_sa', 'einvoicing.zatca_phase2': 'compliance.zatca_sa' };
 
 /** The two are one line only when they stand the same, and the counts are those of the lines. Of covered parts only the
  *  number is sent: a report that the plan holds with its module, neither of them on the list, is covered and counts once
@@ -22,7 +24,12 @@ export function gapLines(s: GapsSection, plan: ReadonlyArray<Pick<SummaryItem, '
   const inPlan = (kind: string, id: string) => plan.some((x) => x.kind === kind && x.id === id);
   const listed = (kind: string, ref: string) => s.items.some((g) => g.kindKey === `oa.gap.kind.${kind}` && g.ref === ref);
   const covered = plan.filter((x) => x.kind === 'report' && inPlan('component', MODULE + x.id) && !listed('report', x.id) && !listed('component', MODULE + x.id));
-  if (s.moreItems === 0) counts.covered -= covered.length;
+  // The module of a tax need that is open is a sample, or needs one, and the need has the line (ADR-0174): it is no covered part.
+  const open = s.items.filter((g) => {
+    const made = g.status !== 'uncovered' ? undefined : is(g, 'report') ? MODULE + g.ref : is(g, 'compliance') ? E_INVOICING[g.ref] : undefined;
+    return made !== undefined && inPlan('component', made) && !listed('component', made);
+  });
+  if (s.moreItems === 0) counts.covered -= covered.length + open.length;
   const lines = s.items.filter((g) => !joined.has(g)).map((g): GapLine => {
     const made = moduleOf(g);
     return made ? [g, made] : [g];

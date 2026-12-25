@@ -54,7 +54,7 @@ from agui.errors import InputRejected  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES, parse_run_input  # noqa: E402
 from privacy.mask import mask  # noqa: E402
-from interview.catalog import MAX_TEXT  # noqa: E402
+from interview.catalog import MAX_TEXT, without_personal  # noqa: E402
 from interview.session import Session, SessionInvalid  # noqa: E402
 
 from services.gateway.pricing import compute_call_cost  # noqa: E402
@@ -296,7 +296,7 @@ class Space(DiscoveryRuntime):
 
     def run(self, ctx):
         events = list(super().run(ctx))  # what is kept is what was sent: a refused reply went out as a fixed sentence
-        self._keep(("owner", ctx.user_text), ("seshna", "".join(e["delta"] for e in events if "delta" in e)))
+        self._keep(("owner", without_personal(ctx.user_text)), ("seshna", "".join(e["delta"] for e in events if "delta" in e)))
         with self._lock:  # the page names the latest reply it shows as its thread: only such a message is an answer (`_turn`)
             session, thread = self._sessions[(self.tenant, SUBJECT)]
             if thread is not None:  # None: this reply's question was not shown

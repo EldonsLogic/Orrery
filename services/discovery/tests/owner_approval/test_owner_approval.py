@@ -60,7 +60,7 @@ def test_labels_cover_every_key_and_both_languages_and_no_engine_name():
     assert {k for k in found if k.startswith("oa.")} <= set(en)
     assert {k for k in found if k.startswith("quote.")} <= set(quote_labels)
     assert {f"oa.error.{c}" for c in CODES} <= set(en)
-    assert "nothing was approved" in en["oa.error.OA-015"] and "saved" not in en["oa.error.OA-015"]   # the gate refused: the decision does not count
+    assert en["oa.error.OA-015"].startswith("We can't confirm your decision")   # the flow raises it for a refusal and for an unknown outcome
     blob = json.dumps([en, ar]).lower()
     assert "frappe" not in blob and "erpnext" not in blob
     assert {f"oa.reason.{d}.{r}" for d in DECISIONS for r in REASONS[d]} <= set(en)

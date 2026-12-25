@@ -26,6 +26,8 @@ The built pages served by the demo service at `f06837a57` with its stand-in AI: 
 ## The pages for the service half (#1091)
 The approval shows the service's words for `plan_not_ready` and `no_effect`, with a link to the chat; OA-015 says nothing was approved; an unchecked part has its own sentence; the chat has the `no_number` button; departments are the ones the plan holds; the busy heading no longer repeats the service's sentence. The page says nothing about working week, hours or financial year where the plan has none. This needs #1091.
 
+Tried with #1091 merged into the demo's service in a throwaway copy: a Saudi company with no VAT number, chat to approval, English and Arabic, 375 and 1280 px, stand-in AI, approved each time. That merge conflicts in one import line of `services/studio/online.py`. The `plan_not_ready` and `no_effect` answers are not reachable on this path and are checked by test only.
+
 ## Tokens or cost
 Unknown.
 

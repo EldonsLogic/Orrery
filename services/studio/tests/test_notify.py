@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 import threading
+from pathlib import Path
 
 import pytest
 from test_online import PASS, STORY, Browser, Provider, make, static  # noqa: F401  (fixtures)
 
-from services.studio import notify, online
+from services.studio import notify, online, online_store
 from services.studio.online_store import DAY, Limits, Store
 from services.studio.server import StudioConfigError
 
@@ -77,6 +80,15 @@ def test_a_broken_webhook_is_retried_a_few_times_and_never_reaches_the_judge_or_
     assert "alert_failed" in err and "hooks.example.test" not in err and "secret-part" not in err
 
 
+def test_a_broken_address_is_tried_a_few_times_and_the_log_names_only_the_kind_of_error():
+    said, hook = [], Hook(fail=99)
+    n = notify.Notifier(Store(":memory:"), hook, lambda event, **more: said.append((event, more)))
+    for _ in range(9):
+        n.limit("day")
+        settle()
+    assert hook.tried == notify.TRIES and said == [("alert_failed", {"limit": "day", "type": "OSError"})] * notify.TRIES
+
+
 def test_two_judges_at_the_limit_at_once_send_one_message():
     go, hook = threading.Event(), Hook()
 
@@ -107,6 +119,43 @@ def test_the_next_day_sends_again():
     n.limit("day")
     settle()
     assert len(hook.texts) == 2
+
+
+def test_a_database_that_fails_stops_the_ai_and_a_founder_hears_it_while_the_judge_goes_on(make, monkeypatch):  # noqa: F811
+    hook = Hook()
+    app = with_hook(make(ai := Provider()), hook)
+    b = Browser(app).sign_in()
+
+    def broken(*_):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(app.store, "_passed", broken)
+    b.say(STORY)
+    settle()
+    assert not ai.calls and hook.texts == [notify.TEXT["store"]]
+
+
+def test_every_limit_that_stops_the_ai_has_words_for_the_founder():
+    """`space` is one judge's own share: nobody is told."""
+    code = Path(online_store.__file__).read_text(encoding="utf-8")
+    names = set(re.findall(r'SpendRefused\("(\w+)"\)', code)) | set(re.findall(r'\("(\w+)", [^"]*?, lim\.\w+_micro_usd\)', code))
+    assert names == {"total", "day", "source", "space", "store"} and names - {"space"} <= set(notify.TEXT)
+
+
+def test_a_database_that_takes_no_write_is_told_once_although_it_cannot_note_it():
+    class Full(Store):
+        def claim_alert(self, kind, tries):
+            raise sqlite3.OperationalError("database or disk is full")
+        alert_sent = claim_alert
+    hook, said = Hook(), []
+    n = notify.Notifier(Full(":memory:"), hook, lambda event, **more: said.append(event))
+    for _ in range(3):
+        n.limit("store")
+        settle()
+    assert hook.texts == [notify.TEXT["store"]]
+    other = notify.Notifier(Full(":memory:"), hook, lambda event, **more: said.append(event))
+    other.limit("day")  # any other limit is counted there, and without the count nothing is sent
+    settle()
+    assert len(hook.texts) == 1 and said[-1] == "alert_failed"
 
 
 @pytest.mark.parametrize("url", ["http://hooks.example.test/x", "ftp://a", "hooks.example.test", "https://", "https://u:p@hooks.example.test/"])

@@ -173,6 +173,7 @@ describe('the three pages of the practice company', () => {
     }
     expect(messages[locale].practiceHome.aging).toMatch(locale === 'en' ? /Each invoice has its own due date/ : /لكل فاتورة تاريخ استحقاقها/);
   });
+
   it.each(['en', 'ar'] as const)('reports show the plan’s own reports for the practice month (%s)', async (locale) => {
     const out = await mount(<ReportsPage />, locale);
     const p = messages[locale].practiceHome;

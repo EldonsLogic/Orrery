@@ -112,6 +112,73 @@ def test_a_change_after_the_usual_settings_shows_the_money_in_the_countrys_curre
     assert "AED\u00a075,000" in reply and "AED\u00a060,000" in reply
 
 
+def test_a_waiting_change_of_the_country_leaves_the_old_amount_in_the_old_currency(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    change = "We moved to Egypt, and orders above 90,000 need my approval"
+    ai.on(change, [("q_country", {"country": "eg"}, "to Egypt"), ("q_sales_order_threshold", {"q_sales_order_threshold": 90000}, "orders above 90,000 need my approval")])
+    reply = say(host, change)
+    assert "you told me AED\u00a075,000 before, and EGP\u00a090,000 now" in reply
+    back = "Sorry, orders above 75,000 need my approval"  # the first amount again, while the country still waits
+    ai.on(back, [("q_sales_order_threshold", {"q_sales_order_threshold": 75000}, "orders above 75,000 need my approval")])
+    kept = [line for line in say(host, back).splitlines() if line.startswith("I kept your earlier answer")]
+    assert len(kept) == 1 and "AED\u00a075,000" in kept[0] and session(host).pending == {"q_country": {"country": "eg"}}
+
+
+@pytest.mark.parametrize("locale,change,country,limit,shown", [
+    ("en", "We moved to Egypt, and orders above ninety thousand need my approval", "to Egypt", "above ninety thousand", "you told me AED\u00a075,000 before, and EGP\u00a090,000 now"),
+    ("en", "We moved to Egypt, and orders above a million less a quarter can't go out without me", "to Egypt",
+     "above a million less a quarter", "you told me AED\u00a075,000 before, and EGP\u00a0750,000 now"),
+    ("ar", "انتقلنا إلى مصر، والطلبات فوق تسعين ألف تحتاج موافقتي", "إلى مصر", "فوق تسعين ألف", None)])
+def test_a_limit_in_words_beside_a_waiting_change_of_the_country(host, ai, locale, change, country, limit, shown):
+    say(host, "hello", locale=locale)
+    say(host, STORY, locale=locale)
+    say(host, "yes", locale=locale)
+    new = 750_000 if "million" in limit else 90_000
+    ai.on(change, [("q_country", {"country": "eg"}, country), ("q_sales_order_threshold", {"q_sales_order_threshold": new}, limit)])
+    reply = say(host, change, locale=locale)
+    assert session(host).pending == {"q_country": {"country": "eg"}, "q_sales_order_threshold": {"q_sales_order_threshold": new}}
+    line = next(x for x in reply.splitlines() if "75,000" in x)
+    assert shown in line if shown else line.index("AED\u00a075,000") < line.index("EGP\u00a090,000")
+
+
+@pytest.mark.parametrize("locale,text,limit,days", [
+    ("en", "Orders above fifty thousand can't go out without me, and customers pay in thirty days", "above fifty thousand", "pay in thirty days"),
+    ("en", "Nobody ships orders above 50 thousand 2 managers approve them, and customers pay in 30 days", "above 50 thousand", "pay in 30 days"),
+    ("ar", "الطلبات فوق خمسين ألف لا تخرج من غير موافقتي، والعملاء يدفعون خلال ثلاثين يوم", "فوق خمسين ألف", "يدفعون خلال ثلاثين يوم"),
+    ("ar", "الطلبات فوق 50 ألف ولا طلب يخرج قبل موافقتي، والعملاء يدفعون خلال 30 يوم", "فوق 50 ألف", "يدفعون خلال 30 يوم")])
+def test_a_figure_beside_a_turning_word_is_read_and_stands_in_its_whole_sentence_every_time(host, ai, locale, text, limit, days):
+    say(host, "hello", locale=locale)
+    ai.on(text, [("q_sales_order_threshold", {"q_sales_order_threshold": 50000}, limit), ("q_customer_terms", {"q_customer_terms": 30}, days)])
+    reply = say(host, text, locale=locale)
+    answers = session(host).answers
+    assert answers["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 50000}
+    assert answers["q_customer_terms"]["values"] == {"q_customer_terms": 30}
+    assert reply.count(text) == 2  # one line for each, and neither quotes a part
+
+
+def test_a_long_first_message_tells_the_story_and_a_short_one_is_a_greeting(host, ai):
+    reply = say(host, STORY)
+    assert len(ai.calls) == 1 and "you said: “Customers pay in 45 days”" in reply and "in your own words" not in reply
+
+
+def test_a_short_first_message_is_never_an_answer(host, ai):
+    reply = say(host, "Al Noor Trading in Dubai, 2 branches")  # as long as SHORT allows
+    assert not ai.calls and "in your own words" in reply and session(host).answers == {}
+
+
+def test_an_answer_that_code_reads_itself_never_keeps_the_engines_name(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    s, word = session(host), "ERP" + "Next"
+    s.answers.pop("q_company_name")
+    s.current = "q_company_name"
+    lines = host.deps.runtime.talk._answer(s, f"{word} Trading", apphost.LABELS["en"])
+    assert "q_company_name" not in s.answers and lines and word not in "".join(lines)
+
+
 def test_an_invented_fact_is_not_shown_as_understood(host, ai):
     say(host, "hello")
     ai.on("We sell tiles", [("q_customer_terms", {"q_customer_terms": 30}, "customers pay in 30 days")])

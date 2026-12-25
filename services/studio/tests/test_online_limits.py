@@ -16,7 +16,9 @@ from services.gateway.router import TransportFailure
 from services.studio import online, online_practice, pace
 from services.studio.online_store import Limits, Store
 from services.studio.server import StudioConfigError
+from studio_testlib import at_once
 from test_online import END, HOST_KEY, ORIGIN, PASS, STORY, Browser, Provider, make, static  # noqa: F401  (make and static are fixtures)
+from test_pace import Money, stand
 
 READS = ("/v1/discovery/draft", "/v1/discovery/review", "/v1/demo/next", "/v1/demo/practice", "/v1/demo/records", "/v1/demo/figures",
          "/v1/demo/conversation", "/v1/demo/phone")
@@ -44,21 +46,6 @@ def held_open(app, monkeypatch, name="_draft"):
         return app._json(200, {})
     monkeypatch.setattr(app, name, slow)
     return go, inside
-
-
-def at_once(*calls):
-    """The answers of all calls, sent at the same moment."""
-    out, line = [None] * len(calls), threading.Barrier(len(calls))
-
-    def run(i):
-        line.wait(10)
-        out[i] = calls[i]()
-    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(60)
-    return out
 
 
 # ------------------------------------------------------------------ one visitor, one address, everybody
@@ -223,24 +210,6 @@ def test_pages_that_wait_when_the_ai_is_asked_leave_the_line():
         assert lock.during(lambda: t.join(30) or list(said))() == ["busy"]
     page()
     assert said == ["busy", "read"]
-
-
-def test_one_space_waits_for_the_ai_with_one_message():
-    p = pace.Pace()
-    with p.one("a", "x", long=True):
-        with pytest.raises(pace.Busy), p.one("a", "x", long=True):
-            pass
-        with p.one("b", "x", long=True), p.one("a", "x"):
-            pass
-
-
-def test_the_memory_of_visitors_has_an_end(monkeypatch):
-    monkeypatch.setattr(pace, "KNOWN", 10)
-    p = pace.Pace(lambda: 0.0)
-    for i in range(100):
-        with p.one(str(i), str(i)):
-            pass
-    assert len(p._left) == 10
 
 
 # ------------------------------------------------------------------ the plan is made once
@@ -713,86 +682,6 @@ def test_a_judge_who_waits_can_still_sign_out(make):
     assert b.call("POST", "/v1/demo/sign-out", {}).status == 200 and time.monotonic() - began < 2
     t.join(5)
     assert not t.is_alive() and said[0].status == 401
-
-
-class Money:
-    """`attempt` for the line: `free` calls may go, the others are told to wait."""
-    def __init__(self, limit="source"):
-        self.free, self.limit, self.went = 0, limit, []
-
-    def __call__(self, name, turn):
-        if not turn or not self.free:
-            raise online.SpendRefused(self.limit if turn else "", soon=True)
-        self.free -= 1
-        self.went.append(name)
-        return name
-
-
-def stand(line, money, name, address):
-    t = threading.Thread(target=lambda: line.hold(address, lambda turn: money(name, turn), lambda: False), daemon=True)
-    n = len(line._line)
-    t.start()
-    until = time.monotonic() + 5
-    while (len(line._line) == n or not line._line[-1].waits) and time.monotonic() < until:
-        time.sleep(0.005)
-    return t
-
-
-def test_first_come_first_served_and_nobody_new_goes_ahead():
-    line, money = pace.Line(), Money()
-    waiting = [stand(line, money, n, "home") for n in ("first", "second", "third")]
-    with line._moved:  # money comes back, and at this moment somebody new asks who will not wait
-        money.free = 1
-        with pytest.raises(online.SpendRefused):
-            line.hold("home", lambda turn: money("new", turn))
-        money.free = 1
-    for n in range(1, 4):
-        line.moved()
-        waiting[n - 1].join(5)
-        assert money.went == ["first", "second", "third"][:n]
-        money.free = 1
-
-
-@pytest.mark.parametrize("limit,passes", [("source", True), ("day", False), ("total", False)])
-def test_a_crowd_at_one_address_holds_another_address_up_only_for_the_money_of_all(limit, passes):
-    line, money = pace.Line(), Money(limit)
-    waiting = stand(line, money, "home", "home")
-    with line._moved:
-        money.free = 1
-        if passes:
-            assert line.hold("office", lambda turn: money("office", turn)) == "office"
-            money.free = 1
-        else:
-            with pytest.raises(online.SpendRefused):
-                line.hold("office", lambda turn: money("office", turn))
-    waiting.join(5)
-    assert money.went[-1] == "home"
-
-
-def test_the_line_is_bounded_for_one_address_and_for_all_of_them(monkeypatch):
-    monkeypatch.setattr(pace, "LINE_ADDRESS", 2)
-    monkeypatch.setattr(pace, "LINE_ALL", 3)
-    line, money = pace.Line(), Money()
-    waiting = [stand(line, money, n, "home") for n in (1, 2)]
-    for address, wait in (("home", False), ("office", True), ("shop", False)):
-        if wait:
-            waiting.append(stand(line, money, address, address))
-            continue
-        began = time.monotonic()
-        with pytest.raises(online.SpendRefused):
-            line.hold(address, lambda turn: money(address, turn), lambda: False)
-        assert time.monotonic() - began < 0.4
-    money.free = 3
-    line.moved()
-    for t in waiting:
-        t.join(5)
-    assert not line._line
-
-
-def test_even_two_addresses_with_all_who_wait_leave_places_for_the_others():
-    six = Limits().source_micro_usd // 156_000
-    assert six == 6 and 2 * six + pace.LINE_ALL < pace.MESSAGES_AT_ONCE and pace.LINE_ADDRESS < pace.LINE_ALL
-    assert pace.MESSAGES_AT_ONCE + pace.ALL_AT_ONCE < 48
 
 
 def test_a_question_does_not_wait_and_does_not_go_ahead_of_a_message(make):

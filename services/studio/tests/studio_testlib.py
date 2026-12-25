@@ -56,5 +56,20 @@ def start_server():
     return srv, Client(f"http://{host}:{port}")
 
 
+def at_once(*calls):
+    """The answers of all calls, sent at the same moment."""
+    out, line = [None] * len(calls), threading.Barrier(len(calls))
+
+    def run(i):
+        line.wait(10)
+        out[i] = calls[i]()
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    return out
+
+
 def load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))

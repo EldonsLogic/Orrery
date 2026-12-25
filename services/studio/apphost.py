@@ -101,8 +101,9 @@ class DiscoveryRuntime:
         self._sessions: dict = {}  # (tenant, subject) -> (Session, thread_id)
         self._lock = threading.Lock()
         self._replying = threading.Lock()  # a second message waits until the first reply is checked: a refused one hides its question
-        # one decision or review at a time: the sealed log's read, check and commit must not interleave (threaded server)
-        self._deciding_lock = threading.Lock()
+        # One decision or look at one at a time: the sealed log's read, check and commit must not interleave (threaded server). Always taken
+        # before `_lock`, never inside it. A decision looks at the log again on its own way, so the same thread may take it twice.
+        self._deciding_lock = threading.RLock()
         self.identity = identity  # DemoIdentity; None (or not enrolled) keeps the review read-only
         self._worlds: dict = {}  # (draft content digest, the kind of business is known) -> Approvals
         self._vat_asked: dict = {}  # interview session id -> the question asked last to settle a VAT conflict
@@ -357,7 +358,7 @@ class DiscoveryRuntime:
             sent = {"status": "draft", "blueprint": blueprint, "canCorrect": self.talk is not None,
                     "notCovered": self._not_covered(blueprint, session, p),
                     "origins": origins(self.interviewer.catalog, session, blueprint, held)}
-        if self._approved(sent):  # outside the lock, which it takes itself. Beside the plan, never inside it:
+        if self._approved(sent):  # outside the lock, see `_deciding_lock`. Beside the plan, never inside it:
             sent["buildState"] = "owner_approved"  # the approval is bound to the plan's digest
         return sent
 
@@ -383,9 +384,10 @@ class DiscoveryRuntime:
             return self._worlds[key]
 
     def _approved(self, draft: dict) -> bool:
-        with self._lock:
-            world = self._worlds.get(self._read(draft))
-        return world is not None and world.approved()
+        with self._deciding_lock:
+            with self._lock:
+                world = self._worlds.get(self._read(draft))
+            return world is not None and world.approved()
 
     def try_plan(self, p: Principal, body: dict) -> tuple:
         """(status, payload). Who must approve an order or a discount, only on the plan the owner approved: a

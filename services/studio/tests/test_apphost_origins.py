@@ -364,7 +364,10 @@ def test_a_vat_answer_of_a_company_not_registered_says_what_it_needs():
 @pytest.mark.parametrize("text,first,second,short", [
     ("Our two shops are in Cairo", "in Cairo", "two shops", True),
     ("Our two shops are not in Cairo", "in Cairo", "two shops", False),
-    ("Our two shops were only planned in Cairo", "in Cairo", "two shops", False)])
+    ("Our two shops were only planned in Cairo", "in Cairo", "two shops", False),
+    ("Nobody runs our two shops in Cairo", "in Cairo", "two shops", False),
+    *[(f"We {word} open our two shops in Cairo", "in Cairo", "two shops", False) for word in ("can't", "couldn’t", "wouldn't", "shouldn't", "ain't", "hadn't")],
+    *[(f"محلاتنا في القاهرة {word} نفتح فرعين", "في القاهرة", "فرعين", False) for word in ("ولا", "ولم", "ولن", "فلا", "مش", "مو", "ومش", "وليس", "بلا")]])
 def test_a_sentence_stands_once_in_full_unless_a_word_in_it_turns_the_rest_around(host, ai, text, first, second, short):  # noqa: F811
     finish(host)
     ai.on(text, [("q_country", {"country": "eg"}, first), ("q_branches", {"branches": 2}, second)])

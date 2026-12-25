@@ -110,8 +110,9 @@ class Interviewer:
 
     # ------------------------------------------------------------------ owner turn
     def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
-        """Process one owner message for the current question, or for `qid` (a correction). With `sure=False` what was
-        read is kept with the owner's words and waits for a yes."""
+        """Process one owner message for the current question, or for `qid` (a correction). What code or a sure model reads counts
+        at once; the owner sees it again on the plan page and the approval page. What the model is not sure of waits for a yes.
+        With `sure=False` all of it is kept with the owner's words and waits for a yes."""
         qid = qid or s.current
         q = self.catalog.get(qid) if qid else None
         if q is None:

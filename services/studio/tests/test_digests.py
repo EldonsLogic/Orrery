@@ -5,9 +5,8 @@ import json
 from collections import OrderedDict
 
 import pytest
-from studio_testlib import REPO
+from studio_testlib import REPO, at_once
 from test_online import Browser, Provider, make, static  # noqa: F401  (make and static are fixtures)
-from test_online_limits import at_once
 
 from services.studio import digests
 from services.studio.practice.build import library

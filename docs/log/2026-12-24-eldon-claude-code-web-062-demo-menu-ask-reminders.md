@@ -210,3 +210,8 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - Known red: `test_erp_040_pin_manifest` refuses a workflow that builds another image than the engine's. That file is the partner's; the question is with them.
 - 2026-12-25: an approval in the practice company reads the plan, its digest and the kept company on the judge's own turn. The line of its own (e2ea467e4) had looked at them once before the turn, to choose the line; while a message of the same judge was read in another tab, that look could answer "approve your plan first" in place of "busy". Found by `test_digests.py` on GitHub, which I had not run here. Test added: `test_nothing_that_is_read_before_the_judges_turn_refuses_an_approval`.
 - 2026-12-25: the five findings of the first review of #1072 are fixed here too (Ask read out from the status line, the word about approving only where Approve is allowed, the next role's button stays after a refusal, tests).
+
+## 2026-12-25: the branch as the sum of its parts (claude-opus-5-6)
+- This branch is now #1076 (with #1073, and #1071 at its final head b32542e66a7f963e895c9f77af0941170f6e6802, in its base) and #1072 at 743126572993c576c1014d18777b68dd6a6a8ba0, plus what the third part of the service will bring: the container, the start check, the stand-in, the load run, the worker, the licence rules. `git diff` between the sum and this branch shows these files and nothing else, apart from the logs.
+- New for a judge: ten who approve in the same instant are all heard; the plan page waits for a decision instead of an error; an amount said before a change of country keeps its currency.
+- For the host: the passcode may be four words chosen by a program; the health check needs a start time of more than 120 seconds.

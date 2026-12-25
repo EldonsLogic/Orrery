@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from services.studio import apphost
+from services.studio import apphost, digests
 from services.studio.decide import StepUp
 from services.studio.demo_identity import DemoIdentity, IdentityError
 from test_apphost import ORIGIN, TOKEN, call, finish, review
@@ -253,6 +253,33 @@ def test_a_rejection_blocks_a_later_approval(world):
     status, out = decide(srv, body_for(v, code=fresh(idn, clock)))
     assert status == 409 and out["error"]["code"] in ("OA-007", "OA-008"), (status, out)
     assert view(srv)["buildState"] == "draft"
+
+
+@pytest.mark.parametrize("decision,reason,state", [("approve", "agree", "approved"), ("reject", "not_for_us", "rejected"), ("request_changes", "unclear", "changes_requested")])
+def test_a_decision_works_out_the_digest_again_and_takes_nothing_from_an_earlier_page(world, decision, reason, state):
+    srv, idn, clock = world
+    seen = view(srv)
+    assert digests._known  # the page left something behind
+    for key in digests._known:
+        digests._known[key] = "f" * 64  # and now it is wrong
+    body = body_for(seen, decision, reason, code=fresh(idn, clock))
+    assert decide(srv, body)[0] == 200
+    digests._known.clear()
+    assert view(srv)["state"]["value"] == state
+
+
+def test_the_plan_page_waits_for_a_decision_that_is_being_written(world):
+    """The approval record is read in two steps, and a decision in between would make the page say that it was tampered with."""
+    srv, idn, clock = world
+    assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200
+    got = []
+    t = threading.Thread(target=lambda: got.append(draft_of(srv)))
+    with srv.deps.runtime._deciding_lock:  # as a decision holds it
+        t.start()
+        t.join(0.5)
+        assert not got
+    t.join(10)
+    assert got[0]["buildState"] == "owner_approved"
 
 
 def test_two_decisions_at_once_are_serialised_and_none_is_lost(world, monkeypatch):

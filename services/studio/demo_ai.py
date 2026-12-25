@@ -27,7 +27,7 @@ MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
 CHOICE_VERSION, CHOICE_OUTPUT = "web-062-ask-1", 1000
 TIMEOUT_S = 45.0
 PROVIDER = "https://api.anthropic.com"
-CHECK_S = 10.0  # the question about our key at the start; the server gives a start 30 seconds
+CHECK_S = 10.0  # the question about our key at the start, one of its steps
 DEFAULT_CAP_USD, MAX_CAP_USD = 2.0, 20.0
 RATE = ModelRate(tier="frontier", model_id=MODEL, input_micro_usd_per_mtok=4_000_000,
                  output_micro_usd_per_mtok=20_000_000, cached_input_micro_usd_per_mtok=4_000_000,  # never under-counts

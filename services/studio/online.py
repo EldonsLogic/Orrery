@@ -41,7 +41,7 @@ from .demo_phone import TestPhone
 from .notify import Notifier, webhook
 from .digests import content_digest, deciding, worked_out_anew
 from .online_answers import ASK_BYTES, Answers, Refused, accountant_rows, tool_rows
-from .pace import Busy, Gone, Line, Pace
+from .pace import Busy, Gone, Line, Pace, Turns
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
@@ -75,6 +75,8 @@ INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.
 NEXT = {"": ["plan", "approval"], "approved": ["practice", "try", "plan"]}  # the pages worth opening, by what was decided on the plan
 # Requests that may wait seconds for the AI, so they have places of their own (pace.py), and how long their bodies may be.
 WAIT_FOR_AI = {"/v1/agent/stream": MAX_BODY_BYTES, "/v1/demo/ask": ASK_BYTES}
+# What each of them is for `Pace.one`, and the approvals, which wait for their turn.
+LONG = {"/v1/agent/stream": "message", "/v1/demo/ask": "question", "/v1/discovery/decision": "approval", "/v1/demo/practice/release": "approval"}
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -458,10 +460,11 @@ class Space(DiscoveryRuntime):
         return (json.loads(answer) if refused else self._keep_practice(plan, answer, approved)), refused
 
     def _live(self, draft: dict) -> str:
-        """What the sealed log of this process says of this plan."""
-        with self._lock:
-            world = self._worlds.get(self._read(draft))
-        return world.state() if world is not None else "awaiting"
+        """What the sealed log of this process says of this plan, never in the middle of a decision."""
+        with self._deciding_lock:
+            with self._lock:
+                world = self._worlds.get(self._read(draft))
+            return world.state() if world is not None else "awaiting"
 
     def _kept(self, draft: dict, live: str = ""):
         """What was decided on this very plan before a restart, or None. A changed answer makes another plan, and so does
@@ -639,8 +642,8 @@ class App(Answers):
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp, self._pages = page_policy(), demo_pages()
-        # What makes a company; what approves in one, a fifth of that work; what only reads one. None waits behind another.
-        self._line, self._approvals, self._reads = online_practice.Line(), online_practice.Line(), online_practice.Line()
+        # What makes a company, what approves (the plan, or items in the company), what only reads a company. None waits behind another.
+        self._line, self._approvals, self._reads = online_practice.Line(), Turns(), online_practice.Line()
         self.pace, self._log, self._later, self._ahead_one = Pace(), log, later, threading.Lock()
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
@@ -711,7 +714,7 @@ class App(Answers):
         if method == "POST":  # places are few, so one is taken when the whole request is here
             env["wsgi.input"] = BytesIO(self._body(env, WAIT_FOR_AI.get(path, OBJECT_BYTES)))
         try:
-            with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI), \
+            with self.pace.one(sid, self._source(env), long=LONG.get(path, "")), \
                     _asked_from(self._today(self._source(env)), _left(env) if path == "/v1/agent/stream" else None):
                 said = route(env)
         except Busy:
@@ -909,11 +912,8 @@ class App(Answers):
         body = self._object(env)
 
         def decide(space):
-            self._hold(space)
-            try:
+            with self._approving(space, env):
                 status, payload = space.decision(space.principal, body)
-            finally:
-                space.busy.release()
             log("decision", space=space.sid[:8], status=status)
             if status == 200 and body.get("decision") == "approve":
                 self._later(partial(self._ahead, space))
@@ -930,6 +930,22 @@ class App(Answers):
         if plan is None:
             raise Refused(409, "not_approved")
         return plan
+
+    @contextmanager
+    def _approving(self, space: Space, env):
+        """This judge's turn to approve. They may have waited seconds for it, so everything it stands on is read inside, and nothing
+        before it. Who waits too long, closes the page or starts again has approved nothing."""
+        self._hold(space)
+        try:
+            with self._approvals.mine(_left(env)):
+                if space.closed:
+                    raise Refused(429, "busy", 2)
+                yield
+        except Busy as exc:
+            log("approval_not_heard", space=space.sid[:8], why=str(exc))
+            raise Refused(429, "busy", 2) from None
+        finally:
+            space.busy.release()
 
     @contextmanager
     def _turn(self, space: Space, line=None):
@@ -991,7 +1007,7 @@ class App(Answers):
         ids = body.get("ids")
         if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
-        with self._turn(space, self._approvals), worked_out_anew():
+        with self._approving(space, env), worked_out_anew():
             done = self._approve(space, body, make=False)
         if done is None:  # no company is kept yet, so this one waits with the others who make one
             with self._turn(space), worked_out_anew():

@@ -1,5 +1,7 @@
 [Unit]
 Description=Watches the disks and the traffic of the judges' demo
+After=demo-firewall.service
+Wants=demo-firewall.service
 
 [Service]
 Type=oneshot

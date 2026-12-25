@@ -357,7 +357,7 @@ systemctl stop demo-watch.timer
 big=$(for f in "${files[@]}"; do echo "$(visitor curl -fsS "$f" | wc -c) $f"; done | sort -rn | head -1 | cut -d' ' -f2)
 fetch() {  # bytes that leave the server for the visitors while four of them ask for 400 files, 20 seconds at most
   local before n pids=(); before=$(cat /sys/class/net/to-visitors/statistics/tx_bytes)
-  for n in 20 21 22 23; do visitor curl -s -m 20 --interface "203.0.113.$n" -o /dev/null "$big?[1-100]" & pids+=($!); done; wait "${pids[@]}"
+  for n in 20 21 22 23; do visitor timeout 20 curl -s --interface "203.0.113.$n" -o /dev/null "$big?[1-100]" & pids+=($!); done; wait "${pids[@]}"
   echo $(($(cat /sys/class/net/to-visitors/statistics/tx_bytes) - before))
 }
 sent_is() { local sent; sent=$(fetch); echo "$sent bytes"; [ "$sent" -gt "$1" ] && [ "$sent" -lt "$2" ]; }

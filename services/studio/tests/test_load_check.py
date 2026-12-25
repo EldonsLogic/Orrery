@@ -21,7 +21,7 @@ class Quiet(WSGIRequestHandler):
 
 
 class Threaded(ThreadingMixIn, WSGIServer):
-    daemon_threads = True
+    daemon_threads, request_queue_size = True, 64  # all judges connect at one moment
 
 
 @pytest.fixture()
@@ -51,11 +51,12 @@ def the_example(route, request, ctx):
 def test_judges_go_the_whole_way_and_leave_nothing_behind(demo):
     start, found = demo
     said = []
-    assert load_check.run(start(the_example), T.PASS, judges=3, pause=0, gaps=(0.2,) * 60, say=said.append) is True, "\n".join(said)
+    # Slow is fine here: how fast it is, is asked of the real host (README, "The load run"), not of the machine that runs the tests.
+    assert load_check.run(start(the_example), T.PASS, judges=3, pause=0, gaps=(0.2,) * 60, say=said.append, slow_is_fine=True) is True, "\n".join(said)
     steps = "\n".join(said)
     for step in ("story", "plan made", "approve the plan", "company, first look", "a question", "search", "approve an invoice", "approval page, all at once"):
         assert re.search(rf"^  {step} +median", steps, re.M), steps
-    assert said[-1] == "PASS" and T.PASS not in steps
+    assert said[-1].startswith("PASS") and T.PASS not in steps
     assert "one token per call" in said[-2] and "money" in said[-2]
     assert found["store"]._db.execute("SELECT COUNT(*) FROM spaces WHERE closed = 0 OR answers IS NOT NULL OR practice IS NOT NULL").fetchone() == (0,)  # each judge signed out
 

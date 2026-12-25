@@ -22,7 +22,8 @@ MESSAGES_AT_ONCE = 24  # chat messages and questions, one per space; the other 1
 # Request bodies of one address on their way at one moment, of judges and of visitors who sign in: a slow one holds a thread (online.py, BODY_SECONDS).
 ARRIVING, SIGNING_IN = 16, 8
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
-# Questions and lists of reminders: (at one moment, then this many a second). 19 judges at one address asked 153 times in a minute.
+# Questions and lists of reminders, and beside them approvals in the company: (at one moment, then this many a second). 19 judges at one
+# address asked 153 times in a minute.
 WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
 # Chat messages that may wait until money set aside for others is free again (`Line`): of one address, of all, and for how many seconds. An
 # address has money for six at once, so even two of them together, with everybody who waits, leave places of MESSAGES_AT_ONCE free.
@@ -98,10 +99,11 @@ class Pace:
             self._left.popitem(last=False)
         return left >= 1
 
-    def work(self, space: str, address: str) -> None:
-        """Counts one question or one list of reminders, or raises `Busy`."""
+    def work(self, space: str, address: str, what: str = "asks") -> None:
+        """Counts one question or one list of reminders, or one approval in the company ("approves"), or raises `Busy`. Each of the two
+        has its own count, so no question uses up an approval."""
         with self._room:
-            if not self._take(("work", space), *WORK_SPACE) or not self._take(("work of", address), *WORK_ADDRESS):
+            if not self._take((what, space), *WORK_SPACE) or not self._take((what, "of", address), *WORK_ADDRESS):
                 raise Busy()
 
     @staticmethod

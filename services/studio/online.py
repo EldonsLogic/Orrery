@@ -639,7 +639,8 @@ class App(Answers):
         self._ip_key = "HTTP_" + ip_header.upper().replace("-", "_") if ip_header else ""
         self._purged = 0.0
         self._csp, self._pages = page_policy(), demo_pages()
-        self._line, self._reads = online_practice.Line(), online_practice.Line()  # what makes a company; what only reads one
+        # What makes a company; what approves in one, a fifth of that work; what only reads one. None waits behind another.
+        self._line, self._approvals, self._reads = online_practice.Line(), online_practice.Line(), online_practice.Line()
         self.pace, self._log, self._later, self._ahead_one = Pace(), log, later, threading.Lock()
 
     # ----- WSGI --------------------------------------------------------------------------------------------------
@@ -985,11 +986,13 @@ class App(Answers):
         names ids and the plan they were shown for, and nothing else; what an id is, and what its approval changes, comes from the
         company's own month. The numbers repeat from plan to plan, so a list of an earlier plan approves nothing."""
         space = self._space(env)  # signed in before the body is read
+        self._paced(space, env, "approves")
         body = self._object(env)
         ids = body.get("ids")
         if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
-        with self._turn(space), worked_out_anew():
+        line = self._line if space.kept_practice(self._approved_plan(space)) is None else self._approvals
+        with self._turn(space, line), worked_out_anew():
             plan = self._approved_plan(space)
             if body["planDigest"] != content_digest(plan):
                 raise Refused(409, "not_waiting")

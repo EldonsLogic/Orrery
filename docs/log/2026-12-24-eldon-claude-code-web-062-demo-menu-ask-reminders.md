@@ -204,3 +204,7 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - The start may take 120 seconds instead of 30 before the server gives up: a slow host needs longer for the first whole way.
 - A title, line or message that only gets the reading place has no frame on any page, as #1038 decided for Ask; what can be pressed keeps its ring. A test reads every page for it; the first steps page drew its own.
 - Ask gives a new answer the reading place only while the visitor still waits where they asked; whoever types the next question stays in the box. When "Try again" ends in an answer without that button, the reading place goes to the page's title.
+- First real run of the image on GitHub, one core: ten judges all got through, 174 MB, a restart kept a signed-in judge. The slow steps there were approving the plan (median 4.9 seconds), the first look at the company (11.4) and approving an invoice (7.6).
+- Approving an invoice is 0.15 seconds of work; it stood in one line with the new companies of the others (0.8 each). Approvals have a line and a pace of their own now, bounded per judge, per address and in all like the questions. Ten judges here: median 2.0 to 0.9 seconds, worst 4.0 to 1.0.
+- The unit test of the load run proves the way and that nothing stays behind; seconds are asked of the image run and of the real host.
+- Known red: `test_erp_040_pin_manifest` refuses a workflow that builds another image than the engine's. That file is the partner's; the question is with them.

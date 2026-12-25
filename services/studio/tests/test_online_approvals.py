@@ -7,11 +7,12 @@ from decimal import Decimal
 
 import pytest
 
-from services.studio import online, online_practice
+from services.studio import online, online_practice, pace
 from services.studio.online_store import DAY, Limits
 from services.studio.practice import PracticeError
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
-from test_online_practice import FIGURES, PATH, RECORDS, answer, approved, refused, sid
+from test_online_limits import still
+from test_online_practice import FIGURES, PATH, RECORDS, answer, approved, full, refused, sid
 
 RELEASE = "/v1/demo/practice/release"
 
@@ -259,13 +260,49 @@ def test_it_takes_the_judges_one_lock_and_a_place_in_the_line(make, small):
     space = b.app.spaces.get(sid(b))
     with space.busy:
         assert refused(release(b, "INV-1"), 429, "busy")
-    places = [b.app._line.place() for _ in range(1 + online_practice.WAITING)]
-    for p in places:
-        p.__enter__()
+    done = full(b.app._approvals)
     assert refused(release(b, "INV-1"), 429, "busy") and waiting(b) == ["INV-1", "INV-2", "SO-1"]
-    for p in places:
-        p.__exit__(None, None, None)
+    done()
     assert release(b, "INV-1").status == 200 and not space.busy.locked()
+
+
+def test_an_approval_never_waits_behind_companies_that_are_being_made(make, small):
+    """A new company takes five times as long as an approval, so a room of judges who open theirs held up everybody who approves."""
+    b = approved(make(Provider()))
+    assert waiting(b)
+    done = full(b.app._line)
+    with b.app._line.turn:  # and one is at work
+        assert release(b, "INV-1").status == 200 and waiting(b) == ["INV-2", "SO-1"]
+    done()
+
+
+def test_approvals_have_a_measured_share_per_judge_and_per_address_that_no_question_uses_up(make, small, monkeypatch):
+    """One line for all, as above, and a pace as wide as the one of the questions, but not the same one."""
+    app = still(make(Provider()))
+    a, b, far = approved(app), approved(app), approved(app, ip="203.0.113.77")
+    assert all(waiting(judge) for judge in (a, b, far))
+    app.now += 1000
+    asked = [a.call("GET", "/v1/demo/reminders").status == 429 for _ in range(pace.WORK_SPACE[0] + 1)]
+    assert asked == [False] * pace.WORK_SPACE[0] + [True] and release(a, "INV-9").status == 409  # their questions are used up, not this
+    app.now += 1000
+    monkeypatch.setattr(pace, "WORK_SPACE", (3, 0.2))
+    assert [release(a, i).status for i in ("INV-1", "INV-2", "INV-9", "SO-1")] == [200, 200, 409, 429] and waiting(a) == ["SO-1"]
+    assert release(b, "INV-1").status == 200  # the judge beside them
+    app.now += 5
+    assert release(a, "SO-1").status == 200
+    monkeypatch.setattr(pace, "WORK_ADDRESS", (3, 0.0))
+    app.pace = pace.Pace(lambda: app.now)
+    assert [release(judge, "INV-9").status for judge in (a, b, a, b)] == [409, 409, 409, 429] and release(far, "INV-1").status == 200
+
+
+def test_an_approval_that_must_make_the_company_first_waits_with_the_others_who_make_one(make, small):
+    b = approved(make(Provider()))
+    before, space = waiting(b), b.app.spaces.get(sid(b))
+    b.app.store.keep_practice(space.sid)  # nothing is kept any more, as after newer code
+    done = full(b.app._line)
+    assert refused(release(b, "INV-1"), 429, "busy")
+    done()
+    assert release(b, "INV-1").status == 200 and len(waiting(b)) == len(before) - 1
 
 
 @pytest.mark.parametrize("exc,status,code", [(PracticeError("PRACTICE-RELEASE", "post"), 409, "PRACTICE-RELEASE"), (KeyError("inside detail"), 500, "internal_error")])

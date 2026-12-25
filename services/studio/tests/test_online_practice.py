@@ -293,6 +293,14 @@ def ask_together(browsers):
     return threads, got
 
 
+def full(line):
+    """All places of a line, taken until the returned `done` is called."""
+    places = [line.place() for _ in range(1 + online_practice.WAITING)]
+    for place in places:
+        place.__enter__()
+    return lambda: [place.__exit__(None, None, None) for place in places]
+
+
 def until(true):
     end = time.monotonic() + 10
     while not true() and time.monotonic() < end:

@@ -33,9 +33,9 @@ class Answers:
     """The routes of `online.App` that work something out when it is asked, with its sign-in and limits. They read a company that is made in a line of their own, so an
     approval or a new company never waits behind questions."""
 
-    def _paced(self, space, env) -> None:
+    def _paced(self, space, env, what: str = "asks") -> None:
         try:
-            self.pace.work(space.sid, self._source(env))
+            self.pace.work(space.sid, self._source(env), what)
         except Busy:
             raise Refused(429, "busy", 2) from None
 

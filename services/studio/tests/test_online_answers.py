@@ -18,7 +18,7 @@ from services.studio.practice.reminders import reminders
 from test_online import ORIGIN, STORY, Browser, Provider, make, static  # noqa: F401  (fixtures)
 from test_online_approvals import kept, release, waiting
 from test_online_limits import still
-from test_online_practice import PATH, RECORDS, approved, refused, sid
+from test_online_practice import PATH, RECORDS, approved, full, refused, sid
 
 REMINDERS, ASK = "/v1/demo/reminders", "/v1/demo/ask"
 OPEN = "how much money do we make"  # the code has each of these words and still finds no question, so the AI may choose
@@ -149,14 +149,6 @@ def test_a_question_is_short(make):
     b = approved(make(Provider()))
     assert b.call("POST", ASK, {"text": "x" * online_answers.ASK_BYTES, "lang": "en"}).status == 413
     assert asks(b, "\U0001f600" * 300).status == 200  # the longest one that is allowed still fits
-
-
-def full(line):
-    """All places of a line, taken until the returned `done` is called."""
-    places = [line.place() for _ in range(1 + online_practice.WAITING)]
-    for place in places:
-        place.__enter__()
-    return lambda: [place.__exit__(None, None, None) for place in places]
 
 
 # ---- one question is one pick, and picks have a day's share of their own

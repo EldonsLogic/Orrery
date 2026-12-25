@@ -21,6 +21,7 @@ Reviewer: Claude Sonnet 5.6, two High, four Medium, four Low, security review FA
 ## Third round
 Brief by Eldon's coordinator, same author model.
 - Checks: the record keeps the accepted words "all checks green".
+- ADR-0164 becomes Accepted once both founders have read the page and said yes to the record. An open question does not hold that up: its strict reading holds until it is answered.
 - Added: a test for a switch file that is a link. The check refused it already; no test had proved it.
 - The other founder's code-owner review on the guard's files follows ADR-0102 item 0 in a PR of its own. ADR-0164 says so and says how the new required check is undone if it blocks everything.
 
@@ -32,7 +33,7 @@ Brief by Eldon's coordinator, same author model.
 - AGENTS.md, docs/RULES.md (10, 54), agents/tier3-review-protocol.md, docs/runbooks (release checklist, sub-agent delivery, labels), docs/compliance/market-pack-release-checklist.md: the old rule's wording, each with "from the merge of ADR-0164"
 
 ## Decisions
-- ADR-0164, Proposed. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read and two answers.
+- ADR-0164, Proposed. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read and their yes. Two questions stay open.
 
 - From the partner's coordinator (PR #981, 2026-12-25 09:58Z), taken in as Eldon's coordinator asked: what counts as the approval; a Blocker or High is fixed in the PR itself; and, as an open question for both founders, a Medium fixed one PR higher.
 
@@ -43,4 +44,4 @@ Open. A founder reads docs/security/off-until-checked.md; only then their line i
 Unknown.
 
 ## Next step
-GOV-043: re-read of the second round, the founders' read of the page and their two answers, the GitHub settings (ADR-0164), the partner's review under the rule that still holds.
+GOV-043: re-read of the second round, the founders' read of the page and their yes to the record, the two open questions, the GitHub settings (ADR-0164), the partner's review under the rule that still holds.

@@ -1,6 +1,6 @@
 # ADR-0164: Risky changes merge on two model reviews and the other side's approval; seven parts stay off until an outside check
 
-Status: Proposed (becomes Accepted in the pull request that adds it, once both founders have read the final list page and answered the open questions below; until it is on `main` the old rule holds)
+Status: Proposed. Accepted once both founders have read the page and said yes to this record; until an open question is answered, its strict reading holds (both founders decide on each card; no open Medium at the merge). Until this record is on `main` the old rule holds.
 Owner: eldon
 Approved by: the rule, by both founders. The partner, in chat, 2026-12-25, about 09:39Z: "yes to the new risky-changes rule, with the automatic test" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062538337)). Eldon, in chat, 2026-12-25, to the question "Do you accept the new review rule with Sam's automatic test?": "Yes, I accept" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062682192)). This text and the list page: pending, Eldon open, the partner open. A model wrote them after the founders' answers.
 

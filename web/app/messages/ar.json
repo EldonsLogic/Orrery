@@ -467,7 +467,9 @@
         "created": "أنشأ {name} هذا السجل",
         "updated": "عدّل {name} هذا السجل",
         "state": "نقله {name} إلى",
-        "noApproval": "لم يحتج إلى موافقة"
+        "noApproval": "لم يحتج إلى موافقة",
+        "approvedInvoice": "وافقتَ على الفاتورة",
+        "approvedPayment": "وافقتَ على الدفعة"
       },
       "actionsLabel": "إجراءات السجل",
       "yes": "نعم",

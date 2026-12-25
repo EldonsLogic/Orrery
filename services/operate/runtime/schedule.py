@@ -4,7 +4,7 @@ A schedule belongs to one tenant and one owner, both from the verified principal
 owner's own roles, and its tools must be on that role's agent menu (`allowlist.resolve_allowlist`) and pass the
 draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026), and
 every suspension queues a notice for the tenant's admins (`admin_notice`), sent outside the lock, retried with back-off.
-A run only sees a `RunContext` (caller, complete, draft): the model-call port sits behind a private wrapper that forces
+A run only sees a `RunContext` (caller, complete, draft, read): the model-call port sits behind a private wrapper that forces
 taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
 enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
 item 11): unknown, or Egypt with no recorded approval, refuses the run (`market_unknown`, `market_not_approved`).
@@ -13,7 +13,10 @@ missing or above what the owner may read (ALP-010, ALP-016).
 The kill switch and the agent's grant are looked up again before a slot is claimed, before the model port is made,
 before the run starts, before and after every model call, before every draft, at the end and once more before `tick`
 returns the drafts (`kill_switch.RunGate`); a stop is final for its run.
-Drafts are re-checked and marked tainted, their arguments kept as plain JSON values; nothing executes; no ledger, stock,
+Records are read through `read` only, from the injected `tool_port` (OPR-016): one session per run, opened for the run's
+principal and closed after it, tools of the schedule only, the switch and the time looked at before and after.
+Drafts are re-checked and marked tainted, their arguments kept as plain JSON values; the owner's role is looked up once
+more before they are handed over; nothing executes; no ledger, stock,
 tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
@@ -76,6 +79,7 @@ HARD_STOP = (KeyboardInterrupt, SystemExit, GeneratorExit)
 AGENT_CLASSES = DATA_CLASSES[:3]        # C3 for an agent is an open founder question (agent-least-privilege OQ-5)
 _SPLIT = re.compile(r"[^a-z0-9]+")
 _CAMEL = re.compile(r"([a-z0-9])([A-Z])")
+_WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _RUNS: dict = {}                        # opaque run token -> run state; the agent's functions hold only the token
 
 
@@ -105,7 +109,10 @@ def _ctx_functions(token: str):
 
     def draft(tool, args):
         return _RUNS[token]["draft"](tool, args)
-    return caller, complete, draft
+
+    def read(tool, args):
+        return _RUNS[token]["read"](tool, args)
+    return caller, complete, draft, read
 
 
 def gateway_agent_id(sid: str) -> str:
@@ -117,6 +124,14 @@ class ScheduleRefused(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__(code)
         self.code, self.detail = (code if code in CODES else "run_failed"), detail
+
+
+class ReadRefused(Exception):
+    """A record port refuses to open a run or to answer a read. `code` is one closed word; free text is dropped."""
+
+    def __init__(self, code: str):
+        self.code = code if isinstance(code, str) and _WORD.fullmatch(code) else ""
+        super().__init__(self.code)
 
 
 @dataclass(frozen=True)
@@ -273,6 +288,26 @@ class _Meter:
         self.check_step()                                         # stopped during the call: the reply is not handed over
         return reply
 
+    def read(self, desk, tools: tuple, tool, args):
+        """One read of the run's own session at the record port. Its answer reaches the agent as plain JSON values, and
+        only while the run is open and not stopped. A refusal keeps the port's word; the agent may go on without it."""
+        tool, args = _plain([tool, args])
+        self.check_step()
+        if not isinstance(tool, str) or tool not in tools:
+            raise self.refuse("tool_not_allowed")
+        with self._door:
+            self._refuse_if_over()
+        try:
+            answer = _plain(desk.read(tool, args))
+        except ReadRefused as exc:
+            raise self._tell(exc, "port_refused", exc.code)
+        except Exception as exc:                                  # no port, or it failed: not the schedule
+            raise self.refuse("platform_unavailable") from exc
+        self.check_step()
+        with self._door:
+            self._refuse_if_over()
+        return answer
+
     def _seen(self):
         try:
             return len(self._port.events)
@@ -332,10 +367,10 @@ def _mask_blocks(request: dict) -> dict:
 
 class RunContext:
     """What an agent gets. No port, drafts list or schedule is reachable as an attribute."""
-    __slots__ = ("run_id", "caller", "complete", "draft")
+    __slots__ = ("run_id", "caller", "complete", "draft", "read")
 
-    def __init__(self, run_id, caller, complete, draft):
-        self.run_id, self.caller, self.complete, self.draft = run_id, caller, complete, draft
+    def __init__(self, run_id, caller, complete, draft, read):
+        self.run_id, self.caller, self.complete, self.draft, self.read = run_id, caller, complete, draft, read
 
 
 class Scheduler:
@@ -349,11 +384,18 @@ class Scheduler:
     `kill_switch` (`engaged` and `grant`, by tenant and agent) is required: a due slot of an agent that is killed or has
     no good grant is dropped, never deferred (ALP-025), and a stop seen during a run, or before `tick` returns,
     discards its drafts; anything but `False` counts as engaged. It is never called while the scheduler lock is held.
+    `tool_port(principal)` opens the run's reads and gives a session with `read(tool, args)` and `close()`; without one
+    nothing can be read. `own_drafts` names draft kinds that are no tool call: an agent with such kinds drafts them only.
     A host with a signal handler of its own calls `announce_stop` in it before it raises; Python's own Ctrl-C is
     announced here. Any other stop signal (`HARD_STOP`) that leaves an agent is that agent's failure."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, agent_classes, person_class,
-                 kill_switch, notifier=None):
+                 kill_switch, notifier=None, tool_port=None, own_drafts=frozenset()):
+        if not (tool_port is None or callable(tool_port)):
+            raise TypeError("tool_port must be callable")
+        if not (isinstance(own_drafts, frozenset) and all(isinstance(k, str) for k in own_drafts)):
+            raise TypeError("own_drafts must be a frozenset of names")
+        self._tool_port, self._own_drafts = tool_port, own_drafts
         if not (callable(market_for) and callable(agent_classes) and callable(person_class)):
             raise TypeError("market_for, agent_classes and person_class are required")
         if not (callable(getattr(kill_switch, "engaged", None)) and callable(getattr(kill_switch, "grant", None))):
@@ -643,11 +685,15 @@ class Scheduler:
 
     def _last_look(self, rec: RunRecord, times: _TickTime, sch: Schedule, meter: _Meter, gate: RunGate) -> RunRecord:
         """A finished run's drafts waited while other schedules ran and notices went out: they are withheld when the
-        agent was stopped or lost its grant meanwhile, or when the time is unknown. The spend stays settled."""
+        agent was stopped or lost its grant meanwhile, when the time is unknown, or when the owner no longer has the
+        role the agent works with (their next slot suspends the schedule). The spend stays settled."""
+        roles = self._roles(sch)
         at = times.read()
         stop = gate.check(times.start if at is None else at)      # no time: a grant is not called expired for it
         if stop is None and at is None:
             stop = ("clock_fault",)
+        if stop is None and (roles is None or sch.agent_role not in roles):
+            stop = ("roles_unavailable" if roles is None else "owner_permission_lost",)
         return rec if stop is None else self._withhold(rec, sch, meter, *stop)
 
     def _withhold(self, rec: RunRecord, sch: Schedule, meter: _Meter, code: str, detail: str = "") -> RunRecord:
@@ -743,11 +789,7 @@ class Scheduler:
         self._claimed_at[sid] = now
         if stop is not None:
             return sch, slot, stop, None                          # the slot is claimed, so it is dropped (ALP-025)
-        try:
-            roles = self._roles_of(sch.tenant_id, sch.owner_id)
-            roles = tuple(roles) if isinstance(roles, tuple) else None
-        except Exception:
-            roles = None
+        roles = self._roles(sch)
         if roles is None:
             return sch, slot, "roles_unavailable", None
         if sch.agent_role not in roles:
@@ -762,6 +804,24 @@ class Scheduler:
         self._inflight.add(sid)
         self._held[sid] = sch.run_cap
         return sch, slot, None, ceiling
+
+    def _roles(self, sch: Schedule) -> tuple | None:
+        """The owner's roles now, or None when they cannot be read."""
+        try:
+            roles = self._roles_of(sch.tenant_id, sch.owner_id)
+        except Exception:
+            return None
+        return roles if isinstance(roles, tuple) else None
+
+    def _open_reads(self, principal: dict):
+        if self._tool_port is None:
+            return None
+        try:
+            return self._tool_port(copy.deepcopy(principal))
+        except ReadRefused as exc:
+            raise ScheduleRefused("port_refused", exc.code) from None
+        except Exception as exc:
+            raise ScheduleRefused("platform_unavailable") from exc
 
     def _settled_at(self, times, meter):
         """Spend is dated when it settles, after the run's last charge, never before the tick (the owner window is real
@@ -820,7 +880,7 @@ class Scheduler:
                 except ValueError:                                # not the main thread: no Ctrl-C arrives here
                     listen = False
             agent(ctx)
-        except (ScheduleRefused, ModelCallRefused) as exc:
+        except (ScheduleRefused, ModelCallRefused, ReadRefused) as exc:
             ended = meter.told(exc)
         except HARD_STOP as exc:
             if self._stopping:
@@ -865,8 +925,9 @@ class Scheduler:
                 else:
                     self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
                                 spent=self._spent(_owner(sch), now), **extra)
-                return RunRecord(run_id, sid, slot, "refused", why)
-        meter, drafts, cost = None, [], 0
+                return RunRecord(run_id, sid, slot, "refused", why, extra.get("detail", ""))
+        meter, drafts, cost, desk = None, [], 0, None
+        kinds = self._own_drafts or frozenset(sch.tools)
         try:
             self._check_tools(sch)
             principal = {"service": "operate", "tenant_id": sch.tenant_id, "actor_kind": "agent",
@@ -893,6 +954,7 @@ class Scheduler:
                 raise ScheduleRefused("tenant_budget_missing")
             meter = _Meter(port, sch, run_id, times, start, gate)
             begun[run_id] = sch, meter, gate
+            desk = self._open_reads(principal)
             meter.check_step()                                    # switched off meanwhile: the run never starts
             self._audit("agent.run_started", sch, None, meter, run_id=run_id, slot=slot)
             caller = {k: principal[k] for k in ("tenant_id", "actor_kind", "actor_id", "role_ids", "on_behalf_of",
@@ -901,11 +963,12 @@ class Scheduler:
             def draft(tool, args):
                 tool, args = _plain([tool, args])                 # first: no name or value of the agent's own making
                 meter.check_step()
-                if not isinstance(tool, str) or tool not in sch.tools:
+                if not isinstance(tool, str) or tool not in kinds:
                     raise meter.refuse("tool_not_allowed")
                 meter.keep(drafts, {"tool": tool, "args": args, "tainted": True})
             token = secrets.token_hex(16)
-            _RUNS[token] = {"caller": caller, "complete": meter.complete, "draft": draft}
+            _RUNS[token] = {"caller": caller, "complete": meter.complete, "draft": draft,
+                            "read": lambda tool, args: meter.read(desk, sch.tools, tool, args)}
             try:
                 self._run_agent(agent, RunContext(run_id, *_ctx_functions(token)), meter, sid)
             finally:
@@ -918,7 +981,7 @@ class Scheduler:
                 changed = self._changed(sch)
             if changed:
                 raise ScheduleRefused("schedule_changed")
-            if any(not isinstance(d, dict) or d.get("tool") not in sch.tools for d in drafts):
+            if any(not isinstance(d, dict) or d.get("tool") not in kinds for d in drafts):
                 raise ScheduleRefused("tool_not_allowed")
             final = tuple({"tool": d["tool"], "args": d.get("args"), "tainted": True} for d in drafts)
             cost = meter.settled()
@@ -971,5 +1034,10 @@ class Scheduler:
                 self._ledger.setdefault(_owner(sch), []).append((at, max(0, cost)))  # the slot number is only the run identity
                 self._held.pop(sid, None)
                 self._inflight.discard(sid)
+            if desk is not None:
+                try:
+                    desk.close()
+                except Exception as exc:                          # the run stands; the port keeps what it reserved
+                    log.error("run %s: its reads were not closed: %s", run_id, type(exc).__name__)
             if stop is not None:
                 raise stop

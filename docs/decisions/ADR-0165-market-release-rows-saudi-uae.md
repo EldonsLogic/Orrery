@@ -1,14 +1,14 @@
 # ADR-0165: The remaining Saudi and UAE work leaves the Egypt and Qatar gate exits
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: pending (Eldon and the partner, sayegh9)
+Approved by: Eldon, 2026-12-25, verbatim "Yes, it may", to the question "May Saudi/UAE work stop holding up Egypt and Qatar, though the real-data ban is only a rule yet?", asked in chat by the coordinator with its recommendation, not after reading the pull request, recorded in https://github.com/EldonsLogic/Orrery/pull/1089#issuecomment-8066794796; and the partner (sayegh9), 2026-12-25 13:37Z, verbatim "egypt and qatar: 12. A, 14. A, 13. A", answering cards in chat (card 12: yes to all 12 of the partner's rows, on a card saying the block on Saudi and UAE companies is planned and not built; card 14: the Egypt and Qatar archive goes into ERP-025; card 13: Q-978, plan on Egypt yes and Qatar no), recorded in https://github.com/EldonsLogic/Orrery/pull/1089#issuecomment-8067703551, the written yes for the partner's rows included (RULES 48).
 
 ## Context
 [ADR-0076](ADR-0076-phase-1-module-scope.md) item 3 says the Saudi and UAE rows must be done before that market is sold and do not block G1, G2 or G3 for Egypt and Qatar, that GOV-088 carries this out, and that re-pointing the partner's rows needs the partner's written agreement (RULES 48). [ADR-0127](ADR-0127-excluded-markets-record-sa-ae.md) records that both markets are excluded from the sold scope until their release passes. The gate check still holds Saudi or UAE work in G1 to G4: rows added after the first split, two open Saudi and UAE rows with no tag, Saudi and UAE parts inside two Egypt and Qatar rows, and one dependency on a Saudi row.
 
 ## Decision
-The rows below change. No row changes owner, gate or status. The partner's rows (CMP-012, CMP-014, CMP-016, CMP-020, CMP-046, CMP-048, CMP-065 to CMP-068, ERP-041, DAT-007) change only with the partner's written yes.
+The rows below change. No row changes owner, gate or status. The partner's rows (CMP-012, CMP-014, CMP-016, CMP-020, CMP-046, CMP-048, CMP-065 to CMP-068, ERP-041, DAT-007, ERP-025) change only with the partner's written yes.
 
 | Row | Owner | Market, in the row's own words | Change | Release that still needs it | Why nothing Egypt or Qatar need leaves a gate |
 |---|---|---|---|---|---|
@@ -21,8 +21,9 @@ The rows below change. No row changes owner, gate or status. The partner's rows 
 | CMP-016 | partner | "GOSI contribution calculation", with Saudi payroll | receives the Saudi holiday rules; tag SA unchanged | SA | Saudi law only. |
 | PLT-006 | eldon | names no market (excluded markets) | also refuses a Saudi or UAE company inside any tenant; no tag | every gate exit (G2) | It keeps holding G2. |
 | DAT-007 | partner | names no market (tenant deletion) | receives "the invoice archive is kept for the statutory period of its market"; no tag | every gate exit (G3) | It holds G3. |
+| ERP-025 | partner | names no market (print and PDF output) | receives the archive of issued invoices and credit notes for Egypt and Qatar; no tag | every gate exit (G2) | It keeps holding G2. |
 | CMP-065 | partner | "KSA starting chart revision 2" | tag SA | SA | It adds accounts to the Saudi chart only; Egypt and Qatar have no chart built from it. |
-| CMP-066 | partner | "KSA posting model gaps" | split: the shared booking, stock, opening-balance and approval controls move to ERP-041, the UAE prepayment tax point to CMP-012; the rest tagged SA | SA | What stays is the Saudi VAT, document and accounts on an advance and the Saudi VAT clearing; the booking of advances and every control other markets need is in ERP-041, and the Egypt and Qatar tax question is Q-978. |
+| CMP-066 | partner | "KSA posting model gaps" | split: the shared booking, stock, opening-balance and approval controls move to ERP-041, the UAE prepayment tax point to CMP-012; the rest tagged SA | SA | What stays is the Saudi VAT, document and accounts on an advance and the Saudi VAT clearing; the booking of advances and every control other markets need is in ERP-041, and the Egypt and Qatar tax answer (Q-978) is built in ERP-041. |
 | ERP-041 | partner | names no market | receives those controls, the booking of advances included; no tag | every gate exit (G2) | It keeps holding G2, so the accounting controls are still required; returned goods keep Q-514 (a). |
 | CMP-067 | partner | "KSA VAT return v2" | tag SA | SA | It is the Saudi VAT return only. |
 | CMP-068 | partner | "E-invoice content, retention and wording", from the Saudi accountant review, ZATCA texts, SAR | tag SA | SA | Its fields and retention periods are Saudi rules; the retention policy for every market is DAT-001 (written, not built). |
@@ -46,9 +47,9 @@ Market tag: LEG-026, CMP-016, CMP-065, CMP-066, CMP-067, CMP-068 -> SA
 Market tag: DSC-029, CMP-012, CMP-014, CMP-046 -> AE
 Market tag: LEG-011 -> SA, AE
 
-CMP-066 and CMP-012 now depend on ERP-041. The release check reads tags and statuses, not Depends, so this orders the work and does not make the check fail.
+CMP-066 and CMP-012 now depend on ERP-041. The release check reads tags and statuses, not Depends, so this orders the work and does not make the check fail. Q-978 is answered by the partner: plan on Egypt yes and Qatar no, with the Egyptian tax built in ERP-041. ERP-041 is not done before an accountant confirms how much is taxed, how the deposit comes off the final invoice and the exception for continuous services, so the Saudi and UAE advance work (CMP-066, CMP-012, and CMP-014 through CMP-012) also waits for those three points.
 
-The duty to keep the invoice archive for the statutory period also binds Egypt and Qatar, through DAT-007, which covers tenant deletion; what happens after that period stays as both founders decided (ADR-0040 item 16, answer 4d). The "never auto-delete" of the Saudi accountant review stays in CMP-068 and waits for Q-810. No open row builds the archive itself for those two markets; checklist RD6, EG-LP3 and QA-LP1 check it before real data and live posting.
+The duty to keep the invoice archive for the statutory period also binds Egypt and Qatar, through DAT-007, which covers tenant deletion; what happens after that period stays as both founders decided (ADR-0040 item 16, answer 4d). The "never auto-delete" of the Saudi accountant review stays in CMP-068 and waits for Q-810. ERP-025 builds the archive for those two markets: for Egypt and Qatar, every issued invoice and credit note is kept unalterable and retrievable for that market's period, with legal hold, and is then destroyed with a log entry (ADR-0040 item 16). The period is 5 years for Egypt and 10 for Qatar; a lawyer still has to confirm the Qatar one (LEG-022). The archive is checked before live posting, by EG-LP3, QA-LP1 and E5 of the [market pack release checklist](../compliance/market-pack-release-checklist.md); RD6 asks for periods, legal hold, export and deletion, not for an archive.
 
 After this pull request merges, any text edit to CMP-046 (in progress), like any tagged row, needs a session log line "Market tag change" that cites ADR-0165.
 

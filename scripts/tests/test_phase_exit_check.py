@@ -1651,11 +1651,13 @@ REFUSAL = ["fail closed and with a test", "a marketing message to a recipient in
            "or whose country cannot be established", "until LEG-011 holds the consent answer",
            "no real send happens before this refusal is built"]
 MOVED_DUTIES = {
+    "ERP-025": ["is kept unalterable and retrievable for that market's period, with legal hold, and is then destroyed with a log entry"],
     "ERP-041": ["booked to customer advances", "to supplier advances", "go-live blocked unless it is zero",
                 "stays Q-514 (a)", "price differences adjust stock", "approval limit for stock adjustments",
-                "higher precision", "the final invoice deducts it", "not done before Q-978 is answered",
+                "higher precision", "the final invoice deducts it", "this row is not done, before an accountant confirms",
                 "a test for an already-sold receipt is required", "the parts from CMP-066 apply only after the founders adopt",
-                "if Q-978 says yes for a market", "are built in this row"],
+                "planned as Egypt yes and Qatar no", "the tax and the document on an Egyptian advance are built in this row",
+                "before an accountant confirms how much is taxed, how the deposit comes off the final invoice"],
     "CMP-066": ["advance tax invoice", "the Saudi account for supplier advances is 1170", "into 2230"],
     "CMP-012": ["VAT on a prepayment at the UAE date of supply", "the final invoice deducts it",
                 "deterministic code, Tier 3", "applies only after the founders adopt it"],
@@ -1677,7 +1679,7 @@ def test_the_duties_moved_by_adr_0165_stay_in_their_rows():
     for row_id, phrases in MOVED_DUTIES.items():
         for phrase in phrases:
             assert phrase in items[row_id]["Item"], (row_id, phrase)
-    for row_id in ("ERP-041", "CMP-048", "LEG-022", "DSC-026", "DSC-034", "PLT-006", "DAT-007"):  # they keep holding every market's gate
+    for row_id in ("ERP-041", "CMP-048", "LEG-022", "DSC-026", "DSC-034", "PLT-006", "DAT-007", "ERP-025"):  # they keep holding every market's gate
         assert p.release_markets(items[row_id]) == set(), row_id
     for row_id in ("CMP-066", "CMP-012"):
         assert "ERP-041" in items[row_id]["Depends"].split(","), row_id

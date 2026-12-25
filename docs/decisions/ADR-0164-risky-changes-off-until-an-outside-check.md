@@ -39,7 +39,7 @@ Each is looser than the words above or an accepted record, or not settled by the
 - Strict reading until answered: no.
 - Eldon's answer: open. The partner's answer: open.
 
-**Question 3. May a model line review a round that it only directed?** ADR-0102 (Shared definitions, the model rule) counts as authors also "the model of each coordinator that directed that work, and every advisor model that any of them consulted". Both coordinators run on Claude Opus, so an Opus read of a round that Sonnet wrote does not count, on either side. The two coordinators agreed on this sentence ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068243815), [answer](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068400796)). No founder proposed it.
+**Question 3. May a model line review a round that it only directed?** ADR-0102 (Shared definitions, the model rule) counts as authors also "the model of each coordinator that directed that work, and every advisor model that any of them consulted", and says: "A model that advised or checkpointed the change counts as an author." A yes loosens both sentences. Both coordinators run on Claude Opus, so an Opus read of a round that Sonnet wrote does not count, on either side. The two coordinators agreed on this sentence ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068243815), [answer](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068400796)). No founder proposed it.
 
 > A model line that only coordinated or advised a round, and wrote none of it, may review that round.
 

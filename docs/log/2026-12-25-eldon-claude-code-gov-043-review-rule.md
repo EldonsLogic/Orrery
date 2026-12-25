@@ -40,6 +40,7 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Lo
 
 ## Sixth round, texts only
 - ADR-0164 gets a third open question for both founders, agreed by the two coordinators on PR #950: may a model line review a round that it only coordinated or advised. Until both have said yes, such a read does not count.
+- `docs/runbooks/release-checklist.md`, the way back: the three Lows of the re-read at a6ab4913. The command that checks the founder-read line after a repair was tried on a copy: it passes with the line and fails without it.
 
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102

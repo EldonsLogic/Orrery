@@ -107,12 +107,12 @@ Both ways need only the list of required checks in GitHub's settings, so they al
 
 **Revert:**
 1. If `off-until-checked` is required, take it off the list first. It judges the revert too, and the revert changes guarded files.
-2. Open the revert PR and add a new session log to it. Without one its `pr-log-gate` is red; with one it passes, because the revert removes the steps. If the script has changed since the merge, the revert has a conflict: delete the script in that PR.
+2. Open the revert PR and add a new session log to it. Without one its `pr-log-gate` is red; with one it passes, because the revert removes the steps. If the script has changed since the merge, the revert has a conflict: delete the script in that PR. If a repair also changed its test, delete `scripts/tests/test_check_off_until_checked.py` too, or the required `python-tests` fails on the import.
 3. Merge. `off-until-checked` stays off the list, because it no longer exists.
 
 **Repair:** if the script itself is broken, `pr-log-gate` runs that broken copy too, and both checks are red on the repair.
 1. Take `off-until-checked` and `pr-log-gate` off the list, for this one PR. Nothing else merges until step 5.
 2. The repair PR changes the script and leaves the step in `ci.yml`: a test demands that step, and the required `python-tests` turns red without it. The broken copy cannot print the founder-read line, so get it on the repair branch: `python3 -I scripts/check_off_until_checked.py --pr HEAD --main origin/main`.
 3. See that in `pr-log-gate` only the last step is red and that every other required check is green. Merge.
-4. The `main-guard` run of this merge is red once and opens an issue, because it uses the copy from before the push. Close the issue.
-5. Push to one open PR, see both checks green, and put both back on the list.
+4. When the old script cannot run, the `main-guard` run of this merge is red once and opens an issue, because it uses the copy from before the push. Then nothing has checked the founder-read line yet. Before you close the issue, run the repaired script on `main` and see it pass: `python3 -I scripts/check_off_until_checked.py --guard --base <main before the merge> --head <merge commit>`.
+5. Push to one open PR, see both checks green, and put both back on the list. See that the required list shows all of them again and write it in the session log: the eight of 2026-12-25, `pr-log-gate` among them, and `off-until-checked` as the ninth once setting 1 is made. Nothing else notices a check that was not put back.

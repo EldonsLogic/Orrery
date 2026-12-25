@@ -35,7 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import _paths as P
-from . import online_practice
+from . import online_practice, pace
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
@@ -658,7 +658,7 @@ class App(Answers):
                 headers.append(("Retry-After", str(r.retry_after)))
         except Exception as exc:  # fail closed, no detail on the wire
             log("error", type=type(exc).__name__)
-            if isinstance(exc, sqlite3.Error):  # a full disk, for example: every message ends here, before the AI is asked
+            if isinstance(exc, sqlite3.Error):  # on a read-only disk, for example, every message ends here, before the AI is asked
                 self.notify.limit("store")
             status, headers, body = self._json(500, {"error": {"code": "internal_error"}})
         headers += [("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
@@ -956,7 +956,7 @@ class App(Answers):
     @contextmanager
     def _turn(self, space: Space, line=None, left=lambda: False):
         """One calculation at a time for all judges, and one place in the line for one judge. Who started again, or `left`, while they
-        waited has no turn."""
+        waited has no turn: it is looked at when the turn has come."""
         try:
             with (line or self._line).place() as turn:
                 self._hold(space)
@@ -1016,10 +1016,11 @@ class App(Answers):
         ids = body.get("ids")
         if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
+        gone, until = _left(env), time.monotonic() + pace.TURN_SECONDS
         with self._approving(space, env), worked_out_anew():
             done = self._approve(space, body, make=False)
         if done is None:  # no company is kept yet, so this one waits with the others who make one
-            with self._turn(space, left=_left(env)), worked_out_anew():
+            with self._turn(space, left=lambda: gone() or time.monotonic() >= until), worked_out_anew():
                 done = self._approve(space, body, make=True)
         return done
 

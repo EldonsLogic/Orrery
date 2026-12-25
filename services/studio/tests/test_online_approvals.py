@@ -433,23 +433,47 @@ def test_start_again_while_something_is_worked_out_brings_nothing_of_the_old_spa
     assert b.call("POST", "/v1/demo/restart", {}).status == 200  # its own answer is sent
 
 
-@pytest.mark.parametrize("ends", ["start again", "close the page"])
-def test_an_approval_that_waits_for_a_new_company_is_dropped_when_the_judge_leaves(make, small, ends):
+class Then:
+    """The lock of a line; `then` happens in the moment in which the one who waits gets it."""
+    def __init__(self, lock, then):
+        self.lock, self.then = lock, then
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.then()
+
+    def __exit__(self, *_):
+        self.lock.release()
+
+
+@pytest.mark.parametrize("ends", ["start again", "close the page", "run out of time"])
+@pytest.mark.parametrize("order", ["before the turn is free", "after it is free"])
+def test_an_approval_that_waits_for_a_new_company_is_dropped_when_nobody_waits_for_it(make, small, monkeypatch, ends, order):
     """The company is made again first, for example after a new version, so the approval waits with those who make one."""
-    app = make(Provider())
+    app, clock, real = make(Provider()), [0.0], time.monotonic
     b, press = before(app, "invoice")
     app.store.keep_practice(sid(b))  # none is kept
+    monkeypatch.setattr(online.time, "monotonic", lambda: real() + clock[-1])
     ours, theirs = socket.socketpair()
     said, made = [], len(small)
     t = threading.Thread(target=lambda: said.append(press(**{"gunicorn.socket": ours})))
-    with app._line.turn:
+
+    def over():
+        if ends == "start again":
+            assert b.call("POST", "/v1/demo/restart", {}).status == 200
+        elif ends == "close the page":
+            theirs.close()
+        else:
+            clock.append(pace.TURN_SECONDS + 1)
+    turn = app._line.turn
+    if order == "after it is free":
+        app._line.turn = Then(turn, over)
+    with turn:
         t.start()
         until(lambda: app.spaces.get(sid(b)).busy.locked() and not app._approvals.waiting())
         time.sleep(0.05)
-        if ends == "start again":
-            assert b.call("POST", "/v1/demo/restart", {}).status == 200
-        else:
-            theirs.close()
+        if order == "before the turn is free":
+            over()
     t.join(30)
     assert refused(said[0], 429, "busy") and len(small) == made and app.store.practice(sid(b)) == (None,) * 4
     assert not app.pace._inside

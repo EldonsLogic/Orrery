@@ -32,9 +32,9 @@ WEB-062: C3 (container, rehearsal, load run) stands on this branch.
 - What the sign-in page says about keeping data was compared with the code, in both languages: the answers go 30 days after the last visit or at once with Start again or Sign out, the scrambled address stays until 30 days after the last visit. It agrees; nothing to change.
 
 ## After the first review of #1076 (claude-sonnet-5-6: one Medium, four Low, RULES 42 PASS)
-- A database that takes no write ends every message before the AI is asked, and nobody told a founder. Now every request that fails because of the database does, whatever the judge was doing.
+- A database that takes no write ends every message before the AI is asked, and nobody told a founder. Now every request that fails because of the database does, whatever the judge was doing. Tested on a full, a read-only and a locked one; the message says what may happen in all three.
 - Start again in a second tab while something is worked out: the first tab got the old answer. Now it reads "busy", for approvals, messages, reminders and every other page alike.
-- An approval that waits for a new company is dropped when the judge starts again or closes the page, as the others are.
+- An approval that waits for a new company is dropped when the judge starts again or closes the page, or 15 seconds after the press, as the others are; it is looked at when the turn has come.
 - A push to main that changes only the page headers (`web/app/vercel.json`) starts the studio's tests.
 - A passcode with a blank or a line end around it stops the start; nobody could have signed in with it.
 - ADR-0141 item 8 names the places of approvals and questions; the partner has not seen the sentence yet.

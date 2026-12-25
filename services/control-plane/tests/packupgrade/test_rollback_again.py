@@ -6,7 +6,7 @@ import pytest
 
 from packupgrade import CODES
 from pu_support import ACC, D2, FDR, FDR2, OTHER, SVC as SERVICE, refused, staff
-from test_pinregistry import PID, SCHED, SVC, _wired
+from test_pinregistry import FOUNDER, PID, SCHED, SVC, _wired
 from test_rollback_approval import STORED, Case
 
 LEFT = "approver is no longer a founder"
@@ -18,7 +18,7 @@ class Again(Case):
     def __init__(self):
         self.w, self.r = _wired()
         assert self.r.reg.set_row("req:row-c2", tenant_id="tenant-c2", country="SA", site_class="production",
-                                  cohort="canary", schedule_ref=SCHED, actor=SVC)["status"] == "written"
+                                  cohort="canary", schedule_ref=SCHED, actor=FOUNDER)["status"] == "written"
         self.r.store.seed_pin("tenant-c2", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
         self.sid = self.w.create()["schedule"]["id"]
         self.w.at(1.5)

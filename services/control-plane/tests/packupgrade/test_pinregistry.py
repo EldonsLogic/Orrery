@@ -47,7 +47,7 @@ class Reg:
         for t, cohort in (("tenant-c1", "canary"), ("tenant-g1", "general")):
             sched = SCHED if cohort == "canary" else None
             assert self.reg.set_row("req:row-" + t, tenant_id=t, country="SA", site_class="production",
-                                    cohort=cohort, schedule_ref=sched, actor=SVC)["status"] == "written"
+                                    cohort=cohort, schedule_ref=sched, actor=FOUNDER)["status"] == "written"
             self.store.seed_pin(t, "SA", "sa", "0.2.0", D2, PID["0.2.0"])
 
     @contextmanager
@@ -273,7 +273,7 @@ def test_cohort_change_needs_a_schedule_ref(r):
                         cohort="canary", actor=SVC)
     refused(out, "cohort_change_needs_schedule", True)
     out = r.reg.set_row("req:row-y", tenant_id="tenant-g1", country="SA", site_class="production",
-                        cohort="canary", schedule_ref=SCHED, actor=SVC)
+                        cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     row = r.store.get_row("tenant-g1", "SA")
     assert out["status"] == "written" and row["cohort"] == "canary" and row["scheduleRef"] == SCHED
     assert row["pinSeq"] == 1 and row["rowSeq"] == 2
@@ -299,7 +299,7 @@ def test_row_write_by_tenant_or_unknown_actor_refused(r):
 
 def test_row_race_refused_by_compare_and_set(r):
     r.store.on_put_row = lambda: r.reg.set_row("req:row-a", tenant_id="tenant-g1", country="SA",
-                                               site_class="production", cohort="canary", schedule_ref=SCHED, actor=SVC)
+                                               site_class="production", cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     refused(r.reg.set_row("req:row-b", tenant_id="tenant-g1", country="SA", site_class="production",
                           cohort="general", actor=SVC), "row_changed", False)
     assert r.store.get_row("tenant-g1", "SA")["cohort"] == "canary"
@@ -420,7 +420,7 @@ def test_refused_move_records_an_abort_after_its_intent(r):
 def test_lost_answer_on_row_and_floor_writes_is_not_a_refusal(r):
     r.store.lose_put = True
     out = r.reg.set_row("req:row-l", tenant_id="tenant-g1", country="SA", site_class="production",
-                        cohort="canary", schedule_ref=SCHED, actor=SVC)
+                        cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     assert out["status"] == "written" and r.store.get_row("tenant-g1", "SA")["rowSeq"] == 2
     r.index.put(idx(4))
     r.store.lose_put = True

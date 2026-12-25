@@ -1,11 +1,23 @@
 """Ports of tenant upgrade scheduling. Real implementations come with CMP-047 (registry rows and the pin mover,
 which is the `check_upgrade` caller) and CMP-054 (SEC-008 AuditStore, versioned pack store, step-up
 verification); `fakes.py` holds
-in-memory stand-ins for tests. `TrustedSigners` and `AuditStore` are the packpublish ports, reused as they are."""
+in-memory stand-ins for tests. `AuditStore` is the packpublish port, reused as it is; `TrustedSigners` adds one
+read to the port of the same name there."""
 from __future__ import annotations
 
 from typing import Optional, Protocol
 
+from packpublish import ports as packpublish_ports
+
+
+class TrustedSigners(packpublish_ports.TrustedSigners, Protocol):
+    def former_accountant(self, market: str, signer_id: str) -> Optional[str]:
+        """The moment (`YYYY-MM-DDTHH:MM:SSZ`) from which this person is no longer an accountant of `market`, from the
+        dated list of former accountants in the signed trust file (ADR-0152, question B). When the list gives only a day:
+        the start of that day in the market. None for a person who is not on that list for this market, whose end is
+        still to come, or whose access was withdrawn (fraud, a stolen passkey), also when both lists name them. Raise
+        when a list cannot be read. An implementation without this read gives nothing: its former accountants are
+        refused."""
 
 class UpgradeStore(Protocol):
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
@@ -18,6 +30,10 @@ class UpgradeStore(Protocol):
         (`stoppedAt`, written by the scheduler with the stop; for a roll-back never earlier than the creation of a
         schedule that had completed by then), not when that schedule was created; a stop without a time counts as
         later. This completed schedule then no longer gives that content to a new company."""
+    def ever_completed(self, country: str) -> bool:
+        """Whether any schedule of the market was ever `completed`, also one that was rolled back later. Only the very
+        first version of a market may be tested by first pins (ADR-0152, question A). The store notes it in the
+        `put_schedule` that writes `completed` and never takes it back. Raise when it cannot be told."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:
@@ -45,6 +61,14 @@ class Registry(Protocol):
     def companies_on(self, country: str, version: str, content_digest: str) -> list:
         """The ids of every company of the market whose pin is exactly this signed content now, in any cohort and
         whatever put it there. Raise when a row or pin cannot be read or is not valid: a roll-back ends on this."""
+
+    def first_pins(self, country: str, version: str, content_digest: str, publish_id: str,
+                   approval: dict) -> Optional[dict]:
+        """{company: `changedAt`} of every company of the market whose current pin is the first signed one it ever had,
+        written by the registry itself for exactly this version, content, publish and `approval` (`accountantBoundary`,
+        which names the schedule). None when a company of the market ever had another signed version or content: this is
+        then not the market's first version. Read only, from the registry's own pins and their history. Raise when a
+        row, a pin or a history cannot be read or do not fit together."""
 
 
 class StepUpVerifier(Protocol):

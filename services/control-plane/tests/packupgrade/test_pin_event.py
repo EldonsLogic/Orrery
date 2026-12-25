@@ -26,7 +26,7 @@ class Events(New):
         super().__init__()
         for t, site in ((COMPANY, "production"), ("t_sandbox", "sandbox"), ("t_new", "production")):
             assert self.reg.set_row("req:row-" + t, tenant_id=t, country="SA", site_class=site, cohort="canary",
-                                    schedule_ref=SCHED, actor=SVC)["status"] == "written"
+                                    schedule_ref=SCHED, actor=FOUNDER)["status"] == "written"
         self.store.seed_pin(COMPANY, "SA", "sa", "0.2.0", CD["0.2.0"], PID["0.2.0"])
 
     def emergency(self, rid="req:em-1", ref="stepup:em-1"):

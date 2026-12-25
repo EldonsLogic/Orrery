@@ -6,13 +6,26 @@ import json
 from collections import ChainMap
 
 from packpublish.canon import canonical, semver
+from packpublish.fakes import FakeTrustedSigners
 
 from .approval import open_schedule_refusal
 from .ports import StoreConflict
 
 
+class FakeUpgradeSigners(FakeTrustedSigners):
+    """With the two lists of ADR-0152, question B: `former` ({(market, id): end}) and `revoked` ({(market, id)})."""
+
+    def __init__(self, accountants, founders):
+        super().__init__(accountants, founders)
+        self.former, self.revoked = {}, set()
+
+    def former_accountant(self, market, signer_id):
+        return None if (market, signer_id) in self.revoked else self.former.get((market, signer_id))
+
+
 class FakeUpgradeStore:
     def __init__(self):
+        self.completed = set()  # the markets that ever completed a schedule
         self.schedules, self.requests, self.fail_put, self.on_put, self.puts = {}, {}, False, None, 0
         self.fail_request_puts, self.fail_open = False, False
 
@@ -33,6 +46,10 @@ class FakeUpgradeStore:
                    and (s.get("stoppedAt") is None or s["stoppedAt"] >= first["createdAt"])
                    for i, s in self.schedules.items() if i != schedule_id
                    and (s["countryCode"], s["contentDigest"]) == (first["countryCode"], first["contentDigest"]))
+
+    def ever_completed(self, country):
+        return country in self.completed or any(
+            (s["countryCode"], s["state"]) == (country, "completed") for s in self.schedules.values())
 
     def get_schedule(self, schedule_id):
         s = self.schedules.get(schedule_id)
@@ -55,6 +72,7 @@ class FakeUpgradeStore:
             raise RuntimeError("another open schedule")  # one open schedule per market, inside the same write
         self.schedules[schedule_id] = copy.deepcopy(schedule)
         self.puts += 1
+        self.completed |= {schedule["countryCode"]} if schedule["state"] == "completed" else set()
         if request_id is not None:
             self.requests[request_id] = (fingerprint, copy.deepcopy(result))
 
@@ -78,6 +96,9 @@ class FakeRegistry:
     def cohort_rows(self, country, cohort):
         out = [copy.deepcopy(r) for r in self.rows if r["countryCode"] == country and r["cohort"] == cohort]
         return [{**r, **self.lie.get(r["tenantId"], {})} for r in out]
+
+    def first_pins(self, country, version, content_digest, publish_id, approval):
+        return None  # the companies of this fake all had an earlier version
 
     def companies_on(self, country, version, content_digest):
         return [r["tenantId"] for r in self.rows

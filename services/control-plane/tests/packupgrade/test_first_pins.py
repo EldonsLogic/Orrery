@@ -28,7 +28,8 @@ class New(Reg):
         for t, site, cohort in (("tenant-n", "production", "general"), ("tenant-nc", "production", "canary"),
                                 ("tenant-s", "sandbox", "general")):
             out = self.reg.set_row("req:row-" + t, tenant_id=t, country="SA", site_class=site, cohort=cohort,
-                                   schedule_ref="upgrade:any" if cohort == "canary" else None, actor=SVC)
+                                   schedule_ref="upgrade:any" if cohort == "canary" else None,
+                                   actor=FOUNDER if cohort == "canary" else SVC)
             assert out["status"] == "written"
 
     def schedule(self, version, state="completed", days=-10, request=None, content=None, **record):
@@ -450,7 +451,7 @@ def test_a_schedule_that_met_a_company_without_a_pin_goes_on_after_its_first_pin
     w, r = _wired()
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks())
     assert r.reg.set_row("req:row-n", tenant_id="tenant-a", country="SA", site_class="production", cohort="canary",
-                         schedule_ref="upgrade:any", actor=SVC)["status"] == "written"
+                         schedule_ref="upgrade:any", actor=FOUNDER)["status"] == "written"
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     held = w.advance(sid)["schedule"]
@@ -462,22 +463,25 @@ def test_a_schedule_that_met_a_company_without_a_pin_goes_on_after_its_first_pin
     assert (moves["tenant-a"]["status"], moves["tenant-c1"]["status"]) == ("current", "moved")
 
 
-def test_the_very_first_version_of_a_market_still_waits_for_the_founders():
-    """Every canary company got its first pin under this schedule, so none was moved from an older version and the
-    canary test of ADR-0093 section 2 is not met: general stays closed. Whether a first pin counts as that test is a
-    founder question (ADR-0152); until then the schedule holds."""
-    w, r = _wired()
-    del r.store.pins[("tenant-c1", "SA")], r.store.rows[("tenant-c1", "SA")]["pinSeq"]
-    sid = w.create()["schedule"]["id"]
-    w.at(1.5)
-    assert w.advance(sid)["schedule"]["holdReason"] == "tenant_unpinned"
-    first = FirstPins(r.reg, repo_packs=FakeRepoPacks())
-    assert first.first_pin("req:first-1", tenant_id="tenant-c1", country="SA", actor=SVC)["status"] == "moved"
-    w.release(sid)
-    w.advance(sid)
-    w.at(3.5)
-    s = w.advance(sid, actor=SVC_ACTOR)["schedule"]
-    assert (s["state"], s["holdReason"], r.pin("tenant-g1")["version"]) == ("held", "canary_untested", "0.2.0")
+def test_the_very_first_version_of_a_market_is_tested_by_first_pins():
+    """Every canary company got its first pin under this schedule, so none was moved from an older version. In a market
+    where no company ever had another version that is the canary test (ADR-0152, question A); in this one tenant-g1 is on
+    0.2.0, so general stays closed. All limits: `test_first_version_of_a_market.py`."""
+    for other_version in (True, False):
+        w, r = _wired()
+        for t in ("tenant-c1",) if other_version else ("tenant-c1", "tenant-g1"):
+            del r.store.pins[(t, "SA")], r.store.history[(t, "SA")], r.store.rows[(t, "SA")]["pinSeq"]
+        sid = w.create()["schedule"]["id"]
+        w.at(1.5)
+        assert w.advance(sid)["schedule"]["holdReason"] == "tenant_unpinned"
+        first = FirstPins(r.reg, repo_packs=FakeRepoPacks())
+        assert first.first_pin("req:first-1", tenant_id="tenant-c1", country="SA", actor=SVC)["status"] == "moved"
+        w.release(sid)
+        w.advance(sid)
+        w.at(4.5)
+        s = w.advance(sid, actor=SVC_ACTOR)["schedule"]
+        assert (s["state"], s["holdReason"]) == ("held", "canary_untested" if other_version else "tenant_unpinned")
+        assert (r.pin("tenant-g1") or {}).get("version") == ("0.2.0" if other_version else None)
 
 
 def test_pins_and_rows_of_the_first_pin_belong_together(r):

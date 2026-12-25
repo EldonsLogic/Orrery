@@ -7,7 +7,7 @@ from packupgrade.fakes import FakeRepoPacks
 from packupgrade.firstpins import FirstPins
 from pu_support import ACC, D1, D2, D3, FDR, HOUR, PACKS, T0, World, refused as pu, staff, stamp
 from test_first_pins import WAITING, r  # noqa: F401
-from test_pinregistry import PID, SVC, _wired, refused
+from test_pinregistry import FOUNDER, PID, SVC, _wired, refused
 
 ACC2 = "staff:acct-sa-02"
 LEFT = "country_pack.upgrade.tenant_left_on_target"
@@ -22,7 +22,7 @@ class Market:
 
     def company(self, tenant, cohort="general"):
         out = self.r.reg.set_row("req:row-" + tenant, tenant_id=tenant, country="SA", site_class="production",
-                                 cohort=cohort, schedule_ref="upgrade:any" if cohort == "canary" else None, actor=SVC)
+                                 cohort=cohort, schedule_ref="upgrade:any" if cohort == "canary" else None, actor=FOUNDER if cohort == "canary" else SVC)
         assert out["status"] == "written"
 
     def pin_first(self, tenant, rid="req:first-1"):

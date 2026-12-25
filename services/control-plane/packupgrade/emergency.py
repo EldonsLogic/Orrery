@@ -12,8 +12,8 @@ from packpublish.canon import canonical, digest, semver
 
 from .approval import emergency_statement, open_schedule_refusal
 from .errors import UpgradeError
-from .pinregistry import (COUNTRIES, REF_RE, SEMVER_RE, TENANT_RE, _full, _int, _need, _read, _refusal, _Refused,
-                          pin_origin_key, schedule_move_key)
+from .pinregistry import (COUNTRIES, REF_RE, SEMVER_RE, TENANT_RE, _full, _history, _int, _need, _read, _refusal,
+                          _Refused, pin_origin_key, schedule_move_key)
 from .scheduler import STEP_UP_SECONDS, _secs
 
 
@@ -96,19 +96,6 @@ def _no_forward_schedule(schedules, country, leaves) -> None:
     open_id = _read(schedules.open_schedule, country)
     code = None if open_id is None else _read(lambda: open_schedule_refusal(schedules.get_schedule(open_id), leaves))
     _need(code is None, code)
-
-
-def _history(store, pin) -> list:
-    """Every pin the company has had in this market, oldest first, up to `pin`, the current one. One that cannot be
-    read, has a gap, holds a pin of another company, market or pack, or ends elsewhere refuses. A draft may be of
-    another pack: it counts for nothing here."""
-    pins = _read(store.pin_history, pin["tenantId"], pin["countryCode"])
-    _need(isinstance(pins, list) and all(isinstance(p, dict) for p in pins)
-          and [(p.get("tenantId"), p.get("countryCode"), p.get("pinSeq")) for p in pins] == [
-              (pin["tenantId"], pin["countryCode"], n) for n in range(1, pin["pinSeq"] + 1)]
-          and all(p.get("packId") == pin["packId"] for p in pins if p.get("source") != "repo")
-          and pins[-1] == pin, "registry_unavailable")
-    return pins
 
 
 def _was_live(history, entry) -> None:

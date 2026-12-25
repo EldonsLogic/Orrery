@@ -55,8 +55,8 @@ class FirstPins:
     def _first_version(self, row, record=lambda code, ref: None) -> tuple:
         """(newest index, schedule, what `_checked` returns) of the company's first version, from the first schedule that
         passes every check: the market's last completed one that names the company's cohort, else the open one that waits
-        for this company. So a completed schedule that gives nothing any more (its accountant has left, or the company's
-        settings do not fit its version) never keeps a new schedule from serving the company. When neither does, the
+        for this company. So a completed schedule that gives nothing any more (its approval no longer counts, or the
+        company's settings do not fit its version) never keeps a new schedule from serving the company. When neither does, the
         first reason is the answer."""
         idx, codes = self.reg._index(row["countryCode"]), []
         for s in self._schedules(row):

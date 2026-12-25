@@ -82,6 +82,19 @@ def _row_ok(row, tenant_id, country) -> bool:
             and ("pinSeq" not in row or _int(row["pinSeq"])))
 
 
+def _history(store, pin) -> list:
+    """Every pin the company has had in this market, oldest first, up to `pin`, the current one. One that cannot be
+    read, has a gap, holds a pin of another company, market or pack, or ends elsewhere refuses. A draft may be of
+    another pack: it counts for nothing here."""
+    pins = _read(store.pin_history, pin["tenantId"], pin["countryCode"])
+    _need(isinstance(pins, list) and all(isinstance(p, dict) for p in pins)
+          and [(p.get("tenantId"), p.get("countryCode"), p.get("pinSeq")) for p in pins] == [
+              (pin["tenantId"], pin["countryCode"], n) for n in range(1, pin["pinSeq"] + 1)]
+          and all(p.get("packId") == pin["packId"] for p in pins if p.get("source") != "repo")
+          and pins[-1] == pin, "registry_unavailable")
+    return pins
+
+
 def schedule_move_key(schedule_ref, tenant_id, country) -> str:
     """The key of the registry's own record of the last forward move one schedule made for one tenant and market."""
     return digest(canonical({"op": "schedule_move", "schedule": schedule_ref, "tenantId": tenant_id,
@@ -147,6 +160,25 @@ class PinRegistry:
             if pin is not None and (pin["source"], pin["version"], pin.get("contentDigest")) == (
                     "store", version, content_digest):
                 out.append(r["tenantId"])
+        return out
+
+    def first_pins(self, country, version, content_digest, publish_id, approval):
+        """{company: `changedAt`} of the companies whose first signed pin was written here for exactly this version, content,
+        publish and approval, and is still the current one; None when a company of the market ever had another signed
+        version or content. The canary test of a market's first version rests on it (ADR-0152, question A), so the proof
+        is the pin and its history, never the schedule record. What does not fit together raises."""
+        out = {}
+        for r in self.store.list_rows(country):
+            if not (isinstance(r, dict) and _row_ok(r, r.get("tenantId"), country)):
+                raise ValueError("registry row not valid")
+            pin = self._pin(r)
+            had = _history(self.store, pin) if pin else self.store.pin_history(r["tenantId"], country)
+            signed = [p for p in had if p["source"] != "repo"]
+            if any((p["version"], p["contentDigest"]) != (version, content_digest) for p in signed):
+                return None
+            if signed == [pin] and (pin["changeKind"], pin["publishId"], pin["approval"]) == (
+                    "initial", publish_id, approval):
+                out[r["tenantId"]] = pin["changedAt"]
         return out
 
     def current_version(self, tenant_id, country):
@@ -592,10 +624,11 @@ class PinRegistry:
 
     def set_row(self, request_id, *, tenant_id, country, site_class, cohort, actor, schedule_ref=None) -> dict:
         """Write a tenant's registry row (site class and cohort). A cohort change, or a first `canary` row, needs
-        the CMP-038 schedule ref; a production row never leaves production; only staff change the site class; moving a
-        row to production needs a current store pin, and a company never gets a production row while it is on a draft in
-        another market. Those two refusals can pass later, so they name the market (`countryCodes`) and what helps there
-        (`ways`). The pin itself is never set here."""
+        the CMP-038 schedule ref; only a founder makes a company a canary company, because its first pin can be the test
+        of a market's first version (ADR-0152); a production row never leaves production; only staff change the site
+        class; moving a row to production needs a current store pin, and a company never gets a production row while it
+        is on a draft in another market. Those two refusals can pass later, so they name the market (`countryCodes`) and
+        what helps there (`ways`). The pin itself is never set here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and site_class in SITE_CLASSES and cohort in COHORTS
@@ -613,6 +646,8 @@ class PinRegistry:
                     pin = self._pin(prior) if site_class == "production" else {"source": "store"}
                     if pin is None or pin["source"] != "store":
                         raise _Refused("unsigned_repo_pack", permanent=False, countryCodes=[country], ways=["first_pin"])
+            if cohort == "canary" and (prior is None or prior["cohort"] != "canary"):
+                _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
             if site_class == "production" and (prior is None or prior["siteClass"] != "production"):
                 drafts = [r["countryCode"] for r in self._other_rows(tenant_id, country) if _read(self._on_repo_pin, r)]
                 if drafts:

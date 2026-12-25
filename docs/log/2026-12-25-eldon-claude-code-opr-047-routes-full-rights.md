@@ -27,5 +27,12 @@ Results are in the PR.
 ## Tokens or cost
 Unknown.
 
+## After the first review (different model, 1 High)
+- A role gives a right to a figure only if it may also read every record type the figure counts. Each metric names them (`MetricDef.records`); a metric that names none, or a setup without the record type, gives no figure. One role has to hold everything. The check stays in `metrics/rights.py`; the ways hand the metric service the person with what each role may read.
+- A person whose roles open no figure gets one answer everywhere: empty lists, `RPT-005`, `DEP-001`, `metric_permission_denied`, and `RPT-011` in the chat. A person with some figures gets, for the others, the answer for something that does not exist.
+- The home of a department names only the roles that open its figures.
+- The demo host and the test setups hold the read rights on invoices, credit notes and payments. `test_metric_tool.py` and `test_metric_host.py` use the full trading setup, because the small example has no credit notes.
+- The OPR-047 row joins main's longer text and the condition of the switch-on.
+
 ## Next step
 Security review by a different model and Eldon's line-by-line read. #1101 changes the same function of the routes and the version of the same contract; the PR that merges second joins them.

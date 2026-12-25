@@ -9,6 +9,7 @@ import pytest
 
 from metrics import MetricService, default_registry
 from metrics.registry import MetricDef, invoice_count
+from readroutes import SlotPool
 from rr_support import AR_REPORT, HOST, OTHER_HOST, REPORT, FailingStore, audit_events, call, inv
 
 RUN = "/v1/reports/run"
@@ -155,7 +156,8 @@ def test_a_full_list_is_not_reported_as_cut(make_deps, world):
 def allow_list_registry():
     reg = default_registry()
     reg["sales.secret_count"] = MetricDef("sales.secret_count", "metrics.sales.secret_count", "count", "month",
-                                          ("document.issued",), (), frozenset({"owner"}), invoice_count)
+                                          ("document.issued",), (), frozenset({"owner"}), invoice_count,
+                                          ("sales_invoice",))
     return reg
 
 
@@ -486,15 +488,15 @@ def test_no_answer_names_the_engine(make_deps):
 
 # ---- review fixes (PR 803): unexpected failure after a verified session, closed display values ---------------------
 
-class NoRolesMetrics(MetricService):
-    """A registry definition that lacks `roles`: the department home hits an unexpected KeyError."""
+class BrokenSlots(SlotPool):
+    """The department home hits an unexpected KeyError after it has read the setup and the metrics."""
 
-    def definition(self, principal, metric_id):
-        return {k: v for k, v in super().definition(principal, metric_id).items() if k != "roles"}
+    def submit(self, tenant_id, fn):
+        raise KeyError("150.55")
 
 
 def test_unexpected_failure_after_verified_session_is_audited_as_refused_other_with_no_data(make_deps, world):
-    deps = make_deps(metrics=NoRolesMetrics(default_registry(), world.load))
+    deps = make_deps(slots=BrokenSlots(per_tenant=4, process=16))
     res = call(deps, path="/v1/departments/sales")
     assert (res.status, body(res)) == (500, {"code": "other"})
     events = audit_events(deps)
@@ -507,7 +509,7 @@ def test_unexpected_failure_after_verified_session_is_audited_as_refused_other_w
 
 
 def test_unexpected_failure_with_audit_down_still_answers_a_plain_refusal(make_deps, world):
-    deps = make_deps(metrics=NoRolesMetrics(default_registry(), world.load), audit=FailingStore())
+    deps = make_deps(slots=BrokenSlots(per_tenant=4, process=16), audit=FailingStore())
     res = call(deps, path="/v1/departments/sales")
     assert (res.status, body(res)) == (500, {"code": "other"})
     assert deps.counter.total("/v1/departments/{id}", "audit_failed") == 1

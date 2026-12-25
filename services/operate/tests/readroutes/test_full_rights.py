@@ -1,14 +1,15 @@
-"""OPR-047 (ADR-0126 item 17): a figure covers the whole company, so every way to one gives it only to a person whose
-roles cover the whole company and hide nothing, as the live setup says at that moment. The ways: the four routes,
-`metric.query` and a report run from the chat. All of them ask the same check (`metrics/rights.py`)."""
+"""OPR-047 (ADR-0126 item 17): a figure covers the whole company, so every way to one gives it only to a person who has
+a role that covers the whole company and may read every record type the figure counts, and from whom nothing is hidden,
+as the live setup says at that moment. The ways: the four routes, `metric.query` and a report run from the chat. All of
+them ask the same check (`metrics/rights.py`)."""
 import copy
 import json
-from dataclasses import fields
+from dataclasses import fields, replace
 
 import pytest
-from rr_support import AR_REPORT, NOW, READ_INVOICES, REPORT, SETUP, audit_events, call
+from rr_support import AR_REPORT, NOW, READS, REPORT, SETUP, audit_events, call, inv
 
-from metrics import Principal
+from metrics import MetricService, Principal, default_registry
 from readroutes import Dependencies, Session
 from reports import ReportError
 from reports.run import SavedReports
@@ -18,10 +19,14 @@ from runtime.metric_tool import MetricToolPort
 RUN = {"report_id": "monthly_sales", "period": "2026-11", "as_of": "2026-11-21"}
 REVENUE = {"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}
 COMPANY = {"type": "company"}
-HIDES = [{**READ_INVOICES[0], "hiddenFields": ["total"]}]
+HIDES = [{**READS[0], "hiddenFields": ["total"]}, *READS[1:]]
 
 
-def role(rid, scope=COMPANY, permissions=READ_INVOICES, **more):
+def reads(*records):
+    return [p for p in READS if p["entity"] in records]
+
+
+def role(rid, scope=COMPANY, permissions=READS, **more):
     return {"id": rid, "scope": scope, "permissions": permissions, **more}
 
 
@@ -39,6 +44,11 @@ class Ways:
     def run(self, **over):
         res = call(self.deps, "POST", "/v1/reports/run", who="tok", body=json.dumps({**RUN, **over}).encode())
         return res.status, json.loads(res.body)
+
+    def home(self, dept):
+        """The ids of the figures of a department's home, and the roles it names."""
+        body = self.get(f"/v1/departments/{dept}")[1]
+        return [f["metric_id"] for f in body["figures"]], body["visibleToRoles"]
 
     def tool(self, args=REVENUE):
         return MetricToolPort(self.deps.metrics, blueprint=self.deps.blueprint).call(
@@ -107,12 +117,100 @@ def test_what_one_role_hides_stays_hidden_from_the_person_with_two(make_deps, wo
 def test_a_wide_role_does_not_widen_the_role_that_reads_the_figure(make_deps, world):
     """The manager covers the company and reads no figure; the accountant reads them and covers one branch."""
     world.setup["t_acme"]["roles"] = [role("manager"), role("accountant", {"type": "branch", "values": ["riyadh"]})]
-    both = Ways(make_deps, world, {"manager", "accountant"})
-    assert both.get("/v1/reports") == (200, {"reports": []}) and both.run() == (403, {"code": "RPT-005"})
-    assert both.get("/v1/departments") == (200, {"departments": []})
-    assert both.get("/v1/departments/sales") == (403, {"code": "DEP-001"})
-    assert both.tool().error["domain"]["code"] == "metric_unknown" and both.chat_run() == "RPT-005"
-    assert world.loads == 0
+    Ways(make_deps, world, {"manager", "accountant"}).no_figure()
+
+
+# ---- what a role may read --------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("permissions", [
+    [], reads("credit_note", "payment"), [{**READS[0], "actions": ["create"]}, *READS[1:]],
+    [{**READS[0], "actions": "read"}, *READS[1:]]])
+def test_a_role_that_may_not_read_invoices(make_deps, world, permissions):
+    """Every figure of today counts invoices. The metric names this role, and it covers the whole company."""
+    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=permissions)
+    Ways(make_deps, world, {"accountant"}).no_figure()
+    assert Ways(make_deps, world, {"owner"}).tool().result["value"] == "150.55"  # the others go on
+
+
+@pytest.mark.parametrize("rest", ["manager", "owner"])
+def test_two_roles_do_not_make_one_right(make_deps, world, rest):
+    """The accountant may read no invoice; the other role may, and is not named by the metric or covers one branch."""
+    other = role(rest) if rest == "manager" else role(rest, {"type": "branch", "values": ["riyadh"]})
+    world.setup["t_acme"]["roles"] = [other, role("accountant", permissions=reads("credit_note", "payment"))]
+    Ways(make_deps, world, {rest, "accountant"}).no_figure()
+
+
+UNKNOWN = {"metric": "no.such"}
+
+
+@pytest.mark.parametrize("roles", [
+    [role("accountant", permissions=reads("sales_invoice"))],
+    [role("owner", permissions=reads("sales_invoice")),
+     role("accountant", permissions=reads("credit_note", "payment"))]])
+def test_only_the_figures_whose_records_one_role_may_read(make_deps, world, roles):
+    """With invoices alone: how many there are, and no total, which credit notes lower. A second role that reads the
+    rest adds nothing. What is closed answers like what does not exist."""
+    world.setup["t_acme"]["roles"] = roles
+    ways = Ways(make_deps, world, {r["id"] for r in roles})
+    assert ways.get("/v1/reports") == (200, {"reports": []}) and ways.run() == (403, {"code": "RPT-005"})
+    assert ways.get("/v1/departments") == (200, {"departments": ["sales"]})
+    assert ways.get("/v1/departments/accounting") == (403, {"code": "DEP-001"})
+    asks = (UNKNOWN, REVENUE, {**REVENUE, "metric": "sales.revenue_net"},
+            {"metric": "finance.receivables_outstanding", "as_of": "2026-11-21", "currency": "SAR"})
+    first, *others = [dict(ways.tool(a).error, correlation_id=None) for a in asks]
+    assert first["domain"]["code"] == "metric_unknown" and others == [first] * 3
+    assert ways.chat_run() == "RPT-004" and world.loads == 0
+    assert ways.home("sales") == (["sales.order_count"], [roles[0]["id"]])
+    assert ways.tool({"metric": "sales.order_count", "period": "2026-11"}).result["value"] == 2
+
+
+def test_what_is_owed_counts_payments_too(make_deps, world):
+    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=reads("sales_invoice", "credit_note"))
+    ways = Ways(make_deps, world, {"accountant"})
+    assert ways.run()[0] == 200 and ways.get("/v1/departments") == (200, {"departments": ["sales"]})
+    assert ways.run(report_id="receivables") == (403, {"code": "RPT-005"}) and ways.chat_run("receivables") == "RPT-004"
+
+
+@pytest.mark.parametrize("gone", ["sales_invoice", "credit_note"])
+def test_a_setup_without_a_record_type_gives_no_figure_that_counts_it(make_deps, world, gone):
+    setup = world.setup["t_acme"]
+    setup["entities"] = [e for e in setup["entities"] if e["id"] != gone]
+    setup["roles"] = [role("owner", permissions=[p for p in READS if p["entity"] != gone])]
+    owner = Ways(make_deps, world, {"owner"})
+    if gone == "sales_invoice":
+        owner.no_figure()
+    assert owner.run() == (403, {"code": "RPT-005"}) and owner.tool().result is None and world.loads == 0
+
+
+def test_a_role_that_gives_no_right_is_not_named_on_the_home(make_deps, world):
+    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=[])
+    both = Ways(make_deps, world, {"owner", "accountant"})
+    assert both.home("sales")[1] == both.home("accounting")[1] == ["owner"] and both.run()[0] == 200
+
+
+def note(seq):
+    e = inv(seq, total="20.00")
+    return {**e, "data": {**e["data"], "document_type": "credit_note"}}
+
+
+ONE_MORE = {"sales_invoice": inv(9), "credit_note": note(9),
+            "payment": {**inv(9), "type": "payment.created", "data": {"currency": "SAR", "amount": "5.00"}}}
+
+
+@pytest.mark.parametrize("metric", default_registry().values(), ids=lambda m: m.id)
+def test_every_metric_names_exactly_the_records_that_change_its_figure(metric):
+    """A new metric that names none, or counts records it does not name, turns this red."""
+    params = {"period": "2026-11"} if metric.grain == "month" else {"as_of": "2026-11-21"}
+    params.update({"currency": "SAR"} if metric.unit == "money" else {})
+
+    def value(*more):
+        service = MetricService(default_registry(), lambda t: [inv(1), *more])
+        return service.get(Principal("t_acme", "u_1", metric.roles), metric.id, params)["value"]
+    assert metric.records and set(metric.records) == {r for r, e in ONE_MORE.items() if value(e) != value()}
+
+
+def test_a_metric_that_names_no_records_gives_no_figure(make_deps, world):
+    registry = {k: replace(m, records=()) for k, m in default_registry().items()}
+    Ways(make_deps, world, {"owner"}, metrics=MetricService(registry, world.load)).no_figure()
 
 
 @pytest.mark.parametrize("roles,in_chat", [((), "RPT-005"), (("ghost",), "RPT-005"), (("owner", "ghost"), "RPT-011")])
@@ -191,10 +289,11 @@ def test_a_report_limited_to_a_branch_asks_for_the_same_right(make_deps, world):
 
 
 # ---- what a refusal tells ------------------------------------------------------------------------------------------
-def test_a_refusal_is_the_same_for_what_exists_and_what_does_not(make_deps, world):
+@pytest.mark.parametrize("permissions", [HIDES, []])
+def test_a_refusal_is_the_same_for_what_exists_and_what_does_not(make_deps, world, permissions):
     asked = []
     ways = Ways(make_deps, world, {"accountant"}, reports=lambda t: asked.append(t) or [REPORT, AR_REPORT])
-    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=HIDES)
+    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=permissions)
     assert ways.run() == ways.run(report_id="receivables") == ways.run(report_id="no_such_report")
     assert ways.get("/v1/departments/sales") == ways.get("/v1/departments/inventory")
     asks = (REVENUE, {**REVENUE, "branch_id": "riyadh"}, {"metric": "no.such"}, {"metric": 7}, {})
@@ -203,8 +302,9 @@ def test_a_refusal_is_the_same_for_what_exists_and_what_does_not(make_deps, worl
     assert asked == []  # the reports were not looked at
 
 
-def test_a_refusal_is_audited_like_every_other_one(make_deps, world):
-    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=HIDES)
+@pytest.mark.parametrize("permissions", [HIDES, []])
+def test_a_refusal_is_audited_like_every_other_one(make_deps, world, permissions):
+    world.setup["t_acme"]["roles"][1] = role("accountant", permissions=permissions)
     limited = Ways(make_deps, world, {"accountant"})
     limited.run()
     limited.get("/v1/departments/sales")

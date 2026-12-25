@@ -15,16 +15,22 @@ Seven parts of Seshna stay off for real customers and real data until a person f
 | Payroll | Wrong pay or deductions | The staff and salary pack is marked "certified" (`core.hrms_skeleton`) | outside security expert and qualified accountant | none |
 | E-invoicing | The tax office refuses our invoices | The Saudi e-invoice pack is marked "certified" (`compliance.zatca_sa`) | outside security expert and qualified accountant | none |
 
-**Every switch in this table is off.** An automatic test compares this page with the code on every change, and stops the change if a switch is on without its check on record.
+**Every switch in this table is off today.** An automatic test compares this page with the code on every change. It turns red when a switch is on and its check is not on record.
 
-**What "none" means.** For the first three parts there is no switch in the code. The test counts them as not allowed for real customers: until all three have their check on record, every other switch on this page must stay off too.
+**The worst that can happen:** code reaches the product that no person has read, and it holds a fault that both models missed.
 
-**To switch a part on**, each person named in "Who must check it" gives a result. It goes into this folder as `outside-check-<part>-<number>.md`, with who, role, date, what was checked, at which version of the code, "passed", and the yes of both founders. Then this page names that file.
+**What "none" means.** The first three parts have no switch in the code. So the test counts them as not allowed for real customers: until all three have their check on record, every other switch on this page must stay off too.
+
+**To switch something on**, each person named in "Who must check it" gives a result, and so does the security expert for the first three parts. A result says who checked, when, what and which version, and that it passed. It counts only for the versions it names. Both founders add their yes. Then this page names the result.
+
+**The test can be got round**
+- By an administrator who merges past it, or by someone who changes the automatic steps that run it.
+- By code written to go round a switch.
+- By a false line. The test cannot tell whether a founder really read something, or whether an outside check was good.
 
 **What the test cannot see**
-- A setting changed by hand on a server, or a real customer let in there. No switch in the code prevents that today.
-- An ordinary invoice that a person posts: the accounting engine books it, and no switch on this page stops it.
-- Whether a check was good, or whether the person exists. It only sees that a complete record is there.
-- A small change made after a check. A new version needs a new check, and people have to notice.
+- A setting changed by hand on a server, or a real customer let in there. Nothing in the code prevents that today.
+- An ordinary invoice that a person posts. The accounting engine books it, and no switch on this page stops it.
+- A change made after a check when the version number stays the same.
 
 **Changing this page, the test or a result** needs a founder's own read, with name and date.

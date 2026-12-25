@@ -20,7 +20,7 @@ A PR is Tier 3 when it touches the rigid zone or security (ADR-0035): tax, e-inv
 
 ## Phase 1: walkthrough (read-only, post nothing)
 - Run in a fresh session on the strongest model that passes the gate. Read the whole diff.
-- For rigid-zone code, item H00 is the ADR-0031 gate: official vector with its URL and access date next to every test that claims conformance; a named line-by-line reviewer recorded in the PR (from the merge of ADR-0164: the reviews and the approval of its point 1); accountant review of tax and payroll maths before Phase 2 of the product plan; model and prompt logged. A missing item is a Blocker finding.
+- For rigid-zone code, item H00 is the ADR-0031 gate: official vector with its URL and access date next to every test that claims conformance; a named line-by-line reviewer recorded in the PR (from the merge of ADR-0164: the reviews, the approval and the founders' decision of its points 1 and 3); accountant review of tax and payroll maths before Phase 2 of the product plan; model and prompt logged. A missing item is a Blocker finding.
 - For auth, tenancy, contracts or compliance changes, also check RULES 42 (an ADR and a security review) and apply the security-reviewer checklist.
 - Cover every changed hunk, none omitted, with stable IDs `H01`, `H02`, and so on. Write the file as you go, one file group at a time; for a large diff, split the work across child sessions with a scoped brief, allowed paths, no git and the result written to a file ([delegation-playbook.md](delegation-playbook.md)), and merge their files.
 - Each item has: ID and rating; where (`path:start-end` and a permalink pinned to the head SHA); the changed lines (at most 12; a longer logic hunk is split into several items, each with its own range and permalink, never truncated); what it does and why it matters in plain words; the rules touched (RULES n, ADR-n, or none); 2 to 4 options with option 1 `(Recommended)`; the severity a change request would carry; and `UNVERIFIED` on anything not confirmed from repo code.
@@ -48,7 +48,7 @@ A PR is Tier 3 when it touches the rigid zone or security (ADR-0035): tax, e-inv
 - A verifier on a different model than the fixer checks the fix diff against every row of `decisions.jsonl`, runs the tests (rigid-zone vector tests always), and reports pass or fail.
 
 ## Phase 5: review the fix
-- The founder reviews only the hunks the fix changed, with the same walkthrough, with new IDs. A verifier's pass does not replace this: ADR-0031 asks for a human line-by-line review of the code that merges. From the merge of ADR-0164, the verifier's pass and the other side's approval of the final head are enough.
+- The founder reviews only the hunks the fix changed, with the same walkthrough, with new IDs. A verifier's pass does not replace this: ADR-0031 asks for a human line-by-line review of the code that merges. From the merge of ADR-0164, the verifier's pass takes the place of that read; the PR then merges on points 1 and 3 of that record.
 - At most two review rounds per PR (ADR-0035). After the second, the founders settle it in one message and record the outcome in the PR.
 
 ## Tool notes (T3 Code; optional, not required by the repo)

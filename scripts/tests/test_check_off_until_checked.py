@@ -19,6 +19,9 @@ KEYS = "components/compliance/country_pack/trusted_publish_keys.production.json"
 ZATCA = "components/compliance/zatca_sa/manifest.json"
 VAT_REPORT = "services/blueprint/library/reports/reports.vat_summary.json"
 OPENING = "apps/engine/change_engine/change_engine/importer/live_store.py"
+REGISTRY = "services/blueprint/registry/registry.py"
+ENGINE = "apps/engine/change_engine/change_engine/adapter/engine.py"
+FLOW, MAIN_GUARD = ".github/workflows/off-until-checked.yml", ".github/workflows/main-guard.yml"
 EXPERT, ACCOUNTANT = "outside security expert", "qualified accountant"
 
 
@@ -33,10 +36,11 @@ def commit(root, message="x"):
     return git(root, "rev-parse", "HEAD")
 
 
-@pytest.fixture
-def root(tmp_path):
-    files = {c.LIST, c.SCRIPT, SELF, c.CI, c.MAIN_GUARD, "scripts/lanes.json", KEYS, OPENING, VAT_REPORT,
-             *(path for path, _ in c.LOCKS)}
+@pytest.fixture(scope="session")
+def small_copy(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("small") / "copy"
+    files = {c.LIST, c.SCRIPT, SELF, c.CI, FLOW, MAIN_GUARD, "scripts/lanes.json", KEYS, OPENING, VAT_REPORT,
+             ".github/workflows/tests.yml", *(path for path, _ in c.LOCKS)}
     files |= {p.relative_to(REPO).as_posix() for n in ("pack.json", "manifest.json")
               for p in (REPO / "components").rglob(n) if "tests" not in p.parts}
     for f in files:
@@ -45,6 +49,22 @@ def root(tmp_path):
     git(tmp_path, "init", "-q", "-b", "main")
     commit(tmp_path)
     return tmp_path
+
+
+@pytest.fixture
+def root(small_copy, tmp_path):
+    shutil.copytree(small_copy, tmp_path / "copy", symlinks=True)
+    return tmp_path / "copy"
+
+
+def problems(root):
+    """What the check says about the files as they are now: it reads commits, so they are committed first."""
+    commit(root)
+    return c.problems(c.Tree(root, "HEAD"), ["HEAD"])
+
+
+def guard(root, base, head="HEAD"):
+    return c.guard(c.Tree(root, base), c.Tree(root, head))
 
 
 def edit(root, path, old, new, count=1):
@@ -64,12 +84,12 @@ def set_json(root, path, value, *keys):
 
 def claim(root, part, number=1, **changes):
     """Write a complete record for `part` and name it in the list."""
-    lines = {"Part": part, "Checked by": "Example Security Ltd", "Role": EXPERT, "Date": "2026-12-20",
+    lines = {"Part": part, "Checked by": "Example Security Ltd", "Role": EXPERT, "Date": "2026-12-25",
              "What was checked": "the whole part", "Commit": git(root, "rev-parse", "HEAD"), "Result": "passed",
-             "Switches": "none"} | changes
+             "Switches": "`country-pack:eg/0.1.0`"} | changes
     founders = lines.pop("founders", ("eldon", "partner"))
     text = "# Outside check\n\n" + "".join(f"- {k}: {v}\n" for k, v in lines.items() if v is not None)
-    text += "".join(f"- Founder yes: {f} (chat, 2026-12-21)\n" for f in founders)
+    text += "".join(f"- Founder yes: {f} (chat, 2026-12-25)\n" for f in founders)
     name = f"outside-check-{c.slug(part)}-{number}.md"
     (root / c.RECORDS / name).write_text(text, encoding="utf-8")
     rows = (root / c.LIST).read_text(encoding="utf-8").splitlines()
@@ -81,18 +101,18 @@ def claim(root, part, number=1, **changes):
 
 
 def says(root, *words):
-    found = c.problems(root)
+    found = problems(root)
     assert any(all(w in p for w in words) for p in found), found
 
 
 # --- the repository and the list --------------------------------------------------------------------------------------
 
 def test_the_repository_as_it_stands_passes():
-    assert c.problems(REPO) == []
+    assert c.problems(c.Tree(REPO, "HEAD"), ["HEAD"]) == []
 
 
 def test_the_small_copy_passes(root):
-    assert c.problems(root) == []
+    assert problems(root) == []
 
 
 def test_a_missing_list_fails(root):
@@ -146,24 +166,92 @@ def test_opening_balances_switched_on(root):
     "LIVE_POSTING_ALLOWED = False\nLIVE_POSTING_ALLOWED = True",
     "LIVE_POSTING_ALLOWED: bool = 1",
     "LIVE_POSTING_ALLOWED = 0",
-    'LIVE_POSTING_ALLOWED = False\nglobals()["LIVE_POSTING_ALLOWED"] = True',
 ])
 def test_opening_balances_must_be_one_plain_false(root, new):
     edit(root, OPENING, "LIVE_POSTING_ALLOWED = False", new)
     says(root, "opening-balances", "is on")
 
 
-@pytest.mark.parametrize("line", ["live_store.LIVE_POSTING_ALLOWED = True",
-                                  'setattr(live_store, "LIVE_POSTING_ALLOWED", True)'])
-def test_opening_balances_switched_on_from_another_file(root, line):
-    (root / "apps/engine/other.py").write_text(line + "\n", encoding="utf-8")
-    says(root, "opening-balances", "is on")
+BENT = [
+    "live_store.LIVE_POSTING_ALLOWED = True", 'setattr(live_store, "LIVE_POSTING_ALLOWED", True)',
+    "from .flags import ON as LIVE_POSTING_ALLOWED", "vars(live_store).update(LIVE_POSTING_ALLOWED=True)",
+    'globals()["LIVE_POSTING_ALLOWED"] = True', "def LIVE_POSTING_ALLOWED(): return 1", 'exec("LIVE_POSTING_ALLOWED = 1", vars(live_store))',
+    'registry.ELIGIBLE_LEVELS["production"] = ("tested",)', 'ELIGIBLE_LEVELS.update(production=("tested",))',
+    "Registry._ELIGIBLE_LEVELS = {}", "from .registry import ELIGIBLE_LEVELS as levels", "levels = ELIGIBLE_LEVELS",
+    'loader.PRODUCTION_STATUSES |= {"tested"}', "change(uae._PRODUCTION_STATUSES)", "del live_store.LIVE_POSTING_ALLOWED",
+]
+
+
+@pytest.mark.parametrize("line", BENT)
+@pytest.mark.parametrize("path", ["services/other.py", OPENING, REGISTRY])
+def test_a_switch_or_lock_changed_a_second_time(root, path, line):
+    old = (root / path).read_text(encoding="utf-8") if (root / path).exists() else ""
+    (root / path).write_text(f"{old}\n{line}\n", encoding="utf-8")
+    says(root, path, "is used for more than a question")
+
+
+def test_a_star_import_over_a_switch(root):
+    with (root / OPENING).open("a", encoding="utf-8") as f:
+        f.write("\nfrom .flags import *\n")
+    says(root, OPENING, "is used for more than a question")
+
+
+@pytest.mark.parametrize("line", ["from .live_store import LIVE_POSTING_ALLOWED", "if LIVE_POSTING_ALLOWED:\n    pass",
+                                  'ok = "tested" in ELIGIBLE_LEVELS.get("production")', '__all__ = ["ELIGIBLE_LEVELS"]',
+                                  'x = level not in loader.PRODUCTION_STATUSES', '"""LIVE_POSTING_ALLOWED stays off."""'])
+def test_a_plain_question_about_a_switch_is_fine(root, line):
+    (root / "services/other.py").write_text(line + "\n", encoding="utf-8")
+    assert problems(root) == []
+
+
+def test_a_file_with_a_switch_that_cannot_be_parsed_fails(root):
+    (root / "services/other.py").write_text("LIVE_POSTING_ALLOWED = = 1\n", encoding="utf-8")
+    says(root, "services/other.py", "cannot be read")
+
+
+@pytest.mark.parametrize("path, line", [
+    ("infra/compose.yml", "      CHANGE_ENGINE_ENV: test"), ("infra/compose.yml", "      CHANGE_ENGINE_ENV: dev # production"),
+    ("infra/Dockerfile", "ENV CHANGE_ENGINE_ENV test"), ("infra/pod.yml", "- name: CHANGE_ENGINE_ENV\n  value: test"),
+    ("infra/run.py", 'os.environ["CHANGE_ENGINE_ENV"] = "test"'), ("infra/run.py", 'env = {"CHANGE_ENGINE_ENV": "dev"}'),
+    ("infra/run.py", 'args = ["-e", "CHANGE_ENGINE_ENV=test"]'), ("infra/run.py", "os.environ.setdefault(ENGINE_ENV_VAR, 'dev')"),
+    (".github/workflows/tests.yml", "          CHANGE_ENGINE_ENV: test")])
+def test_a_server_set_up_as_a_test_machine(root, path, line):
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    with (root / path).open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+    says(root, path, "test machine")
+
+
+@pytest.mark.parametrize("path, line", [("infra/compose.yml", "      CHANGE_ENGINE_ENV: production"),
+                                        ("infra/README.md", "Set `CHANGE_ENGINE_ENV: test` for tests."),
+                                        ("infra/run.py", 'env = os.environ.get("CHANGE_ENGINE_ENV", "")')])
+def test_a_server_set_up_as_a_real_one_is_fine(root, path, line):
+    (root / "infra").mkdir()
+    (root / path).write_text(line + "\n", encoding="utf-8")
+    assert problems(root) == []
+
+
+@pytest.mark.parametrize("link, target", [
+    ("components/compliance/country_pack/packs/eg/0.2.0", "../../../../../elsewhere"),
+    (PACK, "../../../../../../elsewhere/pack.json"), ("services/blueprint/library/more", "../../../elsewhere")])
+def test_a_link_in_place_of_a_pack_or_component(root, link, target):
+    if (root / link).exists():
+        (root / link).unlink()
+    (root / link).symlink_to(target)
+    says(root, link, "link")
+
+
+def test_a_country_pack_in_another_folder_is_seen(root):
+    new = "infra/image/country_pack/packs/eg/0.1.0"
+    shutil.copytree(root / PACK.rsplit("/", 1)[0], root / new)
+    set_json(root, f"{new}/pack.json", "certified", "status")
+    says(root, f"country-pack:{new}", "is on")
 
 
 def test_opening_balances_switched_on_in_a_test_does_not_count(root):
     (root / "apps/engine/tests").mkdir()
     (root / "apps/engine/tests/test_x.py").write_text("live.LIVE_POSTING_ALLOWED = True\n", encoding="utf-8")
-    assert c.problems(root) == []
+    assert problems(root) == []
 
 
 @pytest.mark.parametrize("value", ["certified", "regulated", "something new", None])
@@ -201,7 +289,7 @@ def test_a_money_component_no_part_names(root):
 
 def test_a_component_away_from_money_may_be_certified(root):
     set_json(root, "components/core/trading_ar/manifest.json", "certified", "certification", "level")
-    assert c.problems(root) == []
+    assert problems(root) == []
 
 
 @pytest.mark.parametrize("path", [KEYS, ZATCA, OPENING])
@@ -219,18 +307,36 @@ def test_no_country_pack_found_fails(root):
 def test_a_lock_that_lets_more_through_fails(root, path, name):
     text = (root / path).read_text(encoding="utf-8")
     start = text.index(f"{name} = ")
-    (root / path).write_text(text[:start] + text[start:].replace('"certified"', '"certified", "tested"')
-                             if name == "PRODUCTION_STATUSES" else
+    (root / path).write_text(text[:start] + text[start:].replace('"certified"', '"certified", "tested"', 1)
+                             if name.endswith("PRODUCTION_STATUSES") else
                              text[:start] + text[start:].replace('"production": (', '"production": ("tested", ', 1),
                              encoding="utf-8")
     says(root, path, name, "lets more through")
 
 
+def test_every_place_that_asks_for_the_certified_mark_is_a_lock():
+    found = subprocess.run(["git", "grep", "-l", "-E", r"""^_?[A-Z_]+ = .*["']certified["'], ["']regulated["']""", "--",
+                            "apps", "services", "components", ":!**/tests/**"], cwd=REPO, capture_output=True, text=True)
+    looked_at = {"services/blueprint/component_request/pipeline.py",  # what a drafted component is compared with
+                 "services/operate/toolapi/policy.py", "services/operate/toolapi/provenance.py"}  # lists of all levels
+    registry = {REGISTRY}  # written over several lines
+    assert set(found.stdout.split()) - looked_at | registry == {path for path, _ in c.LOCKS}
+
+
 # --- a switch that is on, with checks on record -----------------------------------------------------------------------
 
-def check_all_without_switch(root):
+def check_all_without_switch(root, **changes):
     for part in ("Sign-in", "Separation of customers", "Secrets"):
-        claim(root, part)
+        claim(root, part, **changes)
+
+
+def test_a_check_of_sign_in_counts_for_the_version_it_names(root):
+    check_all_without_switch(root, Switches="`country-pack:eg/0.0.9`")
+    for n, role in enumerate((EXPERT, ACCOUNTANT), 1):
+        claim(root, "Tax", n, Role=role)
+    set_json(root, PACK, "certified", "status")
+    for part in ("Sign-in", "Separation of customers", "Secrets"):
+        says(root, part, "no switch", "country-pack:eg/0.1.0")
 
 
 def test_a_switch_may_be_on_once_everything_is_on_record(root):
@@ -238,7 +344,7 @@ def test_a_switch_may_be_on_once_everything_is_on_record(root):
     for n, role in enumerate((EXPERT, ACCOUNTANT), 1):
         claim(root, "Tax", n, Role=role, Switches="`country-pack:eg/0.1.0`")
     set_json(root, PACK, "certified", "status")
-    assert c.problems(root) == []
+    assert problems(root) == []
 
 
 def test_a_part_without_a_switch_holds_every_other_switch(root):
@@ -269,7 +375,7 @@ def test_a_check_of_one_country_does_not_open_another(root):
 
 def test_a_complete_record_passes(root):
     claim(root, "Sign-in")
-    assert c.problems(root) == []
+    assert problems(root) == []
 
 
 @pytest.mark.parametrize("field", ["Part", "Checked by", "Role", "Date", "What was checked", "Commit", "Result",
@@ -283,6 +389,8 @@ def test_a_record_needs_every_line(root, field):
     ("Part", "Secrets"), ("Role", "founder"), ("Role", ACCOUNTANT), ("Date", "soon"), ("Date", "2199-01-01"),
     ("Commit", "abc1234"), ("Commit", "0" * 40), ("Result", "passed, two points open"),
     ("Checked by", "Eldon"), ("Checked by", "sayegh9"), ("Checked by", "Claude Opus 5.6"), ("Checked by", "<name>"),
+    ("Checked by", "Sam"), ("Checked by", "Internal team"), ("Checked by", "Seshna"), ("Date", "2026-12-24"),
+    ("Switches", "none"),
 ])
 def test_a_record_with_a_wrong_line_fails(root, field, value):
     claim(root, "Sign-in", **{field: value})
@@ -311,33 +419,23 @@ def test_a_record_needs_the_yes_of_both_founders(root, founders):
 
 # --- the wiring -------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("path, text", [
-    (c.CI, "python3 scripts/check_off_until_checked.py\n"), (c.CI, "--guard --base"),
-    (c.MAIN_GUARD, "python3 scripts/check_off_until_checked.py\n")])
-def test_the_check_runs_in_ci_and_after_every_merge(root, path, text):
-    edit(root, path, text, "true\n")
-    says(root, path, "no longer runs")
-
-
-@pytest.mark.parametrize("path", [c.CI, c.MAIN_GUARD])
-def test_a_change_that_takes_the_check_out_of_a_workflow_fails(root, path):
-    base = git(root, "rev-parse", "HEAD")
-    edit(root, path, "python3 scripts/check_off_until_checked.py\n", "true\n")
-    commit(root)
-    assert "no longer runs" in c.guard(root, base, "HEAD")[0]
-
-
-def test_a_branch_older_than_the_check_is_not_blamed(root):
-    edit(root, c.CI, "python3 scripts/check_off_until_checked.py\n", "true\n")
-    base = commit(root)
-    edit(root, "scripts/lanes.json", "{", "{ ")
-    commit(root)
-    assert c.guard(root, base, "HEAD") == []
+def test_the_check_is_wired_in():
+    """Main's copy judges every pull request; the required job and the run after a merge carry it too."""
+    flow, ci, after = ((REPO / p).read_text(encoding="utf-8") for p in (FLOW, c.CI, MAIN_GUARD))
+    assert "\n  pull_request_target:\n    types: [opened, synchronize, reopened, edited]\n" in flow
+    assert "\npermissions:\n  contents: read\n" in flow and "secrets." not in flow and "\n          ref: main\n" in flow
+    assert '\n          python3 scripts/check_off_until_checked.py --pr "$HEAD_SHA"\n' in flow
+    assert "\n  off-until-checked:\n" in flow and "    if:" not in flow and "continue-on-error" not in flow
+    job = c.guard_part(ci)
+    assert "\n          python3 scripts/check_off_until_checked.py\n" in job
+    assert '\n          python3 "$GUARD" --pr "$HEAD_SHA" --main origin/main\n' in job
+    assert "\n          python3 scripts/check_off_until_checked.py\n" in after
+    assert '\n          python3 "$GUARD" --guard --base "$BEFORE" --head "$AFTER"\n' in after
 
 
 # --- a change needs a founder's own read ------------------------------------------------------------------------------
 
-LOG = "docs/log/2026-12-26-eldon-x.md"
+LOG = "docs/log/2026-12-25-eldon-x.md"
 
 
 def change(root, path, log=None):
@@ -347,31 +445,62 @@ def change(root, path, log=None):
     if log is not None:
         commit(root)
         (root / "docs/log").mkdir(parents=True, exist_ok=True)
-        (root / LOG).write_text(log.replace("PRINT", c.fingerprint(root, "HEAD")), encoding="utf-8")
+        (root / LOG).write_text(log.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
     commit(root)
-    return c.guard(root, base, "HEAD")
+    return guard(root, base)
 
 
-READ = "# Log\n\nFounder read: eldon (chat with the coordinator, 2026-12-26, text PRINT)\n"
+READ = "# Log\n\nFounder read: eldon (chat with the coordinator, 2026-12-25, text PRINT)\n"
 
 
-@pytest.mark.parametrize("path", [c.LIST, c.SCRIPT, SELF, f"{c.RECORDS}/outside-check-tax-1.md"])
+@pytest.mark.parametrize("path", [c.LIST, c.SCRIPT, SELF, f"{c.RECORDS}/outside-check-tax-1.md", FLOW, MAIN_GUARD, c.CI])
 def test_a_change_without_a_founders_read_fails(root, path):
     assert "Founder read:" in change(root, path)[0]
 
 
-def test_removing_the_list_needs_a_read(root):
+@pytest.mark.parametrize("old, new", [
+    ("  pr-log-gate:\n", "  pr-log-gate:\n    continue-on-error: true\n"),
+    ("    if: github.event_name == 'pull_request'", "    if: false && github.event_name == 'pull_request'"),
+    ('          python3 "$GUARD"', '          GUARD=/dev/null\n          python3 "$GUARD"'),
+    ("permissions:\n", "defaults:\n  run:\n    shell: 'true {0}'\npermissions:\n"),
+    ("on:\n  pull_request:\n", "on:\n  workflow_dispatch:\n"),
+    ("  pr-log-gate:\n", '  "docs-gate2":\n    x: 1\n  pr-log-gate:\n')])
+def test_switching_the_steps_off_needs_a_read(root, old, new):
     base = git(root, "rev-parse", "HEAD")
-    git(root, "rm", "-q", c.LIST)
+    edit(root, c.CI, old, new)
     commit(root)
-    assert c.guard(root, base, "HEAD")
+    assert c.CI in guard(root, base)[0]
+
+
+@pytest.mark.parametrize("old, new", [("        run: python3 scripts/check_docs.py", "        run: python3 scripts/check_docs.py -v"),
+                                      ("  secret-scan:\n", "  another-job:\n    runs-on: x\n\n  secret-scan:\n")])
+def test_another_job_of_the_same_file_needs_no_read(root, old, new):
+    base = git(root, "rev-parse", "HEAD")
+    edit(root, c.CI, old, new)
+    commit(root)
+    assert guard(root, base) == []
+
+
+def test_a_look_alike_workflow_needs_a_read(root):
+    base = git(root, "rev-parse", "HEAD")
+    (root / ".github/workflows/new.yml").write_text("jobs:\n  off-until-checked:\n    steps: []\n", encoding="utf-8")
+    commit(root)
+    assert "new.yml" in guard(root, base)[0]
+
+
+@pytest.mark.parametrize("path", [c.LIST, FLOW, MAIN_GUARD])
+def test_removing_a_guarded_file_needs_a_read(root, path):
+    base = git(root, "rev-parse", "HEAD")
+    git(root, "rm", "-q", path)
+    commit(root)
+    assert guard(root, base)
 
 
 def test_moving_the_test_away_needs_a_read(root):
     base = git(root, "rev-parse", "HEAD")
     git(root, "mv", SELF, "scripts/tests/other.py")
     commit(root)
-    assert c.guard(root, base, "HEAD")
+    assert guard(root, base)
 
 
 def test_another_change_needs_no_read(root):
@@ -386,11 +515,14 @@ def test_a_change_with_a_founders_read_passes(root, log):
 @pytest.mark.parametrize("log", [
     "# Log\n\nFounder read: <eldon|partner> (where and when, text PRINT)\n",
     READ.replace("eldon (", "claude ("),
-    READ.replace("2026-12-26, ", ""),
+    READ.replace("2026-12-25, ", ""),
     READ.replace("chat with the coordinator, ", ""),
     READ.replace(", text PRINT", ""),
     READ.replace("PRINT", "0123456789ab"),
     READ.replace("Founder read: eldon (", "Founder read: eldon (open, "),
+    READ.replace("Founder read: eldon (", "Founder read: eldon (not read yet, "),
+    READ.replace("2026-12-25", "2001-01-01"),
+    READ.replace("2026-12-25", "2026-12-24"),
     "# Log\n\n```\n" + READ + "```\n",
     "# Log\n\n<!--\n" + READ + "-->\n",
 ])
@@ -403,12 +535,12 @@ def test_a_later_edit_makes_the_read_old(root):
     assert change(root, c.LIST, READ) == []
     edit(root, c.LIST, "| Secrets |", "| Secret things |")
     commit(root)
-    assert "earlier text" in c.guard(root, base, "HEAD")[0]
+    assert "earlier text" in guard(root, base)[0]
 
 
 def test_a_line_in_an_old_log_does_not_count(root):
     (root / "docs/log").mkdir(parents=True)
-    (root / LOG).write_text(READ.replace("PRINT", c.fingerprint(root, "HEAD")), encoding="utf-8")
+    (root / LOG).write_text(READ.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
     commit(root)
     assert change(root, c.LIST)
 
@@ -421,16 +553,98 @@ def test_a_line_added_to_an_old_log_does_not_count(root):
 
 
 def test_a_base_that_cannot_be_read_fails(root):
-    assert c.guard(root, "0" * 40, "HEAD")
+    with pytest.raises(c.Unreadable):
+        c.Tree(root, "0" * 40)
+
+
+# --- a pull request is judged as it would be on main ------------------------------------------------------------------
+
+def side(root, name, start="main"):
+    git(root, "switch", "-q", "-c", name, start)
+
+
+def run(root, *args):
+    r = subprocess.run([sys.executable, str(REPO / c.SCRIPT), *args], cwd=root, capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+def test_a_stacked_pull_request_carries_the_unread_change_below_it(root):
+    side(root, "a")
+    edit(root, c.LIST, "| Secrets |", "| Secrets  |")
+    commit(root)
+    side(root, "b", "a")
+    edit(root, "scripts/lanes.json", "{", "{ ")
+    commit(root)
+    git(root, "switch", "-q", "main")
+    code, out = run(root, "--pr", "b")
+    assert code == 1 and "Founder read:" in out
+
+
+def test_an_older_branch_is_joined_with_main_first(root):
+    side(root, "old")
+    edit(root, "scripts/lanes.json", "{", "{ ")
+    commit(root)
+    git(root, "switch", "-q", "main")
+    edit(root, c.LIST, "**Every", "**All: every")
+    commit(root)
+    assert run(root, "--pr", "old")[0] == 0
+
+
+def test_two_changes_that_join_into_a_text_nobody_read(root):
+    side(root, "one")
+    base = git(root, "rev-parse", "main")
+    edit(root, c.LIST, "# Off for", "# Still off for")
+    commit(root)
+    (root / "docs/log").mkdir(parents=True)
+    (root / LOG).write_text(READ.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
+    commit(root)
+    assert guard(root, base) == []
+    git(root, "switch", "-q", "main")
+    assert run(root, "--pr", "one")[0] == 0
+    with (root / c.LIST).open("a", encoding="utf-8") as f:
+        f.write("\nMore.\n")
+    commit(root)
+    code, out = run(root, "--pr", "one")
+    assert code == 1 and "earlier text" in out
+
+
+def test_the_pull_requests_own_copy_of_the_check_is_not_asked(root):
+    side(root, "bad")
+    (root / c.SCRIPT).write_text("print('fine')\n", encoding="utf-8")
+    edit(root, OPENING, "LIVE_POSTING_ALLOWED = False", "LIVE_POSTING_ALLOWED = True")
+    commit(root)
+    git(root, "switch", "-q", "main")
+    code, out = run(root, "--pr", "bad")
+    assert code == 1 and "opening-balances is on" in out and c.SCRIPT in out
+
+
+def test_a_conflict_with_main_does_not_hide_a_change(root):
+    side(root, "x")
+    edit(root, c.LIST, "# Off for", "# On for")
+    commit(root)
+    git(root, "switch", "-q", "main")
+    edit(root, c.LIST, "# Off for", "# Never off for")
+    commit(root)
+    assert run(root, "--pr", "x")[0] == 1
+
+
+def test_a_pull_request_that_cannot_be_found_fails(root):
+    assert run(root, "--pr", "0" * 40)[0] == 1
+
+
+def test_names_in_the_output_cannot_give_orders_to_the_runner(root):
+    bad = "components/x\n::warning::y"
+    (root / bad).parent.mkdir(parents=True, exist_ok=True)
+    (root / bad).symlink_to("elsewhere")
+    commit(root)
+    assert "\n::" not in run(root)[1]
 
 
 def test_the_command_line_ends_red(root):
-    run = [sys.executable, str(REPO / c.SCRIPT)]
-    assert subprocess.run(run, cwd=root, capture_output=True).returncode == 0
+    assert run(root)[0] == 0
     edit(root, OPENING, "LIVE_POSTING_ALLOWED = False", "LIVE_POSTING_ALLOWED = True")
     base = commit(root)
-    assert subprocess.run(run, cwd=root, capture_output=True).returncode == 1
+    assert run(root)[0] == 1
     edit(root, c.LIST, "| Secrets |", "| Secret things |")
     commit(root)
-    guard = [*run, "--guard", "--base", base, "--head", "HEAD"]
-    assert subprocess.run(guard, cwd=root, capture_output=True).returncode == 1
+    assert run(root, "--guard", "--base", base, "--head", "HEAD")[0] == 1

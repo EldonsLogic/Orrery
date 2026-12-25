@@ -12,7 +12,7 @@ Purpose: one small label set and one board layout, both derived from [PLAN.md](.
 | Type (issue templates set these) | `task`, `bug`, `decision`, `deviation`, `spike` | One per issue |
 | Gate | `gate:G0` to `gate:G5` | The plan row's gate; matches [GATES.md](../GATES.md) |
 | Area | `area:GOV`, `area:SEC`, `area:BPL`, `area:DSC`, `area:ERP`, `area:CMP`, `area:INF`, `area:QA`, `area:BRD`, `area:WEB`, `area:OPR`, `area:PLT`, `area:LEG`, `area:DAT`, `area:GTM`, `area:FND` | The plan ID prefix; `CE-SEC` uses `area:SEC` |
-| Review tier | `tier:1`, `tier:2`, `tier:3` | [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md); `tier:3` waits for the human line-by-line review (from the merge of ADR-0164: for the conditions of its point 1) |
+| Review tier | `tier:1`, `tier:2`, `tier:3` | [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md); `tier:3` waits for the human line-by-line review (from the merge of ADR-0164: for the conditions of its points 1 and 3) |
 | Lane | `lane:eldon`, `lane:partner` | The row's owner |
 | State | `blocked` | Only when a row cannot move; say why in the first comment |
 

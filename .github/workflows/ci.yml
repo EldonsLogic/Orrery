@@ -129,13 +129,12 @@ jobs:
         run: |
           python3 scripts/check_off_until_checked.py
       - name: A change of that list, its check or a result needs a founder's own read (ADR-0164 point 6)
-        # Last on purpose: it stays red until a founder has read, and the steps above still report. Main's own copy of
-        # the check decides, so a pull request cannot loosen it for itself.
+        # Last on purpose: it stays red until a founder has read, and the steps above still report. It uses main's copy of
+        # the check, but this file comes from the pull request, which could edit the step. off-until-checked.yml cannot be
+        # edited that way; this step carries the check in a job that is already required.
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           GUARD="$RUNNER_TEMP/off_until_checked_guard.py"
-          git show "$BASE_SHA:scripts/check_off_until_checked.py" > "$GUARD" || cp scripts/check_off_until_checked.py "$GUARD"
-          BASE_SHA=$(git merge-base "$BASE_SHA" "$HEAD_SHA")  # diff against the branch point, not the moved main
-          python3 "$GUARD" --guard --base "$BASE_SHA" --head "$HEAD_SHA"
+          git show "origin/main:scripts/check_off_until_checked.py" > "$GUARD" || cp scripts/check_off_until_checked.py "$GUARD"
+          python3 "$GUARD" --pr "$HEAD_SHA" --main origin/main

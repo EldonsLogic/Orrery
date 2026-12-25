@@ -25,11 +25,19 @@ jobs:
       - name: Re-run repo checks on main
         id: checks
         continue-on-error: true
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
           python3 scripts/check_docs.py
           python3 scripts/check_repo_hygiene.py
           python3 scripts/scan_secrets.py
           python3 scripts/check_off_until_checked.py
+          # Did this push change the list, its check or a workflow that runs it without a founder's read? (ADR-0164)
+          # The check as it was before the push decides, so the push cannot loosen it for itself.
+          GUARD="$RUNNER_TEMP/off_until_checked_guard.py"
+          git show "$BEFORE:scripts/check_off_until_checked.py" > "$GUARD" || cp scripts/check_off_until_checked.py "$GUARD"
+          python3 "$GUARD" --guard --base "$BEFORE" --head "$AFTER"
       - name: Was this push made through a pull request?
         id: viapr
         env:

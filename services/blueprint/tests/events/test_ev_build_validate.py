@@ -1,9 +1,14 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from evstream import EventError, build_event, validate_event
 from evstream.validate import (MAX_DATA_BYTES, MAX_DATA_DEPTH, MAX_DATA_KEYS, MAX_DATA_NODES,
                                WHOLE_RECORD_MARKER)
 from ev_helpers import SUBJ, ctx, make, stamp, FakeClock
+
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def code_of(fn):
@@ -147,6 +152,38 @@ def test_the_booking_date_of_a_document_is_the_only_date_in_financial_data():
                                        data_class="personal")) == "EVS-DATA-006"
     for bad in ("0555555555", "055-555-5555", "2026-11-30 0555", "2026-11-30\n", "+2026-11-30"):
         assert code_of(lambda: issued(posting_date=bad)).startswith("EVS-DATA-"), bad
+
+
+def test_a_document_needs_a_booking_date_that_is_a_real_day_in_every_class():
+    """A second event cannot repair an undated one, so none is written (ADR-0172)."""
+    def issued(data_class, **data):
+        return build_event(ctx(), "document.issued", {"einvoice_status": "x", **data}, subject=SUBJ, data_class=data_class)
+    for data_class in ("operational", "business", "financial"):
+        assert issued(data_class, posting_date="2028-02-29")
+        for bad in ({}, {"posting_date": None}, {"posting_date": 20261130}, {"posting_date": "2026-11-31"}, {"posting_date": "2026-02-30"},
+                    {"posting_date": "2026-11"}, {"posting_date": "0001-01-01"}, {"posting_date": "1985-03-12"}, {"posting_date": "2100-01-01"}):
+            assert code_of(lambda: issued(data_class, **bad)).startswith("EVS-DATA-"), (data_class, bad)
+    other = stamp(make("document.issued"), 1)
+    other["schema_version"] = 2  # its data is not checked against the schema, and the figures read it all the same
+    assert validate_event(other).ok
+    for bad in ("2026-11-31", "1985-03-12", None):
+        other["data"] = {"einvoice_status": "x", "posting_date": bad}
+        assert [i.path for i in validate_event(other).errors] == ["data.posting_date"] * len(validate_event(other).errors) != []
+
+
+def test_no_other_event_and_no_personal_one_may_carry_a_booking_date():
+    for typ, data_class in (("document.rejected_by_authority", "financial"), ("document.issued", "personal")):
+        data = {"einvoice_status": "x", "authority": "zatca", "posting_date": "2026-11-30"}
+        assert code_of(lambda: build_event(ctx(), typ, data, subject=SUBJ, data_class=data_class)) == "EVS-DATA-006", typ
+
+
+def test_the_example_of_the_contract_is_a_document_the_stream_takes():
+    ev = json.loads((ROOT / "contracts/examples/event-document-issued.json").read_text(encoding="utf-8"))
+    assert ev["type"] == "document.issued" and validate_event(ev).ok and not validate_event(ev).warnings
+    schema = json.loads((ROOT / "services/blueprint/events/schemas/data.record.schema.json").read_text(encoding="utf-8"))
+    assert "posting_date" in schema["$defs"]["document_issued"]["required"]
+    del ev["data"]["posting_date"]
+    assert "data.posting_date" in {i.path for i in validate_event(ev).errors}
 
 
 def test_class_downgrade_warns():

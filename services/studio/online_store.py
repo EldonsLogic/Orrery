@@ -31,20 +31,22 @@ class SourceLimitReached(LimitReached):
 
 class SpendRefused(Exception):
     """This AI call is not sent: it could pass a spending limit, or the ledger cannot tell. `limit` is the name of that limit,
-    "store" after a database error, or "" for an unknown space or a wrong amount."""
+    "store" after a database error, or "" for an unknown space or a wrong amount. `soon`: the money is only set aside for calls
+    that are running now, so it may be free again in a moment."""
 
-    def __init__(self, limit: str = ""):
+    def __init__(self, limit: str = "", soon: bool = False):
         super().__init__(limit)
-        self.limit = limit
+        self.limit, self.soon = limit, soon
 
 
 @dataclass(frozen=True)
 class Limits:
     space_micro_usd: int = 250_000
-    source_micro_usd: int = 1_000_000  # all spaces one address opened on one day
+    source_micro_usd: int = 1_000_000  # one address: what it spends today, and what all spaces it opened on one day may spend
     day_micro_usd: int = 3_000_000
     total_micro_usd: int = 50_000_000
     messages_per_day: int = 60      # one space
+    picks_per_day: int = 20         # one space: typed questions that the AI reads, inside the messages of the day
     new_spaces_per_day: int = 1000
     source_spaces_per_day: int = 40  # one address: a shared office fits, one person cannot fill the day
     keep_days: int = 30
@@ -64,7 +66,7 @@ class Store:
             BEGIN EXCLUSIVE;
             PRAGMA locking_mode = EXCLUSIVE;
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
-                source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL, seen INTEGER NOT NULL, stamp TEXT, answers TEXT, day INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0, picks INTEGER NOT NULL DEFAULT 0,
                 practice TEXT, practice_seal TEXT, approvals TEXT, approvals_seal TEXT, closed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS opened (day INTEGER PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sources (day INTEGER NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL,
@@ -72,13 +74,15 @@ class Store:
             CREATE TABLE IF NOT EXISTS alerts (day INTEGER NOT NULL, kind TEXT NOT NULL, tries INTEGER NOT NULL,
                 sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
-                micro_usd INTEGER NOT NULL, settled INTEGER NOT NULL DEFAULT 0);
+                micro_usd INTEGER NOT NULL, settled INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT '');
             COMMIT;""")
         flag = "INTEGER NOT NULL DEFAULT 0"
         for table, column, kind in (("spaces", "practice", "TEXT"), ("spaces", "practice_seal", "TEXT"), ("spaces", "approvals", "TEXT"),
-                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spend", "settled", flag)):
+                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spaces", "picks", flag), ("spend", "settled", flag),
+                                    ("spend", "source", "TEXT NOT NULL DEFAULT ''")):
             if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:  # a disk of an earlier version
                 self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        self._db.execute("UPDATE spend SET settled = 1 WHERE settled = 0")  # calls of an earlier run: nobody settles them now, so they stay charged
 
     def _hash(self, token: str) -> str:
         return hashlib.sha256(f"{self.gate}.{token}".encode("utf-8")).hexdigest()
@@ -124,13 +128,21 @@ class Store:
                 self._db.execute("UPDATE spaces SET seen = ? WHERE id = ?", (now, row[0]))
             return row[0]
 
-    def count_message(self, sid: str) -> None:
-        """Counts one message of the space, or raises LimitReached."""
+    def count_message(self, sid: str, chat: bool = False) -> None:
+        """Counts one message, build or approval of the space, or raises LimitReached. A chat message shares the day's messages with
+        the questions the AI read. A build or an approval doesn't, so no question can take its place."""
+        self._count(sid, "messages", "picks", "messages + picks < ?" if chat else "messages < ?", self.limits.messages_per_day)
+
+    def count_pick(self, sid: str) -> None:
+        """Counts one typed question for the AI, or raises LimitReached."""
+        self._count(sid, "picks", "messages", "messages + picks < ? AND picks < ?", self.limits.messages_per_day, self.limits.picks_per_day)
+
+    def _count(self, sid: str, one: str, other: str, room: str, *most: int) -> None:
         today = self._now() // DAY
         with self._lock:
             done = self._db.execute(
-                "UPDATE spaces SET messages = CASE WHEN day = ? THEN messages + 1 ELSE 1 END, day = ? "
-                "WHERE id = ? AND (day <> ? OR messages < ?)", (today, today, sid, today, self.limits.messages_per_day))
+                f"UPDATE spaces SET {one} = CASE WHEN day = ? THEN {one} + 1 ELSE 1 END, {other} = CASE WHEN day = ? THEN {other} ELSE 0 END, day = ? "
+                f"WHERE id = ? AND (day <> ? OR ({room}))", (today, today, today, sid, today, *most))
             if done.rowcount != 1:
                 raise LimitReached()
 
@@ -183,9 +195,12 @@ class Store:
             return self._db.execute("SELECT COUNT(*) FROM spaces").fetchone()[0]
 
     def purge(self) -> list:
-        """Deletes spaces not seen for `keep_days`; the ids deleted."""
-        cut = self._now() - self.limits.keep_days * DAY
+        """Deletes spaces not seen for `keep_days`, and what was kept per address for earlier days; the ids of the spaces."""
+        now = self._now()
+        cut = now - self.limits.keep_days * DAY
         with self._lock:
+            self._db.execute("DELETE FROM sources WHERE day < ?", (now // DAY,))
+            self._db.execute("UPDATE spend SET source = '' WHERE day < ? AND source <> ''", (now // DAY,))
             gone = [r[0] for r in self._db.execute("SELECT id FROM spaces WHERE seen <= ?", (cut,))]
             self._db.execute("DELETE FROM spaces WHERE seen <= ?", (cut,))
         return gone
@@ -196,32 +211,41 @@ class Store:
         with self._lock:
             return self._db.execute(sql + (" WHERE space = ?" if sid else ""), (sid,) if sid else args).fetchone()[0]
 
-    def hold(self, sid: str, worst: int) -> int:
+    def hold(self, sid: str, worst: int, source: str, turn: bool = True) -> int:
         """Charges the most one call can cost before it is sent, so calls at the same time, or a crash, cannot pass a
-        limit. `settle` corrects it afterwards; a hold that is never settled stays charged. SpendRefused means no call, also
-        for a space without a row, a full disk and any other database error; so does whatever else is raised here."""
-        if type(worst) is not int or worst <= 0:
+        limit. `settle` corrects it afterwards; a hold that is never settled stays charged. `source` is the digest for today of
+        the address that asks: its share is counted by who spends today and also by who opened the space, whichever is more.
+        Without `turn` somebody else waits for the same money, so nothing is charged and the refusal says whether to wait.
+        SpendRefused means no call, also for a space without a row, a missing address, a full disk and any other database
+        error; so does whatever else is raised here."""
+        if type(worst) is not int or worst <= 0 or type(source) is not str or not source:
             raise SpendRefused()
         today = self._now() // DAY
         try:
             with self._lock:
                 if self._db.execute("SELECT 1 FROM spaces WHERE id = ? AND closed = 0", (sid,)).fetchone() is None:
                     raise SpendRefused()
-                source = self._db.execute(
-                    "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "
-                    "(SELECT source FROM spaces WHERE id = ?))", (sid,)).fetchone()[0]
-                space, day, total = self._db.execute(
-                    "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
-                    "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
-                    (sid, today)).fetchone()
-                lim = self.limits
-                for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
-                                         ("source", source, lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
-                    if used + worst > most:
-                        raise SpendRefused(name)
-                return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
+                passed = self._passed(sid, worst, source, today, False)
+                if passed or not turn:
+                    raise SpendRefused(passed, soon=not self._passed(sid, worst, source, today, True))
+                return self._db.execute("INSERT INTO spend (space, day, micro_usd, source) VALUES (?, ?, ?, ?)", (sid, today, worst, source)).lastrowid
         except sqlite3.Error as exc:
             raise SpendRefused("store") from exc
+
+    def _passed(self, sid: str, worst: int, source: str, today: int, spent: bool) -> str:
+        """The limit that `worst` more would pass, or "". `spent`: without what is set aside for the calls that are running."""
+        opened = self._db.execute(
+            "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE settled >= ? AND space IN (SELECT id FROM spaces WHERE source = "
+            "(SELECT source FROM spaces WHERE id = ?))", (spent, sid)).fetchone()[0]
+        space, here, day, total = self._db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
+            "COALESCE(SUM(CASE WHEN day = ? AND source = ? THEN micro_usd END), 0), "
+            "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend WHERE settled >= ?",
+            (sid, today, source, today, spent)).fetchone()
+        lim = self.limits
+        return next((name for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
+                                                   ("source", max(opened, here), lim.source_micro_usd), ("space", space, lim.space_micro_usd))
+                     if used + worst > most), "")
 
     # ----- alerts ------------------------------------------------------------------------------------------------
     def claim_alert(self, kind: str, tries: int) -> bool:

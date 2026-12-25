@@ -11,13 +11,13 @@ from pathlib import Path
 
 from . import _paths as P  # apphost has put services/discovery on the path
 
-from build_state.canon import content_digest  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval, Principal  # noqa: E402
 from quote import generate_quote  # noqa: E402
 from quote.pricebook import digest, load_price_book  # noqa: E402
 from registry import Registry  # noqa: E402
 
+from .digests import content_digest  # noqa: E402
 from .sector import needs  # noqa: E402
 
 # The one planned price a month, before VAT, the same in every country. The owner's decision is bound to a quote of exactly this,
@@ -26,6 +26,7 @@ PLANNED = load_price_book(Path(__file__).with_name("planned_price.json"))
 _LABELS = json.loads(Path(__file__).with_name("apphost_labels.json").read_text(encoding="utf-8"))
 BEFORE_VAT = {lang: words["price_before_vat"] for lang, words in _LABELS.items()}
 NOT_FINAL = {lang: words["price_planned"] for lang, words in _LABELS.items()}
+PLANNED_DIGEST = digest({"price": PLANNED, "words": [BEFORE_VAT, NOT_FINAL]})  # an approval kept over a restart holds for this price in these words
 
 
 class _Identity:

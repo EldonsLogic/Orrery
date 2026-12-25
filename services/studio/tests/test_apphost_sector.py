@@ -389,9 +389,9 @@ def test_a_no_with_the_kind_of_business_at_another_question_waits_for_a_yes(host
     if mode == "no ai":
         host.deps.runtime.talk = None
     reply = say(host, "no, we are a small shop")
-    assert "You told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
+    assert "- Kind of business: you told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
     reply = say(host, "no")
-    assert "10/35" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
+    assert "Do you have a separate finance department?" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
 
 
 @pytest.mark.parametrize("ai_on", [True, False])
@@ -446,7 +446,7 @@ def test_the_first_message_that_already_says_it_is_listed_and_waits_for_a_yes(ho
     ai.on(text, [("q_sector", {"q_sector": "restaurant"}, text), ("q_country", {"country": "qa"}, "in Doha")])
     say(host, "hello")
     reply = say(host, text)
-    assert "What kind of business do you run? Restaurant or café (you said: “We run a restaurant in Doha”)" in reply
+    assert "Kind of business: Restaurant or café (you said: “We run a restaurant in Doha”)" in reply
     assert "Our plan today" not in reply  # nothing counts before the yes
     reply = say(host, "yes")
     assert reply.index("Saved.") < reply.index(FIT["en"].format(BUSINESS["restaurant"][0])) and "1/35" in reply
@@ -509,7 +509,7 @@ def test_a_plan_from_before_is_the_same_plan_and_says_that_nobody_was_asked(host
     ai.on("make it 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     say(host, "make it 3 branches")
     reply = say(host, "yes")
-    assert "2/35. What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
+    assert "What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
     say(host, "wholesale")
     say(host, "usual settings")
     assert draft(host)[1]["notCovered"] is None

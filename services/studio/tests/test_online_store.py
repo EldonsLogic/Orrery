@@ -14,6 +14,7 @@ from services.studio.demo_phone import TestPhone
 from services.studio.online_store import DAY, MOST, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 
 NOTHING = (None, None, None, None)
+HOME = "the digest of the address that asks"
 WORDS, PAGE = "the judge's own words", "the practice company's page"
 
 
@@ -47,7 +48,7 @@ def test_a_disk_of_an_earlier_version_keeps_its_answers_and_takes_a_practice_com
         assert s.load("s")[0] == {"n": 1}
         s.keep_practice("s", "{}", "seal", "[]", "seal")
         assert s.practice("s") == ("{}", "seal", "[]", "seal")
-        s.settle(s.hold("s", 90), 5)
+        s.settle(s.hold("s", 90, HOME), 5)
         assert s.spent() == spent
         s.close()
 
@@ -57,13 +58,13 @@ def test_answers_and_spending_survive_a_restart_and_the_cookie_is_not_stored(tmp
     s = Store(path)
     sid, token = s.open_space("a")
     s.save(sid, {"a": "دبي"}, "stamp")
-    s.hold(sid, 200_000)
+    s.hold(sid, 200_000, HOME)
     s.close()
     assert token.encode() not in (tmp_path / "d.sqlite").read_bytes()
     s = Store(path)
     assert s.space_of(token) == sid and s.load(sid) == ({"a": "دبي"}, "stamp")
     with pytest.raises(SpendRefused):  # a call that never reported back stays charged
-        s.hold(sid, 100_000)
+        s.hold(sid, 100_000, HOME)
     s.erase(sid)
     assert s.load(sid) == (None, None) and s.spent(sid) == 200_000
 
@@ -72,16 +73,16 @@ def test_answers_and_spending_survive_a_restart_and_the_cookie_is_not_stored(tmp
 def test_each_spending_limit_refuses_before_the_call(limits):
     s = Store(":memory:", limits)
     sid, _ = s.open_space("a")
-    s.settle(s.hold(sid, 90), 50)
-    s.hold(sid, 50)
+    s.settle(s.hold(sid, 90, HOME), 50)
+    s.hold(sid, 50, HOME)
     with pytest.raises(SpendRefused):
-        s.hold(sid, 1)
+        s.hold(sid, 1, HOME)
 
 
 @pytest.mark.parametrize("cost", [-1, -10_000_000, 1.5, 0.0, "7", True, None])
 def test_a_cost_that_is_no_whole_number_of_zero_or_more_changes_nothing(cost):
     s = Store(":memory:")
-    hold = s.hold(s.open_space("a")[0], 90)
+    hold = s.hold(s.open_space("a")[0], 90, HOME)
     with pytest.raises(ValueError):
         s.settle(hold, cost)
     assert s.spent() == 90
@@ -91,7 +92,7 @@ def test_a_cost_that_is_no_whole_number_of_zero_or_more_changes_nothing(cost):
 
 def test_a_hold_is_settled_once_and_only_when_it_exists():
     s = Store(":memory:")
-    hold = s.hold(s.open_space("a")[0], 90)
+    hold = s.hold(s.open_space("a")[0], 90, HOME)
     assert hold == 1  # and so is True, to SQLite
     for other in (2, "1", True, None):
         with pytest.raises(ValueError):
@@ -105,10 +106,10 @@ def test_a_hold_is_settled_once_and_only_when_it_exists():
 def test_a_cost_above_its_hold_counts_in_full():
     s = Store(":memory:", Limits(day_micro_usd=100))
     a, b = s.open_space("a")[0], s.open_space("b")[0]
-    s.settle(s.hold(a, 60), 130)
+    s.settle(s.hold(a, 60, HOME), 130)
     assert s.spent(a) == 130
     with pytest.raises(SpendRefused, match="day"):
-        s.hold(b, 1)
+        s.hold(b, 1, HOME)
 
 
 @pytest.mark.parametrize("worst", [0, -1, 1.5, 2.0, "7", True, None])
@@ -116,7 +117,7 @@ def test_only_a_whole_amount_above_zero_is_held(worst):
     s = Store(":memory:")
     sid, _ = s.open_space("a")
     with pytest.raises(SpendRefused):
-        s.hold(sid, worst)
+        s.hold(sid, worst, HOME)
     assert s._db.execute("SELECT COUNT(*) FROM spend").fetchone() == (0,)
 
 
@@ -128,7 +129,7 @@ def test_a_space_without_a_row_gets_no_money():
     assert s.purge() == [old]
     for sid in (old, "invented", "", None, ["a"]):
         with pytest.raises(SpendRefused):
-            s.hold(sid, 1)
+            s.hold(sid, 1, HOME)
     assert s.spent() == 0
 
 
@@ -137,22 +138,99 @@ def test_a_signed_out_space_gets_no_money():
     sid, _ = s.open_space("a")
     s.close_space(sid)
     with pytest.raises(SpendRefused):
-        s.hold(sid, 1)
+        s.hold(sid, 1, HOME)
     assert s.spent() == 0
 
 
 def test_one_address_shares_its_money_and_its_new_spaces():
     s = Store(":memory:", Limits(source_micro_usd=100, source_spaces_per_day=2))
     (a, _), (b, _), (other, _) = s.open_space("home"), s.open_space("home"), s.open_space("office")
-    s.hold(a, 60)
+    s.hold(a, 60, HOME)
     for _ in range(2):
         with pytest.raises(SpendRefused, match="source"):
-            s.hold(b, 60)
+            s.hold(b, 60, HOME)
+        with pytest.raises(SpendRefused, match="source"):
+            s.hold(b, 60, "on the way")  # nor does another network: the spaces were opened at home
         s.close_space(a)  # leaving gives nothing back
-    s.hold(other, 60)
+    s.hold(other, 60, "the digest of the office")
     with pytest.raises(SourceLimitReached):
         s.open_space("home")
     s.open_space("office")
+
+
+def test_an_address_spends_its_share_of_today_whenever_its_spaces_were_opened():
+    """M1 of the review of 25 December 2026: spaces opened on earlier days brought a fresh share each, so one person could end the
+    day's AI for every judge."""
+    clock = Clock()
+    s = Store(":memory:", clock=clock)
+    spaces = []
+    for day in range(3):
+        spaces += [s.open_space(f"home on day {day}")[0] for _ in range(4)]
+        clock.t += DAY
+    other = s.open_space("office")[0]
+    held = 0
+    for sid in spaces:
+        try:
+            s.hold(sid, 250_000, "home today")
+            held += 250_000
+        except SpendRefused as exc:
+            assert exc.limit == "source"
+    assert held == s.limits.source_micro_usd
+    s.hold(other, 250_000, "office today")  # a judge somewhere else is not touched
+    clock.t += DAY
+    s.hold(spaces[-1], 1, "home tomorrow")  # the share of an address comes back each day
+
+
+@pytest.mark.parametrize("address", ["", None, 7])
+def test_without_the_address_of_the_request_no_money_is_held(address):
+    s = Store(":memory:")
+    with pytest.raises(SpendRefused):
+        s.hold(s.open_space("a")[0], 1, address)
+    assert s.spent() == 0
+
+
+def test_a_refusal_says_whether_the_money_is_spent_or_only_set_aside_for_running_calls():
+    s = Store(":memory:", Limits(source_micro_usd=100))
+    a, b = s.open_space("home")[0], s.open_space("home")[0]
+    running = s.hold(a, 60, HOME)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 60, HOME)
+    assert (said.value.limit, said.value.soon) == ("source", True)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 101, HOME)  # more than the whole share
+    assert not said.value.soon
+    s.settle(running, 60)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 60, HOME)
+    assert (said.value.limit, said.value.soon) == ("source", False)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 1, HOME, turn=False)  # there is money, and somebody waits for it
+    assert (said.value.limit, said.value.soon) == ("", True) and s.spent() == 60
+
+
+def test_what_a_stopped_service_had_set_aside_is_spent_and_nobody_waits_for_it(tmp_path):
+    lim = Limits(source_micro_usd=100)
+    s = Store(tmp_path / "x.sqlite", lim)
+    sid = s.open_space("home")[0]
+    s.hold(sid, 60, HOME)
+    s._db.close()
+    s = Store(tmp_path / "x.sqlite", lim)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(sid, 60, HOME)
+    assert not said.value.soon and s.spent() == 60
+
+
+def test_the_digest_of_the_address_beside_a_cost_is_gone_the_next_day_and_the_cost_stays():
+    clock = Clock()
+    s = Store(":memory:", clock=clock)
+    sid, _ = s.open_space("a")
+    s.settle(s.hold(sid, 90, HOME), 40)
+    digests = lambda: s._db.execute("SELECT source FROM spend").fetchall()  # noqa: E731
+    s.purge()
+    assert digests() == [(HOME,)]
+    clock.t += DAY
+    s.purge()
+    assert digests() == [("",)] and s.spent(sid) == 40
 
 
 def test_a_full_disk_or_any_other_database_error_means_no_call(tmp_path):
@@ -162,12 +240,12 @@ def test_a_full_disk_or_any_other_database_error_means_no_call(tmp_path):
     held = 0
     with pytest.raises(SpendRefused, match="store"):
         while True:
-            s.hold(sid, 1)
+            s.hold(sid, 1, HOME)
             held += 1
     assert s.spent() == held
     s.close()
     with pytest.raises(SpendRefused, match="store"):
-        s.hold(sid, 1)
+        s.hold(sid, 1, HOME)
 
 
 def test_sixteen_calls_at_once_stop_exactly_at_the_limit():
@@ -178,7 +256,7 @@ def test_sixteen_calls_at_once_stop_exactly_at_the_limit():
         def call():
             start.wait()
             try:
-                s.hold(sid, 25)
+                s.hold(sid, 25, HOME)
             except SpendRefused:
                 pass
         calls = [threading.Thread(target=call) for _ in range(16)]
@@ -197,7 +275,7 @@ try:
 except Exception as exc:
     print(exc, flush=True)
 else:
-    s.hold(sys.argv[2], 60)
+    s.hold(sys.argv[2], 60, "home")
     print("held", flush=True)
     time.sleep(60)
 """
@@ -218,7 +296,7 @@ def test_one_process_has_the_file_until_it_ends_and_its_charge_stays(tmp_path):
     s = Store(path, Limits(space_micro_usd=100))
     assert s.spent() == 60
     with pytest.raises(SpendRefused):
-        s.hold(sid, 60)
+        s.hold(sid, 60, HOME)
 
 
 @pytest.mark.parametrize("way", ["erase", "close_space"])
@@ -241,7 +319,7 @@ def test_start_again_and_sign_out_delete_the_words_in_one_write_and_from_every_f
 def test_nothing_is_written_after_sign_out_but_a_running_call_is_still_settled():
     s = Store(":memory:")
     sid, _ = filled(s)
-    hold = s.hold(sid, 90)
+    hold = s.hold(sid, 90, HOME)
     s.close_space(sid)
     s.save(sid, {"a": WORDS}, "stamp")
     s.keep_practice(sid, PAGE, "seal", "[]", "seal")
@@ -303,6 +381,35 @@ def test_daily_limits_and_deletion():
     clock.t += 30 * DAY
     assert s.space_of(token) is None and s.purge() == [sid]
     assert s.space_of("x" * 43) is None and s.space_of(None) is None
+
+
+def test_questions_the_ai_picks_share_the_day_with_the_chat_and_take_nothing_from_an_approval():
+    clock = Clock()
+    s = Store(":memory:", Limits(messages_per_day=5, picks_per_day=3), clock)
+    sid, _ = s.open_space("a")
+    counted = lambda: s._db.execute("SELECT messages, picks FROM spaces").fetchone()  # noqa: E731
+    for _ in range(3):
+        s.count_pick(sid)
+    with pytest.raises(LimitReached):
+        s.count_pick(sid)  # their own limit
+    s.count_message(sid, chat=True), s.count_message(sid, chat=True)
+    with pytest.raises(LimitReached):
+        s.count_message(sid, chat=True)  # three questions and two messages are the day's five
+    for _ in range(3):
+        s.count_message(sid)  # builds and approvals still have their five
+    with pytest.raises(LimitReached):
+        s.count_message(sid)
+    assert counted() == (5, 3)
+    clock.t += DAY
+    s.count_message(sid)
+    assert counted() == (1, 0)  # a new day starts both again
+    for _ in range(3):
+        s.count_pick(sid)
+    with pytest.raises(LimitReached):
+        s.count_message(sid, chat=True) or s.count_message(sid, chat=True)
+    clock.t += DAY
+    s.count_pick(sid)
+    assert counted() == (0, 1)
 
 
 def test_a_visit_is_written_down_once_a_minute_and_keeps_the_space():

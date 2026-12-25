@@ -8,11 +8,14 @@ import json
 import re
 
 from agui.events import ENGINE_MARKERS
+from interview.agent import SENTINELS
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.free_text import REGISTRATION, read_by_code, tell
 from interview.session import MAX_QUOTE
+from quote.pricebook import MARKET_CURRENCY
 
+from . import _paths as P
 from .server import ENGINE_NAME
 
 _MARK = "\ufdd0"  # not a character: no text has it
@@ -40,6 +43,24 @@ def about_vat(text: str) -> bool:
 
 def _plain_words(text: str) -> str:
     return _norm(text).replace("\u0629", "\u0647")  # the two are typed interchangeably at the end of a word
+
+
+# The short name of each line, the same words the plan screen uses ("Company name"), so the two cannot drift.
+NAMES = {lang: json.loads((P.REPO / "web" / "app" / "messages" / f"{lang}.json").read_text(encoding="utf-8"))["planOrigins"]["line"]
+         for lang in ("en", "ar")}
+
+
+MONEY = ("q_sales_order_threshold", "q_po_threshold")
+PERCENT = ("q_discount_threshold",)
+
+
+def _currency(s, waiting: bool = False) -> str:
+    """The currency the owner named, else the one of the country they named, else none. By code, never by the AI. With `waiting`, a change
+    that still waits for their yes counts too: a new amount came with it, an old one did not."""
+    said = {k: v for q in ("q_country", "q_currency")
+            for k, v in {**(s.answers.get(q) or {}).get("values", {}), **((s.pending.get(q) if waiting else None) or {})}.items()
+            if v not in SENTINELS}  # a usual setting's marker is no currency
+    return str(said.get("currency") or MARKET_CURRENCY.get(str(said.get("country", "")).upper(), ""))
 
 
 def _unsendable(value) -> bool:
@@ -119,15 +140,44 @@ def _show(q, values: dict, lang: str) -> str:
     return " / ".join(out)
 
 
-def _value(q, values: dict, lang: str) -> str:
-    """`_show` for a reply: a name or another text is in the owner's own words."""
-    return _own(_show(q, values, lang)) if q.type in ("text", "text_pair") else _show(q, values, lang)
+def _value(q, values: dict, lang: str, currency: str) -> str:
+    """`_show` for a reply: a name or another text is in the owner's own words, an amount has its currency and a share its %."""
+    text = _show(q, values, lang)
+    if q.type in ("text", "text_pair"):
+        return _own(text)
+    return f"{currency}\u00a0{text}" if currency and q.id in MONEY else f"{text}%" if q.id in PERCENT else text
 
 
 def _sentence(said: dict) -> str:
     """The owner's whole sentence around the quoted words."""
     before, after = said.get("around", ("", ""))
     return _own(sendable(before + said.get("quote", "") + after))
+
+
+# Words that can turn the rest of a sentence around ("we are not registered"). A sentence with one of them is never shortened.
+# "were" is no such word here: `_norm` makes it of "we're".
+_TURNS = frozenset(_norm("no not never none neither nor nobody nothing nowhere cannot cant dont doesnt didnt wont wouldnt couldnt shouldnt mustnt neednt aint wasnt "
+                         "werent arent isnt havent hasnt hadnt without only but except unless until instead rather used was stopped "
+                         "لا ليس ليست ليسوا لسنا لست لم لن ما مش مو مب غير بدون دون بلا عدا لكن فقط الا حتي كنا كان كانت سوي").split())
+
+
+def _turned(text: str) -> bool:
+    """In Arabic "and" and "so" are one letter in front of the word."""
+    return any(w in _TURNS or (w[0] in "وف" and w[1:] in _TURNS) for w in _norm(text).split())
+
+
+class _Quotes:
+    """The owner's words beside the lines of one list. A sentence stands there in full once, where it comes up first. After that a
+    line quotes only the words that count for it, as the plan page marks them."""
+    def __init__(self):
+        self._shown = set()
+
+    def of(self, said: dict) -> str:
+        whole = _sentence(said)
+        if whole in self._shown and said.get("quote") and not _turned(" ".join(said.get("around", ()))):
+            return _own(sendable(said["quote"]))
+        self._shown.add(whole)
+        return whole
 
 
 class Talk:
@@ -175,7 +225,7 @@ class Talk:
             self.iv.resolve_contradiction(s, qid, False)
             r.changed.remove(qid)
             r.dropped += 1
-        kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang))
+        kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang, _currency(s)))
                 for q in map(self.iv.catalog.get, r.kept)]
         if r.failed:
             lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
@@ -209,26 +259,28 @@ class Talk:
         """Take the message as the answer to the question on the screen; without `sure` it waits for the owner's yes."""
         asked = s.current
         took = asked in self.iv.answer(s, text, sure=sure).accepted
-        if took and not sure and _unsendable(s.answers[asked]):
-            self.iv.reject(s, asked)
-            return [words["left_out"]]
+        if took and _unsendable(s.answers[asked]):  # not kept: a later change of it would show the old value
+            del s.answers[asked]
+            s.retries.pop(asked, None)
+            self.iv.advance(s)
+            return [words["left_out" if not sure else again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
         if took or (s.current != asked and is_unknown(text)):
             return []
         return [words[again(self.iv.catalog.get(asked)) if s.current == asked else "skipped"]]
 
     def summary(self, s, lang: str, words: dict) -> list:
-        """What is waiting for a yes, in the order of the questions, each with the owner's whole sentence. A choice or a yes/no
+        """What is waiting for a yes, in the order of the questions, each with the owner's words (`_Quotes`). A choice or a yes/no
         that code could not read in the quoted words asks the owner to check it; a changed one always does."""
-        lines = []
+        lines, currency, before, quotes = [], _currency(s, waiting=True), _currency(s), _Quotes()
         for q in self.iv.catalog.questions:
             a, new = s.answers.get(q.id), s.pending.get(q.id)
             if new is not None:
                 line = words["change" if read_by_code(q, new, "") else "change_unread"]
-                lines.append(line.format(question=q.text[lang], old=_value(q, a["values"], lang),
-                                         new=_value(q, new, lang), quote=_sentence(s.said.get(q.id, {}))))
+                lines.append(line.format(label=NAMES[lang][q.id], old=_value(q, a["values"], lang, before),
+                                         new=_value(q, new, lang, currency), quote=quotes.of(s.said.get(q.id, {}))))
             elif a and a["status"] == "proposed":
                 line = words["fact" if read_by_code(q, a["values"], a.get("quote", "")) else "fact_unread"]
-                lines.append(line.format(question=q.text[lang], value=_value(q, a["values"], lang), quote=_sentence(a)))
+                lines.append(line.format(label=NAMES[lang][q.id], value=_value(q, a["values"], lang, currency), quote=quotes.of(a)))
         return ["\n".join([words["understood"], *lines]), words["check"]] if lines else []
 
     @staticmethod

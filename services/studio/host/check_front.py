@@ -3,8 +3,9 @@
     python3 services/studio/host/check_front.py https://demo.example.com
 
 Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large is refused. A visitor
-cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240 connections. It types 13 wrong passcodes, so nobody on this network
-may mistype one for 15 minutes afterwards; the right passcode still works. A restart of the demo clears the count.
+cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240 connections, with 200 requests under
+way. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right passcode still works. A restart of the
+demo clears the count.
 Standard library only; it changes nothing."""
 from __future__ import annotations
 
@@ -12,12 +13,14 @@ import re
 import socket
 import ssl
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 ONCE = ("strict-transport-security", "content-security-policy", "x-frame-options", "x-content-type-options")  # the service sends them, the front door adds none
 MOST_BYTES = 300 * 1024  # client_max_body_size in nginx.conf
 MOST_LINES, TRIED = 240, 300  # connections of one address: allowed by demo-firewall, and opened here
+MOST_AT_ONCE, BEGUN = 200, 230  # requests of one address under way: allowed by nginx.conf, and begun here
 WRONG = b'{"passcode": "a wrong one, on purpose"}'
 INVENTED = ("x-forwarded-for: 198.51.100.77, 198.51.100.78", "X-Forwarded-For: 198.51.100.77\r\nX-Forwarded-For: 198.51.100.78")  # check_proxy.py tries one address at a time
 
@@ -69,6 +72,30 @@ class Front:
         with ThreadPoolExecutor(50) as pool:
             return [s for s in pool.map(one, range(count)) if s]
 
+    def begin(self, count: int) -> tuple:
+        """(how many of `count` requests are under way, how many were refused at once). Each says that 900 bytes will come and sends one."""
+        def one(_):
+            try:
+                s = ssl.create_default_context().wrap_socket(self.line(443), server_hostname=self.host)
+                s.sendall(f"POST /v1/demo/sign-in HTTP/1.1\r\nHost: {self.host}\r\nContent-Length: 900\r\n\r\nx".encode())
+                return s
+            except OSError:
+                return None
+        with ThreadPoolExecutor(50) as pool:
+            lines = [s for s in pool.map(one, range(count)) if s]
+        time.sleep(2)
+        waiting = refused = 0
+        for s in lines:
+            s.settimeout(0.02)
+            try:
+                refused += b" 429 " in s.recv(200)
+            except socket.timeout:  # no answer yet: it waits for the rest
+                waiting += 1
+            except OSError:
+                pass
+            s.close()
+        return waiting, refused
+
 
 def door(front: Front):
     """(what is checked, whether it holds, what was seen) for each check."""
@@ -80,6 +107,8 @@ def door(front: Front):
     status, headers, _ = front.ask("GET /demo/?a=1", port=80)
     where = [value.strip() for name, value in headers if name == "location"]
     yield "http is sent on to https", status == 301 and where == [f"https://{front.host}/demo/?a=1"], f"{status} {where}"
+    called = [value.strip() for name, value in headers if name == "server"]
+    yield "the front door does not say which version it is", called == ["nginx"], called
     seen = [front.ask(called="other.example")[0], front.ask(host="other.example")[0], front.ask(host="other.example", port=80)[0]]
     yield "another name gets no answer: in the handshake, behind our own handshake, over http", seen == [0, 0, 0], seen
     try:
@@ -88,8 +117,8 @@ def door(front: Front):
     except OSError:
         shut = True
     yield "the service has no way in of its own (port 8080)", shut, "closed" if shut else "OPEN"
-    status = front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n")[0]
-    yield "a request that is too large is refused", status == 413, status
+    seen = [front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n")[0], front.ask("POST /demo/", "Content-Length: 1025\r\n")[0]]
+    yield "a request that is too large is refused, one to the pages already above 1 KB", seen == [413, 413], seen
 
 
 def pretend(front: Front):
@@ -104,6 +133,9 @@ def share(front: Front):
     for s in held:
         s.close()
     yield f"one address holds at most {MOST_LINES} connections", MOST_LINES - 60 <= len(held) <= MOST_LINES, f"{len(held)} of {TRIED}"
+    time.sleep(2)  # until the server knows that these are gone
+    waiting, refused = front.begin(BEGUN)
+    yield f"and has at most {MOST_AT_ONCE} requests under way", MOST_AT_ONCE - 20 <= waiting <= MOST_AT_ONCE and refused, f"{waiting} of {BEGUN}, {refused} refused"
 
 
 def tell(checks, say=print) -> bool:

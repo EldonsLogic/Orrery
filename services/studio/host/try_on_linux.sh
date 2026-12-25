@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Tries the server of the judges' demo on a Debian 13 machine that is thrown away afterwards (WEB-062): install.sh, the image, the units, the firewall and the front
 # door as they are in RUNBOOK.md. In the place of what lies outside the server stand: a certificate made for this run, the stand-in for the AI, a program that
-# answers the two calls to Google, a metadata address of our own, and visitors with addresses from the ranges kept for examples. Nothing is sent to Google, to an
-# AI provider or to a judge. The machine needs an empty second disk.
-#   sudo bash services/studio/host/try_on_linux.sh /dev/DISK        everything, about 15 minutes
+# answers the two calls to Google, a metadata address of our own, one machine that answers for the rest of the internet, the AI provider's name among it, and visitors
+# with addresses from the ranges kept for examples. Nothing is sent to Google, to an AI provider or to a judge. The machine needs an empty second disk.
+#   sudo bash services/studio/host/try_on_linux.sh /dev/DISK        everything, about 20 minutes
 #   sudo bash services/studio/host/try_on_linux.sh after-restart    once more, after a restart of the machine
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -46,10 +46,11 @@ outside() {
   ip link add to-visitors type veth peer name eth0 netns visitors
   ip addr add 198.51.100.1/24 dev to-google; ip addr add 203.0.113.1/24 dev to-visitors
   ip link set to-google up; ip link set to-visitors up
-  ip -n google addr add 198.51.100.2/24 dev eth0; ip -n google addr add 169.254.169.254/32 dev eth0
+  ip -n google addr add 198.51.100.2/24 dev eth0; ip -n google addr add 169.254.169.254/32 dev eth0; ip -n google addr add 1.1.1.1/32 dev eth0
   for n in 7 8 $(seq 20 39); do ip -n visitors addr add "203.0.113.$n/24" dev eth0; done
   for ns in google visitors; do ip -n "$ns" link set lo up; ip -n "$ns" link set eth0 up; done
   ip route replace 169.254.169.254/32 dev to-google src 198.51.100.1  # as at Google: not on the server, one step away
+  ip route replace 1.1.1.1/32 dev to-google src 198.51.100.1  # the address that check_way_out.py tries: here it is our own stand-in
   for part in "google" "alerts $WORK/phone"; do
     # shellcheck disable=SC2086  # two words on purpose
     systemd-run -q --unit="try-${part%% *}" -p NetworkNamespacePath=/run/netns/google -E TRY_CERT -E TRY_KEY python3 "$HERE/try_parts.py" $part || return 1
@@ -61,17 +62,22 @@ stand_in_ai() {
 }
 
 # ----- proofs that are asked for more than once -----------------------------------------------------------------------
-from_container() {  # "refused", "open" or what else happened when a container asks the metadata address
-  docker exec demo python -c "
+from() {  # from COMMAND...: "refused", "open" or what else happened when that container asks the metadata address
+  "$@" python -c "
 import urllib.error, urllib.request as u
 try: print('open', u.urlopen(u.Request('http://169.254.169.254/computeMetadata/v1/', headers={'Metadata-Flavor': 'Google'}), timeout=5).status)
 except urllib.error.URLError as e: print('refused' if isinstance(e.reason, ConnectionRefusedError) else repr(e.reason))"
 }
 is() { local want=$1 got; shift; got=$("$@"); echo "$got"; [ "$got" = "$want" ]; }
 metadata_shut() {
-  is refused from_container || return 1
+  is refused from docker exec demo || return 1
   runuser -u www-data -- curl -sS -m 5 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/ && { echo "open to the front door"; return 1; }
   curl -fsS -m 5 -o /dev/null -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/ && echo "the administrator still reaches it, as the start of the demo needs"
+}
+way_out() {  # check_way_out.py, with the certificate that was made for this run
+  docker exec -i demo sh -c 'cat > /tmp/ca.crt' < "$WORK/ca.crt"
+  docker exec -i -e SSL_CERT_FILE=/tmp/ca.crt demo python - < "$HERE/check_way_out.py"; local said=$?
+  docker exec demo rm /tmp/ca.crt; return $said
 }
 clean_logs() {  # the words of file $1 stand in no log, in no file of the front door and in no file made on the way
   journalctl --no-pager -o export > "$WORK/journal"
@@ -105,6 +111,7 @@ if [ "${1:-}" = after-restart ]; then
   proof "the demo comes back by itself after a restart of the machine" wait_up
   proof "the judge is still signed in, the plan approved, the company as it was" visitor python3 "$HERE/try_parts.py" again "$WORK/visit"
   proof "the metadata address is closed to the container and the front door" metadata_shut
+  proof "the container reaches the two names and nothing else" way_out
   proof "both caps on connections stand" sh -c 'iptables -S INPUT | grep -c connlimit | grep -qx 2'
   month() { local was now; was=$(cut -d' ' -f2 "$WORK/sent"); now=$(nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'); echo "$was before, $now now"; [ "$was" -gt 0 ] && [ "$now" -ge "$was" ]; }
   proof "the count of this month's traffic goes on" month
@@ -155,11 +162,11 @@ STAND_IN
 chmod 755 /usr/local/bin/gcloud
 ( cd "$WORK" && openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=made for one run" -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.crt \
   && openssl req -newkey rsa:2048 -nodes -subj "/CN=$TRY_HOST" -keyout server.key -out server.csr \
-  && printf 'subjectAltName=DNS:%s,DNS:alert.example.test\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n' "$TRY_HOST" > server.ext \
+  && printf 'subjectAltName=DNS:%s,DNS:alert.example.test,DNS:api.anthropic.com\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n' "$TRY_HOST" > server.ext \
   && openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3 -extfile server.ext -out server.crt ) > "$WORK/last" 2>&1 \
   || { cat "$WORK/last"; die "no certificate"; }
 install -m 644 "$WORK/ca.crt" /usr/local/share/ca-certificates/try.crt && update-ca-certificates > /dev/null 2>&1
-printf '203.0.113.1 %s\n198.51.100.2 alert.example.test\n' "$TRY_HOST" >> /etc/hosts
+printf '203.0.113.1 %s\n198.51.100.2 alert.example.test api.anthropic.com\n' "$TRY_HOST" >> /etc/hosts
 echo "KERNEL==\"$(basename "$DISK")\", SYMLINK+=\"disk/by-id/google-demo-data\"" > /etc/udev/rules.d/99-try.rules  # the name the disk has at Google
 udevadm control --reload && udevadm trigger --settle "$DISK"
 outside || die "the stand-ins do not start"
@@ -171,7 +178,19 @@ setup() { sh "$HERE/install.sh" "$TRY_HOST" 9999-12-31 "$1" > "$WORK/setup" 2>&1
 setup_says() { setup "$IMAGE" && grep -q "^$1" "$WORK/setup"; }
 state() { iptables -S; nft list table inet demo | sed "s/used .*//"; grep -c /data /etc/fstab; blkid -s UUID -o value "$DISK"; ls -ln /data; cat /etc/demo/* /etc/nginx/nginx.conf; }
 proof "an image without a fingerprint is refused" refused setup localhost:5000/demo/judges:try
+touch "$WORK/early"
+while [ -e "$WORK/early" ]; do visitor curl -s -m 1 http://203.0.113.1/ >> "$WORK/early-page"; echo >> "$WORK/early-asked"; sleep 0.2; done 2> /dev/null &
 proof "a fresh server is set up; the front door waits for the certificate" setup_says NEXT
+rm "$WORK/early"; sleep 2
+no_other_page() { echo "asked $(wc -l < "$WORK/early-asked") times during the setup, $(wc -c < "$WORK/early-page") bytes came"; [ "$(wc -l < "$WORK/early-asked")" -gt 20 ] && [ ! -s "$WORK/early-page" ]; }
+proof "  meanwhile no page of Debian's stood open" no_other_page
+challenge() {
+  mkdir -p /var/www/html/.well-known/acme-challenge && echo found > /var/www/html/.well-known/acme-challenge/try && chmod -R a+rX /var/www/html/.well-known
+  is found visitor curl -fsS "http://$TRY_HOST/.well-known/acme-challenge/try"
+}
+proof "  the certificate can be made" challenge
+nothing_yet() { visitor curl -sS -m 5 "https://$TRY_HOST/"; local said=$?; echo "ended with $said"; [ $said = 35 ]; }  # 35: no handshake
+proof "  and https answers nobody" nothing_yet
 mkdir -p "/etc/letsencrypt/live/$TRY_HOST" && cat "$WORK/server.crt" "$WORK/ca.crt" > "/etc/letsencrypt/live/$TRY_HOST/fullchain.pem" \
   && cp "$WORK/server.key" "/etc/letsencrypt/live/$TRY_HOST/privkey.pem"
 proof "with a certificate the same line opens the front door" setup_says DONE
@@ -189,6 +208,10 @@ proof "updates at 23:00 UTC, a restart only when one needs it, at 23:45" updates
 proof "logs stay 14 days" sh -c 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|Max|System)"; systemd-analyze cat-config systemd/journald.conf | grep -qx MaxRetentionSec=14day'
 
 say "The demo starts, with the stand-in for the AI"
+asked() { sort -u "$WORK/asked-for" | paste -sd ' '; }  # which secrets a start fetched
+/usr/local/sbin/demo-prepare
+proof "a start as with judges fetches all four secrets" is "ANTHROPIC_API_KEY DEMO_ALERT_URL DEMO_PASSCODE DEMO_SECRET" asked
+rm "$WORK/asked-for"
 mkdir -p /run/demo && touch /run/demo/load-run && stand_in_ai || die "the stand-in for the AI does not start"
 systemctl start demo
 proof "it answers through the front door" wait_up
@@ -197,7 +220,9 @@ start_lines() {
   grep -q '"rehearsed", "ok": true' "$WORK/started" && grep -q '"ai": true, "ai_stand_in": true, "alert": true, "ip_header": "X-Forwarded-For"' "$WORK/started"
 }
 proof "the start says: the whole way rehearsed, the stand-in in place, the alert set" start_lines
-proof "the load run never asked for the real key" refused grep -q ANTHROPIC "$WORK/asked-for"
+proof "the load run fetched the three others and never the real key" is "DEMO_ALERT_URL DEMO_PASSCODE DEMO_SECRET" asked
+left_on() { visitor curl -fsS "https://$TRY_HOST/healthz" | tee "$WORK/healthz"; echo; grep -qF aiStandIn "$WORK/healthz" && ! grep -qF '{"ok": true}' "$WORK/healthz"; }
+proof "the text of the uptime mail (runbook, A7) is missing while the stand-in is on" left_on
 limits() {
   docker inspect -f '{{.Config.Image}} | read-only {{.HostConfig.ReadonlyRootfs}} | drops {{.HostConfig.CapDrop}} | {{.HostConfig.SecurityOpt}}' demo
   docker inspect -f 'memory {{.HostConfig.Memory}} | {{.HostConfig.PidsLimit}} processes | network {{.HostConfig.NetworkMode}} | {{.HostConfig.PortBindings}}' demo
@@ -210,11 +235,7 @@ proof "it runs as user 10001 without any right, read-only, with 2 GB, in its own
 say "The front door"
 nginx_files() { find /var/lib/nginx/body /var/lib/nginx/proxy -printf '%p %T@\n' | sort; }
 nginx_files > "$WORK/nginx-files"
-renewal() {
-  mkdir -p /var/www/html/.well-known/acme-challenge && echo found > /var/www/html/.well-known/acme-challenge/try && chmod -R a+rX /var/www/html/.well-known
-  is found visitor curl -fsS "http://$TRY_HOST/.well-known/acme-challenge/try"
-}
-proof "the renewal of the certificate finds its file" renewal
+proof "the renewal of the certificate finds its file" challenge
 proof "browsers get HTTP/2" is 2 visitor curl -fsS -o /dev/null -w '%{http_version}' "https://$TRY_HOST/demo/"
 DEMO_PASSCODE=$(cat "$WORK/secrets/DEMO_PASSCODE"); export DEMO_PASSCODE
 proof "one judge goes the whole way (load_check.py)" visitor python3 "$REPO/services/studio/load_check.py" "https://$TRY_HOST" --judges 1 --slow-is-fine --passcode-file "$WORK/secrets/DEMO_PASSCODE"
@@ -222,11 +243,10 @@ proof "a second judge goes the whole way and stays" visitor python3 "$HERE/try_p
 unset DEMO_PASSCODE
 nginx_files > "$WORK/nginx-files-after"
 proof "nginx wrote no file for either of them, also not for a message of 100 KB" diff "$WORK/nginx-files" "$WORK/nginx-files-after"
-proof "slow visitors, invented addresses and 160 slow connections (check_proxy.py)" visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST"
+proof "slow visitors, invented addresses, 160 slow connections, two networks (check_proxy.py)" visitor python3 "$HERE/try_parts.py" networks
+same_network() { visitor env PYTHONPATH="$REPO/services/studio" python3 -c 'import sys, check_proxy as c; print(c.two_networks(c.Site(sys.argv[1]), print) or "each is counted by itself")' "https://$TRY_HOST" | tee "$WORK/same"; grep -q "one address for both" "$WORK/same"; }
+proof "  this test can fail: without a change of network it says so" same_network
 from_address() { ip -n visitors route replace 203.0.113.0/24 dev eth0 src "$1"; }
-other_network() { from_address 203.0.113.8; visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST" --other-network; local said=$?; from_address 203.0.113.7; return $said; }
-proof "  a second network is counted by itself (check_proxy.py --other-network)" other_network
-proof "  this test can fail: from the first network the same line says so" refused visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST" --other-network
 passes_on() {  # the front door as it must not be: it hands on the address that a visitor wrote
   cp /etc/nginx/nginx.conf "$WORK/nginx.conf"
   sed -i 's/X-Forwarded-For $remote_addr/X-Forwarded-For $http_x_forwarded_for/' /etc/nginx/nginx.conf; ! cmp -s /etc/nginx/nginx.conf "$WORK/nginx.conf" && nginx -t -q && systemctl reload nginx; sleep 2
@@ -238,20 +258,70 @@ proof "  this test can fail: a front door that hands on what a visitor wrote is 
 proof "names, https, size, an invented address, the share of one address (check_front.py)" visitor python3 "$HERE/check_front.py" "https://$TRY_HOST"
 ulimit -n 20000
 proof "a crowd (try_parts.py)" visitor python3 "$HERE/try_parts.py" crowd
+proof "a crowd over HTTP/2 (try_parts.py)" visitor python3 "$HERE/try_parts.py" streams
+
+systemctl stop demo
+systemd-run -q --unit=try-large python3 "$HERE/try_parts.py" large; sleep 2
+head -c 299000 /dev/zero | tr '\0' x > "$WORK/large"
+large() {  # a visitor sends 299 KB, then reads 13 MB slowly; which files of nginx changed
+  nginx_files > "$WORK/large-before"
+  visitor curl -sS -o /dev/null -w 'sent: %{http_code}\n' --data-binary "@$WORK/large" "https://$TRY_HOST/v1/large"
+  visitor curl -s -m 5 --limit-rate 200k -o /dev/null -w 'read slowly: %{http_code}, %{size_download} bytes in 5 seconds\n' "https://$TRY_HOST/v1/large"
+  nginx_files > "$WORK/large-after"; diff "$WORK/large-before" "$WORK/large-after"
+}
+proof "a large message and a large answer to a slow reader leave no file of nginx either" large
+as_debian() {  # the front door without its lines for this
+  cp /etc/nginx/nginx.conf "$WORK/nginx.conf"
+  sed -i '/client_body_buffer_size/d; /proxy_max_temp_file_size/d; s/proxy_buffers 64/proxy_buffers 8/' /etc/nginx/nginx.conf; nginx -t -q && systemctl reload nginx; sleep 2
+  large > "$WORK/as-debian"; cp "$WORK/nginx.conf" /etc/nginx/nginx.conf; systemctl reload nginx; sleep 2
+  cat "$WORK/as-debian"; grep -q '^>.*/nginx/body' "$WORK/as-debian" && grep -q '^>.*/nginx/proxy' "$WORK/as-debian"
+}
+proof "  this test can fail: without our lines nginx writes both into files" as_debian
+systemctl stop try-large; systemctl start demo
+proof "  the demo is back" wait_up
 
 say "What the container can reach and write"
-open_again() { iptables -D DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset; is "open 200" from_container; }
+new_table() { nft delete table inet demo; systemctl restart demo-firewall; }  # the count comes back from the disk
+other_container() { from docker run --rm "$IMAGE"; }
 proof "the metadata address is closed to the container and the front door" metadata_shut
-proof "  this test can fail: without the rule the container does reach it" open_again
-systemctl restart demo-firewall
+proof "  and to any other container on this server" is refused other_container
+proof "the container reaches the AI's host and that of the messages, and nothing else (check_way_out.py)" way_out
+rules_away() {
+  iptables -D DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset; for c in in pass turn; do nft flush chain inet demo $c; done
+  is "open 200" other_container && ! way_out | tee "$WORK/open" && [ "$(grep -c '^FAIL.*: open$' "$WORK/open")" = 5 ]
+}
+proof "  these tests can fail: without the rules five doors stand open" rules_away
+new_table
 proof "  closed again after a restart of the firewall unit" metadata_shut
+proof "  and the way out as before" way_out
+from_inside() {  # one of the demo's own messages, sent by its own code
+  docker exec -i demo sh -c 'cat > /tmp/ca.crt' < "$WORK/ca.crt"
+  docker exec -e SSL_CERT_FILE=/tmp/ca.crt demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('from inside the container')"
+  docker exec demo rm /tmp/ca.crt; grep -c "from inside the container" "$WORK/phone"
+}
+proof "a message of the demo itself takes this way" is 1 from_inside
+rm "$WORK/phone"
+counted() { nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'; }
+container_sends() {  # bytes that leave the server while the container sends 20 MB to the one host it may
+  local before; before=$(cat /sys/class/net/to-google/statistics/tx_bytes)
+  timeout 20 docker exec demo python -c "
+import os, socket, ssl, urllib.parse as p
+name = p.urlsplit(os.environ['DEMO_ALERT_URL']).hostname; trust = ssl._create_unverified_context()
+try:
+    with trust.wrap_socket(socket.create_connection((name, 443), 5), server_hostname=name) as s: s.sendall(b'POST / HTTP/1.1\r\nContent-Length: 20000000\r\n\r\n' + b'x' * 20_000_000)
+except OSError as e: print(type(e).__name__)" >&2
+  echo $(($(cat /sys/class/net/to-google/statistics/tx_bytes) - before))
+}
+counts_too() { local before sent; before=$(counted); sent=$(container_sends); echo "$sent bytes left the server, $(($(counted) - before)) were counted"; [ "$sent" -gt 20000000 ] && [ $(($(counted) - before)) -gt 20000000 ]; }
+proof "what the container sends counts into the month's traffic" counts_too
 old=$(pid); systemctl restart docker
 proof "Docker restarted: the demo comes back" wait_new "$old"
 proof "  and the metadata address is still closed" metadata_shut
 stand_in_ai  # the restart of Docker ended it
-old=$(pid); iptables -F DOCKER-USER; systemctl restart demo
+old=$(pid); iptables -F DOCKER-USER; nft delete table inet demo; systemctl restart demo
 proof "all rules for containers wiped: the next start of the demo sets them" wait_new "$old"
-proof "  and the metadata address is closed" metadata_shut
+proof "  the way out is as before" way_out
+proof "  and closed to any other container" is refused other_container
 writes() {
   docker exec demo python -c "
 import os
@@ -305,9 +375,9 @@ say "The speed limit, and judges who come at the same time"
 paced() { /usr/local/sbin/demo-firewall to-visitors && tc qdisc show dev to-visitors | grep 'rate 100Mbit'; }
 proof "the speed limit stands on the line to the visitors" paced
 mapfile -t files < <(visitor curl -fsS "https://$TRY_HOST/demo/" | grep -oE '/_next/[^"\\]+\.(js|css|woff2)' | sort -u | sed "s|^|https://$TRY_HOST|")
-ten_first_visits() {  # milliseconds until ten browsers, each with an empty memory, have every file of the sign-in page
+ten_first_visits() {  # milliseconds until ten browsers, each with an empty memory, have every file of the sign-in page; more words are for curl
   local start pids=() n; start=$(date +%s%N)
-  for n in $(seq 20 29); do visitor curl -fsS --interface "203.0.113.$n" "https://$TRY_HOST/demo/" "${files[@]}" > "$WORK/got-$n" & pids+=($!); done
+  for n in $(seq 20 29); do visitor curl -fsS "$@" --interface "203.0.113.$n" "https://$TRY_HOST/demo/" "${files[@]}" > "$WORK/got-$n" & pids+=($!); done
   wait "${pids[@]}"; echo $((($(date +%s%N) - start) / 1000000))
 }
 same_moment() {
@@ -320,6 +390,15 @@ same_moment() {
   return $good
 }
 proof "ten browsers at the same moment have the sign-in page within 4 seconds" same_moment
+ways() {  # for comparing, no proof: what 16 requests at once on one connection cost a judge who sits 40 milliseconds away
+  ip netns exec visitors tc qdisc replace dev eth0 root netem delay 40ms || { echo "this machine cannot delay"; return; }
+  /usr/local/sbin/demo-firewall to-visitors
+  echo "HTTP/2, 16 at once, as set:  $(ten_first_visits -Z --parallel-max 100) ms, once more $(ten_first_visits -Z --parallel-max 100) ms"
+  echo "HTTP/1.1, 6 connections:     $(ten_first_visits -Z --parallel-max 6 --http1.1) ms"
+  cp /etc/nginx/nginx.conf "$WORK/nginx.conf"; sed -i '/http2_max_concurrent_streams/d' /etc/nginx/nginx.conf; systemctl reload nginx; sleep 2
+  echo "HTTP/2, 128 at once:         $(ten_first_visits -Z --parallel-max 100) ms, once more $(ten_first_visits -Z --parallel-max 100) ms"
+  cp "$WORK/nginx.conf" /etc/nginx/nginx.conf; systemctl reload nginx; ip netns exec visitors tc qdisc del dev eth0 root
+}
 ten_judges() {  # the load run from another address each time: one address may open 40 spaces a day
   from_address "$1"; visitor python3 "$REPO/services/studio/load_check.py" "https://$TRY_HOST" --slow-is-fine --passcode-file "$WORK/secrets/DEMO_PASSCODE"
   local said=$?; from_address 203.0.113.7; return $said
@@ -331,11 +410,12 @@ times() {  # for comparing, no proof: the host is another machine
 times "ten judges at once without the speed limit" ten_judges 203.0.113.30
 /usr/local/sbin/demo-firewall to-visitors
 times "ten judges at once with it" ten_judges 203.0.113.31
+echo "what these ten got in all, of the 2,000 MB for one address and day: $(nft list set inet demo day | grep -oE '203\.0\.113\.31 quota over [0-9]+ mbytes used [0-9]+ [a-z]+')"
+ways
 
 say "The cap on what the front door sends in one month"
-counted() { nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'; }
 this_month() { TZ=UTC+9 date +%Y-%m; }
-set_count() { echo "$(this_month) $1" > /var/lib/demo/sent; nft delete table inet demo; systemctl restart demo-firewall; }  # as after a restart of the server
+set_count() { echo "$(this_month) $1" > /var/lib/demo/sent; new_table; }  # as after a restart of the server
 told() { grep -c "$1" "$WORK/phone"; }
 on_disk() {
   local before; before=$(counted); healthy; systemctl start demo-watch
@@ -353,26 +433,57 @@ closed() {
   echo "$said"; echo "after $((SECONDS - start)) seconds"
 }
 set_count 204472320000
-proof "nearly all of it is used: the watch closes the site by itself, and it says so in one sentence" closed
+proof "nearly all of it is used: the watch closes the site by itself, and it says so" closed
 used_up() { sleep 3; systemctl start demo-watch; told "traffic is used up"; }
 proof "  one message tells the owner" is 1 used_up
+spaces() { setpriv --reuid 10001 --regid 10001 --clear-groups python3 -c 'import sqlite3, sys; d = sqlite3.connect("/data/demo.sqlite", isolation_level=None); print(d.execute(sys.argv[1]).fetchone())' "$1"; }
+deleted() {  # one judge was last here 31 days ago; nobody asks for a page, only the watch runs
+  local id n; systemctl stop demo
+  id=$(spaces "SELECT id FROM spaces ORDER BY created DESC LIMIT 1" | cut -d"'" -f2); spaces "UPDATE spaces SET seen = seen - 31 * 86400 WHERE id = '$id' RETURNING 'last seen 31 days ago'"
+  systemctl start demo; for n in $(seq 12); do systemctl start demo-watch; sleep 5; done
+  systemctl stop demo; spaces "SELECT COUNT(*), 'left of this judge' FROM spaces WHERE id = '$id'" | tee "$WORK/deleted"; spaces "SELECT COUNT(*), 'other judges' FROM spaces"; systemctl start demo
+  grep -q '^(0, ' "$WORK/deleted" && [ -n "$id" ]
+}
+proof "  while it is closed, words that are 30 days old are still deleted" deleted
 opens() { echo "2000-01 204472320000" > /var/lib/demo/sent; systemctl start demo-watch; ls /var/lib/demo; cat /var/lib/demo/sent; wait_up; }
 proof "a new month opens it again by itself" opens
 systemctl stop demo-watch.timer
 big=$(for f in "${files[@]}"; do echo "$(visitor curl -fsS "$f" | wc -c) $f"; done | sort -rn | head -1 | cut -d' ' -f2)
-fetch() {  # bytes that leave the server for the visitors while four of them ask for 400 files, 20 seconds at most
+fetch() {  # bytes that leave the server for the visitors while each of these addresses asks for 100 files, 20 seconds at most
   local before n pids=(); before=$(cat /sys/class/net/to-visitors/statistics/tx_bytes)
-  for n in 20 21 22 23; do visitor timeout 20 curl -s --interface "203.0.113.$n" -o /dev/null "$big?[1-100]" & pids+=($!); done; wait "${pids[@]}"
+  for n in "$@"; do visitor timeout 20 curl -s --interface "203.0.113.$n" -o /dev/null "$big?[1-100]" & pids+=($!); done; wait "${pids[@]}"
   echo $(($(cat /sys/class/net/to-visitors/statistics/tx_bytes) - before))
 }
-sent_is() { local sent; sent=$(fetch); echo "$sent bytes"; [ "$sent" -gt "$1" ] && [ "$sent" -lt "$2" ]; }
-proof "400 files far below the cap" sent_is 3000000 1000000000
+sent_is() { local sent; sent=$(fetch "${@:3}"); echo "$sent bytes"; [ "$sent" -gt "$1" ] && [ "$sent" -lt "$2" ]; }
+proof "400 files far below the cap" sent_is 3000000 1000000000 20 21 22 23
+page_for() { visitor curl -fsS -m 5 -o /dev/null --interface "203.0.113.$1" "https://$TRY_HOST/healthz"; }
+nft delete table inet demo; sed 's/over 2000 mbytes/over 20 mbytes/' /usr/local/sbin/demo-firewall | sh -s to-visitors  # the same rule with a small number
+nft list table inet demo | grep 'over 20 mbytes'
+proof "one address asks for 34 MB and has a share of 20: it gets that and no more" sent_is 20000000 23000000 20
+proof "  then it gets no page" refused page_for 20
+proof "  another address does" page_for 21
+share_told() { systemctl start demo-watch; ! page_for 20; systemctl start demo-watch; told "had its 2,000 MB of today"; }
+proof "  one message tells the owner" is 1 share_told
+who() {  # the two lists of the runbook (D, "One visitor")
+  nft list set inet demo day | tr ',' '\n' | grep used | tee "$WORK/who"
+  visitor curl -s -m 5 --limit-rate 10k --interface 203.0.113.21 -o /dev/null "$big" & sleep 2
+  ss -Htn state established '( sport = :443 )' | awk '{print $4}' | cut -d: -f1 | sort | uniq -c | sort -rn | head | tee "$WORK/connected"; wait $!
+  grep -q '203\.0\.113\.20 ' "$WORK/who" && grep -q '203\.0\.113\.21$' "$WORK/connected"
+}
+proof "  the runbook's lines show which address had how much, and who is connected" who
+given_back() { nft flush set inet demo day && page_for 20; }
+proof "  given back as in the runbook: it gets pages again" given_back
+shut_out() { iptables -I INPUT -s 203.0.113.20 -j DROP; ! page_for 20 && page_for 21 && iptables -D INPUT -s 203.0.113.20 -j DROP && page_for 20; }
+proof "  shut out as in the runbook, and let in again" shut_out
+new_table
 set_count 209714200000
-proof "the same with 1 MB left: the kernel lets through that and no more" sent_is 900000 1300000
+proof "400 files with 1 MB of the month left: the kernel lets through that and no more" sent_is 900000 1300000 20 21 22 23
 stopped() { ! visitor curl -s -m 5 -o /dev/null "https://$TRY_HOST/healthz" && ! visitor curl -s -m 5 -o /dev/null "http://$TRY_HOST/" && echo "no page loads"; }
 proof "  the page stops" stopped
 restarted() { systemctl start demo-watch; nft delete table inet demo; systemctl restart demo-firewall nginx; sleep 2; stopped; }
 proof "  a restart keeps it stopped" restarted
+inside_too() { local sent; sent=$(container_sends); echo "$sent bytes left the server"; [ "$sent" -lt 10000 ]; }
+proof "  the container can send nothing either" inside_too
 administration() { ip netns exec google ssh-keyscan -T 5 198.51.100.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
 proof "  administration works all the time" administration
 by_hand() { /usr/local/sbin/demo-watch open && wait_up; }
@@ -380,6 +491,33 @@ proof "  demo-watch open: the page loads again" by_hand
 systemctl start demo-watch.timer
 uncounted() { nft delete table inet demo; systemctl restart nginx; refused healthy && /usr/local/sbin/demo-firewall to-visitors && wait_up; }
 proof "the front door does not open while nobody counts, and opens by itself when it is counted again" uncounted
+
+say "Stop now (the first page of the runbook)"
+systemctl stop demo-watch.timer
+is_closed() { [[ $(visitor curl -sS -m 5 -w ' %{http_code}' "https://$TRY_HOST/demo/") == *"closed for now"*503 ]]; }
+stop_now() { sudo demo-watch close && is_closed && ! docker inspect demo > /dev/null 2>&1 && echo "the page says closed, the container is gone"; }
+proof "sudo demo-watch close: the page says so and the container is stopped" stop_now
+stays_closed() {  # the server restarts in the night, and a new month begins
+  echo "2000-01 5" > /var/lib/demo/sent; systemctl start demo; sleep 5; docker inspect -f '{{.State.Status}}' demo; systemctl start demo-watch; is_closed
+}
+proof "  it stays closed when the demo starts again and a new month begins" stays_closed
+code_for() { printf '{"passcode": "%s"}' "$(cat "$1")" | visitor curl -sS -m 10 -o /dev/null -w '%{http_code}' --interface 203.0.113.25 -H "Origin: https://$TRY_HOST" -H 'Content-Type: application/json' -d @- "https://$TRY_HOST/v1/demo/sign-in"; }
+mv "$WORK/secrets/DEMO_SECRET" "$WORK/kept"
+no_start() { ! demo-watch open && is_closed; }
+proof "  a secret is missing: demo-watch open says so, and it stays closed" no_start
+mv "$WORK/kept" "$WORK/secrets/DEMO_SECRET"
+cp "$WORK/secrets/DEMO_PASSCODE" "$WORK/first-passcode"; openssl rand -hex 16 | tr -d '\n' > "$WORK/secrets/DEMO_PASSCODE"
+for f in secret-values needles; do cat "$WORK/secrets/DEMO_PASSCODE" >> "$WORK/$f"; echo >> "$WORK/$f"; done
+opens_by_hand() { sudo demo-watch open && healthy; }
+proof "  with a new passcode: demo-watch open, and the page is back" opens_by_hand
+proof "  the first passcode is refused" is 403 code_for "$WORK/first-passcode"
+proof "  the judge from before is signed out" refused visitor python3 "$HERE/try_parts.py" again "$WORK/visit"
+DEMO_PASSCODE=$(cat "$WORK/secrets/DEMO_PASSCODE"); export DEMO_PASSCODE
+proof "  a judge with the new one goes the whole way" visitor python3 "$HERE/try_parts.py" visit "$WORK/visit"
+unset DEMO_PASSCODE
+not_twice() { local before; before=$(counted); demo-watch open; [ "$(counted)" -ge "$before" ]; }
+proof "  demo-watch open once more does not touch the count of the month" not_twice
+systemctl start demo-watch.timer
 
 say "What was written down"
 rm "$WORK/sampling"; sleep 1

@@ -6,6 +6,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -17,6 +18,7 @@ STUDIO = P.REPO / "services" / "studio"
 HOST = STUDIO / "host"
 sys.path.insert(0, str(HOST))
 import check_front  # noqa: E402
+import check_way_out  # noqa: E402
 
 ONLINE = (STUDIO / "online.py").read_text(encoding="utf-8")
 DOCKERFILE = (STUDIO / "Dockerfile").read_text(encoding="utf-8")
@@ -55,7 +57,7 @@ def test_no_file_for_the_host_holds_a_secret_and_only_the_start_fetches_them():
 def test_user_port_disk_and_time_to_stop_match_the_image():
     user, port = re.search(r"--uid (\d+) .*? demo ", DOCKERFILE)[1], re.search(r"\bPORT=(\d+)", DOCKERFILE)[1]
     assert "\nUSER demo\n" in DOCKERFILE and f"chown {user}:{user} /data" in read("install.sh")
-    assert f"--publish 127.0.0.1:{port}:{port} " in RUN and set(re.findall(r"proxy_pass (\S+);", FRONT)) == {f"http://127.0.0.1:{port}"}
+    assert f"--publish 127.0.0.1:{port}:{port} " in RUN and set(re.findall(r"proxy_pass (http\S+);", FRONT)) == {f"http://127.0.0.1:{port}"}
     folder = re.search(r"DEMO_DB=(/\w+)/", DOCKERFILE)[1]
     assert f"--mount type=bind,src=/data,dst={folder} " in RUN and "RequiresMountsFor=/data" in UNIT
     stop, limit = re.search(r"docker stop -t (\d+) demo", UNIT)[1], re.search(r"TimeoutStopSec=(\d+)", UNIT)[1]
@@ -63,7 +65,7 @@ def test_user_port_disk_and_time_to_stop_match_the_image():
 
 
 def test_the_container_has_no_rights_and_writes_to_the_disk_and_memory_only():
-    for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--memory 2g", "--pids-limit 512", "--network demo-net", "--tmpfs /tmp", "--log-driver none"):
+    for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--memory 2g", "--pids-limit 512", "--network demo-net", "--tmpfs /tmp", "--log-driver none", "--dns 127.0.0.1"):
         assert f" {flag} " in RUN, flag
     assert not re.search(r"--(privileged|cap-add|user|volume|pid|ipc|userns|device|entrypoint)\b| -[a-z]*v ", RUN) and RUN.count("--mount") == RUN.count("--publish") == 1
     assert RUN.endswith("${IMAGE}") and not re.search(r"(PASSCODE|SECRET|KEY)", RUN)
@@ -87,20 +89,47 @@ def test_the_visitors_address_comes_from_the_connection_only():
 
 def test_the_front_door_writes_down_no_visitor_and_no_word():
     assert re.findall(r"access_log\s+(\S+);", FRONT) == ["off"] and re.findall(r"error_log\s+(.*?);", FRONT) == ["/var/log/nginx/error.log emerg"]
-    most, kept = (re.search(rf"{name}\s+(\w+);", FRONT)[1] for name in ("client_max_body_size", "client_body_buffer_size"))
-    assert most == kept == "300k" and check_front.MOST_BYTES == 300 * 1024
+    most, kept = (re.findall(rf"{name}\s+(\w+);", FRONT) for name in ("client_max_body_size", "client_body_buffer_size"))
+    assert most == kept == ["300k", "1k"] and check_front.MOST_BYTES == 300 * 1024  # what fits is kept in memory whole
+    assert re.search(r"location / \{[^}]*client_max_body_size 1k;", FRONT)
     assert re.search(r"location /v1/ \{[^}]*proxy_max_temp_file_size 0;", FRONT)
     assert not re.search(r"-j (N?F?LOG)\b", read("demo-firewall"))
 
 
 def test_the_front_door_takes_whole_requests_and_answers_to_one_name():
     assert all(f"{x} on;" in FRONT for x in ("proxy_request_buffering", "proxy_buffering", "ssl_reject_handshake"))
-    servers = re.split(r"\n  server \{", FRONT)[1:]
+    servers = re.split(r"\n  server \{", FRONT.split("\nhttp {")[1])[1:]
     assert [("default_server" in s, "return 444;" in s, "server_name __HOST__;" in s) for s in servers] == [(True, True, False)] * 2 + [(False, False, True)] * 2
     assert online.MAX_BODY_BYTES < check_front.MOST_BYTES
+    assert re.findall(r"ssl_protocols (.*?);", FRONT) == ["TLSv1.2 TLSv1.3"] and re.findall(r"server_tokens (\w+);", FRONT) == ["off"]
     slow = {name: int(re.search(rf"{name} (\d+)s;", FRONT)[1]) for name in ("client_header_timeout", "client_body_timeout", "send_timeout", "proxy_read_timeout")}
     assert slow["client_header_timeout"] > check_proxy.HEADERS_OVER and slow["send_timeout"] > check_proxy.REPLY_AFTER
     assert slow["proxy_read_timeout"] > demo_ai.TIMEOUT_S + pace.LINE_SECONDS
+
+
+def test_one_visitor_cannot_fill_the_memory():
+    """Each request under way may need 300 KB of nginx. HTTP/2 puts many on one connection, so connections alone would bound nothing."""
+    at_once = {zone: int(most) for zone, most in re.findall(r"limit_conn (\w+) (\d+);", FRONT)}
+    assert at_once == {"at_once": check_front.MOST_AT_ONCE, "at_once_in_all": 3000} and re.findall(r"limit_conn_status (\d+);", FRONT) == ["429"]
+    assert re.findall(r"limit_conn_zone (\S+) zone=(\w+):", FRONT) == [("$binary_remote_addr", "at_once"), ("$server_name", "at_once_in_all")]
+    streams = int(re.search(r"http2_max_concurrent_streams (\d+);", FRONT)[1])
+    assert 10 * streams < at_once["at_once"] > check_proxy.VISITORS  # ten judges behind one address, and check_proxy.py's slow visitors
+    assert at_once["at_once_in_all"] * 300 / 1024 + 2048 < 3000  # MB, beside the container's 2 GB, on a server with 4 GB
+
+
+def test_the_container_gets_out_to_two_names_only():
+    ai = demo_ai.PROVIDER.removeprefix("https://")
+    way = re.search(r"\nstream \{(.*?)\n\}", FRONT, re.S)[1]
+    assert re.findall(r"map \$ssl_preread_server_name \$way_out \{\s*(.*?)\s*\}", way, re.S)[0].split() == [ai, f"{ai}:443;", "include", "/run/demo/alert[.]name;"]
+    assert re.findall(r"proxy_pass (\S+);", way) == ["$way_out"] and "ssl_preread on;" in way
+    server, port = re.search(r"listen (\S+):(\d+);", way).groups()
+    assert re.findall(r"--add-host (\S+)", RUN) == [f"{ai}:{server}", "${ALERT_HOST}:" + server]
+    network = re.search(r"docker network create (.*) demo-net", re.sub(r"\\\n\s*", " ", read("install.sh")))[1]
+    assert f"--gateway {server} " in network and "bridge.name=demo0 " in network and check_way_out.SERVER == server
+    rules = re.search(r"<<RULES\n(.*?)\nRULES", read("demo-firewall"), re.S)[1]
+    chains = {name: [x.strip() for x in body.strip().splitlines()][1:] for name, body in re.findall(r"  chain (\w+) \{\n(.*?)\n  \}", rules, re.S)}
+    assert chains["in"] == ['iifname "demo0" ct state established,related accept', f'iifname "demo0" tcp dport {port} accept', 'iifname "demo0" reject']
+    assert chains["pass"] == ['iifname "demo0" oifname != "demo0" reject'] and chains["turn"] == [f'iifname "demo0" tcp dport 443 redirect to :{port}']
 
 
 # ----- the scripts, on stand-ins for the programs they call -----------------------------------------------------------
@@ -113,16 +142,17 @@ class Server:
             (root / d).mkdir()
         self.calls.write_text("")
         (root / "etc/settings").write_text("DEMO_ORIGIN=https://demo.example.com\nDEMO_END_DAY=9999-12-31\nDEMO_IP_HEADER=X-Forwarded-For\n")
-        for name in ("docker", "iptables", "demo-firewall", "mountpoint"):
+        for name in ("docker", "iptables", "demo-firewall", "mountpoint", "systemctl", "sleep"):
             self.program(name)
         # nft: loads what it is given, keeps the count in a file
         self.program("nft", f'''case "$*" in "-f -") cat > "{root}/rules"; sed -n 's/.* used \\([0-9]*\\) bytes.*/\\1/p' "{root}/rules" > "{root}/count" ;;
 "list quota inet demo sent") [ -e "{root}/rules" ] ;; "reset quota inet demo sent") echo 0 > "{root}/count" ;;
+"-j reset counter inet demo refused") echo "{{\\"nftables\\": [{{\\"counter\\": {{\\"name\\": \\"refused\\", \\"packets\\": $(cat "{root}/refused" 2>/dev/null || echo 0), \\"bytes\\": 0}}}}]}}"; rm -f "{root}/refused" ;;
 "-j list quota inet demo sent") echo "{{\\"nftables\\": [{{\\"quota\\": {{\\"name\\": \\"sent\\", \\"bytes\\": 209715200000, \\"used\\": $(cat "{root}/count"), \\"inv\\": true}}}}]}}" ;; esac''')
         self.program("tc")
         self.program("ip", 'echo "default via 10.10.0.1 dev ens4 proto dhcp src 10.10.0.2 metric 100"')
         self.program("df", 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/a 9 9 9 20%% /\\n"')
-        self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
+        self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=DEMO_ALERT_URL) echo "https://alert.example.com/secret-part" ;; --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
 
     def program(self, name: str, does: str = "") -> None:
         file = self.bin / name
@@ -159,14 +189,22 @@ def test_a_start_writes_all_settings_for_the_administrator_alone(server):
     assert server.run("demo-prepare").returncode == 0
     lines = dict(x.split("=", 1) for x in server.env.read_text().splitlines())
     assert lines == {"DEMO_ORIGIN": "https://demo.example.com", "DEMO_END_DAY": "9999-12-31", "DEMO_IP_HEADER": "X-Forwarded-For",
-                     **{x: f"value of {x}" for x in ("DEMO_PASSCODE", "DEMO_SECRET", "DEMO_ALERT_URL", "ANTHROPIC_API_KEY")}}
+                     "DEMO_ALERT_URL": "https://alert.example.com/secret-part",
+                     **{x: f"value of {x}" for x in ("DEMO_PASSCODE", "DEMO_SECRET", "ANTHROPIC_API_KEY")}}
     assert server.env.stat().st_mode & 0o777 == 0o600 and server.env.parent.stat().st_mode & 0o777 == 0o700
     order = [x.split()[0] for x in server.calls.read_text().splitlines()]
     assert order[:2] == ["mountpoint", "demo-firewall"] and server.called("docker") == ["docker rm -f demo"]
-    assert not any("value of" in x for x in server.calls.read_text().splitlines())
+    assert not any("value of" in x or "secret-part" in x for x in server.calls.read_text().splitlines())
+    way = {name: (server.env.parent / name).read_text() for name in ("alert.name", "names")}
+    assert way == {"alert.name": "alert.example.com alert.example.com:443;\n", "names": "ALERT_HOST=alert.example.com\n"} and "systemctl reload nginx" in order_of(server)
 
 
-@pytest.mark.parametrize("name, does", [("mountpoint", "exit 1"), ("demo-firewall", "exit 1"), ("gcloud", "exit 1"), ("gcloud", "")])
+def order_of(server) -> list:
+    return server.calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize("name, does", [("mountpoint", "exit 1"), ("demo-firewall", "exit 1"), ("gcloud", "exit 1"), ("gcloud", ""), ("gcloud", "echo http://alert.example.com/x"),
+                                        ("gcloud", "echo 'https://a;b/x'"), ("systemctl", "exit 1")])
 def test_no_start_without_the_disk_the_firewall_or_a_secret(server, name, does):
     server.program(name, does)
     assert server.run("demo-prepare").returncode != 0
@@ -195,7 +233,12 @@ def test_the_firewall_adds_each_rule_once_and_closes_the_metadata_address(server
 def watched(server) -> None:
     (server.root / "run/demo").mkdir()
     server.env.write_text("DEMO_PASSCODE=x\nDEMO_ALERT_URL=https://alert.example.com/secret-part\n")
-    server.program("curl", f'cat >> "{server.root}/typed"')
+    server.program("curl", f'case "$*" in *healthz*) ;; *) cat >> "{server.root}/typed" ;; esac')
+
+
+def sent(server) -> list:
+    """What went to the phone."""
+    return [x for x in server.called("curl") if " -K - " in x]
 
 
 def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(server):
@@ -204,9 +247,9 @@ def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(serv
     def full(percent):
         server.program("df", f'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "/dev/a 9 9 9 20% /"; echo "/dev/b 9 9 9 {percent}% /data"')
         assert server.run("demo-watch").returncode == 0
-        return len(server.called("curl"))
+        return len(sent(server))
     assert [full(80), full(81), full(95), full(40), full(90)] == [0, 1, 1, 1, 2]
-    said = server.called("curl")[0]
+    said = sent(server)[0]
     assert "secret-part" not in said and json.loads(re.search(r"-d (\{.*\})", said)[1]) == {"text": "Judge demo: a disk of the server is 81 % full. See the runbook, part D."}
     assert (server.root / "typed").read_text().splitlines()[0] == 'url = "https://alert.example.com/secret-part"'
     server.program("curl", "exit 22")  # the message did not arrive: it is tried again
@@ -229,11 +272,16 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     def look(count: int, *words) -> tuple:
         (server.root / "count").write_text(str(count))
         assert server.run("demo-watch", *words).returncode == 0
-        return int(state.read_text().split()[1]), closed.exists(), len(server.called("curl"))
+        return int(state.read_text().split()[1]), closed.exists(), len(sent(server))
     assert start(f"{now} 7000\n") == 7000 and server.called("nft").count("nft -f -") == 1
     assert start("2000-01 7000\n") == start("") == 0
     rules = (server.root / "rules").read_text()
-    assert re.search(r'over 200000 mbytes used 0 bytes }.*hook output .*oifname != "lo" tcp sport { 80, 443 } quota name "sent" drop', rules, re.S)
+    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain month { quota name "sent" drop }', rules, re.S)
+    out = [x.strip() for x in re.search(r"chain out \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
+    assert out == ["type filter hook output priority 0; policy accept;", 'oifname { "lo", "demo0" } accept',  # what stays on the server
+                   'tcp sport { 80, 443 } add @day { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
+                   "tcp sport { 80, 443 } goto month", 'meta skuid "www-data" goto month']  # all visitors, and what nginx sends for the container
+    assert "set day { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }" in rules
     assert server.called("tc")[0] == "tc qdisc replace dev ens4 root tbf rate 100mbit burst 256kb latency 400ms"
     most = 200_000 * 1024 ** 2
     assert most < 200 * 1024 ** 3  # what the Standard tier gives free
@@ -241,7 +289,7 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     half, late = most // 2, most // 40 * 39
     assert [look(x) for x in (half - 1, half, half + 1, late - 1)] == [(half - 1, False, 0), (half, False, 1), (half + 1, False, 1), (late - 1, False, 1)]
     assert [look(x) for x in (late, most)] == [(late, True, 2), (most, True, 2)]
-    said = [json.loads(re.search(r"-d (\{.*\})", x)[1])["text"] for x in server.called("curl")]
+    said = [json.loads(re.search(r"-d (\{.*\})", x)[1])["text"] for x in sent(server)]
     assert "half of this month's traffic is used" in said[0] and "traffic is used up" in said[1]
     assert look(most, "open") == (0, False, 2)  # the administrator opens it
     assert look(late)[1:] == (True, 3)
@@ -252,10 +300,59 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert "ExecStartPre=/usr/sbin/nft list quota inet demo sent" in read("nginx-restart.conf")  # no front door that nobody counts
 
 
-def test_a_used_up_month_closes_the_site_with_the_sentence_and_no_more():
-    said = re.search(r"if \(-f /var/lib/demo/closed\) {\s+return 503 \"(.*?)\";\s+}", FRONT, re.S)[1].split("\\n")
+def test_an_address_that_had_its_share_of_the_day_is_told_once(server):
+    watched(server)
+    (server.root / "lib/sent").write_text("")
+    (server.root / "count").write_text("5")
+    told = server.root / "run/demo/told-share"
+
+    def look(refused: int) -> int:
+        (server.root / "refused").write_text(str(refused))
+        assert server.run("demo-watch").returncode == 0
+        return len(sent(server))
+    assert [look(0), look(3), look(4), look(0)] == [0, 1, 1, 1] and "one address has had its 2,000 MB of today" in sent(server)[0]
+    os.utime(told, (0, 0))  # more than a day ago
+    assert [look(0), look(1)] == [1, 2]
+
+
+def test_the_watch_asks_the_service_every_minute_so_that_it_deletes_what_is_old(server):
+    watched(server)
+    (server.root / "count").write_text("5")
+    server.program("curl", 'case "$*" in *healthz*) exit 7 ;; esac')  # the demo is stopped: that is no fault of the watch
+    assert server.run("demo-watch").returncode == 0
+    assert [x.split()[-1] for x in server.called("curl")] == ["http://127.0.0.1:8080/healthz"]
+
+
+def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
+    now, closed = "2027-01", server.root / "lib/closed"
+    server.program("date", f"echo {now}")
+    watched(server)
+    (server.root / "lib/sent").write_text(f"{now} 7000\n")
+    (server.root / "count").write_text("7000")
+    server.program("systemctl", f'[ -e "{closed}" ] || echo "the door was still open" >> "{server.calls}"')
+    ran = server.run("demo-watch", "close")
+    assert ran.returncode == 0 and ran.stdout.startswith("CLOSED") and order_of(server) == ["systemctl stop demo"]  # the door first, then the container
+    for kept in (f"{now} 7000\n", "2000-01 7000\n"):  # every minute, and on the first of a month
+        (server.root / "lib/sent").write_text(kept)
+        assert server.run("demo-watch").returncode == 0 and closed.exists()
+    server.program("curl", "exit 7")
+    ran = server.run("demo-watch", "open")
+    assert ran.returncode == 1 and "STILL CLOSED" in ran.stderr and closed.exists()
+    server.program("curl")
+    (server.root / "count").write_text("7000")
+    ran = server.run("demo-watch", "open")
+    assert ran.returncode == 0 and ran.stdout == "OPEN.\n" and not closed.exists() and order_of(server).count("systemctl restart demo") == 2
+    assert server.run("demo-watch", "open").stdout == "It is open already.\n"
+    assert (server.root / "count").read_text() == "7000"  # neither of the two gives the month a new count
+
+
+def test_a_closed_site_says_so_in_both_languages():
+    said = re.search(r"if \(-f /var/lib/demo/closed\) {\s+return 503 '(.*?)';\s+}", FRONT, re.S)[1]
     ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
-    assert said == ["This demo is closed for now. Write to hello@seshna.com.", "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.", ""]
+    assert re.findall(r"<p (.*?)>(.*?)</p>", said) == [('lang="en"', "This demo is closed for now. Write to hello@seshna.com."),
+                                                      ('lang="ar" dir="rtl"', "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.")]
+    said = re.findall(r">([^<]+)</p>", said)
+    assert 'default_type "text/html; charset=utf-8";' in FRONT
     assert all(x.split(". ")[1] in ended[lang] for x, lang in zip(said, ("en", "ar")))  # the same address and words as on the day the demo ends
     assert "OnUnitActiveSec=1min" in read("demo-watch.timer")
 
@@ -266,6 +363,15 @@ def test_install_refuses_wrong_words_before_it_changes_anything(server, words):
     server.program("id", "echo 0")
     ran = server.run("install.sh", *words)
     assert ran.returncode == 1 and ran.stderr.startswith("STOP: ") and "data disk" not in ran.stderr and len(server.calls.read_text().splitlines()) <= 1
+
+
+def test_no_other_page_stands_open_before_the_certificate_is_there():
+    text, front = read("install.sh"), read("nginx.conf")
+    steps = ["|| systemctl mask nginx", "apt-get install ", "/^  # From here on/,$d; $a }", "nginx -t -c ", "mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf", "systemctl unmask nginx", "systemctl restart nginx"]
+    assert [text.count(x) for x in steps] == [1] * len(steps) and sorted(steps, key=text.index) == steps
+    first = re.split(r"^  # From here on", front, flags=re.M)
+    assert len(first) == 2 and first[0].count("{") == first[0].count("}") + 1  # and one } more from install.sh
+    assert "location /.well-known/acme-challenge/" in first[0] and "ssl_reject_handshake on;" in first[0] and not re.search(r"ssl_certificate|http://127", first[0])
 
 
 def test_install_formats_only_an_empty_disk():
@@ -299,7 +405,7 @@ class Pretending(check_front.Front):
 
     def __init__(self, **answers):
         super().__init__("https://demo.example.com")
-        self.tries, self.told = 0, {"trusts": "", "holds": 240, **answers}
+        self.tries, self.told = 0, {"trusts": "", "holds": 240, "at_once": 200, **answers}
 
     def try_passcode(self, more=""):
         if self.told["trusts"] and self.told["trusts"] in more:
@@ -310,8 +416,45 @@ class Pretending(check_front.Front):
     def hold(self, count):
         return [socket.socket() for _ in range(min(count, self.told["holds"]))]
 
+    def begin(self, count):
+        return min(count, self.told["at_once"]), max(count - self.told["at_once"], 0)
 
-@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False)])
-def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connections(answers, good):
+
+@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"at_once": 230}, False), ({"at_once": 3}, False)])
+def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connections(monkeypatch, answers, good):
+    monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
     front = Pretending(**answers)
     assert all([check_front.tell(part(front), lambda _: None) for part in (check_front.pretend, check_front.share)]) is good
+
+
+# ----- the check of the way out, which runs inside the container ------------------------------------------------------
+RIGHT = ["refused", "refused", "refused", "cut off", "not found", "refused", "open", "open"]
+
+
+@pytest.mark.parametrize("wrong", [None, *range(len(RIGHT))])
+def test_the_check_of_the_way_out_wants_every_door_as_it_must_be(monkeypatch, wrong):
+    answers = iter(RIGHT if wrong is None else [*RIGHT[:wrong], "refused" if RIGHT[wrong] == "open" else "open", *RIGHT[wrong + 1:]])
+    asked = []
+    monkeypatch.setattr(check_way_out, "reach", lambda *where: (asked.append(where), next(answers))[1])
+    monkeypatch.setenv("DEMO_ALERT_URL", "https://alert.example.com/secret-part")
+    said = []
+    assert check_way_out.check(said.append) is (wrong is None)
+    ai = demo_ai.PROVIDER.removeprefix("https://")
+    assert asked[-2:] == [(x, 443, x, True) for x in (ai, "alert.example.com")] and not any("secret-part" in x for x in said)
+
+
+def test_what_comes_of_a_connection():
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        port = door.getsockname()[1]
+        assert check_way_out.reach("127.0.0.1", port) == "open"
+        door.accept()[0].close()
+
+        def hang_up():
+            line = door.accept()[0]
+            line.recv(1)
+            line.close()
+        ending = threading.Thread(target=hang_up)
+        ending.start()
+        assert check_way_out.reach("127.0.0.1", port, "one.example") == "cut off"
+        ending.join()
+    assert check_way_out.reach("127.0.0.1", port) == "refused" and check_way_out.reach("nowhere.invalid", 80) == "not found"

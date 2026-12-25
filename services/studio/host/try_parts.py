@@ -4,7 +4,10 @@
     try_parts.py alerts FILE         takes the owner's messages over https and writes each one into FILE
     try_parts.py visit FILE          a judge goes the whole way and stays signed in; what they saw goes into FILE
     try_parts.py again FILE          the same judge comes back: still signed in, the plan approved, the company as it was?
+    try_parts.py networks            check_proxy.py whole; the change to a second network and back, which it asks a person for, is made here
     try_parts.py crowd               one address asks and connects without end while another one is served; then the cap of all addresses
+    try_parts.py streams             the same with many requests on each connection, as HTTP/2 allows, and what nginx needs for them
+    try_parts.py large               stands in the place of the service and answers with 3 MB, for a visitor who reads slowly
 
 Made-up data only. Standard library only."""
 from __future__ import annotations
@@ -13,6 +16,7 @@ import http.client
 import json
 import os
 import ssl
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,13 +24,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_proxy  # noqa: E402
 from load_check import Judge, Stopped  # noqa: E402
 
-from check_front import Front, tell  # noqa: E402
+from check_front import MOST_AT_ONCE, Front, tell  # noqa: E402
 
 URL = f"https://{os.environ.get('TRY_HOST', 'demo.example.test')}"
 NOISY, QUIET, OTHERS = "203.0.113.7", "203.0.113.8", [f"203.0.113.{n}" for n in range(20, 40)]
 MOST_LINES = 4000  # of all addresses together (demo-firewall)
+STREAMS, ALL_AT_ONCE, BODY = 16, 3000, 299_000  # requests on one connection, those of all addresses together (nginx.conf), and how large each one is
 WORDS = "a word of a judge that belongs in no log"  # also in try_on_linux.sh, which looks for it
 
 
@@ -61,6 +67,17 @@ def alerts(file: str) -> None:
     server.serve_forever()
 
 
+def large() -> None:
+    class Service(Quiet):
+        def do_GET(self):
+            self.answer(200, WORDS.encode() * 75_000)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.answer(200)
+    ThreadingHTTPServer(("127.0.0.1", 8080), Service).serve_forever()
+
+
 def seen_by(judge: Judge) -> dict:
     """What must be the same after a restart."""
     company = judge.read("company", "/v1/demo/practice", 60)
@@ -87,6 +104,14 @@ def again(file: str) -> bool:
     now = seen_by(judge)
     print("the same as before" if now == kept["seen"] else f"before {kept['seen']}\nnow    {now}")
     return now == kept["seen"]
+
+
+def networks() -> bool:
+    def change(words: str) -> None:
+        address = QUIET if "second network" in words else NOISY
+        print(f"{words} -> {address}")
+        subprocess.run(["ip", "route", "replace", "203.0.113.0/24", "dev", "eth0", "src", address], check=True)
+    return check_proxy.check(URL, "X-Forwarded-For", change=change)
 
 
 def many(front: Front, count: int) -> list:
@@ -128,14 +153,105 @@ def crowd() -> bool:
     return tell(checks())
 
 
+class Http2:
+    """One connection with many requests that never end: so much of HTTP/2 as that needs (RFC 9113; the names and values of a header are sent as they are)."""
+
+    def __init__(self, front: Front):
+        trust = ssl.create_default_context()
+        trust.set_alpn_protocols(["h2"])
+        self.host, self.raw, self.settings, self.refused, self.asked = front.host, b"", {}, 0, 0
+        self.line = trust.wrap_socket(front.line(443), server_hostname=front.host)
+        self.line.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + self.frame(4, 0, 0))
+
+    @staticmethod
+    def frame(kind: int, flags: int, stream: int, body: bytes = b"") -> bytes:
+        return len(body).to_bytes(3, "big") + bytes((kind, flags)) + stream.to_bytes(4, "big") + body
+
+    def begin(self, count: int) -> None:
+        said = {":method": "POST", ":scheme": "https", ":path": "/v1/demo/sign-in", ":authority": self.host, "content-length": str(BODY)}
+        head = b"".join(b"\0" + bytes((len(k),)) + k.encode() + bytes((len(v),)) + v.encode() for k, v in said.items())
+        self.line.sendall(b"".join(self.frame(1, 4, 2 * n + 1, head) for n in range(self.asked, self.asked + count)))
+        self.asked += count
+
+    def fill(self, size: int = BODY - 1) -> None:
+        """All of each body but its last byte, in pieces of the size that HTTP/2 allows, once nginx has made room for it."""
+        for at in range(0, size, 16_000):
+            for n in range(self.asked):
+                self.line.sendall(self.frame(0, 0, 2 * n + 1, b"x" * min(16_000, size - at)))
+
+    def look(self, seconds: float = 0.05) -> None:
+        """Counts what was refused: by an answer 429, or by RST_STREAM with 7, REFUSED_STREAM."""
+        self.line.settimeout(seconds)
+        try:
+            while part := self.line.recv(65536):
+                self.raw += part
+        except OSError:
+            pass
+        self.line.settimeout(30)
+        while len(self.raw) >= 9 and len(self.raw) >= 9 + (size := int.from_bytes(self.raw[:3], "big")):
+            kind, body, self.raw = self.raw[3], self.raw[9:9 + size], self.raw[9 + size:]
+            if kind == 4:
+                self.settings.update({int.from_bytes(body[i:i + 2], "big"): int.from_bytes(body[i + 2:i + 6], "big") for i in range(0, size, 6)})
+            self.refused += (kind == 1 and b"429" in body) or (kind == 3 and int.from_bytes(body, "big") == 7)
+
+
+def streams() -> bool:
+    def memory() -> int:
+        """What all of nginx holds, in MB."""
+        return sum(map(int, subprocess.run(["ps", "-C", "nginx", "-o", "rss="], capture_output=True, text=True).stdout.split())) // 1024
+
+    def under_way(addresses: list, lines: int) -> tuple:
+        """(the connections, how many requests are under way on them, how many were refused)"""
+        held = [Http2(Front(URL, address)) for address in addresses for _ in range(lines)]
+        for x in held:
+            x.begin(STREAMS)
+        time.sleep(1)
+        for x in held:
+            x.look(0.01)
+        refused = sum(x.refused for x in held)
+        return held, len(held) * STREAMS - refused, refused
+
+    def served(address: str = QUIET) -> bool:
+        start = time.monotonic()
+        return Front(URL, address).ask()[0] == 200 and time.monotonic() - start < 2
+
+    noisy, *others = OTHERS  # crowd() has used up what NOISY may ask for in a minute
+
+    def checks():
+        one = Http2(Front(URL, noisy))
+        one.begin(40)
+        one.look(1)
+        yield f"one connection carries {STREAMS} requests at once, more are refused", one.settings.get(3) == STREAMS and one.refused == 40 - STREAMS, f"{one.settings}, {one.refused} of 40 refused"
+        one.line.close()
+        time.sleep(2)
+        before = memory()
+        held, waiting, refused = under_way([noisy], 15)
+        yield f"one address has {MOST_AT_ONCE} requests under way at most, another one is served", waiting == MOST_AT_ONCE and served(), f"{waiting} under way, {refused} refused"
+        yield "  and gets no page itself meanwhile", not served(noisy), "429 expected"
+        more = under_way(others, 13)  # quickly: nginx gives a request up after 30 seconds without a byte
+        held, waiting, refused = held + more[0], waiting + more[1], refused + more[2]
+        yield f"with 19 more addresses {ALL_AT_ONCE} in all", waiting == ALL_AT_ONCE, f"{waiting} under way, {refused} refused"
+        with ThreadPoolExecutor(40) as pool:
+            list(pool.map(lambda x: x.fill(), held))
+        time.sleep(2)
+        yield "filled to the last byte but one they need less than 1,100 MB of nginx", memory() - before < 1100, f"{before} MB before, {memory()} MB now"
+        for x in held:
+            x.line.close()
+        time.sleep(3)
+        yield "when they are gone everybody is served", served() and served(noisy), "200 expected"
+    return tell(checks())
+
+
 if __name__ == "__main__":
     what, file = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
     if what == "google":
         ThreadingHTTPServer(("169.254.169.254", 80), Google).serve_forever()
     elif what == "alerts":
         alerts(file)
+    elif what == "large":
+        large()
     else:
         try:
-            sys.exit(0 if {"visit": lambda: visit(file), "again": lambda: again(file), "crowd": crowd}[what]() else 1)
+            sys.exit(0 if {"visit": lambda: visit(file), "again": lambda: again(file), "networks": networks, "crowd": crowd, "streams": streams}[what]() else 1)
         except Stopped as exc:
             sys.exit(f"STOPPED  {exc}")

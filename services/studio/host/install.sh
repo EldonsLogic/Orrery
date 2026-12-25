@@ -18,7 +18,8 @@ echo "$IMAGE" | grep -Eqx '[^[:space:]]+@sha256:[0-9a-f]{64}' || stop "the image
 timedatectl set-timezone Etc/UTC
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -qy --no-install-recommends docker.io docker-cli iptables nftables nginx certbot curl ca-certificates unattended-upgrades
+[ -e /usr/sbin/nginx ] || systemctl mask nginx  # Debian would start it at once, with a page of its own for the whole internet
+apt-get install -qy --no-install-recommends docker.io docker-cli iptables nftables nginx libnginx-mod-stream certbot curl ca-certificates unattended-upgrades
 
 # The data disk. It is formatted only when nothing at all is found on it.
 found=0; blkid -p "$DISK" || found=$?
@@ -46,7 +47,9 @@ put 644 journald.conf /etc/systemd/journald.conf.d/demo.conf
 put 644 apt.conf /etc/apt/apt.conf.d/52demo
 printf 'DEMO_ORIGIN=https://%s\nDEMO_END_DAY=%s\nDEMO_IP_HEADER=X-Forwarded-For\n' "$HOST" "$END_DAY" > /etc/demo/settings
 
-docker network inspect demo-net >/dev/null 2>&1 || docker network create --opt com.docker.network.driver.mtu=1460 demo-net  # Google's packet size
+# demo0 and 172.30.0.1: the names under which demo-firewall and nginx.conf know the container's network. 1460 is Google's packet size.
+docker network inspect demo-net >/dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 --gateway 172.30.0.1 \
+  --opt com.docker.network.bridge.name=demo0 --opt com.docker.network.driver.mtu=1460 demo-net
 gcloud auth configure-docker "${IMAGE%%/*}" --quiet
 docker pull -q "$IMAGE"
 echo "IMAGE=$IMAGE" > /etc/demo/image
@@ -57,15 +60,17 @@ systemctl enable demo.service
 systemctl enable --now demo-firewall.service demo-watch.timer
 /usr/local/sbin/demo-firewall  # also when the unit stood already
 
-if [ ! -s "/etc/letsencrypt/live/$HOST/fullchain.pem" ]; then
-  echo "NEXT: the certificate (runbook, B8). Then run this same line once more: it opens the front door."
-  exit 0
-fi
-sed "s/__HOST__/$HOST/g" nginx.conf > /etc/nginx/demo.conf.new
+# The front door. Without a certificate only its first part, which lets the certificate be made.
+DNS=$(sed -n 's/^nameserver \([0-9.]*\)$/\1/p' /etc/resolv.conf | head -1)
+[ -n "$DNS" ] || stop "/etc/resolv.conf names no name server"
+sed "s/__HOST__/$HOST/g; s/__DNS__/$DNS/" nginx.conf > /etc/nginx/demo.conf.new
+sure=yes; [ -s "/etc/letsencrypt/live/$HOST/fullchain.pem" ] || { sure=no; sed -i '/^  # From here on/,$d; $a }' /etc/nginx/demo.conf.new; }
 nginx -t -c /etc/nginx/demo.conf.new
 if cmp -s /etc/nginx/demo.conf.new /etc/nginx/nginx.conf; then rm /etc/nginx/demo.conf.new; else
   mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf
+  systemctl unmask nginx
+  systemctl enable nginx
   systemctl restart nginx
 fi
-rm -f /var/log/nginx/access.log*  # from the minutes before our own settings
-echo "DONE. Start the demo with: systemctl restart demo"
+if [ $sure = no ]; then echo "NEXT: the certificate (runbook, B8). Then run this same line once more: it opens the front door."
+else echo "DONE. Start the demo with: systemctl restart demo"; fi

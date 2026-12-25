@@ -26,12 +26,13 @@ def said(route, request, _ctx):
     return ProviderResponse(output=json.dumps({"facts": list(seen.values()), "other_requests": []}), model_id=route.model_id, input_tokens=1, output_tokens=1)
 def name(): return f"Company {company['n']:04d} Trading"
 rehearsal.rehearse(static)
-app = App(origin=ORIGIN, passcode=PASSCODE, secret=SECRET, end_day="9999-12-31", store=Store(":memory:", Limits()), static=static, send=said)
+app = App(origin=ORIGIN, passcode=PASSCODE, secret=SECRET, end_day="9999-12-31", store=Store(":memory:", Limits(source_spaces_per_day=900, source_micro_usd=50_000_000, day_micro_usd=50_000_000)), static=static, send=said)
+app.pace._take = lambda *_: True  # all visits come from one address here, faster than any room
 
 
 from services.studio import profile_ideas as ideas
 PARTS = {"a plan's digest once": ideas.digests, "a plan's tool list once": ideas.tools, "accepted parts of a document not checked again": ideas.schemas,
-         "parts library read, checked and joined once": ideas.parts, "no recovery codes for the test phone": ideas.phone, "all five (once)": ideas.once}
+         "parts library read, checked and joined once": ideas.parts, "no recovery codes for the test phone": ideas.phone, "all five (once)": ideas.once, "all five, and a decision reads the whole plan": ideas.whole}
 # Every place that a change touches, so that it can be taken back: the switches of profile_ideas.py only turn on.
 def places(): return {(m.__name__, n): v for m in list(sys.modules.values()) if getattr(m, "__name__", "").split(".")[0] in ours for n, v in list(m.__dict__.items()) if callable(v) or n == "json"}
 ours = {n.split(".")[0] for n, m in sys.modules.items() if str(getattr(m, "__file__", "") or "").startswith(str(tree))}

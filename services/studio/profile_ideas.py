@@ -1,6 +1,7 @@
 """Ideas for ten judges on one slow core, as switches, to measure what each would bring (WEB-062). On this branch only: a measurement and no part of the
 service; nothing of it has been reviewed. The service starts with `services.studio.profile_ideas:create_app()` and IDEAS="once,order,process".
 
+    whole     as `once`, and a decision still reads the whole plan itself
     once      what one visit works out again and again is worked out once for the same content: the digest of a plan, its tool list, parts of a document
               that a contract schema accepted before; the parts library is read, checked and joined once; no recovery codes for the test phone
     order     no company is made while an approval waits, also when that takes longer than 8 seconds
@@ -58,32 +59,33 @@ def tools() -> None:
     everywhere(real, functools.wraps(real)(lambda plan: marshal.loads(known.of(plan, lambda: marshal.dumps(real(plan))))))
 
 
-def schemas() -> None:
-    """A part of a document that a `$ref` of a contract accepted once is accepted. A `$ref` says yes or no from this part alone."""
+def schemas(whole: bool = False) -> None:
+    """A part of a document that a `$ref` of a contract accepted once is accepted. A `$ref` says yes or no from this part alone. `whole`: in the
+    moment of a decision the plan is read from its first to its last word all the same, as now."""
     from compiler import artifact, mapping
     from registry import admission
-    from validator import schema_step
+    from validator import accepted, schema_step
     follow, ready = Draft202012Validator.VALIDATORS["$ref"], {}
 
     def remembering(schema, **more):
         if id(schema) not in ready:
-            accepted: OrderedDict = OrderedDict()
+            taken: OrderedDict = OrderedDict()
 
             def ref(validator, name, instance, within):
                 if type(instance) not in (dict, list):
                     return follow(validator, name, instance, within)
                 key = hashlib.sha256(name.encode() + b"\n" + marshal.dumps(instance, 2)).digest()
-                if key in accepted:
+                if key in taken:
                     return ()
                 found = list(follow(validator, name, instance, within))
                 if not found:
-                    accepted[key] = None
-                    while len(accepted) > 20_000:
-                        accepted.popitem(last=False)
+                    taken[key] = None
+                    while len(taken) > 20_000:
+                        taken.popitem(last=False)
                 return found
             ready[id(schema)] = schema, extend(Draft202012Validator, {"$ref": ref})(schema, **more)
         return ready[id(schema)][1]
-    schema_step.Draft202012Validator = remembering
+    schema_step.Draft202012Validator = lambda schema, **more: (Draft202012Validator if whole and getattr(accepted._moment, "mode", "") == "note" else remembering)(schema, **more)
     for module in (artifact, mapping, admission):
         module._validator = functools.lru_cache(maxsize=4)(lambda *a, real=module._validator: remembering(
             real(*a).schema, **({"format_checker": real(*a).format_checker} if real(*a).format_checker else {})))
@@ -101,9 +103,14 @@ def phone() -> None:
     service.MfaService._new_recovery = lambda self, realm, subject: ()
 
 
-def once() -> None:
-    for part in (digests, tools, schemas, parts, phone):
+def once(whole: bool = False) -> None:
+    schemas(whole)
+    for part in (digests, tools, parts, phone):
         part()
+
+
+def whole() -> None:
+    once(whole=True)
 
 
 def order() -> None:
@@ -113,8 +120,8 @@ def order() -> None:
 def _warm(ideas: str) -> None:
     from pathlib import Path
     from .rehearsal import rehearse
-    if "once" in ideas:
-        once()
+    if "once" in ideas or "whole" in ideas:
+        once("whole" in ideas)
     rehearse(Path(os.environ["DEMO_STATIC"]))
 
 
@@ -133,7 +140,7 @@ def process() -> None:
     online_practice.make = lambda *what: pool.submit(_made, *what).result()
 
 
-IDEAS = {"once": once, "order": order, "process": process}
+IDEAS = {"once": once, "whole": whole, "order": order, "process": process}
 
 
 def create_app():

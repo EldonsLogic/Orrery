@@ -15,7 +15,7 @@ rehearsal.rehearse(static)
 if "once" in sys.argv[4:]:
     from services.studio import profile_ideas
     profile_ideas.once(); rehearsal.rehearse(static)
-app = App(origin=ORIGIN, passcode=PASSCODE, secret=SECRET, end_day="9999-12-31", store=Store(":memory:", Limits()), static=static, send=_said)
+app = App(origin=ORIGIN, passcode=PASSCODE, secret=SECRET, end_day="9999-12-31", store=Store(":memory:", Limits(source_spaces_per_day=900, source_micro_usd=50_000_000, day_micro_usd=50_000_000)), static=static, send=_said)
 self_t, incl, where, total = collections.Counter(), collections.Counter(), collections.Counter(), 0
 stop, me = False, threading.get_ident()
 WAIT = ("wait", "acquire", "_wait_for_tstate_lock", "wait_for", "sleep", "select")

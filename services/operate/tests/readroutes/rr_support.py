@@ -1,4 +1,5 @@
 """Helpers and fixtures for the report and department read routes (OPR-046, ADR-0126). Synthetic data only."""
+import copy
 import sys
 import threading
 from datetime import datetime, timezone
@@ -23,6 +24,11 @@ REPORT = {"id": "monthly_sales", "kind": "report", "labels": {"ar": "المبي�
           "visibleToRoles": ["owner", "accountant"], "provenance": {"source": "interview"}}
 AR_REPORT = {"id": "receivables", "kind": "dashboard", "labels": {"ar": "الذمم", "en": "Receivables"},
              "metrics": [{"ref": "finance.receivables_outstanding"}], "visibleToRoles": ["accountant"]}
+READ_INVOICES = [{"entity": "sales_invoice", "actions": ["read"]}]
+SCOPES = {"owner": {"type": "company"}, "accountant": {"type": "company"},
+          "warehouse": {"type": "warehouse", "values": ["main"]}}
+SETUP = {"roles": [{"id": r, "scope": scope, "permissions": READ_INVOICES} for r, scope in SCOPES.items()],
+         "entities": [{"id": "sales_invoice", "fields": [{"id": "customer"}, {"id": "total"}]}]}
 SESSIONS = {
     "tok-owner": Session("t_acme", "u_owner", frozenset({"owner"}), "s1"),
     "tok-acct": Session("t_acme", "u_acct", frozenset({"accountant"}), "s2"),
@@ -56,6 +62,7 @@ class World:
     def __init__(self):
         self.events = {"t_acme": [inv(1), inv(2, total="50.55")], "t_globex": [inv(1, "t_globex")]}
         self.reports = {"t_acme": [REPORT, AR_REPORT], "t_globex": [REPORT]}
+        self.setup = {"t_acme": copy.deepcopy(SETUP), "t_globex": copy.deepcopy(SETUP)}
         self.loads = 0
         self.gate = None  # a threading.Event the loader waits on
         self.loader_error = None
@@ -86,7 +93,7 @@ def make_deps(world):
         kw = dict(
             enabled=True, verifier=FakeVerifier(),
             resolve_tenant={HOST: "t_acme", OTHER_HOST: "t_globex"}.get,
-            reports=lambda t: list(world.reports.get(t, [])),
+            reports=lambda t: list(world.reports.get(t, [])), blueprint=lambda t: world.setup[t],
             tenant_profile=lambda t: {"currency": "SAR", "timezone": "Asia/Riyadh"},
             metrics=MetricService(default_registry(), world.load),
             limiter=default_limiter(clock=lambda: 1000.0),

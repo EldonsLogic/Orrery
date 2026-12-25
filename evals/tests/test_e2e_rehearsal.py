@@ -571,7 +571,7 @@ def chat_turn(w, roles, tenant=T, events=None):
     from runtime import MemoryTraceStore, SequentialIds, TickClock
     from runtime.host import wire_metrics
     evs = CHAT_EVENTS if events is None else events
-    defs_for, port = wire_metrics(copy.deepcopy(w.bps.v), metrics=default_registry(), event_loader=lambda t: [e for e in evs if e["tenant_id"] == t],
+    defs_for, port = wire_metrics(copy.deepcopy(w.bps.v), live=lambda t: w.bps.v, metrics=default_registry(), event_loader=lambda t: [e for e in evs if e["tenant_id"] == t],
                                   inner=_NoInner())
     model, ids, clock = _AskModel(), SequentialIds(), TickClock()
     svc = ChatService(store=MemoryChatStore(),

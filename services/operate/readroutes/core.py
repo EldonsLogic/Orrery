@@ -2,8 +2,8 @@
 
 Read-only. The tenant comes only from the gateway host matched to the verified session; the caller's own roles,
 re-verified on every call, decide everything. Checks run in the order of ADR-0126 item 4 and stop at the first
-refusal. Any missing port, port error or doubt refuses with no data (item 5). Figures come only from
-`MetricService` and `ReportBuilder.run`."""
+refusal. Any missing port, port error or doubt refuses with no data (item 5). What each role covers and hides comes from
+the live setup (item 17). Figures come only from `MetricService` and `ReportBuilder.run`."""
 from __future__ import annotations
 
 import logging
@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 
 from evstream import Context, build_event
 from metrics import MetricError, Principal
+from metrics.rights import counting_roles, held_roles, opens
 from reports import ReportError
 from reports.builder import ReportBuilder
 from reports.period import DAY, MONTH, company_day, day_ok, fmt, month_ok
@@ -35,8 +36,8 @@ MIN_SECRET_BYTES = 32
 # Proposed defaults (ADR-0126 item 7): 60 list or home reads and 20 runs per user per minute, 600 calls per tenant.
 RULES = (RateRule("report_call", "tenant", 60, 600), RateRule("report_read", "user", 60, 60),
          RateRule("report_run", "user", 60, 20))
-_REQUIRED = ("verifier", "resolve_tenant", "reports", "tenant_profile", "metrics", "limiter", "audit", "counter",
-             "slots", "watermark_secret", "now")
+_REQUIRED = ("verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics", "limiter", "audit",
+             "counter", "slots", "watermark_secret", "now")
 
 
 def default_limiter(clock=time.monotonic) -> RateLimiter:
@@ -58,6 +59,7 @@ class Dependencies:
     verifier: Any  # .verify(token) -> Session; raises on any failure; signature and claims before any store lookup
     resolve_tenant: Callable[[str], Optional[str]]  # gateway host -> tenant id
     reports: Callable[[str], list]  # tenant id -> stored report definitions of the live Blueprint
+    blueprint: Callable[[str], dict]  # tenant id -> the live Blueprint: what each role covers and hides (item 17)
     tenant_profile: Callable[[str], dict]  # tenant id -> {"currency": "SAR", "timezone": "Asia/Riyadh"}
     metrics: Any  # MetricService
     limiter: Any  # RateLimiter with RULES
@@ -214,7 +216,18 @@ def _verified(deps, route, query: str, h: dict, host: str, body: bytes, session:
     return audit.finish(answer(200, payload), True, rows=rows)
 
 
-# ---- visibility (ADR-0126 items 3 and 12) -------------------------------------------------------------------------
+# ---- visibility (ADR-0126 items 3, 12 and 17) ---------------------------------------------------------------------
+
+def _rights(deps, p: Principal) -> tuple:
+    """(the caller with only the roles whose right to a figure counts, all their roles -> covers the whole company).
+    Every route asks this before it looks for a report, a metric or a record. With no such role nothing is readable, so
+    the answer is the one for a report or a department that does not exist."""
+    try:
+        held, hidden = held_roles(deps.blueprint(p.tenant_id), p.role_ids)
+    except Exception:
+        raise _Refusal(500, "other") from None
+    return Principal(p.tenant_id, p.user_id, counting_roles(held, hidden)), held
+
 
 def _readable(deps, p: Principal) -> dict:
     """Allow-listed metrics the caller can read: id -> public definition (roles included)."""
@@ -225,9 +238,11 @@ def _readable(deps, p: Principal) -> dict:
         raise _Refusal(500, "other") from None
 
 
-def _visible_reports(deps, p: Principal) -> list:
+def _visible_reports(deps, p: Principal, held: dict) -> list:
     """(definition, caller's matching roles, cleaned labels) for every report the caller may list or run."""
     readable = _readable(deps, p)
+    if not readable:  # no right to any figure: the reports are not looked at
+        return []
     try:
         stored = deps.reports(p.tenant_id)
         stored = list(stored) if isinstance(stored, (list, tuple)) else None
@@ -245,14 +260,16 @@ def _visible_reports(deps, p: Principal) -> list:
             continue
         roles = list(dict.fromkeys(x for x in r["visibleToRoles"] if x in p.role_ids))
         labels = {k: clean_text(v) for k, v in r["labels"].items()}
-        if roles and all(m["ref"] in readable for m in r["metrics"]) and all(labels.values()):
+        shared = opens(held, r["visibleToRoles"])
+        if shared and all(m["ref"] in readable for m in r["metrics"]) and all(labels.values()):
             seen.add(r["id"])
             out.append((r, roles, labels))
     return out
 
 
 def _reports_list(deps, p):
-    out, visible = [], _visible_reports(deps, p)
+    p, held = _rights(deps, p)
+    out, visible = [], _visible_reports(deps, p, held)
     cut = len(visible) > MAX_LIST
     if cut:  # the chat saves no report past this number; a setup made elsewhere can hold more
         log.warning("report list cut: %d of %d shown", MAX_LIST, len(visible))
@@ -264,7 +281,7 @@ def _reports_list(deps, p):
 
 
 def _departments_list(deps, p):
-    readable = _readable(deps, p)
+    readable = _readable(deps, _rights(deps, p)[0])
     out = [d for d in DEPARTMENTS if any(SERVED_METRICS[m] == d for m in readable)]
     return {"departments": out}, len(out)
 
@@ -318,7 +335,8 @@ def _report_run(deps, p: Principal, h: dict, body: bytes, audit: _Audit, templat
     currency, today = _profile(deps, p.tenant_id)
     if not (month_ok(req["period"], today) and day_ok(req["as_of"], today)):
         raise _Refusal(400, "bad_request")
-    found = [v for v in _visible_reports(deps, p) if v[0]["id"] == req["report_id"]]
+    p, held = _rights(deps, p)
+    found = [v for v in _visible_reports(deps, p, held) if v[0]["id"] == req["report_id"]]
     if not found:  # unknown and not visible answer alike, before the builder runs (no probing)
         raise _Refusal(403, "RPT-005")
     report, _, labels = found[0]
@@ -342,6 +360,7 @@ def _report_run(deps, p: Principal, h: dict, body: bytes, audit: _Audit, templat
 
 
 def _department_home(deps, p: Principal, dept: str, template: str):
+    p, _ = _rights(deps, p)
     readable = _readable(deps, p)
     mine = sorted(m for m in readable if SERVED_METRICS[m] == dept)
     if not mine:

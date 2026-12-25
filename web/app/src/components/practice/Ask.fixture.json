@@ -8,7 +8,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "sales_month",
   "title": "Sales this month, before VAT",
   "figure": {
@@ -42,7 +42,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "waiting",
   "title": "Waiting for a person",
   "figure": {
@@ -242,7 +242,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "waiting",
   "title": "بانتظار قرار شخص",
   "figure": {
@@ -442,7 +442,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "receivables",
   "title": "Customers owe you, with VAT",
   "figure": {
@@ -503,7 +503,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "best_customer",
   "title": "Best customer",
   "figure": {
@@ -554,7 +554,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "record_state",
   "title": "State of this document",
   "figure": {
@@ -595,7 +595,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "record_state",
   "title": "حالة هذا المستند",
   "figure": {
@@ -655,7 +655,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "record_state",
   "title": "The customer still owes you on this invoice, with VAT",
   "figure": {
@@ -730,7 +730,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "record_state",
   "title": "Paid by the customer on this invoice, with VAT",
   "figure": {
@@ -782,7 +782,7 @@
   ],
   "kind": "answer",
   "by": "ai",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "sales_month",
   "title": "Sales this month, before VAT",
   "figure": {
@@ -827,7 +827,7 @@
   ],
   "kind": "which",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "customer_orders",
   "text": "Which customer do you mean?",
   "options": [
@@ -1004,7 +1004,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "vat_month",
   "title": "ضريبة المبيعات ناقص ضريبة المشتريات",
   "figure": {
@@ -1047,7 +1047,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "stock_on_hand",
   "title": "Stock value at cost price",
   "figure": {
@@ -1176,7 +1176,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "low_stock",
   "title": "Items low in stock",
   "figure": {
@@ -1227,7 +1227,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "low_stock",
   "title": "أصناف مخزونها منخفض",
   "figure": {
@@ -1250,7 +1250,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "bank_balance",
   "title": "Money in the bank and the cash box",
   "figure": {
@@ -1311,7 +1311,7 @@
   ],
   "kind": "answer",
   "by": "code",
-  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "planDigest": "1fe677d62f42bc36393f8a1485617fc1fdf7a3d515372dc97a7d53591cc0a5d5",
   "question": "owed_until",
   "title": "Customers owe you, by due date, with VAT",
   "figure": {

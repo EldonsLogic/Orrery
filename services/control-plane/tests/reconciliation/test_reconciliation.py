@@ -508,14 +508,14 @@ def test_in_progress_does_not_reset_the_age_clock():
 # --- journal keys: a fact never writes under the name of something else (partner side's review of #1023, F7) ---
 @pytest.mark.parametrize("ftype", ["op", "engine", "invalid", "op:x"])
 def test_a_fact_whose_type_is_a_name_of_ours_is_a_mismatch_under_a_key_of_its_own(ftype):
-    journal, alerts = FakeJournal(), []
+    journal = FakeJournal()
     unknown = rc.unknown_outcome_findings(T, A, "R-PAY", ["k"], rc.JournalState(0), lambda k: "unknown")
     head = rc.run_job(T, A, "R-PAY", unknown, rc.JournalState(0), 0, journal, FakeApprovals(), NOOP, 10**9)
     got = classify([fact("k", "r1", ftype=ftype), fact("c1", "r1")], {"r1": "rec_1"}, REC1,
                    state=rc.read_state(journal, T, A))
     assert [f["result"] for f in got] == ["mismatch", "matched"], "the record is not taken by it"
     assert not {f["key"] for f in got} & {"op:k", "op:x:k", "engine:k"}
-    rc.run_job(T, A, "R-PAY", got, rc.JournalState(head), 1, journal, FakeApprovals(), lambda *a: alerts.append(a), 10**9)
+    rc.run_job(T, A, "R-PAY", got, rc.JournalState(head), 1, journal, FakeApprovals(), NOOP, 10**9)
     assert rc.read_state(journal, T, A).open_ops == {"R-PAY": ["k"]}, "the open operation is still the only one"
 
 

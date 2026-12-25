@@ -82,12 +82,12 @@ def port(tmp_path):
         server.wait(40)
 
 
-def _start(port, tmp_path, log):
+def _start(port, tmp_path, log, **more):
     flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
     with (tmp_path / log).open("wb") as err:
         return subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
             **{k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": PASSCODE, "DEMO_SECRET": "a-made-up-key-for-these-tests-only",
-            "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out"), "DEMO_END_DAY": "9999-12-31"}, stderr=err)
+            "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out"), "DEMO_END_DAY": "9999-12-31", **more}, stderr=err)
 
 
 def _ask(port, method, path, body=None, cookie=""):
@@ -240,7 +240,28 @@ def quick_check(monkeypatch):
 def test_the_proxy_check_fails_without_a_proxy(port, quick_check):
     said, check = quick_check
     assert check(port) is False
-    assert [line[:4] for line in said[1:]] == ["FAIL"] * 7, said
+    assert said.pop(4) == "pass  an invented address: changes nothing", said  # here the service looks at the connection, not at a header
+    bodies = said.pop(5)  # one address holds eight at once, so without a proxy they stop the demo only on a slow machine
+    assert "unfinished bodies" in bodies and [line[:4] for line in said[1:]] == ["FAIL"] * 6, said
+
+
+def test_another_spelling_of_the_proxys_header_is_not_the_proxys(tmp_path):
+    """X_Forwarded_For becomes the same name inside a server program; ours drops it. A proxy may pass it on, because it is another header."""
+    pytest.importorskip("gunicorn")
+    (tmp_path / "out" / "demo").mkdir(parents=True)
+    (tmp_path / "out" / "demo" / "index.html").write_text("demo")
+    (tmp_path / "conf.py").write_text("")
+    port = _free_port()
+    server = _start(port, tmp_path, "log", DEMO_IP_HEADER="X-Forwarded-For")
+    try:
+        assert _healthy(port, 20)
+        site, said = check_proxy.Site(f"http://127.0.0.1:{port}"), []
+        for n in range(11):
+            said.append(check_proxy.wrong_passcode(site, f"X-Forwarded-For: 192.0.2.7\r\nX_Forwarded_For: 198.18.0.{n}\r\n"))
+        assert said == ["wrong_passcode"] * 10 + ["too_many_tries"]
+    finally:
+        server.terminate()
+        server.wait(40)
 
 
 def test_the_proxy_check_passes_behind_a_proxy_that_waits_for_visitors(port, quick_check):

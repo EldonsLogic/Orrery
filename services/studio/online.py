@@ -616,7 +616,8 @@ class App(Answers):
     """`later` gets work that nobody waits for (`_ahead`); without it that work is not done."""
 
     def __init__(self, *, origin: str, passcode: str, secret: str, end_day: str, store: Store, static: Path, send=None, ip_header: str = "",
-                 clock=time.time, alert=None, later=lambda job: None):
+                 clock=time.time, alert=None, later=lambda job: None, stand_in: bool = False):
+        self._stand_in = stand_in  # the AI is `stand_in_ai.py`: a load run costs nothing
         url = urlsplit(origin)
         local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
         if not (url.scheme == "https" or local) or not url.netloc or origin != f"{url.scheme}://{url.netloc}":
@@ -682,7 +683,7 @@ class App(Answers):
         self._purge()
         if path == "/healthz":  # the platform asks by its own host name
             self.store.spent()
-            return self._json(200, {"ok": True})
+            return self._json(200, {"ok": True, **({"aiStandIn": True} if self._stand_in else {})})  # the load run asks before it sends anything
         if env.get("HTTP_HOST") != self.host:
             raise Refused(421, "invalid_request")
         if not path.startswith("/v1/"):
@@ -1153,7 +1154,8 @@ def create_app() -> App:
         log("rehearsed", **rehearse(Path(env["DEMO_STATIC"])))
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], end_day=env["DEMO_END_DAY"],
               store=Store(env["DEMO_DB"], Limits()), static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
-              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background)
+              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background,
+              stand_in=bool(send and elsewhere))
     log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, ai_stand_in=bool(send and elsewhere), alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
         spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

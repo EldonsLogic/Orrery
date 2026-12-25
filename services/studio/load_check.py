@@ -1,17 +1,22 @@
 """A load run of the online judge demo on its own host, before it opens (WEB-062, ADR-0141): ten judges behind one address do the whole
 way at the same time, as their pages do it. Run it from a founder's computer against the public address:
 
-    DEMO_PASSCODE=... python3 services/studio/load_check.py https://demo.example.com
+    python3 services/studio/load_check.py https://demo.example.com
 
 Each judge signs in, sends the example story, answers twice, reads and approves the plan, opens the practice company and its pages, asks,
-approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment.
+and approves an invoice. Then all ten open their approval page at one moment and sign out, which deletes what they did. The run passes only
+when every judge came to the end.
 
-**It sends the story once per judge.** Let the service talk to the stand-in for the AI (stand_in_ai.py), else the run costs real money
-(README, "The load run"). The passcode comes from the environment, so it stands in no list of commands and is never printed.
+**It sends the story once per judge**, so with the real AI it costs money. It asks the service first which AI it has, and goes on
+only with the stand-in (stand_in_ai.py; README, "The load run"), or when you say --real-ai.
+
+It asks for the passcode and does not show it. A program gives it in a file that only its owner can open (--passcode-file) or in
+DEMO_PASSCODE. In front of the command it would stay in the shell's history. It is never printed.
 Standard library only; one connection per judge."""
 from __future__ import annotations
 
 import argparse
+import getpass
 import http.client
 import json
 import os
@@ -45,7 +50,7 @@ class Judge:
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         self.line = kind(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=120)
         self.origin, self.cookie, self.thread = f"{u.scheme}://{u.netloc}", "", "t-1"
-        self.passcode, self.seen, self.gaps = passcode, seen, gaps
+        self.passcode, self.seen, self.gaps, self.at = passcode, seen, gaps, "before the first step"
 
     def _once(self, method: str, path: str, body) -> tuple:
         head = {"Cookie": self.cookie, "User-Agent": "demo-load-check"}
@@ -65,7 +70,7 @@ class Judge:
     def ask(self, step: str, method: str, path: str, body=None, good=PAGE) -> bytes:
         """One step as the page does it: a page that is only read asks a busy service again. What a judge pressed is pressed again after the same
         waits, which the page leaves to the judge. Kept: how long the judge waited in all."""
-        start, tries = time.monotonic(), 0
+        self.at, start, tries = step, time.monotonic(), 0
         while True:
             status, raw = self._once(method, path, body)
             if status != 429 or b'"busy"' not in raw or tries == len(self.gaps):
@@ -113,29 +118,52 @@ class Judge:
         self.read("company, again", "/v1/demo/practice", COMPANY)
 
 
-def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False) -> bool:
-    seen, stopped = [], []
+def has_stand_in(url: str) -> bool:
+    """The service's own word: its AI is the stand-in. Nothing is sent to an AI for it."""
+    asks = Judge(url, "", [])
+    try:
+        status, raw = asks._once("GET", "/healthz", None)
+    finally:
+        asks.line.close()
+    if status != 200 or not raw.startswith(b"{"):
+        raise ValueError(f"the demo does not answer at this address ({status or 'no connection'})")
+    return json.loads(raw).get("aiStandIn") is True
+
+
+def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False, real_ai: bool = False) -> bool:
+    stand_in = has_stand_in(url)
+    if not stand_in and not real_ai:
+        say("FAIL: this service does not say that its AI is the stand-in, so the run would cost money. Nothing was sent. Set the stand-in "
+            "(README, \"The load run\"), or say --real-ai.")
+        return False
+    seen, stopped, done = [], [], []
     everybody = [Judge(url, passcode, seen, gaps) for _ in range(judges)]
     together = threading.Barrier(judges)
 
     def way(n: int, judge: Judge) -> None:
         rest = random.Random(n)
+
+        def ended(why: str) -> None:
+            stopped.append(f"{why} (judge {n + 1})")
         try:
             for step in (judge.to_plan, judge.approve, judge.company):
                 time.sleep(rest.uniform(0, pause))
                 step()
             together.wait(300)
             judge.read("approval page, all at once", "/v1/discovery/review")
-        except (Stopped, threading.BrokenBarrierError) as exc:
-            together.abort()  # nobody waits for a judge who does not come
-            if isinstance(exc, Stopped):
-                stopped.append(str(exc))
-        except (KeyError, StopIteration, TypeError, ValueError) as exc:
-            together.abort()
-            stopped.append(f"an answer has another shape ({type(exc).__name__})")
+            judge.ask("sign out", "POST", "/v1/demo/sign-out", {})  # deletes the judge's company and answers
+            done.append(n)
+        except Stopped as exc:
+            ended(str(exc))
+        except threading.BrokenBarrierError:
+            ended("approval page, all at once: waited for a judge who did not come")
+        except Exception as exc:  # whatever it is, this judge did not come to the end
+            ended(f"{judge.at}: the answer has another shape ({type(exc).__name__})")
         finally:
-            if judge.cookie:
-                judge._once("POST", "/v1/demo/sign-out", {})  # deletes the judge's company and answers
+            if n not in done:
+                together.abort()  # nobody waits for a judge who does not come
+                if judge.cookie:
+                    judge._once("POST", "/v1/demo/sign-out", {})
             judge.line.close()
     threads = [threading.Thread(target=way, args=x) for x in enumerate(everybody)]
     for t in threads:
@@ -153,26 +181,43 @@ def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS
             + (f"  SLOW: {late} over {took[0][4]:g}" if late else ""))
     for why in stopped:
         say(f"  STOPPED  {why}")
-    say("Not shown by this run: the money limits. The stand-in for the AI counts one token per call, so ten judges never come near them.")
-    good = not stopped and (slow_is_fine or not slow)
+    say(f"{len(done)} of {judges} judges came to the end.")
+    say("The stand-in for the AI answered. Not shown by this run: the money limits. It counts one token per call, so ten judges never come near them." if stand_in
+        else "The stand-in did not answer here: if the service has a key for the real AI, that one did, and the run cost money.")
+    good = len(done) == judges and (slow_is_fine or not slow)
     say("FAIL: do not open the demo on this host as it is (README, \"The load run\")" if not good
         else f"PASS, but {slow} slow steps: fine only on a machine that is not the host" if slow else "PASS")
     return good
+
+
+def the_passcode(kept: str) -> str:
+    """From the file `kept`, from the environment, or typed by the person who runs this, without showing it."""
+    if kept:
+        with open(kept, encoding="utf-8") as f:
+            if os.fstat(f.fileno()).st_mode & 0o077:
+                raise ValueError("others can open the file with the passcode: chmod 600, then again")
+            found = f.read().strip()
+    else:
+        found = os.environ.get("DEMO_PASSCODE", "") or (getpass.getpass("Passcode (it is not shown): ").strip() if sys.stdin.isatty() else "")
+    if not found:
+        raise ValueError("no passcode: type it when asked, or give a file of your own with --passcode-file")
+    return found
 
 
 def main(words=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("url", help="the demo's public address, the same as DEMO_ORIGIN")
     ap.add_argument("--judges", type=int, default=10, help="at most 40: one address opens no more spaces a day")
+    ap.add_argument("--passcode-file", default="", help="a file with the passcode that only you can open; without it you are asked")
+    ap.add_argument("--real-ai", action="store_true", help="also run without the stand-in: ten stories then go to the real AI and cost money")
     ap.add_argument("--slow-is-fine", action="store_true", help="name slow steps without failing: for a shared test machine, never for the host")
     args = ap.parse_args(words)
-    if not os.environ.get("DEMO_PASSCODE"):
-        ap.error("set DEMO_PASSCODE in the environment")
     if not 1 <= args.judges <= 40:
         ap.error("between 1 and 40 judges")
     try:
-        return 0 if run(args.url, os.environ["DEMO_PASSCODE"], args.judges, slow_is_fine=args.slow_is_fine) else 1
-    except ValueError as exc:  # the address, before anything is sent
+        Judge(args.url, "", [])  # the address first: nobody types a passcode for one that is not taken
+        return 0 if run(args.url, the_passcode(args.passcode_file), args.judges, slow_is_fine=args.slow_is_fine, real_ai=args.real_ai) else 1
+    except (ValueError, OSError) as exc:  # before anything is sent
         ap.error(str(exc))
 
 

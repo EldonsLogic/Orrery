@@ -402,3 +402,14 @@ def test_the_new_limits_are_checked():
     s, _, _ = _setup()
     with pytest.raises(rc.ReconcileError):
         s.enrol(*KEY, _findings([])[0], provider="")
+
+
+@pytest.mark.parametrize("person", ["a" * 129, "Sara Example", "sara@example.com", "staff_7\n", 7, ["staff_7"]])
+def test_a_run_by_hand_takes_the_id_of_a_person_only(person):  # partner side's review of #1023, F4
+    s, _, alerts = _setup()
+    collect, calls = _findings([])
+    s.enrol(*KEY, collect)
+    with pytest.raises(rc.ReconcileError):
+        s.run_again(*KEY, person)
+    assert calls == [] and alerts == [] and s.journal.rows == {}
+    assert s.run_again(*KEY, "a" * 128) == "ok"

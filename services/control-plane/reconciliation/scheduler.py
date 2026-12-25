@@ -72,6 +72,7 @@ from heapq import heappop, heappush
 from time import monotonic
 from typing import Callable, Protocol
 
+from .owners import person_ok
 from .reconcile import CLEAR, Approvals, Journal, JournalState, ReconcileError, _nonneg_int, read_state, run_job
 
 HOUR = 3600
@@ -368,8 +369,8 @@ class Scheduler:
         journal once the collector has answered; a run that failed before that names the person in its alert only. The
         caller takes `person_id` from the verified session and checks the permission; nothing calls this yet."""
         key = (tenant_id, account, module)
-        if key not in self._collectors or not _id_ok(person_id):
-            raise ReconcileError("a run by hand needs an enrolled job and the person who asks for it")
+        if key not in self._collectors or not person_ok(person_id):
+            raise ReconcileError("a run by hand needs an enrolled job and the id of the person who asks for it")
         return self._contained(key, self._now(), {}, person_id)
 
     def _contained(self, key: tuple[str, str, str], slot_now: int, hung: dict[str | None, set[str]],

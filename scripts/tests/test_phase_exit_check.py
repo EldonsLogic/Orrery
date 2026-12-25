@@ -1651,13 +1651,15 @@ REFUSAL = ["fail closed and with a test", "a marketing message to a recipient in
            "or whose country cannot be established", "until LEG-011 holds the consent answer",
            "no real send happens before this refusal is built"]
 MOVED_DUTIES = {
-    "ERP-025": ["is kept unalterable and retrievable for that market's period, with legal hold, and is then destroyed with a log entry"],
+    "ERP-025": ["for Egypt and Qatar, every issued invoice and credit note",
+                "is kept unalterable and retrievable for that market's period, with legal hold, and is then destroyed with a log entry"],
     "ERP-041": ["booked to customer advances", "to supplier advances", "go-live blocked unless it is zero",
                 "stays Q-514 (a)", "price differences adjust stock", "approval limit for stock adjustments",
                 "higher precision", "the final invoice deducts it", "this row is not done, before an accountant confirms",
                 "a test for an already-sold receipt is required", "the parts from CMP-066 apply only after the founders adopt",
                 "planned as Egypt yes and Qatar no", "the tax and the document on an Egyptian advance are built in this row",
-                "before an accountant confirms how much is taxed, how the deposit comes off the final invoice"],
+                "before an accountant confirms how much is taxed, how the deposit comes off the final invoice",
+                "and the exception for continuous services"],
     "CMP-066": ["advance tax invoice", "the Saudi account for supplier advances is 1170", "into 2230"],
     "CMP-012": ["VAT on a prepayment at the UAE date of supply", "the final invoice deducts it",
                 "deterministic code, Tier 3", "applies only after the founders adopt it"],

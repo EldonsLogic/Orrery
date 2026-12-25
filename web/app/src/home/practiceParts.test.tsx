@@ -91,7 +91,7 @@ const table = (title: string) => tables().find((t) => t.querySelector('caption')
 const rows = (title: string) => [...table(title).querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
 /** The tables of the new parts: every one but the report's own figures. */
 const mine = () => titles().filter((t) => (Object.values(messages.en.practiceHome.tables) as string[]).concat(Object.values(messages.ar.practiceHome.tables)).includes(t!));
-const links = () => [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'));
+const links = () => [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?(\?.*)?$/, '/$1')); // an address ends its path with a slash; a query stays behind it
 const dept = (d: DepartmentId) => <DepartmentPage dept={d} />;
 const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], ['reports', () => <ReportsPage />], ['inventory', () => dept('inventory')], ['accounting', () => dept('accounting')], ['sales', () => dept('sales')], ['purchasing', () => dept('purchasing')]];
 
@@ -208,7 +208,7 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
     await mount(<HomeView />, locale);
-    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/customer/']));
+    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/']));
     expect(links()).not.toContain('/notifications/');
     pages.extra = ['/notifications/', '/ask/'];
     await mount(<HomeView />, locale);
@@ -380,13 +380,13 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
 
   it('the departments lead to their lists, and to reminders only when the build has that page', async () => {
     await mount(dept('sales'), locale);
-    expect(links()).toEqual(expect.arrayContaining(['/records/customer/', '/records/sales_invoice/']));
+    expect(links()).toEqual(expect.arrayContaining(['/records/?type=customer', '/records/?type=sales_invoice']));
     expect(links()).not.toContain('/reminders/');
     pages.extra = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect(links()).toContain('/reminders/');
     await mount(dept('purchasing'), locale);
-    expect(links()).toEqual(expect.arrayContaining(['/records/supplier/', '/records/purchase_invoice/']));
+    expect(links()).toEqual(expect.arrayContaining(['/records/?type=supplier', '/records/?type=purchase_invoice']));
   });
 });
 
@@ -549,7 +549,7 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
   it('"Go to" leads only to pages of the practice company', async () => {
     pages.samples = ['/reminders/'];
     await mount(dept('sales'), locale);
-    expect(links()).toContain('/records/customer/');
+    expect(links()).toContain('/records/?type=customer');
     expect(links()).not.toContain('/reminders/');
   });
 

@@ -322,7 +322,7 @@ def test_the_largest_company_of_the_interview_fits_the_store_one_and_a_half_time
                   "q_customer_terms": 120}, "sa", "KWD", branches=50, vat_registered=True)
     month = sample_month(bp)
     whole = [practise(bp, month), company_records(bp, month), figures_mod.figures(bp, month, approved_digest=digest_of(bp))]
-    assert len(whole[0]["held"]) == 30 and len(json.dumps(whole)) * 1.5 < MOST - 2_000
+    assert len(whole[0]["held"]) == 30 and len(json.dumps(whole, separators=(",", ":"))) * 1.5 < MOST - 2_000   # written as the demo writes it
 
 
 def test_customers_suppliers_and_items_have_no_history():

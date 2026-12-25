@@ -21,6 +21,7 @@ for _sub in ("services/discovery", "services/discovery/templates"):
 from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio import practice  # noqa: E402
 from services.studio.practice import PracticeError, build, month as month_mod  # noqa: E402
+from services.studio.practice.records import company_records  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
 from simulator import simulated_port  # noqa: E402
 from build_state.canon import content_digest, plain  # noqa: E402
@@ -103,9 +104,27 @@ def test_the_plan_becomes_84_steps_and_every_check_passes(done):
     b = done["build"]
     assert b["stepCount"] == 84 and b["checks"] == {"total": 108, "passed": 108}
     assert sum(s["count"] for s in b["steps"]) == 84
-    assert {s["kind"]: s["count"] for s in b["steps"]}["entity.add"] == len(plan()["entities"]) == 24
+    counts = {s["kind"]: s["count"] for s in b["steps"]}
+    assert counts["entity.add"] + counts["entity.lines"] == len(plan()["entities"]) == 24
     assert b["tools"] == {"total": 91, "readOnly": 31, "needPerson": 15}
     assert all(s["label"]["en"] and s["label"]["ar"] and s["label"] != build.OTHER_STEPS for s in b["steps"])
+
+
+@pytest.mark.parametrize("given", [{}, {"branches": 2}, {"branches": 2, "country": "sa", "currency": "SAR", "vat_registered": True, "vat_number": "300000000000003"}],
+                         ids=["one branch", "two branches", "Saudi Arabia with VAT"])
+def test_every_number_of_the_build_is_the_length_of_a_list_a_visitor_can_open(given):
+    bp = plan(**given)
+    steps = {s["kind"]: s for s in practise(bp, sample_month(bp))["build"]["steps"]}
+    for s in steps.values():
+        names = s["names"]["en"]
+        assert s["count"] == len(names) == len(set(names)) == len(s["names"]["ar"]) and all(names + s["names"]["ar"]), s["kind"]
+        assert not [n for n in names if "fixture" in n or n == "Other settings"], s["kind"]
+    of = {kind: [x["labels"]["en"] for x in bp["locations"] if x["kind"] == kind] for kind in ("branch", "warehouse", "department")}
+    assert {k: sorted(steps[f"location.{k}"]["names"]["en"]) for k in of} == {k: sorted(v) for k, v in of.items()}
+    records = company_records(bp, sample_month(bp), approved_digest=digest_of(bp))
+    kinds = {(e.get("pluralLabels") or e["labels"])["en"] for e in records["entities"] if e["kind"] != "child"}
+    assert set(steps["entity.add"]["names"]["en"]) == kinds and len(kinds) == len(records["rows"]) == 14   # the lists of Records
+    assert steps["location.branch"]["count"] == given.get("branches", 1) == steps["location.warehouse"]["count"]
 
 
 def test_the_sample_company_with_two_branches_has_two_more_steps():
@@ -500,7 +519,10 @@ def test_all_text_is_in_both_languages_and_no_number_is_a_float(done):
         assert not isinstance(x, float)
         if isinstance(x, dict):
             if "en" in x or "ar" in x:
-                assert set(x) == {"en", "ar"} and x["en"].strip() and re.search(r"[\u0600-\u06ff]", x["ar"]), x
+                assert set(x) == {"en", "ar"}, x
+                many = isinstance(x["en"], list)   # the names of a build step are two lists, in the same order
+                for en, ar in zip(x["en"], x["ar"], strict=True) if many else [(x["en"], x["ar"])]:
+                    assert en.strip() and re.search(r"[\u0600-\u06ff]", ar), x
             for v in x.values():
                 walk(v)
         elif isinstance(x, list):
@@ -729,7 +751,7 @@ def test_the_size_of_a_plan_has_its_own_limit():
     bp["notes"] = ["x" * 19_000] * 14
     with pytest.raises(PracticeError) as e:
         practise(bp, small_month())
-    assert e.value.where == "plan: size"
+    assert (e.value.code, e.value.where) == ("PRACTICE-SIZE", "plan: size")
 
 
 def test_the_largest_plan_of_the_interview_is_accepted():

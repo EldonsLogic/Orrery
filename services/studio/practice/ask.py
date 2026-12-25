@@ -19,8 +19,9 @@ from services.operate.privacy.mask import mask
 
 from . import approved_plan, release
 from .build import STAND_IN, checked_output
-from .figures import _Books, _home, _state, _stock_figures, _values
+from .figures import _Books, _home, _stock_figures, _values
 from .month import ID, KIND_LABELS, ORDERS, _limit, check_month, minor_to_str
+from .progress import STATES
 from .records import company_records
 from .reminders import MONTHS, made_of, reminders
 from .splits import branch_names, split_tables
@@ -657,7 +658,7 @@ WORDS = {
         "record_state.open_waits": "A payment for it waits for a person, so it does not count.",
         "record_state.open_how": "The total of the invoice less the payments entered for it.",
         "record_state.missing": "No document of the practice month has that number. Type another one, or choose one of these.",
-        "state.waiting": "Waiting for a person", "state.approved": "Approved", "state.no_approval": "No approval needed", "part": "Your plan has no records of this kind.",
+        "state.waiting": "Waiting for a person", "part": "Your plan has no records of this kind.",
         "stock_on_hand.title": "Stock value at cost price", "stock_on_hand.title_count": "Items in stock",
         "stock_on_hand.some": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up.",
         "stock_on_hand.low": "At or below its reorder level after orders",
@@ -747,7 +748,7 @@ WORDS = {
         "record_state.open_waits": "هناك دفعة لها تنتظر قرار شخص، لذلك لا تُحتسب.",
         "record_state.open_how": "إجمالي الفاتورة ناقص الدفعات المقيَّدة لها.",
         "record_state.missing": "لا يوجد في الشهر التجريبي مستند بهذا الرقم. اكتب رقمًا آخر أو اختر واحدًا من هذه.",
-        "state.waiting": "بانتظار قرار شخص", "state.approved": "معتمد", "state.no_approval": "لا يحتاج إلى موافقة", "part": "لا توجد في خطتك سجلات من هذا النوع.",
+        "state.waiting": "بانتظار قرار شخص", "part": "لا توجد في خطتك سجلات من هذا النوع.",
         "then": "، ثم ", "cannot.profit": "لا يضم الشهر التجريبي كل التكاليف، مثل الإيجار والرواتب، لذلك لا يمكن حساب الربح منه.",
         "stock_on_hand.title": "قيمة المخزون بسعر التكلفة", "stock_on_hand.title_count": "الأصناف المتوفرة في المخزون",
         "stock_on_hand.some": "تعرض القائمة كمية كل صنف في كل المستودعات معًا. والكميات الافتتاحية وهمية.",
@@ -793,7 +794,7 @@ class _Company:
         self.made = made_of(made, plan, month, released, approved_digest) if made else None
         result = made["practice"] if made else release(plan, month, list(released), approved_digest=approved_digest)   # checks all four; says what still waits
         self.plan, self.digest, self.month, self.released, self.lang, self.words = plan, result["planDigest"], month, list(released), lang, WORDS[lang]
-        self.books = _Books(self.plan, month, result)   # the sums of Home, Reports and Departments
+        self.books = _Books(self.plan, month, {**result, "released": self.released})   # the sums of Home, Reports and Departments
         home = _home(self.books)
         self.home, self.home_cash = {k["id"]: k for k in home["kpis"]}, home.get("cash")
         self.held = {h["id"]: h for h in result["held"]}
@@ -898,13 +899,14 @@ def _waiting(k, _about):
     return k.said("waiting", k.home["awaiting_approval"]["value"], "waiting.some" + k.with_vat(rows) if rows else "waiting.none", rows, "approvals")
 
 
-def _order_state(k, ident: str) -> str:
-    return _state(ident, k.books.docs[ident]["kind"], set(k.held), set(k.released))
+def _approval(k, ident: str) -> str:
+    """waiting, approved or no_approval: what the plan and the visitor decided of an order, however far it is."""
+    return next(s.state for s in reversed(k.books.progress[ident]) if s.state in ("waiting", "approved", "no_approval"))
 
 
 def _order_row(k, ident: str) -> dict:
-    state = _order_state(k, ident)
-    return k.row(ident, note=k.words["state.waiting"] + ". " + k.why(ident) if state == "waiting" else k.words[f"state.{state}"], date=k.books.docs[ident]["date"])
+    state = k.books.state(ident)
+    return k.row(ident, note=STATES[state][k.lang] + (". " + k.why(ident) if state == "waiting" else ""), date=k.books.docs[ident]["date"])
 
 
 def _largest_order(k, _about):
@@ -912,7 +914,7 @@ def _largest_order(k, _about):
     if first[0] is None:
         return k.said("largest_order", None, "part", page="blueprint")
     total, ident = first[0]
-    return k.said("largest_order", k.money(total), f"largest_order.{_order_state(k, ident)}", [_order_row(k, f[1]) for f in first if f],
+    return k.said("largest_order", k.money(total), f"largest_order.{_approval(k, ident)}", [_order_row(k, f[1]) for f in first if f],
                   page={"id": "records", "type": "sales_order", "record": ident})
 
 
@@ -1000,7 +1002,7 @@ def _left(k, ident: str) -> Optional[int]:
 def _invoice_rows(k, ident: str, left: int) -> list:
     """The total of an entered invoice with its due day, the payments entered for it and what is still open, each under its name."""
     doc = k.books.docs[ident]
-    table = split_tables(k.books, f"finance.{'receivables' if doc['kind'] == 'sales_invoice' else 'payables'}_aging", None)
+    table = split_tables(k.books, f"finance.{'receivables' if doc['kind'] == 'sales_invoice' else 'payables'}_aging")
     cell = next((c for c in _cells(table, "by_invoice") if c["document"] == ident), {})
     day = {"due" if cell.get("days_late") else "until": cell["due"]} if cell.get("due") else {}
     return [k.row(ident, note=k.words["record_state.total"], date=doc["date"], **day),
@@ -1070,7 +1072,7 @@ def _cells(tables: list, ident: str) -> list:
 
 def _sales_by(k, question: str, who: str, names: dict):
     """The table of Reports: what is entered first, then what waits for a person."""
-    cells = _cells(split_tables(k.books, f"sales.revenue_by_{who}", None), f"by_{who}")
+    cells = _cells(split_tables(k.books, f"sales.revenue_by_{who}"), f"by_{who}")
     if not cells:
         return k.said(question, None, f"{question}.none" if f"{question}.none" in k.words else "part", page="blueprint")
     rows = [{"what": "", "label": names[c[who]], "value": {"amount": c[part], "currency": k.books.currency}, "note": note}
@@ -1089,7 +1091,7 @@ def _sales_by_branch(k, _about):
 def _owed_until(k, _about):
     rows = [k.row(c["document"], {"amount": c["owed"], "currency": k.books.currency}, k.words["owed_until.late"] if c.get("days_late") else "",
                   **({"due" if c.get("days_late") else "until": c["due"]} if c.get("due") else {}))
-            for c in _cells(split_tables(k.books, "finance.receivables_aging", None), "by_invoice")]
+            for c in _cells(split_tables(k.books, "finance.receivables_aging"), "by_invoice")]
     text = "owed_until.some" if rows else "receivables.none" if k.books.of("sales_invoice") else "receivables.nothing"
     return k.said("owed_until", k.home["receivables"]["value"], text, rows, "reports" if rows else "home")   # Reports has the table once something is owed
 

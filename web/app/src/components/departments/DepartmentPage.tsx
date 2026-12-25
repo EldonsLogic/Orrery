@@ -14,6 +14,7 @@ import { onlineDemo } from '../../lib/live';
 import { identityOf, liveDataEnabled, useListDenied } from '../../lib/liveData';
 import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
+import { recordHref } from '../../records/href';
 import type { DepartmentHome, DepartmentId, HomeFigure } from '../../departments/types';
 import { Alert } from '../../ui';
 import { BrokenPart, Beside, GoTo, MadeUp, PracticeNotice, PracticeTables } from '../practice/PracticeParts';
@@ -23,10 +24,10 @@ import styles from './Departments.module.css';
 
 const linkable = fixtureData.entities.map((e) => e.id);
 
-/** WEB-062: where each department of the practice company leads. */
+/** WEB-062: where each department of the practice company leads: an address, or a record type of the plan. */
 const GO: Record<DepartmentId, ReadonlyArray<readonly [string, string]>> = {
-  sales: [['/records/customer/', 'customers'], ['/records/sales_invoice/', 'salesInvoices'], ['/reminders/', 'reminders']],
-  purchasing: [['/records/supplier/', 'suppliers'], ['/records/purchase_invoice/', 'purchaseInvoices']],
+  sales: [['customer', 'customers'], ['sales_invoice', 'salesInvoices'], ['/reminders/', 'reminders']],
+  purchasing: [['supplier', 'suppliers'], ['purchase_invoice', 'purchaseInvoices']],
   inventory: [['/reports/', 'reports']],
   accounting: [['/reports/', 'reports'], ['/reminders/', 'reminders']],
 };
@@ -96,7 +97,7 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
     <>
       {waitingOf(fresh.departments.waiting, home.id) === 'broken' ? <BrokenPart /> : null}
       <PracticeTables found={tablesOf(fresh.departments.tables, home.id, fresh.names)} currency={fresh.currency} vat={fresh.vatRegistered} asOf={fresh.period.as_of} />
-      <GoTo to={GO[home.id]} />
+      <GoTo to={GO[home.id].map(([to, label]) => [to.startsWith('/') ? to : recordHref(to), label])} />
     </>
   );
   // No links in the queues: what needs attention here waits for a decision, and the line above leads to the approvals.

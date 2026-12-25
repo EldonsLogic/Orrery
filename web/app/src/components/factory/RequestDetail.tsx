@@ -9,6 +9,7 @@ import type { ComponentRequestRecord } from '../../factory/types';
 import { ReviewActions } from './ReviewActions';
 import { usePersonName } from '../../console/names';
 import { useRequestName } from './requestName';
+import { listComma } from '../../lib/format';
 import { StatusMark, type StatusMarkKind } from '../marks/StatusMark';
 import styles from './Factory.module.css';
 
@@ -219,7 +220,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                       <th scope="row"><Code v={f?.name} /></th>
                       <td><Code v={f?.type} /></td>
                       <td>{f?.required ? t('yes') : t('no')}</td>
-                      <td data-code><P v={asList(f?.options).join(', ') || f?.target} max={300} /></td>
+                      <td data-code><P v={asList(f?.options).join(listComma(locale)) || f?.target} max={300} /></td>
                     </tr>
                   ))}
                 </tbody>

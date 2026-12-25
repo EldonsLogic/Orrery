@@ -12,7 +12,7 @@ import { inLocale } from './words';
 import styles from './Ask.module.css';
 
 const FIRST_QUESTIONS = 6;
-type Shown = { kind: 'ready'; turn: number; asked: string | null; data: AskReply } | { kind: 'refusal'; answer: Refusal } | null;
+type Shown = { kind: 'ready'; turn: number; asked: string | null; request: AskRequest; lang: 'ar' | 'en'; data: AskReply } | { kind: 'refusal'; answer: Refusal } | null;
 
 /**
  * "Ask your practice company" of the online judge demo (WEB-062). A question goes to the demo's own service, which answers it by code;
@@ -28,6 +28,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
   const [second, setSecond] = useState(false); // another question was asked while one is being worked out
   const [all, setAll] = useState(false);
   const [shown, setShown] = useState<Shown>(null);
+  const [taken, setTaken] = useState(false); // an answer went away with its language, and the line above the answers says so
   const [heard, setHeard] = useState(''); // the title of an answer that came while the visitor was elsewhere, for a screen reader
   const last = useRef<{ request: AskRequest; asked: string | null } | null>(null);
   const running = useRef<AbortController | null>(null);
@@ -54,13 +55,14 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     else if (lost) head.current?.focus();
   }, [shown]);
 
-  const ask = async (request: AskRequest, asked: string | null = null) => {
+  const ask = async (request: AskRequest, asked: string | null = null, again = false) => {
     if (running.current) return setSecond(true); // one question at a time, and the line above the answers says so
     const abort = new AbortController();
     running.current = abort;
     last.current = { request, asked };
-    from.current = document.activeElement;
+    from.current = again ? null : document.activeElement; // who changes the language stays at the switch
     setHeard('');
+    setTaken(false);
     setWorking(true);
     setEmpty(false);
     const answer = await sendQuestion(request, locale, abort.signal);
@@ -70,20 +72,21 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     setSecond(false);
     if (answer.kind === 'signedOut') window.location.replace('/demo/');
     else if (answer.kind === 'ready') {
-      setShown({ kind: 'ready', turn: ++turn.current, asked, data: answer.data });
+      setShown({ kind: 'ready', turn: ++turn.current, asked, request, lang: locale, data: answer.data });
       if (asked) setText((now) => (plainText(now).trim() === asked ? '' : now)); // what was typed meanwhile stays
     } else setShown({ kind: 'refusal', answer });
   };
-  // An answer is written in the language it was asked in. In another one it is asked for again, by its id: no AI reads it a second time.
-  const written = useRef(locale);
+  // An answer is written in the language it was asked in. In another one the same request goes out again if code alone reads it, so the
+  // question and its figure stay. What an AI has read, or may have read, is not asked a second time: the answer goes, the words come back.
+  // An answer that was on its way when the language changed meets the same rule when it arrives.
   useEffect(() => {
-    if (written.current === locale) return;
-    written.current = locale;
-    if (shown?.kind !== 'ready') return;
-    const { data, asked } = shown;
-    if (data.kind === 'answer') void ask({ question: data.question, ...(data.about ? { about: data.about.id } : {}) }, asked);
-    else setShown(null);
-  }, [locale]); // only a new language asks again
+    if (shown?.kind !== 'ready' || shown.lang === locale || running.current) return;
+    const { asked, data, request } = shown;
+    if ('question' in request || ('by' in data && data.by === 'code')) return void ask(request, asked, true);
+    setShown(null);
+    setTaken(true);
+    setText((now) => (plainText(now).trim() ? now : (asked ?? '')));
+  }, [locale, shown]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const words = plainText(text).trim();
@@ -142,6 +145,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
           onChange={(e) => {
             setText(e.target.value);
             from.current = null;
+            setTaken(false);
             setEmpty(false);
           }}
         />
@@ -151,12 +155,12 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
           {t('send')}
         </Button>
       </form>
-      <p role="status" className={working ? styles.status : styles.heard}>
+      <p role="status" className={working || taken ? styles.status : styles.heard}>
         {working ? (
           <>
             <Spinner decorative /> {t('working')} {second ? t('oneAtATime') : null}
           </>
-        ) : heard}
+        ) : taken ? t('otherLanguage') : heard}
       </p>
       {shown?.kind === 'ready' ? <AskAnswer key={shown.turn} asked={shown.asked} reply={shown.data} titleRef={title} heading={Sub} onAsk={(r) => void ask(r)} /> : null}
       {shown?.kind === 'refusal' ? refusal(shown.answer) : null}

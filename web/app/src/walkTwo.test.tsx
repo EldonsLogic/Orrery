@@ -11,10 +11,13 @@ import { messages, type Locale } from './i18n';
 import { fakePort, fixtureReview } from './approval/fixture';
 import type { ReviewModel, Section } from './approval/types';
 import { fixtureBlueprint } from './blueprint/fixture';
+import { numberText } from './blueprint/format';
 import { buildBlueprintView } from './blueprint/summary';
 import { buildAuditView } from './console/audit';
 import { fixtureData as consoleData, FIXTURE_NOW } from './console/fixture';
 import type { StaffClaims } from './console/types';
+import { fixtureRequests } from './factory/fixture';
+import { fixturePort } from './factory/port';
 import { buildListModel } from './records/listModel';
 import { linkedName } from './records/detailModel';
 import { fixtureData as records } from './records/fixture/rows';
@@ -22,8 +25,11 @@ import { OwnerApprovalView } from './components/approval/OwnerApprovalView';
 import { BlueprintDocument } from './components/blueprint/BlueprintView';
 import { AuditViewer } from './components/console/AuditViewer';
 import { ConsoleProvider } from './components/console/ConsoleProvider';
+import { ConsoleShell } from './components/console/ConsoleShell';
+import { Providers } from './components/Providers';
 import { GrantBanner } from './components/console/GrantBanner';
 import { GrantsScreen } from './components/console/GrantsScreen';
+import { RequestDetail } from './components/factory/RequestDetail';
 import marketingCss from './components/marketing/Marketing.module.css';
 import { campaigns } from './components/marketing/fixture';
 import { CampaignList } from './components/marketing/MarketingViews';
@@ -31,6 +37,7 @@ import { AskPanel } from './components/practice/AskPanel';
 import { sendQuestion } from './components/practice/AskPort';
 import askFixture from './components/practice/Ask.fixture.json';
 import { WaitingCall } from './components/practice/WaitingCall';
+import { ImportWizard } from './components/records/ImportWizard';
 import { DayText, MoneyText } from './components/records/Cells';
 import { RecordForm } from './components/records/RecordForm';
 import { dayText } from './reports/format';
@@ -146,6 +153,12 @@ describe('W7: who granted access', () => {
     expect(buildAuditView(audit, ['support'], 'staff-fixture-2', {}, grants).map((e) => e.seq)).toEqual([7]);
     expect(buildAuditView(audit, ['support'], 'person-fixture-1', {}, grants)).toEqual([]);
   });
+  it.each(BOTH)('the list of people to choose from holds who approved, as the table does, in %s', (l) => {
+    const names = messages[l].console.people;
+    const people = [...page(<AuditViewer />, l).querySelectorAll('select')[1]!.options].map((o) => o.value);
+    expect(people.slice(1).sort()).toEqual(['person-fixture-1', 'person-fixture-2', 'staff-fixture-1', 'staff-fixture-2']);
+    expect(page(<AuditViewer />, l).querySelectorAll('select')[1]!.textContent).toContain(names['person-fixture-1']);
+  });
   it('separates a list with the comma of the language (W23)', () => {
     const data = consoleData(FIXTURE_NOW);
     const scopes = (l: Locale) => [messages[l].console.scope.configuration, messages[l].console.scope.diagnostics] as const;
@@ -154,6 +167,19 @@ describe('W7: who granted access', () => {
       expect(page(node, 'en', wide, 'tenant-fixture-a').textContent).toContain(scopes('en').join(', '));
       expect(page(node, 'ar', wide, 'tenant-fixture-a').textContent).toContain(scopes('ar').join('، '));
     }
+  });
+  it.each([['en', ', '], ['ar', '، ']] as const)('and so do the roles of the team, a place of the plan, the choices of a field and the fields that stop an import, in %s', (l, comma) => {
+    const roles = (['owner', 'security'] as const).map((r) => messages[l].console.roles[r]).join(comma);
+    expect(page(<Providers initialLocale={l}><ConsoleShell>x</ConsoleShell></Providers>, l).textContent).toContain(roles);
+    const place = buildBlueprintView(fixtureBlueprint, { roleIds: ['owner'] }, l);
+    expect(html(<BlueprintDocument view={place} locale={l} />, l).textContent).toContain(`${comma}Riyadh`);
+    const record = fixtureRequests.find((r) => r.need.ref === 'visit_log')!;
+    const request = <RequestDetail record={record} reviewer={{ staffId: 'staff-reviewer-9', roles: ['owner'] }} minTenants={2} port={fixturePort} locale={l} onDone={() => undefined} />;
+    expect(page(request, l).textContent).toContain(['done', 'follow_up'].join(comma));
+    const shut = { ...records, entities: records.entities.map((e) => (e.id === 'customer' ? { ...e, fields: e.fields.map((f, i) => (i < 2 ? { ...f, type: 'link' as const, target: 'nowhere', required: true } : f)) } : e)) };
+    const labels = records.entities.find((e) => e.id === 'customer')!.fields.slice(0, 2).map((f) => f.labels[l]);
+    expect(html(<ImportWizard data={shut} entityId="customer" caller={{ roleIds: ['owner'] }} />, l).textContent).toContain(labels.join(comma));
+    expect(numberText(['a', 'b'], l, 'western')).toBe(`a${comma}b`);
   });
 });
 

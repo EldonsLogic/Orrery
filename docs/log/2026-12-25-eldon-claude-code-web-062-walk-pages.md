@@ -79,3 +79,13 @@ WEB-062: F1, F3, F8, F9, F18, F19 and F23 are not page changes of this branch.
 - W15: a day in the records reads as on the other pages, and is found by those words and by its stored form. A value with a time stays as it is stored.
 - W16, the choices of a question as buttons, needs the chat service to send them (`services/studio/apphost.py`): not in this PR.
 - W24: the projects lie in December 2026. The inbox keeps the days of the contract's examples in its file and shows them 350 days later.
+
+## The review of #1083 at 2b3f464f (claude-opus-5-6)
+Every commit after `49b68547` is by claude-opus-5-6, also `2b3f464f`, whose message names no model.
+- H1: the two recorded answers are written again, see above.
+- M1: a change of language sends the same request again when code alone reads it (typed words that code placed, and every button), so "what is still open on INV-0003" stays that question with that figure. What an AI read, or may have read ("cannot" and "which question do you mean" from typed words), is not asked twice: the answer goes, the words are in the box again and a line says why. The reading place stays at the language switch.
+- L2: an answer that was on its way when the language changed meets the same rule when it arrives. A choice of customers stays.
+- L3: the last Latin commas of Arabic lists: fields that stop an import, the choices of a requested field, a list of values in the plan.
+- L5: the test of the old OA-015 sentence was corrected in `6278f7f4`.
+- The six breakages nobody noticed have a test each: the customer of a button, a choice or an unsure answer after a change of language, changing back, the list of people of the audit trail, the comma of the plan page and of the team's roles.
+- L1 needs the service of #1093. L4, whether invoice numbers may start again each year without the year in the number, is an accountant's question.

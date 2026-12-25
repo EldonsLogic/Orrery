@@ -3725,6 +3725,7 @@
     "empty": "Type a question first.",
     "working": "Working out the answer…",
     "oneAtATime": "One at a time: ask the next question after this answer.",
+    "otherLanguage": "The answer was in Arabic. Ask again to see it in English.",
     "suggestions": "Questions you can ask",
     "all": "Show all questions",
     "fewer": "Show fewer questions",

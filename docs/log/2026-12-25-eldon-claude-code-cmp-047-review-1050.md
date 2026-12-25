@@ -12,6 +12,7 @@ Fixes for the security review of PR #1050 (Claude Sonnet 5.6, at `106b405e`, RUL
 - Medium: a founder could move a company to a version it was never on. The pin store now keeps every pin of a company with its date, and the way back without a schedule goes only to a version and content in that history (`version_never_live`). A history that cannot be read in full refuses.
 - Low: a schedule created at the same moment could be missed. The pin store now asks for the open schedule again inside the write. A test runs both orders.
 - Low: after such a roll-back, an earlier schedule could no longer roll back its own move and held. The test was red on the old code. The pin now records which move the company stands on again.
+- Found while rereading the fix: the new read of the earlier move came after the founder's sign-in was spent, so a failed read would have cost a sign-in. It now comes before, with a test that was red first.
 
 ## Texts that were wrong
 ADR-0093 and the README said that a founder can take back a company whose first version came from a schedule. It has no earlier version, so it gets a corrected one with the next schedule.

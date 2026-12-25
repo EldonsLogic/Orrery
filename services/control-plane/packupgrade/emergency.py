@@ -72,11 +72,12 @@ class EmergencyRollback:
             pack = reg._older_pack(pin, to_version, entry)
             use = digest(canonical({"op": "emergency_rollback_use", "stepUpRef": step_up_ref}))
             _need(not _read(reg.store.approval_used, use), "approval_used")
+            stands_on = _stands_on_again(reg, history, pin, to_version)
             self._spend(step_up_ref, founder, statement)
             return reg._commit(request_id, fp, row, pin, "rollback", changed_by,
                                reg._signed(pack, entry["contentDigest"], entry["publishId"], idx), approval,
                                "emergency_rollback", approval_use=use, recheck=again, leaves=expected_version,
-                               schedule_move=_stands_on_again(reg, history, pin, to_version))
+                               schedule_move=stands_on)
         except _Refused as e:
             return {**_refusal(e.code), **e.more}
 

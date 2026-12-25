@@ -309,6 +309,15 @@ def test_without_a_clear_history_nothing_moves(r, history):
     nothing_written(r, before)
 
 
+@pytest.mark.parametrize("read", ["approval_used", "schedule_move", "pin_history"])
+def test_a_read_that_fails_costs_no_sign_in(r, read):
+    """The founder's step-up is spent last, after every read."""
+    setattr(r.store, read, lambda *a: 1 / 0)
+    before = world(r)
+    stopped(r, r.go(), "registry_unavailable", False)
+    nothing_written(r, before)
+
+
 # --- an earlier schedule's roll-back after it (review of #1050, Low) --------------------------------------------------
 
 def back(w, r, to, expected, rid="req:em-1"):

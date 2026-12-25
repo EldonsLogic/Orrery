@@ -1,0 +1,87 @@
+{
+ "sources": {
+  "site": "web/marketing/vercel.json",
+  "service": "web/marketing/content/resources/trust.json",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
+  "metaTitle": "Sub-processors",
+  "metaDescription": "The companies that process data on our behalf.",
+  "h1": "Sub-processors",
+  "answer": "Seshna is not open to customers, so no provider processes customer data for the service today.",
+  "sections": [
+   {
+    "id": "site",
+    "heading": "This website",
+    "list": [
+     "Vercel: serves the website. It receives your IP address and browser details."
+    ]
+   },
+   {
+    "id": "service",
+    "heading": "The service",
+    "body": [
+     "We will list each provider that processes company data here before the service opens."
+    ]
+   },
+   {
+    "id": "providers",
+    "heading": "Providers of the service",
+    "gap": "Named providers with purpose, data and country: every provider that touches company data, AI model providers included"
+   },
+   {
+    "id": "mail",
+    "heading": "Email",
+    "gap": "The mail provider behind hello@seshna.com"
+   },
+   {
+    "id": "contact",
+    "heading": "Questions",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
+  "metaTitle": "المعالجون الفرعيون",
+  "metaDescription": "الشركات التي تعالج البيانات نيابة عنا.",
+  "h1": "المعالجون الفرعيون",
+  "answer": "<bdi>Seshna</bdi> غير متاحة للعملاء، فلا يوجد اليوم مزوّد يعالج بيانات العملاء لصالح الخدمة.",
+  "sections": [
+   {
+    "id": "site",
+    "heading": "هذا الموقع",
+    "list": [
+     "<bdi>Vercel</bdi>: تقدّم الموقع، ويصلها عنوان الإنترنت (<bdi>IP</bdi>) وبيانات متصفحك."
+    ]
+   },
+   {
+    "id": "service",
+    "heading": "الخدمة",
+    "body": [
+     "سندرج هنا كل مزوّد يعالج بيانات الشركات قبل فتح الخدمة."
+    ]
+   },
+   {
+    "id": "providers",
+    "heading": "مزوّدو الخدمة",
+    "gap": "Named providers with purpose, data and country: every provider that touches company data, AI model providers included"
+   },
+   {
+    "id": "mail",
+    "heading": "البريد الإلكتروني",
+    "gap": "The mail provider behind hello@seshna.com"
+   },
+   {
+    "id": "contact",
+    "heading": "الأسئلة",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

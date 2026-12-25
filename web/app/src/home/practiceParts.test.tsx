@@ -209,10 +209,12 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
+    pages.missing = ['/notifications/'];
     await mount(<HomeView />, locale);
     expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/customer/']));
     expect(links()).not.toContain('/notifications/');
-    pages.extra = ['/notifications/', '/ask/'];
+    pages.missing = [];
+    pages.extra = ['/ask/'];
     await mount(<HomeView />, locale);
     expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
     expect(host.textContent).toContain(p.go.notifications);

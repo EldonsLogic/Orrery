@@ -57,8 +57,8 @@ export type ToolDef = {
 export type Caller = { roleIds: ReadonlyArray<string> };
 
 export type Money = { value: string; currency: string };
-/** One entry of a record's history: who did what, when. Fixture-only until the gateway serves record history (Q-682). */
-export type HistoryEntry = { at: string; by: string; event: 'created' | 'updated' | 'state'; to?: string };
+/** One entry of a record's history: who did what, when. `approved`: the reader moved it on by approving this other document. Fixture-only until the gateway serves record history (Q-682). */
+export type HistoryEntry = { at: string; by: string; event: 'created' | 'updated' | 'state'; to?: string; approved?: string };
 export type RecordRow = { id: string; state?: string; history?: ReadonlyArray<HistoryEntry> } & Record<string, unknown>;
 
 export type RecordsData = {

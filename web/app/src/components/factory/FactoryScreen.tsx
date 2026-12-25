@@ -6,12 +6,14 @@ import { Alert, Badge, Button, Select } from '../../ui';
 import { useConsole } from '../console/ConsoleProvider';
 import { AuditGate } from '../console/AuditGate';
 import { useViewAudit } from '../console/useViewAudit';
+import { onlineDemo } from '../../lib/live';
 import { can } from '../../console/access';
 import { countByStatus, filterByStatus, statusTone } from '../../factory/model';
 import { fixturePort, type FactoryReviewPort, type ListResult } from '../../factory/port';
 import { plainText } from '../../factory/text';
 import { REQUEST_STATUSES, type RequestStatus } from '../../factory/types';
 import { RequestDetail } from './RequestDetail';
+import { useRequestName } from './requestName';
 import { LoadingMark } from '../marks/LoadingMark';
 import styles from './Factory.module.css';
 
@@ -23,6 +25,7 @@ import styles from './Factory.module.css';
 export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort }) {
   const t = useTranslations('console.factory');
   const te = useTranslations('console.factory.errors');
+  const nameOf = useRequestName(port);
   const locale = useLocale() === 'ar' ? 'ar' : 'en';
   const { session } = useConsole();
   const gate = useViewAudit('component_requests');
@@ -103,10 +106,10 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
                 <li key={r.id}>
                   <button type="button" className={styles.item} aria-current={r.id === selected ? 'true' : undefined} ref={(el) => { if (el && r.id === selected) opened.current = el; }} onClick={() => setSelected(r.id)}>
                     <span className={styles.itemTop}>
-                      <bdi dir="ltr">{plainText(r.id, 40)}</bdi>
+                      <bdi dir="auto" className={styles.plain}>{nameOf(r)}</bdi>
                       <Badge tone={statusTone(r.status)}>{t.has(`status.${r.status}`) ? t(`status.${r.status}`) : plainText(r.status, 40)}</Badge>
                     </span>
-                    <bdi dir="auto" className={styles.plain}>{plainText(r.need?.ref, 80)}</bdi>
+                    <bdi dir="ltr" data-code className={styles.id}>{plainText(r.id, 40)}</bdi>
                     <span className={styles.note}>{t('list.tenants', { n: Object.values(r.tenants ?? {}).filter((e) => Array.isArray(e) && e.length > 0).length })}</span>
                   </button>
                 </li>
@@ -134,7 +137,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
     <section className={styles.screen} aria-labelledby="factory-h">
       <h1 id="factory-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
-      <Alert tone="info">{t('serverNote')}</Alert>
+      <Alert tone="info">{t(onlineDemo() ? 'demoNote' : 'serverNote')}</Alert>
       {body()}
     </section>
   );

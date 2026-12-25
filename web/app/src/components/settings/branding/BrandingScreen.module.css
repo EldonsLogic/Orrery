@@ -242,14 +242,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--color-text-muted);
+  color: var(--color-text); /* of this panel's theme; the muted grey is the page's */
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
 }
 
 .panelNote {
-  color: var(--color-text-muted);
+  color: var(--color-text); /* of this panel's theme; the muted grey is the page's */
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
 }

@@ -3,6 +3,7 @@
 // WEB-047: salary-file and form screens. The payroll service builds every file (ADR-0080); these screens preview the
 // stored figures of an approved run and write nothing.
 import Link from 'next/link';
+import { onlineDemo } from '../../lib/live';
 import { Alert, Badge, Button, Card, Table, type TableColumn } from '../../ui';
 import { exportRun, runFor, type PayrollAccess } from './access';
 import { type Line, type Market, type Run } from './fixture';
@@ -20,9 +21,9 @@ export function ExportIndex({ access }: { access: PayrollAccess }) {
   const { t } = useText();
   if (!access.salaries) return <Blocked title={t('exports.title')} message={access.view ? 'deniedSalaries' : 'denied'} />;
   return (
-    <Frame section="exports" title={t('exports.title')} subtitle={t('exports.subtitle')}>
+    <Frame section="exports" title={t('exports.title')} subtitle={onlineDemo() ? `${t('exports.subtitle')} ${t('exports.demoMarkets')}` : t('exports.subtitle')}>
       <ul className={styles.tiles}>
-        {EXPORTS.map((x) => (
+        {EXPORTS.filter((x) => 'href' in x || !onlineDemo()).map((x) => (
           <li key={x.id}>
             <Card as="article" className={styles.tile}>
               <h2 className={styles.cardTitle}>

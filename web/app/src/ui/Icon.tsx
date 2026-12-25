@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Bell,
   Building2,
   ChartColumn,
   ChevronDown,
@@ -86,6 +87,7 @@ const GLYPHS = {
   workflow: Workflow,
   departments: Building2,
   chart: ChartColumn,
+  bell: Bell,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof GLYPHS;

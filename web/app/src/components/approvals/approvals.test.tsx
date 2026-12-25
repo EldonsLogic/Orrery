@@ -11,10 +11,13 @@ import { messages, type Locale } from '../../i18n';
 import built from '../practice/fixture.json';
 import released from '../practice/fixture-released.json';
 import { PracticeScreen } from '../practice/PracticeScreen';
+import { GroupNotice } from '../shell/GroupNotice';
 import { ApprovalsScreen } from './ApprovalsScreen';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/approvals/',
   notFound: () => {
     throw new Error('not found');
   },
@@ -103,7 +106,7 @@ describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice
     expect(host.textContent).not.toContain(m.waiting.empty); // said once
     expect(button(m.waiting.approveAll)).toBeUndefined();
     const section = document.activeElement!.closest('section')!;
-    expect([...section.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'))).toEqual(['/home/', '/reports/', '/departments/sales/']);
+    expect([...section.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'))).toEqual(['/home/', '/reports/', '/departments/sales/', '/records/']);
     expect(await axeClean()).toEqual([]);
   });
 });
@@ -313,11 +316,12 @@ describe('a service that is busy', () => {
 });
 
 describe('whose records these are', () => {
-  it.each(['en', 'ar'] as const)('says that they are made up, with items waiting and with none (%s)', async (locale) => {
-    const said = built.notices.company[locale];
-    for (const held of [waits, []]) {
-      company = { ...first, held };
-      await mount(<ApprovalsScreen />, locale);
+  it.each(['en', 'ar'] as const)('says once that they are made up, with items waiting and with none, and also in words the frame does not know (%s)', async (locale) => {
+    const other = { en: 'Another sentence.', ar: 'جملة أخرى.' };
+    for (const [held, words] of [[waits, built.notices.company], [[], built.notices.company], [waits, other]] as const) {
+      const said = words[locale];
+      company = { ...first, held, notices: { ...first.notices, company: words } };
+      await mount(<><GroupNotice /><ApprovalsScreen /></>, locale);
       expect(host.textContent!.split(said)).toHaveLength(2); // once
       expect(host.textContent!.indexOf(said)).toBeLessThan(host.textContent!.indexOf(messages[locale].practice.waiting.title));
     }

@@ -7,12 +7,12 @@ import { useSession } from '../shell/SessionProvider';
 import { Spinner } from '../../ui';
 import { accessFor } from './access';
 import { runs } from './fixture';
-import { EgyptForms, ExportIndex, QatarWps } from './ExportViews';
+import { EgyptForms, ExportIndex, QatarWps, SaudiMudad, UaeWps } from './ExportViews';
 import { Payslip } from './Payslip';
 import { RunList, RunRecord } from './PayrollViews';
 
 export type PayrollScreenProps =
-  | { view: 'runs' | 'exports' | 'qatarWps' | 'egyptForms' }
+  | { view: 'runs' | 'exports' | 'qatarWps' | 'egyptForms' | 'saudiMudad' | 'uaeWps' }
   | { view: 'run'; id: string }
   | { view: 'payslip'; id: string; employeeId: string };
 
@@ -37,5 +37,9 @@ export function PayrollScreen(props: PayrollScreenProps) {
       return <QatarWps access={access} rows={runs} />;
     case 'egyptForms':
       return <EgyptForms access={access} rows={runs} />;
+    case 'saudiMudad':
+      return <SaudiMudad access={access} rows={runs} />;
+    case 'uaeWps':
+      return <UaeWps access={access} rows={runs} />;
   }
 }

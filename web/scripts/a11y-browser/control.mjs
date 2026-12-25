@@ -10,12 +10,13 @@ const BROKEN = `<!doctype html><html lang="en"><head><title>broken</title><style
   .faint { color: #ccc; background: #fff }
   .under { position: absolute; top: 20px; left: 8px }
 </style></head><body>
-  <div class="cover">cover</div><button class="under">under the cover</button>
+  <div class="cover">cover<nav><a href="#">menu</a></nav></div><button class="under">under the cover</button>
   <div style="height:90px"></div>
   <button class="quiet" style="border:0;background:#eee">no ring</button>
   <button tabindex="3">jumps the queue</button>
   <div id="mouse" style="cursor:pointer" onclick="0">mouse only</div>
-  <button aria-expanded="false" id="stuck" onclick="this.setAttribute('aria-expanded','true')">stuck open</button>
+  <button aria-haspopup="true" aria-expanded="false" id="stuck" onclick="this.setAttribute('aria-expanded','true')">stuck open</button>
+  <a href="#">in the popup</a>
   <p class="wide">A line that does not reflow.</p><p class="cut">A sentence that is cut off in its box.</p>
   <p class="faint">faint text</p>
 </body></html>`;

@@ -314,6 +314,7 @@ export function Preview() {
 
       <section>
         <h2 className={styles.h2}>{t('digits.title')}</h2>
+        <div className={styles.tableWrap} role="region" aria-label={t('digits.title')} tabIndex={0}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -328,6 +329,7 @@ export function Preview() {
             {digitRow(t('digits.eastern'), 'arab')}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section>

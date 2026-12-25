@@ -19,6 +19,24 @@
   line-height: var(--text-body-line-ar);
 }
 
+/* Zoomed or short screens: the bar scrolls away with the page, so it covers nothing and takes no height (WCAG 1.4.10, 2.4.11). */
+@media (max-height: 30rem) {
+  .root .topBar {
+    position: static;
+  }
+}
+
+/* Focus is never left under the sticky bar or the fixed dock (WCAG 2.4.11): scrolling to it stops short of them. */
+:global(html):has(.root) {
+  scroll-padding-block: calc(var(--touch-target) + var(--space-3)) calc(var(--touch-target) + var(--space-4));
+}
+
+@media (max-height: 30rem) {
+  :global(html):has(.root) {
+    scroll-padding-block-start: 0;
+  }
+}
+
 .skip {
   position: absolute;
   inset-inline-start: var(--space-2);
@@ -169,12 +187,25 @@
   font-weight: var(--text-h1-weight);
 }
 
+/* The letter is drawn, not written, so it does not count as part of the button's visible name (WCAG 2.5.3). */
+.orgAvatar::before {
+  content: attr(data-initial);
+}
+
 .switchName {
   /* Never squeezed to nothing: the user must always see which company they are in. */
   min-inline-size: var(--space-6);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* At 320px (400% zoom) the name wraps instead of being cut off (WCAG 1.4.10). */
+@media (max-width: 22rem) {
+  .switchName {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 .chevron {

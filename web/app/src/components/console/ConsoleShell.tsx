@@ -10,6 +10,7 @@ import { useSettings } from '../Providers';
 import { GrantBanner } from './GrantBanner';
 import { useConsole } from './ConsoleProvider';
 import styles from './Console.module.css';
+import shellStyles from '../shell/Shell.module.css';
 
 const trim = (p: string) => p.replace(/\/+$/, '');
 /** The console home matches only itself; every other section also matches its sub-pages. */
@@ -27,6 +28,7 @@ export const isCurrentConsolePath = (href: string, pathname: string): boolean =>
  */
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const t = useTranslations('console');
+  const tShell = useTranslations('shell');
   const { session } = useConsole();
   const { locale, setLocale } = useSettings();
   const pathname = usePathname() ?? '';
@@ -62,6 +64,9 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={styles.root} data-realm="staff">
+      <a href="#main" className={shellStyles.skip}>
+        {tShell('skip')}
+      </a>
       {realm}
       <header className={styles.topBar}>
         <span className={styles.brand}>

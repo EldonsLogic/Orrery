@@ -1,5 +1,6 @@
 // QA-014: the repeatable browser pass over web/app, web/marketing and web/public, in English and Arabic.
-//   node web/scripts/a11y-browser/run.mjs [app|marketing|public ...] [--only <regex on the address>]
+//   node web/scripts/a11y-browser/run.mjs [app|marketing|public ...] [--only <regex on the address>] [--all]
+// --all visits every marketing page; without it one article of each kind stands for the rest.
 // Needs a build first (`pnpm -C web build`, and `node web/public/scripts/copy-tokens.mjs`) and Chrome (or CHROME_PATH).
 // One page is open at a time. It first proves on a broken page that each check can fail. Exit code 1 on any finding.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -9,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { launch, openPage, serve, staticHandler } from './cdp.mjs';
 import { axe, keyboard, openers, reflow } from './checks.mjs';
 import { control } from './control.mjs';
+import { dialog, FLOWS } from './flows.mjs';
 import { OPEN } from './open.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
@@ -50,11 +52,17 @@ const TARGETS = {
   async app() {
     const server = await serve(staticHandler(join(web, 'app/out')));
     const pages = exportedPages('app', appRoutes());
-    return { server, visits: LOCALES.flatMap((locale) => pages.map((path) => ({ path, locale, storage: { 'platform.locale.v1': locale }, skipLink: true }))) };
+    const visits = LOCALES.flatMap((locale) => {
+      const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true };
+      return [...pages.map((path) => ({ ...app, path })), ...FLOWS.map((flow) => ({ ...app, path: flow.path, flow }))];
+    });
+    return { server, visits };
   },
   async marketing() {
     const server = await serve(staticHandler(join(web, 'marketing/out')));
-    const pages = exportedPages('marketing', (p) => p).filter((p) => p !== '/');
+    // Articles of one kind share their template: one of each kind stands for the rest. Tools are each their own screen.
+    const kind = (p) => p.replace(/^(\/(?:ar|en)\/(?:compare|countries|features|glossary|guides|modules|solutions)\/)[^/]+\/$/, '$1*');
+    const pages = exportedPages('marketing', all ? (p) => p : kind).filter((p) => p !== '/');
     return { server, visits: pages.map((path) => ({ path, locale: path.startsWith('/ar') ? 'ar' : 'en', storage: {}, skipLink: true })) };
   },
   async public() {
@@ -102,6 +110,10 @@ async function visit(browser, origin, v) {
       await page.close();
     }
   };
+  if (v.flow) {
+    await on(DESKTOP, 'light', 'dialog', [(p) => axe(p, axeSource).then(() => dialog(p, v.flow))]);
+    return found;
+  }
   await on(DESKTOP, 'light', 'light', [(p) => axe(p, axeSource), (p) => keyboard(p, v), openers]);
   await on(DESKTOP, 'dark', 'dark', [(p) => axe(p, axeSource)]);
   await on(ZOOMED, 'light', '320px', [reflow, (p) => keyboard(p, v), openers]);
@@ -109,6 +121,7 @@ async function visit(browser, origin, v) {
 }
 
 const args = process.argv.slice(2);
+const all = args.includes('--all') && Boolean(args.splice(args.indexOf('--all'), 1));
 const at = args.indexOf('--only');
 const only = at >= 0 ? new RegExp(args.splice(at, 2)[1]) : null;
 const names = args.length ? args : Object.keys(TARGETS);
@@ -124,7 +137,7 @@ try {
     const { server, visits } = await TARGETS[name]();
     try {
       for (const v of visits) {
-        const address = `${name} ${v.locale} ${v.path.replace(/\/(pay|unsubscribe|accept)\/[\w.-]{20,}/, '/$1/<link>')}${v.submit ? ' (sent)' : ''}`;
+        const address = `${name} ${v.locale} ${v.path.replace(/\/(pay|unsubscribe|accept)\/[\w.-]{20,}/, '/$1/<link>')}${v.submit ? ' (sent)' : ''}${v.flow ? ` (${v.flow.name})` : ''}`;
         if (only && !only.test(address)) continue;
         pages += 1;
         const found = await visit(browser, server.origin, v);

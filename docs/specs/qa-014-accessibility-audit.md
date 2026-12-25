@@ -3,7 +3,7 @@
 Status: draft
 Owner: eldon
 Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). The static review used no screen reader, browser or axe run; the axe run added later is described under Automated axe run.
-Result: 20 findings (0 critical, 3 high, 10 medium, 7 low). 20 fixed. A-09, A-10, A-11 and A-13 are checked by unit tests only; the real-browser and screen-reader checks are pending (see Not verified).
+Result of the static review: 20 findings (0 critical, 3 high, 10 medium, 7 low), all fixed. The real-browser pass added later is described below (A-21 to A-29); the screen-reader checks are pending (see Not verified).
 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
 |---|---|---|---|---|---|
@@ -29,7 +29,66 @@ Result: 20 findings (0 critical, 3 high, 10 medium, 7 low). 20 fixed. A-09, A-10
 - Colour is never the only signal (badges and alerts carry text).
 
 ## Not verified
-Screen readers (VoiceOver, NVDA, TalkBack), real-browser keyboard pass, zoom/reflow at 320px and 400%, dark-theme contrast of every pair, marketing site (`web/marketing` not reviewed), `ui/DatePicker` grid semantics, Arabic text rendering. For A-09: drawer Tab order and tap-outside close on a real phone browser, iOS Safari included. For A-10 and A-11: how VoiceOver and NVDA read the diagram name and mixed-language tables. For A-13: how VoiceOver and NVDA announce the table region, and its tab stop in a real browser.
+Only what a person must do:
+1. Screen readers (VoiceOver, NVDA, TalkBack): the script below and [screen-reader-test-protocol](../runbooks/screen-reader-test-protocol.md) (QA-042).
+2. A real phone (iOS Safari, Android Chrome) and Firefox and Safari on a desktop: tap outside the drawer, the on-screen keyboard, focus rings.
+3. A native reader looks at the Arabic on screen (shaping, line height, clipping of glyphs) and reads the Arabic flow diagram name (A-10).
+
+## Real-browser pass (2026-12-25)
+`web/scripts/a11y-browser/run.mjs` drives an installed Chrome over the DevTools protocol (no new dependency) over the exported `web/app` and `web/marketing` and the rendered `web/public` pages. Run by hand on Google Chrome 159.0.8154.113 (macOS, headless); the Web check runs it on every pull request with the hosted runner's Chrome. It first proves on a broken page that each check can fail.
+
+| Check | How |
+|---|---|
+| Keyboard reach, order, traps | Real Tab keys through every page: every control reached, no trap, no positive tabindex, Tab never goes back up the page, nothing that only a mouse can use |
+| Visible focus, not obscured | The control looks different with focus; part of it is on top (2.4.7, 2.4.11), at 1280 x 800 and 320 x 256 |
+| Skip link | Where a header or navigation comes before the content: first Tab stop, and using it moves into `#main` |
+| Dialogs, menus, drawer | Every button with `aria-expanded` opens with Enter, closes, and keeps or returns focus; the import confirm dialog keeps Tab inside, closes with Escape and gives focus back |
+| 320 px and 400 % zoom | Viewport 320 x 256 (1280 x 1024 at 400 %): no sideways page scrolling, nothing cut off, only tables scroll sideways |
+| axe in the browser | WCAG 2.0 to 2.2 A and AA rules, colour contrast and target size included, light and dark |
+
+Pages: one for each route of `web/app` (new routes are picked up from the page files); every marketing page with `--all` (the run in the Web check takes one article of each kind); `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). PAGES_RESULT
+
+Limits: pages are checked in the state they load in (fixture data); empty, error and denied states are covered by the jsdom axe run below, not by keyboard or reflow. `/design-system` (a static viewer of the design files) is not part of it. `/demo/` pages not yet on main are picked up when they are merged.
+
+### Findings of the pass
+The first full run listed 1,952 lines (the same fault counted on each page, language and theme).
+
+| ID | WCAG | Where | Finding | Status |
+|---|---|---|---|---|
+| A-21 | 2.5.3 | `shell/WorkspaceSwitcher` | The workspace letter was part of the button's visible text | Fixed: drawn by CSS |
+| A-22 | 2.4.1 | `console/ConsoleShell` | No skip link on the staff console | Fixed |
+| A-23 | 2.4.11, 1.4.10 | `shell/Shell.module.css` | At 400 % zoom the sticky bar and the fixed dock covered focused controls | Fixed: scroll padding; the bar is not sticky on screens under 30rem high |
+| A-24 | 1.4.10 | switcher name, console navigation, CRM and marketing tabs, Blueprint contents, Home, chat composer, design preview table, DatePicker | Sideways scrolling or cut-off text at 320 px | Fixed: they wrap or stack; the preview table scrolls in its own region; calendar days shrink to no less than 24 px |
+| A-25 | 1.4.3 | branding preview panels | The colour code and note used the page theme's muted colour on the other theme's panel (1.97:1) | Fixed |
+| A-26 | 2.4.7 | `ui/Checkbox` | An invalid checkbox looked the same with focus | Fixed |
+| A-27 | 2.5.3 | marketing `LocaleSwitch` | The accessible name did not contain the visible word | Fixed: the visible word, in its own language, is the name |
+| A-28 | 2.4.3 | marketing `SiteHeader` | Escape in the phone menu dropped focus to the page | Fixed: focus goes to the menu button |
+| A-29 | 1.4.3 | marketing home, approval step | "Approved" at 4.3:1 | Fixed |
+
+Open:
+
+| What | Why |
+|---|---|
+| Email builder at 320 px: the preview line of a block row is cut off | The style file is being changed by #1039; listed in `open.mjs` |
+| The exported marketing `/404/` page is the framework's own: English only, no `lang` | A site-wide 404 page needs a decision (an experimental Next setting, or one page under each language); listed in `open.mjs` |
+| Marketing home: the approval pipeline animation loops with no pause button (2.2.2) | It stops for reduced motion; a pause button or a single play is a design choice |
+
+## Screen-reader script (for a person; open)
+Run with VoiceOver and Safari, or NVDA and Firefox, once in English and once in Arabic (set the language in the app, or open `/ar/` and `/en/`). Write what was heard next to each line; the full app tasks, devices and results template are in the [protocol](../runbooks/screen-reader-test-protocol.md). These are the steps for what this audit changed or could not judge.
+
+| # | Page and steps | Hear (English) | Hear (Arabic) |
+|---|---|---|---|
+| 1 | `/login/`: submit empty, then a wrong password | The field or form error, announced by itself (A-02) | الخطأ يُقرأ دون البحث عنه |
+| 2 | `/chat/`: send a prompt, wait | "Message"; the reply read once at the end (A-05) | "الرسالة"؛ الرد مرة واحدة |
+| 3 | `/records/customer/`: Tab to the table, arrow through cells | The table's name, then region; Arabic names in the Arabic voice (A-11, A-13) | اسم الجدول ثم "منطقة"؛ الأسماء الإنجليزية بصوت إنجليزي |
+| 4 | `/records/customer/import/`: choose a CSV, Next, Next, then Escape | A dialog named by its title; after Escape, the "Next" button | مربع حوار باسم عنوانه؛ بعد الإلغاء زر "التالي" |
+| 5 | `/blueprint/`: move to the flow diagram | "Visual diagram of the steps of ... The same steps are in the list that follows." then the list (A-10) | "رسم توضيحي لخطوات ... الخطوات نفسها في القائمة التالية." |
+| 6 | `/preview/`: open the calendar, arrows, Enter | "Choose a date" dialog; each day with weekday, month and year; today marked as current date | "اختر تاريخًا"؛ اليوم باليوم والشهر والسنة |
+| 7 | Any app page: first Tab, Enter; open the workspace list and the account button | "Skip to main content"; "Workspace, Sample Trading Co"; "Account: ..." | "انتقل إلى المحتوى الرئيسي"؛ "مساحة العمل"؛ "الحساب: ..." |
+| 8 | `/console/`: first Tab | "Skip to main content" | "انتقل إلى المحتوى الرئيسي" |
+| 9 | Marketing home: first Tab; the language link; open and close the phone menu | "Skip to content"; "العربية" in the Arabic voice; "Open menu" again after closing | "تخطَّ إلى المحتوى"؛ "English" بصوت إنجليزي؛ "فتح القائمة" |
+| 10 | Marketing contact form: submit empty, then filled | Each problem with its field, then the status after sending | كل خطأ مع حقله ثم رسالة الحالة |
+| 11 | A pay, unsubscribe and accept link on a preview deploy | Heading, the one button, then the result read as a status | العنوان ثم الزر ثم النتيجة |
 
 ## Automated axe run
 `web/app/src/ui/axe.test.tsx` runs axe-core 4.14.1 (WCAG 2.0 and 2.1 A and AA tags) over the three auth forms, the component preview and the four department homes, in English (LTR) and Arabic (RTL): 0 violations, with a control that proves it can fail. Not covered: colour contrast (jsdom has no paint; `web/scripts/check-contrast.mjs` covers the tokens), the `region` rule (off for every screen, the app shell ones included), and anything needing a real browser or screen reader.
@@ -77,7 +136,6 @@ Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; 
 | A-20 | 2.4.3 | `factory/FactoryScreen.tsx`, `packpublish/PackPublishScreen.tsx` | Low | On a phone, opening an item hid the list and Back removed itself, so focus fell to `<body>` both ways. | Fixed: focus goes to Back, and from Back to the row, or to the page title if the row has left the list. |
 
 Not shown by this run:
-- Open: after Cancel or Escape on the import confirm step, focus falls to `<body>` (the button that opened it is gone), as before the held-Enter change.
 - axe cannot finish `label-content-name-mismatch` on a named link in jsdom (no canvas). The test compares the visible text with `aria-label` itself for every named link and button on the added screens.
 - The same comparison is not applied to the earlier screens. All seven shell cases fail it, on the workspace switcher (`shell/WorkspaceSwitcher.tsx`), where the decorative letter is glued to the workspace name. The visible name is in the accessible name, so this is not treated as a fault; axe in a real browser still lists it. The plain text comparison also trips on the notification button, whose hidden text it cannot tell from visible text.
 - Colour contrast in light and dark (token pairs only, `web/scripts/check-contrast.mjs`), layout, reflow, target size, drag and drop in the email builder (the up and down buttons are the keyboard way), and what a screen reader says.

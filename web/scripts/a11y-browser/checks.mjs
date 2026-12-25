@@ -20,8 +20,9 @@ export async function keyboard(page, { skipLink }) {
       break;
     }
     stops += 1;
+    await page.evaluate('qa014.frames()');
     if (s.hidden) found.push(`focus not visible: ${s.who} is off the screen or has no size`);
-    else if (s.obscured) found.push(`focus obscured: ${s.who} is behind something`);
+    else if (s.obscured) found.push(`focus obscured: ${s.who} is behind ${s.cover}`);
     if (s.noRing) found.push(`focus not visible: ${s.who} looks the same with and without focus`);
     if (s.backwards) found.push(`order: Tab goes back up the page to ${s.who}`);
   }
@@ -35,6 +36,7 @@ export async function keyboard(page, { skipLink }) {
 
 /** The first Tab is the skip link, and using it moves focus into the main area. Call on a freshly loaded page. */
 async function skip(page) {
+  if (!(await page.evaluate('qa014.repeatedBlock()'))) return [];
   await page.evaluate('history.replaceState(null, "", location.pathname); document.activeElement?.blur(); document.querySelectorAll("[data-qa014-seen]").forEach((e) => { e.removeAttribute("data-qa014-seen"); e.removeAttribute("data-qa014-first"); }); window.getSelection().removeAllRanges(); document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex"); scrollTo(0, 0)');
   await page.press('Tab');
   const first = await page.evaluate('({ main: document.activeElement?.getAttribute("href") === "#main" && document.querySelectorAll("#main").length === 1, who: qa014.describe(document.activeElement) })');
@@ -46,29 +48,45 @@ async function skip(page) {
   return inside ? [] : ['skip link: after using it, the next Tab stop is outside the main area'];
 }
 
-/** Every opener works with Enter, closes with Escape and takes focus back. */
+/**
+ * Every opener works with Enter. After one Tab, either the thing has closed by itself (focus moved on) or it closes again:
+ * a popup with Escape, a plain disclosure with Escape or its own button. Focus is never dropped to the page.
+ */
 export async function openers(page) {
   const found = [];
   await page.evaluate(INSTALL);
   const list = await page.evaluate('qa014.openers()');
   for (const [i, who] of list.entries()) {
+    const at = () => page.evaluate(`qa014.opener(${i}, false)`);
     const before = await page.evaluate(`qa014.opener(${i}, true)`);
     if (before.gone || !before.focused) continue;
     await page.press('Enter');
     await sleep(120);
-    const open = await page.evaluate(`qa014.opener(${i}, false)`);
-    if (open.gone) continue;
-    if (open.expanded !== 'true' && !(open.dialog && !before.dialog)) {
+    let now = await at();
+    if (now.gone) continue;
+    if (now.expanded !== 'true' && !(now.dialog && !before.dialog)) {
       found.push(`dialog: Enter does not open ${who}`);
       continue;
     }
     await page.press('Tab');
-    await sleep(50);
+    await sleep(80);
+    now = await at();
+    if (now.expanded !== 'true') {
+      if (now.lost) found.push(`dialog: leaving ${who} drops focus to the page`);
+      continue;
+    }
     await page.press('Escape');
     await sleep(120);
-    const after = await page.evaluate(`qa014.opener(${i}, false)`);
-    if (after.expanded === 'true') found.push(`dialog: Escape does not close ${who}`);
-    else if (!after.focused) found.push(`dialog: closing ${who} leaves focus on ${after.now}`);
+    now = await at();
+    if (now.expanded === 'true') {
+      if (now.popup) found.push(`dialog: Escape does not close ${who}`);
+      else {
+        await page.evaluate(`qa014.opener(${i}, true)`);
+        await page.press('Enter');
+        await sleep(120);
+        if ((await at()).expanded === 'true') found.push(`dialog: neither Escape nor its button closes ${who}`);
+      }
+    } else if (!now.focused) found.push(`dialog: closing ${who} leaves focus on ${now.now}`);
   }
   return found;
 }
@@ -80,6 +98,7 @@ export async function reflow(page) {
 
 /** axe in a real browser: the WCAG A and AA rules up to 2.2, with colour contrast and target size. */
 export async function axe(page, source) {
+  await page.evaluate(INSTALL); // stills animations, so that colours are measured where they end up
   await page.evaluate(`${source}; true`);
   const result = await page.evaluate(`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } })
     .then((r) => r.violations.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target.join(' ') + ((n.any[0]?.data?.contrastRatio) ? ' ' + n.any[0].data.contrastRatio + ':1' : '')) })))`);

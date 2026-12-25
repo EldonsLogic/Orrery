@@ -205,13 +205,11 @@
 
 .toc ul {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: none;
 }
 
 .tocLink {
@@ -241,8 +239,8 @@
 
   .toc ul {
     flex-direction: column;
+    flex-wrap: nowrap;
     gap: 0;
-    overflow: visible;
   }
 
   .tocLink {

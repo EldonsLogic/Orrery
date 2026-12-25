@@ -23,6 +23,10 @@ export function install() {
   };
   const looks = (el) => [el, el.parentElement, el.nextElementSibling, el.labels?.[0]].map(look);
   const before = new Map();
+  // What counts is the settled look, so nothing may still be moving when it is measured.
+  const still = document.createElement('style');
+  still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }';
+  document.head.append(still);
 
   return {
     describe,
@@ -33,6 +37,8 @@ export function install() {
       for (const el of tabbables()) before.set(el, looks(el));
       return { tabbable: before.size, positive: [...document.querySelectorAll('[tabindex]')].filter((el) => el.tabIndex > 0).map(describe) };
     },
+    /** Two frames, so that scroll handlers (a button that appears on scroll) have run before the next Tab. */
+    frames: () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     /** The focused element after one Tab. */
     stop() {
       const el = document.activeElement;
@@ -42,11 +48,22 @@ export function install() {
       const wrapped = again && el.hasAttribute('data-qa014-first');
       if (!document.querySelector('[data-qa014-first]')) el.setAttribute('data-qa014-first', '');
       el.setAttribute('data-qa014-seen', '');
-      const r = el.getBoundingClientRect();
+      // A visually hidden radio or checkbox is drawn by its label: judge that.
+      const own = el.getBoundingClientRect();
+      const stand = own.width < 2 || own.height < 2 ? [...(el.labels ?? []), el.parentElement].find((n) => n.getBoundingClientRect().width > 2) : null;
+      const r = stand?.getBoundingClientRect() ?? own;
+      // The part of it that is on the screen: hidden means every sampled point of that part is covered (2.4.11).
+      const left = Math.max(r.left, 0);
+      const top = Math.max(r.top, 0);
+      const wide = Math.min(r.right, document.documentElement.clientWidth) - left;
+      const high = Math.min(r.bottom, innerHeight) - top;
       const points = [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]];
+      let cover = null;
       const hit = points.some(([x, y]) => {
-        const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y);
-        return top && (el.contains(top) || top.contains(el) || [...(el.labels ?? [])].some((l) => l.contains(top)));
+        const at = document.elementFromPoint(left + wide * x, top + high * y);
+        const own = at && ((stand ?? el).contains(at) || at.contains(el) || [...(el.labels ?? [])].some((l) => l.contains(at)));
+        if (!own) cover = at;
+        return own;
       });
       const known = before.get(el);
       const prev = window.qa014prev;
@@ -57,9 +74,14 @@ export function install() {
         who: describe(el),
         hidden: r.width < 2 || r.height < 2 || r.right <= 0 || r.left >= document.documentElement.clientWidth || r.bottom <= 0 || r.top >= innerHeight,
         obscured: !hit,
+        cover: hit ? '' : describe(cover),
         noRing: known ? looks(el).every((now, i) => now === known[i]) : false,
         backwards: !again && prev?.isConnected ? Boolean(el.compareDocumentPosition(prev) & Node.DOCUMENT_POSITION_FOLLOWING) : false,
       };
+    },
+    /** True when controls sit in a header or a navigation before the content, so that a way past them is needed (2.4.1). */
+    repeatedBlock() {
+      return tabbables().some((el) => el.closest('header, nav') && !el.closest('main'));
     },
     /** Controls Tab never reached, and things that act on a click but take no focus. */
     missed() {
@@ -121,7 +143,7 @@ export function install() {
       const el = document.querySelector(`[data-qa014opener="${i}"]`);
       if (!el) return { gone: true };
       if (focus) el.focus();
-      return { expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
+      return { popup: el.hasAttribute('aria-haspopup'), expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, lost: !document.activeElement || document.activeElement === document.body, now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
     },
   };
 }

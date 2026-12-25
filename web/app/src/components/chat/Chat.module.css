@@ -553,6 +553,7 @@
 
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 
@@ -616,6 +617,7 @@
 
 .bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
@@ -624,12 +626,11 @@
 /* Mode: a segmented control. The track is a quiet pill; the chosen segment is a raised surface. */
 .modes {
   display: inline-flex;
+  flex-wrap: wrap;
   min-inline-size: 0;
   padding: var(--space-0_5);
-  overflow-x: auto;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-text) 6%, transparent);
-  scrollbar-width: none;
 }
 
 /* The names fade, not the group: opacity on the group would fade the focused radio's ring too. */

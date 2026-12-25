@@ -71,7 +71,7 @@ export default async function LocaleLayout({ children, params }: { children: Rea
             labels={{
               nav: nav('label'), logo: nav('logo'), openMenu: nav('openMenu'), closeMenu: nav('closeMenu'),
               bookDemo: nav('bookDemo'), signIn: nav('signIn'), pricing: getT(locale, 'pages')('pricing.title'),
-              switchTo: common('switchTo'), switchLabel: common('switchLabel'),
+              switchTo: common('switchTo'),
               themeToLight: common('themeToLight'), themeToDark: common('themeToDark'),
             }}
             hrefs={{ home: pathFor(locale), pricing: pathFor(locale, 'pricing'), demo: pathFor(locale, 'contact'), signIn: APP_URL }}

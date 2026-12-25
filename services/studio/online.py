@@ -37,6 +37,7 @@ from urllib.parse import urlsplit
 from . import _paths as P
 from . import online_practice, pace, stand_in_ai
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
+from .decide import refused_on_face
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
@@ -510,7 +511,7 @@ class Space(DiscoveryRuntime):
 
     def _decision(self, p, body: dict) -> tuple:
         draft = self.draft(p)
-        if draft["status"] == "draft" and self._kept(draft):
+        if draft["status"] == "draft" and self.decided(draft):  # now or before a restart, so the same press sent twice reads this too
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
         if status == 200 and draft["status"] == "draft":
@@ -689,7 +690,7 @@ class App(Answers):
         method, path = env.get("REQUEST_METHOD", ""), env.get("PATH_INFO") or "/"
         self._purge()
         if path == "/healthz":  # the platform asks by its own host name
-            self.store.spent()
+            self.store.practice("")  # whether the database answers: one look by its key, whatever it holds
             return self._json(200, {"ok": True, **({"aiStandIn": True} if self._stand_in else {})})  # the load run asks before it sends anything
         if env.get("HTTP_HOST") != self.host:
             raise Refused(421, "invalid_request")
@@ -772,9 +773,13 @@ class App(Answers):
     def _keyed(self, *parts: str) -> str:
         return hmac.new(self._secret, "\0".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
 
-    def _object(self, env, most: int = OBJECT_BYTES) -> dict:
+    @staticmethod
+    def _says_json(env) -> None:
         if (env.get("CONTENT_TYPE") or "").split(";")[0].strip().lower() != "application/json":
             raise Refused(400, "invalid_request")
+
+    def _object(self, env, most: int = OBJECT_BYTES) -> dict:
+        self._says_json(env)
         try:
             body = json.loads(self._body(env, most))
         except (ValueError, RecursionError):
@@ -880,6 +885,7 @@ class App(Answers):
 
     def _stream(self, env) -> tuple:
         space, raw = self._space(env), self._body(env)
+        self._says_json(env)
         try:
             text = parse_run_input(raw).user_text
         except InputRejected as exc:
@@ -924,8 +930,10 @@ class App(Answers):
         return self._json(200, self._space(env).identity.code())
 
     def _decision(self, env) -> tuple:
-        self._space(env)  # signed in before the body is read
+        self._paced(self._space(env), env, "approves")  # signed in before the body is read
         body = self._object(env)
+        if code := refused_on_face(body):  # before it takes a place in the line of the approvals
+            return self._json(409, {"error": {"code": code}})
 
         def decide(space):
             with self._approving(space, env):
@@ -953,7 +961,7 @@ class App(Answers):
         before it. Who waits too long, closes the page or starts again has approved nothing."""
         self._hold(space)
         try:
-            with self._approvals.mine(_left(env)):
+            with self._approvals.mine(_left(env), self._source(env)):
                 if space.closed:
                     raise Refused(429, "busy", 2)
                 yield

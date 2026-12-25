@@ -539,7 +539,32 @@ def test_companies_made_ahead_let_the_approvals_of_the_room_go_first(jobs, built
         assert b.say("hello")
     all_done(making)
     assert len(built) == 1
-    assert b.app._making._takes < 1.9  # what was waited for others is not taken for the time a company needs
+
+
+def test_a_judge_whose_page_stopped_asking_is_told_to_try_again(jobs):
+    """While a page asks again by itself it shows a line of its own. The service's sentence is read when the page has stopped."""
+    b, ahead = jobs
+    b.app._making._takes = 60.0
+    with b.app._making.mine(sid(b)):
+        said = b.call("GET", PATH)
+    assert refused(said, 429, "busy") and said.json["error"]["making"] is True
+    message = said.json["error"]["message"]
+    assert "still being prepared" in message["en"] and "شركتك التجريبية" in message["ar"]
+    assert "try again" in message["en"] and "حاول مرة أخرى" in message["ar"]
+    assert "by itself" not in message["en"] and "وحدها" not in message["ar"]
+
+
+def test_what_was_waited_for_approvals_is_not_taken_for_the_time_a_company_needs():
+    now, asked = [100.0], []
+    line = online_practice.Ahead(clock=lambda: now[0])
+    line._takes = 3.0
+
+    def quiet(seconds):
+        asked.append(seconds)
+        now[0] += 7
+    with line.mine("a", quiet):
+        now[0] += 1
+    assert asked == [online_practice.YIELDS] and line._takes == 2.0  # half of what it was, half of the one second
 
 
 def test_companies_made_ahead_do_not_wait_for_approvals_without_end(jobs, built, monkeypatch):

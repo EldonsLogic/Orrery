@@ -10,7 +10,7 @@ export const membersLive = () => process.env.NEXT_PUBLIC_MEMBERS_LIVE === '1';
 const PATH = '/v1/members';
 export const REFUSALS = ['denied', 'MBR-001', 'MBR-002'];
 /** The contract's `limits`. A text is counted in characters, not in UTF-16 units. */
-export const LIMITS = { members: 1000, invites: 1000, roles: 200, name: 200, address: 320 };
+export const LIMITS = { members: 1000, invites: 1000, roles: 200, name: 200, address: 320, rolesPerMember: 1000, placesPerRole: 1000 };
 // contracts/blueprint.schema.json: the departments and scopes a role can have. The screen has a word for each.
 export const FUNCTIONS = ['owner', 'general_manager', 'finance', 'accounting', 'sales', 'purchasing', 'warehouse', 'hr', 'operations', 'support', 'read_only', 'custom'] as const;
 export const SCOPES = ['company', 'branch', 'warehouse', 'department', 'own_records', 'assigned_records'] as const;
@@ -32,14 +32,14 @@ const ROLE = /^[a-z][a-z0-9_]{1,63}$/;
 const isShown = (v: unknown, max: number) => v === null || (isText(v, 2 * max) && v !== '' && [...v].length <= max);
 const isLoc = (v: unknown): v is Loc => isObject(v) && [v.en, v.ar].every((x) => x !== null && isShown(x, LIMITS.name));
 const isMember = (v: unknown): v is LiveMember =>
-  isObject(v) && isMatch(v.ref, REF) && isShown(v.name, LIMITS.name) && listOf(v.roleIds, (r): r is string => isMatch(r, ROLE)) &&
+  isObject(v) && isMatch(v.ref, REF) && isShown(v.name, LIMITS.name) && listOf(v.roleIds, (r): r is string => isMatch(r, ROLE), LIMITS.rolesPerMember) &&
   isOneOf(v.status, ['active', 'suspended', 'closed'] as const) && typeof v.self === 'boolean';
 const isInvite = (v: unknown): v is LiveInvite =>
   isObject(v) && isOneOf(v.kind, ['email', 'phone'] as const) && isShown(v.address, LIMITS.address) &&
   Number.isSafeInteger(v.expiresAt) && (v.expiresAt as number) > 0 && (v.expiresAt as number) < 1e11 && (v.invitedBy === null || isMatch(v.invitedBy, REF));
 const isRole = (v: unknown): v is LiveRole =>
   isObject(v) && isMatch(v.id, ROLE) && isLoc(v.labels) && isOneOf(v.function, FUNCTIONS) && typeof v.isAdmin === 'boolean' &&
-  isObject(v.scope) && isOneOf(v.scope.type, SCOPES) && listOf(v.scope.places, isLoc);
+  isObject(v.scope) && isOneOf(v.scope.type, SCOPES) && listOf(v.scope.places, isLoc, LIMITS.placesPerRole);
 const differ = (ids: ReadonlyArray<string>) => new Set(ids).size === ids.length;
 
 function answerOf(v: unknown): MembersAnswer | null {

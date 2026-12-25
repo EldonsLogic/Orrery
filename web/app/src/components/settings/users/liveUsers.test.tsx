@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 // WEB-010, ADR-0159: the screen on the real port: what the server says and nothing made up, in both languages.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import axe from 'axe-core';
@@ -12,6 +14,7 @@ import { sampleMembers } from '../../../settings/users/port';
 import type { MembersAnswer, MembersPort } from '../../../settings/users/httpPort';
 import { SessionProvider, useSession } from '../../shell/SessionProvider';
 import { UsersScreen } from './UsersScreen';
+import styles from './UsersScreen.module.css';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const ready = fixtureSession as Extract<SessionState, { status: 'ready' }>;
@@ -118,6 +121,24 @@ describe.each(['ar', 'en'] as const)('users and roles on the real port (%s)', (l
     const broken: MembersPort = { read: () => Promise.reject(new Error('boom')) };
     expect((await mount(locale, broken))()).toContain(t.failed);
   });
+});
+
+it('lets every text of the company break inside a long word, so the page never grows sideways', async () => {
+  // The stylesheet's own selector, with the class names of this run.
+  const css = readFileSync(join(__dirname, 'UsersScreen.module.css'), 'utf8');
+  const breaks = css.match(/\n([^{}\n]+)\{ overflow-wrap: anywhere; \}/)![1]!.replace(/\.(\w+)/g, (_, name: string) => `.${styles[name]}`);
+  await mount('en', answers(good));
+  const typed = [...members.map((m) => m.name), ...invites.map((i) => i.address), ...roles.map((r) => r.labels.en), 'Riyadh branch'].filter((x) => x !== null);
+  const all = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+  const seen: string[] = [];
+  const stuck: string[] = [];
+  while (all.nextNode()) {
+    const text = all.currentNode.textContent!;
+    if (!typed.some((x) => text.includes(x))) continue;
+    (all.currentNode.parentElement!.closest(breaks) ? seen : stuck).push(text);
+  }
+  expect(stuck).toEqual([]);
+  expect(seen.length).toBeGreaterThan(10);
 });
 
 it('drops the people of one workspace before those of the next are read', async () => {

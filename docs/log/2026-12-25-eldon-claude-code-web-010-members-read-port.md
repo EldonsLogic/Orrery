@@ -22,9 +22,11 @@ Plan IDs: WEB-010
 - The record is ADR-0159; 0155 to 0158 are taken by open pull requests.
 - Checked: 34 server tests and 128 web tests pass. 25 server guards and 24 web guards were taken out one at a time on a copy; each turns a test red. The first round found three server guards without a test (staff realm, the reader's own role store fault, an empty role list); they have one now.
 - Looked at the real screen in a browser with the contract's example as the server: English and Arabic, light and dark, desktop and phone, and the three refusals. No sideways scrolling, no page error.
+- First review (claude-sonnet-5-6) at `9f7d2ceeb`: security passed, one Medium and five Lows. All closed: long words break inside every text of the company; a hidden sign in an invite address shows as U+FFFD; a text that is cut says so; a try with a password only is logged with its person and company; tests for the empty label, the invite kind and the address limit; one limit of 1000 for the roles of a person and the places of a role in the server, the contract and the browser; the withdrawal of invites stands in the SEC-026 row and the one-or-two-people question is Q-975.
+- Q-41 already says that a sole owner approves no permission change of their own. The two ways out for a company with one owner would change that or ADR-0060 item 6, so ADR-0159 leaves the point open for both founders.
 
 ## Decisions
-- [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed)
+- [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed), with four answers on Eldon's side (general word); partner pending
 
 ## Tokens or cost
 Unknown.

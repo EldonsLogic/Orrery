@@ -61,6 +61,13 @@ describe('members port', () => {
     expect((await read(changed((e) => void (e.members[0]!.name = '\u{1F4C4}'.repeat(200))))).answer.ok).toBe(true);
     expect((await read(people(LIMITS.members))).answer.ok).toBe(true);
     expect((await read(people(LIMITS.members + 1))).answer.ok).toBe(false);
+    const wide = (places: number, held: number) => changed((e) => {
+      e.roles[1]!.scope.places = Array.from({ length: places }, () => e.roles[1]!.scope.places[0]!);
+      e.members[1]!.roleIds = Array.from({ length: held }, () => 'sales_rep');
+    });
+    expect((await read(wide(LIMITS.placesPerRole, LIMITS.rolesPerMember))).answer.ok).toBe(true);
+    expect((await read(wide(LIMITS.placesPerRole + 1, 1))).answer.ok).toBe(false);
+    expect((await read(wide(1, LIMITS.rolesPerMember + 1))).answer.ok).toBe(false);
   });
 
   it('knows the limits, the refusals, the departments and the scopes of the contracts, in both languages', () => {

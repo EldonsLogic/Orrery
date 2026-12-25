@@ -13,15 +13,15 @@ The settings screen "Users and roles" (WEB-010, #927) runs on sample people. The
 3. **Which company.** The one the verified token names. The route takes no company, role or person from the request.
 4. **What is shown is true, or nothing is shown.**
    - A person is `active`, `suspended`, or `closed` when their account is switched off or gone. Someone who has left has no membership row and is off the list at once.
-   - An invite is shown while it still lets someone in: not used and not ended, by the rule of `InviteService.accept`. That includes invites whose sender has left, and the screen says so. Owners and admins see the whole address, so that they notice an invite sent to a wrong one.
+   - An invite is shown while it still lets someone in: not used and not ended, by the rule of `InviteService.accept`. That includes invites whose sender has left, and the screen says so. Owners and admins see the whole address, so that they notice an invite sent to a wrong one. A hidden sign or an unusual space in an address makes it another address, so it is shown as � (U+FFFD).
    - The roles come from the Blueprint that is applied now, with department and scope. A role that a person holds and the Blueprint does not have is shown as unknown.
    - If one part cannot be read, or a list is longer than the limit, the answer is `MBR-002`. A list is never cut.
-   - Names, addresses and labels lose signs that hide or reorder text.
+   - Names and labels lose signs that hide or reorder text. A name, label or address over its limit ends in an ellipsis.
 5. **What leaves.** No person id, company id or invite hash. `ref` (`m1`, `m2`) names a person inside one answer only.
-6. **Log.** Each read and each refusal is one entry in identity's audit log (`member.list`), written before the answer. Without the entry there is no answer. A caller whose token is not verified is logged without a person or a company, so nobody writes into another company's log. Entries hold no names and no addresses.
+6. **Log.** Each read and each refusal is one entry in identity's audit log (`member.list`), written before the answer. Without the entry there is no answer. A caller whose token is not verified is logged without a person or a company, so nobody writes into another company's log. A verified sign-in without the second factor is refused and logged with both, so the company sees the try. Entries hold no names and no addresses.
 7. **Changing a role is refused for everybody (`MBR-003`).** `POST /v1/members/role-changes` checks the right, writes the log entry and refuses. What is missing before it can do more:
    - the role store itself, the only place a role may be written (SEC-024; ADR-0087 must be accepted first);
-   - the approval by two people (ADR-0060 item 6: an owner asks, a different owner or admin approves, nobody for themselves);
+   - the approval by two people (ADR-0060 item 6: an owner asks, a different owner or admin approves, nobody for themselves; Q-975);
    - the step-up, last-owner and log rules (`check_role_grant` and `check_role_removal` of ADR-0118, SEC-026, open in #1002, #1020 and #1046);
    - the sync to the engine user (ERP-008).
 8. **The screen.** The real port is off unless the build sets `NEXT_PUBLIC_MEMBERS_LIVE=1`. With it the screen shows only what the server answered, and the server's refusals. The sample people stay for tests and the demo. The menu entry is shown to a role that is an admin or the owner. It hides, it does not protect.
@@ -33,6 +33,20 @@ Register the two routes of the contract. For each request: match the host to the
 - The identity store answers every invite of one company (`invites`). `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
 - The applied Blueprint of one company (`blueprint`), the same reader the other read routes need (ADR-0126 item 2).
 - A real role store (SEC-024). It should answer the roles of all members in one read.
+
+## Founder answers
+On each of these four points: Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Recorded 2026-12-25, when the points came up. Partner: pending.
+1. Only owners and admins read the list (item 2).
+2. They see the whole address of an open invite (item 4).
+3. A role change takes two people (ADR-0060 item 6). The details are settled in SEC-024 (Q-975).
+4. Withdrawing an invite is there before any real invite is sent (SEC-026).
+
+## Open: a company with one owner and no admin
+With two people needed, such a company can change no role at all, not even to name its first admin. Nothing is decided here. Recommended for SEC-024 to weigh, one of these:
+- the owner alone, with the second factor and a waiting time;
+- a second person at our support.
+
+Both would change rules that are settled today: a sole owner never approves their own permission change (Q-41, and row AP-PERM-01 "no fallback" in the [action policy table](../security/action-policy-table.md)), and staff have no write access to roles (ADR-0060 item 6). So either needs a new answer from both founders.
 
 ## Alternatives rejected
 - **Let every member see the list.** Nobody asked for it, and invites carry addresses of people outside the company.

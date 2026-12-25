@@ -13,10 +13,12 @@ from identity.audit import ALLOW, DENY
 from identity.invites import CHANNEL_KINDS
 from identity.models import Invite, MembershipStatus, Realm
 from identity.policy import is_owner_or_admin, resolve_roles
+from identity.support import _INVISIBLE  # signs outside _HIDDEN that show as nothing; one list with the support reasons
 
 log = logging.getLogger("members")
 # contracts/member-routes.json `limits`; a longer list is refused and never cut
 MAX_MEMBERS, MAX_INVITES, MAX_ROLES, MAX_NAME, MAX_ADDRESS = 1000, 1000, 200, 200, 320
+MAX_HELD = MAX_PLACES = 1000  # roles of one person, places of one role
 ROLE_ID = re.compile(r"[a-z][a-z0-9_]{1,63}")  # contracts/blueprint.schema.json $defs/id
 _STATUS = {MembershipStatus.ACTIVE: "active", MembershipStatus.SUSPENDED: "suspended"}
 _HIDDEN = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})  # control, direction, surrogate, private use, unassigned
@@ -35,12 +37,17 @@ def _check(ok, code="MBR-002") -> None:
         raise MembersError(code)
 
 
-def _text(value, limit) -> str | None:
-    """Text a person typed, without signs that hide or reorder it; None when nothing is left."""
+def _text(value, limit, mark="") -> str | None:
+    """Text a person typed, without signs that hide or reorder it, or with `mark` in the place of each. A longer one
+    ends in an ellipsis. None when nothing is left."""
     _check(isinstance(value, str))
-    spaced = "".join(" " if c.isspace() else c for c in value)
-    shown = " ".join("".join(c for c in spaced if unicodedata.category(c) not in _HIDDEN).split())
-    return shown[:limit].rstrip() or None
+
+    def shown(c):
+        if c == " " or not (c.isspace() or c in _INVISIBLE or unicodedata.category(c) in _HIDDEN):
+            return c
+        return mark or (" " if c.isspace() else "")
+    text = " ".join("".join(map(shown, value)).split())
+    return (text if len(text) <= limit else text[:limit - 1].rstrip() + "…") or None
 
 
 def _labels(labels) -> dict:
@@ -77,8 +84,9 @@ class MemberDirectory:
         """The company of a live human sign-in with a second factor whose holder is an owner or admin there now."""
         try:
             self.idn.require_human(claims)
-            _check(claims.realm is Realm.CUSTOMER and claims.mfa_satisfied is True, "denied")
+            _check(claims.realm is Realm.CUSTOMER, "denied")
             who.update(subject=claims.subject, tenant=claims.tenant)
+            _check(claims.mfa_satisfied is True, "denied")
             roles = self.idn.caller_roles(claims, claims.tenant)
         except IdentityError as e:
             # IDN-012: the role store did not answer, which signing in again would not cure
@@ -121,7 +129,7 @@ class MemberDirectory:
             # the same test as at sign-in: without an active account nobody gets in, whatever the membership says
             status = _STATUS[m.status] if person is not None and person.active is True else "closed"
             roles = [r.name for r in resolve_roles(self.idn.roles, tenant, m.person_id)]
-            _check(all(isinstance(r, str) and ROLE_ID.fullmatch(r) for r in roles))
+            _check(len(roles) <= MAX_HELD and all(isinstance(r, str) and ROLE_ID.fullmatch(r) for r in roles))
             rows.append((name, m.person_id, {"name": name, "roleIds": roles, "status": status, "self": m.person_id == me}))
         rows.sort(key=lambda r: (r[0] is None, (r[0] or "").casefold(), r[1]))
         refs = {pid: f"m{n}" for n, (_, pid, _) in enumerate(rows, 1)}
@@ -133,7 +141,8 @@ class MemberDirectory:
         for i in self._all(self.invites, tenant, None):
             _check(isinstance(i, Invite) and i.channel.kind in CHANNEL_KINDS)
             if i.used_at is None and i.expires_at > now:
-                out.append({"kind": i.channel.kind, "address": _text(i.channel.address, MAX_ADDRESS),
+                # a hidden sign makes it another address, so it is shown as U+FFFD and not left out
+                out.append({"kind": i.channel.kind, "address": _text(i.channel.address, MAX_ADDRESS, "\ufffd"),
                             "expiresAt": i.expires_at, "invitedBy": refs.get(i.created_by)})
         _check(len(out) <= MAX_INVITES)
         return sorted(out, key=lambda i: (i["expiresAt"], i["address"] or ""))
@@ -147,6 +156,7 @@ class MemberDirectory:
         plan = self.blueprint(tenant)
         places = {p["id"]: _labels(p["labels"]) for p in plan["locations"]}
         _check(0 < len(plan["roles"]) <= MAX_ROLES)
+        _check(all(len(r["scope"].get("values", ())) <= MAX_PLACES for r in plan["roles"]))
         return [{"id": r["id"], "labels": _labels(r["labels"]), "function": r["function"],
                  "scope": {"type": r["scope"]["type"], "places": [places[v] for v in r["scope"].get("values", ())]},
                  "isAdmin": r.get("isAdmin") is True} for r in plan["roles"]]

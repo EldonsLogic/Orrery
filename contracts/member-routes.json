@@ -31,7 +31,9 @@
     "invites": 1000,
     "roles": 200,
     "name": 200,
-    "address": 320
+    "address": 320,
+    "rolesPerMember": 1000,
+    "placesPerRole": 1000
   },
   "fields": {
     "members[].ref": "names a person inside this one answer only; it is no id",
@@ -39,7 +41,7 @@
     "members[].roleIds": "role ids as the company's role store holds them; one that is missing in roles is shown as unknown",
     "members[].status": "active, suspended, or closed (the person's account is switched off or gone, so they cannot sign in)",
     "invites": "only invites that still let someone in: not used, not ended",
-    "invites[].address": "null when it has no visible sign",
+    "invites[].address": "a hidden sign or an unusual space in it is shown as U+FFFD, because it makes it another address; one that is too long ends in an ellipsis; null when none is stored",
     "invites[].expiresAt": "seconds since 1970, UTC",
     "invites[].invitedBy": "a ref, or null when that person is no longer in the company",
     "roles": "the roles of the applied Blueprint, in its order",

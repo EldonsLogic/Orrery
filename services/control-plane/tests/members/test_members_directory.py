@@ -3,7 +3,7 @@ import dataclasses
 import json
 
 import pytest
-from members_support import A, ACCOUNTANT, B, INVITE, OWNER, SALES, T0
+from members_support import A, ACCOUNTANT, B, BLUEPRINT, INVITE, OWNER, SALES, T0
 
 from identity import Channel, Membership, RoleInfo
 from members import MembersError, directory
@@ -53,9 +53,11 @@ def test_what_is_not_a_live_customer_sign_in_with_a_second_factor_gets_nothing(w
     staff = w.idn.verify_staff_human_token(pair.access_token)
     old, weak = w.claims("p-owner"), w.claims("p-sales", mfa=False)
     w.held[(A, "p-sales")] = (OWNER,)  # became an owner after a sign-in without a second factor
-    for bad in (None, {"subject": "p-owner", "tenant": A}, staff, weak):
+    for bad in (None, {"subject": "p-owner", "tenant": A}, staff):
         assert w.routes.list(bad) == (401, {"code": "denied"})
     assert {e[3:] for e in w.logged()} == {(None, None)}  # above all no staff id in the log of the customers
+    assert w.routes.list(weak) == (401, {"code": "denied"})
+    assert w.logged()[-1] == ("member.list", "deny", "denied", "p-sales", A)  # the company sees a try with a password only
     w.t += 3600
     assert w.routes.list(old) == (401, {"code": "denied"})
 
@@ -95,8 +97,27 @@ def test_a_name_cannot_carry_signs_that_reorder_or_hide_text(w):
     assert "admin Sample" in names(w.read())
     w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), display_name="\u202e"))
     assert None in names(w.read())
-    w.invite("\u202e", kind="phone")
-    assert [i["address"] for i in w.read()["invites"]] == [None]
+    w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), display_name="\u3164 \ufe0f"))  # blank glyphs
+    assert None in names(w.read())
+
+
+def test_an_invite_address_shows_where_a_hidden_sign_is_and_never_reads_as_another_one(w):
+    for typed, shown in {"bo\u200bss@example.test": "bo\ufffdss@example.test", "bo\u3164ss@example.test": "bo\ufffdss@example.test",
+                         "bo\u00a0ss@example.test": "bo\ufffdss@example.test", "bo\nss@example.test": "bo\ufffdss@example.test",
+                         "bo ss@example.test": "bo ss@example.test", "\u202e": "\ufffd"}.items():
+        w.repo._invites.clear()
+        w.invite(typed)
+        assert [i["address"] for i in w.read()["invites"]] == [shown]
+
+
+def test_a_text_that_is_cut_says_so(w):
+    w.invite("a" * directory.MAX_ADDRESS)
+    assert w.read()["invites"][0]["address"] == "a" * directory.MAX_ADDRESS
+    w.repo._invites.clear()
+    w.invite("a" * directory.MAX_ADDRESS + "@example.test")
+    assert w.read()["invites"][0]["address"] == "a" * (directory.MAX_ADDRESS - 1) + "…"
+    w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), display_name="b" * (directory.MAX_NAME + 1)))
+    assert "b" * (directory.MAX_NAME - 1) + "…" in names(w.read())
 
 
 # --- open invites -----------------------------------------------------------------------------------------------
@@ -132,6 +153,10 @@ def test_the_roles_come_from_the_applied_plan_with_their_place_names(w):
 
 
 # --- all or nothing ---------------------------------------------------------------------------------------------
+def with_role(**change):
+    return {**BLUEPRINT, "roles": [{**BLUEPRINT["roles"][0], **change}]}
+
+
 def _boom(*_):
     raise TimeoutError("store is away")
 
@@ -141,13 +166,18 @@ def _boom(*_):
     lambda w: w.held.update({(A, "p-sales"): TimeoutError()}),
     lambda w: w.held.update({(A, "p-sales"): ("sales_rep",)}),
     lambda w: w.held.update({(A, "p-sales"): (RoleInfo("Sales Rep"),)}),
+    lambda w: w.held.update({(A, "p-sales"): (SALES,) * (directory.MAX_HELD + 1)}),
     lambda w: setattr(w.repo, "memberships_for_tenant", _boom),
     lambda w: setattr(w.repo, "memberships_for_tenant", lambda t: (Membership("p-owner", A), Membership("p-other", B))),
     lambda w: setattr(w.repo, "memberships_for_tenant", lambda t: tuple(Membership(f"p-{i}", A) for i in range(1001))),
     lambda w: setattr(w.directory, "invites", _boom),
     lambda w: setattr(w.directory, "invites", None),
     lambda w: setattr(w.directory, "invites", lambda t: tuple(dataclasses.replace(i, tenant_id=B) for i in w.invites_of(A))),
+    lambda w: setattr(w.directory, "invites",
+                      lambda t: (dataclasses.replace(w.invites_of(A)[0], channel=Channel("fax", "1")),)),
     lambda w: setattr(w.directory, "blueprint", _boom),
+    lambda w: w.plans.update({A: with_role(labels={"en": "Owner", "ar": "\u202e"})}),
+    lambda w: w.plans.update({A: with_role(scope={"type": "branch", "values": ["riyadh"] * (directory.MAX_PLACES + 1)})}),
     lambda w: w.plans.update({A: {**w.plans[A], "roles": []}}),
     lambda w: w.plans.update({A: {**w.plans[A], "roles": w.plans[A]["roles"][:1] * (directory.MAX_ROLES + 1)}}),
     lambda w: w.plans.update({A: {**w.plans[A], "locations": []}}),
@@ -171,6 +201,10 @@ def test_the_limits_refuse_a_list_that_is_too_long_and_never_cut_it(w):
     assert len(w.read()["invites"]) == directory.MAX_INVITES
     w.directory.invites = lambda t: (still_open,) * (directory.MAX_INVITES + 1)
     assert code(w.read) == "MBR-002"
+    w.directory.invites = w.invites_of
+    w.held[(A, "p-sales")] = (SALES,) * directory.MAX_HELD
+    w.plans[A] = with_role(scope={"type": "branch", "values": ["riyadh"] * directory.MAX_PLACES})
+    assert len(w.read()["roles"][0]["scope"]["places"]) == directory.MAX_PLACES
 
 
 # --- the log ----------------------------------------------------------------------------------------------------

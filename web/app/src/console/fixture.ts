@@ -1,3 +1,4 @@
+import { reword } from '../lib/reword';
 import type { ConsoleData, StaffClaims, TenantMeta } from './types';
 
 /** Synthetic data only: invented tenants and staff, fixed ids, no real person or company. */
@@ -21,9 +22,20 @@ const TENANTS: ReadonlyArray<TenantMeta> = [
   { tenantId: 'tenant-fixture-d', name: 'Test Logistics', plan: 'scale', status: 'active', region: 'eg', health: 'down' },
 ];
 
-/** Times are relative to `now` so the countdown works in the preview. */
-export function fixtureData(now: number = FIXTURE_NOW): ConsoleData {
-  return {
+/** The Arabic of the made-up names and reasons. */
+const ARABIC: Record<string, string> = {
+  'Sample Trading Co': 'الشركة النموذجية للتجارة',
+  'Example Foods': 'أغذية المثال',
+  'Demo Stores': 'المتاجر النموذجية',
+  'Test Logistics': 'الشركة التجريبية للخدمات اللوجستية',
+  'Investigate a slow sync reported on the ticket.': 'فحص بطء المزامنة المذكور في البلاغ.',
+  'Check the onboarding configuration.': 'مراجعة إعدادات البداية.',
+  'Review the failed import.': 'مراجعة عملية استيراد لم تنجح.',
+};
+
+/** Times are relative to `now` so the countdown works in the preview. The words are in the language of the page. */
+export function fixtureData(now: number = FIXTURE_NOW, locale = 'en'): ConsoleData {
+  const data: ConsoleData = {
     tenants: TENANTS,
     grants: [
       { grantId: 'grant-fixture-1', staffId: 'staff-fixture-1', tenantId: 'tenant-fixture-a', reason: 'Investigate a slow sync reported on the ticket.', scope: ['diagnostics'], requestedAt: now - 1800, duration: 3600, status: 'approved', approvedBy: 'person-fixture-1', approvedAt: now - 1500, expiresAt: now + 2100 },
@@ -40,4 +52,5 @@ export function fixtureData(now: number = FIXTURE_NOW): ConsoleData {
       { seq: 7, at: now - 600, action: 'support.request', decision: 'allow', code: 'OK', realm: 'staff', subject: 'staff-fixture-2', tenant: 'tenant-fixture-b', detail: '' },
     ],
   };
+  return locale === 'ar' ? reword(data, ARABIC) : data;
 }

@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { campaigns, consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
+import { consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, sampleFor, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
 import { CampaignList, CampaignRecord, Consent, SegmentList } from './MarketingViews';
 import { MarketingScreen } from './MarketingScreens';
 import { SessionProvider } from '../shell/SessionProvider';
@@ -95,6 +95,7 @@ describe('consent', () => {
 
 describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).marketing;
+  const { campaigns, contactNames } = sampleFor(locale);
   const screens = (allowed: boolean) => [
     <CampaignList key="l" allowed={allowed} rows={campaigns} />,
     <CampaignRecord key="r" allowed={allowed} id="cmp-1" />,
@@ -111,7 +112,7 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
       expect(out).toContain(t.denied);
       expect(out).not.toContain(campaigns[0].name);
       expect(out).not.toContain(marketing.segments[0].labels[locale]);
-      expect(out).not.toContain('Sample Buyer');
+      expect(out).not.toContain(contactNames.ct_0041);
     }
   });
   it('lists campaigns as drafts that need approval', () => {

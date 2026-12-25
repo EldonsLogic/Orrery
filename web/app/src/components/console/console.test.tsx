@@ -44,7 +44,7 @@ describe('team console', () => {
       const out = shell(<TenantList />, c);
       expect(out).toContain(messages.ar.console.denied.title);
       expect(out).not.toContain('<nav');
-      expect(out).not.toContain('Sample Trading Co');
+      for (const l of ['en', 'ar']) expect(out).not.toContain(fixtureData(NOW, l).tenants[0]!.name);
     }
   });
   it('lists tenant metadata in both languages with one main landmark and no inline physical styles', () => {

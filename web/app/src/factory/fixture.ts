@@ -1,3 +1,4 @@
+import { reword } from '../lib/reword';
 import type { ComponentRequestRecord, DraftClassification, HistoryEvent, RequestDraft } from './types';
 
 /** Synthetic data only: invented ids and text, opaque tenant references, no real person or company. */
@@ -168,3 +169,22 @@ export const fixtureRequests: ReadonlyArray<ComponentRequestRecord> = [
     history: [h(1, '2026-11-18T09:00:00Z', 'agent-discovery', 'agent', 'requested', null, 'requested'), h(2, '2026-11-18T09:30:00Z', 'agent-drafter', 'agent', 'drafting_failed', 'requested', 'drafting_failed', { code: 'CRQ-016' })],
   }),
 ];
+
+/** The Arabic of what the made-up drafts say about themselves. */
+const ARABIC: Record<string, string> = {
+  'Keeps a dated list of site visits with a short note and an attachment.': 'قائمة بزيارات المواقع مع التاريخ وملاحظة قصيرة ومرفق.',
+  'Record and list visits.': 'تسجيل الزيارات وعرضها.',
+  'Keeps the price of each item from a chosen date.': 'سعر كل صنف ابتداءً من تاريخ محدد.',
+  'Record and list the price of each item.': 'تسجيل سعر كل صنف وعرضه.',
+  'Keeps a list of the equipment the company owns and who holds it.': 'قائمة بمعدات الشركة ومن هي في عهدته.',
+  'Record and list equipment.': 'تسجيل المعدات وعرضها.',
+  'Keeps the date and notes of each meeting.': 'تاريخ كل اجتماع وملاحظاته.',
+  'Record and list meetings.': 'تسجيل الاجتماعات وعرضها.',
+  'Keeps each complaint with its date and how it ended.': 'كل شكوى مع تاريخها ونتيجتها.',
+  'Record and list complaints.': 'تسجيل الشكاوى وعرضها.',
+  'Keeps a list of equipment, as the asset register already does.': 'قائمة بالمعدات، كما في سجل الأصول الموجود.',
+  'Many owner-led firms keep such a list; nothing here is specific to one company.': 'شركات كثيرة يديرها أصحابها تحتفظ بقائمة كهذه، ولا شيء هنا يخص شركة واحدة.',
+};
+const arabic = reword(fixtureRequests, ARABIC);
+/** The sample in the language of the page. */
+export const sampleFor = (locale: string): ReadonlyArray<ComponentRequestRecord> => (locale === 'ar' ? arabic : fixtureRequests);

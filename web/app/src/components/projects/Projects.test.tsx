@@ -136,9 +136,9 @@ describe.each(['en', 'ar'] as const)('projects screens (%s)', (locale) => {
     const view = data.views.find((v) => v.kind === 'calendar')!;
     const out = renderToStaticMarkup(<CalendarView {...common} view={view} />);
     const day = (iso: string, options: Intl.DateTimeFormatOptions) => formatDate(iso, locale, options);
-    const first = day(locale === 'ar' ? '2026-03-07' : '2026-03-02', { weekday: 'short' });
+    const first = day(locale === 'ar' ? '2026-12-05' : '2026-12-07', { weekday: 'short' });
     expect(out).toContain(`<tr><th scope="col">${first}</th>`);
-    expect(out).toContain(day('2026-03-05', { weekday: 'long', day: 'numeric', month: 'long' }));
+    expect(out).toContain(day('2026-12-05', { weekday: 'long', day: 'numeric', month: 'long' }));
     expect(out).toContain('<span aria-hidden="true"');
   });
   it('calendar: opens on the first task month and shows each dated task', () => {
@@ -146,7 +146,7 @@ describe.each(['en', 'ar'] as const)('projects screens (%s)', (locale) => {
     const out = renderToStaticMarkup(<CalendarView {...common} view={view} />);
     expect(out).toContain('2026');
     expect(out).toContain(t('calendar.previous'));
-    for (const task of data.tasks.filter((x) => x.start_date?.startsWith('2026-03'))) expect(out).toContain(task.subject[locale]);
+    for (const task of data.tasks.filter((x) => x.start_date?.startsWith('2026-12'))) expect(out).toContain(task.subject[locale]);
   });
 });
 
@@ -172,7 +172,7 @@ describe.each(['en', 'ar'] as const)('projects review findings (%s)', (locale) =
   it('whole sentences: due date and date range', () => {
     const day = (iso: string) => formatDate(iso, locale, { day: 'numeric', month: 'short' });
     expect(textOf(render(board, [task({ end_date: '2026-03-03' })]))).toContain(ar ? `الاستحقاق: ${day('2026-03-03')}` : `Due ${day('2026-03-03')}`);
-    expect(textOf(render(timeline, [task({})]))).toContain(ar ? `من ${day('2026-03-01')} إلى ${day('2026-03-03')}` : `${day('2026-03-01')} to ${day('2026-03-03')}`);
+    expect(textOf(render(timeline, [task({})]))).toContain(ar ? `من ${day('2026-12-01')} إلى ${day('2026-12-03')}` : `${day('2026-12-01')} to ${day('2026-12-03')}`);
   });
   it('timeline: one missing date is not "no dates set", and an unreadable date is treated as missing', () => {
     const one = textOf(render(timeline, [task({ end_date: undefined })]));
@@ -202,8 +202,8 @@ describe.each(['en', 'ar'] as const)('projects review findings (%s)', (locale) =
     expect(out).not.toContain(ar ? `إلى ${day('2026-03-02')}` : `to ${day('2026-03-02')}`);
   });
   it('isolates dates, hides the bare count, and skips what has nothing to say', () => {
-    const day = formatDate('2026-03-03', locale, { day: 'numeric', month: 'short' });
-    expect(render(board, [task({ end_date: '2026-03-03' })])).toContain(`<bdi>${day}</bdi>`);
+    const day = formatDate('2026-12-03', locale, { day: 'numeric', month: 'short' });
+    expect(render(board, [task({ end_date: '2026-12-03' })])).toContain(`<bdi>${day}</bdi>`);
     expect(render(timeline, [task({})]).split('</thead>')[0]).toContain(`<bdi>${day}</bdi>`);
     expect(() => render(board, [task({ end_date: 'soon' })])).not.toThrow();
     expect(render(board)).toMatch(/<span class="[^"]*" aria-hidden="true">\d+<\/span>/);

@@ -2,6 +2,7 @@
 // and the consent record of contracts/connector-messaging.md section 6.
 // The module configuration mirrors contracts/examples/blueprint-modules-minimal.json (a test checks it).
 // Invented names and references; never real data.
+import { reword } from '../../lib/reword';
 
 export type Labels = { ar: string; en: string };
 export type FilterOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'not_in' | 'is_set' | 'is_not_set';
@@ -64,6 +65,20 @@ export const contactNames: Record<string, string> = {
   ct_0043: 'Sample Planner',
   ct_0044: 'Sample Officer',
 };
+
+/** The Arabic of the made-up names above that are not Arabic already. */
+const ARABIC: Record<string, string> = {
+  'Spring offer': 'عرض الربيع',
+  'Monthly newsletter': 'النشرة الشهرية',
+  'Trade show follow-up': 'متابعة زوار المعرض',
+  'Sample Buyer': 'مسؤول مشتريات تجريبي',
+  'Sample Planner': 'منسّق تجريبي',
+  'Sample Officer': 'موظف تجريبي',
+};
+const english = { campaigns, contactNames };
+const arabic = reword(english, ARABIC);
+/** The sample in the language of the page. */
+export const sampleFor = (locale: string): typeof english => (locale === 'ar' ? arabic : english);
 
 const record = (
   consentId: string, contactRef: string, channel: Channel, country: ConsentRecord['country'], purpose: ConsentRecord['purpose'],

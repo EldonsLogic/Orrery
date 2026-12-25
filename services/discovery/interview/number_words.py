@@ -13,7 +13,9 @@ from typing import NamedTuple, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .number_spelling import BEFORE_ONE, COUNTS, ORDINARY, SIGNERS, cuts, near_scale
+from .number_vocabulary import (ALONE, AND, BEFORE_ONE, BEFORE_TEN, COUNTED, COUNTS, FRACTIONS, GLUED, HUNDRED, HUNDREDS, MANY,
+                                NEAR_COUNT, ONES, ORDINAL, PARTS, PIECE, POINT, SCALES, SIGNERS, TEENS, TENS, TO, TWO_SCALES,
+                                WHOLE, cuts, misspelt, word_table)
 
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
 # so that it is never cut short ("1,000SAR" is not 1).
@@ -37,55 +39,12 @@ def number(run: str) -> Optional[float]:
     return float(run.replace(",", "")) if _CLEAR.fullmatch(run) and sum(map(str.isdigit, run)) <= MAX_DIGITS else None
 
 
-def _table(rows: dict) -> dict:
-    return {w: n for n, words in rows.items() for w in words.split()}
-
-
-# The words as `_tokens` compares them: "ه" for "ة", "ي" for "ى", a bare alef.
-_ONES = _table({
-    1: "one single واحد واحده", 2: "two اثنان اثنين اتنين ثنتين", 3: "three ثلاثه ثلاث تلاته تلات", 4: "four اربعه اربع", 5: "five خمسه خمس",
-    6: "six سته ست", 7: "seven سبعه سبع", 8: "eight ثمانيه ثماني ثمان تمانيه تمن تمان", 9: "nine تسعه تسع"})
-_TEENS = _table({
-    10: "ten عشره عشر", 11: "eleven حداشر احداشر", 12: "twelve اتناشر اطناشر اثناشر", 13: "thirteen تلتاشر تلاتاشر تلطاشر ثلطعش ثلاثطعش",
-    14: "fourteen اربعتاشر اربعطاشر اربعطعش", 15: "fifteen خمستاشر خمسطاشر خمسطعش", 16: "sixteen ستاشر سطاشر سطعش",
-    17: "seventeen سبعتاشر سبعطاشر سبعطعش", 18: "eighteen تمنتاشر تمنطاشر ثمنطعش", 19: "nineteen تسعتاشر تسعطاشر تسعطعش"})
-_BEFORE_TEN = _table({1: "احد احدي", 2: "اثنا اثني اثنتا اثنتي"})  # only in "احد عشر": "الاحد" is Sunday
-_TENS = _table({
-    20: "twenty عشرين عشرون", 30: "thirty ثلاثين ثلاثون تلاتين", 40: "forty fourty اربعين اربعون", 50: "fifty خمسين خمسون",
-    60: "sixty ستين ستون", 70: "seventy سبعين سبعون", 80: "eighty ثمانين ثمانون تمانين", 90: "ninety ninty تسعين تسعون"})
-_HUNDREDS = {**_table({100: "ميه مئه مائه ميت", 200: "ميتين ميتان ميتي مئتين مئتان مئتي مائتين مائتان مائتي"}),
-             **{f"{one}{hundred}": n * 100 for n, ones in {3: "ثلاث ثلث تلات تلت", 4: "اربع ربع", 5: "خمس", 6: "ست", 7: "سبع", 8: "ثمان ثمن تمان تمن",
-                                                           9: "تسع"}.items() for one in ones.split() for hundred in ("ميه", "مئه", "مائه", "ميت")}}
-# A whole number in one word: the Arabic dual ("فرعين" is two branches).
-_WHOLE = _table({2: "فرعين فرعان مخزنين مخزنان مستودعين مستودعان يومين يومان"})
-_HUNDRED = {"hundred", "hundreds", "hundered", "hunderd"}
-_SCALES = _table({
-    1000: "k thousand thousands thousend grand الف الفا الاف الوف تلاف", 10 ** 5: "lakh lakhs lac lacs", 10 ** 7: "crore crores",
-    10 ** 6: "m mn mln mio million millions milion millon مليون مليونا ملايين", 10 ** 9: "bn billion billions مليار مليارا مليارات",
-    10 ** 12: "trillion trillions تريليون", 12: "dozen دسته درزن"})
-_TWO_SCALES = _table({1000: "الفين الفان الفي", 10 ** 6: "مليونين مليونان مليوني", 10 ** 9: "مليارين ملياران"})
-_ALONE = set("thousand million billion trillion lakh crore dozen الف مليون مليار تريليون دسته".split())  # "a million" and "مليون" are 1,000,000
-_PARTS = {**_table({"0.5": "half نصف نص ½", "0.25": "quarter ربع ¼"}), "¾": "0.75"}
-_FRACTIONS = set("quarters third thirds fifth tenth ارباع ثلث ثلثي ثلثين".split())  # "three quarters of a million" is not read
-_POINT = {"point", "فاصل", "فاصله"}
-_AND, _TO = {"and", "&", "و"}, {"or", "to", "till", "until", "او", "الي", "حتي", "ولا"}
 _WORD_BEFORE = re.compile(r"(?:\d|([^\W\d_]+))[\s\-]*$")
-_NEAR_COUNT = cuts(w for table in (_ONES, _TEENS, _TENS, _HUNDREDS) for w in table
-                   if len(w) > 3 and (w.isascii() or table in (_TENS, _HUNDREDS)))  # "fivty thousand", "خمسن ألف"
-_ORDINAL = re.compile(r"second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\w+(?:ieth|teenth|teen)")
-# Words written together: "fivehundred", "onehundredandfifty".
-_TOGETHER = sorted((w for w in (*_ONES, *_TEENS, *_TENS, *_HUNDRED, *_SCALES, "and") if w.isascii() and len(w) > 2 and w[-1] != "s"), key=len, reverse=True)
-_GLUED, _PIECE = re.compile(rf"(?:{'|'.join(_TOGETHER)}){{2,}}"), re.compile("|".join(_TOGETHER))
 _LOOSE = re.compile(r"(?:[\s\-]+[^\W\d_]+){0,2}[\s\-]+")  # what may stand between "fifty" and its "thousand"
-# "above fifty thousand and ten branches" are two numbers: nobody has thousands of these. People and orders may be thousands.
-_COUNTED = set("branch branches warehouse warehouses store stores shop shops location locations day days week weeks month months year years"
-               " فرع فروع فرعا مخزن مخازن مستودع مستودعات محل محلات متجر متاجر يوم ايام يوما شهر اشهر شهور شهرا اسبوع اسابيع سنه سنوات سنين".split())
-_MANY = set("employee employees staff people person persons worker workers customer customers supplier suppliers item items order orders"
-            " موظف موظفين موظفا موظفون شخص اشخاص عامل عمال عميل عملاء مورد موردين صنف اصناف طلب طلبات".split())
 _FOR = re.compile(r"(?:^|\s)(?:for\s|لل)")  # "50,000 for sales plus 20,000 for purchases" are two amounts
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
-_NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثنان", "اتنين", "ثلث", "ربع", *_WHOLE}
+_NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثنان", "اتنين", "ثلث", "ربع", *WHOLE}
 # Something is taken away from the amount: "a million riyals less ...", "a million, less ...", "مليون ريال إلا ...". "إلا" and "but" may
 # also begin an exception ("إلا أنا", "but we also sell"), and after a comma "less" may begin a sentence ("less is fine").
 _LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+){0,5})??)(?:\s+|(?=\+)|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
@@ -103,11 +62,11 @@ _LIST_NUMBER = re.compile(r"1?\d[.)]\s+\S")
 _WORD = re.compile(rf"(?P<run>{RUN})|[^\W\d_]+|[&¼½¾]")
 _NEXT = re.compile(r"[\s\-]*([^\W\d_]+)")
 _BESIDE = re.compile(r"(?P<join>[ \t]*(?:ال)?)|(?P<hyphen>-)|(?P<comma>[ \t]*,[ \t]*)|(?P<dash>[ \t]*[\-\u2010-\u2015/][ \t]*)")
-_KINDS = {**{w: ("one", n) for w, n in _ONES.items()}, **{w: ("teen", n) for w, n in _TEENS.items()}, **{w: ("ten", n) for w, n in _TENS.items()},
-          **{w: ("before", n) for w, n in _BEFORE_TEN.items()}, **{w: ("hundreds", n) for w, n in _HUNDREDS.items()},
-          **{w: ("whole", n) for w, n in _WHOLE.items()}, **{w: ("hundred", 100) for w in _HUNDRED}, **{w: ("scale", n) for w, n in _SCALES.items()},
-          **{w: ("scales", n) for w, n in _TWO_SCALES.items()}, **{w: ("part", Decimal(n)) for w, n in _PARTS.items()},
-          **{w: ("fraction", 0) for w in _FRACTIONS}, **{w: ("point", 0) for w in _POINT}, **{w: ("and", 0) for w in _AND}, **{w: ("to", 0) for w in _TO},
+_KINDS = {**{w: ("one", n) for w, n in ONES.items()}, **{w: ("teen", n) for w, n in TEENS.items()}, **{w: ("ten", n) for w, n in TENS.items()},
+          **{w: ("before", n) for w, n in BEFORE_TEN.items()}, **{w: ("hundreds", n) for w, n in HUNDREDS.items()},
+          **{w: ("whole", n) for w, n in WHOLE.items()}, **{w: ("hundred", 100) for w in HUNDRED}, **{w: ("scale", n) for w, n in SCALES.items()},
+          **{w: ("scales", n) for w, n in TWO_SCALES.items()}, **{w: ("part", Decimal(n)) for w, n in PARTS.items()},
+          **{w: ("fraction", 0) for w in FRACTIONS}, **{w: ("point", 0) for w in POINT}, **{w: ("and", 0) for w in AND}, **{w: ("to", 0) for w in TO},
           "oh": ("typo", 0), "a": ("a", 0), "an": ("a", 0), "of": ("of", 0)}
 
 
@@ -129,15 +88,6 @@ class _Part(NamedTuple):
     to: int                   # the token after it
     digits: bool = False      # it opens with digits
     hundreds: bool = False    # it has a "hundred"
-
-
-_NEAR_TENS = cuts(w for table in (_TEENS, _TENS, _HUNDREDS) for w in table if len(w) > 4 + (table is _HUNDREDS))
-
-
-@lru_cache(maxsize=2048)
-def _misspelt(word: str) -> bool:
-    """`word` is nearly "thousand" or "fifty": "thousnd", "fivty five thousand"."""
-    return near_scale(word) or 4 < len(word) < 12 and word not in ORDINARY and not _ORDINAL.fullmatch(word) and not _NEAR_TENS.isdisjoint(cuts((word,)))
 
 
 @lru_cache(maxsize=4096)
@@ -185,10 +135,10 @@ def _tokens(copy: str) -> list:
                     break
         if word in _KINDS and not (len(word) == 1 and word.isascii() and re.match(r"\.[^\W\d_]", copy[b:b + 2])):  # the K of "K.S.A." is no thousand
             add(*_KINDS[word], a, b, word)
-        elif len(word) <= 40 and _GLUED.fullmatch(word):
-            for piece in _PIECE.finditer(word):
+        elif len(word) <= 40 and GLUED.fullmatch(word):
+            for piece in PIECE.finditer(word):
                 add(*_KINDS[piece[0]], a + piece.start(), a + piece.end(), piece[0])
-        elif _misspelt(word):
+        elif misspelt(word):
             add("typo", 0, a, b, word)
     return out
 
@@ -311,9 +261,9 @@ class _Reader:
         m = _WORD_BEFORE.search(self.copy[max(0, a - 24):a])
         word = (m[1] or "0").replace("ة", "ه").replace("ى", "ي") if m else ""
         bare = word[1:] if word[:1] == "و" else word
-        if behind and word.isascii() and word not in BEFORE_ONE or {word, bare} & (COUNTS | _COUNTING) or _ORDINAL.fullmatch(word):
+        if behind and word.isascii() and word not in BEFORE_ONE or {word, bare} & (COUNTS | _COUNTING) or ORDINAL.fullmatch(word):
             return True
-        return len(bare) > 3 and bare not in BEFORE_ONE and not _NEAR_COUNT.isdisjoint(cuts((bare,)))
+        return len(bare) > 3 and bare not in BEFORE_ONE and not NEAR_COUNT.isdisjoint(cuts((bare,)))
 
     def _loose(self, to: int) -> int:
         """The token after a "thousand" that stands a word or two behind the number, when it is not one thousand: "fifty odd thousand", or 0."""
@@ -339,7 +289,7 @@ class _Reader:
             to = self.skip(self.skip(i + 1 + (kind != "fraction"), "of"), "a")
             return self._scaled(_Part(None, 0, to)) if self.kind(to) == "scale" else None
         bare = i + (kind == "a")
-        if self.kind(bare, bare > i) == "scale" and self.tokens[bare][4] in _ALONE and (kind == "a" or not self._vague(i)):
+        if self.kind(bare, bare > i) == "scale" and self.tokens[bare][4] in ALONE and (kind == "a" or not self._vague(i)):
             return self._scaled(_Part(Decimal(1), 0, bare + 1), self.value(bare))
         count = self._count(i)
         return self._scaled(count) if count else None
@@ -400,7 +350,7 @@ class _Reader:
 
     def _counted(self, last: int) -> bool:
         """The number that ends at token `last` counts something, or is a percent: it changes no amount."""
-        return self.percent(last) or self.after(last) in _COUNTED | _MANY | SIGNERS or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
+        return self.percent(last) or self.after(last) in COUNTED | MANY | SIGNERS or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
 
     def _listed(self, more: _Part, joined: bool) -> bool:
         """`more` numbers the next line of a list: "1. 10K 2. 15%"."""
@@ -431,7 +381,7 @@ class _Reader:
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j
             if self.kind(j, False) in ("part", "fraction") and not (far and exception and self.after(j) in _WHOLE_OF):
                 sure = near and not m["more"] and self.kind(j, False) == "part" and self.kind(to - 1, False) == "scale" and value == self.value(to - 1)
-                sure = sure and not self.percent(j) and self.after(j) not in _WHOLE_OF | _COUNTED | _MANY and not self.after(j).startswith("ال")
+                sure = sure and not self.percent(j) and self.after(j) not in _WHOLE_OF | COUNTED | MANY and not self.after(j).startswith("ال")
                 return value * (1 - self.value(j)) if sure else None, j + 1
         off = m["sure"] and (not m["apart"] or m["sure"] != "less" or _OFF.match(self.copy, m.end()))
         return None if near and (off or _BIT.match(self.copy, m.end())) else value, to
@@ -439,15 +389,15 @@ class _Reader:
     def _apart(self, more: _Part, joined: bool, comma: bool, value: Optional[Decimal]) -> bool:
         """`more`, a number under a thousand after `value` ("fifty thousand"), is a number of its own: "and ten percent", "and 3 branches"."""
         after = self.after(more.to - 1)
-        if self.percent(more.to - 1) or after in _COUNTED or self._listed(more, joined):
+        if self.percent(more.to - 1) or after in COUNTED or self._listed(more, joined):
             return True
-        if more.digits and (comma or more.value is None or more.value % 1 != 0 or joined and after in _MANY):
+        if more.digits and (comma or more.value is None or more.value % 1 != 0 or joined and after in MANY):
             return True
         # "above fifty thousand and ten employees sign" and "20 thousand 15 per day", but "we are two thousand and ten employees"
         some = more.value is not None and value is not None and value >= 10000 and more.value < 100
         few = more.value is not None and more.value < 10 or some and more.digits
         rule = after in SIGNERS or after == "per" and more.digits or _OWN_RULE.match(self.copy, self.tokens[more.to - 1][3])
-        if few and rule or after in _MANY and (some or few and more.digits):
+        if few and rule or after in MANY and (some or few and more.digits):
             return True
         return comma and not more.hundreds and not more.digits
 
@@ -528,8 +478,8 @@ def number_values(text: str) -> set:
 
 
 # Payment terms are kept in days: a month is 30 and a week is 7.
-_PERIODS = _table({30: "month months شهر شهور اشهر", 7: "week weeks اسبوع اسابيع"})
-_NAMED = {**_table({30: "month شهر", 7: "week اسبوع", 60: "شهرين شهران", 14: "اسبوعين اسبوعان"})}  # stated without a number
+_PERIODS = word_table({30: "month months شهر شهور اشهر", 7: "week weeks اسبوع اسابيع"})
+_NAMED = {**word_table({30: "month شهر", 7: "week اسبوع", 60: "شهرين شهران", 14: "اسبوعين اسبوعان"})}  # stated without a number
 _HALF_MORE = re.compile(r"\s+(?:and |و ?)(?:a )?(?:half|نصف|نص)(?![^\W_])")
 _HALF_OF = re.compile(r"(?<![^\W_])(?:half|نصف|نص) (?:a |ال)?$")
 

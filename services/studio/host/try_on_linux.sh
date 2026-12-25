@@ -97,7 +97,9 @@ grep -q '^VERSION_ID="13"' /etc/os-release || die "it is for Debian 13"
 # ===== after a restart of the machine =================================================================================
 if [ "${1:-}" = after-restart ]; then
   say "The machine was restarted. The demo waits for Google, as it does when Google does not answer at first"
-  systemctl is-active -q demo-firewall nginx || die "the firewall or the front door did not start by itself"
+  for _ in $(seq 60); do systemctl is-active -q demo-firewall && systemctl is-active -q nginx && break; sleep 2; done  # ssh answers earlier than Docker
+  systemctl is-active -q demo-firewall && systemctl is-active -q nginx \
+    || { journalctl -b -u demo-firewall -u nginx -o cat | tail -20; die "the firewall or the front door did not start by itself"; }
   mkdir -p /run/demo && touch /run/demo/load-run && stand_in_ai && outside || die "the stand-ins do not start"
   proof "the demo comes back by itself after a restart of the machine" wait_up
   proof "the judge is still signed in, the plan approved, the company as it was" visitor python3 "$HERE/try_parts.py" again "$WORK/visit"
@@ -124,7 +126,7 @@ chmod 644 /etc/docker/registry/config.yml; systemctl restart docker-registry
 docker build -q -f "$REPO/services/studio/Dockerfile" -t localhost:5000/demo/judges:try "$REPO" > "$WORK/build" 2>&1 || { tail -60 "$WORK/build"; die "the image does not build"; }
 for _ in 1 2 3 4 5; do docker push -q localhost:5000/demo/judges:try > "$WORK/push" 2>&1 && break; sleep 2; done
 IMAGE=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:5000/demo/judges:try) || { cat "$WORK/push"; die "the image has no fingerprint"; }
-echo "$IMAGE"; docker version -f 'Docker {{.Server.Version}}'
+echo "$IMAGE"; docker version -f 'Docker {{.Server.Version}}'; echo "/var/lib/containerd has the rights $(stat -c %a /var/lib/containerd) before our setup"
 
 say "What stands outside the server"
 openssl rand -hex 16 | tr -d '\n' > "$WORK/secrets/DEMO_PASSCODE"
@@ -212,12 +214,16 @@ renewal() {
 proof "the renewal of the certificate finds its file" renewal
 proof "browsers get HTTP/2" is 2 visitor curl -fsS -o /dev/null -w '%{http_version}' "https://$TRY_HOST/demo/"
 DEMO_PASSCODE=$(cat "$WORK/secrets/DEMO_PASSCODE"); export DEMO_PASSCODE
-proof "one judge goes the whole way (load_check.py)" visitor python3 "$REPO/services/studio/load_check.py" "https://$TRY_HOST" --judges 1 --slow-is-fine
+proof "one judge goes the whole way (load_check.py)" visitor python3 "$REPO/services/studio/load_check.py" "https://$TRY_HOST" --judges 1 --slow-is-fine --passcode-file "$WORK/secrets/DEMO_PASSCODE"
 proof "a second judge goes the whole way and stays" visitor python3 "$HERE/try_parts.py" visit "$WORK/visit"
 unset DEMO_PASSCODE
 nginx_files > "$WORK/nginx-files-after"
 proof "nginx wrote no file for either of them, also not for a message of 100 KB" diff "$WORK/nginx-files" "$WORK/nginx-files-after"
-proof "slow visitors and 160 slow connections (check_proxy.py)" visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST"
+proof "slow visitors, invented addresses and 160 slow connections (check_proxy.py)" visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST"
+from_address() { ip -n visitors route replace 203.0.113.0/24 dev eth0 src "$1"; }
+other_network() { from_address 203.0.113.8; visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST" --other-network; local said=$?; from_address 203.0.113.7; return $said; }
+proof "  a second network is counted by itself (check_proxy.py --other-network)" other_network
+proof "  this test can fail: from the first network the same line says so" refused visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST" --other-network
 proof "names, https, size, an invented address, the share of one address (check_front.py)" visitor python3 "$HERE/check_front.py" "https://$TRY_HOST"
 ulimit -n 20000
 proof "a crowd (try_parts.py)" visitor python3 "$HERE/try_parts.py" crowd
@@ -294,15 +300,23 @@ commands() {
 proof "no secret and no word of a judge in any command line that ran" commands
 where_secrets_lie() {
   local shown=0 s place; local -A lying=()
+  chmod "$1" /var/lib/containerd
   docker inspect demo > "$WORK/inspect"
   for s in DEMO_PASSCODE DEMO_SECRET DEMO_ALERT_URL; do grep -qF -f "$WORK/secrets/$s" "$WORK/inspect" && shown=$((shown + 1)); done
   echo "docker inspect shows the administrator $shown of the 3 secrets this container was given"
   while read -r place; do lying[$(sed -E 's/[0-9a-f]{64}/<container>/' <<< "$place")]=$place; done \
     < <(grep -rlaF -f "$WORK/secret-values" / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=try 2>/dev/null)
-  for place in "${!lying[@]}"; do echo "$(stat -c '%U %a' "${lying[$place]}") $place"; done | sort | tee "$WORK/places"
-  ! grep -vE '^root [0-7]00 (/run/demo/env|/var/lib/docker/containers/<container>/config\.v2\.json|/run/.*/<container>/config\.json)$' "$WORK/places"
+  for place in "${!lying[@]}"; do
+    for s in www-data nobody 10001; do
+      setpriv --reuid "$s" --regid 65534 --clear-groups head -c 1 "${lying[$place]}" > /dev/null 2>&1 && echo "OPEN to $s: $place"
+    done
+    echo "$(stat -c '%U, %a' "${lying[$place]}"): $place"
+  done | sort | tee "$WORK/places"
+  [ -s "$WORK/places" ] && ! grep -qv '^root, ' "$WORK/places"
 }
-proof "where the secrets lie on the server: only where the administrator alone can read them" where_secrets_lie
+proof "where the secrets lie on the server: nobody but the administrator can read them there" where_secrets_lie 700
+proof "  this test can fail: with Docker's folder open, others can" refused where_secrets_lie 755
+chmod 700 /var/lib/containerd
 others() { ! runuser -u nobody -- cat /run/demo/env && ! runuser -u nobody -- docker inspect demo; }
 proof "  another user gets neither the settings nor Docker's answer" others
 finish

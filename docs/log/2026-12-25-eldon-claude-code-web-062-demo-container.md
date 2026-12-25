@@ -34,3 +34,14 @@ WEB-062: one small piece is left after this one and #1072: the image job on GitH
 - The README says what the host needs for ten judges at once: one instance on a fast core, so that the last of ten has a company in less than 30 seconds.
 - `test_load_check.py` asked the stand-in for every fact of the example story. The longer story is part of #1072, so here the test asks only that each fact found stands in the story; the full check comes with `test_online_example.py`.
 - From the last read of #1076: a space whose message or approval is at work is not put away when more spaces are open than the service keeps in memory. The rule was there; now a test goes red without it.
+
+## The host's settings, after the check of the plan for the host
+- `check_proxy.py` shows on the real host that an address a visitor invents changes nothing: wrong passcodes, each with another invented address, must all be counted as one visitor. A second command from another network shows that two networks count apart. Tried against made-up proxies: one that writes the header, one that adds to it, one that passes a visitor's own on, a balancer behind the visitor, an inside address, an address with a port.
+- `load_check.py` asks for the passcode without showing it, or reads it from a file that only its owner can open. In front of the command it stayed in the shell's history.
+- README: the AI key has a workspace of its own and lasts a week longer than the event; deleted backups that can be brought back count as backups; at the end no copy of the database is made, and what is deleted has an order.
+- From the first review of #1081 (claude-sonnet-5-6, no Blocker or High, three Medium, three Low, RULES 42 PASS), all six fixed:
+  - The load run passes only when every judge came to the end, and names the judge and the step otherwise. It passed before when judges ended with a fault it did not know. In the runs that are quoted (GitHub 51724374150, 51748903442, 51751328112, 51758692795) every judge did all 19 steps: 190 requests for ten.
+  - It asks the service first which AI it has (`/healthz` says `aiStandIn` while the stand-in is set) and goes on only with the stand-in, or with `--real-ai`. The end of the run says which one answered.
+  - The test of the stand-in with the real AI library compares with what the stand-in finds in the story, and GitHub installs that library now, so the test is never skipped there.
+  - A sign-out that fails makes the run fail; the test without a proxy no longer depends on the speed of the machine.
+- Written without the name of a host or its commands: the server files are a part of their own.

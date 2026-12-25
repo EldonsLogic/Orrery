@@ -24,7 +24,7 @@ And the partner's addition ([PR #981](https://github.com/EldonsLogic/Orrery/pull
 The rule starts when this record and the test are both on `main`. Until then no Tier 3 PR merges without a founder's own read, on either side.
 
 ### Open questions for both founders
-Each is looser than the words above or not settled by them. Until both founders have answered, the strict reading holds.
+Each is looser than the words above or not settled by them. Until both founders have answered, the strict reading holds. An Accepted record is not edited, so an answer that comes after that needs a new record.
 
 **Question 1. Whose decision on the card?** The accepted words say "founders" and do not say whether one is enough.
 - Strict reading until answered: both founders decide on each card.
@@ -66,7 +66,7 @@ The other founder's code-owner review on the guard's files follows ADR-0102 item
 
 What gets slower: an urgent fix on `main` waits for all required checks. From setting 1 on, a weekly update of `actions/checkout` or `actions/setup-python` needs a founder's read, because it changes guarded lines. Until then `pr-log-gate` skips Dependabot's own PRs, and the run after the merge turns red instead.
 
-The first checks after the merge and the way back are in [../runbooks/release-checklist.md](../runbooks/release-checklist.md). If the new check blocks everything, an administrator takes it off the list of required checks, the repair merges, and it goes back on the list. The check runs `main`'s own copy, so a broken copy would block its own repair too. GitHub's pages read on 2026-12-25 do not say whether an administrator who may not skip the rules can still edit them (UNVERIFIED); try it when setting 2 is made. The check fetches without a token, so it would turn red on every PR if the repository became private.
+The first checks after the merge and the way back are in [../runbooks/release-checklist.md](../runbooks/release-checklist.md). If the new check blocks everything, an administrator takes it off the list of required checks, the repair merges, and it goes back on the list. If the script itself is broken, `pr-log-gate` runs that broken copy too, so both come off the list for that one repair PR and go back on after it. GitHub's pages read on 2026-12-25 do not say whether an administrator who may not skip the rules can still edit them (UNVERIFIED); try it when setting 2 is made. The check fetches without a token, so it would turn red on every PR if the repository became private. Two things turn the check red without a fault: a comment in a YAML file that names `CHANGE_ENGINE_ENV`, and a message in the code that names a lock, such as `ELIGIBLE_LEVELS`. Wording the line differently is enough.
 
 ### What the test cannot see
 - A setting changed by hand on a server, or a real customer let in there.

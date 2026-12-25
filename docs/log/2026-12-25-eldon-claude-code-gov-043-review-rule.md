@@ -33,6 +33,11 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS at that head, one Med
 - `docs/runbooks/release-checklist.md`: the first checks after the merge and the way back.
 - The list page is unchanged in this round.
 
+## Fifth round, texts only, after the re-read at 803f4d2b
+Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Low. No guarded file changed.
+- M1, the way back: tried on a copy with the real workflow steps on Python 3.12. With a script on `main` that does not load, `off-until-checked` and `pr-log-gate` are red on the repair PR. Taking the step out of `ci.yml` does not help: `test_the_check_is_wired_in` fails, and `python-tests` is required. What works: both checks off the required list for the one repair PR, then back on. The runbook has the steps.
+- Lows: a revert needs a new session log; two things that turn the check red without a fault; a later answer to an open question needs a new record.
+
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102
 - docs/security/off-until-checked.md: the list

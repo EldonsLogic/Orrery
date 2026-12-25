@@ -103,6 +103,16 @@ For the check of [../security/off-until-checked.md](../security/off-until-checke
 - [ ] Setting 2: administrators no longer skip the rules. See at once that an administrator can still edit the rules; if not, there is no way back from a broken check.
 
 ### Way back
-- If `off-until-checked` is required, take it off the list of required checks first. It judges the revert too, and the revert changes guarded files.
-- Merge a revert PR. It removes the steps, so its own `pr-log-gate` passes.
-- For a repair instead of a revert: take the check off the list, merge the repair, see it green on one PR, put it back.
+Both ways need only the list of required checks in GitHub's settings, so they also work after setting 2, as long as an administrator can edit the rules. Tried on a copy on 2026-12-25, with the steps of the real workflow files; GitHub's settings page itself was not part of that trial.
+
+**Revert:**
+1. If `off-until-checked` is required, take it off the list first. It judges the revert too, and the revert changes guarded files.
+2. Open the revert PR and add a new session log to it. Without one its `pr-log-gate` is red; with one it passes, because the revert removes the steps. If the script has changed since the merge, the revert has a conflict: delete the script in that PR.
+3. Merge. `off-until-checked` stays off the list, because it no longer exists.
+
+**Repair:** if the script itself is broken, `pr-log-gate` runs that broken copy too, and both checks are red on the repair.
+1. Take `off-until-checked` and `pr-log-gate` off the list, for this one PR. Nothing else merges until step 5.
+2. The repair PR changes the script and leaves the step in `ci.yml`: a test demands that step, and the required `python-tests` turns red without it. The broken copy cannot print the founder-read line, so get it on the repair branch: `python3 -I scripts/check_off_until_checked.py --pr HEAD --main origin/main`.
+3. See that in `pr-log-gate` only the last step is red and that every other required check is green. Merge.
+4. The `main-guard` run of this merge is red once and opens an issue, because it uses the copy from before the push. Close the issue.
+5. Push to one open PR, see both checks green, and put both back on the list.

@@ -6,10 +6,10 @@ import { Buffer } from 'node:buffer';
 import { ReadableStream } from 'node:stream/web';
 import { URL, URLSearchParams } from 'node:url';
 import { pickLocale } from '../../public/src/i18n.mjs';
-import { createAssets } from './brand.mjs';
+import { createAssets, themeCss } from './brand.mjs';
 import { checkoutRoutes } from './checkout.mjs';
 import { COOKIE, FINISHED, MAX_BODY, hostTable } from './http.mjs';
-import { AT_FIELD, cartView, catalogueView, errorView, nameOf, productPath, productView, to } from './views.mjs';
+import { AT_FIELD, cartView, catalogueView, errorView, nameOf, priced, productPath, productView, to } from './views.mjs';
 
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -59,10 +59,24 @@ function formOf(request, shape = (typed) => typed) {
   return form;
 }
 
-/** `handle` is what createHandler made for the same `stores`; the result takes the same arguments and passes /v1 on. */
-export function createPages({ handle, stores, now = Date.now }) {
+/**
+ * `handle` is what createHandler made for the same `stores`; the result takes the same arguments and passes /v1 on.
+ * log(entry) gets what the surface cannot see: a refusal or a failure of the pages themselves, a price they cannot
+ * read, a store whose colours they do not take. Never an address, a cookie or anything the shopper wrote.
+ */
+export function createPages({ handle, stores, now = Date.now, log = () => {} }) {
   const hosts = hostTable(stores);
   const assets = createAssets(stores);
+  const note = (store, entry) => {
+    try {
+      log({ event: 'storefront_page', store, ...entry });
+    } catch {
+      // writing the log never changes an answer
+    }
+  };
+  for (const [slug, { branding }] of Object.entries(stores)) {
+    if ((branding?.light || branding?.dark) && !themeCss(slug, branding)) note(slug, { code: 'colours_refused' });
+  }
 
   return async function pages(request, visitor) {
     const url = new URL(request.url);
@@ -78,6 +92,11 @@ export function createPages({ handle, stores, now = Date.now }) {
     const page = { lang, self: url.pathname.replace(/^\/+/, '/'), count: 0, store: slug && { slug, name: nameOf(lang, stores[slug].branding) } };
     const html = (status, body, headers) => reply(status, body, { 'content-language': lang, ...headers });
     const refused = ({ code, status, retryAfter }) => html(status, errorView(page, { code, status }), retryAfter ? { 'retry-after': retryAfter } : {});
+    // A refusal of the pages themselves; the surface logs its own.
+    const refuse = (status, code, headers = {}, more = {}) => {
+      note(slug, { status, code, ...more });
+      return html(status, errorView(page, { code, status }), headers);
+    };
 
     async function ask(method, path, form, query = {}) {
       const headers = { 'content-type': 'application/json' };
@@ -91,6 +110,8 @@ export function createPages({ handle, stores, now = Date.now }) {
     async function load() {
       const list = await ask('GET', '/v1/catalogue');
       if (!list.ok) return list;
+      const unread = list.items.filter((item) => !priced(item)).map(({ itemRef }) => itemRef);
+      if (unread.length) note(slug, { code: 'price_unreadable', count: unread.length, items: unread.slice(0, 5) });
       const cart = request.headers.get('cookie')?.includes(`${COOKIE}=`) ? await ask('GET', '/v1/cart') : null;
       if (cart && !cart.ok && cart.code !== 'cart_not_found') return cart;
       const lines = cart?.ok && !FINISHED.includes(cart.state) ? cart.lines : [];
@@ -107,7 +128,7 @@ export function createPages({ handle, stores, now = Date.now }) {
       const shown = await load();
       if (!shown.ok) return refused(shown);
       const item = shown.items.find((i) => i.itemRef === itemRef);
-      if (!item) return refused({ code: 'item_not_found', status: 404 });
+      if (!item) return refuse(404, 'item_not_found');
       page.self = productPath(itemRef);
       return html(refusal?.status ?? 200, productView(page, item, shown.inCart(itemRef), refusal));
     }
@@ -146,13 +167,13 @@ export function createPages({ handle, stores, now = Date.now }) {
 
     try {
       const route = routes();
-      if (!route) return refused({ code: 'page_not_found', status: 404 });
+      if (!route) return refuse(404, 'page_not_found');
       const run = reading ? route.GET : request.method === 'POST' && route.POST;
       if (run) return await run();
-      const allow = route.POST ? 'GET, HEAD, POST' : 'GET, HEAD';
-      return html(405, errorView(page, { code: 'method_not_allowed', status: 405 }), { allow });
+      return refuse(405, 'method_not_allowed', { allow: route.POST ? 'GET, HEAD, POST' : 'GET, HEAD' });
     } catch (error) {
-      return refused(error instanceof URIError ? { code: 'page_not_found', status: 404 } : { code: 'unavailable', status: 503 });
+      if (error instanceof URIError) return refuse(404, 'page_not_found');
+      return refuse(503, 'unavailable', { 'retry-after': '60' }, { error: error?.name }); // its message may hold what the shopper wrote
     }
   };
 }

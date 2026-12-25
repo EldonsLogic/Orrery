@@ -2,6 +2,7 @@
 // read from where they live; nothing is copied. A path that is not listed here is not served.
 import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
+import { mix, ratio } from '../../scripts/contrast.mjs';
 
 const CSS = 'text/css; charset=utf-8';
 const FILES = {
@@ -14,23 +15,50 @@ const FILES = {
 };
 export const STYLES = ['/fonts/fonts.css', '/assets/tokens.css', '/assets/tokens.proposed.css', '/assets/theme.css', '/assets/store.css'];
 
-// What a store may set, from docs/brand/12-tenant-theming.md section 2; only the ones store pages use.
-const NEEDED = ['--color-primary', '--color-primary-hover', '--color-primary-pressed', '--color-primary-label'];
-const ALLOWED = new Set([...NEEDED, '--color-link-visited', '--state-selected', '--state-secondary-hover', '--state-secondary-pressed']);
-const COLOUR = /^(#[0-9A-F]{6}|rgba\((\d{1,3},){3}0\.\d{1,3}\))$/;
+// What a store sets, from docs/brand/12-tenant-theming.md section 2: exactly these names, in both themes.
+const INKS = ['--color-primary', '--color-link-visited'];
+const FILLS = ['--color-primary', '--color-primary-hover', '--color-primary-pressed'];
+const LABEL = '--color-primary-label';
+const TINTS = ['--state-selected', '--state-secondary-hover', '--state-secondary-pressed'];
+const HEXES = new Set([...INKS, ...FILLS, LABEL]);
+const NAMES = [...HEXES, ...TINTS];
+const HEX = /^#[0-9A-F]{6}$/;
+const TINT = /^rgba\((\d{1,3}),(\d{1,3}),(\d{1,3}),(0\.\d{1,3})\)$/;
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-const usable = (colours) => Boolean(colours) && typeof colours === 'object' && NEEDED.every((name) => Object.hasOwn(colours, name))
-  && Object.entries(colours).every(([name, value]) => ALLOWED.has(name) && COLOUR.test(value));
+const neutral = JSON.parse(readFileSync(new URL('../../../docs/brand/tokens/tokens.json', import.meta.url), 'utf8')).color;
+const TEXT_MIN = 4.5; // WCAG 2.2, 1.4.3
+const EDGE_MIN = 3; // 1.4.11: the edge of a button against what is behind it
+
+/** The tint laid over a paper, as #RRGGBB; null when it is not a colour. */
+function laid(tint, paper) {
+  const [, r, g, b, alpha] = TINT.exec(tint) ?? [];
+  const parts = [r, g, b].map(Number);
+  if (!parts.every((n) => n <= 255)) return null;
+  return mix(`#${parts.map((n) => n.toString(16).padStart(2, '0')).join('')}`, Number(alpha), paper);
+}
+
+/** The colours of one theme are taken when they are all there, are plain colours, and everything written in or on them can be read. */
+function usable(colours, theme) {
+  if (!colours || typeof colours !== 'object') return false;
+  if (Object.keys(colours).length !== NAMES.length) return false; // a missing name fails below, so none is there that is not listed
+  if (![...HEXES].every((name) => HEX.test(colours[name]))) return false;
+  if (!FILLS.every((fill) => ratio(colours[LABEL], colours[fill]) >= TEXT_MIN)) return false;
+  return [neutral[theme].background.hex, neutral[theme].surface.hex].every((paper) => {
+    const papers = [paper, ...TINTS.map((name) => laid(colours[name], paper))];
+    return papers.every((under) => under && ratio(neutral[theme].text.hex, under) >= TEXT_MIN && INKS.every((ink) => ratio(colours[ink], under) >= TEXT_MIN))
+      && FILLS.every((fill) => ratio(colours[fill], paper) >= EDGE_MIN);
+  });
+}
 
 /**
  * The store's colours as CSS, loaded after the tokens. `branding.light` and `.dark` are what
- * docs/brand/tools/derive_tenant_theme.py makes of the store's one primary colour, contrast checked there.
- * Anything else in them gives '' and with it the platform's look: one store's bad entry never reaches a page
- * and never stops another store.
+ * docs/brand/tools/derive_tenant_theme.py makes of the store's one primary colour. A name, a value or a contrast that
+ * does not hold, in either theme, gives '' and with it the platform's look in both: one store's bad entry never
+ * reaches a page and never stops another store.
  */
 export function themeCss(slug, branding) {
-  if (!SLUG.test(slug) || !usable(branding?.light) || !usable(branding?.dark)) return '';
+  if (!SLUG.test(slug) || !usable(branding?.light, 'light') || !usable(branding?.dark, 'dark')) return '';
   const rules = (colours) => Object.entries(colours).map(([name, value]) => `${name}: ${value};`).join(' ');
   const store = `:root[data-tenant="${slug}"]`;
   return `${store} { ${rules(branding.light)} }

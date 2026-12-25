@@ -19,7 +19,8 @@ export function setup({ table = stores, ports: change = {}, real = false, ...opt
   const { botCheck, calls, faults, ...ports } = createFakes({ stores: table, stockOnHand: 1000, now });
   if (real) for (const port of [botCheck, ...Object.values(ports)]) delete port.synthetic;
   const handle = createHandler({ stores: table, ports: { ...ports, ...change }, botCheck, mode: real ? 'production' : 'local', now, ...options });
-  const page = createPages({ handle, stores: table, now });
+  const log = [];
+  const page = createPages({ handle, stores: table, now, log: (entry) => log.push(entry) });
 
   function browser(host = TRADING, address = '203.0.113.7') {
     const site = `${real ? 'https' : 'http'}://${host}`;
@@ -40,7 +41,7 @@ export function setup({ table = stores, ports: change = {}, real = false, ...opt
     };
     return self;
   }
-  return { browser, clock, page, handle, calls, faults, ports };
+  return { browser, clock, page, handle, log, calls, faults, ports };
 }
 export const add = (shopper, itemRef = 'ITEM-A', quantity = 1, lang = 'en') => shopper.post(`/cart?lang=${lang}`, { itemRef, quantity });
 /** What a person reads: no markup, no hidden parts of the head. */

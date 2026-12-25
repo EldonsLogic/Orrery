@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ratio } from '../../scripts/check-contrast.mjs';
+import { mix, ratio } from '../../scripts/contrast.mjs';
 import { scanCss, definedIn } from '../../scripts/check-css-vars.mjs';
 import { scanText as scanDirection } from '../../scripts/check-rtl-css.mjs';
 import { scanText as scanTokens } from '../../scripts/check-tokens-only.mjs';
@@ -70,16 +70,53 @@ test('a store sets the brandable colours and nothing else, in both themes', () =
   for (const wrong of [
     broken('light', '--color-danger', '#000000'), broken('dark', '--seshna-mark', '#000000'), broken('light', '--color-primary', 'red;} body{display:none'),
     { ...branding, light: { '--color-primary': '#006E67' } }, { ...branding, dark: undefined }, { ...branding, light: null },
+    broken('light', '--state-selected', '#006E67'), broken('light', '--state-selected', 'rgba(0,110,103,1.5)'), broken('dark', '--state-secondary-hover', 'rgba(999,110,103,0.08)'),
+    broken('light', '--color-primary', 'rgba(0,110,103,0.12)'), broken('light', '--color-primary', `${branding.light['--color-primary']};}body{display:none`),
+    broken('dark', '--state-selected', `${branding.dark['--state-selected']};}body{display:none`),
   ]) assert.equal(themeCss('demo-trading', wrong), '');
   assert.equal(themeCss('x"] body{', branding), '');
 });
 
-test('the colours of the made-up stores can be read, in both themes', () => {
-  for (const [slug, { branding: b }] of Object.entries(stores)) {
-    for (const mode of ['light', 'dark']) {
-      const c = b[mode];
-      for (const fill of ['--color-primary', '--color-primary-hover', '--color-primary-pressed']) assert.ok(ratio(c['--color-primary-label'], c[fill]) >= 4.5, `${slug} ${mode} ${fill}`);
-      for (const under of ['background', 'surface']) assert.ok(ratio(c['--color-primary'], tokens[mode][under].hex) >= 4.5, `${slug} ${mode} ${under}`);
+// Black and white themes, and what one unreadable colour does to a store.
+const plain = (ink, paper, tint) => Object.fromEntries(Object.keys(branding.light).map((name) => [name, name.startsWith('--state') ? tint : name === '--color-primary-label' ? paper : ink]));
+const mono = { light: plain('#000000', '#FFFFFF', 'rgba(0,0,0,0.08)'), dark: plain('#FFFFFF', '#000000', 'rgba(255,255,255,0.08)') };
+
+test('a store colour that cannot be read gives the store the platform\'s look, in either theme', () => {
+  assert.notEqual(themeCss('demo-trading', mono), '');
+  for (const mode of ['light', 'dark']) {
+    const paper = tokens[mode].surface.hex;
+    const all = Object.fromEntries(Object.entries(mono[mode]).map(([name, value]) => [name, name.startsWith('--state') ? value : paper]));
+    assert.equal(themeCss('demo-trading', { ...mono, [mode]: all }), '', `${mode}: the colour of the page on the page`);
+    const label = mono[mode]['--color-primary-label'];
+    for (const name of ['--color-primary', '--color-primary-hover', '--color-primary-pressed', '--color-link-visited']) {
+      assert.equal(themeCss('demo-trading', { ...mono, [mode]: { ...mono[mode], [name]: label } }), '', `${mode} ${name}`);
+    }
+    // Ink on a tint so strong that the words on it are gone.
+    const strong = mode === 'light' ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.9)';
+    for (const name of ['--state-selected', '--state-secondary-hover', '--state-secondary-pressed']) {
+      assert.equal(themeCss('demo-trading', { ...mono, [mode]: { ...mono[mode], [name]: strong } }), '', `${mode} ${name}`);
     }
   }
+  // A button that can be read but not seen on the page, and a tint that only the store's own ink is dark enough for.
+  assert.equal(themeCss('demo-trading', { ...mono, light: { ...mono.light, '--color-primary-label': '#757575', '--color-primary-hover': '#FFFFFF' } }), '');
+  assert.notEqual(themeCss('demo-trading', { ...mono, light: { ...mono.light, '--color-primary-label': '#757575' } }), '');
+  assert.equal(themeCss('demo-trading', { ...mono, light: { ...mono.light, '--state-selected': 'rgba(119,119,119,0.999)' } }), '');
+  for (const name of ['--color-primary-hover', '--color-primary-pressed']) { // seen on the page, but its words cannot be read
+    assert.equal(themeCss('demo-trading', { ...mono, light: { ...mono.light, [name]: '#8A8A8A' } }), '', name);
+  }
+  // The line itself: 4.5 to 1 passes on both papers, just under it does not.
+  const grey = (n) => `#${n.toString(16).padStart(2, '0').repeat(3).toUpperCase()}`;
+  for (const [mode, white, step] of [['light', 255, 1], ['dark', 0, -1]]) {
+    const tint = `rgba(${white},${white},${white},0.01)`;
+    const under = ['background', 'surface'].map((name) => tokens[mode][name].hex).flatMap((paper) => [paper, mix(grey(white), 0.01, paper)]);
+    const readable = [...Array(256).keys()].filter((n) => under.every((paper) => ratio(grey(n), paper) >= 4.5));
+    const edge = mode === 'light' ? readable.at(-1) : readable[0];
+    const theme = (n) => ({ ...mono, [mode]: { ...mono[mode], '--color-primary': grey(n), '--state-selected': tint, '--state-secondary-hover': tint, '--state-secondary-pressed': tint } });
+    assert.notEqual(themeCss('demo-trading', theme(edge)), '', mode);
+    assert.equal(themeCss('demo-trading', theme(edge + step)), '', mode);
+  }
+});
+
+test('the made-up stores have colours of their own that can be read', () => {
+  for (const [slug, store] of Object.entries(stores)) assert.notEqual(themeCss(slug, store.branding), '', slug);
 });

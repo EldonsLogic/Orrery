@@ -41,8 +41,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { stock, figures, payments, shipping } = createFakes({ stores });
   const ports = { stock, figures, payments, shipping };
   const mode = process.env.NODE_ENV === 'production' ? 'production' : 'local';
-  const handle = createHandler({ stores, ports, mode, log: (entry) => console.log(JSON.stringify(entry)) });
-  const server = await serve(createPages({ handle, stores }), 8787);
+  const log = (entry) => console.log(JSON.stringify(entry));
+  const handle = createHandler({ stores, ports, mode, log });
+  const server = await serve(createPages({ handle, stores, log }), 8787);
   const { port } = server.address();
   for (const store of Object.values(stores)) console.log(`http://${store.hosts[0]}:${port}/`);
 }

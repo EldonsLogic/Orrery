@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { ReadableStream } from 'node:stream/web';
 import { test } from 'node:test';
 import { LIMITS } from './limits.mjs';
+import { createPages } from './pages.mjs';
 import { GIFTS, TRADING, add, heading, setup, stores, with1, words } from './test-browser.mjs';
 
 test('a visitor without scripts goes from the catalogue over a product to the cart, in either language', async () => {
@@ -43,8 +44,9 @@ test('one line can be changed and removed; an empty cart says what to do next', 
   assert.match(words((await shopper.open('/cart?lang=en')).html), /Your cart is empty/);
   await add(shopper);
   await add(shopper, 'ITEM-B', 2);
-  const changed = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity: '٥' }); // an Arabic keyboard
-  assert.match(changed.html, /value="5"/);
+  for (const [typed, number] of [['٥', 5], ['۱۲', 12], [' 7 ', 7]]) { // an Arabic keyboard, a Persian one, stray spaces
+    assert.match((await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity: typed })).html, new RegExp(`value="${number}"`));
+  }
   await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity: 0 });
   const last = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 0 });
   assert.equal(last.status, 200);
@@ -133,6 +135,21 @@ test('a form from another site changes nothing, and a form can bring no price', 
   assert.match((await shopper.open('/cart?lang=en')).html, /value="1"/);
 });
 
+test('a form without an origin, or with two, is refused: the pages never make one up', async () => {
+  const { browser, page } = setup();
+  const shopper = browser();
+  await add(shopper);
+  const site = `http://${TRADING}`;
+  for (const origin of [undefined, `${site}, ${site}`, '']) {
+    for (const path of ['/cart', '/cart/line']) {
+      const headers = { cookie: shopper.cookie, 'content-type': 'application/x-www-form-urlencoded', ...(origin !== undefined && { origin }) };
+      const response = await page(new Request(`${site}${path}`, { method: 'POST', body: 'itemRef=ITEM-A&quantity=9', headers }), { address: '203.0.113.7' });
+      assert.equal(response.status, 403, `${path} ${origin}`);
+    }
+  }
+  assert.match((await shopper.open('/cart')).html, /value="1"/);
+});
+
 test('a form that never ends is given up on, and its place is free again', async () => {
   const { page, browser } = setup({ waitMs: 20, limits: { ...LIMITS, open: { visitor: 1, store: 6, total: 13 } } });
   const body = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([97])) });
@@ -193,9 +210,132 @@ test('a cart that cannot be read is a refusal, never a page that says the cart i
   assert.equal((await shopper.open('/product/ITEM-A?lang=en')).status, 429); // the items can be read, the cart cannot
 });
 
-test('a price the pages cannot write is not shown at all', async () => {
-  const { status, html } = await setup({ table: with1({ currency: 'KWD' }) }).browser().open('/?lang=en');
-  assert.deepEqual([status, heading(html)], [503, 'The store is not available']); // three decimals: two would be a wrong price
+test('a price the pages cannot read is never printed: the item is not available for now, and the log says so', async () => {
+  const A = stores['demo-trading'].items['ITEM-A'];
+  const items = (change) => ({ items: { 'ITEM-A': { ...A, ...change }, 'ITEM-B': stores['demo-trading'].items['ITEM-B'] } });
+  const damaged = [99.5, -5, undefined, null, '25000', 1e21, Number.NaN].map((unitPriceMinor) => items({ unitPriceMinor }));
+  for (const change of [...damaged, items({ unit: 'furlong' }), items({ unit: undefined }), items({ unit: '__proto__' })]) {
+    const { browser, log } = setup({ table: with1(change) });
+    const shopper = browser();
+    for (const path of ['/', '/product/ITEM-A']) {
+      const { status, html } = await shopper.open(`${path}?lang=en`);
+      assert.equal(status, 200);
+      assert.match(words(html), /Roasted coffee Not available for now/);
+      assert.deepEqual(words(html).match(/EGP[^ ]* [^ ]*/g), path === '/' ? ['EGP 90.00'] : null); // the other item is still for sale
+      if (path !== '/') assert.doesNotMatch(html, /<form/);
+    }
+    assert.deepEqual(log[0], { event: 'storefront_page', store: 'demo-trading', code: 'price_unreadable', count: 1, items: ['ITEM-A'] });
+    await add(shopper); // from a page that was open before
+    const cart = await shopper.open('/cart?lang=en');
+    assert.match(words(cart.html), /Not available for now/);
+    assert.deepEqual([cart.html.match(/<form/g).length, /name="quantity" value="0"/.test(cart.html)], [1, true]); // it can only be removed
+    assert.equal((await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 0 })).status, 200);
+  }
+  const many = setup({ table: with1({ items: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`ITEM-${n}`, { ...A, unit: 'furlong' }])) }) });
+  await many.browser().open('/');
+  assert.deepEqual([many.log[0].count, many.log[0].items.length], [7, 5]); // one line, however long the list
+  const dinar = await setup({ table: with1({ currency: 'KWD' }) }).browser().open('/?lang=en'); // three decimals: two would be a wrong price
+  assert.equal(words(dinar.html).match(/Not available for now/g).length, 2);
+  assert.doesNotMatch(words(dinar.html), /250|KWD/);
+});
+
+test('a price says what it is for, in both languages', async () => {
+  for (const [unit, en, ar] of [['pcs', 'per piece', 'للقطعة'], ['kg', 'per kilogram', 'للكيلوغرام'], ['g', 'per gram', 'للغرام'], ['l', 'per litre', 'للتر'], ['m', 'per metre', 'للمتر'], ['box', 'per box', 'للعلبة']]) {
+    const items = { 'ITEM-A': { ...stores['demo-trading'].items['ITEM-A'], unit } };
+    const shopper = setup({ table: with1({ items }) }).browser();
+    await add(shopper);
+    for (const path of ['/', '/product/ITEM-A', '/cart']) {
+      assert.ok(words((await shopper.open(`${path}?lang=en`)).html).includes(`EGP 250.00 ${en}`), `${path} ${unit}`);
+      assert.ok(words((await shopper.open(path)).html).includes(`250.00 ج.م ${ar}`), `${path} ${unit}`);
+    }
+  }
+});
+
+test('a change from an old tab, for an item that left the cart, says so and what to do', async () => {
+  const shopper = setup().browser();
+  await add(shopper);
+  await add(shopper, 'ITEM-B');
+  for (const left of [1, 0]) { // with something else in the cart, then with nothing
+    await shopper.post('/cart/line?lang=en', { itemRef: left ? 'ITEM-B' : 'ITEM-A', quantity: 0 });
+    for (const [quantity, status] of [['abc', 400], ['25', 409]]) {
+      const { status: got, html } = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity });
+      assert.equal(got, status);
+      assert.match(html, /role="alert"[\s\S]*no longer in your cart, so nothing was changed\. To add it again, choose it from the store/);
+      assert.equal((html.match(/<input id="quantity-/g) ?? []).length, left);
+    }
+  }
+});
+
+test('a refused change is named on the page also when the line has no field, or there is no cart at all', async () => {
+  const none = await setup().browser().post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' }); // the cookie is gone
+  assert.ok([400, 404].includes(none.status), String(none.status));
+  assert.match(none.html, /role="alert"/);
+  const table = with1({ items: { ...stores['demo-trading'].items } });
+  const shopper = setup({ table }).browser();
+  await add(shopper);
+  table['demo-trading'].items['ITEM-A'] = { ...table['demo-trading'].items['ITEM-A'], unitPriceMinor: 99.5 };
+  const unread = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' });
+  assert.equal(unread.status, 400);
+  const why = /role="alert"[\s\S]*not available for now, so nothing was changed\. You can remove it from your cart/;
+  assert.match(unread.html, why);
+  assert.match((await shopper.post('/cart?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' })).html, /role="alert"/); // from its own page
+  delete table['demo-trading'].items['ITEM-A'];
+  const gone = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' });
+  assert.ok(gone.status >= 400);
+  assert.match(gone.html, /role="alert"/);
+});
+
+test('what the pages themselves refuse, and their own failures, are in the log without a word of the shopper', async () => {
+  const { browser, log, page } = setup();
+  const shopper = browser();
+  await shopper.open('/secret-word?lang=en');
+  await shopper.open('/product/secret-word');
+  await shopper.send('PATCH', '/cart?q=secret-word');
+  await shopper.open('/product/%E0%A4%A');
+  assert.deepEqual(log.map(({ status, code }) => [status, code]), [[404, 'page_not_found'], [404, 'item_not_found'], [405, 'method_not_allowed'], [404, 'page_not_found']]);
+  const broken = createPages({ handle: async () => { throw new TypeError('secret-word'); }, stores, log: (entry) => log.push(entry) });
+  const answer = await broken(new Request(`http://${TRADING}/?q=secret-word`, { headers: { cookie: '__Host-cart=secret-word' } }), { address: '203.0.113.7' });
+  assert.deepEqual([answer.status, answer.headers.get('retry-after')], [503, '60']);
+  assert.deepEqual(log.at(-1), { event: 'storefront_page', store: 'demo-trading', status: 503, code: 'unavailable', error: 'TypeError' });
+  assert.doesNotMatch(JSON.stringify(log), /secret|203\.0/);
+  const count = log.length;
+  await shopper.open('/');
+  assert.equal(log.length, count); // a page that worked is the surface's entry only
+  const mute = createPages({ handle: async () => { throw new Error('x'); }, stores, log: () => { throw new Error('disk full'); } });
+  assert.equal((await mute(new Request(`http://${TRADING}/`), {})).status, 503); // the log never changes an answer
+  assert.equal((await page(new Request('http://nope.test/nothing'), {})).status, 404);
+  assert.deepEqual(log.at(-1), { event: 'storefront_page', store: undefined, status: 404, code: 'page_not_found' });
+});
+
+test('a store whose colours are not taken is named in the log once, at the start', () => {
+  const white = Object.fromEntries(Object.keys(stores['demo-trading'].branding.light).map((name) => [name, '#FFFFFF']));
+  const { log } = setup({ table: with1({ branding: { ...stores['demo-trading'].branding, light: white } }) });
+  assert.deepEqual(log, [{ event: 'storefront_page', store: 'demo-trading', code: 'colours_refused' }]);
+  assert.deepEqual(setup({ table: with1({ branding: undefined }) }).log, []); // a store without colours is no fault
+});
+
+test('what a screen reader and a keyboard need is on every page', async () => {
+  const shopper = setup().browser();
+  await add(shopper);
+  await add(shopper, 'ITEM-B');
+  for (const path of ['/', '/product/ITEM-A', '/cart', '/nothing']) {
+    const { html } = await shopper.open(`${path}?lang=en`);
+    assert.match(html, /<body>\s*<a class="skip" href="#main">[\s\S]*<main id="main" tabindex="-1">/);
+    assert.equal(html.match(/<h1/g).length, 1);
+    assert.equal((html.match(/aria-current="page"/g) ?? []).length, path === '/cart' ? 1 : 0);
+    assert.match(html, /<html lang="en" dir="ltr" data-tenant="demo-trading">/); // without it no store colour applies
+    if (path !== '/nothing') assert.match(html, /<bdi class="money">EGP/);
+  }
+  const { html } = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity: 'x' });
+  assert.deepEqual(html.match(/<input id="[^>]*autofocus/g).length, 1);
+  assert.match(html, /<input id="quantity-1"[^>]*autofocus/); // the field that was refused, and no other
+  for (const n of [0, 1]) {
+    assert.match(html, new RegExp(`<h2 id="item-${n}">`));
+    assert.match(html, new RegExp(`<input id="quantity-${n}"[^>]*inputmode="numeric"[^>]*aria-labelledby="label-${n} item-${n}"`));
+    for (const name of ['update', 'remove']) assert.match(html, new RegExp(`id="${name}-${n}" aria-labelledby="${name}-${n} item-${n}"`));
+  }
+  assert.match((await shopper.open('/nothing?lang=en')).html, /<p role="alert">/);
+  assert.match((await setup().browser().post('/cart?lang=en', { itemRef: 'ITEM-A', quantity: '0' })).html, /1 or more/);
 });
 
 test('amounts are written from the whole minor units, with groups and two decimals', async () => {
@@ -271,8 +411,13 @@ test('a page may load only its own styles and fonts, runs no script and tells no
     assert.equal(headers.get('referrer-policy'), 'same-origin'); // no-referrer would make a browser send forms with Origin: null
     assert.equal(headers.get('x-content-type-options'), 'nosniff');
     assert.equal(headers.get('cache-control'), 'no-store');
+    assert.equal(headers.get('cross-origin-resource-policy'), 'same-origin');
+    assert.equal(headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(headers.get('content-language'), 'ar');
     assert.doesNotMatch(html, /<script|style="|https?:\/\//);
   }
+  const style = await shopper.open('/assets/theme.css');
+  assert.deepEqual([style.headers.get('cache-control'), style.headers.get('content-type')], ['public, max-age=3600', 'text/css; charset=utf-8']);
   const head = await shopper.send('HEAD', '/');
   assert.deepEqual([head.status, head.html], [200, '']);
 });

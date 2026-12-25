@@ -53,8 +53,16 @@
     "items": "All items",
     "noItems": "This store has no items yet.",
     "per": {
-      "pcs": "per piece"
+      "pcs": "per piece",
+      "kg": "per kilogram",
+      "g": "per gram",
+      "l": "per litre",
+      "m": "per metre",
+      "box": "per box"
     },
+    "notForNow": "Not available for now. Look again later.",
+    "lineOff": "That item is not available for now, so nothing was changed. You can remove it from your cart.",
+    "leftCart": "That item is no longer in your cart, so nothing was changed. To add it again, choose it from the store.",
     "currency": {
       "EGP": "EGP",
       "QAR": "QAR",

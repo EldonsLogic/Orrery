@@ -1,7 +1,8 @@
 // HTTP surface of the storefront (WEB-046): Web-standard Request in, JSON Response out, no framework.
 // - The store, and with it the tenant, comes from the host name through the `hosts` of our own store
 //   table. No parameter, header or body field can name a store or a tenant.
-// - The cart cookie is the shopper's only proof. No route takes a cart id or an order id.
+// - The cart cookie is the shopper's only proof. No route takes a cart id, and an order id is only compared with
+//   the cart's own: it opens nothing.
 // - A body may hold only the fields its route names: a price, a total or a tenant in it is refused.
 // - Anything that is not exactly `mode: 'local'` is production: no made-up port and no missing bot check.
 import { Buffer } from 'node:buffer';
@@ -116,7 +117,18 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
   const mayPay = local;
   const mayOrder = (slug) => local || stores[slug].currency !== 'EGP' || Boolean(stores[slug].eReceiptIssuer);
 
+  // Nobody is asked yet for the name, phone and address a delivery needs (README, "Not built yet"). So outside local
+  // mode no delivery is offered and no cash order is confirmed, whatever a cart holds.
+  const deliver = (run) => (asked) => (local ? run(asked) : refuse('receiver_closed'));
+  // A button of a page may name the order the page was about; another order than the cart's own is left alone.
+  const sameOrder = (run) => (asked) => shop.otherOrder(asked.slug, asked.cart, asked.body.orderId) ?? run(asked);
+
   const named = ({ courier, ...option }, lang) => ({ ...option, courier: texts[lang].couriers[courier] });
+  const inWords = (cart, lang) => (cart?.delivery ? { ...cart, delivery: named(cart.delivery, lang) } : cart);
+  const viewOf = (slug, cart, lang) => {
+    const seen = shop.view(slug, cart);
+    return seen.ok ? { ...inWords(seen, lang), earlier: inWords(seen.earlier, lang), ...(!local && { noDelivery: 'receiver_closed' }) } : seen;
+  };
 
   // kind: which limit counts the request. fields: all a body may hold. run gets { slug, cart, visitor, lang, query, body }.
   const routes = {
@@ -124,23 +136,23 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
     '/v1/delivery-options': {
       GET: {
         kind: 'act',
-        run: async ({ slug, lang, query }) => {
+        run: deliver(async ({ slug, lang, query }) => {
           const result = await shop.deliveryOptions(slug, query.get('country'));
           return result.ok ? { ok: true, options: result.options.map((o) => named(o, lang)) } : result;
-        },
+        }),
       },
     },
     '/v1/cart': {
-      GET: { kind: 'read', run: ({ slug, cart }) => shop.view(slug, cart) },
+      GET: { kind: 'read', run: ({ slug, cart, lang }) => viewOf(slug, cart, lang) },
       POST: {
         kind: 'act',
         fields: ['itemRef', 'quantity'],
-        run: ({ slug, cart, visitor, body: { itemRef, quantity } }) => {
+        run: ({ slug, cart, visitor, lang, body: { itemRef, quantity } }) => {
           // One cart per browser, until its order is final or waits for the payments service.
           const old = shop.view(slug, cart);
           const keep = old.ok && !FINISHED.includes(old.state);
-          const { ok, code, cartId } = keep ? shop.setLine(slug, cart, itemRef, quantity) : shop.createCart(slug, itemRef, quantity, visitor);
-          return ok ? { ...shop.view(slug, cartId ?? cart), cartId } : refuse(code);
+          const { ok, code, cartId } = keep ? shop.setLine(slug, cart, itemRef, quantity) : shop.createCart(slug, itemRef, quantity, visitor, old.ok ? cart : null);
+          return ok ? { ...viewOf(slug, cartId ?? cart, lang), cartId } : refuse(code);
         },
       },
     },
@@ -149,23 +161,23 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
       PUT: {
         kind: 'act',
         fields: ['country', 'connectionRef'],
-        run: async ({ slug, cart, lang, body }) => {
+        run: deliver(async ({ slug, cart, lang, body }) => {
           const result = await shop.chooseDelivery(slug, cart, body);
           return result.ok ? { ok: true, delivery: named(result.delivery, lang) } : result;
-        },
+        }),
       },
     },
     '/v1/order': {
       POST: {
         kind: 'act',
-        fields: ['check'],
-        run: ({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check)) : refuse('store_closed')),
+        fields: ['check', 'orderId'],
+        run: sameOrder(({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check)) : refuse('store_closed'))),
       },
-      DELETE: { kind: 'act', run: ({ slug, cart }) => shop.cancelOrder(slug, cart) },
+      DELETE: { kind: 'act', fields: ['orderId'], run: sameOrder(({ slug, cart }) => shop.cancelOrder(slug, cart)) },
     },
     '/v1/order/payment': { POST: { kind: 'act', run: ({ slug, cart }) => (mayPay ? shop.startPayment(slug, cart) : refuse('payment_closed')) } },
-    '/v1/order/cash-quote': { POST: { kind: 'act', run: ({ slug, cart }) => shop.quoteCash(slug, cart) } },
-    '/v1/order/cash': { POST: { kind: 'act', fields: ['quoteId'], run: ({ slug, cart, body }) => shop.confirmCashOnDelivery(slug, cart, body.quoteId) } },
+    '/v1/order/cash-quote': { POST: { kind: 'act', fields: ['orderId'], run: deliver(sameOrder(({ slug, cart }) => shop.quoteCash(slug, cart))) } },
+    '/v1/order/cash': { POST: { kind: 'act', fields: ['quoteId', 'orderId'], run: deliver(sameOrder(({ slug, cart, body }) => shop.confirmCashOnDelivery(slug, cart, body.quoteId))) } },
   };
 
   // A browser names the page a change comes from. Without that proof the cart cookie alone is not enough.

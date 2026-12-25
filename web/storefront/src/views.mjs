@@ -4,10 +4,11 @@ import { directionOf, translator } from '../../public/src/i18n.mjs';
 import { esc } from '../../public/src/render.mjs';
 import { STYLES } from './brand.mjs';
 import { texts } from './http.mjs';
+import { priced } from './price.mjs';
 
 const t = translator(texts);
 /** A text for HTML. `values` are already HTML. */
-const say = (page, key, values = {}) => esc(t(page.lang, key)).replace(/\{(\w+)\}/g, (_, name) => values[name]);
+export const say = (page, key, values = {}) => esc(t(page.lang, key)).replace(/\{(\w+)\}/g, (_, name) => values[name]);
 
 /** The address of a page in the language of the one that links to it. */
 export const to = ({ lang }, path) => (lang === 'ar' ? path : `${path}?lang=${lang}`);
@@ -21,9 +22,9 @@ export function nameOf(lang, branding) {
   return own ? { text: names[own], lang: own } : { text: t(lang, 'pages.store'), lang };
 }
 
-const ICON = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.25"/><path d="M10 5.75v5.5M10 14v.25"/></svg>';
+export const ICON = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.25"/><path d="M10 5.75v5.5M10 14v.25"/></svg>';
 
-function shell(page, title, body, problem = false) {
+export function shell(page, title, body, problem = false) {
   const { lang, self, store, count } = page;
   const other = lang === 'ar' ? 'en' : 'ar';
   const name = store && `<bdi lang="${store.name.lang}">${esc(store.name.text)}</bdi>`;
@@ -50,13 +51,8 @@ ${body}
 `;
 }
 
-const known = (list, key) => typeof key === 'string' && Object.hasOwn(texts.ar.pages[list], key);
-/** Whether a page can write the item's price: whole minor units of a known currency with two decimals, for a known unit. */
-export const priced = ({ unitPrice, unit }) => Number.isSafeInteger(unitPrice?.minor) && unitPrice.minor >= 0
-  && known('currency', unitPrice.currency) && known('per', unit);
-
 // Whole units and two decimals, from the minor units as text: no rounding, no sum.
-function money(page, { minor, currency }) {
+export function money(page, { minor, currency }) {
   const digits = String(minor).padStart(3, '0');
   const amount = `${digits.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, ',')}.${digits.slice(-2)}`;
   const code = say(page, `pages.currency.${currency}`);
@@ -76,7 +72,7 @@ ${wrong ? `<p id="wrong-${n}" class="wrong">${ICON} ${wrong}</p>` : ''}
 </div>`;
 
 const hidden = (itemRef) => `<input type="hidden" name="itemRef" value="${esc(itemRef)}">`;
-const notice = (text) => `<p class="notice wrong" role="alert">${ICON} <span>${text}</span></p>`;
+export const notice = (text) => `<p class="notice wrong" role="alert">${ICON} <span>${text}</span></p>`;
 
 export function catalogueView(page, items) {
   const cards = items.map((item) => `<li class="card">
@@ -90,7 +86,7 @@ ${price(page, item)}
 /** inCart: how many are in the cart now. refusal: { code, typed } after a form that was not taken. */
 export function productView(page, item, inCart, refusal) {
   const forSale = priced(item);
-  const atField = refusal && forSale && AT_FIELD.includes(refusal.code);
+  const atField = refusal && AT_FIELD.includes(refusal.code);
   const wrong = atField && say(page, refusal.code === 'invalid_quantity' && !inCart ? 'pages.quantityWrong' : refusal.code);
   const body = `<p><a href="${to(page, '/')}">${say(page, 'pages.items')}</a></p>
 <h1 id="item-0">${esc(item.name)}</h1>
@@ -111,17 +107,24 @@ export const AT_FIELD = ['invalid_quantity', 'cart_limit'];
 // Why a cart with an order cannot change, by its state; any other state says the order is being placed.
 const LOCKED = { cash_confirmed: 'cod_confirmed', payment_unknown: 'payment_unknown', hold_ended: 'hold_expired' };
 
+const OLD_BUTTON = ['order_changed', 'order_closed'];
+
 const changeable = (item) => Boolean(item) && priced(item);
+/** Whether every line of a cart can be ordered: the store has the item, and its price can be read. */
+export const orderable = (items, lines) => lines.every(({ itemRef }) => changeable(items.find((item) => item.itemRef === itemRef)));
 
 export function cartView(page, items, cart, refusal) {
   const title = say(page, 'pages.cart');
   const link = `<p><a class="button" href="${to(page, '/')}">${say(page, 'pages.toStore')}</a></p>`;
+  const next = (key) => `<p><a class="button primary" href="${to(page, '/checkout')}">${say(page, key)}</a></p>`;
   const itemOf = (itemRef) => items.find((item) => item.itemRef === itemRef);
   // A change from a tab that was open before: the line, or only its field, may be gone from the page.
   const line = refusal && cart?.lines.find(({ itemRef }) => itemRef === refusal.typed.itemRef);
-  const noField = line ? !changeable(itemOf(line.itemRef)) && 'pages.lineOff' : refusal && 'pages.leftCart';
-  const gone = noField ? notice(say(page, noField)) : '';
-  if (!cart?.lines.length) return shell(page, title, `<h1>${title}</h1>\n${gone}\n<p>${say(page, 'pages.emptyCart')}</p>\n${link}`, Boolean(refusal));
+  const noField = line ? !changeable(itemOf(line.itemRef)) && 'pages.lineOff' : refusal?.typed?.itemRef && 'pages.leftCart';
+  const oldButton = OLD_BUTTON.includes(refusal?.code) && 'order_changed'; // of the checkout, and the cart is empty now
+  const gone = oldButton || noField ? notice(say(page, oldButton || noField)) : '';
+  const earlier = cart?.earlier ? `<p><a href="${to(page, '/checkout/earlier')}">${say(page, 'pages.toEarlier')}</a></p>\n` : '';
+  if (!cart?.lines.length) return shell(page, title, `<h1>${title}</h1>\n${gone}\n<p>${say(page, 'pages.emptyCart')}</p>\n${earlier}${link}`, Boolean(refusal));
   const open = cart.state === 'open';
   const lines = cart.lines.map(({ itemRef, quantity: count }, n) => {
     const item = itemOf(itemRef);
@@ -142,21 +145,28 @@ ${changeable(item) ? change : ''}
 </li>`;
   });
   const why = open ? '' : notice(say(page, LOCKED[cart.state] ?? 'cart_locked'));
-  return shell(page, title, `<h1>${title}</h1>\n${why}${gone}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${link}`, Boolean(refusal));
+  const onward = !open ? next('pages.toOrder')
+    : cart.noDelivery ? `<p>${say(page, cart.noDelivery)}</p>`
+    : orderable(items, cart.lines) ? `<p>${say(page, 'pages.totalNext')}</p>\n${next('pages.toCheckout')}`
+    : `<p>${say(page, 'pages.removeFirst')}</p>`;
+  return shell(page, title, `<h1>${title}</h1>\n${why}${gone}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${onward}\n${earlier}${link}`, Boolean(refusal));
 }
 
 const TITLES = {
   store_not_found: 'noStore', cart_not_found: 'cartExpired', item_not_found: 'noItem', page_not_found: 'noPage',
   too_many_requests: 'tooMany', visitor_limit: 'tooMany', store_busy: 'busy',
+  out_of_stock: 'soldOut', store_closed: 'closed', cod_unavailable: 'noCash',
+  item_off_sale: 'offSale', delivery_not_offered: 'noDelivery', receiver_closed: 'noDelivery', shipping_unavailable: 'noDelivery', region_unsupported: 'noDelivery',
 };
 // Where the surface's own sentence speaks of a list the page does not show.
-const TEXTS = { cart_not_found: 'pages.cartExpiredText', item_not_found: 'pages.noItemText' };
+const TEXTS = { cart_not_found: 'pages.cartExpiredText', item_not_found: 'pages.noItemText', item_off_sale: 'pages.removeFirst' };
 
-/** What happened, and one way on: the same page again when waiting helps, else the store. */
+/** What happened, and one way on: the same page again when waiting helps, else the cart while buying, else the store. */
 export function errorView(page, { code, status }) {
   const waiting = status === 429 || status === 503;
   const title = say(page, `pages.titles.${TITLES[code] ?? (status === 503 ? 'unavailable' : 'other')}`);
-  const on = waiting ? [page.self, 'pages.openAgain'] : ['/', 'pages.toStore'];
+  const buying = page.self === '/checkout';
+  const on = waiting ? [page.self, 'pages.openAgain'] : buying && code !== 'cart_not_found' ? ['/cart', 'pages.toCart'] : ['/', 'pages.toStore'];
   const link = code === 'store_not_found' ? '' : `\n<p><a class="button" href="${esc(to(page, on[0]))}">${say(page, on[1])}</a></p>`;
-  return shell(page, title, `<h1>${title}</h1>\n<p role="alert">${say(page, TEXTS[code] ?? code)}</p>${link}`, true);
+  return shell(page, title, `<h1>${title}</h1>\n<p role="alert">${say(page, (!(buying && code === 'item_not_found') && TEXTS[code]) || code)}</p>${link}`, true);
 }

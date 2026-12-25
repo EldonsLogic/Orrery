@@ -311,20 +311,21 @@ class _Reader:
             found = (None, i) if self.kind(self.skip(i + 1, "and")) in _NUMERIC else None
         else:
             found = self._phrase(i)
-        if found is None and self.kind(i, False) in ("hundred", "scale"):  # the "thousand" of "fivty thousand and ten"
-            found = None, i + 1
-            while self.kind(found[1]):
-                found = None, found[1] + 1
+        if found is None and self.kind(i, False) in ("hundred", "scale") and self.tokens[i][4] in ALONE | HUNDRED and self.kind(i + 1):
+            found = None, self._run(i + 1)  # the "thousand and ten" of "fivty thousand and ten"
         if found is None:
             return None
         value, to = found
         loose = self._loose(to) if to > i and (value is None or value < 1000) else 0
         if not loose and self.kind(to, to > i) != "typo":
             return found
-        to = loose or to + 1
-        while self.kind(to):
-            to += 1
-        return None, to
+        return None, self._run(loose or to + 1)
+
+    def _run(self, i: int) -> int:
+        """The token after the words that stand together from token `i` on."""
+        while self.kind(i):
+            i += 1
+        return i
 
     def _phrase(self, i: int) -> Optional[tuple]:
         part = self.part(i)

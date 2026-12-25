@@ -25,7 +25,7 @@ from .router import DefaultRouter, safe_route
 from .store import MemoryPendingStore, NoRetention
 
 log = logging.getLogger("chat")
-_MSG_ID = re.compile(r"^[A-Za-z0-9_\-:.]{8,128}$")
+_MSG_ID = re.compile(r"[A-Za-z0-9_\-:.]{8,128}")          # with fullmatch: no newline at the end
 _STATE_KEYS = ("sessionId", "mode", "locale", "dir")
 
 
@@ -133,7 +133,7 @@ class ChatService:
 
     def _send(self, p, session_id, message_id, text):
         self._check(p)
-        if not isinstance(message_id, str) or not _MSG_ID.match(message_id):
+        if not isinstance(message_id, str) or not _MSG_ID.fullmatch(message_id):
             raise ChatFailure("chat_message_id_invalid")
         text = language.clean_text(text) if isinstance(text, str) else ""
         if not text.strip():

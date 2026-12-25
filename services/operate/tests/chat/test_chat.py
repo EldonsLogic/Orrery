@@ -87,7 +87,7 @@ def test_client_message_id_dedup_replays_without_rerun():
     assert last(collect(svc.send(ALICE, s.session_id, M1, "different")))["code"] == "chat_message_id_conflict"
 
 
-@pytest.mark.parametrize("bad", ["", "short", "a b c d e f g h", "x" * 200, None, 5])
+@pytest.mark.parametrize("bad", ["", "short", "a b c d e f g h", "x" * 200, None, 5, "message-1\n"])
 def test_invalid_message_ids_rejected(bad):
     svc, f, *_ = make()
     s = svc.open_session(ALICE)

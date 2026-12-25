@@ -7,9 +7,9 @@ Names and ordinary business details pass through.
 
 Not wired to any model call. Q-880 and Q-881 were amended for Egypt on 2026-12-10 (Eldon's decision; the partner
 chose option C on PR #707: all Egyptian customers, no pilot consent needed; ADR-0122, Q-891). The Egypt market gate
-(market.py) still refuses, and a swapped block is still PD under model-call 0.4.0, so the gateway refuses it, until
-ADR-0122's open items close: model-call 0.5.0 and how the gateway may accept a placeholder item (it holds neither the
-map nor the values), then the wiring under OPR-045. A placeholder item must go through a checked item type, never an
+(market.py) still refuses, and a swapped block is still PD in the model-call contract (0.7.0, `transform: placeholder`),
+so the gateway refuses it, until both founders accept ADR-0160: how the gateway may accept a placeholder item (it holds
+neither the map nor the values); then the wiring under OPR-045. A placeholder item must go through a checked item type, never an
 Egypt region policy with `pd_may_leave=True`.
 
 Rules the wiring must follow (the code cannot enforce them alone):

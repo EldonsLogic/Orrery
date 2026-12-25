@@ -1,0 +1,59 @@
+# ADR-0160: Model-call 0.7.0, the `placeholder` transform for Egypt
+
+Status: Proposed
+Owner: eldon
+Approved by: pending. Needs both founders (the partner runs the gateway that would accept these items) and the security review by a different model (RULES 42).
+
+## Context
+[ADR-0122](ADR-0122-egypt-placeholders-amend-q880-q881.md) lets a model call leave Egypt once only highly sensitive details are hidden: national id and passport numbers, bank details, salaries and the legally sensitive categories. Names and ordinary business details may leave. The step that swaps and restores them exists (`services/operate/privacy/placeholder.py`, OPR-045) and no model call uses it.
+
+Two things were left open there: how the model-call contract names such an item, and how the gateway may accept it. [ADR-0088](ADR-0088-model-call-0-4-0-redact-transform.md) has one transform that clears the personal-data (PD) tag, `redact`. It does not fit: a swapped text still holds names, and it is free text, so the gateway cannot check it against a closed list of fields.
+
+## Decision
+1. **New transform.** Contract version 0.7.0 of `model-call` adds `transform: "placeholder"` to conversation items. It is valid only under `contract_version` `0.7.0`. Requests with `0.3.0` and `0.4.0` stay valid as they are. (0.5.0 to 0.6.1 changed no schema; ADR-0122 still calls this version 0.5.0.)
+2. **The item stays personal data.** It must carry `pd` and must not carry `pd_none`. `parents` names the item before the swap, `source` ends with `placeholder:highly_sensitive.v1` (for a user item too), and `data_class` and `trust` do not change. ADR-0088 stays true: only `redact` clears PD.
+3. **All or nothing.** When one conversation item of a call is a `placeholder` item, every conversation item of that call is a `placeholder` or a `redact` item. Otherwise a text that skipped the step could hold `[[ID_1]]`, the model could repeat it, and the restore would put a real value there. The label `redact` alone is not enough: in such a call every `redact` item must pass the check of the redaction step, otherwise the call is refused. A real output of that step cannot hold a placeholder. The schema states the rule for the labels and refuses a square bracket in the text of such a `redact` item; the rest is for the gateway's own check (see Consequences).
+4. **Refused until both founders accept this record.** Every request with `contract_version` `0.7.0` is refused (`invalid_request`, `schema`), under every market policy. The gateway of today does this already, because it supports 0.3.0 and 0.4.0 only. Operate's stand-in for tests (`services/operate/runtime/model_call_fake.py`) does the same. After a yes the item still counts as PD.
+
+## Founder question 1 (open): how may the gateway accept a placeholder item?
+The gateway holds neither the map nor the hidden values. It can see that the text holds no long number and no IBAN. It cannot see a salary, a passport number with a letter, or a diagnosis that the caller forgot to hide. Q-881 refused a caller's bare `pd_none` for this reason, so this needs a knowing yes.
+
+| Option | What it gives | What it does not give |
+|---|---|---|
+| **A. Label plus checks (recommended)** | The gateway accepts the item only for Egypt, only through its own entry in the market policy (never `pd_may_leave`), only from Operate's verified service identity, and only when its own check finds no long number, no IBAN and no altered placeholder, and every `redact` item of the call passes its check. | It does not prove that every sensitive field was listed. |
+| B. A separate service swaps and signs | Proof that the step ran. | The same gap: the list of values still comes from the caller. One more service sees the clear text and holds a key. |
+| C. No acceptance | Nothing leaves. | No AI on their own data for Egyptian customers until a PDPC licence or a model hosted in Egypt (PLT-010). |
+
+Recommendation: A. The gap of A and B is the same, and it is closed in Operate, before the wiring: one place builds every placeholder item, the values come from the tagged fields of the records in the call, and a test proves that no conversation item gets past that place.
+
+## Founder question 2 (open): which data class may take this route?
+**The law comes first.** Whether such a text is still personal data under Law 151/2020, and whether this route is allowed, is UNVERIFIED (CMP-019, LEG-022). That check comes before a yes to any data class.
+
+Recommendation: up to C3, in the same policy entry. The four hidden kinds of values are C3 themselves ([data-classification](../security/data-classification.md)), and mixed content takes the highest class, so a limit of C2 would leave the route without use.
+
+C3 is also the label of content that nobody has classified yet, and the step cannot find an unlisted value in free text. So the recommendation has a second half: only records with tagged fields and the turns of the conversation itself become placeholder items. Uploaded files, scans and inbound customer messages do not take this route.
+
+Only Operate can enforce this second half; the gateway cannot check it. The swap replaces the `transform` label, so `ocr` or `parse` is gone, and a pasted text looks like any turn of the user.
+
+## Alternatives rejected
+- Clear the PD tag after the swap (`pd_none`): names stay in the text, so the label would be false.
+- Widen `redact`: its promise is a closed list of typed fields that the gateway checks completely. Free text would end that.
+- `pd_may_leave=True` for Egypt: it would let every PD item leave, swapped or not (ADR-0122 forbids it).
+- The gateway swaps: clear values and the map would then be in the gateway, which never redacts (PLT-043).
+
+## Consequences
+- **Partner, after a yes (PLT-043):** support for `0.7.0`, the policy entry for Egypt, and the checks of option A. The number and IBAN rules must come from one reviewed source, as with `redact`; Operate supplies a check that loads on its own.
+- **Rules the gateway's own check must hold (same row).** `services/gateway/redact_check.py` is a hand-written part of the schema, so a change of the schema does not reach it:
+  - all or nothing: beside a `placeholder` item only `placeholder` and `redact` items;
+  - a `placeholder` item only under `0.7.0`, with `pd`, without `pd_none`, with a parent, and with `placeholder:<step id>` at the end of `source`;
+  - `redact` allowed under `0.7.0` too (today 0.4.0 only), and in a call with a `placeholder` item every `redact` item must pass its check, otherwise the call is refused.
+- **Eldon, after that (OPR-045):** the wiring under the rules of ADR-0122. The Egypt market gate in `services/operate/privacy/market.py` stays closed until then.
+- **Limits to know:**
+  - A salary, a passport number or a diagnosis that a person types in the chat is hidden only if a record in the same call lists it.
+  - The provider sees the kind of each hidden value and which ones are equal.
+  - A reply is compared with its `output_schema` as it came. A field that must be a number fails when the model answers with a placeholder.
+  - A replayed reply is restored with the values of the retry, not of the first call.
+- **Law:** UNVERIFIED until counsel answers (CMP-019, LEG-022); see question 2.
+
+## Supersedes
+None. Amends [ADR-0088](ADR-0088-model-call-0-4-0-redact-transform.md) (one more transform, which does not clear PD) and proposes an answer to the first two open points of [ADR-0122](ADR-0122-egypt-placeholders-amend-q880-q881.md).

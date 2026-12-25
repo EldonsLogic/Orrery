@@ -16,6 +16,9 @@ The engine adapter contract says that `recovery_required` also covers a site who
 ## Decisions
 - ADR-0171 (Proposed): widen the code, no new code. BPL-025 is `done` and is the row that owns this contract; the plan is unchanged.
 
+## Review round 1
+- First review and security review by claude-sonnet-5-6 at 6d7a92af: RULES 42 PASS, three Lows, all wording. Closed: the old behaviour in ADR-0171, when the block holds (only while the adapter's store has no record of the site), and the run book case that comes with #1047.
+
 ## Tokens or cost
 Unknown.
 

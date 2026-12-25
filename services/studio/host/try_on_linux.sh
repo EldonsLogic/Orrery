@@ -293,13 +293,13 @@ commands() {
 }
 proof "no secret and no word of a judge in any command line that ran" commands
 where_secrets_lie() {
-  local shown=0 s place; local -A places=()
+  local shown=0 s place; local -A lying=()
   docker inspect demo > "$WORK/inspect"
   for s in DEMO_PASSCODE DEMO_SECRET DEMO_ALERT_URL; do grep -qF -f "$WORK/secrets/$s" "$WORK/inspect" && shown=$((shown + 1)); done
   echo "docker inspect shows the administrator $shown of the 3 secrets this container was given"
-  while read -r place; do places[$(sed -E 's/[0-9a-f]{64}/<container>/' <<< "$place")]=$place; done \
+  while read -r place; do lying[$(sed -E 's/[0-9a-f]{64}/<container>/' <<< "$place")]=$place; done \
     < <(grep -rlaF -f "$WORK/secret-values" / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=try 2>/dev/null)
-  for place in "${!places[@]}"; do echo "$(stat -c '%U %a' "${places[$place]}") $place"; done | sort | tee "$WORK/places"
+  for place in "${!lying[@]}"; do echo "$(stat -c '%U %a' "${lying[$place]}") $place"; done | sort | tee "$WORK/places"
   ! grep -vE '^root [0-7]00 (/run/demo/env|/var/lib/docker/containers/<container>/config\.v2\.json|/run/.*/<container>/config\.json)$' "$WORK/places"
 }
 proof "where the secrets lie on the server: only where the administrator alone can read them" where_secrets_lie

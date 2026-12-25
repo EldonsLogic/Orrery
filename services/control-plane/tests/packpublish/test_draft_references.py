@@ -1,0 +1,320 @@
+"""CMP-047: the evidence and the review reference of a draft are fixed at its first sign-off. The second sign-off and the
+publication find the same ones or refuse, and all three write them into the audit trail. Each step works on its own copy of
+what it was given. Fictional data."""
+import copy
+import dataclasses
+import json
+
+import pytest
+from pp_support import ACC, EDITS, EVIDENCE, FDR, World, schema_errors
+
+from packpublish import Actor, PublishError
+from packpublish.canon import canonical, content_digest, digest, file_entries
+
+KINDS = {"scheduled": {}, "urgent": {"change_kind": "urgent", "review_ref": "review:sa:1"}}
+MORE = {"id": "evidence:sa:0.2.0:02", "sha256": "sha256:" + "cd" * 32}
+OTHER = {"another evidence id": {"evidence_refs": ({**EVIDENCE[0], "id": MORE["id"]},)},
+         "another evidence digest": {"evidence_refs": ({**EVIDENCE[0], "sha256": MORE["sha256"]},)},
+         "one more evidence": {"evidence_refs": (*EVIDENCE, MORE)},
+         "another review": {"review_ref": "review:sa:2"}}
+CASES = [(k, o) for k in KINDS for o in OTHER if (k, o) != ("scheduled", "another review")]
+WHO = {ACC: "market_accountant", FDR: "founder"}
+ACTOR = Actor(FDR, "tok:1")
+
+
+def refused(code, call):
+    with pytest.raises(PublishError) as e:
+        call()
+    assert e.value.code == code
+
+
+def state(w):
+    return copy.deepcopy((w.store.indexes, w.store.records, w.store.bindings, w.audit.entries))
+
+
+def during(port, method, act):
+    """`act` runs while the workflow waits for the answer of this port."""
+    real = getattr(port, method)
+
+    def call(*a):
+        act()
+        return real(*a)
+    setattr(port, method, call)
+
+
+def references(entry):
+    return entry["reviewRef"], entry["evidenceRefs"]
+
+
+# the same references at every step -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("first,second", [(ACC, FDR), (FDR, ACC), (ACC, ACC)])
+@pytest.mark.parametrize("kind,other", CASES)
+def test_a_later_sign_off_with_other_references_is_refused(kind, other, first, second):
+    w = World()
+    d = w.draft(**KINDS[kind])
+    w.sign(d, first, WHO[first])
+    before = state(w)
+    refused("PP-023", lambda: w.sign(dataclasses.replace(d, **OTHER[other]), second, WHO[second]))
+    assert state(w) == before
+    _, r = w.publish(d)  # the draft itself is not harmed
+    assert r["record"]["evidenceRefs"] == EVIDENCE
+
+
+@pytest.mark.parametrize("kind,other", CASES)
+def test_a_publication_with_other_references_is_refused(kind, other):
+    w = World()
+    d = w.draft(**KINDS[kind])
+    sos, before = w.signed(d), state(w)
+    refused("PP-023", lambda: w.pub.publish("req-1", dataclasses.replace(d, **OTHER[other]), sos, ACTOR))
+    assert state(w) == before
+    _, r = w.publish(d, sos=sos)
+    assert r["record"]["evidenceRefs"] == EVIDENCE
+    assert r["record"]["followUp"].get("reviewRef") == KINDS[kind].get("review_ref")
+    assert schema_errors("record", r["record"]) == []
+
+
+@pytest.mark.parametrize("kind,other", CASES)
+def test_two_first_sign_offs_at_once_fix_one_set_of_references(kind, other):
+    w = World()
+    d = w.draft(**KINDS[kind])
+    late, step = dataclasses.replace(d, **OTHER[other]), []
+
+    def meanwhile():
+        if not step:  # the late one has looked, and nothing was fixed yet
+            step.append(1)
+            w.sign(d, FDR, "founder")
+    during(w.audit, "write", meanwhile)
+    refused("PP-023", lambda: w.sign(late, ACC, "market_accountant"))
+    [held] = w.store.bindings.values()
+    assert held["binding"]["evidenceRefs"] == EVIDENCE and held["signers"] == [FDR]
+    late = w.pub._signoff(d, "signoff:x", WHO[ACC], ACC, w.mfa(ACC), None)  # made, but not on record in the store
+    refused("PP-024", lambda: w.pub.publish("req-1", d, [late, w.sign(d, FDR, "founder")], ACTOR))
+    w.publish(d)
+
+
+def test_the_same_request_with_other_references_is_another_request():
+    w = World()
+    d = w.draft()
+    sos = w.signed(d)
+    w.publish(d, sos=sos)
+    refused("PP-040", lambda: w.pub.publish("req-1", dataclasses.replace(d, **OTHER["one more evidence"]), sos, ACTOR))
+    assert w.pub.publish("req-1", d, sos, ACTOR)["replayed"]
+
+
+def test_other_references_need_a_new_draft_also_after_a_withdrawal():
+    w = World()
+    w.publish()
+    base = w.last_files
+    d, _ = w.publish(w.draft(base=base, version="0.3.0"), rid="req-2")
+    c = w.pub.propose_change(kind="withdrawal", country="SA", target={"version": "0.3.0"}, reason_ref="reason:1")
+    w.pub.apply_change("req-3", c, [w.pub.sign_change(c, role=r, signer_id=s, mfa=w.mfa(s)) for s, r in WHO.items()], ACTOR)
+    other = dataclasses.replace(d, **OTHER["another evidence id"])
+    held = copy.deepcopy(w.store.bindings)
+    refused("PP-023", lambda: w.sign(other, ACC, "market_accountant"))
+    assert w.store.bindings == held
+    new = w.pub.draft(base_files=d.files, edits=EDITS[:1], evidence_refs=[MORE], new_version="0.4.0")
+    _, r = w.publish(new, rid="req-4")
+    assert r["record"]["evidenceRefs"] == [MORE]
+    assert {k: v for k, v in w.store.bindings.items() if k in held} == held and len(w.store.bindings) == len(held) + 1
+
+
+# a store that cannot tell --------------------------------------------------------------------------------------
+
+def down():
+    raise OSError("store down")
+
+
+def test_a_store_that_is_down_refuses_at_every_step():
+    for method in ("draft_binding", "bind_draft"):
+        w = World()
+        during(w.store, method, down)
+        refused("PP-031", lambda: w.sign(w.draft(), ACC, "market_accountant"))
+        assert w.store.bindings == {}
+    w = World()
+    d = w.draft()
+    sos, before = w.signed(d), state(w)
+    during(w.store, "draft_binding", down)
+    refused("PP-031", lambda: w.pub.publish("req-1", d, sos, ACTOR))
+    assert state(w) == before
+
+
+def test_a_signed_draft_without_a_record_of_both_sign_offs_is_refused():
+    w = World()
+    d = w.draft()
+    sos = w.signed(d)
+    w.store.bindings.clear()
+    refused("PP-024", lambda: w.pub.publish("req-1", d, sos, ACTOR))
+    # lost between the two sign-offs: the second one is on record, the first one is not
+    w = World()
+    first = w.sign(w.draft(), ACC, "market_accountant")
+    w.store.bindings.clear()
+    other = dataclasses.replace(w.draft(), **OTHER["another evidence id"])
+    sos = [first, w.sign(other, FDR, "founder")]
+    refused("PP-024", lambda: w.pub.publish("req-1", other, sos, ACTOR))
+    assert w.store.indexes == {}
+
+
+def held_for(d, **change):
+    return {"binding": {"contentDigest": d.content_digest, "reviewRef": None, "evidenceRefs": list(EVIDENCE)},
+            "signers": [ACC, FDR], **change}
+
+
+UNCLEAR = {"yes": lambda d: True, "nothing in it": lambda d: {}, "a text": lambda d: "ok",
+           "no signers": lambda d: {"binding": held_for(d)["binding"]},
+           "signers in one text": lambda d: held_for(d, signers=ACC + FDR),
+           "a signer that is no text": lambda d: held_for(d, signers=[ACC, FDR, {}]),
+           "one field more": lambda d: held_for(d, note="x")}
+
+
+@pytest.mark.parametrize("what", UNCLEAR)
+def test_an_unclear_answer_of_the_store_refuses(what):
+    for method in ("draft_binding", "bind_draft"):
+        w = World()
+        d = w.draft()
+        sos = w.signed(d)
+        setattr(w.store, method, lambda *a: UNCLEAR[what](d))
+        refused("PP-031", lambda: w.sign(d, ACC, "market_accountant"))
+        if method == "draft_binding":
+            refused("PP-031", lambda: w.pub.publish("req-1", d, sos, ACTOR))
+        assert w.store.indexes == {}
+
+
+def test_the_answer_after_the_write_counts():
+    """It has to name this content, these references and this signer; what was asked for is no proof."""
+    d = World().draft()
+    b = held_for(d)["binding"]
+    for held, code in ((held_for(d, binding={**b, "contentDigest": "sha256:" + "0" * 64}), "PP-023"),
+                       (held_for(d, binding={**b, "evidenceRefs": [MORE]}), "PP-023"),
+                       (held_for(d, signers=[FDR]), "PP-024"), (None, "PP-024")):
+        w = World()
+        w.store.bind_draft = lambda *a, held=held: held
+        refused(code, lambda: w.sign(d, ACC, "market_accountant"))
+
+
+def test_the_double_writes_a_binding_once():
+    s = World().store
+    a, b = {"contentDigest": "a"}, {"contentDigest": "b"}
+    assert s.draft_binding("x") is None
+    assert s.bind_draft("x", a, ACC) == s.bind_draft("x", a, ACC) == {"binding": a, "signers": [ACC]}
+    assert s.bind_draft("x", b, FDR) == {"binding": a, "signers": [ACC]}  # other content: nothing is added
+    assert s.bind_draft("x", a, FDR) == s.draft_binding("x") == {"binding": a, "signers": [ACC, FDR]}
+    s.draft_binding("x")["binding"]["contentDigest"] = "c"
+    assert s.draft_binding("x")["binding"] == a
+
+
+# who can fix them, and the audit trail --------------------------------------------------------------------------
+
+def test_a_refused_signer_fixes_nothing():
+    w = World()
+    d = w.draft()
+    for call in (lambda: w.sign(d, "staff:nobody", "market_accountant"), lambda: w.sign(d, ACC, "founder"),
+                 lambda: w.sign(d, ACC, "market_accountant", mfa=w.mfa(ACC, ago=301)),
+                 lambda: w.pub.sign_off(d, role="founder", signer_id=FDR, mfa=w.mfa(FDR), signature={"format": "x"})):
+        with pytest.raises(PublishError):
+            call()
+    assert w.store.bindings == {} and w.audit.entries == {}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_all_three_steps_write_the_references_into_the_audit_trail(kind):
+    w = World()
+    d, r = w.publish(w.draft(**KINDS[kind]))
+    want = (KINDS[kind].get("review_ref"), EVIDENCE)
+    signs = [e for e in w.audit.entries.values() if e["action"] == "country_pack.sign_off"]
+    assert {(e["actor"]["subject"], e["role"]) for e in signs} == set(WHO.items()) and len(w.audit.entries) == 3
+    for e in signs:
+        assert references(e) == want and e["contentDigest"] == d.content_digest and e["version"] == "0.2.0"
+        assert e["statementDigest"] == d.statement_digest and e["stepUpRef"].startswith("stepup:")
+    assert references(w.audit.entries[r["auditId"]]) == want
+
+
+def test_a_sign_off_without_an_audit_entry_fixes_nothing_and_a_retry_is_one_entry():
+    w = World()
+    d = w.draft()
+    w.audit.fail = True
+    refused("PP-030", lambda: w.sign(d, ACC, "market_accountant"))
+    assert w.store.bindings == {}
+    w.audit.fail = False
+    w.sign(d, ACC, "market_accountant")
+    mfa = w.mfa(ACC)
+    w.now += 5
+    w.sign(d, ACC, "market_accountant", mfa=mfa)  # the answer was lost, the same step-up is sent again
+    assert len(w.audit.entries) == 1
+    w.sign(d, ACC, "market_accountant", mfa=w.mfa(ACC, n=2))
+    assert len(w.audit.entries) == 2
+
+
+# each step uses its own copy ------------------------------------------------------------------------------------
+
+def spoil(d):
+    d.files["pack.json"] = d.files["pack.json"].replace(b"half_even", b"half_down")
+    d.base_files.clear()
+    d.evidence_refs[0]["id"] = "evidence:other"
+
+
+@pytest.mark.parametrize("port,method", [("trusted", "accountant_name"), ("trusted", "founder_login"),
+                                         ("store", "get_request"), ("store", "draft_binding"), ("store", "latest_index"),
+                                         ("audit", "write")])
+def test_a_publication_takes_nothing_from_the_caller_after_the_check(port, method):
+    w = World()
+    d = w.draft()
+    sos, true = w.signed(d), copy.deepcopy(d)
+
+    def act():
+        spoil(d)
+        for s in sos:
+            s["signedAt"], s["mfa"]["assertionRef"] = "2020-01-01T00:00:00Z", "stepup:other"
+    signed = copy.deepcopy(sos)
+    during(getattr(w, port), method, act)
+    rec = w.pub.publish("req-1", d, sos, ACTOR)["record"]
+    assert rec["files"] == file_entries(true.files) and rec["evidenceRefs"] == EVIDENCE
+    assert rec["contentDigest"] == content_digest("SA", "sa", "0.2.0", true.files)
+    assert sorted(rec["signOffs"], key=lambda s: s["role"]) == sorted(signed, key=lambda s: s["role"])
+
+
+@pytest.mark.parametrize("port,method", [("trusted", "accountant_name"), ("store", "draft_binding"), ("audit", "write")])
+def test_a_sign_off_takes_nothing_from_the_caller_after_the_check(port, method):
+    w = World()
+    d = w.draft()
+    true = copy.deepcopy(d)
+    during(getattr(w, port), method, lambda: spoil(d))
+    w.sign(d, ACC, "market_accountant")
+    assert w.store.bindings[true.statement_digest]["binding"]["evidenceRefs"] == EVIDENCE
+    assert [e["evidenceRefs"] for e in w.audit.entries.values()] == [EVIDENCE]
+
+
+def test_the_checked_draft_shares_nothing_with_the_given_one():
+    w = World()
+    d = w.draft()
+    true, checked = copy.deepcopy(d), w.pub._recheck_draft(d)
+    spoil(d)
+    assert checked == true != d
+
+
+def test_a_change_takes_nothing_from_the_caller_after_the_check():
+    w = World()
+    w.publish()
+    w.publish(w.draft(base=w.last_files, version="0.3.0"), rid="req-2")
+    c = w.pub.propose_change(kind="withdrawal", country="SA", target={"version": "0.3.0"}, reason_ref="reason:1")
+    sos = [w.pub.sign_change(c, role=r, signer_id=s, mfa=w.mfa(s)) for s, r in WHO.items()]
+    signed = sorted(copy.deepcopy(sos), key=lambda s: s["role"])
+
+    def act():
+        c.target["version"] = "0.2.0"
+        sos[0]["signedAt"] = "2020-01-01T00:00:00Z"
+    during(w.store, "latest_index", act)
+    r = w.pub.apply_change("req-3", c, sos, ACTOR)
+    assert r["changeRecord"]["target"] == {"version": "0.3.0"} and r["changeRecord"]["signOffs"] == signed
+    assert [e["version"] for e in r["index"]["withdrawn"]] == ["0.3.0"]
+
+
+def test_a_change_list_with_yes_for_one_is_another_list():
+    """`1 == True` in Python; the bytes tell them apart."""
+    w = World()
+    d = w.draft(edits=[{"file": "pack.json", "path": "formats.places", "op": "set", "value": 1}])
+    listed = json.loads(canonical(list(d.changes)))
+    [k] = [k for k, v in listed[0].items() if v == 1]
+    listed[0][k] = True
+    assert digest(canonical(listed)) != d.diff_digest
+    refused("PP-020", lambda: w.sign(dataclasses.replace(d, changes=tuple(listed)), ACC, "market_accountant"))

@@ -101,6 +101,7 @@ Limits:
 - A company that got its first pin from a schedule is not in that schedule's list of moves. When the schedule is rolled back, this company stays on the version, and the roll-back ends `rollback_blocked` and names it (point 5).
 - A write that is already past its last check can still miss a change of the same moment: a first pin can land while a roll-back ends, and a draft pin while the company joins a rollout or gets a production row. The real stores (CMP-054) must make these checks part of the write. `ports.py` says which, at `put_schedule`, `commit_pin` and `put_row`.
 - The check of a company's own settings needs a public function in the partner's loader (CMP-044) and a stored source of those settings. Until both exist, only a fake answers, and the real adapter must refuse.
+- The evidence and the review reference of a pack version are fixed at its first sign-off, scheduled or urgent. The second sign-off and the publication find the same ones in the store or refuse, and all three steps write them into the audit trail. To correct a reference after the first sign-off takes a new version. The real store (CMP-054) writes them once and never changes or deletes them, also not after a withdrawal.
 
 ## Supersedes
 none. It adds to ADR-0071 section 3, ADR-0093 and ADR-0094.

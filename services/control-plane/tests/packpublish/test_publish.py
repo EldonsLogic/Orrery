@@ -15,6 +15,10 @@ def code(fn, *a, **k):
     return e.value.code
 
 
+def published(w):
+    return [e for e in w.audit.entries.values() if e["action"] == "country_pack.publish"]
+
+
 @pytest.mark.skipif(not HAVE_SCHEMA, reason="needs jsonschema and referencing: uv run --with jsonschema --with referencing")
 def test_schemas_checked():
     assert schema_errors("pin", {"v": 1}) != []  # the validator really runs, so [] elsewhere means valid
@@ -58,7 +62,7 @@ def test_same_person_both_roles_refused():
     forged[0]["signerId"] = FDR
     forged[0]["mfa"]["boundTo"]["signerId"] = FDR
     assert code(w.pub.publish, "r", d, forged, Actor(FDR, "tok:1")) == "PP-011"
-    assert w.store.indexes == {} and w.audit.entries == {}
+    assert w.store.indexes == {} and published(w) == []
 
 
 def test_accountant_not_on_roster_refused():
@@ -83,7 +87,7 @@ def test_production_without_signatures_refused():
     sos = w.signed(d)  # valid, then a signature stripped before publish
     del sos[1]["signerSignature"]
     assert code(w.pub.publish, "r", d, sos, Actor(FDR, "tok:1")) == "PP-014"
-    assert w.store.indexes == {} and w.audit.entries == {}
+    assert w.store.indexes == {} and published(w) == []
 
 
 def test_outside_production_publisher_key_alone_may_publish():
@@ -96,9 +100,10 @@ def test_audit_failure_refused_and_index_unchanged():
     w = World()
     _, first = w.publish()
     before = dict(w.store.indexes)
-    w.audit.fail = True
     d = w.draft(base=w.last_files, version="0.3.0")
-    assert code(w.pub.publish, "req-2", d, w.signed(d), Actor(FDR, "tok:1")) == "PP-030"
+    sos = w.signed(d)
+    w.audit.fail = True
+    assert code(w.pub.publish, "req-2", d, sos, Actor(FDR, "tok:1")) == "PP-030"
     assert w.store.indexes == before and len(w.store.records) == 1 and "req-2" not in w.store.requests
     w.audit.fail = False  # the same request id may be tried again once audit is back
     assert w.pub.publish("req-2", d, w.signed(d), Actor(FDR, "tok:1"))["index"]["indexSeq"] == 2

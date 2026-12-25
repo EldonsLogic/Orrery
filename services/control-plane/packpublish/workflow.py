@@ -70,6 +70,11 @@ def _change_statement(country, kind, target, reason_ref, base_index_digest) -> s
                              "reasonRef": reason_ref, "baseIndexDigest": base_index_digest}))
 
 
+def _references(d: Draft) -> dict:
+    """What the first sign-off fixes besides the statement: the references, with the content they belong to."""
+    return {"contentDigest": d.content_digest, "reviewRef": d.review_ref, "evidenceRefs": [dict(r) for r in d.evidence_refs]}
+
+
 def _t(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
@@ -166,22 +171,51 @@ class PackPublisher:
         return Draft(country, pack_id, ident["componentId"], version, ident["version"], base_cd, base_files, files,
                      changes, dd, cd, kind, review_ref, refs, stmt)
 
-    def _recheck_draft(self, d: Draft) -> None:
+    def _recheck_draft(self, d: Draft) -> Draft:
         """Make the draft again from its bytes, with every rule of `draft`. Anything else than the same draft is refused:
-        one that was changed, one that was put together by hand, or one whose product choices are listed otherwise now."""
+        one that was changed, one that was put together by hand, or one whose product choices are listed otherwise now.
+        Returns the draft made again. It shares nothing with the one that was given, and a step uses only this one."""
         try:
+            d = copy.deepcopy(d)
             again = self._build(d.base_files, d.files, d.version, d.change_kind, d.review_ref, list(d.evidence_refs))
             same = type(d) is Draft and again == d and digest(canonical(list(d.changes))) == again.diff_digest
         except Exception:
             raise PublishError("PP-020") from None
         _check(same and d.country in ("SA", "AE", "EG", "QA"), "PP-020")
+        return again
 
     # 2. sign-off --------------------------------------------------------------------------------------------
     @_closed
     def sign_off(self, draft: Draft, *, role: str, signer_id: str, mfa: dict, signature: dict | None = None) -> dict:
-        """One sign-off in the record's format. mfa: {assertionRef, method, authTime} from the step-up."""
-        self._recheck_draft(draft)
-        return self._signoff(draft, f"signoff:{draft.pack_id}:{draft.version}:{signer_id}", role, signer_id, mfa, signature)
+        """One sign-off in the record's format. mfa: {assertionRef, method, authTime} from the step-up. The first one
+        fixes the evidence and the review reference of the draft; to correct one after that takes a new version."""
+        draft = self._recheck_draft(draft)
+        so = self._signoff(draft, f"signoff:{draft.pack_id}:{draft.version}:{signer_id}", role, signer_id, mfa, signature)
+        self._bind_references(draft, so)
+        return so
+
+    def _bind_references(self, d: Draft, so: dict) -> None:
+        """Comes after every check of the sign-off, so a refused signer fixes nothing. Audit first, as in `publish`: an
+        entry can stand for a sign-off that the store then refused."""
+        want, sid = _references(d), so["signerId"]
+        held = _port("PP-031", self.store.draft_binding, d.statement_digest)
+        if held is not None:
+            self._check_binding(held, want, [])
+        entry = {"action": "country_pack.sign_off", "countryCode": d.country, "packId": d.pack_id, "version": d.version,
+                 "statementDigest": d.statement_digest, **want, "role": so["role"], "stepUpRef": so["mfa"]["assertionRef"],
+                 "actor": {"kind": "staff", "subject": sid}}
+        audit_id = "audit:" + _derive_id(digest(canonical(entry)), "signoff")  # without the time: a retry is one entry
+        _port("PP-030", self.audit.write, audit_id, {**entry, "at": so["signedAt"]})
+        self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want, sid), want, [sid])
+
+    @staticmethod
+    def _check_binding(held, want: dict, signers: list) -> None:
+        """`held` is what the store has for this draft: the same references, and each of `signers` on record."""
+        _check(held is not None, "PP-024")
+        _check(isinstance(held, dict) and set(held) == {"binding", "signers"} and isinstance(held["binding"], dict)
+               and isinstance(held["signers"], list) and all(isinstance(s, str) for s in held["signers"]), "PP-031")
+        _check(held["binding"] == want, "PP-023")
+        _check(set(signers) <= set(held["signers"]), "PP-024")
 
     def _signoff(self, d, ref: str, role: str, signer_id: str, mfa: dict, signature: dict | None) -> dict:
         """`d` is a Draft or a Change: both carry `country` and `statement_digest`."""
@@ -227,15 +261,23 @@ class PackPublisher:
     # 4. publish ---------------------------------------------------------------------------------------------
     @_closed
     def publish(self, request_id: str, draft: Draft, sign_offs: list, actor: Actor) -> dict:
-        """Returns {record, index, auditId, replayed}. Audit is written before the store changes (Q-656)."""
+        """Returns {record, index, auditId, replayed}. Audit is written before the store changes (Q-656). Both sign-offs
+        have to be on record in the store for exactly these references."""
         self._check_request_actor(request_id, actor)
-        fp = digest(canonical({"op": "publish", "statement": draft.statement_digest, "actor": [actor.subject, actor.token_id],
-                               "signOffs": list(sign_offs)}))
+        draft, sign_offs = copy.deepcopy((draft, sign_offs))  # one state for the request, the checks and the record
+        try:
+            references = digest(canonical(_references(draft)))
+        except Exception:
+            raise PublishError("PP-020") from None
+        fp = digest(canonical({"op": "publish", "statement": draft.statement_digest, "references": references,
+                               "actor": [actor.subject, actor.token_id], "signOffs": list(sign_offs)}))
         done = self._replay(request_id, fp)
         if done:
             return done
-        self._recheck_draft(draft)
+        draft = self._recheck_draft(draft)
         now = self._check_pair(draft, sign_offs, actor)
+        self._check_binding(_port("PP-031", self.store.draft_binding, draft.statement_digest), _references(draft),
+                            [s["signerId"] for s in sign_offs])
         raw = _port("PP-031", self.store.latest_index, draft.country)
         prev = json.loads(raw) if raw else None
         publish_id, audit_id = _derive_id(request_id, "publish"), "audit:" + _derive_id(request_id, "audit")
@@ -252,7 +294,7 @@ class PackPublisher:
             "signOffs": sorted((copy.deepcopy(s) for s in sign_offs), key=lambda s: s["role"]),
         }
         entry = {"action": "country_pack.publish", "at": record["publishedAt"], "countryCode": draft.country,
-                 "packId": draft.pack_id, "version": draft.version, "contentDigest": draft.content_digest,
+                 "packId": draft.pack_id, "version": draft.version, **_references(draft),
                  "publishId": publish_id, "indexSeq": index["indexSeq"],
                  "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}}
         _port("PP-030", self.audit.write, audit_id, entry)  # failure: refuse, index untouched
@@ -377,6 +419,7 @@ class PackPublisher:
         """Same two-person rule as a publish. Returns {changeRecord, index, auditId, replayed}; audit first."""
         self._check_request_actor(request_id, actor)
         _check(isinstance(change, Change), "PP-001")
+        change, sign_offs = copy.deepcopy((change, sign_offs))  # one state for the request, the checks and the record
         fp = digest(canonical({"op": "change", "statement": change.statement_digest,
                                "actor": [actor.subject, actor.token_id], "signOffs": list(sign_offs)}))
         done = self._replay(request_id, fp)

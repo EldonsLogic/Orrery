@@ -49,6 +49,7 @@ class FakeAuditStore:
 class FakePackStore:
     def __init__(self):
         self.indexes, self.records, self.requests, self.change_records = {}, {}, {}, {}
+        self.bindings = {}
 
     def latest_index(self, country):
         return self.indexes.get(country)
@@ -56,6 +57,15 @@ class FakePackStore:
     def get_request(self, request_id):
         r = self.requests.get(request_id)
         return None if r is None else (r[0], copy.deepcopy(r[1]))
+
+    def draft_binding(self, statement_digest):
+        return copy.deepcopy(self.bindings.get(statement_digest))
+
+    def bind_draft(self, statement_digest, binding, signer_id):
+        held = self.bindings.setdefault(statement_digest, {"binding": copy.deepcopy(binding), "signers": []})
+        if held["binding"] == binding and signer_id not in held["signers"]:
+            held["signers"].append(signer_id)
+        return copy.deepcopy(held)
 
     def commit_publish(self, country, expected_seq, record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)

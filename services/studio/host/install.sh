@@ -1,6 +1,6 @@
 #!/bin/sh
 # Sets up the judges' demo on a fresh Debian 13 server (WEB-062, RUNBOOK.md, B7 and B8). Safe to run again: it never formats a disk that holds anything,
-# and it does not restart the demo. Run it when no judge is at work: Debian may bring a newer Docker with it, and that restarts the demo.
+# and it restarts the front door but not the demo. Run it when no judge is at work: Debian may bring a newer Docker with it, and that restarts the demo.
 #   sudo sh install.sh ADDRESS END_DAY IMAGE
 set -eu
 cd "$(dirname "$0")"
@@ -40,7 +40,7 @@ chmod 700 /data
 put 700 demo-firewall /usr/local/sbin/demo-firewall
 put 700 demo-prepare /usr/local/sbin/demo-prepare
 put 700 demo-watch /usr/local/sbin/demo-watch
-for unit in demo.service demo-firewall.service demo-watch.service demo-watch.timer; do put 644 "$unit" "/etc/systemd/system/$unit"; done
+for unit in demo.service demo-firewall.service demo-watch.service demo-watch-failed.service demo-watch.timer; do put 644 "$unit" "/etc/systemd/system/$unit"; done
 put 644 nginx-restart.conf /etc/systemd/system/nginx.service.d/demo.conf
 put 644 apt-timer.conf /etc/systemd/system/apt-daily-upgrade.timer.d/demo.conf
 put 644 journald.conf /etc/systemd/journald.conf.d/demo.conf
@@ -66,11 +66,11 @@ DNS=$(sed -n 's/^nameserver \([0-9.]*\)$/\1/p' /etc/resolv.conf | head -1)
 sure=yes; [ -s "/etc/letsencrypt/live/$HOST/fullchain.pem" ] || sure=no
 { if [ $sure = yes ]; then cat nginx.conf; else sed '/^  # From here on/,$d' nginx.conf; echo "}"; fi; } | sed "s/__HOST__/$HOST/g; s/__DNS__/$DNS/" > /etc/nginx/demo.conf.new
 nginx -t -c /etc/nginx/demo.conf.new
-if cmp -s /etc/nginx/demo.conf.new /etc/nginx/nginx.conf && systemctl is-active -q nginx; then rm /etc/nginx/demo.conf.new; else
-  mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf
-  systemctl unmask nginx
-  systemctl enable nginx
-  systemctl restart nginx
-fi
+mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf
+# Each time, also with the same settings: an earlier run may have ended between these lines.
+systemctl unmask nginx
+systemctl enable nginx
+systemctl restart nginx
+systemctl is-active -q nginx || stop "the front door does not run. The reason: journalctl -u nginx"
 if [ $sure = no ]; then echo "NEXT: the certificate (runbook, B8). Then run this same line once more: it opens the front door."
 else echo "DONE. Start the demo with: systemctl restart demo"; fi

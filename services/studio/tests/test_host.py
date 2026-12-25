@@ -107,6 +107,27 @@ def test_the_front_door_takes_whole_requests_and_answers_to_one_name():
     assert slow["proxy_read_timeout"] > demo_ai.TIMEOUT_S + pace.LINE_SECONDS
 
 
+def test_how_long_and_how_often_a_visitor_may_ask():
+    numbers = dict(re.findall(r"^\s*(limit_req|limit_req_zone|client_header_timeout|client_body_timeout|send_timeout|keepalive_timeout|proxy_connect_timeout|reset_timedout_connection) (.*?);", FRONT.split("\nhttp {")[1], re.M))
+    assert numbers == {"limit_req_zone": "$binary_remote_addr zone=visitor:10m rate=60r/s", "limit_req": "zone=visitor burst=1200 nodelay", "client_header_timeout": "20s", "client_body_timeout": "30s",
+                       "send_timeout": "60s", "keepalive_timeout": "60s", "proxy_connect_timeout": "5s", "reset_timedout_connection": "on"}
+    assert re.findall(r"proxy_connect_timeout (\w+);", FRONT.split("\nhttp {")[0]) == ["10s"]  # the container's way out
+    assert re.findall(r"return 301 (\S+);", FRONT) == ["https://__HOST__$request_uri"]
+
+
+def test_the_server_keeps_its_files_logs_and_updates_as_written():
+    text = code("install.sh")
+    assert re.findall(r"^put (\d+) (demo-\w+) (\S+)$", text, re.M) == [("700", x, f"/usr/local/sbin/{x}") for x in ("demo-firewall", "demo-prepare", "demo-watch")]
+    assert "\nchmod 700 /data\n" in text and "/data ext4 discard,nofail,nodev,nosuid,noexec 0 2" in text
+    assert {"Storage=persistent", "MaxRetentionSec=14day", "MaxFileSec=1day", "SystemMaxUse=500M"} <= set(read("journald.conf").splitlines())
+    assert {'APT::Periodic::Update-Package-Lists "1";', 'APT::Periodic::Unattended-Upgrade "1";', 'Unattended-Upgrade::Automatic-Reboot "true";', 'Unattended-Upgrade::Automatic-Reboot-WithUsers "true";',
+            'Unattended-Upgrade::Automatic-Reboot-Time "23:45";'} <= set(read("apt.conf").splitlines()) and read("apt-timer.conf").splitlines()[-3:] == ["OnCalendar=", "OnCalendar=*-*-* 23:00 UTC", "RandomizedDelaySec=0"]
+    unit = read("demo-firewall.service").splitlines()
+    assert {"After=docker.service network-online.target", "Wants=docker.service network-online.target", "Before=nginx.service demo.service", "Restart=on-failure"} <= set(unit)
+    units = set(re.search(r"for unit in (.*?); do", text)[1].split())
+    assert units == {x.name for x in HOST.iterdir() if x.suffix in (".service", ".timer")}
+
+
 def test_one_visitor_cannot_fill_the_memory():
     """Each request under way may need 300 KB of nginx. HTTP/2 puts many on one connection, so connections alone would bound nothing."""
     at_once = {zone: int(most) for zone, most in re.findall(r"limit_conn (\w+) (\d+);", FRONT)}
@@ -144,7 +165,7 @@ class Server:
             (root / d).mkdir()
         self.calls.write_text("")
         (root / "etc/settings").write_text("DEMO_ORIGIN=https://demo.example.com\nDEMO_END_DAY=9999-12-31\nDEMO_IP_HEADER=X-Forwarded-For\n")
-        for name in ("docker", "iptables", "demo-firewall", "mountpoint", "systemctl", "sleep"):
+        for name in ("docker", "iptables", "sysctl", "demo-firewall", "mountpoint", "systemctl", "sleep"):
             self.program(name)
         # nft: loads what it is given, keeps the count in a file
         self.program("nft", f'''case "$*" in "-f -") cat > "{root}/rules"; sed -n 's/.* used \\([0-9]*\\) bytes.*/\\1/p' "{root}/rules" > "{root}/count" ;;
@@ -160,6 +181,11 @@ class Server:
         file = self.bin / name
         file.write_text(f'#!/bin/sh\necho "{name} $*" >> "{self.calls}"\n{does}\n')
         file.chmod(0o755)
+
+    def month(self, kept: str) -> None:
+        """What stands on the disk after a restart of the server: what was in memory is gone."""
+        (self.root / "lib/sent").write_text(kept)
+        (self.root / "run/demo/month").unlink(missing_ok=True)
 
     def run(self, name: str, *words):
         text = read(name)
@@ -213,6 +239,13 @@ def test_no_start_without_the_disk_the_firewall_or_a_secret(server, name, does):
     assert not server.env.exists() and not server.called("docker")
 
 
+@pytest.mark.parametrize("empty", ["DEMO_PASSCODE", "DEMO_SECRET", "DEMO_ALERT_URL", "ANTHROPIC_API_KEY"])
+def test_no_start_with_one_empty_secret(server, empty):
+    server.program("gcloud", f'case "$*" in *--secret={empty}\\ *) ;; *DEMO_ALERT_URL*) echo https://alert.example.com/x ;; *) echo value ;; esac')
+    ran = server.run("demo-prepare")
+    assert ran.returncode != 0 and f"the secret {empty} is empty" in ran.stderr and not server.env.exists() and not server.called("docker")
+
+
 def test_the_load_run_never_fetches_the_real_key(server):
     (server.root / "run/demo").mkdir()
     (server.root / "run/demo/load-run").touch()
@@ -228,8 +261,9 @@ def test_the_firewall_adds_each_rule_once_and_closes_the_metadata_address(server
     added = [x for x in server.called("iptables") if " -I " in x]
     assert len(added) == len(set(added)) == 3
     shut = [x for x in added if "-I DOCKER-USER " in x or "--uid-owner www-data" in x]
-    assert len(shut) == 2 and all("-d 169.254." in x and x.endswith("-j REJECT --reject-with tcp-reset") for x in shut)
+    assert len(shut) == 2 and all("-d 169.254." in x and " -p tcp ! --dport 53 " in x and x.endswith("-j REJECT --reject-with tcp-reset") for x in shut)
     assert sorted(re.findall(r"--connlimit-above (\d+) --connlimit-mask (\d+)", "\n".join(added))) == [("240", "32")]  # no total here: forged addresses would fill it (nginx.conf)
+    assert server.called("sysctl") == ["sysctl -qw net.netfilter.nf_conntrack_tcp_timeout_syn_recv=10"] * 2  # each start, also after a restart of the server
 
 
 def watched(server) -> None:
@@ -281,13 +315,13 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop; }', rules, re.S)
     out = [x.strip() for x in re.search(r"chain leaving \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
     assert out == ["type filter hook output priority 0; policy accept;", 'oifname { "lo", "demo0" } accept',  # what stays on the server
-                   'tcp sport { 80, 443 } ct status assured add @visitors { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
+                   'tcp sport { 80, 443 } ct status assured add @visitors { ip daddr quota over 400 mbytes } counter name "refused" drop',  # one visitor in 24 hours
                    "tcp sport { 80, 443 } goto monthly", 'meta skuid "www-data" goto monthly']  # all visitors, and what nginx sends for the container
     assert "set visitors { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }" in rules
     assert server.called("tc")[0] == "tc qdisc replace dev ens4 root tbf rate 100mbit burst 256kb latency 400ms"
     most = 200_000 * 1024 ** 2
     assert most < 200 * 1024 ** 3  # what the Standard tier gives free
-    state.write_text(f"{now} 0\n")
+    server.month(f"{now} 0\n")
     half, late = most // 2, most // 40 * 39
     assert [look(x) for x in (half - 1, half, half + 1, late - 1)] == [(half - 1, False, 0), (half, False, 1), (half + 1, False, 1), (late - 1, False, 1)]
     assert [look(x) for x in (late, most)] == [(late, True, 2), (most, True, 2)]
@@ -295,10 +329,8 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert "half of this month's traffic is used" in said[0] and "traffic is used up" in said[1]
     assert look(most, "open") == (0, False, 2)  # the administrator opens it
     assert look(late)[1:] == (True, 3)
-    state.write_text(f"2000-01 {most}\n")
+    server.month(f"2000-01 {most}\n")
     assert look(most) == (0, False, 3)  # a new month
-    server.program("nft", "exit 1")
-    assert server.run("demo-watch").returncode != 0
     assert "ExecStartPre=/usr/sbin/nft list quota inet demo sent" in read("nginx-restart.conf")  # no front door that nobody counts
 
 
@@ -312,7 +344,7 @@ def test_an_address_that_had_its_share_of_the_day_is_told_once(server):
         (server.root / "refused").write_text(str(refused))
         assert server.run("demo-watch").returncode == 0
         return len(sent(server))
-    assert [look(0), look(3), look(4), look(0)] == [0, 1, 1, 1] and "one address has had its 2,000 MB of today" in sent(server)[0]
+    assert [look(0), look(3), look(4), look(0)] == [0, 1, 1, 1] and "one address has had its 400 MB of today" in sent(server)[0]
     os.utime(told, (0, 0))  # more than a day ago
     assert [look(0), look(1)] == [1, 2]
 
@@ -325,14 +357,56 @@ def test_the_watch_asks_the_service_every_minute_so_that_it_deletes_what_is_old(
     assert [x.split()[-1] for x in server.called("curl")] == ["http://127.0.0.1:8080/healthz"]
 
 
-def test_a_message_that_cannot_be_sent_does_not_keep_old_words(server):
+def test_a_message_that_cannot_be_sent_keeps_nothing_else_from_being_done(server):
     watched(server)
     server.program("date", "echo 2027-01")
-    (server.root / "lib/sent").write_text("2027-01 0\n")
-    (server.root / "count").write_text(str(200_000 * 1024 ** 2))  # used up: the site closes, and the phone does not answer
+    server.month("2027-01 0\n")
+    (server.root / "count").write_text(str(200_000 * 1024 ** 2))  # used up, an address had its share, a disk is full, and the phone does not answer
+    (server.root / "refused").write_text("3")
+    server.program("df", 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/a 9 9 9 95%% /\\n"')
     server.program("curl", 'case "$*" in *healthz*) ;; *) exit 7 ;; esac')
-    assert server.run("demo-watch").returncode != 0 and (server.root / "lib/closed").exists()
-    assert "healthz" in server.called("curl")[0] and len(sent(server)) == 1
+    ran = server.run("demo-watch")
+    assert ran.returncode != 0 and (server.root / "lib/closed").exists() and "healthz" in server.called("curl")[0]
+    assert len(sent(server)) == 3 and all(f'the message "{x}" did not get out' in ran.stderr for x in ("traffic", "share", "disk"))
+    server.program("curl")  # it answers again: all three come, the one of the counter that starts anew each minute too
+    assert server.run("demo-watch").returncode == 0 and len(sent(server)) == 6
+    assert server.run("demo-watch").returncode == 0 and len(sent(server)) == 6
+
+
+def test_a_full_system_disk_does_not_keep_the_site_open_and_makes_no_new_month(server):
+    watched(server)
+    server.program("date", "echo 2027-02")
+    server.month("2027-01 7000\n")
+    most, count = 200_000 * 1024 ** 2, server.root / "count"
+    count.write_text("7000")
+    (server.root / "lib/sent.new").mkdir()  # nothing can be written there
+    assert server.run("demo-watch").returncode != 0 and count.read_text() == "0\n"  # the new month
+    count.write_text(str(most))
+    ran = server.run("demo-watch")
+    assert ran.returncode != 0 and "does not get onto the disk" in ran.stderr and (server.root / "lib/closed").exists() and count.read_text() == str(most)
+    assert "traffic is used up" in sent(server)[-1]
+
+
+@pytest.mark.parametrize("name, does, says", [("nft", "exit 1", "nobody counts the traffic"), ("df", "exit 1", "the disks cannot be read"), ("curl", 'case "$*" in *healthz*) ;; *) exit 7 ;; esac', "did not get out")])
+def test_the_watch_does_not_fail_in_silence(server, name, does, says):
+    watched(server)
+    server.program("date", "echo 2027-01")
+    server.month("2027-01 0\n")
+    (server.root / "count").write_text(str(200_000 * 1024 ** 2))
+    server.program(name, does)
+    ran = server.run("demo-watch")
+    assert ran.returncode != 0 and says in ran.stderr
+    assert "\nOnFailure=demo-watch-failed.service\n" in read("demo-watch.service") and "\nExecStart=/usr/local/sbin/demo-watch failed\n" in read("demo-watch-failed.service")
+    assert all("\nTimeoutStartSec=90\n" in read(f"{x}.service") for x in ("demo-watch", "demo-watch-failed"))  # one that hangs fails too
+    server.program("curl")
+    before = len(sent(server))
+    assert server.run("demo-watch", "failed").returncode == server.run("demo-watch", "failed").returncode == 0
+    assert len(sent(server)) == before + 1 and "the watch of the server does not work" in sent(server)[-1]
+    os.utime(server.root / "run/demo/told-watch", (0, 0))  # more than an hour ago
+    assert server.run("demo-watch", "failed").returncode == 0 and len(sent(server)) == before + 2
+    server.program("curl", "exit 7")
+    os.utime(server.root / "run/demo/told-watch", (0, 0))
+    assert server.run("demo-watch", "failed").returncode == server.run("demo-watch", "test").returncode == 1
 
 
 def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
@@ -345,7 +419,7 @@ def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
     ran = server.run("demo-watch", "close")
     assert ran.returncode == 0 and ran.stdout.startswith("CLOSED") and order_of(server) == ["systemctl stop demo"]  # the door first, then the container
     for kept in (f"{now} 7000\n", "2000-01 7000\n"):  # every minute, and on the first of a month
-        (server.root / "lib/sent").write_text(kept)
+        server.month(kept)
         assert server.run("demo-watch").returncode == 0 and closed.exists()
     server.program("curl", "exit 7")
     ran = server.run("demo-watch", "open")
@@ -359,8 +433,13 @@ def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
 
 
 def test_a_closed_site_says_so_in_both_languages():
-    said = re.search(r"if \(-f /var/lib/demo/closed\) {\s+return 503 '(.*?)';\s+}", FRONT, re.S)[1]
+    assert "if (-f /var/lib/demo/closed) { return 503; }" in FRONT and "error_page 503 @closed;" in FRONT and "error_page 429 500 502 504 @busy;" in FRONT
+    own = {name: (re.findall(r'add_header (\S+) .* always;', body), said) for name, body, said in re.findall(r"location (@\w+) \{(.*?)return \d+ '(.*?)';\s+\}", FRONT, re.S)}
+    assert set(own) == {"@closed", "@busy"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
+    said = own["@closed"][1]
     ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
+    busy = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["busy"]
+    assert re.findall(r"<p (.*?)>(.*?)</p>", own["@busy"][1]) == [('lang="en"', busy["en"]), ('lang="ar" dir="rtl"', busy["ar"])]
     assert re.findall(r"<p (.*?)>(.*?)</p>", said) == [('lang="en"', "This demo is closed for now. Write to hello@seshna.com."),
                                                       ('lang="ar" dir="rtl"', "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.")]
     said = re.findall(r">([^<]+)</p>", said)
@@ -391,17 +470,17 @@ def test_no_other_page_stands_open_before_the_certificate_is_there():
     assert "location /.well-known/acme-challenge/" in first[0] and "ssl_reject_handshake on;" in first[0] and not re.search(r"ssl_certificate|http://127", first[0])
 
 
-@pytest.mark.parametrize("same, runs, starts, done", [(True, True, True, True), (True, False, True, True), (True, False, False, False), (False, True, True, True), (False, True, False, False)])
-def test_install_says_done_only_with_a_front_door_that_stands(server, same, runs, starts, done):
-    """Also when an earlier run ended between the new settings and the start of nginx."""
-    end = re.search(r"^if cmp -s .*", read("install.sh"), re.M | re.S)[0].replace("/etc/nginx", str(server.root))
+@pytest.mark.parametrize("starts, stands, done", [(True, True, True), (False, False, False), (True, False, False)])
+@pytest.mark.parametrize("before", ["new", "old"])
+def test_install_says_done_only_with_a_front_door_that_stands(server, before, starts, stands, done):
+    """It starts nginx anew each time, also with the same settings: an earlier run may have ended between the new settings and that start."""
+    end = re.search(r"^mv /etc/nginx/demo.conf.new .*", read("install.sh"), re.M | re.S)[0].replace("/etc/nginx", str(server.root))
     (server.root / "demo.conf.new").write_text("new")
-    (server.root / "nginx.conf").write_text("new" if same else "old")
-    server.program("systemctl", f'case "$1" in is-active) {"true" if runs else "false"} ;; restart) {"true" if starts else "false"} ;; esac')
-    ran = subprocess.run(["sh", "-eu", "-c", "sure=yes\n" + end], env={"PATH": f"{server.bin}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+    (server.root / "nginx.conf").write_text(before)
+    server.program("systemctl", f'case "$1" in is-active) {"true" if stands else "false"} ;; restart) {"true" if starts else "false"} ;; esac')
+    ran = subprocess.run(["sh", "-eu", "-c", 'stop() { echo "STOP: $1" >&2; exit 1; }\nsure=yes\n' + end], env={"PATH": f"{server.bin}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
     assert (ran.returncode == 0, ran.stdout.startswith("DONE")) == (done, done)
-    began = [x.split()[1] for x in server.called("systemctl") if "is-active" not in x]
-    assert began == ([] if same and runs else ["unmask", "enable", "restart"]) and (server.root / "nginx.conf").read_text() == "new"
+    assert [x.split()[1] for x in server.called("systemctl")] == ["unmask", "enable", "restart", "is-active"][:4 if starts else 3] and (server.root / "nginx.conf").read_text() == "new"
 
 
 def test_install_formats_only_an_empty_disk():
@@ -413,7 +492,7 @@ def test_install_formats_only_an_empty_disk():
 def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
     text = read("RUNBOOK.md")
     table = [x for row in re.findall(r"^\| (`.*?) \|", text, re.M) for x in re.findall(r"`([^`]+)`", row)]
-    here = {f.name for f in HOST.iterdir() if f.is_file()} - {"RUNBOOK.md", "try_on_linux.sh", "try_parts.py", "demo-firewall.service", "demo-watch.service", "demo-watch.timer"}
+    here = {f.name for f in HOST.iterdir() if f.is_file()} - {"RUNBOOK.md", "try_on_linux.sh", "try_parts.py", "demo-firewall.service", "demo-watch.service", "demo-watch-failed.service", "demo-watch.timer"}
     assert set(table) == here
     blocks = re.findall(r"```bash\n(.*?)```", text, re.S)
     assert len(blocks) > 20

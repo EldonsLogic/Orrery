@@ -23,7 +23,7 @@ After a minute at most it says `CLOSED`. Open the demo on your phone: it must sa
 | The AI key | https://platform.claude.com/keys/api-keys > the key of the demo > **Disable**. Nobody can use it from then on | A4 |
 | The passcode | here: the new one in Secret Manager, then step 3. Every judge has to sign in again | A8; tell it to the judges |
 | The address of the messages | https://api.slack.com/apps > the app > **Incoming Webhooks** > remove the address | A5 |
-| Somebody was on the server or in the program | all three above, and `DEMO_SECRET` with its line in B5. It ends every session and approval | open only when it is clear what happened |
+| Somebody was on the server or in the program | all three above, and `DEMO_SECRET` with its line in B5. It ends every session and approval. And the line of step 1 once more, with `sudo systemctl disable demo` between the quotation marks, so that a restart at night does not start the program again behind the closed door | open only when it is clear what happened. First the same line with `sudo systemctl enable demo` |
 
 **3. Open again,** on Eldon's word. The same black window:
 
@@ -41,7 +41,7 @@ It takes up to three minutes, starts the demo with the newest values of Secret M
 
 Plan row WEB-062, [ADR-0141](../../../docs/decisions/ADR-0141-online-judge-demo.md) (item 10: one small container in Frankfurt). Internal. The host is Google Cloud in Frankfurt (Eldon, 2026-12-25). What the service itself needs stands in [the README of the studio](../README.md), "Online judge demo".
 
-**Do not start before** the demo's code is on `main` and its security review has passed, and put the demo online only on Eldon's word on the day (ADR-0141).
+**Do not start before** the security review of the demo's code has passed. The code is on `main`, or, if `main` does not hold all parts in time, on the demo branch `web-062-online-service` (#950; Eldon, 2026-12-25). Put the demo online only on Eldon's word on the day (ADR-0141).
 
 **What is tried and what is not.** [`try_on_linux.sh`](try_on_linux.sh) runs the files of this folder on a real Debian 13 machine on GitHub: marked **[tried]** here. Every command that needs Google runs for the first time when you do it: marked **[first time]**. The last part says what only the real server can show. Web pages named here were read on 2026-12-25.
 
@@ -53,7 +53,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 | `nginx.conf` | the front door: https, whole requests, limits, no list of visitors; and the container's way out |
 | `demo-firewall` | lets the container out to two names and nowhere else; caps connections, one visitor's traffic of a day and all traffic of a month |
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
-| `demo-watch` | every minute: messages to Eldon's phone; closes the site when the month's traffic is used up; closes and opens it by hand |
+| `demo-watch` | every minute: messages to Eldon's phone; closes the site when the month's traffic is used up; closes and opens it by hand. When it goes wrong itself, `demo-watch-failed.service` says so |
 | `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies and starts only while the traffic is counted |
 | `end.sh` | part E, in Cloud Shell: deletes the server, the backups and the rest, in the demo's own project only |
 | `check_front.py`, `check_way_out.py` | check the front door from outside, and from inside the container what it can reach |
@@ -62,7 +62,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 
 ## A. What people do by hand
 
-**Nothing is created, the project included, before the partner has agreed the price.** The demo gets a project of its own in the company's account at Google Cloud, which is on the partner's side. The partner does P1 to P5 once. Eldon does A1 to A9; the text says when it is Eldon's turn. Part B runs with Eldon's sign-in.
+**Nothing is created, the project included, before the partner has agreed the price.** What was agreed stands in #950 (2026-12-25: up to 60 USD a month). The demo gets a project of its own in the company's account at Google Cloud, which is on the partner's side. The partner does P1 to P5 once. Eldon does A1 to A9; the text says when it is Eldon's turn. Part B runs with Eldon's sign-in.
 
 **Never into a chat, a mail, a screenshot or the vault:** the passcode, the AI key, the alert address, a Google password, sign-in codes, card numbers. **Fine to share:** the project ID, the demo's address on the internet, the server's IP number, everything part B prints.
 
@@ -82,7 +82,9 @@ These steps need rights on the company's account that an owner of one project do
 
 A Google address inside the company's domain for Eldon makes both unnecessary.
 
-**P5. Who may look.** Every **Owner** can read the secrets, also those who have the role from above, from the organisation or a folder; **IAM** shows them too. Leave only the people whom both founders want there. Look for more roles: **Compute Admin**, **Compute Editor**, **Compute Instance Admin** (both of them) and **Compute OS Admin Login** let somebody sign in to the server as administrator (`compute.instances.osAdminLogin`, https://docs.cloud.google.com/iam/docs/roles-permissions/compute). Together with the right to use Google's tunnel and to act as the server's account (https://docs.cloud.google.com/compute/docs/oslogin/set-up-oslogin), such a person reads the secrets there.
+**P5. Who may look.** Every **Owner** can read the secrets, also those who have the role from above, from the organisation or a folder; **IAM** shows them too. Leave only the people whom both founders want there. Look for more roles: **Compute Admin**, **Compute Editor**, **Compute Instance Admin** (both of them) and **Compute OS Admin Login** let somebody sign in to the server as administrator (`compute.instances.osAdminLogin`, https://docs.cloud.google.com/iam/docs/roles-permissions/compute). Together with the right to use Google's tunnel and to act as the server's account (https://docs.cloud.google.com/compute/docs/oslogin/set-up-oslogin), such a person reads the secrets there. Google's page names several more roles with that right.
+
+Whoever runs the server without being Owner needs three roles in this project: **Compute OS Admin Login**, **IAP-secured Tunnel User**, and **Service Account User** on `demo-vm`. An Owner has all of it (https://docs.cloud.google.com/iam/docs/roles-permissions/compute, https://docs.cloud.google.com/iam/docs/roles-permissions/iap).
 
 ### Eldon
 
@@ -90,7 +92,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 **A1. Your sign-in.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then https://console.cloud.google.com, sign in, read and accept Google's terms yourself, and choose the project `demo` at the top. You open no account of your own and type no card.
 
-**A2. Lower the quotas.** After P2, because an account on the trial can't change them here. They are Google's own upper limits for the project, so a mistake can't start more or bigger machines. An owner can raise them again, so they don't stop somebody who has an owner's sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
+**A2. Lower the quotas.** Right after P2, because an account on the trial can't change them here. P2 comes shortly before the trial ends, so part B does not wait for this step. They are Google's own upper limits for the project, so a mistake can't start more or bigger machines. An owner can raise them again, so they don't stop somebody who has an owner's sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
 
 | Quota | New value |
 |---|---|
@@ -250,7 +252,13 @@ git archive --format=tar.gz -o ~/Desktop/demo-src.tgz "$COMMIT" contracts servic
 shasum -a 256 ~/Desktop/demo-src.tgz
 ```
 
-It must say `is on main`. In Cloud Shell: three dots > **Upload** > `demo-src.tgz`. Then:
+It must say `is on main`. When the demo starts from the demo branch, the second line is this one, and `COMMIT` is the commit whose security review has passed:
+
+```bash
+git fetch origin web-062-online-service && git merge-base --is-ancestor "$COMMIT" FETCH_HEAD && echo "is on the demo branch"
+```
+
+In Cloud Shell: three dots > **Upload** > `demo-src.tgz`. Then:
 
 ```bash
 . ~/demo.env
@@ -372,10 +380,10 @@ What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an 
 | Code, and what the server had of the EPYC 7763 | First look at the company, worst (20 allowed, C4 wants 15) | Approve the plan, worst (10 allowed, C4 wants 7) | Judges at the end |
 |---|---|---|---|
 | without #1093, 4 cores, two runs | 31.2 and 31.5 s | 13.8 and 14.0 s | 0 of 10 |
-| with #1093, 4 cores, 18 runs on three machines | 11.8 to 17.4 s | 3.5 to 5.9 s | 10 of 10 each time |
-| with #1093, one core, 18 runs on the same three | 9.6 to 13.8 s | 2.9 to 4.7 s | 10 of 10 each time |
+| with #1093, 4 cores, 30 runs on five machines | 11.8 to 17.4 s | 3.4 to 6.4 s | 10 of 10 each time |
+| with #1093, one core, 30 runs on the same five | 9.6 to 13.8 s | 2.9 to 4.7 s | 10 of 10 each time |
 
-#1093 is the change that makes ten judges at once possible. **Without it no judge gets the address.** With it `t2d-standard-1` looks fast enough, with little room: 1.2 seconds in the slowest run on one core. With one core for the server, the judges' own work was done by three other cores, as it will be on the judges' computers. With 4 cores both shared them, and four of those 18 runs took longer than the 15 seconds that C4 wants. Half of the runs came from one address, half from ten. The test machine is a virtual one inside another, and its kernel could use the other cores too, so these numbers do not replace the three runs above. Runs: https://github.com/EldonsLogic/Orrery/actions/runs/51809959676 and https://github.com/EldonsLogic/Orrery/actions/runs/51813538064.
+#1093 is the change that makes ten judges at once possible. **Without it no judge gets the address.** With it `t2d-standard-1` looks fast enough, with little room: 1.2 seconds in the slowest run on one core. With one core for the server, the judges' own work was done by three other cores, as it will be on the judges' computers. With 4 cores both shared them, and five of those 30 runs took longer than the 15 seconds that C4 wants. Half of the runs came from one address, half from ten. The test machine is a virtual one inside another, and its kernel could use the other cores too, so these numbers do not replace the three runs above. Runs: https://github.com/EldonsLogic/Orrery/actions/runs/51809959676, https://github.com/EldonsLogic/Orrery/actions/runs/51813538064 and https://github.com/EldonsLogic/Orrery/actions/runs/51815696598.
 
 `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
 
@@ -407,6 +415,12 @@ Then in Cloud Shell. Both must fail:
 curl -m 5 "http://$IP:8080/healthz"; nc -zvw 5 "$IP" 22
 ```
 
+On the server. It must print nothing: the server has no IPv6 address. The share of one address counts IPv4 only:
+
+```bash
+ip -6 addr show scope global
+```
+
 The checks of C5 and C6 type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. On the server, `systemctl restart demo` clears the count.
 
 **C7. The messages to the phone, "Stop now", and the cap on traffic.** Eldon's phone shows two test messages, one from the server and one from inside the demo:
@@ -414,6 +428,12 @@ The checks of C5 and C6 type wrong passcodes on purpose. For 15 minutes afterwar
 ```bash
 demo-watch test
 docker exec demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('a test from inside the demo')"
+```
+
+Then a third one, that the watch does not work as it should. The first two commands take its count away and let it look, so an error in this window is right; the third gives the count back:
+
+```bash
+nft delete table inet demo; systemctl start demo-watch; systemctl restart demo-firewall
 ```
 
 Then steps 1 and 3 of "Stop now", exactly as they stand there, by everybody who may have to close the demo one day, each with their own sign-in. Then let the server believe that the month is nearly used up:
@@ -481,17 +501,21 @@ Do planned work when no judge is there. **Any restart** means up to three minute
 ```bash
 sudo cp /etc/demo/image /etc/demo/image.before
 sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD NEW_IMAGE_WITH_SHA256
+sudo nft delete table inet demo; sudo systemctl restart demo-firewall
 sudo systemctl restart demo
 ```
 
-Then C1, C2 and one walk through the pages.
+The third line brings in new rules of `demo-firewall`: those that stand already are left as they are. A new number for connections (`connlimit`) comes in with a restart of the server. Then C1, C2 and one walk through the pages.
+
+**Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950).
 
 **What limits the cost.** The budget of P3 only writes mails. These do limit it:
 - **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.
-- **Traffic: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends to visitors and what it passes on for the container, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier; Google's own number may be a little higher. At half of it Eldon's phone gets a message. Shortly before the end the site closes with one sentence, "This demo is closed for now", and the phone gets another. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
+- **Traffic: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends to visitors and what it passes on for the container, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier; Google's own number may be a little higher. At half of it Eldon's phone gets a message. Shortly before the end the site closes, and the phone gets another. Judges then see "This demo is closed for now" in English and Arabic, with the address to write to, on every page that they open or load again; in a page that is open already, the next thing they do fails with an error. What they wrote and approved stays. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
   - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
-  - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again, so from then on traffic can cost money.
-  - One visitor's address gets 2,000 MB in 24 hours, so nobody uses up the month alone. In the try, ten whole visits from one address took 4 MB, and the files of the sign-in page for ten browsers that had none of them 12 MB.
+  - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again. From then on traffic can cost money, about 17 USD for the next 200 GiB (0.085 USD a GiB: https://cloud.google.com/vpc/network-pricing), and the count stops it there once more.
+  - One visitor's address gets 400 MB in 24 hours, so nobody uses up the month alone. Ten judges in one office fit into it on a very busy day: each comes four times with an empty browser, opens 100 pages with the data of the whole practice company, loads 20 of them anew and leaves the test phone open day and night. The try measures that day: about DAYMB MB. Ten normal visits take 4 MB, and the files of the sign-in page for ten empty browsers 12 MB.
+  - **What is left:** strangers with very many addresses can use up the month together, because the sign-in page needs no passcode. It costs nothing, the site closes, and Eldon decides whether it opens again.
   - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
 - **A program of somebody else inside the container** changes none of this. It has no way out but the two names, all it sends counts into the same 200,000 MB, and it cannot reach the server's rights at Google.
 - **More or bigger machines by mistake:** the quotas of A2.
@@ -500,7 +524,7 @@ Then C1, C2 and one walk through the pages.
 - **What none of this stops** is somebody with the sign-in of an owner. That is why A1 asks for 2-Step Verification.
 - **The last stop** is the partner's: taking the project off the billing account stops everything at once, and what is on the server may be lost.
 
-**One visitor** loads too much or does harm. When an address has had its 2,000 MB, Eldon's phone gets a message and that address gets no page until a day has gone by since its first visit. On the server, after `sudo -i`:
+**One visitor** loads too much or does harm. When an address has had its 400 MB, Eldon's phone gets a message and that address gets no page until a day has gone by since its first visit: the browser says that the site does not answer. On the server, after `sudo -i`:
 
 ```bash
 nft list set inet demo visitors | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
@@ -532,6 +556,8 @@ These addresses are in memory only, for a day. Write them down nowhere.
 **A new setting or secret.** The end day: run `install.sh` with the new one. A secret: add a new version in Secret Manager. Then `systemctl restart demo`. A new passcode signs everybody out. To go on after the end day, set a later one, and look at the expiry of the AI key.
 
 **The server restarts during the judging.** Nothing to do: everything starts by itself. Google moves or restarts the server when its hardware fails. Security updates come at 23:00 UTC (03:00 in Dubai), and a restart at 23:45 UTC only if one is needed. An update of Docker itself restarts the demo at 23:00.
+
+**"The watch of the server does not work as it should" arrives.** The kernel still stops the traffic at the cap, but the closing page, the messages or the deletion of old words may be missing. The reason: `journalctl -u demo-watch -o cat | tail`. `nobody counts the traffic`: `systemctl restart demo-firewall`. `did not get out`: the address of A5, or the service behind it. `the count does not get onto the disk`: "A disk is full" below. It comes once an hour as long as it is so. When no message gets out at all, only that log says it; that the demo itself is down, the mail of A7 says from outside.
 
 **"The demo is down" arrives.** On the server: `systemctl status demo nginx`, `journalctl -u demo -o cat | tail -30`. Then `systemctl restart demo`. A setting that is wrong is named in the log. When Google does not answer, the start tries again every 15 seconds.
 
@@ -588,7 +614,7 @@ sh ~/demo-src/services/studio/host/end.sh backups
 sh ~/demo-src/services/studio/host/end.sh rest
 ```
 
-Each of the three shows the project and what is in it, and deletes only after you have typed the project's ID. It stops with `STOP`, and nothing is deleted, when `~/demo.env` names no project or one that is not the demo's: only the demo's project has the server's helper of B2. Each must end with `DONE`. After `NOT DONE`, or when it ends in the middle, send the same line again. [the script: tried against stand-ins for Google's answers]
+Each of the three shows the project and what is in it, and deletes only after you have typed the project's ID. It stops with `STOP`, and nothing is deleted, when `~/demo.env` names no project or one that is not the demo's: only the demo's project has the server's helper of B2. Each must end with `DONE`. After `NOT DONE`, or when it ends in the middle, send the same line again. Is `~/demo.env` or `~/demo-src` no longer in Cloud Shell, make them again as in B1 and B6 first. [the script: tried against stand-ins for Google's answers]
 
 **Why not only the last command:** a deleted project can be brought back for 30 days (https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects), with the judges' words in it. After steps 3 and 4 nothing of theirs is in it. Google itself says that traces in its own systems are gone after about 180 days at the latest (https://docs.cloud.google.com/docs/security/deletion).
 
@@ -598,14 +624,14 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 ## What was proved, and what only the real server can show
 
-**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. The try shows that no other user of the server can open any of them. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
+**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. The try shows that no other user of the server can open any of them. So on the server nobody shows the whole answer of `docker inspect demo`, neither a person nor an AI tool: ask for one thing with `--format`, for example `docker inspect --format '{{.State.Status}}' demo`. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
 
-**What somebody could still do** from outside: keep judges out. Somebody who can forge the address of a judge's network, and knows it, fills the 240 connections of that address with requests that nobody finishes; with enough computers of their own they fill all places. That costs nothing and harms no data, and it ends when they stop.
+**What somebody could still do** from outside: keep new visitors out for a while. Requests for a connection that nobody finishes take no place in the front door, count for no other address and are forgotten after seconds. That makes such an attack harder, and it does not end it: somebody who sends them in the name of a judge's own address, or more of them than the server's line carries, keeps new connections out as long as it lasts. Judges who are connected go on in the first case. It costs nothing and harms no data. Whether Google lets such requests through at all is UNVERIFIED.
 
 **What somebody could still do** who got a program of theirs to run in the container: read what judges wrote and the four secrets; show judges false pages; use the AI key up to its monthly limit (A4), until it is disabled; hand data out through the front door, or through the two hosts that are open to an account of their own there; use up the month's traffic, so that the site closes. They could not reach any other host, the server's administration or its rights at Google.
 
-**The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. Google keeps for 400 days who of us changed what in the project.
+**The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. The kernel holds it in memory for up to 24 hours, beside what that address has got (part D, "One visitor"). Google keeps for 400 days who of us changed what in the project.
 
-**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
+**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

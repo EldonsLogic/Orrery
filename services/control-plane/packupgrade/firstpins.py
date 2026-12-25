@@ -3,7 +3,7 @@
 A signed first version is the one the market's accountant approved in a schedule, never a caller's choice and never the
 newest one; without one the call is refused. A repo pin names one draft pack that ships with the code, for sandbox and
 test companies only. Both are written by the pin registry (`pinregistry.py`), with its audit entry and its one atomic
-write. Callers: the scheduler service or a founder."""
+write. Callers: the scheduler service or a founder for a signed version, a founder alone for a draft."""
 from __future__ import annotations
 
 from packpublish.canon import canonical, digest
@@ -106,15 +106,17 @@ class FirstPins:
 
     def repo_pin(self, request_id, *, tenant_id, country, version, approval, actor) -> dict:
         """Pin a sandbox or test company to one named draft pack that ships with the code (contract assumption 8):
-        approval exactly `repoDraft`, no accountant and no signed-store checks. The version is never picked here, and
-        one that the code does not hold is refused. A company with a production row in any market, or already on a
-        signed pin here, never gets one. A company on the list of the market's open schedule is refused too: it would
-        vanish from that rollout and hold the whole market. Both are read again just before the write."""
+        approval exactly `repoDraft`, no accountant and no signed-store checks. Founders only, never a service. The
+        version is never picked here, and one that the code does not hold is refused. A company with a production row in
+        any market, or already on a signed pin here, never gets one. A company on the list of the market's open schedule
+        is refused too: it would vanish from that rollout and hold the whole market. Both are read again just before the
+        write."""
         row = None
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and _full(SEMVER_RE, version), "input_invalid")
             changed_by = self.reg._actor(actor)
+            _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
             _need(isinstance(approval, dict) and set(approval) == {"kind", "ref"} and approval["kind"] == "repo_draft"
                   and _full(REF_RE, approval["ref"]), "approval_invalid")
             fp = digest(canonical({"op": "repo_pin", "tenantId": tenant_id, "countryCode": country,

@@ -5,7 +5,7 @@ import copy
 import pytest
 
 from packupgrade import approval_statement
-from pu_support import ACC, D2, D3, FDR, OTHER, PACKS, T0, pack, stamp
+from pu_support import ACC, D2, D3, FDR, HOUR, OTHER, PACKS, T0, pack, stamp
 from test_pinregistry import BOUNDARY, FOUNDER, PID, SCHED, SVC, WINDOWS, Reg, _wired, idx, refused
 
 BAD_POLICY = {
@@ -226,6 +226,80 @@ def test_a_genuine_approval_for_something_else_moves_nothing(r, other):
     refused(r.up("req:up-1", change=lambda s: signed_for(r, s, **other)), "approval_not_bound", True)
     nothing_written(r, before)
     assert r.up("req:up-1", change=lambda s: signed_for(r, s))["status"] == "moved"
+
+
+# --- the cohort and the window that the accountant approved ---------------------------------------------------------
+
+DAY = 24 * HOUR
+WHEN = {
+    "the last second before the canary window": ("tenant-c1", -HOUR - 1, "window_not_open"),
+    "the start of the canary window": ("tenant-c1", -HOUR, None),
+    "the last second of the canary window": ("tenant-c1", DAY - 1, None),
+    "the end of the canary window": ("tenant-c1", DAY, "window_ended"),
+    "a general company in the canary window": ("tenant-g1", 0, "window_not_open"),
+    "the start of the general window": ("tenant-g1", 4 * DAY, None),
+    "the end of the general window": ("tenant-g1", 5 * DAY, "window_ended"),
+}
+
+
+@pytest.mark.parametrize("name", WHEN)
+def test_a_forward_move_needs_the_open_window_of_the_companys_own_cohort(r, name):
+    tenant, seconds, code = WHEN[name]
+    r.now, before = T0 + seconds, world(r)
+    out = r.up("req:up-1", tenant=tenant)
+    if code is None:
+        assert out["status"] == "moved"
+    else:
+        refused(out, code, code == "window_ended")  # a window opens later, a closed one never opens again
+        nothing_written(r, before)
+
+
+def test_the_registry_row_names_the_cohort_and_not_the_schedule_record(r):
+    before = world(r)
+    refused(r.up("req:up-1", tenant="tenant-g1", change=lambda s: s["moves"]["tenant-g1"].update(cohort="canary")),
+            "window_not_open", False)
+    nothing_written(r, before)
+
+
+def test_a_schedule_without_the_companys_cohort_moves_nothing(r):
+    r.now, before = T0 + 4 * DAY, world(r)
+    refused(r.up("req:up-1", tenant="tenant-g1", change=lambda s: signed_for(r, s, cohorts=WINDOWS[:1])),
+            "approval_not_bound", True)
+    nothing_written(r, before)
+
+
+def test_a_window_that_ends_during_the_audit_write_stops_the_move(r):
+    real = r.audit.write
+
+    def slow(audit_id, entry):
+        real(audit_id, entry)
+        r.now = T0 + DAY
+    r.audit.write = slow
+    refused(r.up("req:up-1"), "window_ended", True)
+    assert r.pin()["version"] == "0.2.0" and [e["phase"] for e in list(r.audit.entries.values())[-2:]] == [
+        "intent", "aborted"]
+
+
+def test_a_move_that_landed_is_still_answered_after_its_window(r):
+    out = r.up("req:up-1")
+    r.now = T0 + DAY
+    assert r.up("req:up-1") == out and r.store.commits == 1
+
+
+def test_a_call_that_arrives_after_the_window_moves_nothing_and_holds_the_schedule():
+    w, r = _wired()
+    sid = w.create()["schedule"]["id"]
+    w.at(2.9)
+    real = r.reg.check_upgrade
+
+    def late(*a, **k):
+        w.at(3)
+        return real(*a, **k)
+    r.reg.check_upgrade = late
+    s = w.advance(sid)["schedule"]
+    m = s["moves"]["tenant-c1"]
+    assert (s["state"], s["holdReason"], m["status"], m["refusalCode"]) == ("held", "move_failed", "failed", "window_ended")
+    assert m["permanent"] is True and r.pin()["version"] == "0.2.0"
 
 
 def test_an_accountant_who_is_also_a_founder_approves_nothing(r):

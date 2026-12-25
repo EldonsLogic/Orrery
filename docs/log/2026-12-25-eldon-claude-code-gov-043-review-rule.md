@@ -11,17 +11,24 @@ ADR-0164 written: the new rule for merging Tier 3 changes that both founders acc
 ## Brief
 Written by Eldon's coordinator session. Author model: Claude Opus 5.6, no advisor, no sub-agents. In short: draft ADR-0164 and its automatic test as one draft PR; it replaces condition 2 of ADR-0031 and the Tier 3 line of ADR-0035. Points 1 to 6 and the start of the rule come from the two founders' answers on PR #981. For the test: find out what "off" can mean in the code today, take the smallest mechanism that really stops something, invent no switch that nothing uses, treat a part without a switch as not allowed, and say what the test cannot see. The list fits on one page in words a founder can read in five minutes. Change the places where the old rule stands as little as possible. Tests first. Nothing in the PR acts as if the rule were in force, and nothing says that a founder read something.
 
+## Second round, after the review at 613594c6
+Reviewer: Claude Sonnet 5.6, two High, four Medium, four Low, security review FAIL. Fixer: Claude Opus 5.6, brief by Eldon's coordinator: the record says word for word what the founders accepted, whatever is looser stands apart as an open question, whatever is stricter is marked as ours.
+- H1: the record quotes the accepted words, with the founders' decision on a card per PR; whose decision is an open question.
+- H2: `off-until-checked.yml` runs main's own copy of the check on every PR, joined with main, as git data only. The run after a merge asks for the founder's read too, with the check from before the push. The workflows that run the check are guarded.
+- M1 to M4 and the Lows: all checks green; two reads by two reviewers; the ways to switch a part on found by the reviewer are closed, each with a test; the page says the worst case and how the test can be got round; the record is Proposed until both founders have read the page and answered.
+- Earlier answer taken back: on 2026-12-25 the coordinators had agreed that a section inside one review counts as the security review. It does not.
+
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102
 - docs/security/off-until-checked.md: the list
 - scripts/check_off_until_checked.py, scripts/tests/test_check_off_until_checked.py: the check and its tests
-- .github/workflows/ci.yml (two last steps of `pr-log-gate`), main-guard.yml (one line)
+- .github/workflows/off-until-checked.yml (new), ci.yml (two last steps of `pr-log-gate`), main-guard.yml (the list, and the founder's read after a merge)
 - AGENTS.md, docs/RULES.md (10, 54), agents/tier3-review-protocol.md, docs/runbooks (release checklist, sub-agent delivery, labels), docs/compliance/market-pack-release-checklist.md: the old rule's wording, each with "from the merge of ADR-0164"
 
 ## Decisions
-- ADR-0164. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read.
+- ADR-0164, Proposed. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read and two answers.
 
-- From the partner's coordinator (PR #981, 2026-12-25 09:58Z), taken in as Eldon's coordinator asked: what counts as the approval and as the security review; a High is fixed in the PR itself; and, as a proposed addition that needs both founders' yes, a Medium fixed one PR higher.
+- From the partner's coordinator (PR #981, 2026-12-25 09:58Z), taken in as Eldon's coordinator asked: what counts as the approval; a Blocker or High is fixed in the PR itself; and, as an open question for both founders, a Medium fixed one PR higher.
 
 ## Founders' read of the list
 Open. A founder reads docs/security/off-until-checked.md; only then their line is added here. Until then the last step of `pr-log-gate` is red.
@@ -30,4 +37,4 @@ Open. A founder reads docs/security/off-until-checked.md; only then their line i
 Unknown.
 
 ## Next step
-GOV-043: security review by a different model, the founders' read of the list, the partner's review under the rule that still holds.
+GOV-043: re-read of the second round, the founders' read of the page and their two answers, the GitHub settings (ADR-0164), the partner's review under the rule that still holds.

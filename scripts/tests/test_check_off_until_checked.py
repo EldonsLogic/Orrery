@@ -424,13 +424,21 @@ def test_the_check_is_wired_in():
     flow, ci, after = ((REPO / p).read_text(encoding="utf-8") for p in (FLOW, c.CI, MAIN_GUARD))
     assert "\n  pull_request_target:\n    types: [opened, synchronize, reopened, edited]\n" in flow
     assert "\npermissions:\n  contents: read\n" in flow and "secrets." not in flow and "\n          ref: main\n" in flow
-    assert '\n          python3 scripts/check_off_until_checked.py --pr "$HEAD_SHA"\n' in flow
+    assert '\n          python3 -I scripts/check_off_until_checked.py --pr "$HEAD_SHA"\n' in flow
     assert "\n  off-until-checked:\n" in flow and "    if:" not in flow and "continue-on-error" not in flow
     job = c.guard_part(ci)
-    assert "\n          python3 scripts/check_off_until_checked.py\n" in job
-    assert '\n          python3 "$GUARD" --pr "$HEAD_SHA" --main origin/main\n' in job
-    assert "\n          python3 scripts/check_off_until_checked.py\n" in after
-    assert '\n          python3 "$GUARD" --guard --base "$BEFORE" --head "$AFTER"\n' in after
+    assert "\n          python3 -I scripts/check_off_until_checked.py\n" in job
+    assert '\n          python3 -I "$GUARD" --pr "$HEAD_SHA" --main origin/main\n' in job
+    assert "\n          python3 -I scripts/check_off_until_checked.py\n" in after
+    assert '\n          python3 -I "$GUARD" --guard --base "$BEFORE" --head "$AFTER"\n' in after
+
+
+def test_every_run_ignores_modules_that_lie_beside_the_check():
+    """Without -I a file scripts/json.py would take the place of Python's own module."""
+    for path in (FLOW, c.CI, MAIN_GUARD):
+        runs = [ln.strip() for ln in (REPO / path).read_text(encoding="utf-8").splitlines()
+                if ln.strip().startswith("python3 ") and ("off_until" in ln or "$GUARD" in ln)]
+        assert runs and all(ln.startswith("python3 -I ") for ln in runs)
 
 
 # --- a change needs a founder's own read ------------------------------------------------------------------------------
@@ -461,7 +469,7 @@ def test_a_change_without_a_founders_read_fails(root, path):
 @pytest.mark.parametrize("old, new", [
     ("  pr-log-gate:\n", "  pr-log-gate:\n    continue-on-error: true\n"),
     ("    if: github.event_name == 'pull_request'", "    if: false && github.event_name == 'pull_request'"),
-    ('          python3 "$GUARD"', '          GUARD=/dev/null\n          python3 "$GUARD"'),
+    ('          python3 -I "$GUARD"', '          GUARD=/dev/null\n          python3 -I "$GUARD"'),
     ("permissions:\n", "defaults:\n  run:\n    shell: 'true {0}'\npermissions:\n"),
     ("on:\n  pull_request:\n", "on:\n  workflow_dispatch:\n"),
     ("  pr-log-gate:\n", '  "docs-gate2":\n    x: 1\n  pr-log-gate:\n')])
@@ -564,7 +572,7 @@ def side(root, name, start="main"):
 
 
 def run(root, *args):
-    r = subprocess.run([sys.executable, str(REPO / c.SCRIPT), *args], cwd=root, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-I", str(REPO / c.SCRIPT), *args], cwd=root, capture_output=True, text=True)
     return r.returncode, r.stdout
 
 

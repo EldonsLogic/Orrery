@@ -4,8 +4,9 @@ name: Off until checked
 # may change the list, its check, its tests, a result or a workflow that runs the check.
 # Trust boundary, as in merge-bookkeeping.yml: pull_request_target runs THIS file and the check as they are on main, so a
 # pull request cannot edit them for itself. The pull request is fetched as git data only: nothing of it is written to the
-# working tree or run. No secrets; the token can only read. The check joins the pull request with main first, so a pull
-# request that is stacked on another one is judged by everything it brings to main.
+# working tree or run. No secrets; the token can only read. -I keeps a file that lies beside the check from taking the
+# place of a Python module. The check joins the pull request with main first, so a pull request that is stacked on
+# another one is judged by everything it brings to main.
 # GitHub settings this needs (docs/decisions/ADR-0164, "GitHub settings"): an Actions policy that allows
 # pull_request_target for this file, and "off-until-checked" as a required check.
 on:
@@ -38,4 +39,4 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
-          python3 scripts/check_off_until_checked.py --pr "$HEAD_SHA"
+          python3 -I scripts/check_off_until_checked.py --pr "$HEAD_SHA"

@@ -98,6 +98,7 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     plain('inbox no match', 'input[type="search"]', <InboxScreen />, { steps: () => fill('input[type="search"]', 'zzzz'), says: (l) => messages[l].inbox.noMatch }),
     plain('inbox empty', 'input[type="search"]', <ConversationList allowed rows={[]} />, { says: (l) => messages[l].inbox.empty }),
     plain('inbox thread', 'ol li', <InboxScreen id="conv_0001" />),
+    plain('inbox instagram thread', 'ol li', <InboxScreen id="conv_0060" />),
     plain('inbox blocked thread', 'ol li', <InboxScreen id="conv_0003" />),
     plain('inbox not found', alert, <InboxScreen id="nope" />),
     denied('inbox', <InboxScreen />),

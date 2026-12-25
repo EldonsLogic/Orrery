@@ -163,8 +163,8 @@ the stored name, or one taken back by disabling the report it made while the rep
 must still be a non-standard Report Builder report in the Change Engine module. A report put back to its earlier version
 by a revert is not counted. An unreadable audit row is passed over when a readable one proves ownership, and refuses
 (`engine_unavailable`) when none does. Our report must also already be on exactly the requested record type: its stored
-`ref_doctype` equal to both the call's `doctype` and the definition's `ref_doctype`, or the call is refused, still before
-any intent (`report_other_record_type`, #1042 round 1), because the locks and the hold check cover the call's `doctype`
+`ref_doctype` equal to the call's `doctype` (a definition whose `ref_doctype` differs is refused before any lock, new report
+or not, ADR-0161), or the call is refused, still before any intent (`report_other_record_type`, #1042 round 1), because the locks and the hold check cover the call's `doctype`
 only. A failed ownership read refuses (`engine_unavailable`). It then reads the report again under a
 row lock just before its write (#979 L18): a person's save, or a report a person made, in between ends `REPORT_CHANGED`,
 nothing written and no hold. Before any intent it also compares the report with what our newest deployment of it left
@@ -172,8 +172,8 @@ there (#1042 round 2; Q-960 option 1: stop, say so, the owner chooses): that dep
 switched off when its revert disabled it, read newest first (a revert that put an older version back is passed over), and
 compared as the revert compares (`report_fingerprint`, Custom Role readers included, so the engine's own normalising at
 save is ours). A hand change, or a report a person deleted and made again under our name, is refused (`report_changed`),
-and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). "Ours" includes a report this adapter made: the direct endpoint can still rewrite it without the adapter's
-approval, and this adapter's record, and so the owner's export, is then wrong until the adapter writes that report again.
+and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). A report this adapter made or changed is
+refused before all of this (`report_plan_only`, ADR-0161), also under a name a person deleted or renamed away: it changes only through a plan.
 The adapter's own report steps keep their own check (`_report_ours`).
 
 **The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived

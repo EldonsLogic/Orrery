@@ -128,7 +128,9 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
     because the engine's save would refuse it after the hold. Nothing is written and no hold is left. A
     failed or missing read raises (the caller answers `inspection_failed`), never "go on". ``None`` when the revert may
     go on. A new report (disabled on the way back; #1042 round 2) is checked for a later applied deployment first, then
-    for its recorded row (`report_unverifiable`, `report_changed`); it has no older version whose links could be gone."""
+    for its recorded row (`report_unverifiable`, `report_changed`); it has no older version whose links could be gone.
+    ADR-0161: a report the deployment wrote on another record type than its own, or whose earlier version is on another
+    type, is refused before the hold (`report_other_record_type`): the lock and the hold check cover its type only."""
     baseline = record.get("baseline_snapshot") or {}
     previous = baseline.get("previous_report_data")
     # #1042 round 2 (Eldon's items 1 and 2): the undo of a NEW report (it disables it) is checked too, the later
@@ -148,6 +150,12 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
     elif current is None or report_fingerprint(current) != written:
         code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
         reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
+    elif written.get("ref_doctype") != doctype or (not new and previous.get("ref_doctype") != doctype):
+        # ADR-0161 (#1042 review, item 4, #979 M2): the lock and the hold check cover the deployment's `doctype` only, so a report
+        # that deployment wrote on another record type, or whose earlier version goes back to one (allowed before
+        # ADR-0161), is not undone here.
+        code, disposition = "report_other_record_type", "REPORT_OTHER_RECORD_TYPE"
+        reason = "The report or its earlier version is on another record type than its deployment; nothing was reverted."
     elif not new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
         code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
         reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."

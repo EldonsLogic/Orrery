@@ -126,6 +126,38 @@ def test_a_waiting_change_of_the_country_leaves_the_old_amount_in_the_old_curren
     assert len(kept) == 1 and "AED\u00a075,000" in kept[0] and session(host).pending == {"q_country": {"country": "eg"}}
 
 
+@pytest.mark.parametrize("locale,change,country,limit,shown", [
+    ("en", "We moved to Egypt, and orders above ninety thousand need my approval", "to Egypt", "above ninety thousand", "you told me AED\u00a075,000 before, and EGP\u00a090,000 now"),
+    ("en", "We moved to Egypt, and orders above a million less a quarter can't go out without me", "to Egypt",
+     "above a million less a quarter", "you told me AED\u00a075,000 before, and EGP\u00a0750,000 now"),
+    ("ar", "انتقلنا إلى مصر، والطلبات فوق تسعين ألف تحتاج موافقتي", "إلى مصر", "فوق تسعين ألف", None)])
+def test_a_limit_in_words_beside_a_waiting_change_of_the_country(host, ai, locale, change, country, limit, shown):
+    say(host, "hello", locale=locale)
+    say(host, STORY, locale=locale)
+    say(host, "yes", locale=locale)
+    new = 750_000 if "million" in limit else 90_000
+    ai.on(change, [("q_country", {"country": "eg"}, country), ("q_sales_order_threshold", {"q_sales_order_threshold": new}, limit)])
+    reply = say(host, change, locale=locale)
+    assert session(host).pending == {"q_country": {"country": "eg"}, "q_sales_order_threshold": {"q_sales_order_threshold": new}}
+    line = next(x for x in reply.splitlines() if "75,000" in x)
+    assert shown in line if shown else line.index("AED\u00a075,000") < line.index("EGP\u00a090,000")
+
+
+@pytest.mark.parametrize("locale,text,limit,days", [
+    ("en", "Orders above fifty thousand can't go out without me, and customers pay in thirty days", "above fifty thousand", "pay in thirty days"),
+    ("en", "Nobody ships orders above 50 thousand 2 managers approve them, and customers pay in 30 days", "above 50 thousand", "pay in 30 days"),
+    ("ar", "الطلبات فوق خمسين ألف لا تخرج من غير موافقتي، والعملاء يدفعون خلال ثلاثين يوم", "فوق خمسين ألف", "يدفعون خلال ثلاثين يوم"),
+    ("ar", "الطلبات فوق 50 ألف ولا طلب يخرج قبل موافقتي، والعملاء يدفعون خلال 30 يوم", "فوق 50 ألف", "يدفعون خلال 30 يوم")])
+def test_a_figure_beside_a_turning_word_is_read_and_stands_in_its_whole_sentence_every_time(host, ai, locale, text, limit, days):
+    say(host, "hello", locale=locale)
+    ai.on(text, [("q_sales_order_threshold", {"q_sales_order_threshold": 50000}, limit), ("q_customer_terms", {"q_customer_terms": 30}, days)])
+    reply = say(host, text, locale=locale)
+    answers = session(host).answers
+    assert answers["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 50000}
+    assert answers["q_customer_terms"]["values"] == {"q_customer_terms": 30}
+    assert reply.count(text) == 2  # one line for each, and neither quotes a part
+
+
 def test_a_long_first_message_tells_the_story_and_a_short_one_is_a_greeting(host, ai):
     reply = say(host, STORY)
     assert len(ai.calls) == 1 and "you said: “Customers pay in 45 days”" in reply and "in your own words" not in reply

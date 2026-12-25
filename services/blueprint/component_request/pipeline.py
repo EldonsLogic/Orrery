@@ -624,7 +624,6 @@ class ComponentRequests:
         rec = self._load(request_id)
         self._tick(now, rec)
         self._human(rec, reviewer, barred=False)
-        self._need(rec, codes.APPROVED, codes.WITHDRAWN)
         if reason not in WITHDRAW_REASONS:
             raise RequestError(codes.BAD_TRANSITION, "reason is not one of the allowed reasons")
         self._move(rec, codes.WITHDRAWN, now, reviewer, "withdrawn", detail={"reason": reason})

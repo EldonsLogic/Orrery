@@ -15,10 +15,9 @@ from test_drafting import CR, env  # noqa: F401  (a fixture)
 RID, NOW = CR.RID, T.NOW
 
 
-def in_review(description=None, edit=None, ref=None, **kw):
+def in_review(description=T.REQ["description"], edit=None, ref=None, cid=T.REQ["component_id"], **kw):
     """A request in review, in a store that runs the real check. -> (store, record id)"""
-    r = T.req(**({"description": description} if description else {}))
-    d = T.bpl016_draft(r)
+    d = T.bpl016_draft(T.req(description=description, component_id=cid))
     g = CR.gap(ref=ref) if ref else CR.gap()
     if ref:
         d["manifest"]["provides"][0]["artifacts"][0]["ref"] = ref
@@ -62,7 +61,7 @@ CASES = {
     "engine": (dict(description="A checklist kept in ERPNext for field visits."), "FDR-003", "new_draft", []),
     "short-need": (dict(ref="v"), "FDR-001", "engineer", []),
     "attested-need": (dict(ref="site_visit"), "FDR-004", "engineer", []),
-    "id-in-use": (dict(edit=lambda d: d["manifest"].update(id="sales.visit_checklist")), "FDR-014", "new_draft", []),
+    "id-in-use": (dict(cid="sales.visit_checklist"), "FDR-014", "new_draft", []),
 }
 
 
@@ -85,8 +84,7 @@ def test_the_warning_names_what_the_drafter_then_refuses(env, tmp_path, case):
 
 
 def test_every_problem_is_told_not_only_the_first():
-    s, rid = in_review("A checklist each user fills in, kept in ERPNext.",
-                       lambda d: d["manifest"].update(id="sales.visit_checklist"))
+    s, rid = in_review("A checklist each user fills in, kept in ERPNext.", cid="sales.visit_checklist")
     assert list(found(s, rid)) == [("FDR-003", D.ENGINE_NAMED),
                                    ("FDR-003", "route_to_human"), ("FDR-014", "reserved_or_existing_component_id")]
 
@@ -116,6 +114,9 @@ def test_a_library_that_covers_the_need_or_cannot_be_read_is_told(tmp_path, monk
         {"type": "entity", "ref": "visit_checklist"}]}]}), encoding="utf-8")
     (item,) = s.warnings(rid)["items"]
     assert (item["code"], item["hits"], item["way_out"]) == ("FDR-019", ["field.visits"], "use_library")
+    count = {"entity": "visit_checklist", "name": "done_count", "type": "integer", "required": False}
+    other, rid2 = in_review(edit=lambda d: d["spec"]["fields"].append(count))       # the library does not make the need a dead end
+    assert [(i["code"], i["way_out"]) for i in other.warnings(rid2)["items"]] == [("FDR-019", "use_library"), ("FGN-003", "new_draft")]
     f.write_text("{", encoding="utf-8")
     items = s.warnings(rid)["items"]
     assert [(i["code"], i["way_out"]) for i in items] == [("FDR-020", "operator")]

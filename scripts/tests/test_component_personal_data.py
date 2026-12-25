@@ -21,7 +21,7 @@ def manifest(says=True, level="draft", reviewer=None, factory=True, cid="field.v
     if reviewer:
         m["certification"]["reviewedBy"] = [reviewer]
     if says is not None:
-        m["dataHandling"] = {"storesPersonalData": says}
+        m["dataHandling"] = {"storesPersonalData": says} if says != "no word" else {"sendsDataToModels": False}
     return m
 
 
@@ -70,6 +70,7 @@ def test_the_pull_request_that_reviews_the_component_may_say_no_personal_data(re
     (dict(level="reviewed", reviewer="sayegh9"), dict(REVIEWED, version="0.2.0")),  # and with a new version number
     (dict(factory=False, level="tested"), dict(says=False, factory=False, level="tested")),   # a component people wrote
     (dict(factory=False, says=None), dict(says=False, factory=False)),
+    (dict(factory=False, says="no word"), dict(says=False, factory=False)),
 ])
 def test_any_other_pull_request_may_not(repo, capsys, before, after):
     assert repo({PATH: manifest(**before)}, {PATH: manifest(**after)}) == 1
@@ -113,6 +114,7 @@ def test_the_library_is_checked_and_test_records_are_not(repo):
     was, now = manifest(factory=False, level="tested"), manifest(says=False, factory=False, level="tested")
     assert repo({lib: was}, {lib: now}) == 1
     assert repo({fixture: was}, {fixture: now}) == 0
+    assert repo({}, {fixture: manifest(says=False)}) == 0
 
 
 def test_an_ai_draft_is_checked_without_a_commit_to_compare_with(repo):

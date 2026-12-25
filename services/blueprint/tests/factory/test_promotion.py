@@ -211,6 +211,7 @@ def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_p
 
 @pytest.mark.parametrize("change,reason", [
     (lambda s: s._records.clear(), "record_not_found"),
+    (lambda s: s.withdraw(T.CR.RID, T.CR.REVIEWER, T.CR.LATE, "mistake"), "status_withdrawn"),
     (lambda s: s._keys.clear() or s._keys.update(k2=b"n" * 32), "wrong_key_or_changed_after_sealing"),
     (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
      "status_rejected")])

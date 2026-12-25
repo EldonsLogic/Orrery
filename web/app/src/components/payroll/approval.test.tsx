@@ -142,7 +142,8 @@ describe.each(['en', 'ar'] as const)('payroll decision (%s)', (l) => {
   });
 });
 
-it('names this run in the heading over the people, in both languages', () => {
-  expect(messages.en.payroll.runs.linesIn).toContain('in this run');
-  expect(messages.ar.payroll.runs.linesIn).toContain('في هذا المسير');
+it('names the currency in the heading over the people, short enough for a phone', () => {
+  // The heading is as wide as the table: a longer one pushes the currency out of view on a phone.
+  expect(messages.en.payroll.runs.linesIn).toBe('People, amounts in {currency}');
+  expect(messages.ar.payroll.runs.linesIn).toBe('الموظفون، المبالغ بعملة {currency}');
 });

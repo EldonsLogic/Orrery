@@ -7,6 +7,7 @@ import { buildAuditView, distinct } from '../../console/audit';
 import { formatUtc } from '../../console/grants';
 import type { AuditEntry } from '../../console/types';
 import { useConsole } from './ConsoleProvider';
+import { usePersonName } from '../../console/names';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
 import { LangText } from '../../ui/LangText';
@@ -18,6 +19,7 @@ const LABELLED = new Set(['support.request', 'support.approve', 'support.granted
 /** Grant and access events, read only. Support sees its own entries; wider roles see all. */
 export function AuditViewer() {
   const t = useTranslations('console.audit');
+  const who = usePersonName();
   const { data, session } = useConsole();
   const [tenant, setTenant] = useState('');
   const [actor, setActor] = useState('');
@@ -50,7 +52,7 @@ export function AuditViewer() {
         </Select>
         <Select label={t('actor')} value={actor} onChange={(e) => setActor(e.target.value)}>
           <option value="">{t('any')}</option>
-          {opts(distinct(visible.map((e) => e.subject)), (v) => v)}
+          {opts(distinct(visible.map((e) => e.subject)), who)}
         </Select>
         <Select label={t('action')} value={action} onChange={(e) => setAction(e.target.value)}>
           <option value="">{t('any')}</option>
@@ -68,9 +70,9 @@ export function AuditViewer() {
             { key: 'at', header: t('col.at'), rowHeader: true, render: (e) => <bdi dir="ltr" className={styles.countdown}>{formatUtc(e.at)}</bdi> },
             { key: 'action', header: t('col.action'), render: (e) => actionLabel(e.action) },
             { key: 'decision', header: t('col.decision'), render: (e) => <Badge tone={e.decision === 'allow' ? 'success' : 'danger'}>{t(`decision.${e.decision}`)}</Badge> },
-            { key: 'actor', header: t('col.actor'), render: (e) => <bdi dir="ltr" className={styles.mono}>{e.subject ?? '-'}</bdi> },
+            { key: 'actor', header: t('col.actor'), render: (e) => <bdi>{e.subject ? who(e.subject) : '-'}</bdi> },
             { key: 'tenant', header: t('col.tenant'), render: (e) => (e.tenant ? <LangText text={tenantName(e.tenant)} /> : '-') },
-            { key: 'code', header: t('col.code'), render: (e) => <bdi dir="ltr" className={styles.mono}>{e.code}</bdi> },
+            { key: 'code', header: t('col.code'), render: (e) => (e.code === 'OK' || e.code === 'IDN-044' ? t(`codes.${e.code}`) : <bdi dir="ltr" className={styles.mono}>{e.code}</bdi>) },
           ]}
         />
       </div>

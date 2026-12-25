@@ -488,7 +488,7 @@ describe('what the visitor adds stays in this tab', () => {
   it('a list goes out as CSV and comes back in', async () => {
     const view = planView(plan, {}, 'en');
     const caller = { roleIds: ['owner'] };
-    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.')!.csv).rows;
+    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.', { yes: 'Yes', no: 'No' })!.csv).rows;
     const importPlan = buildImportPlan(view, 'customer', caller, 'en')!;
     expect(validateRows(body, autoMap(head!, importPlan, view), importPlan, view)).toMatchObject({ validCount: 2, invalidCount: 0 });
     await show('type=customer&id=import');

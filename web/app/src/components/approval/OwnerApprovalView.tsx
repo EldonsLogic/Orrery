@@ -406,11 +406,18 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   /** One part of the plan in a line or two: what the owner should know of it before deciding. */
   const inShort = (s: ReviewModel['sections'][number]) =>
     s.id === 'summary' ? tally(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
-      : s.id === 'cost' ? ('plannedKey' in s ? say(s.plannedKey) : priced(s))
-      : s.id === 'simulation' ? <>{say(s.introKey)}<p className={styles.muted}>{say(s.noticeKey)}</p></>
+      : s.id === 'cost' ? ('plannedKey' in s ? <>{say(s.plannedKey)}{inDirhams}</> : priced(s))
+      : s.id === 'simulation' ? <>{say(s.introKey)}{practiceOnly}<p className={styles.muted}>{say(s.noticeKey)}</p></>
       : <>{gapCounts(s)}{[notLive(s, true), s.blocksProductionKey && canDraft ? draftNote : null, missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
   const whole = view.sections.find((s): s is SummarySection => s.id === 'summary');
   const company = whole?.company;
+  // The one planned price is in dirhams wherever the company is: said, never converted.
+  const country = whole?.compliance.country ?? '';
+  const inDirhams = /^[A-Z]{2}$/.test(country) && country !== 'AE' ? <p className={styles.muted}>{t('ui.priceInDirhams')}</p> : null;
+  // The test month runs in the practice copy: it adds nothing to what the plan lacks for going live.
+  const lacking = view.sections.some((s) => s.id === 'gaps' && s.blocksProductionKey);
+  const practiceOnly = lacking ? <p className={styles.muted}>{t('ui.practiceOnly')}</p> : null;
+
   const parts = [...view.sections].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
   const assumed = origins?.rows.filter((r) => r.status === 'assumed').length ?? 0;
   const aboutOrigins = [assumed > 0 && t('glance.assumedMeans'), assumed > 0 && undecided && to('approving'), origins?.canCorrect && undecided && to('correct')].filter(Boolean).join(' ');
@@ -600,7 +607,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
         <div key={s.id} className={styles.part}>
           <section aria-labelledby={`oa-${s.id}`} className={styles.section}>
             <h2 id={`oa-${s.id}`} tabIndex={-1} className={styles.sectionTitle}>{say(s.labelKey)}</h2>
-            {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <p className={styles.text}>{say(s.plannedKey)}</p> : cost(s)) : s.id === 'gaps' ? gaps(s) : simulation(s)}
+            {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <><p className={styles.text}>{say(s.plannedKey)}</p>{inDirhams}</> : cost(s)) : s.id === 'gaps' ? gaps(s) : <>{simulation(s)}{practiceOnly}</>}
           </section>
           {back}
         </div>

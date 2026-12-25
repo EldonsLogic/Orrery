@@ -70,7 +70,7 @@
 /* Why the chosen row is marked: it stays in view while the rows are read. */
 .why {
   position: sticky;
-  inset-block-end: var(--space-1);
+  inset-block-end: calc(var(--dock-height) + var(--space-1));
   box-shadow: 0 0 0 var(--space-1) var(--color-background);
 }
 

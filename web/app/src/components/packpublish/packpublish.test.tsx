@@ -31,7 +31,8 @@ describe('pack publishing screen', () => {
       const m = messages[l].console.packs;
       const out = detail('PD-sample-sa-240', l);
       for (const s of [m.evidence.title, m.diff.title, m.signoff.title, m.publish, m.roles.founder, m.roles.market_accountant]) expect(out).toContain(s);
-      expect(out).toContain('sampleRates.standard');
+      expect(out).toContain(m.sampleFields.standard);
+      expect(out).not.toContain('sampleRates.standard');
       expect(out).toContain(m.publishWhy.missing_signoff);
     }
   });

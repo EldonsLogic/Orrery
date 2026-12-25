@@ -131,7 +131,8 @@ describe('what the assistant may do', () => {
     expect(host.textContent).toContain('The assistant may do or prepare76');
     const asks = fixture.tools.types.flatMap((type) => type.actions).filter((a) => a.assistant === 'asks').length;
     expect(asks).toBeGreaterThan(0);
-    expect(host.textContent).toContain(`Of what the assistant may do or prepare, ${asks} need a person's yes every time.`);
+    expect(host.textContent).toContain(`Of the 76 the assistant may do or prepare, 31 only read information and ${asks} need a person's yes every time.`);
+    expect(host.textContent).toContain(messages.en.demoTools.notAsked);
     expect(host.textContent).toContain('Who may use it');
     expect([...host.querySelectorAll('details')].every((d) => d.textContent!.includes(messages.en.demoTools.says.never))).toBe(true);
     await choose('3');

@@ -252,10 +252,11 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
       ) : null}
       {step === 'confirm' && preview && !result ? (
         <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
-          changes={[
-            { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },
-            ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
-          ]}
+          changes={[]}
+          summary={{
+            intro: t('confirm.intro', { entity: pick(entity?.pluralLabels, locale, plan.title) }),
+            lines: [t('confirm.will', { count: preview.validCount }), ...(preview.invalidCount ? [t('confirm.skips', { count: preview.invalidCount })] : [])],
+          }}
           sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
           busy={busy} onConfirm={() => void confirm()} onCancel={backToPreview} />
       ) : null}

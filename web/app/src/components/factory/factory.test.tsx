@@ -166,7 +166,7 @@ describe('component factory screens', () => {
   it('calls a real request by the name in its draft, and by what was asked for while it has none', () => {
     const real = { ...fixturePort, sample: undefined };
     const heading = (id: string) => detail(rec(id), 'en', reviewer, real).match(/<h2[^>]*>(.*?)<\/h2>/)?.[1];
-    expect(heading('CR-4e5f607182930415')).toContain('Visit log');
+    expect(heading('CR-4e5f607182930415')).toContain('Asset register');
     expect(heading('CR-5f60718293041526')).toContain('training_record');
   });
 

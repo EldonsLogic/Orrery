@@ -431,7 +431,8 @@ describe('approval page in live mode', () => {
     vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
     await mount(locale);
     const section = host!.querySelector('section[aria-labelledby="oa-cost"]')!;
-    expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price);
+    // The sample company is Saudi: beside the price it says why that price is in dirhams.
+    expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price + messages[locale].ownerApproval.ui.priceInDirhams);
   });
 
   it.each(['en', 'ar'] as const)('says an open part in plain words and still shows one it has no words for (%s)', async (locale) => {

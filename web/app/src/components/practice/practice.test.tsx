@@ -199,6 +199,32 @@ describe('the practice company', () => {
     expect(second!.querySelector('details')).toBeNull(); // an answer from before the names has none
     expect(await axeClean()).toEqual([]);
   });
+  describe('the parts switched on', () => {
+    const names = { en: ['Customers', 'E-invoicing - ZATCA', 'Sales overview'], ar: ['العملاء', 'الفوترة الإلكترونية - هيئة الزكاة', 'نظرة عامة على المبيعات'] };
+    const parts = { ...fixture.build.steps[1]!, count: 3, names };
+    const read = (step: object) => void answer(200, { ...fixture, build: { ...fixture.build, steps: [step] } });
+    it.each([
+      ['en', '(sample)'],
+      ['ar', '(تجريبي)'],
+    ] as const)('marks each one that is only a sample, and no other (%s)', async (locale, mark) => {
+      read({ ...parts, samples: [0, 1] });
+      await mount(locale);
+      const [customers, invoicing, overview] = names[locale];
+      expect([...host.querySelectorAll('details li')].map((li) => li.textContent)).toEqual([`${customers} ${mark}`, `${invoicing} ${mark}`, overview]);
+      expect([...host.querySelectorAll('details bdi')].map((b) => b.textContent)).toEqual(names[locale]); // the mark stands outside the name, in the direction of the page
+      expect(await axeClean()).toEqual([]);
+    });
+    it('keeps the list shut when the answer does not say which are samples', async () => {
+      read(parts);
+      await mount('en');
+      expect(host.querySelector('details')).toBeNull();
+      expect(host.querySelector('ol > li')!.textContent).toBe('1Parts switched on3');
+    });
+    it.each([['a place that is not in the list', [3]], ['a word', ['0']], ['one mark', 0]] as const)('refuses samples given as %s', async (_name, samples) => {
+      read({ ...parts, samples });
+      expect((await readPractice()).kind).toBe('error');
+    });
+  });
   it.each(['en', 'ar'] as const)('leads from the invoices to what customers owe in the end (%s)', async (locale) => {
     const said = { en: 'customers owe 3,202.75: 9,604.68 less 6,401.93 of payments that wait', ar: 'يبقى على العملاء 3,202.75: 9,604.68 ناقص 6,401.93 من الدفعات المنتظرة' }[locale];
     const words = () => host.querySelectorAll('section')[1]!.textContent!.replace(/[\u200e\u200f]/g, '');

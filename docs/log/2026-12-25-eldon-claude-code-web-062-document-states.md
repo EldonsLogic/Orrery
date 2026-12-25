@@ -45,3 +45,12 @@ WEB-062: the menu entries and titles of the pages in #981 and #1038, then the on
 - The sentence in the header of `practiceParts.test.tsx` names no commit any more.
 - Broken on purpose, 17 rules (8 on the pages, 9 on the server): a named test went red for each.
 - Checks on this machine: the test files `test_practice_progress`, `_records`, `_figures`, `_three_decimals`, `_beside`, `_ask_documents`, `_reminders`, and the two web files. The rest: GitHub's runs.
+
+## After the second review (claude-sonnet-5-6, at adc96244: one Low point)
+- The build list "Parts switched on" says "(sample)", in Arabic "(تجريبي)", behind every part that is only a sample. Before, the page cut the library's own remark away, so "E-invoicing - ZATCA" stood there like a finished part. In a Saudi company 16 of the 22 parts are samples; the six report parts are ours and carry no mark.
+- Where the mark comes from: a component manifest has no field for it (its certification says "reviewed" for the sample of e-invoicing too), and a new field would change the contract. So the place of the manifest decides: a part is a sample unless it stands in `services/blueprint/library`. A new part is marked until it is in the library.
+- The answer sends the places of the samples in the list (`samples`), and the page writes the mark from the message files. A list of parts without `samples`, stored before this change, stays shut.
+- The largest company needs 264,847 characters in the store (50 more); written into every name the marks would have needed 768 and passed the reserve of the test.
+- Not in this pull request: the list of parts on the approval page (`OwnerApprovalView.tsx`, `ownerApproval.module.*`) has no mark, and the internal Studio page (`services/studio/static/app.js`) shows the library's raw names.
+- Broken on purpose, 10 rules (5 on the server, 5 on the pages): a named test went red for each. Run here: `test_practice`, `test_practice_records`, the web folders `components/practice` and `components/blueprint`, types and ESLint.
+- The list of test files in the section above is short: the practice tests run for that round were `test_practice`, `_ask_documents`, `_bank`, `_beside`, `_figures`, `_progress`, `_records`, `_reminders`, `_splits`, `_stock` and `_three_decimals`.

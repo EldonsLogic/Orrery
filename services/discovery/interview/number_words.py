@@ -41,8 +41,8 @@ def number(run: str) -> Optional[float]:
 
 _WORD_BEFORE = re.compile(r"(?:\d|([^\W\d_]+))[\s\-]*$")
 _LOOSE = re.compile(r"(?:[\s\-]+[^\W\d_]+){0,2}[\s\-]+")  # what may stand between "fifty" and its "thousand"
-# "until 31 December", "till 5 pm", "until 12:00": when, not how much.
-_WHEN = re.compile(rf"(?:(?:st|nd|rd|th)(?: of)?)?\s*(?:{'|'.join(MONTHS)}|[ap]m|o'? ?clock)(?![^\W_])|[:/]\d")
+# "until 31 December" is a date. "20 thousand to 30 may need me" is none, so "may" is a month only at the end.
+_MONTH = re.compile(rf"(?:(?:st|nd|rd|th)(?: of)?)?\s*(?:{'|'.join(MONTHS)}|may(?=\s*(?:[^\w\s]|\d|$)))(?![^\W_])")
 _FOR = re.compile(r"(?:^|\s)(?:for\s|لل)")  # "50,000 for sales plus 20,000 for purchases" are two amounts
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
@@ -50,7 +50,7 @@ _NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثن�
 # Something is taken away from the amount: "a million riyals less ...", "a million, less ...", "مليون ريال إلا ...". "إلا" and "but" may
 # also begin an exception ("إلا أنا", "but we also sell"), and after a comma "less" may begin a sentence ("less is fine").
 _LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+){0,5})??)(?:\s+|(?=\+)|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
-                   r"(?:(?P<sure>less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|(?<!we )(?<!they )(?<!\bi )(?:tak(?:e|en|ing) (?:away|off)|(?P<deduct>(?:deduct|subtract)(?:ed|ing)?)))"
+                   r"(?:(?P<sure>less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|tak(?:e|en|ing) (?:away|off)|(?P<deduct>(?:deduct|subtract)(?:ed|ing)?))"
                    r"|(?P<more>plus|\+|and another|زائد|زايد)|الا|but|except|without|بدون|من غير)(?:(?<=\+)|(?![^\W_]))\s*")
 _ENDED = re.compile(r"[^\W\d_]{3}\.(?!\S)")  # a sentence ends between them
 _OFF = re.compile(r"(?:the |any |our |a )?(?:discounts?|vat|tax|taxes|fees?|returns?|costs?)(?![^\W_])")
@@ -347,13 +347,13 @@ class _Reader:
             if not scale:
                 break
         more = self.part(to + 1) if self.kind(to) in ("to", "point") and self.kind(to + 1) else None
-        if more and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and (self._counted(more.to - 1) or self._when(to, more.to - 1))):
+        if more and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and (self._counted(more.to - 1) or self._date(to, more))):
             return None, more.to  # "a million or two", "fifty thousand point five", but not "fifty thousand or 2 managers"
         return value, to
 
-    def _when(self, to: int, last: int) -> bool:
-        """The number that ends at token `last` is a date or a time behind "until". "A million or two may need me" is no date."""
-        return self.tokens[to][4] not in ("or", "او", "ولا") and bool(_WHEN.match(self.copy, self.tokens[last][3]))
+    def _date(self, to: int, day: _Part) -> bool:
+        """`day`, behind the "until" at `to`, is the day of a month."""
+        return self.tokens[to][4] not in ("or", "او", "ولا") and (day.value or 32) <= 31 and bool(_MONTH.match(self.copy, self.tokens[day.to - 1][3]))
 
     def _counted(self, last: int) -> bool:
         """The number that ends at token `last` counts something, or is a percent: it changes no amount."""
@@ -385,7 +385,8 @@ class _Reader:
                 own = not self.percent(last) or m["more"] or _OWN_RULE.match(self.copy, self.tokens[last][3])
                 money = _MONEY.match(self.copy, self.tokens[last][3])
                 other = m["more"] and _FOR.match(self.copy, money.end() if money else self.tokens[last][3])  # "plus 20,000 for purchases"
-                other = other or m["deduct"] and far  # "above 50,000 need my approval, then deduct 500 from commission"
+                # "above 50,000 need me and we deduct 500 from commission", but "deduct a quarter" says no second figure
+                other = other or m["deduct"] and far and self.kind(j, False) not in ("a", "part", "fraction")
                 apart = other or self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
                 return (value, to) if apart else (None, taken[1])
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j

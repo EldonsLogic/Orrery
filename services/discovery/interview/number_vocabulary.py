@@ -47,7 +47,7 @@ MANY = set("employee employees staff people person persons worker workers custom
 # "50 thousand or 100 units": the second number counts these.
 UNITS = set("unit units piece pieces pcs box boxes carton cartons pallet pallets container containers truck trucks ton tons tonne tonnes kg kilo kilos litre litres liter liters"
             " metre metres meter meters hour hours قطعه قطع وحده وحدات حبه حبات علبه علب كرتون كرتونه كراتين صندوق صناديق حاويه حاويات شاحنه شاحنات طن اطنان كيلو كجم لتر متر امتار ساعه ساعات".split())
-MONTHS = ("january february march april may june july august september october november december jan feb mar apr jun jul aug sept sep oct nov dec"
+MONTHS = ("january february march april june july august september october november december jan feb mar apr jun jul aug sept sep oct nov dec"
           " يناير فبراير مارس ابريل مايو يونيو يوليو اغسطس سبتمبر اكتوبر نوفمبر ديسمبر كانون شباط اذار نيسان ايار حزيران تموز اب ايلول تشرين"
           " محرم صفر ربيع جمادي رجب شعبان رمضان شوال ذو ذي").split()
 # Ordinary words that are one letter off "fifty", "ثمانون" and the like.

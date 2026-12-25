@@ -8,7 +8,7 @@ import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import { accessFor, exportRun, maySee, runFor } from './access';
 import { employees, runs } from './fixture';
-import { EgyptForms, ExportIndex, QatarWps } from './ExportViews';
+import { EgyptForms, ExportIndex, QatarWps, SaudiMudad, UaeWps } from './ExportViews';
 import { Payslip } from './Payslip';
 import { RunList, RunRecord } from './PayrollViews';
 import { SideNav } from '../shell/SideNav';
@@ -88,6 +88,8 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     <ExportIndex key="4" access={access} />,
     <QatarWps key="5" access={access} rows={runs} />,
     <EgyptForms key="6" access={access} rows={runs} />,
+    <SaudiMudad key="7" access={access} rows={runs} />,
+    <UaeWps key="8" access={access} rows={runs} />,
   ];
 
   it('lists runs with status, totals and a link to each', () => {
@@ -161,6 +163,98 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     expect(out).toContain(t.exports.egyptForms.tax);
     expect(out.match(/<button[^>]*disabled/g)).toHaveLength(2);
   });
+  it('links all four exports and marks none as coming later', () => {
+    const out = render(locale, <ExportIndex access={owner} />);
+    for (const id of ['qatar-wps', 'egypt-forms', 'saudi-mudad', 'uae-wps']) expect(out).toMatch(new RegExp(`href="/payroll/exports/${id}/?"`));
+    expect(t.exports).not.toHaveProperty('later');
+  });
+  it.each([
+    ['saudiMudad', SaudiMudad, 'sa', 'SAR'],
+    ['uaeWps', UaeWps, 'ae', 'AED'],
+  ] as const)('previews %s from the approved run: who and net pay only, layout not confirmed, no download', (id, View, market, currency) => {
+    const run = exportRun(runs, market)!;
+    expect(run.currency).toBe(currency);
+    const out = render(locale, <View access={owner} rows={runs} />);
+    expect(out).toContain(run.code);
+    expect(out).toContain(t.exports[id].layout);
+    expect(out).toContain(t.exports[id].download);
+    for (const l of run.lines) expect(out).toContain(name(l.employeeId));
+    expect(out.match(/<th scope="col"/g)).toHaveLength(2);
+    expect(out).not.toContain('••');
+    expect(out).toMatch(/<button[^>]*disabled/);
+    expect(out).not.toMatch(/\sdownload=/);
+    expect(render(locale, <View access={owner} rows={[]} />)).toContain(t.exports.noRun);
+    expect(render(locale, <View access={accountant} rows={runs} />)).toContain(t.deniedSalaries);
+  });
+  it('says the Qatar file layout is not confirmed yet', () => {
+    expect(t.exports.qatarWps.layout).toContain(locale === 'ar' ? 'لم يتأكد' : 'not confirmed yet');
+  });
+  it('marks the run page as sample data before any decision', () => {
+    for (const access of [owner, accountant]) expect(render(locale, <RunRecord access={access} id="qa-2026-12" />)).toContain(t.sampleNotice);
+  });
+  it.each(['ar', 'en'] as const)('puts the currency code by the language, on a total and on a %s payslip', (doc) => {
+    const ordered = (out: string, lang: 'ar' | 'en', figure: string) => {
+      const code = '<bdi dir="ltr" class="[^"]*">QAR</bdi>';
+      const number = `<bdi dir="ltr" class="[^"]*">${figure}</bdi>`;
+      expect(out).toMatch(new RegExp(lang === 'en' ? `${code} ${number}` : `${number} ${code}`));
+    };
+    ordered(render(locale, <RunList access={owner} rows={runs} />), locale, '37,200.00');
+    ordered(render(locale, <Payslip access={owner} runId="qa-2026-12" employeeId="e2" initialLanguage={doc} />), doc, '9,300.00');
+  });
+  it('names the payslip document by its own heading', () => {
+    const out = render(locale, <Payslip access={owner} runId="qa-2026-12" employeeId="e2" />);
+    const id = out.match(/<article[^>]*aria-labelledby="([^"]+)"/)?.[1];
+    expect(id).toBeTruthy();
+    expect(out).toContain(`<h2 id="${id}"`);
+    expect(out.slice(out.indexOf(`<h2 id="${id}"`)).split('</h2>')[0]).toContain(t.payslip.documentTitle.split(' {')[0]);
+  });
+  const exportPages = [
+    ['qatarWps', QatarWps, 1],
+    ['egyptForms', EgyptForms, 2],
+    ['saudiMudad', SaudiMudad, 1],
+    ['uaeWps', UaeWps, 1],
+  ] as const;
+  it.each(exportPages)('%s marks itself as sample data under the title and says why there is no file', (_, View, downloads) => {
+    const out = render(locale, <View access={owner} rows={runs} />);
+    expect(out.indexOf(t.sampleNotice)).toBeGreaterThan(out.indexOf('</h1>'));
+    expect(out.indexOf(t.sampleNotice)).toBeLessThan(out.indexOf('<table'));
+    expect(out.split(t.exports.notConnected)).toHaveLength(downloads + 1);
+    expect(t.exports.notConnected).not.toContain(locale === 'ar' ? 'التجريبية' : 'sample data');
+  });
+  it('shows the layout notice on the Qatar and Egypt pages', () => {
+    expect(render(locale, <QatarWps access={owner} rows={runs} />)).toContain(t.exports.qatarWps.layout);
+    expect(render(locale, <EgyptForms access={owner} rows={runs} />)).toContain(t.exports.egyptForms.layout);
+  });
+  it.each(exportPages)('%s says a run without people has none, not that there are no runs', (_, View) => {
+    const none = runs.map((r) => ({ ...r, lines: [] }));
+    const out = render(locale, <View access={owner} rows={none} />);
+    expect(out).toContain(t.runs.noPeople);
+    expect(out).not.toContain(t.runs.empty);
+  });
+  it('says the same on the run page', () => {
+    const out = render(locale, <RunRecord access={owner} id="qa-2026-12" rows={runs.map((r) => ({ ...r, lines: [] }))} />);
+    expect(out).toContain(t.runs.noPeople);
+    expect(out).not.toContain(t.runs.empty);
+  });
+  it('sets every empty sentence on a line of its own with space around it', () => {
+    const none = runs.map((r) => ({ ...r, lines: [] }));
+    const line = (sentence: string) => new RegExp(`<p class="[^"]*emptyLine[^"]*">${sentence.replaceAll('.', '\\.')}</p>`);
+    expect(render(locale, <RunList access={owner} rows={[]} />)).toMatch(line(t.runs.empty));
+    for (const el of [<RunRecord key="r" access={owner} id="qa-2026-12" rows={none} />, ...[QatarWps, EgyptForms, SaudiMudad, UaeWps].map((View, i) => <View key={i} access={owner} rows={none} />)]) {
+      const out = render(locale, el);
+      expect(out).toMatch(line(t.runs.noPeople));
+      expect(out.split(t.runs.noPeople).length).toBe(out.split('emptyLine').length);
+    }
+    expect(readFileSync(join(__dirname, 'Payroll.module.css'), 'utf8')).toMatch(/\.emptyLine \{[^}]*padding: var\(--space-/);
+  });
+  it('puts the status right after the month in the run list', () => {
+    const out = render(locale, <RunList access={owner} rows={runs} />);
+    const heads = [...out.matchAll(/<th scope="col"[^>]*>(.*?)<\/th>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ''));
+    expect(heads.slice(0, 2)).toEqual([t.fields.period, t.fields.status]);
+  });
+  it('draws the sample Saudi IDs at ten characters', () => {
+    for (const e of employees.filter((x) => x.code.startsWith('SA-'))) expect(e.nationalIdMasked).toMatch(/^•{6}\d{4}$/);
+  });
   it('asks for an approved run before any export', () => {
     expect(render(locale, <QatarWps access={owner} rows={[]} />)).toContain(t.exports.noRun);
     expect(render(locale, <EgyptForms access={owner} rows={[]} />)).toContain(t.exports.noRun);
@@ -204,6 +298,9 @@ describe('payroll i18n, tokens and names', () => {
       if (k !== 'payslip.languages.en') expect(v).toMatch(/[؀-ۿ]/);
       expect(v.match(/\{\w+\}/g)?.sort()).toEqual(e.get(k)!.match(/\{\w+\}/g)?.sort());
     }
+  });
+  it('takes every font weight from a token', () => {
+    expect(readFileSync(join(__dirname, 'Payroll.module.css'), 'utf8')).not.toMatch(/font-weight:\s*\d/);
   });
   it('uses tokens only', () => {
     for (const f of files.filter((x) => x.endsWith('.css'))) {

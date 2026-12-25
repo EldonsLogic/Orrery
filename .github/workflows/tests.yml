@@ -186,7 +186,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           pip install jsonschema referencing rfc3339-validator==0.1.4
-          python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py connectors/messaging/tests/test_msg_instagram.py -q
+          python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py connectors/messaging/tests/test_msg_instagram.py connectors/messaging/tests/test_msg_withdrawal.py -q
 
       # --- engine pins ---
       # Standard library only and fast, so it runs on every workflow run: a change to only the manifest or

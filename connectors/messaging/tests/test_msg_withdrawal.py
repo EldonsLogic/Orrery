@@ -1,0 +1,47 @@
+"""connector-messaging 0.3.0 (WEB-035, ADR-0149): what a withdrawal reaches, who may make one, and what is kept of it
+(review of #1006, 2026-12-25). Made-up data and test accounts only."""
+import copy
+import json
+import os
+
+import pytest
+
+from msg_world import NOW, OTHER, SMS_NUMBER, T
+from test_msg_instagram import (ACCOUNT, CAP_IG, IGSID, NOW_MS, REF, body, conv, fail_once, item, post, refused, reply,
+                                stored, w, withdraw)
+from messaging_connector import Refused, registry, withdrawal
+from messaging_connector.send import auto_reply_refusal
+
+SOMEBODY = "880000000000099"
+KEPT_HOURS = CAP_IG["webhook"]["dedupRetentionHours"]
+
+
+def marks(w):
+    return w.conn.durable._db.execute("SELECT * FROM withdrawn").fetchall()
+
+
+def sms(w, text, mid="sms.1", sender=SMS_NUMBER):
+    return w.post_sms({"accountId": "SMSTEST0001", "events": [{"type": "message", "id": mid, "from": sender, "text": text}]})
+
+
+@pytest.mark.parametrize("mark", ["is_deleted", "is_echo", "is_self"])
+@pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
+def test_v030_a_mark_that_is_no_boolean_is_unknown_and_erases_nothing(w, mark, value):
+    post(w, item(text="words"))
+    r = post(w, item(text="words", **{mark: value}))
+    assert r.objects == [] and r.drops == ["MSG-013"] and marks(w) == []
+    assert stored(w)[0]["content"]["text"] == "words"
+
+
+def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):
+    r = post(w, item(text="words", is_deleted=False, is_echo=False, is_self=False))
+    assert r.objects[0]["content"]["text"] == "words"
+
+
+def test_v030_only_instagram_bodies_are_read_out_of_a_list(w):
+    """Meta's pages show the list for Instagram; every other channel keeps the one object it had before 0.3.0."""
+    page = {**body(item(sender="7700000000000042", recipient="100200300500", text="hi")), "object": "page"}
+    wa = w.wa_body([w.wa_text("hi")])
+    assert w.post_meta([page], endpoint="meta-fb").drops == ["MSG-013"]
+    assert w.post_meta([wa]).drops == ["MSG-013"]
+    assert len(w.post_meta(page, endpoint="meta-fb").objects) == len(w.post_meta(wa).objects) == 1

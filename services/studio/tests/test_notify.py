@@ -5,9 +5,10 @@ import json
 import threading
 
 import pytest
+from test_online import PASS, STORY, Browser, Provider, make, static  # noqa: F401  (fixtures)
 
-from services.studio import notify
-from services.studio.online_store import DAY, Store
+from services.studio import notify, online
+from services.studio.online_store import DAY, Limits, Store
 from services.studio.server import StudioConfigError
 
 
@@ -28,6 +29,52 @@ def settle():
     for t in threading.enumerate():
         if t is not threading.current_thread() and t.daemon and t.name.startswith("Thread"):
             t.join(5)
+
+
+def with_hook(app, hook):
+    app.notify._send = hook
+    return app
+
+
+def test_the_daily_ai_limit_tells_a_founder_once_and_the_judge_only_sees_a_plain_line(make):  # noqa: F811
+    hook = Hook()
+    app = with_hook(make(Provider(), Limits(day_micro_usd=1)), hook)
+    for _ in range(3):
+        b = Browser(app).sign_in()
+        reply = b.say(STORY)
+        assert "one question at a time" in reply and "limit" not in reply
+        settle()
+    assert hook.texts == [notify.TEXT["day"]]
+    app = with_hook(make(Provider(), Limits(day_micro_usd=1)), hook)  # a restart does not send it again
+    Browser(app).sign_in().say(STORY)
+    settle()
+    assert len(hook.texts) == 1
+
+
+def test_a_full_demo_and_the_total_limit_have_their_own_message_and_one_judges_share_has_none(make):  # noqa: F811
+    hook = Hook()
+    app = with_hook(make(Provider(), Limits(new_spaces_per_day=1), db="a.sqlite"), hook)
+    Browser(app).sign_in()
+    assert Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 503
+    Browser(with_hook(make(Provider(), Limits(total_micro_usd=1), db="b.sqlite"), hook)).sign_in().say(STORY)
+    settle()
+    assert sorted(hook.texts) == sorted([notify.TEXT["spaces"], notify.TEXT["total"]])
+    Browser(with_hook(make(Provider(), Limits(space_micro_usd=1), db="c.sqlite"), hook)).sign_in().say(STORY)
+    settle()
+    assert len(hook.texts) == 2
+
+
+def test_a_broken_webhook_is_retried_a_few_times_and_never_reaches_the_judge_or_the_log(make, capsys):  # noqa: F811
+    for fail, sent in ((1, 1), (99, 0)):
+        hook = Hook(fail)
+        app = with_hook(make(Provider(), Limits(day_micro_usd=1), db=f"{fail}.sqlite"), hook)
+        b = Browser(app).sign_in()
+        for _ in range(6):
+            assert "one question at a time" in b.say(STORY)
+            settle()
+        assert len(hook.texts) == sent and hook.tried == (2 if sent else notify.TRIES)
+    err = capsys.readouterr().err
+    assert "alert_failed" in err and "hooks.example.test" not in err and "secret-part" not in err
 
 
 def test_a_broken_address_is_tried_a_few_times_and_the_log_names_only_the_kind_of_error():
@@ -92,3 +139,10 @@ def test_the_post_is_json_with_the_text_only(monkeypatch):
     notify.webhook("https://hooks.example.test/x")("hello")
     assert seen == {"url": "https://hooks.example.test/x", "body": {"text": "hello"}, "timeout": notify.TIMEOUT_S}
     assert notify._NoRedirect().redirect_request(None, None, 302, "", {}, "https://other.test") is None
+
+
+def test_without_an_address_nothing_is_sent_and_the_start_says_so(make):  # noqa: F811
+    app = make(Provider(), Limits(day_micro_usd=1))
+    assert app.notify._send is None
+    assert "one question at a time" in Browser(app).sign_in().say(STORY)
+    assert online.App.__init__.__kwdefaults__["alert"] is None

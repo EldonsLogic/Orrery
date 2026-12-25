@@ -39,6 +39,8 @@ on:
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
       - "web/app/public/fonts/**"
       - "web/app/src/styles/fonts.css"
+      # The pages the online judge demo serves (WEB-062, ADR-0141).
+      - "web/app/demo-pages.json"
   workflow_dispatch:
 
 permissions:
@@ -155,7 +157,8 @@ jobs:
           # - services/blueprint provides evstream/validator/compiler/adapter/tokens/registry
           #   used by discovery, gateway, operate, studio, engine, and evals.
           # - services/datasets is used by studio; the studio demo host (WEB-062) imports discovery and operate/agui.
-          # - The studio suite makes the demo's examples (web/app/src/samples) with the change engine and control-plane too.
+          #   Its tests also compare the demo's texts, page list, page headers and example files under web/app with what the
+          #   service, the change engine, the connectors and the control plane give (WEB-062).
           # - Operate integrates gateway metering and control-plane identity.
           # - Evals exercise the discovery connectors and the operate runtime.
           # - Blueprint tests use discovery templates, component manifests and brand tokens.
@@ -172,7 +175,7 @@ jobs:
           echo "discovery=$(check_path '^(services/(discovery|blueprint)/|components/)')" >> "$GITHUB_OUTPUT"
           echo "gateway=$(check_path '^(services/gateway/|services/blueprint/)')" >> "$GITHUB_OUTPUT"
           echo "operate=$(check_path '^(services/(operate|blueprint|control-plane|gateway)/)')" >> "$GITHUB_OUTPUT"
-          echo "studio=$(check_path '^(services/studio/|services/gateway/|services/blueprint/|services/datasets/|services/discovery/|services/operate/|services/control-plane/|apps/engine/change_engine/|components/|web/app/src/samples/|web/app/src/.*fixture.*\.json$|web/app/messages/|web/app/public/fonts/|web/app/src/styles/fonts\.css$)')" >> "$GITHUB_OUTPUT"
+          echo "studio=$(check_path '^(services/studio/|services/gateway/|services/blueprint/|services/datasets/|services/discovery/|services/operate/|services/control-plane/|apps/engine/change_engine/|connectors/|components/|web/app/public/fonts/|web/app/src/styles/fonts\.css$|web/app/(demo-pages|vercel)\.json$|web/app/messages/|web/app/src/samples/|web/app/src/.*fixture.*\.json$)')" >> "$GITHUB_OUTPUT"
           echo "engine=$(check_path '^(apps/engine/|services/blueprint/|services/discovery/(prevalidate|connectors)/|components/|infra/dev/docker/|docs/brand/tokens/tokens\.json$)')" >> "$GITHUB_OUTPUT"
           echo "evals=$(check_path '^(evals/|services/(blueprint|discovery|operate)/)')" >> "$GITHUB_OUTPUT"
           echo "scripts=$(check_path '^scripts/')" >> "$GITHUB_OUTPUT"

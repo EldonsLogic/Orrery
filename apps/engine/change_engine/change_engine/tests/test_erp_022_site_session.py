@@ -124,10 +124,17 @@ class TestSiteSession(unittest.TestCase):
         self.eng = EngineLike()
         self.sites_dir = tempfile.mkdtemp(prefix="erp022-sites-")
         self.addCleanup(shutil.rmtree, self.sites_dir, True)
+        self._marker(self.sites_dir)  # every real sites folder has it before the first site (#1052 r1 M1)
         self._site_file(SITE_A, {"db_name": "db_a", "db_password": "dummy-s3cret-a"})
         self.backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={TA: SITE_A, TB: SITE_B}),
                                             frappe_factory=lambda: self.eng, sites_path=self.sites_dir)
         self.backend.persist_site_state(TA, _state("bp-a"))
+
+    @staticmethod
+    def _marker(folder: str) -> None:
+        """The engine container's entrypoint writes the sites folder's common_site_config.json before anything else."""
+        with open(os.path.join(folder, "common_site_config.json"), "w", encoding="utf-8") as fh:
+            json.dump({"redis_cache": "redis://:dummy-s3cret-r@redis-cache:6379"}, fh)
 
     def _site_file(self, site: str, config, raw: str | None = None) -> None:
         """The site's own site_config.json, the source of the expected database (#1052 M1)."""
@@ -287,7 +294,7 @@ class TestSiteSession(unittest.TestCase):
 
     def test_a_site_file_that_cannot_give_the_database_is_a_refusal_with_no_secret(self) -> None:
         self._make_b()
-        for raw in ('{"db_name": "db_b", "db_password": "dummy-s3cret-b"', '["db_b"]', '{"db_name": ""}', "{}"):
+        for raw in ('{"db_name": "db_b", "db_password": "dummy-s3cret-b"', '["db_b"]', '{"db_name": ""}', "{}", ""):
             with self.subTest(raw=raw):
                 self._site_file(SITE_B, None, raw=raw)
                 before = len(self.eng.log)
@@ -309,6 +316,16 @@ class TestSiteSession(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(self.backend._site_db_name(self.sites_dir, name))
         self.assertEqual(self.backend._site_db_name(self.sites_dir, SITE_A), "db_a")
+
+    def test_no_name_anywhere_is_refused_by_the_none_guard(self) -> None:
+        self.eng.init(SITE_A)
+        self.eng.connect()  # a caller's binding is reused, so only the checks decide
+        self.eng.local.conf.db_name = None
+        self.eng.reported["db_a"] = None  # the connection reports no database either
+        self._site_file(SITE_A, {})
+        self._refused(self.backend.load_site_state, TA)  # three names agree only as "none": refused
+        self._site_file(SITE_A, {"db_name": ""})
+        self.assertIsNone(self.backend._site_db_name(self.sites_dir, SITE_A), "an empty name is no name")
 
     def test_the_site_file_and_the_bound_config_must_agree(self) -> None:
         self._site_file(SITE_A, {"db_name": "db_b"})  # file B-named, config and connection A: refused
@@ -350,6 +367,15 @@ class TestSiteSession(unittest.TestCase):
     def test_a_missing_site_error_inside_the_block_is_not_site_missing(self) -> None:
         with self.assertRaises(FrappeBackendError) as raised:
             with self.backend._site_session(TA):
+                raise _IncorrectSitePath("raised by the call itself")
+        self.assertFalse(raised.exception.site_missing)
+        self.assertEqual(raised.exception.stage, "execute")
+
+    # #1052 r1 L2: "missing" only before the call starts, even when the folder is gone by the time the call fails
+    def test_a_missing_site_error_inside_the_block_is_not_site_missing_even_with_the_folder_gone(self) -> None:
+        with self.assertRaises(FrappeBackendError) as raised:
+            with self.backend._site_session(TA):
+                shutil.rmtree(os.path.join(self.sites_dir, SITE_A))
                 raise _IncorrectSitePath("raised by the call itself")
         self.assertFalse(raised.exception.site_missing)
         self.assertEqual(raised.exception.stage, "execute")
@@ -407,6 +433,167 @@ class TestSiteSession(unittest.TestCase):
         self.assertIn("stays bound", text)
         for secret in ("s3cret", SITE_A, "db_a", "cannot release"):
             self.assertNotIn(secret, text)
+
+    # #1052 Eldon 7: a relative sites folder is made absolute once, so a session inside a session looks in the same place
+    def test_a_relative_sites_folder_is_found_by_a_session_inside_a_session(self) -> None:
+        root = tempfile.mkdtemp(prefix="erp022-root-")
+        elsewhere = tempfile.mkdtemp(prefix="erp022-elsewhere-")
+        self.addCleanup(shutil.rmtree, root, True)
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        self.addCleanup(os.chdir, os.getcwd())  # runs before the folders are removed
+        shutil.copytree(self.sites_dir, os.path.join(root, "sites"))
+        os.chdir(root)
+        backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={TA: SITE_A}),
+                                       frappe_factory=lambda: self.eng, sites_path="sites")
+        os.chdir(elsewhere)  # the working folder changes after the backend is built
+        with backend._site_session(TA), backend._site_session(TA) as (f, _):  # the outer one moved into the folder
+            self.assertEqual(f.db.sql("SELECT DATABASE()")[0][0], "db_a")
+        self.assertEqual(backend.load_site_state(TA)["blueprint_id"], "bp-a")
+        self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(elsewhere))
+
+    # #1047 Eldon 1, #1052 Eldon 8: a site folder without its settings file is a refusal, not "not found"
+    def test_a_site_folder_without_its_file_is_a_refusal_and_a_missing_folder_is_not_found(self) -> None:
+        os.makedirs(os.path.join(self.sites_dir, SITE_B))  # folder there, no site_config.json (half a restore)
+        before = len(self.eng.log)
+        with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            err = self._refused(self.backend.load_site_state, TB)  # the engine raises "does not exist" at init
+        text = " ".join(logs.output)
+        self.assertIn("case: site folder without its settings file", text)  # #1052 r1 L1
+        self._assert_names_nothing(text)
+        self.assertFalse(getattr(err, "site_missing", False))
+        self.assertNotIn(SITE_B, str(err) + repr(vars(err)))
+        self.assertEqual(len(self.eng.log), before, "nothing read or written")
+        self.assertEqual(self.eng.databases["db_b"], {})
+        self.assert_unbound()
+        os.rmdir(os.path.join(self.sites_dir, SITE_B))
+        self.assertIsNone(self.backend.load_site_state(TB), "no folder: still 'not found'")
+
+    def test_a_folder_that_cannot_be_looked_at_is_a_refusal(self) -> None:
+        with mock.patch("change_engine.adapter.frappe_backend.os.lstat", side_effect=PermissionError("denied")), \
+                self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            err = self._refused(self.backend.load_site_state, TB)
+        self.assertFalse(getattr(err, "site_missing", False))
+        text = " ".join(logs.output)
+        self.assertIn("could not tell whether the site folder exists", text)  # the marker look passed; the folder look failed
+        self.assertNotIn("sites folder", text)
+        self._assert_names_nothing(text)
+
+    def _assert_names_nothing(self, text: str) -> None:
+        for name in (TA, TB, SITE_A, SITE_B, "db_a", "db_b", "s3cret", self.sites_dir, os.path.basename(self.sites_dir)):
+            self.assertNotIn(name, text)
+
+    # #1052 r1 M1: "not found" only when the sites folder itself is there (it holds its marker file); a folder gone,
+    # empty (what a volume that is not mounted looks like), without the marker, or no folder is a retryable refusal
+    def test_a_sites_folder_gone_empty_without_marker_or_not_a_folder_is_a_refusal_not_not_found(self) -> None:
+        def gone():
+            shutil.rmtree(self.sites_dir)
+
+        def empty():
+            shutil.rmtree(self.sites_dir)
+            os.makedirs(self.sites_dir)
+
+        def no_marker():
+            os.remove(os.path.join(self.sites_dir, "common_site_config.json"))
+
+        def marker_is_a_folder():
+            no_marker()
+            os.makedirs(os.path.join(self.sites_dir, "common_site_config.json"))
+
+        def a_file():
+            gone()
+            with open(self.sites_dir, "w", encoding="utf-8") as fh:
+                fh.write("x")
+            self.addCleanup(os.remove, self.sites_dir)  # runs before the folder clean-up, pass or fail
+
+        for name, damage in (("gone", gone), ("empty", empty), ("no marker", no_marker),
+                             ("marker is a folder", marker_is_a_folder), ("a file", a_file)):
+            with self.subTest(name):
+                self.setUp()
+                damage()
+                for tenant, init_fails in ((TB, False), (TA, True)):  # a company with no site, and one with a site
+                    self.eng.init_fails = init_fails
+                    before = len(self.eng.log)
+                    with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+                        err = self._refused(self.backend.load_site_state, tenant)
+                    self.assertFalse(getattr(err, "site_missing", False), (name, tenant))
+                    self.assertEqual(len(self.eng.log), before, "nothing read or written")
+                    text = " ".join(logs.output)
+                    self.assertIn("sites folder", text)
+                    self.assertIn("case: sites folder unavailable", text)
+                    self._assert_names_nothing(text)
+                    self.assert_unbound()
+                self.eng.init_fails = False
+
+    # #1052 r1 L1: a process a caller already bound to the site (no init here) says why too, with no name
+    def test_a_bound_process_whose_folder_or_sites_folder_is_gone_logs_why(self) -> None:
+        self.eng.sites[SITE_B] = "db_b"
+        os.makedirs(os.path.join(self.sites_dir, SITE_B))  # folder there, no site_config.json
+        self.eng.init(SITE_B)
+        self.eng.connect()
+        with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            self._refused(self.backend.load_site_state, TB)
+        self.assertIn("case: site folder without its settings file", " ".join(logs.output))
+        self._assert_names_nothing(" ".join(logs.output))
+        os.remove(os.path.join(self.sites_dir, "common_site_config.json"))
+        with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            self._refused(self.backend.load_site_state, TB)
+        self.assertIn("case: sites folder unavailable", " ".join(logs.output))
+        self.assertTrue(self.eng.local.initialised, "the caller's binding is left as it was")
+
+    # #1052 r1 L2: a dangling link where the site's folder would be counts as there: a refusal, never "not found"
+    def test_a_dangling_link_for_the_site_folder_is_a_refusal(self) -> None:
+        os.symlink(os.path.join(self.sites_dir, "nowhere"), os.path.join(self.sites_dir, SITE_B))
+        err = self._refused(self.backend.load_site_state, TB)
+        self.assertFalse(getattr(err, "site_missing", False))
+        self.assertEqual(self.backend._site_folder_state(self.sites_dir, SITE_B), "no_file")
+
+    def test_a_first_setup_of_a_new_company_still_works(self) -> None:
+        self.assertIsNone(self.backend.load_site_state(TB), "before its site exists: not found")
+        self._make_b(with_row=False)  # the setup script made the folder and its file; no copy yet
+        self.assertIsNone(self.backend.load_site_state(TB), "a new site with no copy reads as new")
+        # the fake holds only the state table: the audit table and the ERP-030 rule (tested elsewhere) are stood in
+        with mock.patch.object(FrappeRuntimeBackend, "_ensure_audit_table"), \
+                mock.patch("change_engine.adapter.frappe_backend.apply_sales_discount_rule"):
+            self.backend.provision_tenant_site(TB, {"countryPack": "sa"}, _state("bp-b"))
+        self.assertEqual(self.backend.load_site_state(TB)["blueprint_id"], "bp-b")
+        self.assertNotIn(TB, self.eng.databases["db_a"])
+        self.assert_tenant_stayed_home()
+
+    # #1052 fix-check: a failed look-up of another tenant's copy during provisioning refuses and writes nothing
+    def test_provisioning_refuses_when_the_other_tenant_look_up_fails(self) -> None:
+        self._make_b(with_row=False)
+        boom = RuntimeError("look-up failed")
+        real_sql = _DB.sql
+
+        def sql(db, query, params=(), as_dict=False):
+            if "tenant_id <> %s" in query:
+                db.engine.log.append((db.database, "LOOKUP", tuple(params or ())))
+                raise boom
+            return real_sql(db, query, params, as_dict)
+        before = {db: dict(rows) for db, rows in self.eng.databases.items()}
+        with mock.patch.object(_DB, "sql", sql), self.assertRaises(FrappeBackendError) as raised:
+            self.backend.provision_tenant_site(TB, {"countryPack": "sa"}, _state("bp-b"))
+        self.assertEqual((raised.exception.code, raised.exception.stage, raised.exception.side_effect_free),
+                         ("engine_unavailable", "execute", False))
+        self.assertIs(raised.exception.__cause__, boom)
+        self.assertEqual(self.eng.databases, before, "nothing written")
+        at = [i for i, (_, q, _) in enumerate(self.eng.log) if q == "LOOKUP"][-1]
+        after = [q for _, q, _ in self.eng.log[at + 1:]]
+        self.assertTrue(all(q.startswith("SELECT RELEASE_LOCK") for q in after), after)
+
+    # #1052 fix-check: "." and ".." are refused by the name check itself, even where a settings file is there
+    def test_dot_names_are_refused_by_the_name_check_not_by_a_missing_file(self) -> None:
+        inner = os.path.join(self.sites_dir, "inner")
+        os.makedirs(inner)
+        self._marker(inner)  # so the name check, not a missing marker, is what says no
+        for folder in (self.sites_dir, inner):
+            with open(os.path.join(folder, "site_config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"db_name": "db_a"}, fh)
+        self.assertEqual(self.backend._site_folder_state(inner, "no-such-site"), "absent", "the marker alone lets it through")
+        for name in ("", ".", ".."):
+            with self.subTest(name=name):
+                self.assertIsNone(self.backend._site_db_name(inner, name))
+                self.assertEqual(self.backend._site_folder_state(inner, name), "unknown")
 
     # L1: provisioning never writes over a state copy that exists
     def test_insert_only_write_refuses_an_existing_copy(self) -> None:

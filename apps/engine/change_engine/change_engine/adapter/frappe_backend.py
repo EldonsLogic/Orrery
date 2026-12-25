@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import stat
 import threading
 import uuid
 from datetime import datetime
@@ -66,6 +67,8 @@ from change_engine.guarded_apply.workflow_engine import (
 from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
 
 _LOGGER = logging.getLogger(__name__)
+# ERP-022 #1052 r1 M1: the file every real sites folder holds before its first site (written by the entrypoint)
+_SITES_MARKER = "common_site_config.json"
 # ERP-022 #1052 item 5: the working folder a session changes to is one per process while the engine's binding is one
 # per thread, so the process runs one engine session at a time; a nested session of the same thread takes it again.
 _ENGINE_SESSION_LOCK = threading.RLock()
@@ -784,7 +787,9 @@ class FrappeRuntimeBackend:
         self._frappe_factory = frappe_factory
         self._actor_roles = list(actor_roles) if actor_roles is not None else list(GOVERNANCE_ACTOR_ROLES)
         self._auto_create_sites = auto_create_sites
-        self._sites_path = sites_path
+        # ERP-022 #1052 Eldon 7: made absolute once, here, so a session inside a session (after the outer one changed
+        # the working folder to it) looks in the same folder. None and "" stay as they are (no folder given).
+        self._sites_path = os.path.abspath(sites_path) if sites_path else sites_path
 
     def _next_id(self, prefix: str) -> str:
         """A deployment id that never repeats, across objects and restarts: the audit table's primary key is the id
@@ -868,9 +873,9 @@ class FrappeRuntimeBackend:
                 stage="execute" if yielded else "acquire",
                 side_effect_free=not yielded,
             )
-            # ERP-022: only the engine's own "this site does not exist" (init raises it when the site has no
-            # site_config.json: no folder, or a folder whose file is missing, as after half a restore) is
-            # told apart; no detail goes into the response. Not limited to before the yield for the simulator: a failed
+            # ERP-022: only the simulator's own "this site does not exist" (a site it never made; it has no folders)
+            # is told apart; no detail goes into the response. On the real engine a folder without its file is a
+            # refusal (`_engine_site_session_once`). Not limited to before the yield for the simulator: a failed
             # init leaves it bound to that site, and its next session meets the missing site in the first query.
             missing = getattr(f, "IncorrectSitePath", None)
             err.site_missing = isinstance(missing, type) and isinstance(exc, missing)
@@ -942,6 +947,8 @@ class FrappeRuntimeBackend:
                     f.init(site=site_name)
                 f.connect(site=site_name)
             expected = self._site_db_name(sites_dir, site_name)
+            if expected is None:  # #1052 r1 L1: say why when the folder or its file is the reason (no name, no path)
+                self._log_site_folder_refusal(self._site_folder_state(sites_dir, site_name))
             db_name = self._safe_attr(f, "local", "conf", "db_name")
             if (expected is None or db_name != expected or self._safe_attr(f, "local", "site") != site_name
                     or self._safe_attr(f, "db", "sql") is None):
@@ -960,7 +967,15 @@ class FrappeRuntimeBackend:
                 "engine_unavailable", stage="execute" if yielded else "acquire", side_effect_free=not yielded
             )
             missing = getattr(f, "IncorrectSitePath", None)
-            err.site_missing = not yielded and isinstance(missing, type) and isinstance(exc, missing)
+            # ERP-022 #1047/#1052 Eldon 8, r1 M1: the engine says "does not exist" for a site folder without its
+            # site_config.json too (half a restore), and for every site when the sites folder is gone or empty (a volume
+            # not mounted); only a site whose folder is not in a sites folder that holds its marker is "not found".
+            if not yielded and isinstance(missing, type) and isinstance(exc, missing):
+                state = self._site_folder_state(sites_dir, site_name)
+                err.site_missing = state == "absent"
+                self._log_site_folder_refusal(state)
+            else:
+                err.site_missing = False
             raise err from exc
         finally:
             if owned:
@@ -972,16 +987,82 @@ class FrappeRuntimeBackend:
                     pass
 
     @staticmethod
-    def _site_db_name(sites_dir: str, site_name: str) -> str | None:
+    def _site_dir(sites_dir: str, site_name: str) -> str | None:
+        """The site's folder under `sites_dir`, or None when the name is not one plain folder name inside it (empty,
+        ".", "..", a separator or NUL)."""
+        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
+                os.altsep and os.altsep in site_name):
+            return None
+        return os.path.join(sites_dir, site_name)
+
+    @classmethod
+    def _site_folder_state(cls, sites_dir: str, site_name: str) -> str:
+        """Where the site's folder stands (ERP-022 Eldon 8, #1052 r1 M1 and L1):
+        - "absent": the sites folder is there and the site's folder is not in it. "There" means the sites folder holds
+          a regular `common_site_config.json`, which the engine container's entrypoint writes before anything else
+          (`infra/dev/docker/entrypoint.sh`), so before any site is made; an empty folder is what a volume that is not
+          mounted looks like. Limit: the entrypoint also writes it into a wrong but empty volume, which no file inside
+          the folder can tell from a real first setup (open: it needs a durable list of live tenants outside the sites folder).
+        - "sites_unusable": the sites folder is missing, no folder, cannot be opened, or has no such marker.
+        - "no_file": the site's folder (or a link in its place) is there without its `site_config.json`.
+        - "present": folder and file are there; "unknown": a bad name or any other failure to look.
+        Only "absent" may read as "not found"; every other answer is a refusal. Both look-ups go through one open
+        handle on the sites folder, so a mount between them cannot mix two folders. The marker is only looked at,
+        never opened: it holds the Redis password."""
+        if cls._site_dir(sites_dir, site_name) is None:
+            return "unknown"
+        try:
+            fd = os.open(sites_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        except Exception:
+            return "sites_unusable"
+        try:
+            try:
+                if not stat.S_ISREG(os.stat(_SITES_MARKER, dir_fd=fd).st_mode):
+                    return "sites_unusable"
+            except Exception:
+                return "sites_unusable"
+            try:
+                os.lstat(site_name, dir_fd=fd)
+            except FileNotFoundError:
+                return "absent"
+            except Exception:
+                return "unknown"
+            try:
+                os.stat(os.path.join(site_name, "site_config.json"), dir_fd=fd)
+            except FileNotFoundError:
+                return "no_file"
+            except Exception:
+                return "unknown"
+            return "present"
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _log_site_folder_refusal(state: str) -> None:
+        """One internal log line per refusal the folder explains (#1052 r1 L1). No tenant, site, path or error text:
+        the engine's own message names the site."""
+        if state == "sites_unusable":
+            _LOGGER.error("engine unavailable: the sites folder is missing, not a folder, cannot be opened or holds no "
+                          "common_site_config.json (a volume not mounted?); every site is refused, none is taken as new "
+                          "(run book adapter-recovery-required, case: sites folder unavailable)")
+        elif state == "no_file":
+            _LOGGER.error("engine refused: a site folder is there without its site_config.json (part-made or half "
+                          "restored); it is not taken as new (run book adapter-recovery-required, case: site folder "
+                          "without its settings file)")
+        elif state == "unknown":
+            _LOGGER.error("engine refused: could not tell whether the site folder exists; it is not taken as new")
+
+    @classmethod
+    def _site_db_name(cls, sites_dir: str, site_name: str) -> str | None:
         """ERP-022 #1052 M1: the `db_name` in the site's own `site_config.json` under `sites_dir`, read fresh; None when
         the name is not one folder inside `sites_dir`, or the file is missing, unreadable, not an object or has no name.
         Nothing from the file leaves this function but the name: the caller raises outside any `except`, so no parse
         error (which carries the file's text, password included) is chained to the refusal."""
-        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
-                os.altsep and os.altsep in site_name):
+        path = cls._site_dir(sites_dir, site_name)
+        if path is None:
             return None
         try:
-            with open(os.path.join(sites_dir, site_name, "site_config.json"), encoding="utf-8") as fh:
+            with open(os.path.join(path, "site_config.json"), encoding="utf-8") as fh:
                 config = json.load(fh)
         except Exception:
             return None
@@ -1067,7 +1148,8 @@ class FrappeRuntimeBackend:
             # ERP-022 #1052 item 8: a database holding another tenant's copy is not this tenant's (a site config copied
             # from another site): refuse before any default or copy is written. The other tenant is never named.
             if f.db.sql(f"SELECT 1 FROM `{_STATE_TABLE}` WHERE tenant_id <> %s LIMIT 1", (tenant_id,)):
-                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy")
+                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy "
+                              "(run book adapter-recovery-required, case: another tenant's copy)")
                 raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
             # ERP-022 (#1047 review L1): a site that already holds a state copy is not new, whatever the read before said
             # (a site folder unreadable then, a restore): refuse before any write; a retry reads the copy. Only a copy
@@ -1223,7 +1305,8 @@ class FrappeRuntimeBackend:
                     as_dict=True,
                 )
         except FrappeBackendError as exc:
-            # ERP-022: only a site that does not exist is "no state" (a new tenant's site may not exist yet). A missing
+            # ERP-022: only a site that does not exist (on the real engine: its folder is not there; a folder without its
+            # site_config.json is a refusal, Eldon 8) is "no state" (a new tenant's site may not exist yet). A missing
             # table is made above and a missing row gives no rows. Any other failure is a refusal that can be retried:
             # read as "new", provision_site would write defaults and the state copy over an existing site.
             if getattr(exc, "site_missing", False):

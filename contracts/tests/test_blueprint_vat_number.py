@@ -1,6 +1,5 @@
 """The form of company.vatNumber follows the company's country (WEB-062, ADR-0170 Proposed). Made-up numbers only.
 Run: python3 -m pytest contracts/tests -q (needs jsonschema)."""
-import copy
 import json
 from pathlib import Path
 
@@ -54,10 +53,9 @@ def test_a_company_without_a_number_is_as_valid_as_before(country):
 
 
 def test_the_sample_company_moved_to_egypt_needs_its_egyptian_number():
-    doc = json.loads((C / "examples" / "blueprint-trading-minimal.json").read_text(encoding="utf-8"))
-    whole, moved = Draft202012Validator(SCHEMA), copy.deepcopy(doc)
-    assert doc["company"]["country"] == "SA" and whole.is_valid(doc)
-    moved["company"]["country"] = "EG"
-    assert ["/".join(map(str, e.absolute_path)) for e in whole.iter_errors(moved)] == ["company/vatNumber"]
-    moved["company"]["vatNumber"] = NINE
-    assert whole.is_valid(moved)
+    company = json.loads((C / "examples" / "blueprint-trading-minimal.json").read_text(encoding="utf-8"))["company"]
+    assert company["country"] == "SA" and VALIDATOR.is_valid(company)
+    company["country"] = "EG"
+    assert ["/".join(map(str, e.absolute_path)) for e in VALIDATOR.iter_errors(company)] == ["vatNumber"]
+    company["vatNumber"] = NINE
+    assert VALIDATOR.is_valid(company)

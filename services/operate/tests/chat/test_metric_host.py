@@ -36,9 +36,10 @@ class Model:
         return ModelReply("done", (), Usage(10, 5, 0, 1, "fake-model", "mid"))
 
 
-def run(roles):
+def run(roles, live=None):
     bp = json.loads((ROOT / "contracts/examples/blueprint-trading-minimal.json").read_text(encoding="utf-8"))
-    defs_for, port = wire_metrics(bp, metrics=default_registry(), event_loader=lambda t: list(EVENTS), inner=Inner())
+    defs_for, port = wire_metrics(bp, live=live or {T: bp}.get, metrics=default_registry(),
+                                  event_loader=lambda t: list(EVENTS), inner=Inner())
     model, ids, clock = Model(), SequentialIds(), TickClock()
     factory = loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids,
                                    traces=MemoryTraceStore(), market_for=lambda t: "SA")
@@ -66,3 +67,11 @@ def test_non_permitted_role_never_gets_a_value():
 def test_sales_rep_gets_no_company_wide_value():
     model = run(("sales_rep",))
     assert "115.01" not in seen(model)
+
+
+def test_what_a_role_covers_is_read_from_the_live_setup_and_not_from_the_one_the_tools_were_made_from():
+    """The tools are still those of the first setup; the accountant covers one branch by now."""
+    bp = json.loads((ROOT / "contracts/examples/blueprint-trading-minimal.json").read_text(encoding="utf-8"))
+    next(r for r in bp["roles"] if r["id"] == "accountant")["scope"] = {"type": "branch", "values": ["riyadh"]}
+    model = run(("accountant",), live={T: bp}.get)
+    assert len(model.requests) == 2 and "115.01" not in seen(model)

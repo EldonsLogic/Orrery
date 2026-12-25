@@ -59,8 +59,12 @@ def test_a_report_with_a_figure_that_is_not_counted_per_branch_is_not_listed(mak
     assert ids(call(make_deps(branches=lambda t: {"riyadh": RIYADH}))) == []
 
 
-def test_branches_that_cannot_be_read_refuse_the_call_only_where_a_report_needs_them(make_deps, held):  # noqa: F811
+@pytest.mark.parametrize("other", [{"visibleToRoles": ["accountant"]}, {"metrics": [{"ref": "sales.pipeline"}]}])
+def test_branches_that_cannot_be_read_refuse_the_call_only_where_a_report_needs_them(make_deps, held, other):  # noqa: F811
+    """A report that is not open to the person does not show itself by an error either."""
     deps = make_deps(branches=lambda t: 1 / 0)
     assert call(deps).status == 500 and run(deps).status == 500
-    held.reports["t_acme"] = [REPORT]
-    assert ids(call(deps)) == ["monthly_sales"]
+    for reports in ([REPORT], [REPORT, {**SAVED, **other}]):
+        held.reports["t_acme"] = reports
+        assert ids(call(deps)) == ["monthly_sales"]
+    assert run(deps).status == 403

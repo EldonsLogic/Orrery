@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_report_run import ENTRIES, ROOT, T, World, _chat, doc, refused, report, role  # noqa: E402
+from test_report_run import ENTRIES, ROOT, T, World, _chat, doc, refused, report, role, sees  # noqa: E402
 from metrics import MetricService, Principal, default_registry  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import catalog_id  # noqa: E402
@@ -124,7 +124,8 @@ def test_the_full_name_of_a_branch_is_enough_also_when_another_name_begins_with_
     """Otherwise nobody could ever answer the question with "Jeddah"."""
     w = world()
     w.bp["locations"] = copy.deepcopy(TWO)
-    assert w.values(filters={"branch": "Jeddah"}, **NOV) == ["500.00", 1]
+    for jeddah in ("Jeddah", "the Jeddah branch", "فرع جدة"):
+        assert w.values(filters={"branch": jeddah}, **NOV) == ["500.00", 1]
     assert w.values(filters={"branch": "الرياض"}, **NOV) == ["50.00", 1]
     assert "branch Jeddah North only" in w.run(filters={"branch": "north Jeddah"}, **NOV)["counting"]["en"]
 
@@ -138,6 +139,31 @@ def test_two_branches_of_one_name_are_told_apart_by_the_other_language_or_the_wa
     assert w.values(filters={"branch": "Jeddah (جدة الثانية)"}, **NOV) == ["0.00", 0]  # the answer as it was shown
     said = _asks("Jeddah", [*PLACES, {**twin, "labels": {"ar": "جده", "en": "jeddah"}}])
     assert "same name" in said["en"] and "owner" in said["en"] and "الاسم نفسه" in said["ar"]
+
+
+def test_names_that_differ_only_by_a_word_like_branch_can_each_be_picked():
+    """The question names both, and the answer to it, as it was shown, gives the figure of that one."""
+    w = world(events=[sale(1, "riyadh", "70.00"), sale(2, "br_6", "8.00")])
+    w.bp["locations"] = [*copy.deepcopy(PLACES), {"id": "br_6", "kind": "branch", "labels": {"ar": "فرع الرياض", "en": "Riyadh Branch"}}]
+    said = _asks("in Riyadh", w.bp["locations"])
+    assert "\u201cRiyadh\u201d, \u201cRiyadh Branch\u201d" in said["en"] and "«الرياض»، «فرع الرياض»" in said["ar"]
+    for words, value in (("Riyadh", "70.00"), ("الرياض", "70.00"), ("riyadh  BRANCH", "8.00"), ("فرع الرياض", "8.00")):
+        assert w.values(filters={"branch": words}, **NOV) == [value, 1], words
+
+
+def test_a_branch_called_only_the_branch_can_be_picked():
+    w = world()
+    w.bp["locations"][1]["labels"] = {"ar": "الفرع", "en": "The Branch"}
+    for words in ("The Branch", "الفرع"):
+        assert w.values(filters={"branch": words}, **NOV) == ["500.00", 1]
+    refused("RPT-012", w.run, filters={"branch": "of the"}, **NOV)
+
+
+@pytest.mark.parametrize("words,value", [("Jeddah (جدة)", "500.00"), ("جدة (Jeddah)", "500.00"), ("Jeddah (جدة الثانية)", "3.00")])
+def test_each_name_shown_with_its_other_language_is_an_answer(words, value):
+    w = world(events=[*SALES, sale(7, "br_5", "3.00")])
+    w.bp["locations"].append({"id": "br_5", "kind": "branch", "labels": {"ar": "جدة الثانية", "en": "Jeddah"}})
+    assert w.values(filters={"branch": words}, **NOV) == [value, 1]
 
 
 def test_many_branches_that_fit_are_not_all_listed():
@@ -216,6 +242,20 @@ def test_a_filter_opens_nothing_for_a_limited_role_and_its_answer_tells_nothing(
     for who in ("accountant", "clerk"):
         refused("RPT-011", w.run, rid, (who,), filters=filters, **NOV)
     assert w.loads == 0
+
+
+@pytest.mark.parametrize("roles,code", [((), "RPT-016"), (("gone",), "RPT-016"), (("clerk",), "RPT-011"), (("accountant",), "RPT-011"),
+                                        (("owner", "clerk"), "RPT-011"), (("owner", "gone"), "RPT-011")])
+def test_who_may_see_no_figure_is_not_asked_back_with_the_names_of_the_branches(roles, code):
+    hiding = role("clerk", permissions=[{"entity": "sales_invoice", "actions": ["read"], "hiddenFields": ["customer"]}])
+    w = world(roles=[role("owner", permissions=sees()), role("accountant", {"type": "branch", "values": ["riyadh"]}, permissions=sees()), hiding])
+    w.bp["locations"] = [{**p, "labels": {**p["labels"], "en": f"Shop {i}"}} for i, p in enumerate(PLACES)]
+    with pytest.raises(ReportError) as e:
+        w.run("monthly_sales", roles, filters={"branch": "Shop"}, **NOV)
+    assert e.value.code == code and e.value.said is None and w.loads == 0
+    with pytest.raises(ReportError) as e:
+        w.run("monthly_sales", ("owner",), filters={"branch": "Shop"}, **NOV)
+    assert "Shop 0" in e.value.said["en"]
 
 
 @pytest.mark.parametrize("filters", [{"branch": "Riyadh"}, {"branch": "nowhere"}, {"customer_id": "C1"}])

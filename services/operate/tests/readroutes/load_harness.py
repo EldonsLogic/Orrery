@@ -31,7 +31,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
-from rr_support import NOW, SECRET, FakeVerifier, MemoryStore, call, inv
+from rr_support import NOW, SECRET, SETUP, FakeVerifier, MemoryStore, call, inv
 
 from metrics import MetricService, default_registry
 from readroutes import Dependencies, SecurityCounter, Session, SlotPool, core, default_limiter
@@ -123,7 +123,7 @@ class World:
         self.slots = Slots()
         self.deps = Dependencies(
             enabled=True, verifier=verifier, resolve_tenant=hosts.get, reports=lambda t: list(REPORTS),
-            tenant_profile=lambda t: {"currency": "SAR", "timezone": "Asia/Riyadh"},
+            blueprint=lambda t: SETUP, tenant_profile=lambda t: {"currency": "SAR", "timezone": "Asia/Riyadh"},
             metrics=None, limiter=default_limiter(limiter_clock), audit=MemoryStore(),
             counter=SecurityCounter(), slots=self.slots, watermark_secret=SECRET, now=lambda: NOW,
             time_limit_s=time_limit_s)

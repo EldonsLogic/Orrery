@@ -60,13 +60,17 @@ def branch_of(report: dict) -> str | None:
 
 def named(words_of_person, known: dict) -> list:
     """The ids of the branches that fit what a person called one, in either language, spelt as search spells names.
-    Every word must be a word of the name, so nothing half-typed or left over is guessed at. A full name is enough, also
-    when another name begins with it."""
+    First the name as it stands, also with the other language beside it as `_which` shows it: so every name in a question
+    is an answer to it, "Riyadh" and "Riyadh Branch" too. Then without the words of `_NOT_A_NAME`: the full name is
+    enough, also when another name begins with it, and otherwise every word must be a word of the name, so nothing
+    half-typed or left over is guessed at."""
     if not isinstance(words_of_person, str) or len(words_of_person) > MAX_TEXT:
         return []
-    asked = _words(words_of_person)
-    if not asked:
-        return []
+    said, asked = key(words_of_person), _words(words_of_person)
+    exact = [i for i, n in known.items() if said and said in [
+        key(name) for name in (n["ar"], n["en"], f"{n['ar']} {n['en']}", f"{n['en']} {n['ar']}")]]
+    if exact or not asked:
+        return exact
     full = [i for i, names in known.items() if asked in [_words(n) for n in names.values()]]
     return full or [i for i, names in known.items() if all(words(w) & words(key(" ".join(names.values()))) for w in asked)]
 

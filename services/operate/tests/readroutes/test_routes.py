@@ -420,7 +420,7 @@ def test_cross_tenant_event_is_500_and_alerted(make_deps, world):
     assert deps.counter.total("/v1/departments/{id}", "cross_tenant_event") == 1
 
 
-@pytest.mark.parametrize("missing", ["verifier", "resolve_tenant", "reports", "tenant_profile", "metrics",
+@pytest.mark.parametrize("missing", ["verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics",
                                      "limiter", "audit", "counter", "slots", "watermark_secret"])
 def test_missing_dependency_fails_closed(make_deps, missing):
     deps = make_deps(**{missing: None})

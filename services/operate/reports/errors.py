@@ -17,6 +17,7 @@ CODES = {
     "RPT-013": "branch_not_clear",
     "RPT-014": "branch_fixed",
     "RPT-015": "branch_gone",
+    "RPT-016": "not_available",
 }
 
 

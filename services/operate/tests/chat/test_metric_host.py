@@ -14,7 +14,8 @@ ROOT = OPERATE.parents[1]
 T = "t_acme"
 EVENTS = [{"event_id": "E1", "type": "document.issued", "tenant_id": T, "sequence": 1,
            "occurred_at": "2026-11-02T10:00:00Z",
-           "data": {"document_id": "INV-1", "document_type": "invoice", "total": "115.005", "currency": "SAR"}}]
+           "data": {"document_id": "INV-1", "document_type": "invoice", "posting_date": "2026-11-02", "total": "115.005",
+                    "currency": "SAR"}}]
 ARGS = {"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}
 SETUP = ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json"
 
@@ -71,8 +72,8 @@ def told(model):
 def test_the_person_reads_the_computed_figure_from_code_whatever_the_model_writes():
     model = run(("accountant",))
     assert "999.99" in json.dumps(model.stream)  # the model's words stay its own
-    assert told(model) == [{"en": "Sales revenue in 2026-11: SAR 115.01\nThe figures cover the whole company.",
-                            "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nتشمل الأرقام الشركة كلها."}]
+    assert told(model) == [{"en": "Sales revenue in 2026-11: SAR 115.01\nA cancelled document is not taken off yet.\nThe figures cover the whole company.",
+                            "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nالمستند الملغى لا يُخصم من الأرقام بعد.\nتشمل الأرقام الشركة كلها."}]
 
 
 def test_non_permitted_role_never_gets_a_value():

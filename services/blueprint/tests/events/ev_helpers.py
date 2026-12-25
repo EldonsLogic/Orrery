@@ -37,7 +37,7 @@ DATA = {
     "<entity>.transitioned": {"from": "draft", "to": "open", "transition_id": "tr_1"},
     "approval.requested": {"approval_id": "ap_1"},
     "approval.decided": {"decision": "approved", "approver": "u_2", "comment": "ok"},
-    "document.issued": {"einvoice_status": "cleared"},
+    "document.issued": {"einvoice_status": "cleared", "posting_date": "2026-11-30"},
     "document.rejected_by_authority": {"reason_code": "r1"},
     "auth.signed_in": {"method": "password"}, "auth.sign_in_failed": {"reason_code": "bad"},
     "auth.mfa_challenged": {"method": "totp"},

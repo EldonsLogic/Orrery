@@ -1,16 +1,18 @@
 # Event stream
 
-Version: 0.5.0
+Version: 0.10.0
 Status: draft
 Owner: eldon
 
-Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed.
+Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed. 0.10.0 adds `posting_date` on `document.issued` ([ADR-0172](../docs/decisions/ADR-0172-a-figure-counts-by-the-booking-date.md), OPR-008), required; see below (0.6.0 is PR #1006, 0.7.0 is PR #1090, 0.8.0 is PR #1097, 0.9.0 is PR #1098).
 
 Contract 4. What happened in a tenant, in a form that agents, the audit trail and metering can all consume. Events are facts, append-only, ordered per tenant. Business records live in the engine; events describe changes to them and everything the platform did.
 
 0.2.0 changes (additive, [ADR-0064](../docs/decisions/ADR-0064-scheduled-agent-authority-and-budgets.md), Q-597): scheduled-agent audit types `agent.schedule_*`, `agent.run_refused`, and the platform clock types `agent.scheduler_*`. All of them are verbs inside the `agent` domain, which is already reserved on main, so no entity name collides and no existing type or field changed. (Earlier drafts reserved new domains: `schedule` and `scheduler`, then `agent_schedule` and `platform_scheduler`. All four are valid entity ids, so reserving them changed how existing `<entity>.*` record types resolve; both were withdrawn after review of PR #286.)
 
 0.4.0 changes (additive, follows the 0.3.0 messaging types, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), PLT-036): `chat.message_*` and `chat.rate_limited`, the memory audit types, the tenant `component_request.*` audit types and the `amended_from_id` relationship (section 3 below).
+
+0.10.0 changes ([ADR-0172](../docs/decisions/ADR-0172-a-figure-counts-by-the-booking-date.md), OPR-008): `document.issued` carries `posting_date`, the day the books use for the document. It is required and must be a real calendar day of the years 2000 to 2099, in every `data_class`; an event without it is refused (`EVS-DATA-001`). `schema_version` stays 1, because nothing has ever written this type: no stored event and no producer changes. The date is asked for at the door because nothing repairs it later: the figures do not follow `causation_id`, so one undated document would stop them for good. In financial data a date is still taken for a phone number everywhere else, also under this name in another type. Example: `examples/event-document-issued.json`.
 
 ## 1. Envelope
 Every event is one JSON object:
@@ -56,7 +58,7 @@ Every event is one JSON object:
 Naming `<domain>.<past_tense_verb>`.
 
 ### Record events (engine facts, emitted by the engine adapter)
-`<entity>.created`, `<entity>.updated`, `<entity>.submitted`, `<entity>.cancelled`, `<entity>.transitioned` (data: from, to, transition_id), `<entity>.deleted`, `approval.requested`, `approval.decided` (data: decision, approver, comment), `document.issued` (invoice, with e-invoicing status), `document.rejected_by_authority`.
+`<entity>.created`, `<entity>.updated`, `<entity>.submitted`, `<entity>.cancelled`, `<entity>.transitioned` (data: from, to, transition_id), `<entity>.deleted`, `approval.requested`, `approval.decided` (data: decision, approver, comment), `document.issued` (invoice, with e-invoicing status and, required since 0.10.0, `posting_date`, the calendar day the books use, on which every figure counts it), `document.rejected_by_authority`.
 
 ### Audit events (security and governance)
 | Type | When |

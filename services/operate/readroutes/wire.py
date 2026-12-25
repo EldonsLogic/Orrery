@@ -16,7 +16,9 @@ MAX_BODY_BYTES = 1024
 MAX_TEXT = 200
 RUN_KEYS = frozenset({"report_id", "period", "as_of"})
 _DROP = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})  # control, format (bidi), surrogate, private use, unassigned
-_WATERMARK_LABEL = b"seshna/report-routes/watermark/v1\x00"  # own label: never a cursor key (ADR-0126 item 11)
+# Own label: never a cursor key (ADR-0126 item 11). v2: figures count by the booking date (ADR-0172), so a mark of the old
+# rule never says that nothing changed. A new counting rule takes a new number.
+_WATERMARK_LABEL = b"seshna/report-routes/watermark/v2\x00"
 SAFE_INT = 2 ** 53 - 1
 BASE_HEADERS = (("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store"))
 

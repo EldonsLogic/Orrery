@@ -10,8 +10,8 @@ The contracts are the source of truth for how the five parts of the platform tal
 | 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.15.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.3.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.9.0 |
-| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.7.0 |
-| 4 | Event stream (0.2.0 adds the proposed `payment.*` types, ADR-0077; 0.3.0 adds `message.*`, `consent.*` and `meter.message_sent`, ADR-0078; 0.4.0 adds the chat, memory audit and `component_request.*` types and `amended_from_id`, ADR-0084) | [events.md](events.md) | 0.4.0 |
+| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.8.0 |
+| 4 | Event stream (0.2.0 adds the proposed `payment.*` types, ADR-0077; 0.3.0 adds `message.*`, `consent.*` and `meter.message_sent`, ADR-0078; 0.4.0 adds the chat, memory audit and `component_request.*` types and `amended_from_id`, ADR-0084; 0.10.0 adds `posting_date` on `document.issued`, ADR-0172) | [events.md](events.md) | 0.10.0 |
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |
 | - | Messaging and SMS connector (draft, ADR-0078 Proposed; 0.2.0 records a STOP with a missing, malformed or implausible provider time and adds button replies, ADR-0123 Proposed; examples `examples/connector-messaging-*.json`, negative examples `examples/invalid/`) | [connector-messaging.md](connector-messaging.md), [schema](connector-messaging.schema.json) | 0.2.0 |
 | - | Build states | [build-states.md](build-states.md) | 0.1.0 |

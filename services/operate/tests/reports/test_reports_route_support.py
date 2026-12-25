@@ -17,7 +17,7 @@ PARAMS = {"period": "2026-11", "currency": "SAR"}
 def inv(seq, tenant=T):
     return {"event_id": f"E{seq}", "type": "document.issued", "tenant_id": tenant, "sequence": seq,
             "occurred_at": "2026-11-02T10:00:00Z", "data": {"document_id": f"INV-{seq}",
-                                                           "document_type": "invoice", "total": "5.00",
+                                                           "document_type": "invoice", "total": "5.00", "posting_date": "2026-11-02",
                                                            "currency": "SAR"}}
 
 

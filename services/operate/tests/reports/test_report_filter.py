@@ -73,6 +73,16 @@ def test_without_a_branch_code_says_that_the_figures_cover_the_whole_company():
     assert "cover the whole company" in ends[0]["said"]["en"] and "الشركة كلها" in ends[0]["said"]["ar"]
 
 
+def test_a_figure_of_one_branch_does_not_settle_the_refused_figure_of_the_company():
+    """One broken record in Jeddah: the company has no figure, Riyadh has. The person must still read that the company's
+    figure was not given, also when the first try lacked the month as well."""
+    w = world(events=[*SALES, sale(5, "jeddah", "a lot")])
+    company, riyadh = {"report_id": "monthly_sales", **NOV}, {"report_id": "monthly_sales", "filters": {"branch": "Riyadh"}, **NOV}
+    for first in (company, {"report_id": "monthly_sales"}):
+        _, ends = _chat(w, first, riyadh)
+        assert [e["status"] for e in ends] == ["error", "ok"] and "said" in ends[0] and "replaces" not in ends[1]
+
+
 def test_what_that_line_says_is_what_the_figures_do():
     w = world(events=[*SALES, sale(5, "closed_branch", "1000.00")])
     assert w.values(**NOV) == ["1559.00", 4]
@@ -292,7 +302,7 @@ def test_a_filter_opens_nothing_for_a_limited_role_and_its_answer_tells_nothing(
     assert w.loads == 0
 
 
-@pytest.mark.parametrize("roles,code", [((), "RPT-005"), (("gone",), "RPT-005"), (("clerk",), "RPT-011"), (("accountant",), "RPT-011"),
+@pytest.mark.parametrize("roles,code", [((), "RPT-016"), (("gone",), "RPT-016"), (("clerk",), "RPT-011"), (("accountant",), "RPT-011"),
                                         (("owner", "clerk"), "RPT-011"), (("owner", "gone"), "RPT-011")])
 def test_who_may_see_no_figure_is_not_asked_back_with_the_names_of_the_branches(roles, code):
     hiding = role("clerk", permissions=[{"entity": "sales_invoice", "actions": ["read"], "hiddenFields": ["customer"]}])
@@ -311,9 +321,9 @@ def test_a_filter_does_not_tell_that_a_report_or_a_figure_exists(filters):
     counts = [{"entity": "sales_invoice", "actions": ["read"]}]  # the number of invoices, and no figure with credit notes
     w = world(report("owners_only", "sales.revenue", readers=("owner",)), report("r1", "sales.revenue", readers=("accountant",)),
               roles=[role("owner"), role("accountant", permissions=counts)])
-    refused("RPT-005", w.run, "owners_only", ("accountant",), filters=filters, **NOV)
-    refused("RPT-005", w.run, "no_such_report", ("accountant",), filters=filters, **NOV)
-    refused("RPT-005", w.run, "r1", ("accountant",), filters=filters, **NOV)
+    refused("RPT-016", w.run, "owners_only", ("accountant",), filters=filters, **NOV)
+    refused("RPT-016", w.run, "no_such_report", ("accountant",), filters=filters, **NOV)
+    refused("RPT-016", w.run, "r1", ("accountant",), filters=filters, **NOV)
 
 
 # ---- drafting and saving -----------------------------------------------------------------------------------------------

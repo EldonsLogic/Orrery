@@ -9,6 +9,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Iterable
 
 from .errors import Issue, clip
@@ -33,6 +34,8 @@ PERSONAL_DENY_KEYS = frozenset({
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _IBAN_RE = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}")
 _PHONE_RE = re.compile(r"\+?\d[\d\s-]{8,}")
+# The one date a financial event may carry (ADR-0172), only in this type: any other date looks like a phone number.
+_DATED, _BOOKING_DATE = "document.issued", "data.posting_date"
 _TENANT_VALUE_RE = re.compile(r"t_[A-Za-z0-9_]{3,62}")  # heuristic: how tenant ids look in the contract
 _TENANT_KEYS = frozenset({"tenantid", "tenantids", "tenant"})
 _PLATFORM = "platform"
@@ -54,12 +57,19 @@ class ValidationResult:
                 "errors": [i.as_dict() for i in self.errors], "warnings": [i.as_dict() for i in self.warnings]}
 
 
+def _is_day(v) -> bool:
+    try:
+        return isinstance(v, str) and re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", v) is not None and bool(date.fromisoformat(v))
+    except ValueError:
+        return False
+
+
 def _norm_key(k: str) -> str:
     return re.sub(r"[^a-z]", "", k.lower())
 
 
 def scan_data(data: dict, tenant_id: str | None, data_class: str | None,
-              known_tenant_ids: Iterable[str] = ()) -> list[Issue]:
+              known_tenant_ids: Iterable[str] = (), event_type: str | None = None) -> list[Issue]:
     """Iterative walk of `data`. Returns issues; stops at the first structural overflow."""
     known = frozenset(known_tenant_ids)
     issues: list[Issue] = []
@@ -110,6 +120,8 @@ def scan_data(data: dict, tenant_id: str | None, data_class: str | None,
             if minimise:
                 if len(val) > MAX_PERSONAL_STRING:
                     add("EVS-DATA-006", path, f"string longer than {MAX_PERSONAL_STRING} in personal/financial data")
+                elif data_class == "financial" and event_type == _DATED and path == _BOOKING_DATE and _is_day(val):
+                    pass
                 elif _EMAIL_RE.fullmatch(val) or _IBAN_RE.fullmatch(val) or _PHONE_RE.fullmatch(val):
                     add("EVS-DATA-006", path, "email, IBAN or phone number in personal/financial data")
         elif isinstance(val, bool) or val is None or isinstance(val, int):
@@ -157,7 +169,7 @@ def _validate(ev, reg: Registry, stamped: bool, known, res: ValidationResult) ->
     if isinstance(data, dict):
         tid = ev.get("tenant_id") if isinstance(ev.get("tenant_id"), str) else None
         dc = ev.get("data_class") if isinstance(ev.get("data_class"), str) else None
-        scan = scan_data(data, tid, dc, known)
+        scan = scan_data(data, tid, dc, known, ev["type"] if isinstance(ev.get("type"), str) else None)
         if any(i.code in ("EVS-DATA-002", "EVS-DATA-003", "EVS-DATA-005") for i in scan):
             res.errors.extend(scan)
             return  # hostile shape: do not hand it to the schema engine
@@ -167,6 +179,8 @@ def _validate(ev, reg: Registry, stamped: bool, known, res: ValidationResult) ->
     res.errors.extend(scan)
     if errs:
         return
+    if ev["type"] == _DATED and not _is_day(data.get("posting_date")):  # in every data class and schema version: the figures read it
+        res.errors.append(Issue("EVS-DATA-001", _BOOKING_DATE, "a real calendar day of the years 2000 to 2099 is needed"))
     info = reg.lookup(ev["type"])
     actor, trace, tenant = ev["actor"], ev.get("trace"), ev["tenant_id"]
     if info is None:

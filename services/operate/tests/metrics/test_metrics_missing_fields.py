@@ -17,9 +17,9 @@ T = "t_abc"
 OWNER = reads_all(T, "u1", "owner")
 SAR = {"currency": "SAR"}
 C1 = {"customer_id": "C1"}
-REGISTERED = {"einvoice_status": "cleared", "document_id": "INV-1"}  # data.record.schema.json, document_issued
+REGISTERED = {"einvoice_status": "cleared", "document_id": "INV-1", "posting_date": "2026-11-10"}  # data.record.schema.json, document_issued
 INVOICE = {**REGISTERED, **SAR, **C1, "document_type": "invoice", "total": "10.00", "tax_total": "1.00"}
-PAYMENT = {**SAR, "amount": "4.00"}
+PAYMENT = {**SAR, "amount": "4.00", "posting_date": "2026-11-10"}
 ASKS = [("sales.revenue", SAR), ("sales.revenue", {**SAR, **C1}), ("sales.revenue_net", SAR), ("sales.order_count", {}),
         ("sales.order_count", C1), ("finance.receivables_outstanding", SAR)]
 
@@ -64,7 +64,9 @@ def test_an_empty_period_is_still_zero(metric, params):
     zero = 0 if metric == "sales.order_count" else "0.00"
     assert answer([], metric, params) == zero
     other_period = {"month": "2026-12"} if "finance" not in metric else {"day": "2026-11-09"}
-    assert answer(stored(REGISTERED), metric, params, **other_period) == zero
+    assert answer(stored(INVOICE), metric, params, **other_period) == zero
+    undated = event(9, {k: v for k, v in INVOICE.items() if k != "posting_date"})
+    assert answer([*stored(INVOICE), undated], metric, params, **other_period) == "MET-006"  # it may belong here
 
 
 @pytest.mark.parametrize("metric,params,field,code", [

@@ -124,7 +124,7 @@ def test_one_tenants_hanging_authorizer_leaves_another_tenant_alone(make, hang):
     collect(updates(deps, cfg=cfg, polls=4))
     cfg.call_seconds = 5
     cfg.feed.items = [note(1, tenant_id="t_other", audience_roles=("owner",))]
-    cfg.surface_roles = {"inbox": ("owner",)}
+    cfg.surface_roles = lambda tenant_id: {"inbox": ("owner",)}
     res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-b"}, max_polls=1,
                                  host="other.example.test", body=b'{"surfaces":["inbox"]}', sleep=lambda s: None)
     assert len(notes(collect(res)[0])) == 1
@@ -313,3 +313,17 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
     r = TestClient(agui.app.create_app(deps)).post("/v1/agent/updates", json={"surfaces": ["inbox"]},
                                                    headers={"host": HOST, "authorization": "Bearer tok-a"})
     assert r.status_code == 200 and [name.split("_")[0] for name in ran_on] == ["agui-connect"]
+
+
+def test_the_default_limits_together_stay_under_the_silence_the_web_client_accepts():
+    """The longest way from one frame to the next: the pause, the screen map, the identity check, the feed, a full page,
+    and the last item of it (identity and record check, twice, the audit of a refusal and a minute's count of checks)."""
+    cfg = cfg_for(FakeFeed())
+    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
+
+
+def test_the_streams_of_one_tenant_cannot_hold_every_thread_the_streams_share(hang):
+    cfg = cfg_for(FakeFeed())
+    for _ in range(cfg.max_streams_per_tenant):
+        cfg.executor().submit(hang)
+    assert cfg.executor().submit(lambda: "served").result(timeout=5) == "served"

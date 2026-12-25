@@ -1,4 +1,5 @@
-"""Append-only, in-memory audit of every identity decision. No secrets, tokens
+"""Append-only, in-memory audit of every identity decision; the repeated yes answers
+to an open stream are in it as a number (ADR-0097 item 11). No secrets, tokens
 or contact addresses are recorded; only ids, decision and reason code. By
 convention `detail` carries only ids and enumerated values: the length cap limits
 size, it does not redact personal data. `tenant` and `subject` may come from

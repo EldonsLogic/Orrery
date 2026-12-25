@@ -24,6 +24,7 @@ from .connects import Connects
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
 from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
+from .ports import RolesUnread
 from .streaming import Pause, UpdatesStream
 
 log = logging.getLogger("agui")
@@ -38,7 +39,8 @@ MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value a cursor 
 @dataclass
 class UpdatesConfig:
     feed: NotificationFeed
-    surface_roles: dict  # surface -> roles allowed to receive it; a surface not listed is never served
+    surface_roles: object  # tenant_id -> {surface: roles it is open to}, asked each time, since role ids are the tenant's
+    # own (`rights.FeedRights.surface_roles`); a surface not listed is never served
     cursor_key: bytes  # server secret (at least 32 bytes) binding cursors to tenant, subject, surfaces and roles
     authorize: object = None  # REQUIRED record and field gate: (principal, notification) -> frozenset of param names the
     # principal may see, or None to deny. Called per item with the roles in force now. Without it the endpoint is off.
@@ -57,7 +59,8 @@ class UpdatesConfig:
     deadline_seconds: float = 300.0
     batch: int = 50
     max_events: int = 500
-    step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
+    step_workers: int = 16  # threads that run the steps of async streams; separate from the pool the chat stream uses.
+    # More than `max_streams_per_tenant`: the streams of a tenant whose service hangs must not hold them all
     max_connects_per_tenant: int = 10  # requests to open a stream that are being answered at the same moment, on threads
     max_connects_total: int = 40  # of their own (`connects.py`): all streams of a company can come back at once, and
     # one company never takes every place
@@ -122,6 +125,13 @@ class UpdatesConfig:
         log.error("agui alert name=item_given_up tenant=%s", tenant_id)
         self._alerts.send("item_given_up", tenant_id)
 
+    def checks_not_recorded(self, tenant_id: str, person: str, screens, minute: int, count: int, error) -> None:
+        """The number of a stream's repeated identity checks may be missing from the audit log: all of it is in this
+        line. The hook is told the company only."""
+        log.error("agui alert name=checks_not_recorded tenant=%s person=%s screens=%s minute=%s count=%s error=%s",
+                  tenant_id, person, ",".join(screens), minute, count, type(error).__name__)
+        self._alerts.send("checks_not_recorded", tenant_id)
+
     def connect_refused(self, host: str) -> None:
         """No place for a connect. Nobody has signed in yet, so the hook is given no name, as in `look_up`."""
         with self._lock:
@@ -164,10 +174,53 @@ class UpdatesConfig:
 class _TimedVerifier:
     def __init__(self, cfg, verifier, calls):
         self._cfg, self._verifier, self._calls = cfg, verifier, calls
+        # both or neither: a yes that is not recorded by itself must be counted
+        self.counts = all(callable(getattr(verifier, name, None)) for name in ("verify_again", "record_count"))
 
     def verify(self, token: str, tenant_id: str):
         return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, self._verifier.verify, token, tenant_id,
                              calls=self._calls)
+
+    def verify_again(self, token: str, tenant_id: str):
+        again = self._verifier.verify_again if self.counts else self._verifier.verify
+        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, again, token, tenant_id, calls=self._calls)
+
+    def record_count(self, p, *args) -> None:
+        if self.counts:
+            self._cfg.ask("count", p.tenant_id, self._cfg.call_seconds, self._verifier.record_count, p, *args,
+                          calls=self._calls)
+
+
+class _Checks:
+    """The repeated identity checks of one stream that said yes, in one audit record per person, screen and minute
+    (ADR-0097 item 11). A number that cannot be written ends the stream, as a check that cannot be recorded does."""
+
+    def __init__(self, cfg, verifier, p, screens):
+        self._cfg, self._verifier, self._p, self._screens = cfg, verifier, p, sorted(screens)
+        self._minute = self._count = 0
+
+    def add(self) -> None:
+        minute, before = int(self._cfg.now()) // 60 * 60, (self._minute, self._count)
+        if minute == self._minute:
+            self._count += 1
+            return
+        self._minute, self._count = minute, 1
+        self._write(*before)
+
+    def close(self) -> None:
+        try:
+            self._write(self._minute, self._count)
+        except Exception:  # logged and alerted; the stream is over already
+            pass
+
+    def _write(self, minute: int, count: int) -> None:
+        if not count:
+            return
+        try:
+            self._verifier.record_count(self._p, self._screens, minute, count)
+        except Exception as exc:
+            self._cfg.checks_not_recorded(self._p.tenant_id, self._p.subject, self._screens, minute, count, exc)
+            raise
 
 
 class _TimedAuditor:
@@ -247,8 +300,12 @@ def _parse(body: bytes):
     return tuple(dict.fromkeys(s)), cursor
 
 
-def _permitted(cfg, principal, surfaces) -> tuple:
-    return tuple(s for s in surfaces if set(principal.role_ids) & set(cfg.surface_roles.get(s, ())))
+def _screens(cfg, tenant_id: str, calls: BoundedCalls | None = None) -> dict:
+    return cfg.ask("surfaces", tenant_id, cfg.call_seconds, cfg.surface_roles, tenant_id, calls=calls)
+
+
+def _permitted(screens: dict, principal, surfaces) -> tuple:
+    return tuple(s for s in surfaces if set(principal.role_ids) & set(screens.get(s, ())))
 
 
 def _valid_seq(x) -> bool:
@@ -316,13 +373,14 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
         return Response(405, (("allow", "POST"),), iter([b""]))
     cfg = getattr(deps, "updates", None)
     if (cfg is None or not cfg.cursor_key or len(cfg.cursor_key) < MIN_KEY_BYTES
-            or not callable(getattr(cfg, "authorize", None)) or not _domain_ok(cfg.product_domain)):
+            or not callable(getattr(cfg, "authorize", None)) or not callable(cfg.surface_roles)
+            or not _domain_ok(cfg.product_domain)):
         return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
     streaming, deps = _timed(cfg, deps, cfg._calls), _timed(cfg, deps, cfg._connecting)
     try:
         principal = authenticate(deps, headers, host)
         surfaces, cursor = _parse(body)
-        allowed = _permitted(cfg, principal, surfaces)
+        allowed = _permitted(_screens(cfg, principal.tenant_id, cfg._connecting), principal, surfaces)
         if not allowed:
             deps.auditor.denied(principal.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
@@ -359,6 +417,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested = frozenset(surfaces)
+    checks = _Checks(cfg, deps.verifier, p, requested)
     waiting = [None, 0]  # the position held at, and the polls in a row that asked in vain about the item after it
 
     def read(call, *args):
@@ -372,14 +431,18 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
         try:
-            fresh = deps.verifier.verify(_bearer(headers), p.tenant_id)
+            fresh = deps.verifier.verify_again(_bearer(headers), p.tenant_id)
         except CallRefused:  # not a sign-out: the stream ends as failed, and the client comes back with its cursor
             raise
+        except RolesUnread:
+            checks.add()
+            raise AuthFailure(401)
         except Exception:
             raise AuthFailure(401)
+        checks.add()
         if (fresh.tenant_id, fresh.subject, fresh.session_id) != (p.tenant_id, p.subject, p.session_id):
             raise AuthFailure(401)
-        allowed = frozenset(_permitted(cfg, fresh, requested))
+        allowed = frozenset(_permitted(screens, fresh, requested))
         if not allowed:  # permission to every requested surface was withdrawn: end, do not idle on a slot
             deps.auditor.denied(p.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
@@ -389,6 +452,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         for poll in range(max_polls):
             if clock() > deadline:
                 break
+            # once per poll: it changes only when a new Blueprint revision is applied, and the authorizer reads the
+            # definitions again for every item. The person's roles are asked for in `current`, every time.
+            screens = _screens(cfg, p.tenant_id)
             fresh, allowed = current()  # the roles in force now, not those from connect time
             emitted, scanned = False, 0
             read_page = getattr(cfg.feed, "read_page", None)  # a feed that skips events says how far it scanned
@@ -517,5 +583,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     except Exception as exc:
         yield _error_frame(exc, locale, p, run_id, deps)
         return
+    finally:
+        checks.close()
     deps.auditor.run_event(p, run_id, "completed")
     yield ev.sse_frame(ev.run_finished(f"updates_{run_id}", run_id))

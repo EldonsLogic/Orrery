@@ -476,7 +476,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
             text = DOCUMENT_LABELS[code][1]
             if code == "uae_special_cases_missing":  # name each blank field
                 text += " (" + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[f]][1] for f in missing_special_cases(doc)) + ")"
-            elif code in NUMBERED and (number := named_number(doc)):  # in force on the date of supply  # the account to look for
+            elif code in NUMBERED and (number := named_number(doc)):
+                # The account to look for: the number in force on the date of supply.
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
             elif code in (TYPED_BESIDE_VAT, UNTYPED):  # which row, as the person typed it; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(

@@ -26,3 +26,5 @@ On top of #1059 (head b2122741). Goal as briefed: "once the files are signed, a 
 
 ## Next step
 - The coordinator commits and pushes the branch; a review by a different model. Waits: the partner on the second percentage row; the accountant on 2210 and its start date.
+## Fix round 1 (coordinator 290, Claude Opus 5.5, advisor called twice)
+- Review F1 to F8 at 3962dd82: changeover checklist and a start behind posted invoices named in ADR-0148 and uae-tax-invoice.md; the fee before the first start named (kept: fail closed; it narrows "V: B", a point for the partner); the typed-VAT draft words now say "usually" and "not worked out from a rate" (Arabic unreviewed); `typed_code`'s unreachable branch deleted; the pin tests take only `True`; the joined comments split; three computed kinds named. Correction to the "Decided" line above: "with a start date" is the card's wording; the sentence posted on #1027 has no start date. With today's unsigned files posting and print do not change; only draft words differ. CMP-046 274 OK, erp_030 22 OK, AE pack 108 OK.

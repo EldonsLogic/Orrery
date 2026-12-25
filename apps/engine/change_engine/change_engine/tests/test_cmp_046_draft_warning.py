@@ -176,7 +176,8 @@ class TestADraftWithVatOnlyTypedByHand(unittest.TestCase):
 
     def test_the_words_are_true_the_print_refuses_it_in_every_state(self):
         self.assertNotEqual(TYPED_WARNING, WARNING)
-        self.assertIn("can never be printed as a UAE tax invoice", TYPED_WARNING)
+        self.assertIn("usually cannot be printed as a UAE tax invoice", TYPED_WARNING)  # review F7: not "never"
+        self.assertNotIn("never", TYPED_WARNING)
         self.assertIn("enter it as a percentage of the net amount", TYPED_WARNING)
         self.assertNotIn("before that file is signed", TYPED_WARNING)  # signing does not help here
         for state in ("neither", "account", "rate", "both"):
@@ -563,6 +564,28 @@ class TestTheLowsOfTheReadsAtB2122741(unittest.TestCase):
             render_frappe_sales_invoice_html(_posted(taxes=[_vat_row(), _typed("VAT 5% - SC")], total_taxes_and_charges=35.0,
                                                      grand_total=235.0), frappe_module=_Site())
         self.assertIn("uae_invoice_details_disagree", printed.exception.codes)
+
+    def test_the_typed_words_say_usually_a_cancelling_row_of_another_type_prints(self):  # review F7, F4
+        # 5 % VAT, 25 typed on a Tax account, -25 on a "Chargeable" one: warned on the draft, prints
+        # once both files are signed (the print compares the totals), and posting then refuses it.
+        taxes = [_vat_row(), _typed("VAT 5% - SC"), _typed("Freight - SC", tax_amount=-25.0,
+                                                            tax_amount_after_discount_amount=-25.0)]
+        engine = _engine()
+        facts.fill_defaults(_invoice(taxes=taxes), frappe_module=engine)
+        self.assertEqual(engine.messages, [WARNING + " " + TYPED_WARNING])
+        # A row of type "Actual" may carry a rate the engine ignores: the words no longer say "no rate".
+        engine = _engine()
+        facts.fill_defaults(_invoice(taxes=[_typed("VAT 5% - SC", rate=5.0)]), frappe_module=engine)
+        self.assertEqual(engine.messages, [WARNING + " " + TYPED_WARNING])
+        self.assertNotIn("no rate", TYPED_WARNING)
+        self.assertIn("not worked out from a rate", TYPED_WARNING)
+        use_signed_vat_copy(self)
+        with mock.patch.object(routing, "_load_ae_pack", return_value=_pack()):
+            render_frappe_sales_invoice_html(_posted(taxes=taxes, total_taxes_and_charges=10.0, grand_total=210.0),
+                                             frappe_module=_Site())
+        with self.assertRaises(ValueError):
+            facts.check_before_posting(_invoice(taxes=taxes, total_taxes_and_charges=10.0), frappe_module=_engine())
+        self.assertIn("usually cannot be printed", TYPED_WARNING)
 
     def test_a_total_tax_that_cannot_be_read_warns(self):  # line 5
         engine = _engine()

@@ -4,8 +4,9 @@ The partner's answer "R. A" (2026-12-24): the accountant names the VAT account b
 file is signed, and the code reads the VAT from that account, never from "the first row with a
 rate". Freight, fees and rows on other accounts are not read as VAT; the totals check judges them.
 Eldon's question "R" (may a company name its own account, with a start date): the partner answered
-"1: A" on 2026-12-25 (yes, once an accountant has confirmed it, with a start date; our number stays
-the default); a company's own account is not built yet (ADR-0148).
+"1: A" on 2026-12-25 (the card's option A: "yes, once an accountant has confirmed it, with a start
+date; our number stays the default"; the sentence posted on #1027 has no start date); a company's
+own account is not built yet (ADR-0148).
 
 * The account is named in one small file, ``apps/engine/compliance/uae/vat_output_account.json``:
   an account number with its account type and root type, signed by the accountant (ADR-0031
@@ -32,9 +33,10 @@ the default); a company's own account is not built yet (ADR-0148).
   account's key. The engine's UAE set-up adds a read-only ``tax_rate`` to a line
   (``erpnext/regional/united_arab_emirates/setup.py``); it is filled from the rows and not read
   here. Nothing is computed or corrected (ADR-0031).
-* A tax amount typed by hand (a row of type "Actual", "On Item Quantity", or of a blank or unknown
-  type; with no rate anywhere also a row computed as a share) on an account of type Tax is never VAT this module can check (``typed_on_tax_account``, Eldon's item 3 on
-  #1027); beside a right VAT row it gets its own code, ``TYPED_BESIDE_VAT``. On an account whose
+* A tax amount typed by hand (a row of type "Actual", "On Item Quantity" (an amount per piece), or of
+  a blank or unknown type; with no rate anywhere also a row computed as a share, "On Net Total",
+  "On Previous Row Total" or "On Previous Row Amount") on an account of type Tax is never VAT this
+  module can check (``typed_on_tax_account``, Eldon's item 3 on #1027); beside a right VAT row it gets its own code, ``TYPED_BESIDE_VAT``. On an account whose
   type is blank or cannot be read it is refused with ``UNTYPED`` ("set the type of the account",
   the partner's "OO: A" of 2026-12-24, which narrows "V: B"; ``typed_on_untyped_account``). Freight
   and fee accounts of another type ("Chargeable", ...) are left to the totals check ("V: B"). The
@@ -42,7 +44,8 @@ the default); a company's own account is not built yet (ADR-0148).
   at all it is ``ROW_MISSING`` (``typed_code``, Eldon's item 1 on #1049).
 * While the VAT rate pin says unsigned, a draft is warned about its VAT rate (``draft_rate_warning``):
   its rate is not checked (the partner's "EE: A" of 2026-12-24, Eldon's "Q: C"), and its VAT typed by
-  hand can never print (review M1 on #1059, confirmed by the partner, "8 to 10 ok").
+  hand usually cannot print (review M1 on #1059, confirmed by the partner for VAT typed only as an
+  amount, "8 to 10 ok"; beside a rate, line 4 of Eldon's side's read of #1059 at b2122741).
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -81,14 +84,14 @@ NOT_PERCENTAGE = "uae_vat_row_not_percentage"
 TYPED_BESIDE_VAT = "uae_tax_row_typed_beside_vat"
 UNTYPED = "uae_tax_row_account_type_blank"  # a typed amount on an account without a type ("OO: A")
 RATE_UNCHECKED = "uae_vat_rate_not_checked_draft"  # the draft warning while the rate pin is unsigned
-TYPED_UNCHECKED = "uae_vat_typed_not_printable_draft"  # the same, for VAT typed by hand without a rate
+TYPED_UNCHECKED = "uae_vat_typed_not_printable_draft"  # the same, for a tax amount typed by hand
 # The codes whose message names the account number to look for (Eldon's Low 7 on #982).
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
 _ON_NET_TOTAL = "On Net Total"
 # The engine computes a row's amount as a share of an amount for these types; any other row's amount
-# is typed, and "On Item Quantity" (an amount per piece) is judged as typed too (Eldon's side's
-# Medium on #1027 and #1059).
+# is typed. "On Item Quantity" (an amount per piece) is always judged as typed (Eldon's side's
+# Medium on #1027 and #1059); these three only when the invoice carries no rate (``typed_rows``).
 _RATE_KINDS = frozenset({_ON_NET_TOTAL, "On Previous Row Amount", "On Previous Row Total"})
 _TAX_TYPE = "Tax"
 _TAG_RE = re.compile(r"<[^>]*>")
@@ -363,8 +366,12 @@ def draft_rate_warning(doc: Any, fm: Any) -> list[str]:
     not 0 or cannot be read, as the lines then carry no VAT; beside a rate (line 4 of Eldon's side's
     read of #1059) when those typed amounts do not add up to 0 or cannot be read, as the VAT row's
     amount then is not the whole tax (review M1 on #1059; the partner confirmed the warning, "8 to 10
-    ok", 2026-12-25). A row on an account of another type is not warned ("V: B"), nor an amount per
-    piece, whose words would be wrong."""
+    ok", 2026-12-25, for VAT typed only as an amount). A row on an account of another type is not warned ("V: B"), nor an amount per
+    piece, whose words would be wrong. The typed sentence says the invoice usually cannot print: a row
+    on an account of another type can cancel the typed amount, and the print compares only the
+    totals (review F7 on the own-account slice). ``rated=True`` below: the rows computed as a share
+    are never typed here; with no rate their amount is 0 by the time this ``validate`` hook runs
+    (``taxes_and_totals.py`` lines 391-397, 587, 15.129.2)."""
     if _rates.pinned_signed():
         return []
     rated = carries_rate(doc)
@@ -397,11 +404,12 @@ def typed_code(doc: Any, fm: Any) -> str:
     ``TYPED_BESIDE_VAT`` beside exactly one row of type "On Net Total" (its rate, 0 included, is judged
     elsewhere); ``ROW_MISSING`` when the company holds the named account and no row is on it (its
     words fit a fee too, Eldon's item 1 on #1049); ``NOT_IN_BOOKS`` when the books lack the named
-    account (line 3 of the read at b2122741); ``NOT_IN_FORCE`` with no account for the date; else
-    ``NOT_PERCENTAGE``, also when no account is named."""
-    named, code = named_account(doc)
-    if code == NOT_IN_FORCE:
-        return code
+    account (line 3 of the read at b2122741); else ``NOT_PERCENTAGE``, also when no account is named.
+    No account for the date (``NOT_IN_FORCE``) never reaches here: its one caller
+    (``uae_invoice_facts.rate_refusals``) asks only when ``line_rates`` gave no code, and a typed row
+    has an amount, so ``line_rates`` has already given ``NOT_IN_FORCE`` (review F8 on the own-account
+    slice)."""
+    named, _ = named_account(doc)
     account = company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
     if not account:  # the books lack the named account: say so (line 3 of the read at b2122741)
         return NOT_IN_BOOKS if named else NOT_PERCENTAGE

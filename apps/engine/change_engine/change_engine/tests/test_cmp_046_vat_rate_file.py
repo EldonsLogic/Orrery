@@ -506,9 +506,14 @@ class TestTheVatAccountFile(unittest.TestCase):
         trust_account(self, path)
         pin = acct.PINNED_ACCOUNT_FILE
         self.assertIsNotNone(acct.signed_accounts([self.root]))
-        for other in (("0.2.1", pin[1], True), (pin[0], pin[1], False), pin[:2]):
+        # Only the exact value True says signed (review F8 on the own-account slice), never another truthy one.
+        for other in (("0.2.1", pin[1], True), (pin[0], pin[1], False), pin[:2], (pin[0], pin[1], 1),
+                      (pin[0], pin[1], "signed")):
             with self.subTest(pin=other), mock.patch.object(acct, "PINNED_ACCOUNT_FILE", other):
                 self.assertIsNone(acct.signed_accounts([self.root]))
+        for value in (1, "signed", "True"):
+            with self.subTest(rate_pin=value), mock.patch.dict(vat.PINNED_FILES, {"AE": vat.PINNED_FILES["AE"][:2] + (value,)}):
+                self.assertIs(vat.pinned_signed(), False)
 
     def test_a_draft_under_a_pin_that_says_signed_names_no_account(self):
         # Eldon's item 7 on #1027 (uae_vat_account.py, the reviewed test): the pin alone is not enough.

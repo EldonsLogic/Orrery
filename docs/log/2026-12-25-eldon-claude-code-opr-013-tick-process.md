@@ -14,7 +14,7 @@ The process that runs scheduled agents: an orderly stop, a watchdog that ends a 
 - services/operate/runtime/kill_switch.py: a company without an answer is not looked up again in that tick
 - services/operate/agentdefs/desk.py, host.py: the pilot's look at flags and grant has a time limit and places of its own; the host gives the process what it needs
 - tests: runtime/test_runner.py with runner_process.py, test_steady_clock.py, test_schedule_host_side.py, agentdefs/test_pilot_process.py are new; test_kill_switch_hang.py changed one expectation (see the task trail)
-- docs/decisions/ADR-0170 (new, Proposed), ADR-0064 (items 7 and 10, Consequences), INDEX.md, services/operate/README.md, docs/PLAN.md (OPR-013)
+- docs/decisions/ADR-0173 (new, Proposed), ADR-0064 (items 7 and 10, Consequences), INDEX.md, services/operate/README.md, docs/PLAN.md (OPR-013)
 
 ## Task trail
 - OPR-013: tests first, with real processes and real signals.
@@ -23,9 +23,10 @@ The process that runs scheduled agents: an orderly stop, a watchdog that ends a 
 - OPR-013: `test_kill_switch_hang.py` expected that a lookup without an answer stops one agent only. Item 10 of ADR-0064 asks for more: that tick, the other drafts of the company are withheld. The test expects that now, for the first tick only.
 - OPR-013: took the reviewed store of #1097 (second version) and #1098 into this branch.
 - OPR-013: the new guards were broken one by one. The first run missed one, a watchdog that never hears that somebody asked for the time. It has a test now: a program that works for longer than the limit ends with code 0. Results are in the PR.
+- OPR-013: the record of the process has the number 0173 now, because #1099 uses the one it had. Its Consequences name what the process still needs, with the lane: a service definition on the host (partner) and the alerting of PLT-015 (partner), with the hook connected to it here. The host-side tests give an honest lookup one second, because 0.2 seconds were too short on a loaded machine.
 
 ## Decisions
-- [ADR-0170](../decisions/ADR-0170-the-process-that-runs-scheduled-agents.md), Proposed.
+- [ADR-0173](../decisions/ADR-0173-the-process-that-runs-scheduled-agents.md), Proposed.
 
 ## Tokens or cost
 Not measured. No paid AI run.

@@ -1,4 +1,4 @@
-"""OPR-013 (ADR-0170, Proposed): the process that calls the tick, with real signals in a process of its own."""
+"""OPR-013 (ADR-0173, Proposed): the process that calls the tick, with real signals in a process of its own."""
 import json
 import os
 import queue

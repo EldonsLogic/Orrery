@@ -1,4 +1,4 @@
-"""The process that calls the tick (OPR-013, ADR-0170 Proposed).
+"""The process that calls the tick (OPR-013, ADR-0173 Proposed).
 
 `main(build)` is the whole program of a deployment: `build(clock, on_alert)` connects the real stores and gives the host,
 `Runner` calls its `tick` until the program is told to stop. The supervisor of the machine starts it again whenever it

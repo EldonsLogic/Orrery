@@ -1,4 +1,4 @@
-"""The scheduler's clock in a real process (OPR-013, ADR-0170 Proposed).
+"""The scheduler's clock in a real process (OPR-013, ADR-0173 Proposed).
 
 The date comes from the machine's clock, which somebody or something can set. How much time passes comes from a second
 source that nobody can set (`time.monotonic`). While a tick runs only the second one is read, so a wrong reading of the

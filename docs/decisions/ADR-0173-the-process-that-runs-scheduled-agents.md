@@ -1,4 +1,4 @@
-# ADR-0170: The process that runs scheduled agents: stops, hangs and the clock (OPR-013)
+# ADR-0173: The process that runs scheduled agents: stops, hangs and the clock (OPR-013)
 
 Status: Proposed
 Owner: eldon
@@ -27,11 +27,12 @@ Plan ID: OPR-013. Tier 3 (it decides when an agent is cut off, and what one comp
 - Trust the machine's clock and only alert: one wrong reading would still withhold the finished drafts of every company.
 
 ## Consequences
-- Nothing starts this program yet. It needs the function that connects the real stores: the model port with its cost per run (Q-599), the store of flags and grants (OPR-007, PLT-056), and the store behind `person_class`. The service definition that starts it is in the partner's lane.
+- Nothing starts this program yet. It needs the function that connects the real stores: the model port with its cost per run (Q-599), the store of flags and grants (OPR-007, PLT-056), and the store behind `person_class`. That function is in Eldon's lane (`services/operate/`).
+- It also needs a service definition on the host that starts it and starts it again. That is in the partner's lane (`infra/`). The rows for our hosts are INF-004, INF-005 and INF-016; none of them names this program yet.
 - The supervisor must restart the program whenever it ends, and must give it at least 9 seconds between SIGTERM and SIGKILL.
 - Accepted: when a process does not end by itself and is ended after the 30 seconds, drafts that others finished in that tick are lost. Their owners are told that the run did not finish (ADR-0169 item 6). When it is the timer that ends it, no alert goes out at that moment; the next process audits the run as `lost` and counts it for item 5.
 - An agent that hangs at every slot delays the others by about 11 minutes each time, until somebody switches it off. The alert names it.
-- `on_alert` is a hook. No alerting service is connected to it yet.
+- `on_alert` is a hook, and nothing is connected to it yet; until then an alert is a line in the program's log. The alerting service behind it is PLT-015, in the partner's lane. Connecting the hook to it is in Eldon's lane.
 
 ## Supersedes
 None. It fills in ADR-0064 items 7 and 10 and uses the store of ADR-0167.

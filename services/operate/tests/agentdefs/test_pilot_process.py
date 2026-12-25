@@ -1,4 +1,4 @@
-"""OPR-013 (ADR-0170, ADR-0064 item 10, both Proposed): the pilot host in the process that calls its tick, and a store of
+"""OPR-013 (ADR-0173, ADR-0064 item 10, both Proposed): the pilot host in the process that calls its tick, and a store of
 flags or grants that gives one company no answer."""
 import os
 import signal

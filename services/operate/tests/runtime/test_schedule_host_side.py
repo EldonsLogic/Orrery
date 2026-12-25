@@ -1,4 +1,4 @@
-"""OPR-013 (ADR-0064 item 10, ADR-0170, both Proposed): what the scheduler does for the process around it. A company whose
+"""OPR-013 (ADR-0064 item 10, ADR-0173, both Proposed): what the scheduler does for the process around it. A company whose
 switch or grant gives no answer waits once in a tick, and an agent that keeps ending its process is told."""
 import signal
 import threading
@@ -20,7 +20,7 @@ ROOM = SPEC | {"period_cap": 50_000}
 @pytest.fixture
 def world(monkeypatch):
     """Two agents or more of company A, one of company B; `hang` holds the agents whose lookup gets no answer."""
-    monkeypatch.setattr(K, "LOOKUP_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(K, "LOOKUP_TIMEOUT_S", 1.0)       # an honest answer has to fit, on a slow machine too
     ks, go, asked, hang = FakeKillSwitch(), threading.Event(), [], set()
     real = ks.source.flag
 

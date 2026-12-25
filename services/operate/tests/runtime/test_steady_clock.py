@@ -1,4 +1,4 @@
-"""OPR-013 (ADR-0170, Proposed): the clock of the scheduler's process, checked against a source that nobody can set."""
+"""OPR-013 (ADR-0173, Proposed): the clock of the scheduler's process, checked against a source that nobody can set."""
 import math
 
 import pytest

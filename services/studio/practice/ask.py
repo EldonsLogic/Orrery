@@ -17,7 +17,7 @@ from typing import Any, NamedTuple, Optional
 
 from services.operate.privacy.mask import mask
 
-from . import approved_plan, release
+from . import approved_plan, manners, release
 from .build import STAND_IN, checked_output
 from .figures import _Books, _home, _state, _stock_figures, _values
 from .month import ID, KIND_LABELS, ORDERS, _limit, check_month, minor_to_str
@@ -77,7 +77,7 @@ SHAPES = (
     ("future", r"\bnext (month|week|year)\b|(شهر|اسبوع|سنه|عام) (ال)?(قادم|قادمه|مقبل|جاي)\b"),
     ("other_time", r"\b(last|previous|prior) (month|week|year|quarter)\b|\bthis (week|year|quarter)\b|(شهر|اسبوع|سنه|عام) (ال)?(ماضي|ماضيه|سابق|فايت)\b"),
 )
-POLITE = frozenset("please can could would you i want to we من فضلك لو سمحت ممكن اريد ان".split())
+POLITE = frozenset("please pls plz kindly can could would you i want to we من فضلك لو سمحت ممكن اريد ان".split())
 ACT = frozenset("send email pay delete remove erase cancel transfer refund create add change update edit approve reject buy "
                 "ارسل ابعث احذف امسح ادفع انشي اضف عدل حول الغ الغي اعتمد وافق ارفض".split())   # orders, not questions: this only answers
 COMMON = frozenset("there these those their times older border brought ought supplies foods scales states about which would could should saleh salem".split())
@@ -93,11 +93,11 @@ LEGAL = frozenset("llc co ltd sae wll s a e w l ذ م ش".split())
 FILLER = frozenset(
     "a an the this that these those there it its of for to from by in on at with and per each every all any anything whole entire overall altogether together total sum "
     "i me my we us our ours you your is are am was were be been do does did has have had can could would should may let what whats which who whom how much many why "
-    "hi hello hey thanks thank please ok give gives tell show list see view display report figure figures value amount amounts money accounts account "
+    "hi hello hey thanks thank please pls plz ok anyone anybody got give gives tell show list see view display report figure figures value amount amounts money accounts account "
     "month monthly now right currently yet already far so left hand date company companys business important added document still make made going position enough one help about included includes "
     "ال و في من الي علي عن عند عندنا عندي لنا لي لدينا لدي علينا عليه عليهم مع هذا هذه ذلك الذي التي كم ما ماذا هل هو هي مين وش ايش شو اي كل لكل حسب ولماذا لماذا كيف كان كانت يوجد موجود "
     "مجموع اجمالي مبلغ مبالغ قيمه رقم شهر الان حاليا مال فلوس باقي بقي شركه شركتنا قائمه تقرير اعرض اعطني اظهر ارني اخبرني قل مرحبا شكرا فضلك من فضلك لو سمحت ممكن اريد ان نحن انا هم اهم "
-    "مستند مستندات لمن مضاف مضافه معين معينه وكم يوشك توشك اوشك اوشكت".split())
+    "هناك فيه توجد موجوده ايه شي اشيا زال معنا الحين هلق دلوقتي بالضبط تقريبا مستند مستندات لمن مضاف مضافه معين معينه وكم يوشك توشك اوشك اوشكت".split())
 # Beside "who approves": the answer is the plan's rule with its limit, whatever amount was typed.
 AMOUNT_OF_A_RULE = frozenset("over above more than worth under below exceeding thousand million k aed sar egp qar usd dirham dirhams riyal riyals pound pounds dollar dollars "
                              "فوق اكثر من عن الف مليون تتجاوز يتجاوز درهم ريال جنيه دولار".split())
@@ -351,6 +351,7 @@ BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|م
 # Who a question is about stands in a few places: "X owes us", "we owe X", «لنا عند X». What stands there is somebody's name, also when it is
 # made of ordinary words ("Best Buy", "May", «علي»), unless every word of it is one of these.
 NOBODY = frozenset(_plain(
+    "لدينا عندنا لدي عندي يوجد توجد فيه في اي الحين هلق دلوقتي "
     "who whom what which how much many do does did can could would should has have had is are am was were be still currently now already yet so far not and or to for in on at of from by with up "
     "the a an our my your this that these those there it he she they them we us i me you all any anyone anybody everyone everybody each every other else people money amount "
     "customer customers client clients buyer buyers debtor debtors supplier suppliers vendor vendors creditor creditors invoice invoices bill bills payment payments anything practice "
@@ -381,7 +382,7 @@ NO_FIRM = frozenset("the our this that my your a an practice whole entire total 
 
 # A name may stand in more places: after "from", "to", "by" or "for", on either side of "balance" or "sales", before "'s", after «رصيد», «مبيعات» or «لـ». There every word
 # has to be plain: a word of the lists above that nobody is called. Not plain are "best" and "largest" (see `_is_plain`), and these:
-CALLED_SO = frozenset(_plain("may total together money business right value important view bill buy مال اجمالي قيمه اهم"))
+CALLED_SO = frozenset(_plain("may total together money business right value important view bill buy please thanks مال اجمالي قيمه اهم"))
 _MONEY = r"balances?|receivables?|payables?|sales|sold|sell|revenues?|turnover|debts?|purchases|invoices?|bills|payments?|orders?|stock|inventory|vat|outstanding|overdue|unpaid|late|waiting|pending"
 _MONEY_AR = "مستحق مستحقه مستحقات مستحقاتنا رصيد رصيدنا مبيعات مبيعاتنا بعنا ايراد ايرادات ايراداتنا ديون ديوننا مشتريات مشترياتنا اشترينا فواتير متاخرات ضريبه مخزون طلبات حساب اشتري اشترت دفع دفعت سدد سداد يدين تدين يدفع".replace(" ", "|")
 _NEXT = r"(?:from|to|by|for|of|with|at|on|in|against|than|is|are|was|were|do|does|did|has|have|had|can|could|should|must|that|which|who|when|how|what|or|if|until)\b"
@@ -409,6 +410,8 @@ NO_NAME_HERE = re.compile("|".join((
     r"\b(?:money|total|amounts?)(?= (?:(?:we|i|they|customers?|suppliers?|is|are) )?ow(?:e|ed|ing)\b)", rf"(?<!^is )\b(?:total|business)(?= (?:{_MONEY}|owed|paid|amounts?|value)\b)",
     r"\b(?:an?|the|this|that|per|each|every|any|our|supplier|purchase) bill\b", r"\b(?:the|our|my) business\b", r"\bright now\b", r"\bfor a person\b", r"\bhigh value\b",
     r"(?:(?<=\bsell )|(?<=\bsells ))best\b", r"(?<=ضريبه )(?:ال)?قيمه (?:ال)?مضافه\b")))
+# In what an amount is asked for, or sorted by what: no part of a name. "Sales by Money" may be one.
+MEASURE = re.compile(rf"(?:\b(?:(?:ranked|sorted|listed) )?by (?:value|amount|size)|\bin (?:(?:value|money|cash) terms|value|money|amount|cash|figures|numbers|aed|sar|egp|qar|usd|dirhams?|riyals?|pounds?|dollars?))(?= this\b| {_NEXT}|$)")
 ON = frozenset(("sales", "buy"))   # «علي» before one of these is "on", and a name before anything else
 ALONE = frozenset("total right".split())   # may stand between two signs and name nobody
 
@@ -612,11 +615,52 @@ def _without_vat(words: list) -> tuple:
     return line, vat
 
 
+def _bare(part: str, sign: str, after: str) -> str:
+    """The part of a question without the greeting, the "please" or the "can you tell me" at its start and its end. `sign` ends it, `after` are the plain words behind that."""
+    words, tokens = _plain(part), [(m.start(), m.end(), len(_plain(m[0]))) for m in re.finditer(r"\S+", part)]
+    start, end = 0, len(words)
+    while start < end:
+        line = " ".join(words[start:])
+        if not (said := manners.REQUEST.match(line)):
+            sure = manners.GREETING.match(line)
+            said = sure or manners.STARTER.match(line)
+            rest = line[said.end():].strip() if said else ""
+            asks = any(shape.match(rest or after) for shape in (manners.QUESTION, manners.STARTER, manners.GREETING))
+            if not said or not (asks or (sure and not rest and after and manners.SOFT_SIGN.match(sign))):
+                break
+        start += len(said[0].split())
+    while start < end and (said := manners.END.search(" ".join(words[start:end]))):
+        end -= len(said[0].split())
+        if start < end and words[end - 1] in manners.BEFORE_A_NAME:
+            end += len(said[0].split())
+            break
+    kept, at = [], 0
+    for first, last, n in tokens:
+        if at < start < at + n or at < end < at + n:   # "please-sales" is one word as typed
+            return part
+        if start <= at and at + n <= end and not (n and words[at] in manners.ADVERBS and at > start and words[at - 1] in manners.BEFORE_AN_ADVERB):
+            kept.append(part[first:last])
+        at += n
+    return " ".join(kept) if len(kept) < len(tokens) else part
+
+
+def _without_manners(text: str) -> str:
+    """The text without the words that ask for nothing (see `manners`)."""
+    text = unicodedata.normalize("NFKC", text)
+    ends = [*MARKS.finditer(text)]
+    parts = [text[a:b] for a, b in zip([0, *(m.end() for m in ends)], [*(m.start() for m in ends), len(text)])]
+    signs, plain = [*(m[0] for m in ends), ""], [" ".join(_plain(part)) for part in parts]
+    bare = [_bare(part, sign, next(filter(None, plain[i:]), "")) for i, (part, sign) in enumerate(zip(parts, signs), 1)]
+    return "".join(part + sign for part, sign in zip(bare, signs))
+
+
 def find(text: str, month: dict) -> Found:
     """Which question the words ask, by code alone. `month` is a sample month: its names and numbers are matched exactly."""
-    if not isinstance(text, str) or len(text) > MAX_TEXT or not 0 < len(words := _plain(text)) <= MAX_WORDS:
+    if not isinstance(text, str) or len(text) > MAX_TEXT or not 0 < len(_plain(text)) <= MAX_WORDS:
         return Found(None, near=_nearest(set(), None))
-    typed, (words, people, papers, missing) = words, _take_names(words, month)
+    asked = _without_manners(text)
+    typed = _plain(asked)
+    words, people, papers, missing = _take_names(typed, month)
     (line, vat), c = _without_vat(words), set()
     for concept, shape in SHAPES:
         c |= {concept} if re.search(shape, line) else set()
@@ -647,14 +691,14 @@ def find(text: str, month: dict) -> Found:
     two = ("buy" in c and not c.isdisjoint(("sales", "sell"))) or not (c.isdisjoint(("customer", "to_us")) or c.isdisjoint(("supplier", "by_us")))
     if question is None and ("branch" in c or two):   # one place, or two questions at once: no single figure answers it
         unknown = unknown or ("branch",)
-    split = [part for part in MARKS.split(unicodedata.normalize("NFKC", text)) if part.strip()]
+    split = [part for part in MARKS.split(asked) if part.strip()]
     parts, owned = ([_without_vat(_take_names(_plain(re.sub(r"['’`]s\b", mark, part, flags=re.I)), month)[0])[0] for part in split] for mark in (" ", " whose "))   # `_plain` drops "'s"
-    parts, owned = parts if len(parts) > 1 else [line], [part for line in owned for part in AND.split(f" {line.strip()} ") if part.strip()]
+    parts, owned = parts if len(parts) > 1 else [line], [part for line in owned for part in AND.split(f" {MEASURE.sub(' ', line.strip())} ") if part.strip()]
     both = _asked(parts) if topic is None and one is None and question != "owed_until" else []
     if len(both) > 1:   # two questions in one: the visitor says which, neither is dropped silently
         question, unknown = None, unknown or ("two",)
     if topic in (None, "other_time") and one is None and not (papers or missing) and (
-            any(map(_somebody, owned)) or (len(owned) > 1 and any(not any(_is_plain(w) or w in ALONE for w in part.split()) for part in owned))):   # a document number: no name is looked for
+            any(map(_somebody, owned)) or (len(owned) > 1 and any(rest and not any(_is_plain(w) or w in ALONE for w in rest) for rest in ([w for w in part.split() if w not in manners.SMALL] for part in owned)))):   # a document number: no name is looked for
         question, topic = None, topic or "unknown_name"
     # An AI's pick is an answer only when a word of the visitor is about it: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(

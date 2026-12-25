@@ -472,9 +472,9 @@ Then C1, C2 and one walk through the pages.
 **One visitor** loads too much or does harm. When an address has had its 2,000 MB, Eldon's phone gets a message and that address gets no page until a day has gone by since its first visit. On the server, after `sudo -i`:
 
 ```bash
-nft list set inet demo day | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
+nft list set inet demo visitors | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
 ss -Htn state established '( sport = :443 )' | awk '{print $4}' | cut -d: -f1 | sort | uniq -c | sort -rn | head   # who is connected now
-nft flush set inet demo day                 # judges sit there: everybody starts at zero again
+nft flush set inet demo visitors                 # judges sit there: everybody starts at zero again
 iptables -I INPUT -s ADDRESS -j DROP        # a stranger: shut out until the server restarts. With -D in the place of -I: let in again
 ```
 

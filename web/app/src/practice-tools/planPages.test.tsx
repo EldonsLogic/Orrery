@@ -158,7 +158,7 @@ describe('what the assistant may do', () => {
     await choose('all');
     expect(host.querySelector('details')!.textContent).toContain('Sign (only a person)');
     expect(host.querySelector('details')!.textContent).toContain(messages.en.demoTools.says.does);
-    expect(messages.en.demoTools.says.does).toContain('Once it has read a record or a document, it asks that person first.');
+    expect(messages.en.demoTools.says.does).toContain('Once it has read a record or a document, it is refused, because the step that asks for a yes is not built.');
   });
   it.each([
     ['the counts do not add up', { ...fixture.tools, total: 92 }],
@@ -454,10 +454,11 @@ describe('each of the three pages', () => {
     await mount(<SearchPage />, locale);
     expect(messages[locale].demoSearch.intro).toMatch({ en: /made-up/, ar: /التجريبية/ }[locale]);
   });
-  it.each(['en', 'ar'] as const)('says which actions the assistant would not yet ask a yes for, and how many, in %s', async (locale) => {
+  it.each(['en', 'ar'] as const)('promises on no row that the assistant asks for a yes, in %s', async (locale) => {
     const all = fixture.tools.types.flatMap((t) => t.actions);
     const unasked = all.filter((a) => a.notAsked).length;
     expect(unasked).toBeGreaterThan(0);
+    expect(all.filter((a) => a.assistant === 'asks' && !a.notAsked)).toEqual([]); // every one that asks is refused
     serve(ok(fixture.tools));
     await mount(<ToolsPage />, locale);
     const words = messages[locale].demoTools;
@@ -465,7 +466,7 @@ describe('each of the three pages', () => {
     await choose('all');
     for (const d of host.querySelectorAll('details')) d.open = true;
     expect(host.textContent!.split(words.says.asksNotAsked)).toHaveLength(unasked + 1);
-    expect(host.textContent!.split(words.says.asks)).toHaveLength(all.filter((a) => a.assistant === 'asks' && !a.notAsked).length + 1);
+    for (const said of Object.values(words.says)) expect(said).not.toMatch(/asks that person|may prepare|confirms|يسأل هذا الشخص|يؤكده/);
   });
   it('has the rule for the accountant, not a fact about one', async () => {
     serve(ok(fixture.accountant));

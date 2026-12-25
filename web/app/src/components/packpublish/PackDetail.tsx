@@ -158,7 +158,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
             <tbody>
               {draft.changes.map((c) => (
                 <tr key={`${c.path}:${c.field}`}>
-                  <th scope="row">{SAMPLE_FIELDS[c.field] ? t(`sampleFields.${SAMPLE_FIELDS[c.field]}`) : <Code v={c.field} />}<br /><span className={styles.note}>{SAMPLE_FIELDS[c.field] && SAMPLE_FILES[c.path] ? t(`sampleFiles.${SAMPLE_FILES[c.path]}`) : <Code v={c.path} />}</span></th>
+                  <th scope="row">{Object.hasOwn(SAMPLE_FIELDS, c.field) ? t(`sampleFields.${SAMPLE_FIELDS[c.field]}`) : <Code v={c.field} />}<br /><span className={styles.note}>{Object.hasOwn(SAMPLE_FIELDS, c.field) && Object.hasOwn(SAMPLE_FILES, c.path) ? t(`sampleFiles.${SAMPLE_FILES[c.path]}`) : <Code v={c.path} />}</span></th>
                   <td className={styles.before}><Code v={c.before} /></td>
                   <td className={styles.after}><Code v={c.after} /></td>
                   <td><Badge tone={c.class === 'statutory' ? 'warning' : 'neutral'} icon={c.class === 'statutory' ? '§' : '·'}>{t(`diff.classes.${c.class}`)}</Badge></td>

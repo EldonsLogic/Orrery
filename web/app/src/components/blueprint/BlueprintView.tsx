@@ -88,8 +88,15 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
   const body = (s: Section) => {
     switch (s.id) {
       case 'profile':
-      case 'settings':
         return facts(s.facts);
+      case 'settings':
+        // The builder leaves the week, the hours and the financial year to the country: where none is in the plan, say so.
+        return s.facts.some((f) => ['settings.weekStart', 'settings.workHours', 'settings.fiscalYear'].includes(f.label.key)) ? facts(s.facts) : (
+          <>
+            {facts(s.facts)}
+            <p className={styles.muted}>{t('settings.notSet')}</p>
+          </>
+        );
       case 'places':
         return (
           <div className={styles.grid}>

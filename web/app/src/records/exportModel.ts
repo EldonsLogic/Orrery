@@ -14,7 +14,8 @@ export type ExportModel = {
   csv: string;
 };
 
-/** `words`: what a yes/no field says on the screen. The file holds what the screen shows, and the import takes it back (importModel.ts). */
+/** `words`: what a yes/no field says on the screen. A choice and a yes/no are written as the screen words them, and the import takes
+ * them back (importModel.ts). A linked record is written by its number, which the import needs, where the screen shows its name. */
 export function buildExportModel(
   data: RecordsData, entityId: string, caller: Caller, locale: string, idHeader: string, words: { yes: string; no: string },
 ): ExportModel | null {

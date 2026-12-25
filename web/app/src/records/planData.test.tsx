@@ -528,3 +528,22 @@ it('leaves out columns that say nothing, keeps total and status near the start, 
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
   expect([recordHref('item'), recordHref('item', 'ITM-001')]).toEqual(['/records/item/', '/records/item/ITM-001/']);
 });
+
+describe('a busy demo on the records pages (WEB-062)', () => {
+  it.each(['en', 'ar'] as const)('says try again, not that the records did not load, in %s', async (l) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'busy', message: both('Wait.', 'انتظر.') } }), { status: 429 })));
+    vi.useFakeTimers();
+    try {
+      nav.at = new URLSearchParams('');
+      host = document.body.appendChild(document.createElement('div'));
+      root = createRoot(host);
+      await act(async () => root!.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider initial={session}><PlanRecordsPage /></SessionProvider></NextIntlClientProvider>));
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(host.textContent).toContain(messages[l].practice.busy);
+      expect(host.textContent).not.toContain(messages[l].records.plan.error.title);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

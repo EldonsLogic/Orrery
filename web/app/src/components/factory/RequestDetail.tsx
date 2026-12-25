@@ -73,8 +73,13 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
         </p>
         <p className={styles.note}>{t('plainTextNote')}</p>
         <dl className={styles.facts}>
-          <dt>{t('summary.need')}</dt>
-          <dd><Code v={r.need?.ref} /></dd>
+          {/* A made-up request's need only repeats its heading as a code. */}
+          {port.sample && /^[a-z0-9_]+$/.test(r.need?.ref ?? '') ? null : (
+            <>
+              <dt>{t('summary.need')}</dt>
+              <dd><Code v={r.need?.ref} /></dd>
+            </>
+          )}
           <dt>{t('summary.requestedBy')}</dt>
           <dd><Who v={r.requested_by} /></dd>
           <dt>{t('summary.drafter')}</dt>

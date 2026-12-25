@@ -1152,7 +1152,8 @@
       "holidays": "Company holiday changes",
       "holidaysValue": "{count, plural, =0 {No changes} one {# change} other {# changes}}",
       "timezone": "Time zone",
-      "digits": "Digits shown"
+      "digits": "Digits shown",
+      "notSet": "This plan does not set your working week, working hours or financial year."
     },
     "filing": {
       "monthly": "Every month",
@@ -2475,7 +2476,7 @@
         "eg_e_invoice": "Egypt e-invoice"
       },
       "priceInDirhams": "The planned price is set in UAE dirhams for every country for now.",
-      "practiceOnly": "The test month runs in the practice system, with made-up data. What is listed as not covered yet is still missing when you go live."
+      "practiceOnly": "The test month runs on a practice copy. What is listed as not covered yet still has to be covered before you go live."
     },
     "glance": {
       "said": "{count} from your words",
@@ -3423,7 +3424,7 @@
       "stepsLabel": "Build steps, in order",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
-      "tools": "Actions it can take",
+      "tools": "Actions in your plan",
       "readOnly": "{count, plural, one {# only reads information} other {# only read information}}",
       "needPerson": "{count} only a person may do",
       "leftOut": "Left out of the practice copy"
@@ -3525,13 +3526,13 @@
         "revenue_net": "Sales before VAT",
         "waiting": "Sales waiting for a person",
         "invoice_count": "Sales invoices entered",
-        "order_count": "Sales orders entered",
+        "order_count": "Sales orders that can go ahead",
         "waiting_vat": "Sales waiting for a person, before VAT"
       },
       "purchasing": {
         "spend": "Purchases",
         "waiting": "Purchases waiting for a person",
-        "order_count": "Purchase orders entered",
+        "order_count": "Purchase orders that can go ahead",
         "spend_vat": "Purchases before VAT",
         "waiting_vat": "Purchases waiting for a person, before VAT"
       },
@@ -3904,8 +3905,7 @@
     "levelOf": "Risk {level} of 4",
     "says": {
       "reads": "The assistant may read this for a person whose role allows it.",
-      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
-      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
+      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it is refused, because the step that asks for a yes is not built.",
       "never": "Only a person may do this. The assistant can't.",
       "asksNotAsked": "Your plan asks for a person's yes here. The step that asks for it is not built, so the assistant is refused this action."
     },

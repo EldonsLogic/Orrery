@@ -32,9 +32,18 @@ describe('pack publishing screen', () => {
       const out = detail('PD-sample-sa-240', l);
       for (const s of [m.evidence.title, m.diff.title, m.signoff.title, m.publish, m.roles.founder, m.roles.market_accountant]) expect(out).toContain(s);
       expect(out).toContain(m.sampleFields.standard);
+      expect(out).toContain(m.sampleFiles.taxRates);
       expect(out).not.toContain('sampleRates.standard');
       expect(out).toContain(m.publishWhy.missing_signoff);
     }
+  });
+  it('shows a real field by its own name, also one that every object has', () => {
+    const draft = fixtureDrafts.find((x) => x.id === 'PD-sample-sa-240')!;
+    const real = { ...draft, changes: [{ ...draft.changes[0]!, field: 'constructor', path: 'toString' }] };
+    const out = wrap(<PackDetail draft={real} me={FIXTURE_ME} port={fixturePort} locale="en" onDone={() => undefined} />);
+    expect(out).toContain('>constructor<');
+    expect(out).toContain('>toString<');
+    expect(out).not.toContain('sampleFields');
   });
   it('shows the urgent path with its mandatory follow-up review', () => {
     const out = detail('PD-sample-eg-311');

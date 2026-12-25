@@ -26,6 +26,7 @@ export function usePracticeFigures(on: boolean) {
 
 export function PracticeState({ state, retry }: { state: { kind: 'loading' } | Refusal; retry: () => void }) {
   const t = useTranslations('practiceHome');
+  const busy = useTranslations('practice');
   const locale = useLocale() as Locale;
   useEffect(() => {
     if (state.kind === 'signedOut') window.location.replace('/demo/');
@@ -53,7 +54,7 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
   );
   if (state.kind === 'refused') {
     return (
-      <Alert tone="warning" title={t(state.again ? 'failed' : 'refused')}>
+      <Alert tone="warning" title={state.again ? busy('busy') : t('refused')}>
         <p>{state.message[locale]}</p>
         {state.again ? again : (
           <p>

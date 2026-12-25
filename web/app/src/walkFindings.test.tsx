@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { NextIntlClientProvider } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { messages, type Locale } from './i18n';
 import { fixtureReview } from './approval/fixture';
 import type { ReviewModel, Section } from './approval/types';
@@ -36,6 +36,7 @@ import { BuildSection } from './components/practice/BuildSection';
 import { ImportWizard } from './components/records/ImportWizard';
 import { Providers } from './components/Providers';
 import { DemoSignIn } from './demo/DemoSignIn';
+import { PracticeState } from './home/PracticeState';
 import { ToolList } from './practice-tools/ToolList';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/', notFound: vi.fn() }));
@@ -94,11 +95,15 @@ describe('F4 and F11: the approval page', () => {
       expect(page(country, l)).toContain(t.cost.planned);
     }
     expect(page('AE', l)).not.toContain(t.ui.priceInDirhams);
+    // Beside the decision, in the part read before choosing, and in its own section.
+    expect(page('SA', l).split(t.ui.priceInDirhams)).toHaveLength(3);
     expect(t.ui.priceInDirhams).not.toMatch(/\d/);
   });
   it.each(['en', 'ar'] as const)('says that the test month is in the practice system and what stays missing, in %s', (l) => {
     const t = messages[l].ownerApproval;
-    expect(page('AE', l)).toContain(t.ui.practiceOnly);
+    expect(page('AE', l).split(t.ui.practiceOnly)).toHaveLength(3);
+    // The same box says that the plan cannot go live: this sentence may not say what is missing once it is live.
+    expect(t.ui.practiceOnly).toMatch(l === 'en' ? /before you go live\.$/ : /قبل التشغيل الفعلي\.$/);
     const covered = { ...view('AE'), sections: view('AE').sections.map((s) => (s.id === 'gaps' ? { ...s, blocksProductionKey: null } : s)) };
     expect(html(<OwnerApprovalView view={covered as ReviewModel} port={fakePort()} />, l).textContent).not.toContain(t.ui.practiceOnly);
   });
@@ -121,6 +126,8 @@ describe('F5 and F21: tax and calendar settings', () => {
     expect(section(bare(), l)).not.toContain(all);
     expect(section(bare(), l)).toContain(none);
     expect(section(fixtureBlueprint, l)).toContain(all);
+    expect(section(bare(), l)).toContain(messages[l].blueprint.settings.notSet);
+    expect(section(fixtureBlueprint, l)).not.toContain(messages[l].blueprint.settings.notSet);
   });
 });
 
@@ -140,6 +147,7 @@ describe('F6: what the assistant may do', () => {
     expect(practiceFixture.build.tools.needPerson).toBe(only);
     const out = html(<BuildSection data={practiceFixture as never} />).textContent;
     expect(out).toContain(`${only} only a person may do`);
+    expect(messages.en.practice.build.tools).toBe(messages.en.demoTools.total); // the heading over that count
   });
 });
 
@@ -155,6 +163,16 @@ describe('F7: the sign-in page of the demo', () => {
     const first = host.querySelector('a[href], button, input')!;
     expect(groups[0]!.contains(first)).toBe(true);
   });
+  it('has the switch on the page that says the demo has ended too', async () => {
+    localStorage.clear();
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'ended' } }), { status: 401 })));
+    await mount(<Providers><DemoSignIn brand={null} /></Providers>);
+    const heading = host.querySelector('h1')!;
+    expect([messages.en.demo.signIn.ended.title, messages.ar.demo.signIn.ended.title]).toContain(heading.textContent);
+    const group = [...host.querySelectorAll('[role="group"]')].find((g) => g.textContent!.includes('English'))!;
+    expect(heading.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
 });
 
 describe('F10 and F14: a phone', () => {
@@ -164,9 +182,10 @@ describe('F10 and F14: a phone', () => {
     expect(css('components/samples/Samples.module.css')).toMatch(/\.why\s*\{[^}]*inset-block-end:\s*calc\(var\(--dock-height\) \+ var\(--space-1\)\)/);
   });
   it("paints the reason above the table's header, which would cover its first line", () => {
-    const header = Number(/z-index: (\d+)/.exec(css('ui/Table.module.css').split('PR 376 review M1')[1]!)![1]);
+    const header = Math.max(...[...css('ui/Table.module.css').matchAll(/z-index: (\d+)/g)].map((m) => Number(m[1]))); // whatever the table holds up
     const card = /\n\.why\s*\{([^}]*)\}/.exec(css('components/samples/Samples.module.css'))![1]!;
-    expect(Number(/z-index: (\d+)/.exec(card)?.[1])).toBeGreaterThan(header);
+    expect(Number(/z-index: (\d+)/.exec(card)?.[1])).toBeGreaterThan(Math.max(header, 6)); // 6: the highest of the table with its held columns
+    expect(Number(/z-index: (\d+)/.exec(card)?.[1])).toBeLessThan(8); // 8: the lowest of the shell
   });
   it('names the other side on a card whose first link is empty (F13)', () => {
     // The same list with a first link column that holds nothing, as a payment to a supplier has no customer.
@@ -208,6 +227,15 @@ describe('F12: the staff pages', () => {
     expect(out).toContain('<U+XXXX>'); // the page's own note is read as words, not as a message key
     expect(out.match(/site visits|factory\.price_list|staff-fixture|agent-drafter/g)).toBeNull();
     expect(messages[l].console.factory.sample.need_1b2c3d4e).not.toMatch(/test|اختبار/i);
+    // The component's own identifiers are what a reviewer approves; a role or a test file of another component is not.
+    expect(out).not.toMatch(/sales_user|test_log|\.log\b/);
+    const terms = [...staff(<RequestDetail record={record} reviewer={{ staffId: 'staff-reviewer-9', roles: ['owner'] }} minTenants={2} port={factoryPort} locale={l} onDone={() => undefined} />, l).querySelectorAll('dt')].map((d) => d.textContent);
+    expect(terms).not.toContain(messages[l].console.factory.summary.need);
+  });
+  it('keeps the need and the component code of a request that is not a sample', () => {
+    const record = fixtureRequests.find((r) => r.id === 'CR-2c3d4e5f60718293')!;
+    const out = staff(<RequestDetail record={record} reviewer={{ staffId: 'staff-reviewer-9', roles: ['owner'] }} minTenants={2} port={{ ...factoryPort, sample: undefined }} locale="en" onDone={() => undefined} />, 'en').textContent!;
+    expect(out).toContain('factory.price_list');
   });
 });
 
@@ -217,6 +245,9 @@ describe('F15: e-invoicing on the approval page', () => {
     const out = html(<PlanOrigins origins={{ canCorrect: false, rows: [{ id: 'q_einvoice_environment', status: 'said', value: { en: 'Sandbox', ar: 'بيئة تجريبية' } }] }} />, l).textContent!;
     expect(out).toContain(messages[l].planOrigins.testMode);
     expect(out).not.toContain('Sandbox');
+    const held = html(<PlanOrigins origins={{ canCorrect: false, rows: [{ id: 'q_einvoice_environment', status: 'held', value: { en: 'Sandbox', ar: 'بيئة تجريبية' } }] }} />, l).textContent!;
+    expect(held).toContain(messages[l].planOrigins.testMode);
+    expect(held).not.toContain('Sandbox');
   });
 });
 
@@ -249,6 +280,24 @@ describe('F16: the last step of an import', () => {
     const dialog = host.querySelector('[role="dialog"]')!.textContent!;
     expect(dialog).toContain(l === 'en' ? '1 record will be added.' : 'سيُضاف سجل واحد.');
     expect(dialog).not.toMatch(/0 to 1|من 0 إلى 1/);
+    expect(dialog).not.toMatch(l === 'en' ? /skipped/ : /يُتخطى|تخطي/);
+  });
+  it.each(['en', 'ar'] as const)('says how many rows are skipped, which is what a person decides on, in %s', async (l) => {
+    await mount(inIntl(<ImportWizard data={records} entityId="customer" caller={{ roleIds: ['owner'] }} />, l));
+    const fields = records.entities.find((e) => e.id === 'customer')!.fields;
+    const t = messages[l].records.import;
+    const row = (name: string) => fields.map((f) => (f.required ? name : '')).join(',');
+    const extra = fields.find((f) => !f.required && f.type === 'string')!;
+    const csv = `${fields.map((f) => f.labels.en).join(',')}\n${row('Nile Traders')}\n${fields.map((f) => (f.id === extra.id ? 'x' : '')).join(',')}\n`;
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: [{ name: 'a.csv', type: 'text/csv', size: csv.length, text: async () => csv }] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    const press = async (name: string) => act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+    await press(t.next);
+    await press(t.next);
+    const dialog = host.querySelector('[role="dialog"]')!.textContent!;
+    expect(dialog).toContain(l === 'en' ? '1 record will be added.' : 'سيُضاف سجل واحد.');
+    expect(dialog).toContain(createTranslator({ locale: l, messages: messages[l], namespace: 'records.import' })('confirm.skips', { count: 1 }));
   });
 });
 
@@ -271,7 +320,8 @@ describe('F17: an export', () => {
 describe('F20: the figure of orders', () => {
   it('says what it counts', () => {
     for (const l of ['en', 'ar'] as const) {
-      for (const k of ['sales', 'purchasing'] as const) expect(messages[l].practiceHome.metrics[k].order_count).not.toMatch(/waiting|لا تنتظر/);
+      // The figure leaves out the orders that wait, the list under it shows all, and none of them is in the books yet.
+      for (const k of ['sales', 'purchasing'] as const) expect(messages[l].practiceHome.metrics[k].order_count).toMatch(l === 'en' ? /orders that can go ahead$/ : /يمكن المضي فيها$/);
     }
   });
 });
@@ -284,6 +334,11 @@ describe('F22: a request refused as busy', () => {
   });
   it.each(['en', 'ar'] as const)('does not say "busy" twice over the sentence of the service, in %s', (l) => {
     expect(messages[l].practice.busy).not.toMatch(/busy|مشغول|مزدحم/);
+  });
+  it.each(['en', 'ar'] as const)('says so on Home, Reports and Departments too, in %s', (l) => {
+    const out = html(<PracticeState state={{ kind: 'refused', again: true, message: { en: 'Wait.', ar: 'انتظر.' } }} retry={() => undefined} />, l).textContent!;
+    expect(out).toContain(messages[l].practice.busy);
+    expect(out).not.toContain(messages[l].practiceHome.failed);
   });
 });
 

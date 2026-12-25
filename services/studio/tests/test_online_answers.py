@@ -107,7 +107,7 @@ def test_the_ai_only_names_a_question_and_reads_no_name_or_figure_of_the_company
     b.call("GET", PATH)
     month = sample_month(plan_of(b))
     ours = [r["name"]["en"].split(" LLC")[0] for r in (month["suppliers"][0], month["items"][1])]
-    out = asks(b, f"{OPEN} INV-0003x, call 0501234567 or write to ahmed.saleh@example.com, IBAN AE070331234567890123456?").json
+    out = asks(b, f"{OPEN} INV-0003x, call 0501234567 or mail ahmed.saleh@example.com, IBAN AE070331234567890123456?").json
     assert out["kind"] == "unsure" and "figure" not in out and out["near"][0] == {"question": "sales_month"}  # words that nobody has: the pick is the first button
     assert asks(b, f"{OPEN} for Al Khaima?").json["title"] == practice_ask.WORDS["en"]["cannot.one"]  # one customer: no figure of the company
     assert asks(b, f"{OPEN} for {ours[0]} and {ours[1]}").json["kind"] == "cannot"  # a supplier, an item: the AI isn't asked

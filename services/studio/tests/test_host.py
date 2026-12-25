@@ -405,7 +405,7 @@ class Pretending(check_front.Front):
 
     def __init__(self, **answers):
         super().__init__("https://demo.example.com")
-        self.tries, self.told = 0, {"trusts": "", "holds": 240, "at_once": 200, **answers}
+        self.tries, self.told = 0, {"trusts": "", "holds": 240, "at_once": 200, "refuses": True, **answers}
 
     def try_passcode(self, more=""):
         if self.told["trusts"] and self.told["trusts"] in more:
@@ -417,10 +417,11 @@ class Pretending(check_front.Front):
         return [socket.socket() for _ in range(min(count, self.told["holds"]))]
 
     def begin(self, count):
-        return min(count, self.told["at_once"]), max(count - self.told["at_once"], 0)
+        return min(count, self.told["at_once"]), max(count - self.told["at_once"], 0) if self.told["refuses"] else 0
 
 
-@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"at_once": 230}, False), ({"at_once": 3}, False)])
+@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"at_once": 230}, False), ({"at_once": 3}, False),
+                                           ({"at_once": 210}, False), ({"refuses": False}, False)])
 def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connections(monkeypatch, answers, good):
     monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
     front = Pretending(**answers)
@@ -440,7 +441,8 @@ def test_the_check_of_the_way_out_wants_every_door_as_it_must_be(monkeypatch, wr
     said = []
     assert check_way_out.check(said.append) is (wrong is None)
     ai = demo_ai.PROVIDER.removeprefix("https://")
-    assert asked[-2:] == [(x, 443, x, True) for x in (ai, "alert.example.com")] and not any("secret-part" in x for x in said)
+    closed = [("169.254.169.254", 80), ("1.1.1.1", 80), ("1.1.1.1", 53), ("1.1.1.1", 443, "one.one.one.one"), ("example.com", 80), ("172.30.0.1", 22)]
+    assert asked == [*closed, *[(x, 443, x, True) for x in (ai, "alert.example.com")]] and not any("secret-part" in x for x in said)
 
 
 def test_what_comes_of_a_connection():

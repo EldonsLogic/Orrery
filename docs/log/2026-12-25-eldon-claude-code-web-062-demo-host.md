@@ -40,6 +40,18 @@ Draft #1084 (tests only, never merged) carries the workflow. A second image in a
 ## The cap on traffic, tried
 Run 51772568393: half used, one message; nearly used up, the site closes by itself after a minute with its sentence and one message; with 1 MB left the kernel lets 0.98 MB through and then nothing; it stays shut after a restart of the firewall and of nginx; ssh and a restart of the demo work meanwhile; `demo-watch open` and a new month open it; nginx does not start while nobody counts. One other proof of that run failed: a visitor's address in the log. The try itself had asked for ssh from a visitor's address. At Google the firewall lets nobody but Google's tunnel reach that port, so the try now asks from there. Run 51775419382 (C4 at 9c3ba9e40): all 71 proofs passed, those after the restart of the machine among them.
 
+## The first review (at 811d7a7a0: no Blocker or High, five Medium, five Low) and what came of it
+- **M1, the base.** #1081 at 238236d05 is in. Its `check_proxy.py` asks for the change of network itself; the try makes that change for it and runs the whole check. The uptime mail looks for `{"ok": true}` with both brackets, which is missing while the stand-in for the AI is on.
+- **M2, the memory.** nginx keeps up to 300 KB for each request under way, and HTTP/2 puts 128 of them on one connection. Now 16 on one connection, 200 for one address, 3,000 in all, which is 900 MB at most. HTTP/2 stays on: ten judges behind one address have 160 requests under way at most. Requests to the pages may bring 1 KB.
+- **M3, the month.** One address gets 2,000 MB in 24 hours, counted in the kernel, in memory only. The owner gets one message, without the address. The runbook shows who had how much, and how to shut an address out or give it its share back.
+- **M4, the way out of the container.** Names change their addresses, so a list of addresses would not hold, and "port 443 only" would leave the whole internet open. So the container has no way out of its own. The kernel hands all it sends to port 443 to nginx on the server, and nginx reads the name in the TLS handshake and passes on two: the AI provider and the host of the owner's messages, which it looks up itself. The container looks up no name. What nginx sends for it counts into the month's 200,000 MB. Rejected: a proxy program of its own (one more program to keep up to date), and a list of the provider's address ranges (the host of the messages has no fixed one).
+- **M5, "Stop now"** is the first page of the runbook. `demo-watch close` shuts the front door and stops the container; `demo-watch open` starts it with the newest secrets and opens when it answers. Only a person opens it again: a restart of the server or a new month does not.
+- **L1** the watch asks the service every minute, so it deletes old words also while the site is closed. **L2** the closing page is a small page of its own, with the Arabic line from right to left; looked at in a browser, also as wide as a phone. **L3** tests for the TLS versions and the hidden version. **L4** nginx does not start before our own settings are there. **L5** the runbook sets the count on a new server so that the watch cannot write over it.
+- **The two weak proofs.** Which secrets a start fetches is now written down and compared, once for a start as with judges and once for the load run. A stand-in for the service answers with 13 MB to a slow reader; nginx writes no file, and it does write one when our lines are taken out.
+- 56 rules of this round were broken on a copy, one after the other. Three changes of the two checks went unnoticed; the tests for them are there now.
+
+@TRY@
+
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.
 

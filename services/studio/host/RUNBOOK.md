@@ -358,7 +358,7 @@ Run it **three times, one right after the other**. The machine is fast enough wh
 
 What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). On an EPYC 7763 at GitHub ten judges at once failed that day: the first look took 26 to 30 seconds at worst. So with the code of that day, expect no more from `t2d-standard-1`. `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
 
-`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. Then on the server, always:
+`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. An hour after its start the demo stops asking the stand-in by itself and tells Eldon's phone; `systemctl restart demo` gives another hour. The mail of A7, if it is set up already, comes during the load run, and that is right. Then on the server, always:
 
 ```bash
 rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo

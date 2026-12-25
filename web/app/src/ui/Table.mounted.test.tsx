@@ -118,6 +118,38 @@ describe('a mounted table', () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
+  it('keeps the browser from scrolling on a middle press and from selecting on a Shift press, on a held row only', () => {
+    const { box, total, link, button } = mount();
+    // False when the press's own effect was cancelled.
+    const press = (el: Element, init: MouseEventInit) => {
+      let kept = true;
+      act(() => void (kept = el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, ...init }))));
+      return kept;
+    };
+    expect(press(total, { button: 1 })).toBe(true); // not held: the link covers the row
+    scrollTo(box, 2);
+    expect(press(total, { button: 1 })).toBe(false);
+    expect(press(total, { shiftKey: true })).toBe(false);
+    // A plain press selects and drags as ever, and so does the right button.
+    expect(press(total, {})).toBe(true);
+    expect(press(total, { button: 2 })).toBe(true);
+    expect(press(total, { button: 1, altKey: true })).toBe(true);
+    expect(press(link, { button: 1 })).toBe(true);
+    expect(press(button, { shiftKey: true })).toBe(true);
+    // Text already selected is still extended with Shift.
+    vi.stubGlobal('getSelection', () => ({ toString: () => '100' }));
+    expect(press(total, { shiftKey: true })).toBe(true);
+    expect(press(total, { button: 1 })).toBe(false);
+  });
+
+  it('leaves every press alone in a table without a row link', () => {
+    const { box, total } = mount(false);
+    scrollTo(box, 2);
+    let kept = false;
+    act(() => void (kept = total.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }))));
+    expect(kept).toBe(true);
+  });
+
   it('adds no click of its own at the start, or to a table without a row link', () => {
     const start = mount();
     click(start.total);
@@ -150,11 +182,13 @@ describe('a mounted table', () => {
     for (const html of [
       '<details><summary>s</summary></details>', '<span role="button">b</span>', '<span role="checkbox">c</span>',
       '<span role="menuitem">m</span>', '<div contenteditable="true">e</div>', '<span tabindex="-1">t</span>',
+      '<input type="checkbox">', '<select><option>o</option></select>', '<textarea></textarea>', '<label>l</label>',
     ]) {
       const holder = cell.appendChild(document.createElement('div'));
       holder.innerHTML = html;
       const inner = holder.firstElementChild!;
-      click(inner.firstElementChild ?? inner);
+      // The control itself; for details, the summary inside it.
+      click(inner.matches('details') ? inner.firstElementChild! : inner);
       expect(opened, html).not.toHaveBeenCalled();
     }
     // The box around the table has a tabindex of its own, which is not a control in the row.

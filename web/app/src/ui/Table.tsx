@@ -51,18 +51,31 @@ export function Table<Row extends Record<string, unknown>>(props: TableProps<Row
 // What in a row answers a click itself. The box around the table has a tabindex too, so a match counts inside the row only.
 const OWN_CLICK = 'a, button, input, select, textarea, label, summary, [role="button"], [role="checkbox"], [role="menuitem"], [contenteditable], [tabindex]';
 
+/** The row's link, when a press or click on this spot is one for the link: in its row, and not on a control. */
+function rowLinkFor(target: EventTarget) {
+  const hit = target as Element;
+  const row = hit.closest('tbody tr');
+  const own = hit.closest(OWN_CLICK);
+  if (!row || (own && row.contains(own))) return null;
+  return row.querySelector<HTMLAnchorElement>('a[data-row-link]');
+}
+
+// Two presses have an effect of their own that gets in the way of the click. A middle press may start scrolling (Windows),
+// and then no click follows. A Shift press selects the text up to it, and the click is taken for a selection; text
+// that is already selected is still extended.
+function holdPress(e: MouseEvent<HTMLElement>) {
+  const shift = e.button === 0 && e.shiftKey && !window.getSelection()?.toString();
+  if ((e.button === 1 || shift) && !e.altKey && rowLinkFor(e.target)) e.preventDefault();
+}
+
 // A held column is a box of its own, so a row link stretched over the row stops at its edge. This passes a click on the
 // rest of the row on to the link marked `data-row-link`, with Ctrl, Cmd or Shift kept, so the browser still opens a new
 // tab or window. Links, controls, Alt clicks and selections keep their own.
 function followRowLink(e: MouseEvent<HTMLElement>) {
-  const hit = e.target as Element;
   const middle = e.type === 'auxclick' && e.button === 1;
   if (e.defaultPrevented || (!middle && e.button !== 0) || e.altKey) return;
-  const row = hit.closest('tbody tr');
-  const own = hit.closest(OWN_CLICK);
-  if (!row || (own && row.contains(own)) || window.getSelection()?.toString()) return;
-  const link = row.querySelector<HTMLAnchorElement>('a[data-row-link]');
-  if (!link) return;
+  const link = rowLinkFor(e.target);
+  if (!link || window.getSelection()?.toString()) return;
   const { ctrlKey, metaKey, shiftKey } = e;
   // A click made by a script opens nothing for the middle button (tried in Chrome), so that one opens the address.
   if (middle) window.open(link.href, '_blank', 'noopener');
@@ -102,6 +115,7 @@ export function TableView<Row extends Record<string, unknown>>({
         ref={scrollerRef}
         className={styles.wrap}
         data-pinned={edges.pin ? 'true' : undefined}
+        onMouseDown={edges.pin ? holdPress : undefined}
         onClick={edges.pin ? followRowLink : undefined}
         onAuxClick={edges.pin ? followRowLink : undefined}
         onFocus={(e) => {

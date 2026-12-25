@@ -59,13 +59,12 @@ The two coordinators and the author wrote these, not the founders.
 
 ### GitHub settings
 Read on 2026-12-25: an Actions policy allows `pull_request_target` for `merge-bookkeeping.yml` only; `off-until-checked` is not a required check; no approval by a code owner is needed; administrators may skip every rule of `main`. Until these change, `off-until-checked.yml` does not start or does not block, and the check rests on `pr-log-gate` and on the run after the merge. Needed, for Eldon to decide:
-1. Allow `pull_request_target` for `.github/workflows/off-until-checked.yml`, and make `off-until-checked` a required check. A PR that is already open gets the check at its next push or edit.
-2. The other founder's approval as code owner ("Require review from Code Owners") for `.github/` and the guarded files, and for nothing else: Tier 1 needs no approval (ADR-0035). `.github/CODEOWNERS` names exactly these files from the merge of this record.
-3. Administrators no longer skip the rules of `main`.
+1. Allow `pull_request_target` for `.github/workflows/off-until-checked.yml`, and make `off-until-checked` a required check. Only after this record is on `main`: until then the check never starts, and a required check that never starts blocks every PR. A PR that is already open gets the check at its next push or edit.
+2. Administrators no longer skip the rules of `main`.
 
-Without setting 2, `.github/CODEOWNERS` blocks nothing. GitHub only asks the other founder for a review when a PR that is no draft changes one of the named files. Until now the file named every path, so GitHub asked on every such PR; for the other files the author asks by hand. That approval by a code owner is needed while the number of required approvals stays 0 is UNVERIFIED: ADR-0102 item 0 names the trial (test 1) that comes before relying on it. That item wanted the file narrowed in a PR of its own, for more paths; here only these files are named, and the wider list stays open.
+The other founder's code-owner review on the guard's files follows ADR-0102 item 0 in a PR of its own, with a trial on one PR first; until then the guard rests on `main`'s own check, which a PR cannot change.
 
-What gets slower: a change to the workflows or the guarded files waits for the other founder, and an urgent fix on `main` waits for all required checks.
+What gets slower: an urgent fix on `main` waits for all required checks. If the new check blocks everything, an administrator takes it off the list of required checks, the repair merges, and it goes back on the list. The check runs `main`'s own copy, so a broken copy would block its own repair too. GitHub's pages read on 2026-12-25 do not say whether an administrator who may not skip the rules can still edit them (UNVERIFIED); try it when setting 2 is made.
 
 ### What the test cannot see
 - A setting changed by hand on a server, or a real customer let in there.
@@ -73,7 +72,8 @@ What gets slower: a change to the workflows or the guarded files waits for the o
 - Whether a `Founder read` or `Founder yes` line, or a result, is true. The other side's approval is the control.
 - Code written to go round a switch, or that no longer obeys it although it still says off. The parts' own tests cover the second.
 - A change made to a part after its outside check while the version number stays the same. Opening balances and the signing key have no version number.
-- A merge by an administrator past a red check, and a new workflow that reports a green check under the same name, until the settings above are made. Whether GitHub accepts such a second check is UNVERIFIED.
+- A merge by an administrator past a red check, until setting 2 is made.
+- A new workflow that reports a green check under the same name, until the code-owner review above. Whether GitHub accepts such a second check is UNVERIFIED.
 - Two PRs that each pass and merge one after the other without a new run. The run after the merge finds a joined text that nobody read.
 
 ## What gets worse
@@ -104,4 +104,4 @@ The search is not complete, and a founder can correct it by naming a read. These
 Those records are not edited. From the start of this one it replaces:
 - ADR-0031: condition 2, and "It never merges on a model's say-so" where that asks for a founder's read. Conditions 1, 3 and 4 stay.
 - ADR-0035: in Decision 1, the words "ADR-0031 line-by-line human review" for Tier 3. The security review stays.
-- ADR-0102: the founder's line-by-line record as a merge condition for Tier 3 (items 0, 6 and 7, and the Consequences); and, for Tier 3 only, the severity map where it says that Medium does not block. Tier 3 still never merges automatically. Of item 0 also the order that `.github/CODEOWNERS` is narrowed in a PR of its own.
+- ADR-0102: the founder's line-by-line record as a merge condition for Tier 3 (items 0, 6 and 7, and the Consequences); and, for Tier 3 only, the severity map where it says that Medium does not block. Tier 3 still never merges automatically.

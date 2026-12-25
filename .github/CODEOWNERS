@@ -1,8 +1,1 @@
-# The automatic checks and the files that only a founder's own read may change (ADR-0164). GitHub asks the other founder
-# for a review when a pull request changes one of them. That review is needed to merge only once "Require review from
-# Code Owners" is on for main. A file that no line names has no owner. The last line that fits a file counts.
-/.github/ @EldonsLogic @sayegh9
-/docs/security/off-until-checked.md @EldonsLogic @sayegh9
-/docs/security/outside-check-*.md @EldonsLogic @sayegh9
-/scripts/check_off_until_checked.py @EldonsLogic @sayegh9
-/scripts/tests/test_check_off_until_checked.py @EldonsLogic @sayegh9
+* @EldonsLogic @sayegh9

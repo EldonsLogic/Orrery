@@ -256,6 +256,19 @@ def test_a_full_server_records_nothing_and_says_so(server):
     assert store.take(w, "c", (), 1.0).counts[0][0] == 2
 
 
+def test_a_server_without_a_memory_limit_is_refused(server):
+    """It could never say that it is full: the system would end it instead."""
+    store, w = server.store(), one()
+    store.take(w, "a", (), 1.0)
+    before = server.admin.config_get("maxmemory")["maxmemory"]
+    try:
+        server.admin.config_set("maxmemory", 0)
+        assert fault(store.check) == fault(store.take, w, "b", (), 1.0) == "no_memory_limit"
+    finally:
+        server.admin.config_set("maxmemory", before)
+    assert store.take(w, "c", (), 1.0).counts[0][0] == 2
+
+
 def test_counters_thrown_out_while_nobody_looked_start_the_memory_again(server):
     store, w = server.store(), one()
     store.take(w, "a", (), 1.0)

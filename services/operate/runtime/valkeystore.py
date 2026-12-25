@@ -10,7 +10,8 @@ No host uses this yet: `ValkeySettings.enabled` is off, and there is no default 
   history and the number of keys it ever threw out. When one of them differs, or the server's clock was set back, the
   memory starts again at 0. That covers a restart (with or without saved data), a copy that took over, a primary that
   was a copy for a while, a restored backup and an emptied store.
-- A server that may throw out counters to save memory (any policy but `noeviction`) is refused on every call.
+- A server that may throw out counters to save memory (any policy but `noeviction`), or that has no memory limit and so
+  can never say that it is full, is refused on every call.
 - A fault leaves here as `StoreFault` with one fixed word: the client library's own errors name the address."""
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ from typing import Callable
 from .sharedlimit import MAX_STORE_WAIT_S, StoreFault, StoreReply, Window, _Slots
 
 LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
-REFUSALS = {b"evicts": "evicts", b"unknown_server": "unknown_server"}  # what the script says instead of numbers
+REFUSALS = {b"evicts": "evicts", b"no_memory_limit": "no_memory_limit",  # what the script says instead of numbers
+            b"unknown_server": "unknown_server"}
 # What `check` counts on. A tenant part of zeros is no company's (theirs are digests), and the counter ends by itself.
 PROBE = Window("0" * 32 + "." + "0" * 32, 1.0, 2)
 
@@ -41,7 +43,9 @@ if field('maxmemory_policy') ~= 'noeviction' then
   return {'evicts'}
 end
 local run, history, evicted = field('run_id'), field('master_replid'), field('evicted_keys')
-if not (run and history and evicted) then return {'unknown_server'} end
+local memory = field('maxmemory')
+if not (run and history and evicted and memory) then return {'unknown_server'} end
+if memory == '0' then return {'no_memory_limit'} end
 
 local clock = redis.call('TIME')
 local now, life = clock[1] * 1000000 + clock[2], run .. ' ' .. history .. ' ' .. evicted

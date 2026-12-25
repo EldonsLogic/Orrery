@@ -24,7 +24,7 @@ from change.policy import check_new_report  # noqa: E402
 from chat import ChatService, IntentRouterAdapter, MemoryChatStore  # noqa: E402
 from chat_helpers import Factory, collect, texts  # noqa: E402
 from helpers import SESSION, TENANT, Clock, FakeBlueprints, ScriptedDrafter, blueprint, change_decision, confirm_decision, make  # noqa: E402
-from metrics import Principal as Reader  # noqa: E402
+from metric_people import reads_all  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import CODES  # noqa: E402
 from reports.save import METRIC_NAMES, ReportRefused, wire_report_save  # noqa: E402
@@ -262,6 +262,64 @@ def test_an_unknown_report_code_says_only_that_changes_are_unavailable(code):
     assert e.code == "change_unavailable" and e.text("en") == ChangeRefused("change_unavailable").text("en")
 
 
+# ---- the live setup decides who may ask, draft and save --------------------------------------------------------------
+NO_RIGHT = [{"scope": {"type": "branch", "values": ["branch_riyadh"]}}, {"permissions": []}, {"canUseChatActions": False},
+            {"permissions": [{"entity": "sales_invoice", "actions": ["read"], "hiddenFields": ["total"]}]}]
+
+
+def now_is(w, rid, change):
+    next(r for r in w.bps.bp["roles"] if r["id"] == rid).update(copy.deepcopy(change))
+
+
+@pytest.mark.parametrize("change", NO_RIGHT)
+def test_a_role_the_setup_gives_no_figure_drafts_no_report(change):
+    w = World()
+    now_is(w, "owner", change)
+    refused("RPT-002", w.propose)
+    assert w.asked == []  # no model call
+
+
+@pytest.mark.parametrize("change", NO_RIGHT)
+def test_a_right_the_setup_takes_away_after_the_preview_stops_the_save(change):
+    """The report check asks the setup itself, also when the change path still works from the setup of the preview."""
+    w = World()
+    pv, before = w.propose(), w.bps.current(TENANT)
+    now_is(w, "owner", change)
+    answers = [before]
+    w.port._changes.bp = type("Bp", (), {"current": lambda s, t: copy.deepcopy(answers[0]), "submit_change": w.bps.submit_change,
+                                         "validation_context": lambda s, t: None})()
+    refused("RPT-004", w.confirm, pv)
+    assert w.bps.calls == []
+
+
+def test_only_the_figures_the_role_may_read_reach_the_drafter():
+    w = World()
+    now_is(w, "owner", {"permissions": [{"entity": "sales_invoice", "actions": ["read"]}]})
+    refused("RPT-004", w.propose)
+    assert w.asked[0][2] == ["sales.order_count"]
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"roles": []}, RuntimeError("the database host is down")])
+def test_a_setup_that_cannot_be_read_drafts_nothing(bad):
+    w = World()
+
+    def current(tenant):
+        if isinstance(bad, Exception):
+            raise bad
+        return bad
+    w.bps.current = current
+    e = refused("change_unavailable", w.propose)
+    assert w.asked == [] and "database" not in e.text("en")
+
+
+def test_the_setup_that_is_asked_is_the_one_of_the_persons_company():
+    w, tenants = World(), []
+    inner = w.bps.current
+    w.bps.current = lambda t: tenants.append(t) or inner(t)
+    w.propose()
+    assert tenants and set(tenants) == {TENANT}
+
+
 # ---- the change path's own guards ----------------------------------------------------------------------------------
 class Yes:
     """A report check that passes everything: what is left is the change path's own policy."""
@@ -332,7 +390,7 @@ def test_the_policy_refuses_any_diff_but_the_one_new_report(ops):
 
 @pytest.mark.parametrize("provenance", [None, {"source": "manual", "humanEdited": True}])
 def test_only_a_report_the_builder_marked_passes_its_check(provenance):
-    w, who = World(), Reader(TENANT, "u1", frozenset({"owner"}))
+    w, who = World(), reads_all(TENANT, "u1", "owner")
     w.builder.check_save(who, FULL)
     with pytest.raises(ReportError) as e:
         w.builder.check_save(who, {**FULL, "provenance": provenance})

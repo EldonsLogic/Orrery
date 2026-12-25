@@ -1,11 +1,12 @@
 """OPR-046 (ADR-0126 item 16 (b), (c)): one event load per request, a capped per-tenant cache, uncached runs."""
 import pytest
 
-from metrics import MetricError, MetricService, Principal, default_registry
+from metric_people import reads_all
+from metrics import MetricError, MetricService, default_registry
 from metrics.service import MAX_CACHE_PER_TENANT
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
 
 
 def inv(seq, when="2026-11-02T10:00:00Z", total="10.00", tenant=T):
@@ -42,7 +43,7 @@ def test_snapshot_refuses_a_foreign_event():
 
 def test_snapshot_of_another_tenant_is_refused():
     s = MetricService(default_registry(), lambda t: [inv(1, tenant=t)])
-    other = Principal(tenant_id="t_two", user_id="u9", role_ids=frozenset({"owner"}))
+    other = reads_all("t_two", "u9", "owner")
     snap = s.snapshot(other)
     with pytest.raises(MetricError) as e:
         s.get(OWNER, "sales.order_count", {"period": "2026-11"}, events=snap)

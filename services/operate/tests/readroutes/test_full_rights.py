@@ -7,6 +7,7 @@ import json
 from dataclasses import fields, replace
 
 import pytest
+from metric_people import reads_all
 from rr_support import AR_REPORT, NOW, READS, REPORT, SETUP, audit_events, call, inv
 
 from metrics import MetricService, Principal, default_registry
@@ -101,11 +102,58 @@ def hidden_in_the_rows(setup):
     setup["entities"].append({"id": "invoice_line", "fields": [{"id": "cost", "visibleToRoles": ["owner"]}]})
 
 
-@pytest.mark.parametrize("hide", [hidden_by_the_role, hidden_by_the_field, hidden_in_the_rows])
+def rows_in_rows(setup, *names, last):
+    """A chain of rows inside rows below the invoice; the last record type holds `last`."""
+    chain = [setup["entities"][0], *({"id": n, "fields": []} for n in names)]
+    for above, below in zip(chain, chain[1:]):
+        above["relations"] = [{"id": "rows", "target": below["id"], "kind": "child_table"}]
+    chain[-1]["fields"] = [last]
+    setup["entities"] += chain[1:]
+    return chain
+
+
+def hidden_two_levels_down(setup):
+    rows_in_rows(setup, "invoice_line", "line_cost", last={"id": "cost", "visibleToRoles": ["owner"]})
+
+
+def hidden_four_levels_down(setup):
+    rows_in_rows(setup, "a", "b", "c", "d", last={"id": "cost", "visibleToRoles": ["owner"]})
+
+
+def hidden_behind_a_second_group_of_rows(setup):
+    chain = rows_in_rows(setup, "invoice_line", "line_cost", last={"id": "cost", "visibleToRoles": ["owner"]})
+    setup["entities"].append({"id": "taxes", "fields": []})
+    chain[1]["relations"].insert(0, {"id": "taxes", "target": "taxes", "kind": "child_table"})
+
+
+@pytest.mark.parametrize("hide", [hidden_by_the_role, hidden_by_the_field, hidden_in_the_rows, hidden_two_levels_down,
+                                  hidden_four_levels_down, hidden_behind_a_second_group_of_rows])
 def test_a_role_with_a_hidden_field(make_deps, world, hide):
     hide(world.setup["t_acme"])
     Ways(make_deps, world, {"accountant"}).no_figure()
     assert Ways(make_deps, world, {"owner"}).tool().result["value"] == "150.55"  # the others go on
+
+
+@pytest.mark.parametrize("links", [[("invoice_line", "invoice_line")], [("invoice_line", "line_cost"), ("line_cost", "sales_invoice")]])
+def test_rows_that_lead_back_to_a_record_already_read_end_there(make_deps, world, links):
+    """The setup check refuses such a setup; a check that never comes back would hang the request."""
+    setup = world.setup["t_acme"]
+    rows_in_rows(setup, "invoice_line", "line_cost", last={"id": "cost"})
+    ids = {e["id"]: e for e in setup["entities"]}
+    for above, below in links:
+        ids[above].setdefault("relations", []).append({"id": "back", "target": below, "kind": "child_table"})
+    assert Ways(make_deps, world, {"accountant"}).tool().result["value"] == "150.55"
+    ids["line_cost"]["fields"][0]["visibleToRoles"] = ["owner"]
+    assert Ways(make_deps, world, {"accountant"}).tool().result is None
+
+
+@pytest.mark.parametrize("kind", ["reference", "many_to_many"])
+def test_a_link_to_another_record_is_not_a_row_of_this_one(make_deps, world, kind):
+    """The figure counts the invoice and its rows; the customer an invoice points to is a record of its own."""
+    setup = world.setup["t_acme"]
+    setup["entities"].append({"id": "customer", "fields": [{"id": "margin", "visibleToRoles": ["owner"]}]})
+    setup["entities"][0]["relations"] = [{"id": "customer", "target": "customer", "kind": kind}]
+    assert Ways(make_deps, world, {"accountant"}).tool().result["value"] == "150.55"
 
 
 @pytest.mark.parametrize("more", [{}, {"canUseChatActions": False}, {"scope": {"type": "own_records"}}])
@@ -204,7 +252,7 @@ def test_every_metric_names_exactly_the_records_that_change_its_figure(metric):
 
     def value(*more):
         service = MetricService(default_registry(), lambda t: [inv(1), *more])
-        return service.get(Principal("t_acme", "u_1", metric.roles), metric.id, params)["value"]
+        return service.get(reads_all("t_acme", "u_1", *metric.roles), metric.id, params)["value"]
     assert metric.records and set(metric.records) == {r for r, e in ONE_MORE.items() if value(e) != value()}
 
 

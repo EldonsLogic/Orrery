@@ -7,6 +7,7 @@ report in plain words, says yes to exactly that report, and the change path chec
 from __future__ import annotations
 
 from metrics import Principal
+from metrics.rights import with_rights
 
 from change import ChangeRefused, ChangeService
 from change.preview import esc_text
@@ -59,19 +60,23 @@ def _coded(fn, *args):
         raise ReportRefused(e.code) from None
 
 
-def _reader(principal) -> Principal:
-    """The verified chat caller as the metric layer knows a person: same tenant, user and roles, nothing added."""
-    return Principal(tenant_id=principal.tenant_id, user_id=principal.subject, role_ids=frozenset(principal.role_ids))
+def _reader(principal, blueprints) -> Principal:
+    """The verified chat caller with the rights the live setup gives them at this moment (`metrics/rights.py`)."""
+    person = Principal(tenant_id=principal.tenant_id, user_id=principal.subject, role_ids=frozenset(principal.role_ids))
+    try:
+        return with_rights(person, blueprints.current(person.tenant_id), chat=True)[0]
+    except Exception:  # noqa: BLE001  a setup that cannot be read gives nobody a right
+        raise ChangeRefused("change_unavailable") from None
 
 
 class ReportChecks:
     """`change.models.ReportPort` over the report builder."""
 
-    def __init__(self, builder):
-        self._builder = builder
+    def __init__(self, builder, blueprints):
+        self._builder, self._blueprints = builder, blueprints
 
     def check(self, principal, report: dict) -> None:
-        _coded(self._builder.check_save, _reader(principal), report)
+        _coded(self._builder.check_save, _reader(principal, self._blueprints), report)
 
     def describe(self, report: dict, role_names: dict, locale: str) -> tuple:
         lang, other, i = ("ar", "en", 1) if str(locale).lower().startswith("ar") else ("en", "ar", 0)
@@ -87,14 +92,14 @@ class ReportChecks:
 class ReportSavePort:
     """The chat's `ChangePort`: report requests go through the builder, the rest straight to the change service."""
 
-    def __init__(self, changes: ChangeService, builder):
-        self._changes, self._builder = changes, builder
+    def __init__(self, changes: ChangeService, builder, blueprints):
+        self._changes, self._builder, self._blueprints = changes, builder, blueprints
 
     def propose(self, principal, session_id: str, turn: str, decision, locale: str = "en", data: tuple = ()):
         if REPORT_REQUEST not in getattr(decision, "reasons", ()):
             return self._changes.propose(principal, session_id, turn, decision, locale, data)
         self._changes.check_report_turn(principal, decision)  # before a model call is paid for
-        report = _coded(self._builder.draft, _reader(principal), turn)
+        report = _coded(self._builder.draft, _reader(principal, self._blueprints), turn)
         return self._changes.propose_report(principal, session_id, report, decision, locale)
 
     def confirm(self, principal, session_id: str, decision, locale: str = "en"):
@@ -104,7 +109,8 @@ class ReportSavePort:
         self._changes.cancel(principal, session_id)
 
 
-def wire_report_save(builder, **change_service) -> ReportSavePort:
+def wire_report_save(builder, *, blueprints, **change_service) -> ReportSavePort:
     """`ChatService(change=wire_report_save(builder, blueprints=..., drafter=..., clock=..., allowed_roles=...))`.
     Saving stays off until the host adds `save_reports=True`, once the engine adapter takes such a report."""
-    return ReportSavePort(ChangeService(reports=ReportChecks(builder), **change_service), builder)
+    changes = ChangeService(blueprints=blueprints, reports=ReportChecks(builder, blueprints), **change_service)
+    return ReportSavePort(changes, builder, blueprints)

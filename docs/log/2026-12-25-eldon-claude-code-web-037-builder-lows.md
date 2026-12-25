@@ -3,7 +3,7 @@
 Date: 2026-12-25
 Author: eldon
 Tool and model: claude-code / claude-sonnet-5-6
-Plan IDs: WEB-037
+Plan IDs: WEB-037, WEB-063
 
 ## Summary
 The five Low findings of the APPROVED review of #1039, in one small PR (Tier 2, made-up data).
@@ -12,13 +12,14 @@ The five Low findings of the APPROVED review of #1039, in one small PR (Tier 2, 
 - web/app/src/components/email-builder/Builder.tsx: a change of audience, date or time withdraws a waiting approval; a move by drag is announced; a repeated announcement empties the live region first.
 - web/app/messages/en.json, ar.json: a drag that ends nowhere says only "Nothing changed." (Escape and a drop outside look the same to the page).
 - web/app/src/components/email-builder/builderLive.test.tsx: tests, each seen red first, except the test-send assertion, which covers existing behaviour.
-- docs/open-questions.md: Q-977 (which row takes saving a template and real sending). docs/PLAN.md: the WEB-037 row names Q-977.
+- docs/open-questions.md: Q-977 (which row takes saving a template and real sending), answered 2026-12-25 with a new row.
+- docs/PLAN.md: new row WEB-063; WEB-037 set to done; WEB-047 names WEB-063.
 
 ## Decisions
-- None.
+- Eldon asked in chat on 2026-12-25 for one new plan row, WEB-063, that connects the finished payroll and email screens to their services (RULES 53; relayed by the coordinator session).
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Review of this PR. Q-977 waits for Eldon; WEB-037 stays doing.
+Review of this PR. WEB-063 is todo.

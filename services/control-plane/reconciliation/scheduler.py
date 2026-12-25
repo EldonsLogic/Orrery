@@ -37,8 +37,17 @@ tenants were given up at one `provider` in a tick, its other jobs are refused fo
 (`ProviderDown`, the alert names the provider): a provider that is down holds up a tick for that many limits (or for
 those of one tenant that is alone there). A thread left from an earlier tick does not count there, so a few tenants
 whose collectors never return cannot keep the provider from the others. It counts in one more rule: the threads of one
-provider are never more than half of `max_running_collectors`, which leaves the rest to the other providers. A refused
-start is not an attempt: the next tick tries again. Only a restart ends a thread that never returns.
+provider are never more than half of `max_running_collectors`. A refused start is not an attempt: the next tick tries
+again. Only a restart ends a thread that never returns.
+Known limits, for as long as a collector may never return (with the placeholders of `ScheduleConfig`):
+- 32 hung threads at one provider, half of all, keep it refused for every tenant until a restart: eight tenants with
+  four jobs each, or 32 tenants in R-OUTBOX, which has one job per tenant and service. The other half is left to the
+  other providers.
+- Two providers that hang this way fill all 64 threads. Then every job of every provider is refused (`CollectorsFull`)
+  until a restart.
+- `ProviderDown` stands for both: "the next tick tries again" after the collectors of two tenants were given up in this
+  tick, and "only a restart helps" at half of all threads. What tells them apart from the next slot on: each tick raises
+  one `CollectorStuck` for every hung job, so the second has 32 of them for that provider beside it.
 Jobs whose last attempt did not succeed start after all others. Apart from that, a tick always goes on with the tenant
 whose jobs have taken the least time in it. So one tenant, whether its collectors hang or are slow, holds up another's
 jobs by at most one limit and one job's store calls, plus the time those jobs take themselves. Several such tenants
@@ -53,8 +62,8 @@ job at once because a person asked for it.
 
 Required before real collectors are connected:
 - one scheduler host with one `Scheduler` per process, or a stuck mark in the run ledger;
-- `check_missed` in its own process, and an alert by whoever receives `on_alive` when that sign stays away;
-- a program around `tick` that turns SIGTERM into the same stop as Ctrl-C, so that a restart frees the leases;
+- `tick` and `check_missed` each in a process of its own under `host.serve`, which turns SIGTERM into the same stop as
+  Ctrl-C, so that a restart frees the leases; and an alert by whoever receives `on_alive` when that sign stays away;
 - every job enrolled with its `provider`;
 - stores and an alert channel that give up by themselves (they are called in the tick's thread without a limit here,
   because a write given up from outside could still land later);
@@ -378,7 +387,8 @@ class Scheduler:
         """Run one job now because a person asked for it (after a provider was down, for example), under the same
         lease, limits and checks as in a tick, and as this slot's run. Every alert names the person, and so does the
         journal once the collector has answered; a run that failed before that names the person in its alert only. The
-        caller takes `person_id` from the verified session and checks the permission; nothing calls this yet."""
+        caller takes `person_id` from the verified session and checks the permission; the staff screen of plan row PLT-019
+        is to be the first."""
         key = (tenant_id, account, module)
         if key not in self._collectors or not person_ok(person_id):
             raise ReconcileError("a run by hand needs an enrolled job and the id of the person who asks for it")

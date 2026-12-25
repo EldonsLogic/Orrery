@@ -413,3 +413,60 @@ def test_a_run_by_hand_takes_the_id_of_a_person_only(person):  # partner side's 
         s.run_again(*KEY, person)
     assert calls == [] and alerts == [] and s.journal.rows == {}
     assert s.run_again(*KEY, "a" * 128) == "ok"
+
+
+# --- the known limits, as the module text gives them (partner side's review of #1023, F5) ----------------------
+def test_known_limits_one_hanging_provider_leaves_half_and_two_leave_nothing_until_a_restart():
+    """Eight threads. At gateway_x two tenants hang with two jobs each, so with half of them; later at gateway_y too."""
+    assert CFG.max_running_collectors // 2 == 32 == 8 * CFG.max_running_collectors_per_tenant  # the numbers in the text
+    s, clock, alerts = _setup(collector_limit_seconds=0.5, max_running_collectors=8,
+                              max_running_collectors_per_tenant=2)
+    go, (good, ran) = threading.Event(), _findings([])
+    x, y, z = ("t8", "a", "R-PAY"), ("t8", "b", "R-PAY"), ("t9", "c", "R-PAY")
+
+    def enrol(s, hangs, *providers):
+        for provider, tenants in providers:
+            for t in tenants:
+                for module in ("R-MAP", "R-PAY"):
+                    s.enrol(t, "h", module, hangs, provider=provider)
+
+    def night(s):
+        """The third tick of the next night: what became of each job, and the error of each alert."""
+        clock.t += DAY
+        s.tick(), s.tick(), alerts.clear()
+        return s.tick(), {(d["tenant_id"], d["account"], d["module"]): d["error"] for _, d in alerts}
+
+    def hangs(ctx):
+        go.wait(60)
+        return []
+    enrol(s, hangs, ("gateway_x", ("t1", "t2")))
+    clock.t = NIGHT_0200 - DAY
+    night(s)
+    s.enrol(*x, good, provider="gateway_x")
+    s.enrol(*y, good, provider="gateway_y")
+    last, errors = night(s)
+    assert last[x] == "failed" and errors.pop(x) == "ProviderDown", "refused at every tick, night after night"
+    assert list(errors.values()) == ["CollectorStuck"] * 4, "beside it one for each hung thread: this needs a restart"
+    assert [c.account for c in ran] == ["b"], "the other half is there for the other providers"
+    enrol(s, hangs, ("gateway_y", ("t5", "t6")))
+    night(s)
+    s.enrol(*z, good, provider="gateway_z")
+    ran.clear()
+    last, errors = night(s)
+    assert last[z] == "failed" and errors[z] == "CollectorsFull" and ran == [], "two of them fill all threads"
+    again = sc.Scheduler(s.config, s.journal, s.approvals, s.lease, s.ledger, alerts, clock)
+    for key, provider in ((x, "gateway_x"), (y, "gateway_y"), (z, "gateway_z")):
+        again.enrol(*key, good, provider=provider)
+    assert set(again.tick().values()) == {"ok"} and len(ran) == 3, "a restart ends it"
+    go.set()
+
+
+def test_a_provider_that_is_down_for_one_tick_has_no_stuck_collector_beside_it():
+    s, _, alerts = _setup(collector_limit_seconds=0.5)
+    go = threading.Event()
+    for n in range(3):
+        s.enrol(f"t{n}", "a", "R-PAY", lambda ctx: go.wait(60) and [], provider="gateway_x")
+    s.tick()
+    assert [d["error"] for _, d in alerts] == ["CollectorTimeout"] * 2 + ["ProviderDown"]
+    returned(s, go)
+    assert set(s.tick().values()) == {"ok"}, "the next tick runs it"

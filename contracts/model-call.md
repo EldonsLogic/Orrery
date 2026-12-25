@@ -111,7 +111,7 @@ Rules:
 An unfinished charge refuses a call (`budget_refused`, `meter_unavailable`) in three cases (PLT-011):
 1. After dispatch, the budget store does not confirm the cost of this call, or its usage event could be neither stored nor written.
 2. After dispatch, the meter record of this call fails although its cost and its usage event are stored. The cost counts and the event is sent later.
-3. An earlier call of the tenant is still recorded as unsettled: its cost is not confirmed, or its usage event could not be built. The gateway first tries to settle it; if that fails, this call is refused before dispatch.
+3. An earlier call of the tenant is still recorded as unsettled: its cost is not confirmed, its usage event could not be built, or the gateway could not yet write that record down (that process only). The gateway first tries to settle it; if that fails, this call is refused before dispatch.
 
 In cases 1 and 2 the content is withheld and `reservation_released` is `false`. A usage event that is stored and not sent yet refuses no call.
 

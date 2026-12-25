@@ -307,8 +307,10 @@ class Tx:
     # -- notices ------------------------------------------------------------------------------------------------------
     def add_notice(self, n, due: float = 0, attempts: int = 0, alerted: int = 0) -> None:
         """To be sent from `due` on. The same id again replaces what it says."""
-        self.c.execute("INSERT OR REPLACE INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at, "
-                       "drafts, due, attempts, alerted) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        self.c.execute("INSERT INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at, drafts, due, "
+                       "attempts, alerted) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (tenant_id, notice_id) DO UPDATE SET "
+                       "reason=excluded.reason, drafts=excluded.drafts, due=excluded.due, attempts=excluded.attempts, "
+                       "alerted=excluded.alerted",
                        (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, n.drafts, due,
                         attempts, alerted))
 
@@ -334,18 +336,26 @@ class Tx:
         """Only while it still says `reason`: another worker may have put the true end of the run there meanwhile."""
         self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=? AND reason=?", (tenant_id, notice_id, reason))
 
+    def put_off(self, tenant_id: str, notice_id: str, until: float) -> None:
+        """The notice that `_settle` left, unless another worker has taken it already."""
+        self.c.execute("UPDATE notice SET due=? WHERE tenant_id=? AND notice_id=? AND attempts=0", (until, tenant_id, notice_id))
+
     def hold_back(self, tenant_id: str, until: float) -> None:
         self.c.execute("UPDATE notice SET due=MAX(due, ?) WHERE tenant_id=?", (until, tenant_id))
 
     def end_of_run(self, sch: Schedule, notice, again_s: float, started: bool) -> None:
         """Queues how a run ended, in place of the notice `_settle` left for it and of an older one of the same kind that
-        still waits. The same news as in the last `again_s` seconds is left out, unless there are drafts to decide on, or
-        the notice of `_settle` was already sent: then this one corrects it."""
-        early = self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?",
-                               (sch.tenant_id, notice.notice_id)).rowcount == 0
+        still waits. Left out: the same news as in the last `again_s` seconds, and all of it for an owner who stopped the
+        agent or is told of its pause. Always told: drafts to decide on, and the true end of a run that another worker
+        took for gone and told as failed. While that worker may still be sending, the true end waits, so it comes last."""
+        own = (sch.tenant_id, notice.notice_id)
+        left = self.c.execute("SELECT attempts, due FROM notice WHERE tenant_id=? AND notice_id=?", own).fetchone()
+        wrong = started and notice.reason != "run_failed" and (left is None or left[0] != 0)
+        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?", own)
         told = json.loads(self.c.execute("SELECT told FROM schedule WHERE tenant_id=? AND id=?",
                                          (sch.tenant_id, sch.id)).fetchone()[0])
-        if not notice.drafts and not (started and early) and 0 <= notice.at - told.get(notice.reason, -again_s) < again_s:
+        news = sch.active and not 0 <= notice.at - told.get(notice.reason, -again_s) < again_s
+        if not (news or notice.drafts or wrong):
             return
         older = (sch.tenant_id, sch.id, notice.reason)            # its failures go on counting until one is delivered
         tried = self.c.execute("SELECT COALESCE(MAX(attempts), 0), COALESCE(MAX(alerted), 0) FROM notice WHERE tenant_id=? "
@@ -353,7 +363,7 @@ class Tx:
         self.c.execute("DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason=?", older)
         self.c.execute("UPDATE schedule SET told=? WHERE tenant_id=? AND id=?",
                        (json.dumps(told | {notice.reason: notice.at}), sch.tenant_id, sch.id))
-        self.add_notice(notice, 0, *tried)
+        self.add_notice(notice, left[1] if wrong and left else 0, *tried)
 
     # -- the platform's clock: one for all tenants --------------------------------------------------------------------
     def clock(self) -> tuple:

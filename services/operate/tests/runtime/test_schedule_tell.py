@@ -384,6 +384,8 @@ def test_a_late_failure_told_by_another_worker_does_not_swallow_the_true_end(tmp
     with a.s._store.tx() as db:                                       # as `_settle` left it, before the end was told
         db.c.execute("UPDATE notice SET due=1900")
     b.tick(quiet, 1000 + S.MAX_RUN_S + S.LOST_AFTER_S)
+    assert [k for k, _ in b.told] == ["run_failed"], "the true end waits until the wrong news is out"
+    b.tick(quiet, 1000 + S.MAX_RUN_S + S.LOST_AFTER_S + S.NOTICE_BASE_S)
     assert [k for k, _ in b.told] == ["run_failed", "run_drafts"] and b.s.pending_notices("t_acme") == ()
 
 
@@ -398,6 +400,48 @@ def test_a_failure_told_too_early_is_corrected_also_when_the_same_news_was_told_
         return 0, "", ""
     w.tick(quiet, 1000 + 1800, hand_over=hand_over)
     assert [k for k, _ in w.told] == ["run_done", "run_done"]
+
+
+def test_a_worker_whose_round_takes_long_is_not_taken_for_gone(tmp_path):
+    """Three runs of more than eight minutes each: the first end is told 25 minutes after its run, and only as it was."""
+    ScheduleStore.create(tmp_path / "s.db")
+    a, b = World(ScheduleStore(tmp_path / "s.db")), World(ScheduleStore(tmp_path / "s.db"))
+    for who in (OWNER, OTHER, OTHER):
+        a.s.create(who, **ROOM)
+    b.s.announce_stop()                                               # it starts no run, and sends what is due
+
+    def slow(ctx):
+        a.clock.t += 500
+        b.tick(quiet, a.clock.t)                                      # the other worker looks every few minutes
+        call(ctx)
+    assert [r.outcome for r in a.tick(slow, 1000)] == ["completed"] * 3 and a.clock.t == 2500
+    b.tick(quiet, 2500 + S.MAX_RUN_S + S.LOST_AFTER_S)
+    assert b.told == [] and [k for k, _ in a.told] == ["run_done"] * 3
+
+
+@pytest.mark.parametrize("sent", [True, False], ids=["sent", "being sent"])
+@pytest.mark.parametrize("stopped", [True, False], ids=["switched off since", "still on"])
+@pytest.mark.parametrize("code,kinds", [("", ["run_done"]), ("run_failed", [])], ids=["finished", "failed"])
+def test_what_another_worker_told_too_early_is_put_right_once_and_only_when_it_was_wrong(sent, stopped, code, kinds):
+    w = World()
+    sch = w.s.create(OWNER, **ROOM | {"cadence_s": 1800})
+    w.tick(quiet, 1000)                                               # so "finished" is no news today
+    w.tick(boom, 2800)                                                # nor is "did not finish"
+
+    def hand_over(rec):
+        with w.s._store.tx() as db:
+            if sent:
+                db.drop_notice("t_acme", f"{rec.run_id}_end", "run_failed")
+            else:
+                assert db.take_notice("t_acme", f"{rec.run_id}_end", 10_000, S._notice_wait)
+        if stopped:
+            w.s.disable(OWNER, sch.id)
+        return 0, code, ""
+    w.tick(quiet, 4600, hand_over=hand_over)
+    if not sent:
+        assert len(w.told) == 2, "it waits until the other worker is done, else its wrong news would come last"
+        w.tick(quiet, 10_000 + S.NOTICE_BASE_S)
+    assert [k for k, _ in w.told] == ["run_done", "run_failed", *kinds] and w.s.pending_notices("t_acme") == ()
 
 
 @pytest.mark.parametrize("answer", [None, (True, "", ""), (-1, "", ""), ("2", "", ""), (1,)])

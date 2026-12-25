@@ -716,6 +716,7 @@ class Scheduler:
                 break
             try:
                 if out:                                           # a pause is told before the next agent starts
+                    self._still_here(out, times)
                     self._send_notices(now)
                 rec = self._run(sch, times, agent, begun)
             except HARD_STOP as signalled:                        # the others had finished: theirs is handed over first
@@ -728,6 +729,7 @@ class Scheduler:
             if rec is not None:
                 out.append(rec)
         if cut is None:
+            self._still_here(out, times)
             self._send_notices(now)
         for i, rec in enumerate(out):
             if rec.drafts:
@@ -750,8 +752,7 @@ class Scheduler:
         return out
 
     def _end(self, rec: RunRecord, hand_over) -> None:
-        """Hands a run over and queues what its owner is told. The owner who stopped the agent, or was told of its pause,
-        hears nothing more about the run, unless there are drafts."""
+        """Hands a run over and queues what its owner is told."""
         drafts, code, detail = len(rec.drafts), rec.code, rec.detail
         if hand_over is not None:
             try:
@@ -772,11 +773,19 @@ class Scheduler:
     def _tell_end(self, db, tenant_id: str, schedule_id: str, run_id: str, reason: str, drafts: int = 0,
                   started: bool = False) -> None:
         kept = db.get(tenant_id, schedule_id)
-        notice = self._end_notice(kept.sch, run_id, reason, drafts)
-        if kept.sch.active or drafts:
-            db.end_of_run(kept.sch, notice, TELL_AGAIN_S, started)
-        else:
-            db.drop_notice(tenant_id, notice.notice_id, "run_failed")
+        db.end_of_run(kept.sch, self._end_notice(kept.sch, run_id, reason, drafts), TELL_AGAIN_S, started)
+
+    def _still_here(self, out: list, times: _TickTime) -> None:
+        """This worker will tell how these runs ended, however long the rest of its round takes: nobody else does."""
+        at = times.read()
+        if self._notifier is None or at is None:
+            return
+        try:
+            with self._tx() as db:
+                for rec in out:
+                    db.put_off(rec.tenant_id, f"{rec.run_id}_end", at + MAX_RUN_S + LOST_AFTER_S)
+        except ScheduleRefused:                                   # logged by `_tx`: then another worker may tell it too early
+            return
 
     def _end_notice(self, sch: Schedule, run_id: str, reason: str, drafts: int = 0) -> AgentNotice:
         return AgentNotice(f"{run_id}_end", sch.tenant_id, sch.id, sch.owner_id, reason, sch.version, self._last_now,

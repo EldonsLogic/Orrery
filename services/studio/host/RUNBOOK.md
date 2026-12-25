@@ -15,7 +15,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 | `demo-firewall` | keeps the container away from the address where Google hands out the server's rights; caps connections and the traffic of a month |
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
 | `demo-watch` | every minute: one message to Eldon's phone when a disk is more than 80 % full; closes the site when the month's traffic is used up |
-| `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies |
+| `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies and starts only while the traffic is counted |
 | `check_front.py` | checks the front door from outside |
 
 ---
@@ -50,7 +50,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 **A1. Your sign-in.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then https://console.cloud.google.com, sign in, read and accept Google's terms yourself, and choose the project `demo` at the top. You open no account of your own and type no card.
 
-**A2. Lower the quotas.** After P2, because an account on the trial can't change them here. They are Google's own upper limits for the project, so nobody can start more or bigger machines by mistake or with a stolen sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
+**A2. Lower the quotas.** After P2, because an account on the trial can't change them here. They are Google's own upper limits for the project, so a mistake can't start more or bigger machines. An owner can raise them again, so they don't stop somebody who has an owner's sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
 
 | Quota | New value |
 |---|---|
@@ -418,7 +418,7 @@ Then C1, C2 and one walk through the pages.
   - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
   - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again, so from then on traffic can cost money.
   - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
-- **More or bigger machines:** the quotas of A2.
+- **More or bigger machines by mistake:** the quotas of A2.
 - **The AI:** the monthly limit of A4 at the provider, and the service's own limits before it.
 - **Backups:** 3 days of one small disk.
 - **What none of this stops** is somebody with the sign-in of an owner. That is why A1 asks for 2-Step Verification.

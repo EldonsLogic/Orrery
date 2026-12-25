@@ -195,6 +195,8 @@ Ten judges behind one address, all at the same time, on the real host and before
 
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the judge and the step at which they could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 
+GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run with one judge, with three and with ten (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host.
+
 ### A proxy in front is required
 
 The host's proxy must:

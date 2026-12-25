@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from interview import number_vocabulary
 from interview.extract import grounded, parse_deterministic, stated
 from interview.number_words import number_values
 from test_number_words import BAND, BRANCHES, CATALOG, LIMIT, PERCENT, told
@@ -75,6 +76,7 @@ def test_a_typed_answer_with_one_number_in_digits_is_still_the_answer():
     for q in (LIMIT, CATALOG.get("q_po_threshold")):
         assert parse_deterministic(q, "Any order above 75,000 needs my approval, I'm the owner.") == {q.id: 75000}
         assert parse_deterministic(q, "in one run above 50,000") == {q.id: 50000}
+        assert parse_deterministic(q, "since 1.5.2026 orders above 3,000 need me") == {q.id: 3000}  # a date is no amount
     assert parse_deterministic(PERCENT, "خصم 10 ب المية") == {PERCENT.id: 10} and not stated(LIMIT, "خصم 10 ب المية")
     assert parse_deterministic(PERCENT, "10% for orders above 50k") == {PERCENT.id: 10} and parse_deterministic(PERCENT, "over 50k 2 managers") is None
     assert parse_deterministic(LIMIT, "fifty thousnd riyals, 2 managers sign") is None
@@ -84,3 +86,9 @@ def test_a_typed_answer_with_one_number_in_digits_is_still_the_answer():
 def test_the_other_questions_do_not_take_a_part_either():
     assert told("we have two dozen branches", BRANCHES, 24, "two dozen") == 24 and told("we have two dozen branches", BRANCHES, 2, "two") is None
     assert told("We are two thousand and ten employees", BAND, "10-50", "ten employees") is None
+
+
+def test_a_very_long_word_is_not_spelled_out(monkeypatch):
+    """Leaving out each letter in turn of a word of 20,000 letters would take 400 MB."""
+    monkeypatch.setattr(number_vocabulary, "cuts", lambda *_: pytest.fail("spelled out"))
+    assert not number_vocabulary.misspelt("lorem" * 4000)

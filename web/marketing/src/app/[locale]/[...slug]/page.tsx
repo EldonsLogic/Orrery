@@ -10,6 +10,7 @@ import { IntegrationsPage } from '../../../components/site/tools/IntegrationsPag
 import { ToolPage, ToolsHub } from '../../../components/site/tools/ToolPage';
 import { ProductPage } from '../../../components/site/page/ProductPage';
 import { SolutionPage } from '../../../components/site/page/SolutionPage';
+import { DocView, LegalHub } from '../../../components/site/resource/DocView';
 import { CompareView } from '../../../components/site/resource/CompareView';
 import { FactsView } from '../../../components/site/resource/FactsView';
 import { TermView } from '../../../components/site/resource/GlossaryView';
@@ -17,6 +18,7 @@ import { GuideView } from '../../../components/site/resource/GuideView';
 import { HelpView } from '../../../components/site/resource/HelpView';
 import { CompareHub, GlossaryHub, GuidesHub } from '../../../components/site/resource/Hubs';
 import { TrustView } from '../../../components/site/resource/TrustView';
+import { companyCopy, legalCopy } from '../../../site/docs';
 import { isLocale, locales, type Locale } from '../../../i18n';
 import { getCopy, type CountryCopy, type ModuleCopy, type ProductCopy, type SolutionCopy } from '../../../site/content';
 import { compareCopy, factsCopy, guideCopy, helpCopy, termCopy, trustCopy } from '../../../site/resources';
@@ -41,12 +43,16 @@ async function resolve(params: Promise<{ locale: string; slug: string[] }>) {
 
 type AnyCopy = ModuleCopy | ProductCopy | SolutionCopy | CountryCopy;
 const copyFor = (locale: Locale, path: string) => getCopy<AnyCopy>(path, locale);
+const docFor = (locale: Locale, path: string) => {
+  const [kind, slug] = path.split('/');
+  return kind === 'legal' ? (slug ? legalCopy(slug, locale) : undefined) : slug ? undefined : companyCopy(kind, locale);
+};
 
-/** Title and description of the resource pages (compare, guides, glossary terms, facts, trust), from content/resources. */
+/** Title and description of the resource pages (compare, guides, glossary terms, facts, trust, company and legal), from content/resources. */
 function resourceMeta(locale: Locale, path: string): { title: string; description: string } | undefined {
   const [kind, slug] = path.split('/');
   const c = kind === 'compare' && slug ? compareCopy(slug, locale) : kind === 'guides' && slug ? guideCopy(slug, locale)
-    : path === 'facts' ? factsCopy(locale) : path === 'trust' ? trustCopy(locale) : path === 'help' ? helpCopy(locale) : undefined;
+    : path === 'facts' ? factsCopy(locale) : path === 'trust' ? trustCopy(locale) : path === 'help' ? helpCopy(locale) : docFor(locale, path);
   if (c) return { title: stripRich(c.metaTitle), description: stripRich(c.metaDescription) };
   const term = kind === 'glossary' && slug ? termCopy(slug, locale) : undefined;
   return term ? { title: `${term.term} | ${getT(locale, 'pages')('glossary.title')}`, description: stripRich(term.definition) } : undefined;
@@ -73,6 +79,9 @@ export default async function Page({ params }: { params: Promise<{ locale: strin
   if (page.path === 'facts') { const c = factsCopy(locale); if (c) return <FactsView locale={locale} page={page} copy={c} />; }
   if (page.path === 'trust') { const c = trustCopy(locale); if (c) return <TrustView locale={locale} page={page} copy={c} />; }
   if (page.path === 'help') { const c = helpCopy(locale); if (c) return <HelpView locale={locale} page={page} copy={c} />; }
+  const doc = docFor(locale, page.path);
+  if (doc) return <DocView locale={locale} page={page} copy={doc} />;
+  if (page.path === 'legal') return <LegalHub locale={locale} page={page} />;
   if (page.path === 'compare') return <CompareHub locale={locale} page={page} />;
   if (page.path === 'guides') return <GuidesHub locale={locale} page={page} />;
   if (page.path === 'glossary') return <GlossaryHub locale={locale} page={page} />;

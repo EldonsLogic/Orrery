@@ -85,6 +85,7 @@ class _Lib:
                 self.reg = Registry.from_manifests([])
         self.environment = environment
         self.eligible = set(self.reg.eligible(environment))
+        self._read: dict = {}  # component id -> its manifests, read once for one analysis
         self.rejected = 0
         self.claims: dict[tuple, list[str]] = {}  # (type, ref) -> subjects of rejected entries claiming it
         for i, m in enumerate(raws):
@@ -116,8 +117,9 @@ class _Lib:
                     yield (a["type"], a["ref"])
 
     def manifests(self, cid: str):
-        for v in self.reg.versions(cid):
-            yield self.reg.get(cid, v)
+        if cid not in self._read:
+            self._read[cid] = [self.reg.get(cid, v) for v in self.reg.versions(cid)]
+        return self._read[cid]
 
     def artifact_candidates(self, atype: str, ref: str) -> list[tuple]:
         out = []

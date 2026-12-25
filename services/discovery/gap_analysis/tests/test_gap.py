@@ -52,6 +52,16 @@ def codes(r):
     return [x["code"] for x in r["reasons"]]
 
 
+def test_one_analysis_reads_each_manifest_of_the_library_a_few_times_at_most(monkeypatch):
+    """`Registry.get` hands out a copy, so a read for every report and field of the plan made the approval page slow (WEB-062)."""
+    from registry import Registry
+    registry, read = Registry.from_manifests(fixture_lib()), []
+    real = registry.get
+    monkeypatch.setattr(registry, "get", lambda *of: read.append(of) or real(*of))
+    assert analyse(BP, registry) == analyse(BP, fixture_lib())
+    assert 0 < len(read) <= 3 * len(set(read))
+
+
 def test_example_blueprint_against_fixture_library():
     b = copy.deepcopy(BP)
     b["meta"]["engineTarget"] = {"adapter": "change_engine", "versionSet": "set-example"}

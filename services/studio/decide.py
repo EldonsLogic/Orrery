@@ -3,7 +3,7 @@
 One `Approvals` world per draft content: the quote and gap report are made once (so the digests the owner reads stay
 the ones they decide on), the real DSC-009 `OwnerApproval` flow seals decisions in memory, and the real BPL-020
 `BuildStateMachine` is its gate (draft to owner_approved, or nothing). The machine's later gates (team review, sandbox,
-simulation, go-live) have ports that always refuse: the demo stops at the owner's approval.
+simulation, go-live) have ports that always refuse here: no service stands behind them on this host.
 
 Both identity ports go through `DemoIdentity` (demo_identity.py): the claims they get are a `StepUp` value the host
 builds for one request (the owner's verified session plus the single-use ticket minted for exactly that request);
@@ -20,7 +20,6 @@ from . import _paths  # noqa: F401  # apphost has put services/discovery on the 
 
 from build_state import BuildStateMachine, SignOffLedger  # noqa: E402
 from build_state import Principal as MachinePrincipal  # noqa: E402
-from build_state.canon import content_digest  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
@@ -28,6 +27,7 @@ from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
 from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
+from .digests import content_digest  # noqa: E402
 from .review import library, planned_quote  # noqa: E402
 from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
@@ -108,7 +108,7 @@ class _Holds:
 
 
 class _Refuse:
-    """Team review, simulations and the engine: past the owner's approval the demo stops."""
+    """Team review, simulations and the engine: no service stands behind these gates on this host, so they stay shut."""
 
     def __getattr__(self, name):
         def refuse(*args, **kwargs):
@@ -132,7 +132,7 @@ class Approvals:
     def __init__(self, blueprint: dict, demo, clock=None, known: bool = True):
         clock = clock or (lambda: int(time.time()))
         now = clock()
-        self.blueprint, self.tenant = blueprint, demo.tenant
+        self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
         gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
         quote = planned_quote(blueprint, gap, now)
@@ -151,9 +151,12 @@ class Approvals:
     def review(self, claims: StepUp) -> dict:
         return self.flow.review(claims, tenant_id=claims.access.tenant, blueprint_id=self.blueprint_id)
 
+    def state(self) -> str:
+        """What the flow's own record says of exactly this plan: awaiting, approved, rejected, changes_requested ..."""
+        return self.flow.status(self.machine_tenant, self.blueprint_id)["state"]
+
     def approved(self) -> bool:
-        """The flow's own record says that the owner approved exactly this plan."""
-        return self.flow.status(self.tenant, self.blueprint_id)["state"] == "approved"
+        return self.state() == "approved"
 
     def decide(self, claims: StepUp, body: dict) -> dict:
         return self.flow.decide(

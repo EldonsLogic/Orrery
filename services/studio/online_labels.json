@@ -1,0 +1,51 @@
+{
+  "en": {
+    "resume": "This conversation went on after what you saw, so your last message was not taken as an answer. This is where we are:",
+    "done": "Your plan is ready. Read it first. Then decide: approve it, ask for changes or reject it.",
+    "done_before": "Your plan is ready.",
+    "done_approved": "You approved this plan. Your practice company is made from it: open it to see a test month and to approve what waits there. You can also type an order amount and see who must approve it. If you change an answer here and the plan changes, the new plan needs your approval too.",
+    "done_rejected": "You rejected this plan. To change it, tell me what should be different. When that changes the plan, you get a new version to decide on. I cannot change everything from this chat yet.",
+    "done_changes_requested": "You asked for changes to this plan. Tell me what should be different. When that changes the plan, you get a new version to decide on. I cannot change everything from this chat yet.",
+    "incomplete": "The plan is missing some answers. Press Start again and describe the business once more."
+  },
+  "ar": {
+    "resume": "استمرت هذه المحادثة بعد ما رأيته، لذلك لم نأخذ رسالتك الأخيرة كإجابة. وصلنا إلى هنا:",
+    "done": "خطتك جاهزة. اقرأها أولًا، ثم قرّر: اعتمدها أو اطلب تعديلات أو ارفضها.",
+    "done_before": "خطتك جاهزة.",
+    "done_approved": "اعتمدت هذه الخطة. ومنها تُنشأ شركتك التجريبية: افتحها لترى شهرًا تجريبيًا وتوافق على ما ينتظر فيه. ويمكنك أيضًا كتابة مبلغ أمر بيع لترى من يجب أن يوافق عليه. وإذا غيّرت إجابة هنا فتغيّرت الخطة، تحتاج الخطة الجديدة إلى اعتمادك أيضًا.",
+    "done_rejected": "رفضت هذه الخطة. لتغييرها، أخبرني بما يجب أن يختلف. عندما يغيّر ذلك الخطة، تظهر لك نسخة جديدة تقرّر بشأنها. لا أستطيع تغيير كل شيء من هذه المحادثة بعد.",
+    "done_changes_requested": "طلبت تعديلات على هذه الخطة. أخبرني بما يجب أن يختلف. عندما يغيّر ذلك الخطة، تظهر لك نسخة جديدة تقرّر بشأنها. لا أستطيع تغيير كل شيء من هذه المحادثة بعد.",
+    "incomplete": "تنقص الخطة بعض الإجابات. اضغط «ابدأ من جديد» وصِف الشركة مرة أخرى."
+  },
+  "alert": {
+    "day": "Seshna judge demo: today's AI spending limit is reached. The interview goes on without it, one question at a time. It resets at midnight UTC.",
+    "total": "Seshna judge demo: the total AI spending limit for the event is reached. The interview goes on without it, one question at a time. It does not reset by itself.",
+    "spaces": "Seshna judge demo: the limit on new visitors for today is reached. New judges see \"full for today\" until midnight UTC.",
+    "source": "Seshna judge demo: one network address used up its share for today. It may be a busy office. If judges in different places report a full demo, the visitor address setting (DEMO_IP_HEADER) names the same address for everyone: correct it and restart.",
+    "provider": "Seshna judge demo: the AI provider refused a call, so the interview goes on without the AI, one question at a time. Look at the provider's console: the credit, the spending limit of the key and the key itself. The log of the demo names the kind of refusal.",
+    "provider_busy": "Seshna judge demo: the AI provider takes no more calls from our key at the moment, so the interview goes on without the AI, one question at a time. Too many calls at once pass by themselves. If it goes on, the provider's monthly limit is reached: look at its console.",
+    "address": "Seshna judge demo: a sign-in was refused, because the host sent no usable visitor address in the header named in DEMO_IP_HEADER. Try to sign in yourself. If that fails, nobody can sign in: correct the setting and restart."
+  },
+  "refused": {
+    "ended": {
+      "en": "This demo has ended. Write to hello@seshna.com.",
+      "ar": "انتهى هذا العرض التجريبي. راسلنا على hello@seshna.com."
+    },
+    "not_approved": {
+      "en": "Your practice company is made from the plan you approve. Approve your plan first, then open it.",
+      "ar": "تُنشأ شركتك التجريبية من الخطة التي تعتمدها. اعتمد خطتك أولًا، ثم افتحها."
+    },
+    "busy": {
+      "en": "The demo is busy. Wait a few seconds, then try again.",
+      "ar": "العرض التجريبي مشغول الآن. انتظر بضع ثوانٍ ثم حاول مرة أخرى."
+    },
+    "daily_limit": {
+      "en": "You have reached today's limit in this demo. Try again tomorrow.",
+      "ar": "بلغت الحد اليومي في هذا العرض التجريبي. حاول مرة أخرى غدًا."
+    },
+    "not_waiting": {
+      "en": "One of these items no longer waits for a decision, so nothing was approved. The list shows what waits now.",
+      "ar": "أحد هذه العناصر لم يعد ينتظر قرارًا، لذلك لم يُعتمد أي شيء. تعرض القائمة ما ينتظر الآن."
+    }
+  }
+}

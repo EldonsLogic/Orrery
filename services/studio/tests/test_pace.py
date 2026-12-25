@@ -1,0 +1,167 @@
+"""How much one visitor of the online judge demo may take at once, and the line for the AI money (WEB-062, ADR-0141 item 8). What the
+service does with it is tested in test_online_limits.py."""
+from __future__ import annotations
+
+import threading
+import time
+from contextlib import ExitStack
+
+import pytest
+
+from services.studio import pace
+from services.studio.online_store import Limits, SpendRefused
+
+
+def left(take, most):
+    """How many of `most` tries are let in."""
+    for n in range(most):
+        try:
+            take()
+        except pace.Busy:
+            return n
+    return most
+
+
+def test_requests_come_back_with_the_time_and_a_refused_visitor_takes_nothing_from_the_address():
+    now = [0.0]
+    p = pace.Pace(lambda: now[0])
+
+    def once(space="a", address="home"):
+        with p.one(space, address):
+            pass
+    assert left(once, 100) == pace.SPACE_RATE[0] == 60
+    now[0] += 5
+    assert left(once, 100) == 5 * pace.SPACE_RATE[1]
+    p = pace.Pace(lambda: 0.0)
+    assert left(once, 1000) == 60
+    others = sum(left(lambda n=n: once(f"b{n}"), 60) for n in range(10))
+    assert others == pace.ADDRESS_RATE[0] - 60  # the 940 refusals of "a" cost the address nothing
+    assert left(lambda: once("c", "office"), 60) == 60
+
+
+def test_the_places_of_one_visitor_one_address_and_all(monkeypatch):
+    monkeypatch.setattr(pace, "PATIENCE", 0.01)
+
+    def inside(who):
+        p = pace.Pace(lambda: 0.0)
+        with ExitStack() as open_:
+            return left(lambda it=iter(who): open_.enter_context(p.one(*next(it))), 40), p
+    for who, most in ((lambda n: ("a", "home"), pace.SPACE_AT_ONCE), (lambda n: (str(n), "home"), pace.ADDRESS_AT_ONCE), (lambda n: (str(n), str(n)), pace.ALL_AT_ONCE)):
+        got, p = inside([who(n) for n in range(41)])
+        assert got == most and not p._inside and not p._waiting  # every place is given back
+
+
+def test_questions_and_approvals_have_counts_of_their_own_per_visitor_and_per_address():
+    p = pace.Pace(lambda: 0.0)
+    assert left(lambda: p.work("a", "home"), 100) == left(lambda: p.work("a", "home", "approves"), 100) == pace.WORK_SPACE[0]
+    more = sum(left(lambda n=n: p.work(f"b{n}", "home"), 100) for n in range(20))
+    assert more == pace.WORK_ADDRESS[0] - pace.WORK_SPACE[0]
+
+
+def test_bodies_on_their_way_are_bounded_per_address_and_apart_for_who_signs_in():
+    p = pace.Pace(lambda: 0.0)
+    with ExitStack() as open_:
+        def come(address, judge):
+            return lambda: open_.enter_context(p.arriving(address, judge))
+        assert left(come("home", False), 40) == pace.SIGNING_IN
+        assert left(come("home", True), 40) == pace.ARRIVING  # people without the passcode took none of these
+        assert left(come("office", True), 1) == 1
+    assert not p._inside
+
+
+def test_one_space_waits_for_the_ai_with_one_message():
+    p = pace.Pace()
+    with p.one("a", "x", long=True):
+        with pytest.raises(pace.Busy), p.one("a", "x", long=True):
+            pass
+        with p.one("b", "x", long=True), p.one("a", "x"):
+            pass
+
+
+def test_the_memory_of_visitors_has_an_end(monkeypatch):
+    monkeypatch.setattr(pace, "KNOWN", 10)
+    p = pace.Pace(lambda: 0.0)
+    for i in range(100):
+        with p.one(str(i), str(i)):
+            pass
+    assert len(p._left) == 10
+
+
+class Money:
+    """`attempt` for the line: `free` calls may go, the others are told to wait."""
+    def __init__(self, limit="source"):
+        self.free, self.limit, self.went = 0, limit, []
+
+    def __call__(self, name, turn):
+        if not turn or not self.free:
+            raise SpendRefused(self.limit if turn else "", soon=True)
+        self.free -= 1
+        self.went.append(name)
+        return name
+
+
+def stand(line, money, name, address):
+    t = threading.Thread(target=lambda: line.hold(address, lambda turn: money(name, turn), lambda: False), daemon=True)
+    n = len(line._line)
+    t.start()
+    until = time.monotonic() + 5
+    while (len(line._line) == n or not line._line[-1].waits) and time.monotonic() < until:
+        time.sleep(0.005)
+    return t
+
+
+def test_first_come_first_served_and_nobody_new_goes_ahead():
+    line, money = pace.Line(), Money()
+    waiting = [stand(line, money, n, "home") for n in ("first", "second", "third")]
+    with line._moved:  # money comes back, and at this moment somebody new asks who will not wait
+        money.free = 1
+        with pytest.raises(SpendRefused):
+            line.hold("home", lambda turn: money("new", turn))
+        money.free = 1
+    for n in range(1, 4):
+        line.moved()
+        waiting[n - 1].join(5)
+        assert money.went == ["first", "second", "third"][:n]
+        money.free = 1
+
+
+@pytest.mark.parametrize("limit,passes", [("source", True), ("day", False), ("total", False)])
+def test_a_crowd_at_one_address_holds_another_address_up_only_for_the_money_of_all(limit, passes):
+    line, money = pace.Line(), Money(limit)
+    waiting = stand(line, money, "home", "home")
+    with line._moved:
+        money.free = 1
+        if passes:
+            assert line.hold("office", lambda turn: money("office", turn)) == "office"
+            money.free = 1
+        else:
+            with pytest.raises(SpendRefused):
+                line.hold("office", lambda turn: money("office", turn))
+    waiting.join(5)
+    assert money.went[-1] == "home"
+
+
+def test_the_line_is_bounded_for_one_address_and_for_all_of_them(monkeypatch):
+    monkeypatch.setattr(pace, "LINE_ADDRESS", 2)
+    monkeypatch.setattr(pace, "LINE_ALL", 3)
+    line, money = pace.Line(), Money()
+    waiting = [stand(line, money, n, "home") for n in (1, 2)]
+    for address, wait in (("home", False), ("office", True), ("shop", False)):
+        if wait:
+            waiting.append(stand(line, money, address, address))
+            continue
+        began = time.monotonic()
+        with pytest.raises(SpendRefused):
+            line.hold(address, lambda turn: money(address, turn), lambda: False)
+        assert time.monotonic() - began < 0.4
+    money.free = 3
+    line.moved()
+    for t in waiting:
+        t.join(5)
+    assert not line._line
+
+
+def test_even_two_addresses_with_all_who_wait_leave_places_for_the_others():
+    six = Limits().source_micro_usd // 156_000
+    assert six == 6 and 2 * six + pace.LINE_ALL < pace.MESSAGES_AT_ONCE and pace.LINE_ADDRESS < pace.LINE_ALL
+    assert pace.MESSAGES_AT_ONCE + pace.ALL_AT_ONCE < 48

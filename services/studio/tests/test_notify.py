@@ -1,0 +1,94 @@
+"""WEB-062: one founder hears the same day that the online demo reached a limit. The webhook is a fake: nothing is sent."""
+from __future__ import annotations
+
+import json
+import threading
+
+import pytest
+
+from services.studio import notify
+from services.studio.online_store import DAY, Store
+from services.studio.server import StudioConfigError
+
+
+class Hook:
+    """Collects what would be sent; `fail` raises instead."""
+
+    def __init__(self, fail=0):
+        self.texts, self.fail, self.tried = [], fail, 0
+
+    def __call__(self, text):
+        self.tried += 1
+        if self.tried <= self.fail:
+            raise OSError("https://hooks.example.test/secret-part refused")
+        self.texts.append(text)
+
+
+def settle():
+    for t in threading.enumerate():
+        if t is not threading.current_thread() and t.daemon and t.name.startswith("Thread"):
+            t.join(5)
+
+
+def test_a_broken_address_is_tried_a_few_times_and_the_log_names_only_the_kind_of_error():
+    said, hook = [], Hook(fail=99)
+    n = notify.Notifier(Store(":memory:"), hook, lambda event, **more: said.append((event, more)))
+    for _ in range(9):
+        n.limit("day")
+        settle()
+    assert hook.tried == notify.TRIES and said == [("alert_failed", {"limit": "day", "type": "OSError"})] * notify.TRIES
+
+
+def test_two_judges_at_the_limit_at_once_send_one_message():
+    go, hook = threading.Event(), Hook()
+
+    def slow(text):
+        assert go.wait(5)
+        hook(text)
+    n = notify.Notifier(Store(":memory:"), slow, lambda *a, **k: None)
+    for _ in range(5):
+        n.limit("day")
+    go.set()
+    settle()
+    assert len(hook.texts) == 1
+
+
+def test_the_next_day_sends_again():
+    class Clock:
+        t = 1_800_000_000
+
+        def __call__(self):
+            return self.t
+    clock, hook = Clock(), Hook()
+    n = notify.Notifier(Store(":memory:", clock=clock), hook, lambda *a, **k: None)
+    n.limit("day")
+    settle()
+    n.limit("day")
+    settle()
+    clock.t += DAY
+    n.limit("day")
+    settle()
+    assert len(hook.texts) == 2
+
+
+@pytest.mark.parametrize("url", ["http://hooks.example.test/x", "ftp://a", "hooks.example.test", "https://", "https://u:p@hooks.example.test/"])
+def test_only_an_https_address_is_accepted(url):
+    with pytest.raises(StudioConfigError):
+        notify.webhook(url)
+
+
+def test_the_post_is_json_with_the_text_only(monkeypatch):
+    seen = {}
+
+    class Answer:
+        status = 200
+        __enter__ = lambda self: self  # noqa: E731
+        __exit__ = lambda self, *a: None  # noqa: E731
+
+    def fake(self, request, timeout):
+        seen.update(url=request.full_url, body=json.loads(request.data), timeout=timeout)
+        return Answer()
+    monkeypatch.setattr(notify.urllib.request.OpenerDirector, "open", fake)
+    notify.webhook("https://hooks.example.test/x")("hello")
+    assert seen == {"url": "https://hooks.example.test/x", "body": {"text": "hello"}, "timeout": notify.TIMEOUT_S}
+    assert notify._NoRedirect().redirect_request(None, None, 302, "", {}, "https://other.test") is None

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from instantiate import vat_applies  # apphost has put services/discovery/templates on the path
 
-from .talk import _show, _unsendable, sendable
+from .talk import MONEY, PERCENT, _show, _unsendable, sendable
 
 # said: from the owner's words. assumed: a usual setting, to be confirmed. held: the owner said something the plan does
 # not hold, or nobody knows whether the company is registered for VAT or whether its country has none, so a person must act.
@@ -88,8 +88,6 @@ READ = {
     "q_hijri_display": lambda bp: bp["compliance"]["hijriDisplay"]["enabled"],
 }
 VAT_ONLY = ("q_prices_include_vat", "q_vat_number", "q_vat_filing")  # no such line for a company not registered for VAT
-MONEY = ("q_sales_order_threshold", "q_po_threshold")
-PERCENT = ("q_discount_threshold",)
 
 
 def _text(q, value, bp: dict):

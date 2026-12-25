@@ -8,6 +8,7 @@ phone numbers, e-mail addresses and IBANs, and most numbers of five digits or mo
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -23,7 +24,10 @@ DEMO_TENANT = "tnt_demo_synthetic"  # the demo host's one company, `apphost.TENA
 MODEL = "claude-opus-5-5"
 PROMPT_VERSION = "web-062-3"
 MAX_OUTPUT, MIN_OUTPUT = 6000, 1500
+CHOICE_VERSION, CHOICE_OUTPUT = "web-062-ask-1", 1000
 TIMEOUT_S = 45.0
+PROVIDER = "https://api.anthropic.com"
+CHECK_S = 10.0  # the question about our key at the start; the server gives a start 30 seconds
 DEFAULT_CAP_USD, MAX_CAP_USD = 2.0, 20.0
 RATE = ModelRate(tier="frontier", model_id=MODEL, input_micro_usd_per_mtok=4_000_000,
                  output_micro_usd_per_mtok=20_000_000, cached_input_micro_usd_per_mtok=4_000_000,  # never under-counts
@@ -90,6 +94,32 @@ def _facts(reply: Any, questions: list) -> dict:
     return {"facts": facts, "other_requests": list(reply["other_requests"])}
 
 
+def _refused_us(sdk: Any) -> tuple:
+    return sdk.AuthenticationError, sdk.PermissionDeniedError, sdk.NotFoundError  # the key, its rights, or the model
+
+
+# Answers to a request that nobody read, so it surely cost nothing: no way to pay, too long, and the two sentences with which a 400 says that the
+# credit or the spending limit is used up (docs/en/api/errors, /api/rate-limits and /about-claude/api-credits-for-subscribers, read 2026-12-25).
+# Any other 400 may come after the model has written something, so it stays charged.
+UNREAD, NO_MONEY = (402, 413), ("credit balance is too low", "api usage limits")
+
+
+def _unread(error: Any) -> bool:
+    return error.status_code in UNREAD or (error.status_code == 400 and any(x in str(error.message).lower() for x in NO_MONEY))
+
+
+def answers_for_us(client: Any, sdk: Any) -> tuple:
+    """(True, "") when the provider knows our key and our model, (False, the kind of error) when it refuses one of them, (None,
+    the kind of error) when it cannot say now. Asked once, at the start; no text is sent and it costs nothing."""
+    try:
+        client.models.retrieve(MODEL, timeout=CHECK_S)
+    except _refused_us(sdk) as e:
+        return False, type(e).__name__
+    except Exception as e:
+        return None, type(e).__name__
+    return True, ""
+
+
 def transport(client: Any, sdk: Any):
     """The router's provider adapter. Its error mapping follows `TransportFailure`'s rule; anything unmapped (a bad
     request, a sign-in failure, a refusal, a cut-off reply) ends the call and is never sent again."""
@@ -100,10 +130,16 @@ def transport(client: Any, sdk: Any):
                 model=route.model_id, max_tokens=request.max_output_tokens, system=body["system"],
                 messages=[{"role": "user", "content": body["user"]}],
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": body["schema"]}})
+        except _refused_us(sdk) as e:  # nothing was read, so nothing was charged
+            raise ProviderNotReached("refused") from e
         except sdk.RateLimitError as e:  # answered before the request was accepted
             raise ProviderNotReached("rate limited") from e
         except (sdk.APIConnectionError, sdk.InternalServerError) as e:  # a timeout is a connection error here
             raise TransportFailure("provider unavailable") from e
+        except sdk.APIStatusError as e:  # after its own kinds above
+            if _unread(e):
+                raise ProviderNotReached("refused") from e
+            raise
         u = r.usage
         cached = u.cache_read_input_tokens or 0
         text = "".join(b.text for b in r.content if b.type == "text")
@@ -117,10 +153,11 @@ class DemoAI:
     """The extraction port the interview calls. Raises on any failure; the interview then asks one question at a time."""
 
     model_id, prompt_version = MODEL, PROMPT_VERSION
+    companies = re.compile(re.escape(DEMO_TENANT))  # the tenants it serves, by their whole name
     mask = staticmethod(mask)  # `interview.free_text.tell` runs it first, so it knows what was taken out
 
     def __init__(self, send, tenant: str, subject: str, cap_usd: float = DEFAULT_CAP_USD):
-        if tenant != DEMO_TENANT:
+        if not self.companies.fullmatch(tenant):
             raise ValueError("this connection serves the demo company only")
         if not 0 < cap_usd <= MAX_CAP_USD:
             raise ValueError(f"the AI spending cap must be above 0 and at most {MAX_CAP_USD:g} US dollars")
@@ -150,6 +187,17 @@ class DemoAI:
             raise ValueError("no complete reply")
         return _facts(json.loads(result.output), questions)
 
+    def choose(self, request: dict) -> str:
+        """The reply to a small fixed request (`practice.ask.choice_request`), as text. The model thinks before it answers and
+        both count toward the output limit, so the limit is wider than the one id it writes."""
+        result = self.router.execute(
+            GatewayContext(tenant_id=self.tenant, actor_kind="user", actor_id=self.subject, correlation_id=uuid.uuid4().hex),
+            ModelCallRequest(tier="frontier", purpose="chat", prompt_version=CHOICE_VERSION, payload=request,
+                             max_output_tokens=CHOICE_OUTPUT, min_output_tokens=CHOICE_OUTPUT))
+        if result.output is None:
+            raise ValueError("no complete reply")
+        return result.output
+
     def spent(self) -> tuple:
         """(calls, US dollars) since the host started."""
         calls = self.meter.calls_for_tenant(self.tenant)
@@ -162,8 +210,8 @@ SETUP = """The AI could not be started: {why}
 Then start the demo host again, or leave out --ai to answer one question at a time."""
 
 
-def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
-    """A ready connection, or SystemExit with the steps to fix it. The check asks the provider for the model's details,
+def provider():
+    """The router's transport, or SystemExit with the steps to fix it. The check asks the provider for the model's details,
     outside the router: it sends the sign-in and the model's name, and no owner text."""
     try:
         import anthropic
@@ -174,4 +222,8 @@ def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
         client.models.retrieve(MODEL)
     except Exception as e:  # noqa: BLE001 - the type only: a message could hold request details
         raise SystemExit(SETUP.format(why=f"sign-in or connection failed ({type(e).__name__}).")) from None
-    return DemoAI(transport(client, anthropic), tenant, subject, cap_usd)
+    return transport(client, anthropic)
+
+
+def connect(tenant: str, subject: str, cap_usd: float) -> DemoAI:
+    return DemoAI(provider(), tenant, subject, cap_usd)

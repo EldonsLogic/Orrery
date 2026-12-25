@@ -1,15 +1,18 @@
 [Unit]
 Description=The judges' demo (one instance only)
-After=docker.service network-online.target demo-firewall.service
+After=docker.service network-online.target demo-firewall.service nginx.service
 Requires=docker.service
-Wants=network-online.target
+Wants=network-online.target nginx.service
 RequiresMountsFor=/data
 
 [Service]
 Environment=HOME=/root
 EnvironmentFile=/etc/demo/image
+# Written by demo-prepare, so it is not there before the first start.
+EnvironmentFile=-/run/demo/names
 ExecStartPre=/usr/local/sbin/demo-prepare
 ExecStart=/usr/bin/docker run --rm --name demo --network demo-net --env-file /run/demo/env \
+  --dns 127.0.0.1 --add-host api.anthropic.com:172.30.0.1 --add-host ${ALERT_HOST}:172.30.0.1 \
   --publish 127.0.0.1:8080:8080 --mount type=bind,src=/data,dst=/data \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   --memory 2g --pids-limit 512 --log-driver none ${IMAGE}

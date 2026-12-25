@@ -1,22 +1,59 @@
 # The judges' online demo on its server: runbook
 
+## Stop now
+
+For the moment when something is wrong: strangers are inside, the passcode or a key has leaked, a page shows what it must not, the traffic runs away. A founder who sees it closes first and asks afterwards. Closing harms nothing: what judges wrote and approved stays. [the words after `--command`: tried; the way to the server: first time]
+
+**1. Close.** Open https://console.cloud.google.com and choose the project `demo` at the top. Press the `>_` sign at the top right (**Cloud Shell**). A black window opens. Paste this line into it and press Enter:
+
+```bash
+gcloud compute ssh demo-vm --zone=europe-west3-a --tunnel-through-iap --command="sudo demo-watch close"
+```
+
+After a minute at most it says `CLOSED`. Open the demo on your phone: it must say "This demo is closed for now". Nobody gets in and the AI is not asked.
+
+**The line does not work?** In the console search for **VM instances**, tick `demo-vm`, press **Stop**. Judges then see an error of their browser. **Start / Resume** at the same place starts the server again, and the demo opens with it.
+
+**2. Make worthless what has leaked,** and make a new one. A new value goes into Secret Manager as in A6 (**Add new version**). Then at the old version: three dots > **Disable**.
+
+| What | Where it is made worthless | The new one |
+|---|---|---|
+| The AI key | https://platform.claude.com/keys/api-keys > the key of the demo > **Disable**. Nobody can use it from then on | A4 |
+| The passcode | here: the new one in Secret Manager, then step 3. Every judge has to sign in again | A8; tell it to the judges |
+| The address of the messages | https://api.slack.com/apps > the app > **Incoming Webhooks** > remove the address | A5 |
+| Somebody was on the server or in the program | all three above, and `DEMO_SECRET` with its line in B5. It ends every session and approval | open only when it is clear what happened |
+
+**3. Open again,** on Eldon's word. The same black window:
+
+```bash
+gcloud compute ssh demo-vm --zone=europe-west3-a --tunnel-through-iap --command="sudo demo-watch open"
+```
+
+It takes up to three minutes, starts the demo with the newest values of Secret Manager and ends with `OPEN`. When it says `STILL CLOSED`, the demo does not start: part D, "The demo is down". With the old passcode judges go on where they were.
+
+**Good to know.** It stays closed until somebody opens it, also after a restart of the server. While the demo is stopped it deletes nothing. If it stays closed for days, start it behind the closed door, on the server: `sudo systemctl start demo`. Nobody gets in, and words that are 30 days old are deleted. Is it only one visitor who does harm? Part D, "One visitor".
+
+---
+
+## What this is
+
 Plan row WEB-062, [ADR-0141](../../../docs/decisions/ADR-0141-online-judge-demo.md) (item 10: one small container in Frankfurt). Internal. The host is Google Cloud in Frankfurt (Eldon, 2026-12-25). What the service itself needs stands in [the README of the studio](../README.md), "Online judge demo".
 
 **Do not start before** the demo's code is on `main` and its security review has passed, and put the demo online only on Eldon's word on the day (ADR-0141).
 
-**What is tried and what is not.** [`try_on_linux.sh`](try_on_linux.sh) runs the files of this folder on a real Debian 13 machine on GitHub: marked **[tried]** below. Every command that needs Google runs for the first time when you do it: marked **[first time]**. The last part says what only the real server can show. Web pages named here were read on 2026-12-25.
+**What is tried and what is not.** [`try_on_linux.sh`](try_on_linux.sh) runs the files of this folder on a real Debian 13 machine on GitHub: marked **[tried]** here. Every command that needs Google runs for the first time when you do it: marked **[first time]**. The last part says what only the real server can show. Web pages named here were read on 2026-12-25.
 
 One server, one disk for the data at `/data`, our container, and nginx in front of it. No secret stands in this file, in the repo or on the disk that is backed up.
 
 | File here | What it is |
 |---|---|
 | `install.sh` | puts everything below in its place; safe to run again |
-| `nginx.conf` | the front door: https, whole requests, limits, no list of visitors |
-| `demo-firewall` | keeps the container away from the address where Google hands out the server's rights; caps connections and the traffic of a month |
+| `nginx.conf` | the front door: https, whole requests, limits, no list of visitors; and the container's way out |
+| `demo-firewall` | lets the container out to two names and nowhere else; caps connections, one visitor's traffic of a day and all traffic of a month |
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
-| `demo-watch` | every minute: one message to Eldon's phone when a disk is more than 80 % full; closes the site when the month's traffic is used up |
+| `demo-watch` | every minute: messages to Eldon's phone; closes the site when the month's traffic is used up; closes and opens it by hand |
 | `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies and starts only while the traffic is counted |
-| `check_front.py` | checks the front door from outside |
+| `check_front.py`, `check_way_out.py` | check the front door from outside, and from inside the container what it can reach |
 
 ---
 
@@ -76,7 +113,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 *Now steps B6 to B9, then part C. C4 needs you for a few minutes.*
 
-**A7. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `"ok": true`. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
+**A7. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `{"ok": true}`, with both brackets: while the AI is only the stand-in of C4, the page says more than that, so the mail also comes when it was left on. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
 
 **A8. The real passcode, last.** After C1 to C9 have passed, open Terminal on your Mac and paste:
 
@@ -86,7 +123,7 @@ python3 -c 'import secrets; w=[x.strip() for x in open("/usr/share/dict/words") 
 
 It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A6. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
 
-**A9. The word.** Only after every line of part C has its tick, say in the chat that the demo may open.
+**A9. The word.** Only after every line of part C has its tick, open `https://` + the demo's address + `/healthz`. It must show `{"ok": true}` and nothing else. Then say in the chat that the demo may open.
 
 ---
 
@@ -246,7 +283,7 @@ The day is the first one on which the demo is closed (UTC). It takes a few minut
 
 **B8. The certificate and the front door [the front door: tried; the certificate: first time]**
 
-Needs the record of A3. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: Eldon decides that.
+Needs the record of A3. Until here the server answers nobody, except Let's Encrypt who look at it for the certificate. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: Eldon decides that.
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --deploy-hook "systemctl reload nginx"
@@ -282,14 +319,19 @@ docker exec demo id -u                 # 10001
 findmnt /data && ls -ln /data          # its own disk; demo.sqlite belongs to 10001, -rw-------
 ```
 
-**C3. The doors inside are closed.** Both must say "refused" at once:
+**C3. The doors inside are closed.** Before `sudo -i`, in the folder where `host` lies. It must end with `PASS`:
 
 ```bash
-docker exec demo python -c "import urllib.request as u; print(u.urlopen(u.Request('http://169.254.169.254/computeMetadata/v1/', headers={'Metadata-Flavor': 'Google'}), timeout=5).status)" 2>&1 | tail -1
-runuser -u www-data -- curl -sS -m 5 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/
+sudo docker exec -i demo python - < host/check_way_out.py
 ```
 
-Then `systemctl restart docker`, wait two minutes, and both again. After the restart of the whole server (C8), both once more.
+It asks from inside the container: the AI and the host of the messages answer; Google's address for the server's rights, the rest of the internet and the server's own ways in do not. The front door must not reach Google's address either, this must say "refused" at once:
+
+```bash
+sudo runuser -u www-data -- curl -sS -m 5 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/
+```
+
+Then `sudo systemctl restart docker`, wait two minutes, and both again. After the restart of the whole server (C8), both once more.
 
 **C4. Ten judges at once, three times in a row, without cost. Only this, on the real server, decides whether the machine is fast enough.** On the server:
 
@@ -323,19 +365,13 @@ rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
 sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_in": false
 ```
 
-**C5. Slow visitors, invented addresses, two networks.** Two steps, **right after each other and with no restart of the demo in between**: the second one proves something only while the wrong passcodes of the first are still counted, 15 minutes. On the Mac, from the repo:
+**C5. Slow visitors, invented addresses, two networks.** On the Mac, from the repo:
 
 ```bash
-python3 services/studio/check_proxy.py https://DEMO_HOSTNAME        # about two minutes
+python3 services/studio/check_proxy.py https://DEMO_HOSTNAME --ip-header X-Forwarded-For
 ```
 
-When it says `PASS`, switch the phone's Wi-Fi off, share its connection with the Mac (Personal Hotspot), and at once:
-
-```bash
-python3 services/studio/check_proxy.py https://DEMO_HOSTNAME --other-network
-```
-
-It must say `PASS` too. `FAIL` means that all judges would share one limit: do not open. If more than 15 minutes went by, or the demo was restarted, do both again. Then put the Mac back on its own network.
+After about two minutes it asks for a second network: switch the phone's Wi-Fi off, share its connection with the Mac (Personal Hotspot), press Enter. Then it asks for the first network again. It must end with `PASS`. `FAIL` with "one address for both" means that all judges would share one limit: do not open. "can't tell": run it again.
 
 **C6. The rest of the front door.** On the Mac. It must end with `PASS`:
 
@@ -352,14 +388,21 @@ curl -m 5 "http://$IP:8080/healthz"; nc -zvw 5 "$IP" 22
 
 The checks of C5 and C6 type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. On the server, `systemctl restart demo` clears the count.
 
-**C7. The messages to the phone, and the cap on traffic.** `demo-watch test`: Eldon's phone shows the test message. Then let the server believe that the month is nearly used up:
+**C7. The messages to the phone, "Stop now", and the cap on traffic.** Eldon's phone shows two test messages, one from the server and one from inside the demo:
+
+```bash
+demo-watch test
+docker exec demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('a test from inside the demo')"
+```
+
+Then steps 1 and 3 of "Stop now", exactly as they stand there. Then let the server believe that the month is nearly used up:
 
 ```bash
 echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent
 nft delete table inet demo; systemctl restart demo-firewall
 ```
 
-Within about a minute the page says that the demo is closed, and the phone shows a second message. `demo-watch open`: the page is back.
+Within about a minute the page says that the demo is closed, and the phone shows a message. `demo-watch open`: the page is back.
 
 **C8. It comes back by itself.** Sign in, send one message (this one uses the real AI), approve the plan. Then `reboot`. After three minutes: the page opens, you are still signed in, the plan is still approved, and `started` says `"spaces": 1` or more. Repeat C3, and look at `cat /var/lib/demo/sent`: the number went on.
 
@@ -378,7 +421,7 @@ gcloud compute instances attach-disk demo-vm --disk=demo-drill --device-name=dem
 mkdir -p /run/drill && mount -o nodev,nosuid,noexec /dev/disk/by-id/google-demo-drill /run/drill
 D=$(mktemp -d) && cp /run/drill/demo.sqlite* "$D"/ && python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])' "$D/demo.sqlite"
 rm -rf "$D"; umount /run/drill
-journalctl -b | grep -E '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '169\.254|10\.10\.|172\.1[78]\.|127\.0\.0|0\.0\.0\.0|35\.235\.24' | head
+journalctl -b | grep -E '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '169\.254|10\.10\.|172\.(17|30)\.|127\.0\.0|0\.0\.0\.0|35\.235\.24' | head
 ```
 
 The last line must show no visitor's address (yours is easy to look for). Then in Cloud Shell remove the drill. Its copy stays in the recycle bin for up to 3 days; it holds test data only:
@@ -414,15 +457,28 @@ Then C1, C2 and one walk through the pages.
 
 **What limits the cost.** The budget of P3 only writes mails. These do limit it:
 - **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.
-- **Traffic to visitors: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier. At half of it Eldon's phone gets a message. Shortly before the end the site closes with one sentence, "This demo is closed for now", and the phone gets another. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
+- **Traffic: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends to visitors and what it passes on for the container, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier; Google's own number may be a little higher. At half of it Eldon's phone gets a message. Shortly before the end the site closes with one sentence, "This demo is closed for now", and the phone gets another. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
   - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
   - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again, so from then on traffic can cost money.
+  - One visitor's address gets 2,000 MB in 24 hours, so nobody uses up the month alone. A whole day of ten judges behind one address needs less than a tenth of that.
   - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
+- **A program of somebody else inside the container** changes none of this. It has no way out but the two names, all it sends counts into the same 200,000 MB, and it cannot reach the server's rights at Google.
 - **More or bigger machines by mistake:** the quotas of A2.
 - **The AI:** the monthly limit of A4 at the provider, and the service's own limits before it.
 - **Backups:** 3 days of one small disk.
 - **What none of this stops** is somebody with the sign-in of an owner. That is why A1 asks for 2-Step Verification.
 - **The last stop** is the partner's: taking the project off the billing account stops everything at once, and what is on the server may be lost.
+
+**One visitor** loads too much or does harm. When an address has had its 2,000 MB, Eldon's phone gets a message and that address gets no page until a day has gone by since its first visit. On the server, after `sudo -i`:
+
+```bash
+nft list set inet demo day | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
+ss -Htn state established '( sport = :443 )' | awk '{print $4}' | cut -d: -f1 | sort | uniq -c | sort -rn | head   # who is connected now
+nft flush set inet demo day                 # judges sit there: everybody starts at zero again
+iptables -I INPUT -s ADDRESS -j DROP        # a stranger: shut out until the server restarts. With -D in the place of -I: let in again
+```
+
+These addresses are in memory only, for a day. Write them down nowhere.
 
 **Going back.** `sudo cp /etc/demo/image.before /etc/demo/image && sudo systemctl restart demo`. The database needs no restore as long as a new version only adds columns, which the old one ignores (`online_store.py`). Check that for each new version before you update.
 
@@ -459,7 +515,7 @@ mount /data && systemctl start demo
 
 Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
 
-**A faster machine (before judges come).** Only after the partner has agreed its price. In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8, then `reboot`.
+**A faster machine (before judges come).** Only after the partner has agreed its price. In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8. Right after that, so that it is not written over: `nft delete table inet demo; systemctl restart demo-firewall`, and `cat /var/lib/demo/sent` two minutes later must show at least that number.
 
 ---
 
@@ -505,8 +561,10 @@ gcloud projects delete "$PROJECT"
 
 **Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. The try shows that no other user of the server can open any of them. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
 
+**What somebody could still do** who got a program of theirs to run in the container: read what judges wrote and the four secrets; show judges false pages; use the AI key up to its monthly limit (A4), until it is disabled; hand data out through the front door, or through the two hosts that are open to an account of their own there; use up the month's traffic, so that the site closes. They could not reach any other host, the server's administration or its rights at Google.
+
 **The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. Google keeps for 400 days who of us changed what in the project.
 
-**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections; the closed address inside, also after a restart of Docker, of the firewall and of the machine; where the container can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the cap on a month's traffic; the search for secrets, addresses and words in logs and command lines.
+**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections, and 3,000 requests at once over HTTP/2; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

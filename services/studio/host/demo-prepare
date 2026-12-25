@@ -19,5 +19,11 @@ if [ -e /run/demo/load-run ]; then  # the load run: a stand-in for the AI, and t
 else
   secret ANTHROPIC_API_KEY
 fi
+# The one other name that the container may reach: the host of the owner's messages (nginx.conf, stream; demo.service).
+name=$(sed -n 's|^DEMO_ALERT_URL=https://\([A-Za-z0-9.-]\{1,\}\)/.*|\1|p' /run/demo/env.new)
+[ -n "$name" ] || { echo "DEMO_ALERT_URL does not look like https://NAME/..." >&2; exit 1; }
+echo "$name $name:443;" > /run/demo/alert.name
+echo "ALERT_HOST=$name" > /run/demo/names
+systemctl reload nginx
 mv /run/demo/env.new /run/demo/env
 docker rm -f demo >/dev/null 2>&1 || true  # one instance only: whatever is left of the last one goes first

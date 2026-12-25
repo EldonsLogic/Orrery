@@ -46,6 +46,34 @@ def test_every_package_has_one_exact_version_and_the_hashes_of_its_files():
     assert next(x for x in lines if x.startswith("anthropic==")).split()[0] in ai
 
 
+def test_the_list_of_packages_names_what_it_is_made_from():
+    """L6: who renews the one with the hashes needs to know what it was made from, and gets the versions the rest of the repo has."""
+    pinned = (HERE / "requirements-online.txt").read_text(encoding="utf-8")
+    wanted = re.search(r"made from; .*\n# +(.*)", pinned)[1].split()
+    versions = dict(re.findall(r"^([\w.-]+)==([\w.]+) ", pinned, re.M))
+    assert len(wanted) == 6 and all(x.partition("==")[2] in ("", versions[re.split("[=>]", x)[0]]) for x in wanted)
+    elsewhere = "".join((P.REPO / f).read_text(encoding="utf-8") for f in (
+        "services/blueprint/requirements.txt", "services/studio/requirements-ai.txt", "services/discovery/requirements.txt", ".github/workflows/tests.yml"))
+    assert all(re.search(rf"\b{re.escape(x)}(?![\w.])", elsewhere) for x in wanted)
+
+
+def test_a_build_that_does_not_read_the_ignore_file_stops(tmp_path):
+    """L3: only BuildKit reads Dockerfile.dockerignore. An older builder would take the tests, and whatever lies in the folder, into the image."""
+    step = next(s for s in STEPS if s.startswith("RUN extra="))
+    last_copy = max(i for i, s in enumerate(STEPS) if s.startswith("COPY") and "--from" not in s)
+    assert STEPS.index(step) > last_copy
+
+    def build(*files):
+        for f in files:
+            (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / f).write_text("")
+        return subprocess.run(["sh", "-c", step.removeprefix("RUN ").replace("/app", str(tmp_path))], capture_output=True, text=True, timeout=20)
+    kept = [f for f in container_files() if "/tests/" in f]
+    assert kept and build("services/studio/online.py", *kept).returncode == 0  # the one helper that belongs there
+    stopped = build("components/compliance/tests/test_a.py")
+    assert stopped.returncode != 0 and "BuildKit" in stopped.stdout
+
+
 def test_github_runs_the_tests_with_the_images_server_and_ai_library():
     """Without them the tests that need them would be skipped, and nobody would see it."""
     jobs = (P.REPO / ".github/workflows/tests.yml").read_text(encoding="utf-8")

@@ -1,7 +1,12 @@
 #!/bin/sh
-# Every minute (WEB-062, RUNBOOK.md, D): closes the site when this month's traffic is used up, and tells the owner once about that, about half of it
-# and about a disk that is more than 80 % full. "demo-watch test" sends a test message. "demo-watch open" starts the month's count again.
+# Every minute (WEB-062, RUNBOOK.md, D): closes the site when this month's traffic is used up. Tells the owner once about that, about half of it, about an
+# address that has had its share of the day, and about a disk that is more than 80 % full. By hand:
+#   demo-watch close   "Stop now": nobody gets in and the container stops
+#   demo-watch open    opens again; the demo starts with the newest secrets. After a month that was used up it starts the count again instead
+#   demo-watch test    sends a test message
 set -eu
+closed=/var/lib/demo/closed  # nginx.conf looks at this. When something stands in it, it was closed by hand, and only "open" takes it away
+mkdir -p -m 700 /run/demo
 tell() {  # tell WHAT "text": one message, until /run/demo/told-WHAT is gone
   [ ! -e "/run/demo/told-$1" ] || return 0
   # The address is a secret: curl reads it from its input, so it stands in no list of running commands.
@@ -9,12 +14,29 @@ tell() {  # tell WHAT "text": one message, until /run/demo/told-WHAT is gone
     | curl -fsS -m 10 -o /dev/null -K - -H 'Content-Type: application/json' -d "{\"text\": \"Judge demo: $2\"}"
   touch "/run/demo/told-$1"
 }
-if [ "${1:-}" = test ]; then rm -f /run/demo/told-test; tell test "this is a test of the warning."; exit 0; fi
+healthy() { curl -fs -m 10 -o /dev/null http://127.0.0.1:8080/healthz; }
+started() { systemctl restart demo && for _ in $(seq 90); do ! healthy || return 0; sleep 2; done; return 1; }
+
+case ${1:-} in
+  test) rm -f /run/demo/told-test; tell test "this is a test of the warning."; exit 0 ;;
+  close)
+    echo "by hand" > $closed
+    systemctl stop demo
+    echo "CLOSED. Nobody gets in and the AI is not asked. Nothing is lost."; exit 0 ;;
+  open)
+    [ -e $closed ] || { echo "It is open already."; exit 0; }
+    if [ -s $closed ]; then
+      started || { echo "STILL CLOSED: the demo does not start. The reason: journalctl -u demo -o cat | tail" >&2; exit 1; }
+      rm $closed
+      echo "OPEN."; exit 0
+    fi ;;
+esac
 
 month=$(TZ=UTC+9 date +%Y-%m)  # as in demo-firewall
 if [ "${1:-}" = open ] || ! grep -qs "^$month " /var/lib/demo/sent; then
   nft reset quota inet demo sent > /dev/null
-  rm -f /var/lib/demo/closed /run/demo/told-traffic /run/demo/told-half
+  [ -s $closed ] || rm -f $closed
+  rm -f /run/demo/told-traffic /run/demo/told-half
 fi
 counted=$(nft -j list quota inet demo sent | sed -n 's/.*"bytes": \([0-9]*\), "used": \([0-9]*\).*/\1 \2/p')
 [ -n "$counted" ]  # without a number the watch fails, and the log says so
@@ -22,11 +44,17 @@ most=${counted% *} used=${counted#* }
 echo "$month $used" > /var/lib/demo/sent.new
 mv /var/lib/demo/sent.new /var/lib/demo/sent
 if [ "$used" -ge $((most / 40 * 39)) ]; then  # the last 5,000 MB are for saying so
-  touch /var/lib/demo/closed  # nginx.conf looks at this
+  touch $closed
   tell traffic "this month's traffic is used up, so the site says that it is closed. See the runbook, part D."
 elif [ "$used" -ge $((most / 2)) ]; then
   tell half "half of this month's traffic is used. When all of it is, the site closes. See the runbook, part D."
 fi
+
+find /run/demo -name told-share -mmin +1440 -delete
+refused=$(nft -j reset counter inet demo refused | sed -n 's/.*"packets": \([0-9]*\).*/\1/p')
+[ "${refused:-0}" = 0 ] || tell share "one address has had its 2,000 MB of today and gets no page for now. If judges sit there, see the runbook, part D."
+
+healthy || true  # the service deletes words that are 30 days old when it is asked something, and a closed front door asks nothing
 
 full=$(df -P / /data | awk 'NR > 1 { sub("%", "", $5); if ($5 + 0 > most) most = $5 + 0 } END { print most }')
 if [ "$full" -le 80 ]; then rm -f /run/demo/told-disk; else tell disk "a disk of the server is $full % full. See the runbook, part D."; fi

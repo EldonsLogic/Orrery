@@ -35,3 +35,4 @@ Months follow the document's own date in the company's time zone (ADR-0169), on 
 
 ## After the second look at #1101 (same day)
 - Every branch can be picked by its name as it stands, also when two names differ only by a word like "branch", and by a name as the question shows it, with the other language beside it (`filters.py`, `named`).
+- The branch of OPR-047 is merged in: the report routes ask for the whole right to a figure first (ADR-0126 item 17), then look at the reports, and ask for the names of the branches once and only for a report that is open to the person. Route contract 0.3.1.

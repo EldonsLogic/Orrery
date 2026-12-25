@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_report_run import ENTRIES, ROOT, T, World, _chat, doc, refused, report, role  # noqa: E402
+from test_report_run import ENTRIES, ROOT, T, World, _chat, doc, refused, report, role, sees  # noqa: E402
 from metrics import MetricService, Principal, default_registry  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import catalog_id  # noqa: E402
@@ -232,6 +232,20 @@ def test_a_filter_opens_nothing_for_a_limited_role_and_its_answer_tells_nothing(
     for who in ("accountant", "clerk"):
         refused("RPT-011", w.run, rid, (who,), filters=filters, **NOV)
     assert w.loads == 0
+
+
+@pytest.mark.parametrize("roles,code", [((), "RPT-005"), (("gone",), "RPT-005"), (("clerk",), "RPT-011"), (("accountant",), "RPT-011"),
+                                        (("owner", "clerk"), "RPT-011"), (("owner", "gone"), "RPT-011")])
+def test_who_may_see_no_figure_is_not_asked_back_with_the_names_of_the_branches(roles, code):
+    hiding = role("clerk", permissions=[{"entity": "sales_invoice", "actions": ["read"], "hiddenFields": ["customer"]}])
+    w = world(roles=[role("owner", permissions=sees()), role("accountant", {"type": "branch", "values": ["riyadh"]}, permissions=sees()), hiding])
+    w.bp["locations"] = [{**p, "labels": {**p["labels"], "en": f"Shop {i}"}} for i, p in enumerate(PLACES)]
+    with pytest.raises(ReportError) as e:
+        w.run("monthly_sales", roles, filters={"branch": "Shop"}, **NOV)
+    assert e.value.code == code and e.value.said is None and w.loads == 0
+    with pytest.raises(ReportError) as e:
+        w.run("monthly_sales", ("owner",), filters={"branch": "Shop"}, **NOV)
+    assert "Shop 0" in e.value.said["en"]
 
 
 @pytest.mark.parametrize("filters", [{"branch": "Riyadh"}, {"branch": "nowhere"}, {"customer_id": "C1"}])

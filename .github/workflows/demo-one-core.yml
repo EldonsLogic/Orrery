@@ -18,11 +18,11 @@ jobs:
   one-core:
     # Never move this job to a self-hosted runner: it builds a Dockerfile any pull request can change.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3, 4]
+        machine: [1, 2, 3]
     env:
       ORIGIN: http://127.0.0.1:8080
     steps:
@@ -36,7 +36,7 @@ jobs:
       - name: Build the image
         run: docker build -q -f services/studio/Dockerfile --tag online-demo:check .
 
-      - name: Ten judges, free and held to one core
+      - name: Ten judges, free and held to one core, then the ideas on a slow core
         run: |
           set -euo pipefail
           say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
@@ -47,24 +47,35 @@ jobs:
           { echo "DEMO_ORIGIN=$ORIGIN"; echo "DEMO_PASSCODE=$DEMO_PASSCODE"; echo "DEMO_SECRET=$(openssl rand -hex 32)"; echo "DEMO_END_DAY=9999-12-31"
             echo "DEMO_IP_HEADER=X-Forwarded-For"; echo "ANTHROPIC_API_KEY=made-up"; echo "ANTHROPIC_BASE_URL=http://127.0.0.1:9000"; } > "$RUNNER_TEMP/settings"
           used() { docker exec demo sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat; }
-          for round in 1 2 3; do
-            for held in "free" "--cpus 1"; do
-              limit=(); [ "$held" = free ] || limit=(--cpus 1)
-              docker run -d --name demo --network host --memory 2g "${limit[@]}" --env-file "$RUNNER_TEMP/settings" --tmpfs /data:uid=10001,mode=700 online-demo:check > /dev/null
-              for _ in $(seq 60); do curl -fsS -o /dev/null "$ORIGIN/healthz" 2> /dev/null && break; sleep 1; done
-              while read -r judges rooms; do
-                before=$(used); start=$(date +%s%N)
-                python3 services/studio/load_check.py "$ORIGIN" --judges "$judges" --ip-header X-Forwarded-For --rooms "$rooms" --slow-is-fine < /dev/null > "$RUNNER_TEMP/run" || true
-                took=$(( ($(date +%s%N) - start) / 1000000 )); cpu=$(( ($(used) - before) / 1000 ))
-                worst() { sed -n "s/^  $1 .*worst *\([0-9.]*\).*/\1/p" "$RUNNER_TEMP/run"; }
-                say "RESULT $held | $judges judge(s), $rooms address(es) | first look, worst $(worst 'company, first look') | approve, worst $(worst 'approve the plan') | $(grep 'came to the end' "$RUNNER_TEMP/run") | the service used $cpu ms of the processor in $took ms"
-              done <<< $'1 1\n3 1\n10 1\n10 10'
-              docker rm -f demo > /dev/null
-            done
+          start() {  # start IDEAS LIMIT...: the service as in the Dockerfile, with these ideas switched on
+            local ideas=$1 app='services.studio.online:create_app()'; shift
+            [ -z "$ideas" ] || app='services.studio.profile_ideas:create_app()'
+            docker rm -f demo > /dev/null 2>&1 || true
+            docker run -d --name demo --network host --memory 2g "$@" --env-file "$RUNNER_TEMP/settings" -e IDEAS="$ideas" --tmpfs /data:uid=10001,mode=700 online-demo:check \
+              gunicorn --workers 1 --threads 48 --worker-class services.studio.worker.Worker --timeout 300 --keep-alive 0 --bind 0.0.0.0:8080 --worker-tmp /dev/shm --no-control-socket "$app" > /dev/null
+            for _ in $(seq 240); do curl -fsS -o /dev/null "$ORIGIN/healthz" 2> /dev/null && return; sleep 1; done
+            docker logs demo | tail -30; return 1
+          }
+          worst() { sed -n "s/^  $1 .*worst *\([0-9.]*\).*/\1/p" "$RUNNER_TEMP/run"; }
+          judges() {  # judges WHAT NUMBER ADDRESSES
+            local before now; before=$(used); now=$(date +%s%N)
+            python3 services/studio/load_check.py "$ORIGIN" --judges "$2" --ip-header X-Forwarded-For --rooms "$3" --slow-is-fine < /dev/null > "$RUNNER_TEMP/run" || true
+            local took=$(( ($(date +%s%N) - now) / 1000000 )) cpu=$(( ($(used) - before) / 1000 ))
+            say "RESULT $1 | $2 judge(s), $3 address(es) | first look, worst $(worst 'company, first look') | approve, worst $(worst 'approve the plan') | $(grep 'came to the end' "$RUNNER_TEMP/run") | the service used $cpu ms of the processor in $took ms"
+          }
+          for round in 1 2; do
+            start ""; for n in "1 1" "3 1" "10 1" "10 10"; do judges "free" $n; done
+            start "" --cpus 1; for n in "1 1" "3 1" "10 1" "10 10"; do judges "one core" $n; [ "$n" != "10 1" ] || one=$(worst 'company, first look'); done
           done
+          start "once,order" --cpus 1; for _ in 1 2; do judges "one core, once+order" 10 1; done
+          for ideas in "" process once,order,process; do start "$ideas" --cpuset-cpus 0,1; for _ in 1 2; do judges "two cores, ideas: ${ideas:-none}" 10 1; done; done
+          # A core as slow as the partner's old one, where the last of ten had a company after 38 seconds
+          slow=$(awk -v t="$one" 'BEGIN { f = t / 38; print (f > 0.8 ? 0.8 : f < 0.12 ? 0.12 : f) }')
+          for ideas in "" order once once,order; do start "$ideas" --cpus "$slow"; for _ in 1 2; do judges "slow core ($slow of this one), ideas: ${ideas:-none}" 10 1; done; done
+          docker rm -f demo > /dev/null
 
       - name: Where the time of one visit goes, and what doing it once would save
         run: |
           set -euo pipefail
-          inside() { docker run --rm --cpuset-cpus 0 --tmpfs /tmp:mode=1777 online-demo:check python -B "services/studio/$1" /app /tmp/pages "$2" 2>&1 | grep -v '^{"t"'; }
-          { echo '```'; inside profile_visit.py 20; inside profile_once.py 15; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          inside() { docker run --rm --cpuset-cpus 0 --tmpfs /tmp:mode=1777 online-demo:check python -B "services/studio/$1" /app /tmp/pages "${@:2}" 2>&1 | grep -v '^{"t"'; }
+          { echo '```'; inside profile_visit.py 20; echo "== with everything once"; inside profile_visit.py 20 once; inside profile_once.py 12; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

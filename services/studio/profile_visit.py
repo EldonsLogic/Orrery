@@ -1,6 +1,6 @@
 """Where the time of one judge's visit goes (WEB-062; on this branch only, a measurement and no part of the service). Whole visits one after the other in one
 process, and a look at the stack every 2 ms: nothing is measured inside the functions, so nothing is distorted.
-    python profile_visit.py TREE EMPTY_FOLDER VISITS"""
+    python profile_visit.py TREE EMPTY_FOLDER VISITS [once]"""
 import collections, json, sys, threading, time
 from pathlib import Path
 tree, static, visits = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
@@ -12,6 +12,9 @@ from services.studio.rehearsal import _Here, _said, ORIGIN, PASSCODE, SECRET
 from services.studio.online import App, Limits, Store
 sys.stdout, out = open("/dev/null", "w"), sys.stdout
 rehearsal.rehearse(static)
+if "once" in sys.argv[4:]:
+    from services.studio import profile_ideas
+    profile_ideas.once(); rehearsal.rehearse(static)
 app = App(origin=ORIGIN, passcode=PASSCODE, secret=SECRET, end_day="9999-12-31", store=Store(":memory:", Limits()), static=static, send=_said)
 self_t, incl, where, total = collections.Counter(), collections.Counter(), collections.Counter(), 0
 stop, me = False, threading.get_ident()

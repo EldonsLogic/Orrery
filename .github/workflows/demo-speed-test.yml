@@ -4,8 +4,7 @@ name: Demo speed test
 # that one: one core, 4 GB, no way in, a start script that fetches this commit, answers only on the serial port, and the name server at Google's address.
 # Tests only: this file lives on a branch that is never merged. No secret, no call to Google or to an AI provider, nothing is pushed or deployed.
 on:
-  pull_request:
-  workflow_dispatch:
+  workflow_dispatch:  # the partner measures on a machine at Google; its try here ran at 36abdc6e (2026-12-25)
 
 concurrency:
   group: demo-speed-test-${{ github.ref }}

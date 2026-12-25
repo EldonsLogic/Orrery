@@ -2,11 +2,13 @@
 # statuses
 REQUESTED, DRAFTED, IN_REVIEW, APPROVED, REJECTED, REFUSED = "requested", "drafted", "in_review", "approved", "rejected", "refused"
 NEEDS_CLASSIFICATION = "needs_human_classification"   # not provably plain: a verified human attests the class
+WITHDRAWN = "withdrawn"               # a person took the approval back; a human may reopen it (Eldon on PR 921, item 60)
 DRAFTING_FAILED = "drafting_failed"   # parked for a human after repeated drafter failures; a human may reopen it
-STATUSES = (REQUESTED, DRAFTED, IN_REVIEW, APPROVED, REJECTED, REFUSED, DRAFTING_FAILED, NEEDS_CLASSIFICATION)
-TERMINAL = {APPROVED, REJECTED, REFUSED}   # DRAFTING_FAILED is parked, not terminal
+STATUSES = (REQUESTED, DRAFTED, IN_REVIEW, APPROVED, REJECTED, REFUSED, DRAFTING_FAILED, NEEDS_CLASSIFICATION, WITHDRAWN)
+TERMINAL = {APPROVED, REJECTED, REFUSED, WITHDRAWN}   # DRAFTING_FAILED is parked, not terminal
 TRANSITIONS = {REQUESTED: {DRAFTED, REFUSED, DRAFTING_FAILED, NEEDS_CLASSIFICATION}, NEEDS_CLASSIFICATION: {REQUESTED, DRAFTED, REFUSED}, DRAFTED: {IN_REVIEW}, IN_REVIEW: {APPROVED, REJECTED},
-               DRAFTING_FAILED: {REQUESTED}, REJECTED: {REQUESTED}}   # the last two only through a human `reopen`
+               APPROVED: {WITHDRAWN},
+               DRAFTING_FAILED: {REQUESTED}, REJECTED: {REQUESTED}, WITHDRAWN: {REQUESTED}}   # the last three only through a human `reopen`
 
 # reasons (each has ar and en labels in labels.json under "reason.<code>")
 FORBIDDEN_SCOPE = "CRQ-001"       # ledger, tax, e-invoicing, payroll maths or audit: human-built path only
@@ -39,6 +41,9 @@ MONEY_FIELD = "CRQ-023"           # a human may not attest `plain` for a draft w
 NOT_ATTESTED = "CRQ-024"          # approval needs a human risk-class attestation first
 SAME_APPROVER = "CRQ-025"         # the second approval must come from another person than the first
 FOUNDER_NEEDED = "CRQ-026"        # neither approver is a founder, or the host gave no readable list of founders
+WARNING_NOT_SEEN = "CRQ-027"      # the factory would refuse this draft and the approver has not confirmed the warnings
+CHECK_MISSING = "CRQ-028"         # the host gave no check for those warnings, or it failed
+NOT_LATEST = "CRQ-029"            # an older sealed copy of the record was put back, or the store has no mark for it
 
 
 class RequestError(Exception):

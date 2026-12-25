@@ -42,7 +42,7 @@ from . import codegen, prompts
 from .approval import (CHECK_FAILED, CID_RE, CLOCK_RE, DELEGATION_KEYS, ID_RE, INJECTION, INTERNAL, INVALID, MALFORMED,
                        MANIFEST, MODEL_REFUSED, NO_RECORD, NOT_APPROVED, NOT_STAFF, OUTSIDE, PER_CLIENT, PERSONAL, RECORD_RE, REF_RE,
                        REPO, RESERVED_ID, RIGID, SANDBOX, SEAL_INVALID, STAFF_REALM, SUPERSEDED, UNPROVEN, UNREADABLE, Refused,
-                       _safe, approved_record, check_now, existing_names, person, record_version)  # noqa: F401
+                       _safe, approved_record, check_now, each, existing_names, person, record_version)  # noqa: F401
 from .errors import FacError
 from .labels import labels_for
 from .runner import check
@@ -95,34 +95,42 @@ def _sha(doc) -> str:
 
 
 def request_of(r: dict) -> dict:
-    """The drafting request, built only from what was approved. No tenant reference or evidence is copied."""
-    m, need = r["draft"]["manifest"], r["decision"]["need"]
+    """The drafting request, built only from what was approved (`approved_record` holds the decision to this need). No
+    tenant reference or evidence is copied."""
+    m, need = r["draft"]["manifest"], r["need"]
     return {"request_id": f"crq_{r['request_key']}", "component_id": m["id"], "need": {"kind": need["kind"], "ref": need["ref"]},
             "title": m["name"]["en"], "description": m["description"], "locale": "en"}
 
 
-def check_request(req) -> None:
+def request_problems(req):
+    """Every reason to refuse the request, in order. `check_request` stops at the first; a person who is asked to approve
+    sees them all (`foresee.py`)."""
     if not isinstance(req, dict) or next(REQUEST_SCHEMA.iter_errors(req), None) is not None:
-        raise Refused(INVALID, "schema")
+        yield Refused(INVALID, "schema")
+        return                                                    # nothing below can read it
     cid, ref = req["component_id"], req["need"]["ref"]
     if not (ID_RE.fullmatch(req["request_id"]) and CID_RE.fullmatch(cid) and REF_RE.fullmatch(ref)):
-        raise Refused(INVALID, "schema")                          # the schema's `$` lets a line break at the end through
+        yield Refused(INVALID, "schema")                          # the schema's `$` lets a line break at the end through
     text = [req["title"], req["description"]]
     if any(injection(t) or injection(fold(t)) for t in text):
-        raise Refused(INJECTION, "instruction_like_text")
+        yield Refused(INJECTION, "instruction_like_text")
     if any(per_client(t) for t in text):
-        raise Refused(PER_CLIENT, "per_client_wording")
+        yield Refused(PER_CLIENT, "per_client_wording")
     if any(personal_data(t) for t in text):
-        raise Refused(PERSONAL, "personal_data_or_secret")
-    _no_engine(*text, cid, ref)
-    _deny(RIGID, *text, cid, ref)
+        yield Refused(PERSONAL, "personal_data_or_secret")
+    yield from each(lambda: _no_engine(*text, cid, ref), lambda: _deny(RIGID, *text, cid, ref))
     if policy.identifier_hits(cid) or policy.identifier_hits(ref):
-        raise Refused(RIGID, "route_to_human", hits=policy.identifier_hits(cid) + policy.identifier_hits(ref))
+        yield Refused(RIGID, "route_to_human", hits=policy.identifier_hits(cid) + policy.identifier_hits(ref))
     if policy.classify(req["need"]["kind"], ref)[0] != "plain":
-        raise Refused(UNPROVEN, "route_to_human")
+        yield Refused(UNPROVEN, "route_to_human")
     names = existing_names()
     if cid.split(".")[0] in RESERVED_NAMESPACES | {n.split(".")[0] for n in names} or cid in names:
-        raise Refused(RESERVED_ID, "reserved_or_existing_component_id")
+        yield Refused(RESERVED_ID, "reserved_or_existing_component_id")
+
+
+def check_request(req) -> None:
+    for problem in request_problems(req):
+        raise problem
 
 
 def expected_provides(req: dict) -> list:
@@ -240,11 +248,13 @@ class Part:
     name: str                   # in the audit record, the folder and the call key: two parts never share one
     prompt: tuple               # a key of `prompts.PLATFORM`
     block: Callable             # (record, request) -> the one untrusted block, or Refused before the model is asked
+    problems: Callable          # (record) -> every reason `block` would refuse, for a person who is asked to approve
     vet: Callable               # (record, request, reply text, owner) -> (manifest, files), or Refused
 
 
-COMPONENT = Part("component", prompts.DRAFTER, _request_block, lambda record, req, text, owner: check_draft(req, text, owner))
-TESTS = Part("tests", prompts.CODEGEN, lambda record, req: codegen.block(record),
+COMPONENT = Part("component", prompts.DRAFTER, _request_block, lambda record: (),
+                 lambda record, req, text, owner: check_draft(req, text, owner))
+TESTS = Part("tests", prompts.CODEGEN, lambda record, req: codegen.block(record), lambda record: codegen.problems(record),
              lambda record, req, text, owner: codegen.vet(record, text))
 
 

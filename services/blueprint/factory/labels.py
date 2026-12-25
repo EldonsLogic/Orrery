@@ -18,3 +18,11 @@ def labels_for(status: str, code: str | None, reason: str | None = None) -> dict
         if key not in LABELS["en"]:
             key = f"reason.{code}"
     return {lang: LABELS[lang][key] for lang in ("en", "ar")}
+
+
+def warning_labels(code: str, reason: str, way_out: str) -> dict:
+    """{"en": ..., "ar": ...} for a person who has not approved yet: what is wrong, then the way out (`foresee.py`)."""
+    key = f"warning.{code}{'.engine_named' if reason == ENGINE_NAMED else ''}"
+    if key not in LABELS["en"]:
+        key = f"warning.{code}"
+    return {lang: f"{LABELS[lang][key]} {LABELS[lang][f'way.{way_out}']}" for lang in ("en", "ar")}

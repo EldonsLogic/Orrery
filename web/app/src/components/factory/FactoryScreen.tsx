@@ -16,7 +16,7 @@ import { LoadingMark } from '../marks/LoadingMark';
 import styles from './Factory.module.css';
 
 /**
- * Component requests for staff to review (PLT-014). Read-only apart from four decisions that go to the injected port.
+ * Component requests for staff to review (PLT-014). Read-only apart from the decisions that go to the injected port.
  * Shows nothing until the view audit resolved (like every console screen) and nothing for a session without the
  * factory view permission. The default port is the fixture port (no backend).
  */
@@ -134,6 +134,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
     <section className={styles.screen} aria-labelledby="factory-h">
       <h1 id="factory-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
+      {port.sample ? <Alert tone="info">{t('sampleNote')}</Alert> : null}
       <Alert tone="info">{t('serverNote')}</Alert>
       {body()}
     </section>

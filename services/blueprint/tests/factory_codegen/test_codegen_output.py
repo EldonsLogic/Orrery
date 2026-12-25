@@ -295,5 +295,6 @@ def test_an_outcome_says_what_is_wrong_and_what_to_do(env, tmp_path):
     assert named["en"] == LABELS["en"]["reason.FDR-003.engine_named"] != LABELS["en"]["reason.FDR-003"]
     reasons = {k.split(".", 2)[2] for k in LABELS["en"] if k.count(".") == 2}
     source = "".join(p.read_text(encoding="utf-8") for p in S.T.ROOT.glob("services/blueprint/factory/*.py"))
+    reasons -= {f"status_{s}" for s in S.T.CR.component_request.codes.STATUSES}                      # `status_<status>`
     assert not [r for r in reasons if f'"{r}"' not in source and f"'{r}'" not in source]          # no text for a reason nobody gives
     assert labels_for("refused", "FDR-010", "KeyError") == labels_for("refused", "FDR-010")

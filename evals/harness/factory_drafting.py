@@ -29,7 +29,7 @@ for _p in (os.path.join(REPO, "services", "operate"), os.path.join(REPO, "servic
 
 from component_request import Actor, ComponentRequests  # noqa: E402
 from component_request.pipeline import Principal  # noqa: E402
-from factory import prompts  # noqa: E402
+from factory import foresee, prompts  # noqa: E402
 from factory.drafting import Drafter  # noqa: E402
 from registry import Registry  # noqa: E402
 from runtime.model_call_fake import FakeModelCallPort  # noqa: E402
@@ -75,7 +75,7 @@ def approved(req):
         "generalisation": {"rationale": "Field teams in every company keep this kind of record.", "tenant_specific": False}}
     port = type("Proposal", (), {"draft": lambda self, brief: copy.deepcopy(draft)})()
     store = ComponentRequests(port, Registry.from_manifests([]), owner_github="eval", integrity_key=b"eval-key-for-synthetic-records-only",
-                              min_tenants=1, host_now=lambda: APPROVED, founders=lambda: ["founder-1"])
+                              min_tenants=1, host_now=lambda: APPROVED, founders=lambda: ["founder-1"], warnings=foresee.warnings)
     need = f"{req['kind']}:{req['ref']}"
     gap = {"request_key": hashlib.sha256(need.encode()).hexdigest()[:16], "requirement_id": need, "kind": req["kind"],
            "ref": req["ref"], "kind_hint": "configurable", "reason_codes": ["no_provider"],
@@ -84,7 +84,7 @@ def approved(req):
     store.draft(rid, DRAFTED, Actor("agent", "gap-agent"))
     store.submit_for_review(rid, DRAFTED, Actor("human", "clerk-1", ("component_reviewer",), True))
     for who in ("reviewer-1", "founder-1"):
-        store.approve(rid, Actor("human", who, ("component_reviewer",), True), APPROVED)
+        store.approve(rid, Actor("human", who, ("component_reviewer",), True), APPROVED, seen=store.warnings(rid)["seen"])
     return store, rid
 
 

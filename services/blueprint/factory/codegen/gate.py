@@ -13,7 +13,7 @@ from component_request import policy
 from component_request.draft import MODEL_MANIFEST_KEYS, PERMISSION_ACTIONS, classify_draft
 from component_request.text import clean, personal_data
 
-from ..approval import Refused
+from ..approval import Refused, each
 from ..vet import _deny, _no_engine, _strings
 from . import codes
 
@@ -71,39 +71,46 @@ def _values(node: Any):
         yield node
 
 
-def check_approved(rec: dict) -> dict:
-    """The approved draft of a record that `approval.approved_record` returned, or Refused."""
+def problems(rec: dict):
+    """Every reason not to draft tests for the approved draft of `rec`, in order. `check_approved` stops at the first; a
+    person who is asked to approve sees them all (`factory/foresee.py`)."""
     d = rec["draft"]
     try:
         m, s = d["manifest"], d["spec"]
         if not set(m) <= _MANIFEST_KEYS:
-            raise Refused(codes.BAD_DRAFT, "manifest_keys")
+            yield Refused(codes.BAD_DRAFT, "manifest_keys")
         if m["kind"] != "configurable":
-            raise Refused(codes.BAD_DRAFT, "not_configurable")
+            yield Refused(codes.BAD_DRAFT, "not_configurable")
         if m["certification"] != _CERTIFICATION:
-            raise Refused(codes.FORBIDDEN_SCOPE, "certification")
+            yield Refused(codes.FORBIDDEN_SCOPE, "certification")
         if (m.get("dataHandling") or {}).get("sendsDataToModels"):
-            raise Refused(codes.BAD_DRAFT, "sends_data_to_models")
+            yield Refused(codes.BAD_DRAFT, "sends_data_to_models")
         # model-authored parts only: the pipeline's own fixed fields (certification.touchesLedgerOrTax ...) are not scanned
         drafted = {k: v for k, v in m.items() if k in MODEL_MANIFEST_KEYS}
         strings = [*_strings(drafted), *_values([s, d["generalisation"]])]
         if any(clean(x) != x for x in strings):
-            raise Refused(codes.BAD_DRAFT, "control_characters")
+            yield Refused(codes.BAD_DRAFT, "control_characters")
         # the manifest's `engineCompatibility` names the engine adapter by contract; everything else may not
-        _no_engine(*_strings({k: v for k, v in drafted.items() if k != "engineCompatibility"}), *_values([s, d["generalisation"]]))
-        _deny(codes.FORBIDDEN_SCOPE, *strings)
+        named = [*_strings({k: v for k, v in drafted.items() if k != "engineCompatibility"}), *_values([s, d["generalisation"]])]
+        yield from each(lambda: _no_engine(*named), lambda: _deny(codes.FORBIDDEN_SCOPE, *strings))
         if any(a["type"] not in policy.ALLOWED_ARTIFACTS for p in m["provides"] for a in p["artifacts"]):
-            raise Refused(codes.FORBIDDEN_SCOPE, "artifact_kind")
+            yield Refused(codes.FORBIDDEN_SCOPE, "artifact_kind")
         if any(p["action"] not in PERMISSION_ACTIONS or policy.platform_role(str(p["role"])) for p in s["permissions"]):
-            raise Refused(codes.FORBIDDEN_SCOPE, "permission")
+            yield Refused(codes.FORBIDDEN_SCOPE, "permission")
         # Proven when it was drafted and proven by today's lists. A person's attestation of the draft is not enough here:
         # its manifest is kept. `draft` writes and checks fields of its own and refuses an attested need (FDR-004).
         if rec["classification"]["draft"]["proven"] is not True or not classify_draft(d)["proven"]:
-            raise Refused(codes.NOT_PLAIN, "route_to_human")
-        check_identifiers(d)
+            yield Refused(codes.NOT_PLAIN, "route_to_human")
+        yield from each(lambda: check_identifiers(d))
     except (KeyError, TypeError, AttributeError):
-        raise Refused(codes.BAD_DRAFT, "draft_shape") from None
-    return d
+        yield Refused(codes.BAD_DRAFT, "draft_shape")
+
+
+def check_approved(rec: dict) -> dict:
+    """The approved draft of a record that `approval.approved_record` returned, or Refused."""
+    for problem in problems(rec):
+        raise problem
+    return rec["draft"]
 
 
 def block(record: dict) -> dict:

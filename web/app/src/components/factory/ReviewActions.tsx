@@ -1,18 +1,21 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Select } from '../../ui';
-import { actionState, type ActionState, type Reviewer } from '../../factory/model';
+import { actionState, offered, type ActionState, type Reviewer } from '../../factory/model';
 import type { FactoryReviewPort } from '../../factory/port';
+import { asList, plainText } from '../../factory/text';
 import {
   REJECT_REASONS,
   RISK_CLASSES,
+  WITHDRAW_REASONS,
   type ComponentRequestRecord,
   type RejectReason,
   type ReviewAction,
   type ReviewCommand,
   type RiskClass,
+  type WithdrawReason,
 } from '../../factory/types';
 import styles from './Factory.module.css';
 
@@ -26,16 +29,19 @@ type Props = {
 };
 
 /**
- * attest, approve, reject. Every button only calls the injected port. A button is off, with its reason written next to it,
- * unless this staff user may act. That is a guide: the SERVER enforces the reviewer role, separation of duties, the
+ * attest, approve, reject, withdraw, reopen. Every button only calls the injected port. A button is off, with its reason
+ * written next to it, unless this staff user may act. That is a guide: the SERVER enforces the reviewer role, separation of duties, the
  * money-field rule and MFA step-up, and can still refuse an enabled button (the answer is shown).
  */
 export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Props) {
   const t = useTranslations('console.factory.actions');
   const ts = useTranslations('console.factory.stepUp');
   const te = useTranslations('console.factory.errors');
+  const tw = useTranslations('console.factory.withdrawReason');
+  const locale = useLocale() === 'ar' ? 'ar' : 'en';
   const [riskClass, setRiskClass] = useState<RiskClass>('plain');
   const [reason, setReason] = useState<RejectReason>('not_generalisable');
+  const [withdrawReason, setWithdrawReason] = useState<WithdrawReason>('mistake');
   const [pending, setPending] = useState<ReviewCommand | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<'done' | string | null>(null);
@@ -57,7 +63,7 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
   const state = (a: ReviewAction): ActionState => actionState(record, reviewer, a, minTenants, a === 'attest_risk_class' ? riskClass : undefined);
   const ask = (action: ReviewAction) => {
     setOutcome(null);
-    setPending({ requestId: record.id, action, ...(action === 'attest_risk_class' ? { riskClass } : {}), ...(action === 'reject' ? { reason } : {}) });
+    setPending({ requestId: record.id, action, ...(action === 'attest_risk_class' ? { riskClass } : {}), ...(action === 'reject' ? { reason } : {}), ...(action === 'withdraw' ? { reason: withdrawReason } : {}), ...(action === 'approve' ? { seen: record.warnings?.seen } : {}) });
   };
   const confirm = async () => {
     if (!pending || busy) return;
@@ -95,6 +101,8 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
     );
   };
 
+  const warnings = offered(record, 'approve') ? asList(record.warnings?.items) : [];
+
   return (
     <section className={styles.block} aria-labelledby={`act-${record.id}`}>
       <h3 id={`act-${record.id}`} ref={heading} tabIndex={-1}>{t('title')}</h3>
@@ -112,7 +120,23 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
         </Select>,
       )}
       {row('attest_generalisable', t('attestGen'), 'secondary')}
-      {row('approve', t('approve'), 'primary')}
+      {row(
+        'approve',
+        t('approve'),
+        'primary',
+        warnings.length ? (
+          <Alert tone="warning" title={t('warningsTitle')} data-testid="warnings">
+            <ul>
+              {warnings.map((w, i) => (
+                <li key={i}>
+                  {plainText(w?.labels?.[locale], 600)}{' '}
+                  {asList(w?.hits).length ? <>{t('hits')} <bdi dir="auto" className={styles.plain}>{plainText(asList(w.hits).join(', '), 300)}</bdi></> : null}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        ) : null,
+      )}
       {row(
         'reject',
         t('reject'),
@@ -125,9 +149,27 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
           ))}
         </Select>,
       )}
+      {offered(record, 'withdraw')
+        ? row(
+            'withdraw',
+            t('withdraw'),
+            'danger',
+            <Select label={t('withdrawReason')} value={withdrawReason} onChange={(e) => setWithdrawReason(e.target.value as WithdrawReason)}>
+              {WITHDRAW_REASONS.map((r) => (
+                <option key={r} value={r}>
+                  {tw(r)}
+                </option>
+              ))}
+            </Select>,
+          )
+        : null}
+      {offered(record, 'reopen') ? row('reopen', t('reopen'), 'secondary') : null}
       {pending ? (
         <Alert tone="warning" ref={prompt} role="dialog" tabIndex={-1} aria-labelledby={`ask-${record.id}`} aria-describedby={`ask-body-${record.id}`} title={<span id={`ask-${record.id}`}>{ts('title')}</span>} data-testid="step-up">
-          <p id={`ask-body-${record.id}`}>{ts('body')}</p>
+          <div id={`ask-body-${record.id}`}>
+            {pending.action === 'approve' && warnings.length ? <p>{t('approveAnyway')}</p> : null}
+            <p>{ts('body')}</p>
+          </div>
           <div className={styles.buttons}>
             <Button loading={busy} onClick={() => void confirm()}>
               {ts('confirm')}

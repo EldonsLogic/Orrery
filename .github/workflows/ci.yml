@@ -54,12 +54,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # the component check compares with the base of the PR
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python3 scripts/check_repo_hygiene.py
-      - name: Component reviewer check (ADR-0034, owner is not a reviewer)
-        run: python3 scripts/check_component_reviewers.py
+      - name: Component reviewer check (ADR-0034, owner is not a reviewer; ADR-0065, who may say "no personal data")
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check_component_reviewers.py --base "$BASE_SHA"
       - name: No engine imports under services/ or connectors/ (QA-022, ADR-0080)
         run: python3 scripts/check_no_engine_imports.py
       - name: Engine image licence gate, Dockerfile apps and layers (QA-028, ADR-0074 rule 7)

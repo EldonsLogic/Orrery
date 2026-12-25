@@ -111,4 +111,5 @@ def build(result=None, exc=None, library=(), **kw):
     kw.setdefault("integrity_key", b"test-integrity-key-of-32-bytes-or-more")
     kw.setdefault("host_now", lambda: "2026-11-20T12:30:00Z")
     kw.setdefault("founders", lambda: ("founder-a", "founder-b", "founder-c", "founder-z"))
+    kw.setdefault("warnings", lambda record: [])         # the real check: tests/factory/test_foresee.py
     return ComponentRequests(d, FakeLibrary(library), owner_github="example-owner", **kw), d

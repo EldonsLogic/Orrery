@@ -6,25 +6,25 @@ Tool and model: claude-code / claude-sonnet-5-6
 Plan IDs: GOV-088
 
 ## Summary
-Proposed ADR-0165 and tagged LEG-026 (Saudi only) and DSC-029 (UAE only); added the test for the guard's passing half.
+Proposed ADR-0165: the remaining Saudi and UAE work leaves the Egypt and Qatar gate exits (tags, two splits into existing rows, one re-pointed dependency). The first push tagged two rows; this one covers the rest found by reading every row the gate check holds.
 
-Market tag change: LEG-026, DSC-029 (ADR-0165)
+Market tag change: LEG-026, DSC-029, CMP-046, CMP-065, CMP-066, CMP-067, CMP-068, LEG-011 (ADR-0165)
 
 ## Files touched
-- docs/decisions/ADR-0165-market-tags-leg-026-dsc-029.md: new, Proposed, approval open
+- docs/decisions/ADR-0165-market-release-rows-saudi-uae.md: new, Proposed, approval open (renamed from the two-row draft before any merge)
 - docs/decisions/INDEX.md: its row
-- docs/PLAN.md: the two tags
+- docs/PLAN.md: LEG-026, DSC-029, CMP-046, CMP-065 to CMP-068, LEG-011, LEG-022, ERP-041, CMP-020
 - scripts/tests/test_phase_exit_check.py: pinned tag set, one new test
 
 ## Decisions
-- ADR-0165, Proposed; neither founder has accepted it.
+- ADR-0165, Proposed; neither founder has accepted it. The partner's written yes for their rows is open.
 
 ## Found
-- The guard refuses the two tags while ADR-0165 is Proposed, so CI is red on the pull request until both founders accept it.
-- GOV-088 stays `doing`. Acceptance of ADR-0165 alone does not meet its aim: the G2 exit still waits for CMP-065, CMP-066 and CMP-068, G3 for CMP-046 and CMP-067, and G4 for CMP-020, which depends on the Saudi row CMP-008. These are partner-owned rows and are unchanged here.
+- The guard refuses the tags while ADR-0165 is Proposed, so CI is red on the pull request until both founders accept it.
+- CMP-046 is a partner row in progress; only the tag is proposed on it.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Both founders accept or refuse ADR-0165 (GOV-088). The partner answers on CMP-046, CMP-065 to CMP-068 and CMP-020.
+Both founders accept or refuse ADR-0165; the partner answers for their rows (GOV-088).

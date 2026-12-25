@@ -1,0 +1,49 @@
+# ADR-0165: The remaining Saudi and UAE work leaves the Egypt and Qatar gate exits
+
+Status: Proposed
+Owner: eldon
+Approved by: pending (Eldon and the partner, sayegh9)
+
+## Context
+[ADR-0076](ADR-0076-phase-1-module-scope.md) item 3 says the Saudi and UAE rows must be done before that market is sold and do not block G1, G2 or G3 for Egypt and Qatar, that GOV-088 carries this out, and that re-pointing the partner's rows needs the partner's written agreement (RULES 48). [ADR-0127](ADR-0127-excluded-markets-record-sa-ae.md) records that both markets are excluded from the sold scope until their release passes. The gate check still holds Saudi or UAE work in G1 to G4: rows added after the first split, two open Saudi and UAE rows with no tag, one Saudi and UAE part inside an Egypt and Qatar row, and one dependency on a Saudi row.
+
+## Decision
+The rows below change. No row changes owner, gate or status. The partner's rows (CMP-020, CMP-046, CMP-065 to CMP-068, ERP-041) change only with the partner's written yes.
+
+| Row | Owner | Market, in the row's own words | Change | Release that still needs it | Why nothing Egypt or Qatar need leaves a gate |
+|---|---|---|---|---|---|
+| LEG-026 | eldon | "Live ZATCA portal test by a registered Saudi taxpayer" | tag SA | SA | It tests the Saudi tax authority's portal only. |
+| DSC-029 | eldon | "UAE e-invoicing connector adapter", "a UAE market-release criterion" | tag AE | AE | It is the transport to the UAE accredited provider only. |
+| CMP-046 | partner | "UAE tax invoice mode for the branded invoice" | tag AE | AE | Its layout, checks, rate file and account file apply to UAE companies only. |
+| CMP-065 | partner | "KSA starting chart revision 2" | tag SA | SA | It adds accounts to the Saudi chart only; Egypt and Qatar have no chart built from it. |
+| CMP-066 | partner | "KSA posting model gaps" | split: stock, opening-balance and approval controls move to ERP-041; the rest tagged SA | SA | What stays is the Saudi advance VAT point, the Saudi account for supplier advances and the Saudi VAT clearing; every control other markets need is in ERP-041. |
+| ERP-041 | partner | names no market | receives those controls; no tag | every gate exit (G2) | It keeps holding G2, so the accounting controls are still required. |
+| CMP-067 | partner | "KSA VAT return v2" | tag SA | SA | It is the Saudi VAT return only. |
+| CMP-068 | partner | "E-invoice content, retention and wording", from the Saudi accountant review, ZATCA texts, SAR | tag SA | SA | Its fields and retention periods are Saudi rules; the retention machinery for every market is DAT-001. |
+| LEG-022 | eldon | "Outside parties for Egypt and Qatar", with consent answers for KSA, UAE, Egypt, Qatar | split: the KSA and UAE consent answers move to LEG-011; no tag | Egypt and Qatar gate (G1) | The Egypt and Qatar questions, data-protection ones included, stay in it at G1. |
+| LEG-011 | eldon | "UAE entity serving KSA clients", with the Saudi AI and data-hosting review | receives those answers; tag SA becomes SA, AE | SA and AE | It was already outside the Egypt and Qatar gates, and Egypt and Qatar consent stays in LEG-022. |
+| CMP-020 | partner | names no market ("versioned compliance components") | Depends CMP-008 becomes CMP-001; no tag | every gate exit (G4) | It keeps holding G4; the Saudi regression suite stays required by CMP-008 at the SA release. |
+
+LEG-011 tagged for both markets means the AE release also waits for its Saudi counsel review. No open row could take the UAE consent answer alone, and no row is added.
+
+Rows that serve every market stay whole and untagged, as ADR-0076 item 3 leaves such rows, even where one answer or setting inside is Saudi or UAE: LEG-012 (model providers, all four markets), WEB-043 (public tools for all four markets), INF-018 (secret store for all regions) and CMP-017, LEG-019 and PLT-006.
+
+Already settled and unchanged: CMP-025 (fiscal year for every market, zakat in CMP-013), PLT-010 (Egypt and Qatar routing), CMP-018 (tagged SA), CMP-015 and CMP-048 (Egypt and Qatar, the other parts in CMP-016 and CMP-014), and the ZATCA evidence lines (G1-2 and G1-5 point at SA-release).
+
+Market tag: LEG-026, CMP-065, CMP-066, CMP-067, CMP-068 -> SA
+Market tag: DSC-029, CMP-046 -> AE
+Market tag: LEG-011 -> SA, AE
+
+## Alternatives rejected
+- Tag CMP-066 whole: returns, price differences, opening balances and approval limits would leave the G2 exit for Egypt and Qatar.
+- New rows for the split parts: the plan has a row cap and existing rows can hold them.
+- Tag CMP-020: the watcher serves every market.
+
+## Consequences
+- Once Accepted, no open row in G1 to G4 that serves only Saudi Arabia or the UAE holds an Egypt or Qatar gate exit, and no gate row depends on a Saudi or UAE row.
+- SA-release and AE-release need every row tagged for them done ([GATES.md](../GATES.md)).
+- While this record is Proposed, the market tag guard refuses the tags and CI fails on the pull request that adds them.
+- Plan ID: GOV-088.
+
+## Supersedes
+none

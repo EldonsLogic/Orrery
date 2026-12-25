@@ -365,6 +365,17 @@ def test_both_lines_full_leave_places_for_the_pages_of_everybody_else(make):
     assert said == [200] * 8
 
 
+def test_a_room_full_of_questions_leaves_places_for_messages_and_approvals(make):
+    app = make(Provider())
+    b = approved(app)
+    assert b.call("GET", PATH).status == 200
+    app.pace._inside["questions"] = pace.QUESTIONS_AT_ONCE  # of other judges
+    assert refused(asks(b, f"{OPEN} zebra"), 429, "busy")
+    assert b.send("hello").status == 200
+    app.pace._inside["questions"] -= 1
+    assert asks(b, f"{OPEN} zebra").status == 200
+
+
 def test_a_question_before_the_company_is_made_makes_it_in_the_line_of_companies(make):
     b = approved(app := make(Provider()))
     done = full(app._line)

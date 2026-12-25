@@ -121,6 +121,19 @@ def test_the_next_day_sends_again():
     assert len(hook.texts) == 2
 
 
+def test_a_database_that_fails_stops_the_ai_and_a_founder_hears_it_while_the_judge_goes_on(make, monkeypatch):  # noqa: F811
+    hook = Hook()
+    app = with_hook(make(ai := Provider()), hook)
+    b = Browser(app).sign_in()
+
+    def broken(*_):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(app.store, "_passed", broken)
+    b.say(STORY)
+    settle()
+    assert not ai.calls and hook.texts == [notify.TEXT["store"]]
+
+
 def test_every_limit_that_stops_the_ai_has_words_for_the_founder():
     """`space` is one judge's own share: nobody is told."""
     code = Path(online_store.__file__).read_text(encoding="utf-8")

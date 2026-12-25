@@ -75,7 +75,8 @@ INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.
 NEXT = {"": ["plan", "approval"], "approved": ["practice", "try", "plan"]}  # the pages worth opening, by what was decided on the plan
 # Requests that may wait seconds for the AI, so they have places of their own (pace.py), and how long their bodies may be.
 WAIT_FOR_AI = {"/v1/agent/stream": MAX_BODY_BYTES, "/v1/demo/ask": ASK_BYTES}
-LONG = {**dict.fromkeys(WAIT_FOR_AI, "message"), "/v1/discovery/decision": "approval", "/v1/demo/practice/release": "approval"}  # and these for their turn
+# What each of them is for `Pace.one`, and the approvals, which wait for their turn.
+LONG = {"/v1/agent/stream": "message", "/v1/demo/ask": "question", "/v1/discovery/decision": "approval", "/v1/demo/practice/release": "approval"}
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -457,10 +458,11 @@ class Space(DiscoveryRuntime):
         return (json.loads(answer) if refused else self._keep_practice(plan, answer, approved)), refused
 
     def _live(self, draft: dict) -> str:
-        """What the sealed log of this process says of this plan."""
-        with self._lock:
-            world = self._worlds.get(self._read(draft))
-        return world.state() if world is not None else "awaiting"
+        """What the sealed log of this process says of this plan, never in the middle of a decision."""
+        with self._deciding_lock:
+            with self._lock:
+                world = self._worlds.get(self._read(draft))
+            return world.state() if world is not None else "awaiting"
 
     def _kept(self, draft: dict, live: str = ""):
         """What was decided on this very plan before a restart, or None. A changed answer makes another plan, and so does

@@ -21,6 +21,23 @@ from test_online_practice import FIGURES, PATH, RECORDS, answer, approved, full,
 RELEASE = "/v1/demo/practice/release"
 
 
+def test_the_plan_pages_wait_for_a_decision_that_is_being_written(make):
+    """The approval record is read in two steps, and a decision in between would make a page say that it was tampered with."""
+    app = make(Provider())
+    b, got = approved(app), []
+    paths = ("/v1/discovery/draft", "/v1/discovery/review", "/v1/demo/next")
+    threads = [threading.Thread(target=lambda p=p: got.append(b.call("GET", p).status)) for p in paths]
+    with app.spaces.get(sid(b))._deciding_lock:  # as a decision holds it
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(0.3)
+        assert not got
+    for t in threads:
+        t.join(10)
+    assert got == [200] * 3
+
+
 @pytest.fixture()
 def small(monkeypatch):
     """A quick company with three items, in the place of the real one; `calls` are the ids of each calculation."""

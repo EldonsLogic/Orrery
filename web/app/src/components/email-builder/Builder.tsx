@@ -66,6 +66,7 @@ export function Builder({
   const [approval, setApproval] = useState<'none' | 'waiting' | 'withdrawn'>('none');
   const [gap, setGap] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const again = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [missed, setMissed] = useState(false);
   const work = useRef<HTMLDivElement>(null);
   const fieldFocus = useRef<Issue['code'] | null>(null);
@@ -96,6 +97,15 @@ export function Builder({
   /** An approval covers exactly what was asked for, so any change withdraws it for good. */
   const withdraw = () => setApproval((a) => (a === 'waiting' ? 'withdrawn' : a));
 
+  // A live region that is given the words it already holds stays silent, so it is emptied first and filled a moment later.
+  const announce = (text: string) => {
+    clearTimeout(again.current);
+    if (text !== announcement) return setAnnouncement(text);
+    setAnnouncement('');
+    again.current = setTimeout(() => setAnnouncement(text), 100);
+  };
+  useEffect(() => () => clearTimeout(again.current), []);
+
   const variant = template.variants.find((v) => v.locale === lang) ?? template.variants[0]!;
   const blocks = variant.blocks;
   const issues = template.variants.flatMap(issuesOf);
@@ -125,7 +135,7 @@ export function Builder({
     const total = blocks.length + 1;
     // The chips go grey at the limit, so the keyboard moves to the new row.
     if (total >= MAX_BLOCKS) refocus.current = { id: added.id, control: 'name' };
-    setAnnouncement(t('blocks.added', { name: name(added), position: at + 1, total }));
+    announce(t('blocks.added', { name: name(added), position: at + 1, total }));
   };
 
   const start = (d: Drag) => (e: DragEvent) => {
@@ -136,10 +146,10 @@ export function Builder({
   };
   const end = () => { setDrag(null); setGap(null); };
   const dragEnd = (e: DragEvent) => {
-    // 'none' means nothing took the block: it was dropped outside the list.
+    // 'none' means nothing took the block: it was dropped outside the list, or the drag was cancelled with Escape.
     if (e.dataTransfer.dropEffect === 'none') {
       setMissed(true);
-      setAnnouncement(t('blocks.notDropped'));
+      announce(t('blocks.notDropped'));
     }
     end();
   };
@@ -162,7 +172,11 @@ export function Builder({
     if (drag && 'from' in drag) {
       const next = moveToGap(blocks, drag.from, at);
       // Dropped back where it was: nothing changed, so a waiting approval stands.
-      if (next.some((x, i) => x !== blocks[i])) setBlocks(next);
+      if (next.some((x, i) => x !== blocks[i])) {
+        const b = blocks[drag.from]!;
+        setBlocks(next);
+        announce(t('blocks.moved', { name: name(b), position: next.indexOf(b) + 1, total: next.length }));
+      }
     } else if (drag) insert(drag.add, at);
     end();
   };
@@ -175,7 +189,7 @@ export function Builder({
     const b = blocks[from]!;
     refocus.current = { id: b.id, control };
     setBlocks(moveItem(blocks, from, to));
-    setAnnouncement(t('blocks.moved', { name: name(b), position: to + 1, total: blocks.length }));
+    announce(t('blocks.moved', { name: name(b), position: to + 1, total: blocks.length }));
   };
   const remove = (at: number) => {
     const b = blocks[at]!;
@@ -183,7 +197,7 @@ export function Builder({
     if (next) refocus.current = { id: next.id, control: 'name' };
     setBlocks(blocks.filter((x) => x.id !== b.id));
     if (selected === b.id) setSelected(null);
-    setAnnouncement(t('blocks.removed', { name: name(b) }));
+    announce(t('blocks.removed', { name: name(b) }));
   };
   const duplicate = (at: number) => {
     if (blocks.length >= MAX_BLOCKS) return;
@@ -193,7 +207,7 @@ export function Builder({
     refocus.current = { id: copy.id, control: 'name' };
     setBlocks(next);
     setSelected(copy.id);
-    setAnnouncement(t('blocks.duplicated', { name: name(b), position: at + 2, total: next.length }));
+    announce(t('blocks.duplicated', { name: name(b), position: at + 2, total: next.length }));
   };
   const errorOf = (code: 'subject' | 'preheader' | 'plainText' | 'text' | 'label' | 'link' | 'alt', blockId?: string) =>
     issues.some((i) => i.code === code && i.locale === variant.locale && i.blockId === blockId) ? t(`error.${code}`) : undefined;
@@ -233,7 +247,10 @@ export function Builder({
     !(plan.time && timeInWindow(plan)) && t('send.missing.time', { from: slot.from, to: slot.to }),
     broken.length > 0 && t('send.missing.content', { languages: brokenList }),
   ].filter((m): m is string => Boolean(m));
-  const setPlanPatch = (patch: Partial<SendPlan>) => setPlan((p) => ({ ...p, ...patch }));
+  const setPlanPatch = (patch: Partial<SendPlan>) => {
+    withdraw();
+    setPlan((p) => ({ ...p, ...patch }));
+  };
 
   // Surface and background vanish on the email card. Accent text is under 4.5:1 in the light theme at reading sizes.
   const faint = (value: Tone): boolean => {

@@ -20,14 +20,14 @@ export const isCurrentConsolePath = (href: string, pathname: string): boolean =>
   return h === '/console' ? p === h : p === h || p.startsWith(`${h}/`);
 };
 
-/** The strip that marks the staff realm. */
-function Realm() {
+/** The strip that marks the staff realm. `shown`: a visitor of the online judge demo sees it, whom "customers never see this" would puzzle. */
+function Realm({ shown = false }: { shown?: boolean }) {
   const t = useTranslations('console.realm');
   return (
     <div className={styles.realm}>
       <Icon name="lock" />
       <strong className={styles.realmLabel}>{t('label')}</strong>
-      <span className={styles.realmNote}>{t('note')}</span>
+      <span className={styles.realmNote}>{t(shown ? 'demoNote' : 'note')}</span>
     </div>
   );
 }
@@ -36,7 +36,7 @@ function Realm() {
 export function StaffFrame({ children }: { children: ReactNode }) {
   return (
     <div className={styles.inside} data-realm="staff">
-      <Realm />
+      <Realm shown />
       <div className={styles.main}>
         <GrantBanner />
         {children}

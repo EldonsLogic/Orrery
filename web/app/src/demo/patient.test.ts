@@ -6,17 +6,19 @@ import { fetchDraft } from '../components/blueprint/LiveBlueprint';
 import { demoLeave, demoNext, demoSignIn, WAIT_MS } from './api';
 import { sendQuestion } from '../components/practice/AskPort';
 import { approveItems, readCompany } from './company';
-import { BUSY_GAPS, patientFetch } from './patient';
+import { BUSY_GAPS, MOST_TIME, MOST_WAIT, patientFetch } from './patient';
 
 const live = { url: '', token: '', online: true };
 const busy = () => new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 429 });
 let answers: Array<() => Response>;
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   vi.stubGlobal('fetch', vi.fn(async () => (answers.length > 1 ? answers.shift()! : answers[0]!)()));
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 const after = async <T,>(p: Promise<T>) => {
@@ -69,6 +71,50 @@ describe('a busy service', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(300);
     expect((await read).status).toBe(200);
+  });
+  const named = (after: string) => () => new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 429, headers: { 'Retry-After': after } });
+  it('comes back up to a quarter apart from other pages, and never before the time the answer names', async () => {
+    for (const [header, random, first] of [[null, 0, 2000], [null, 0.999, 1500], ['2', 0, 2000], ['2', 0.999, 2500], ['15', 0.999, 18_746]] as const) {
+      vi.mocked(fetch).mockClear();
+      vi.mocked(Math.random).mockReturnValue(random);
+      answers = [header === null ? busy : named(header), () => new Response('{}')];
+      const read = patientFetch('/x', {});
+      await vi.advanceTimersByTimeAsync(first - 10);
+      expect(fetch, `${header} ${random}`).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(fetch, `${header} ${random}`).toHaveBeenCalledTimes(2);
+      await read;
+    }
+    expect(MOST_WAIT * 1.25).toBeLessThan(WAIT_MS); // or the page's own time limit would cut the wait off
+  });
+  it('is not waited for when it names more than the ceiling: the page has its busy answer at once', async () => {
+    for (const after of ['16', '3600', '1000000000', '9'.repeat(400)]) {
+      vi.mocked(fetch).mockClear();
+      answers = [named(after)];
+      expect(await readCompany('practice', () => true), after).toMatchObject({ kind: 'error' });
+      answers = [() => new Response(JSON.stringify({ error: { code: 'busy', message: { en: 'Busy', ar: 'مشغول' } } }), { status: 429, headers: { 'Retry-After': after } })];
+      expect(await readCompany('practice', () => true), after).toMatchObject({ kind: 'refused', again: true });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetch, after).toHaveBeenCalledTimes(2); // one for each of the two pages
+    }
+  });
+  it.each(['Wed, 21 Oct 2026 07:28:00 GMT', 'soon', '-5', '1e9', 'Infinity', '0x10', ''])('takes a wait that is no whole number for none: %j', async (after) => {
+    answers = [named(after), () => new Response('{}')];
+    const read = patientFetch('/x', {});
+    await vi.advanceTimersByTimeAsync(BUSY_GAPS[0]! - 1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2);
+    expect((await read).status).toBe(200);
+  });
+  it('is asked for a minute at most, also when every answer comes late', async () => {
+    const late = 19_000;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((done) => setTimeout(() => done(busy()), late))));
+    let over = false;
+    void patientFetch('/x', {}).then((res) => { over = res.status === 429; });
+    await vi.advanceTimersByTimeAsync(MOST_TIME + late);
+    expect(over).toBe(true);
+    expect(vi.mocked(fetch).mock.calls.length).toBeLessThan(BUSY_GAPS.length + 1);
+    expect(vi.getTimerCount()).toBe(0);
   });
   it('the next steps: also for the whole half minute, and a service that hangs is given up after its own time', async () => {
     answers = [...BUSY_GAPS.map(() => busy), () => new Response('{"steps":["plan"]}')];

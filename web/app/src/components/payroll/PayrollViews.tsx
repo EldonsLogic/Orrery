@@ -76,6 +76,8 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   const cancel = () => {
     cancelled.current = step;
     setStep('idle');
+    // A reason typed and then cancelled must not wait, ready to send, in the next opening.
+    setReason('');
   };
   // Focus moves to the question, not to its answer: a key that is held down must not answer it.
   const question = useRef<HTMLParagraphElement>(null);
@@ -111,7 +113,8 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
       <Fragment key="return">
         <TextField className={styles.reason} autoFocus required requiredMark={t('approval.required')} label={t('approval.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
         <div className={styles.actions}>
-          <Button variant="secondary" disabled={reason.trim() === ''} onClick={() => onStatus('returned')}>{t('approval.sendBack')}</Button>
+          {/* A click of its own, like the approval: not the second click of a double-click. */}
+          <Button variant="secondary" disabled={reason.trim() === ''} onClick={(e) => { if (e.detail < 2) onStatus('returned'); }}>{t('approval.sendBack')}</Button>
           <Button variant="ghost" onClick={cancel}>{t('approval.cancel')}</Button>
         </div>
       </Fragment>

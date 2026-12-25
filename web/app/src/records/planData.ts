@@ -2,6 +2,7 @@
 // origin, proved by the session cookie. Checked before it is drawn. What the visitor adds or changes is laid over it from this
 // tab's sessionStorage; it is never sent. Amounts stay text and none is worked out here.
 import { readCompany, type Refusal, type Text } from '../demo/company';
+import { SEEN } from '../demo/visit';
 import { executable } from './actions';
 import { checkCell, type StoreRules } from './importModel';
 import type { ListModel } from './listModel';
@@ -54,8 +55,12 @@ export function readVisit(planDigest: string): Visit {
     return {};
   }
 }
+/** What this tab holds of a visit, and which plan's building steps were already played. */
 export function forgetVisit(): void {
-  try { sessionStorage.removeItem(KEY); } catch { /* no storage, nothing kept */ }
+  try {
+    sessionStorage.removeItem(KEY);
+    localStorage.removeItem(SEEN);
+  } catch { /* no storage, nothing kept */ }
 }
 
 const read = (v: unknown, lang: 'en' | 'ar'): unknown =>

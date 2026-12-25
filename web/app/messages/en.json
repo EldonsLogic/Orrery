@@ -40,7 +40,7 @@
       "heading": "{market}, {period}",
       "payDate": "Pay date {date}",
       "lines": "People in this run",
-      "linesIn": "People in this run, amounts in {currency}",
+      "linesIn": "People, amounts in {currency}",
       "empty": "No payroll runs yet.",
       "noPeople": "No people in this run."
     },
@@ -1774,7 +1774,8 @@
     },
     "realm": {
       "label": "Staff realm",
-      "note": "Internal tools. Customers never see this area."
+      "note": "Internal tools. Customers never see this area.",
+      "demoNote": "Internal tools. In real use, customers never see this area."
     },
     "packs": {
       "title": "Country pack publishing",
@@ -3182,7 +3183,7 @@
       "duplicated": "{name} duplicated at position {position} of {total}",
       "added": "{name} added at position {position} of {total}",
       "full": "An email holds up to {max} blocks. Remove one to add another.",
-      "notDropped": "Nothing changed. Drop the block inside the block list.",
+      "notDropped": "Nothing changed.",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },
@@ -3297,6 +3298,7 @@
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "busy": "The demo is busy at this moment. Wait a few seconds, then try again.",
         "ended": "This demo has ended. Write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       },
@@ -3325,10 +3327,11 @@
     "help": "A question about your data, or something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
-      "ask": "Delete your answers and everything made from them, and start again?",
+      "ask": "Delete your answers and everything made from them, and start again? Some things are deleted later: see “More”.",
       "yes": "Delete and start again",
       "no": "Keep them",
-      "error": "That did not work. Wait a few seconds, then try again."
+      "error": "The demo gave no clear answer, so we cannot tell whether everything was deleted. Wait a few seconds, then try again.",
+      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again."
     },
     "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
     "draft": "You can approve it as a draft now, then try it with made-up figures.",
@@ -3370,7 +3373,7 @@
     "signOut": {
       "open": "Sign out",
       "why": "On a shared computer, sign out when you finish.",
-      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them in the demo after that. Some things are deleted later: see “More”.",
       "yes": "Delete and sign out"
     }
   },

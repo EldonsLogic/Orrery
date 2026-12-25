@@ -77,18 +77,87 @@ describe('a mounted table', () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves links, buttons, modified clicks and selected text alone', () => {
+  it('leaves links, buttons, Alt clicks and selected text alone', () => {
     const { box, total, link, button } = mount();
     scrollTo(box, 2);
     click(link);
     expect(opened).toHaveBeenCalledTimes(1); // once, by the link itself
     opened.mockClear();
     click(button);
-    for (const key of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) click(total, { [key]: true });
+    click(total, { altKey: true });
     click(total, { button: 1 });
     vi.stubGlobal('getSelection', () => ({ toString: () => '100' }));
     click(total);
     expect(opened).not.toHaveBeenCalled();
+  });
+
+  it.each(['ctrlKey', 'metaKey', 'shiftKey'] as const)('passes a click with %s on to the row link with the key kept', (key) => {
+    const { box, total, link } = mount();
+    scrollTo(box, 2);
+    const got: MouseEvent[] = [];
+    link.addEventListener('click', (e) => got.push(e));
+    click(total, { [key]: true });
+    expect(got).toHaveLength(1);
+    expect([got[0]!.ctrlKey, got[0]!.metaKey, got[0]!.shiftKey]).toEqual([key === 'ctrlKey', key === 'metaKey', key === 'shiftKey']);
+  });
+
+  it('opens the row link in a new tab on a middle click, and only then', () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    const { box, total, link, button } = mount();
+    const aux = (el: Element, init: MouseEventInit) => act(() => void el.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, ...init })));
+    aux(total, { button: 1 }); // not held: the link covers the row and takes it itself
+    scrollTo(box, 2);
+    aux(link, { button: 1 });
+    aux(button, { button: 1 });
+    aux(total, { button: 2 });
+    aux(total, { button: 1, altKey: true });
+    expect(open).not.toHaveBeenCalled();
+    aux(total, { button: 1 });
+    expect(open).toHaveBeenCalledExactlyOnceWith(link.href, '_blank', 'noopener');
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('keeps the browser from scrolling on a middle press and from selecting on a Shift press, on a held row only', () => {
+    const { box, total, link, button } = mount();
+    // False when the press's own effect was cancelled.
+    const press = (el: Element, init: MouseEventInit) => {
+      let kept = true;
+      act(() => void (kept = el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, ...init }))));
+      return kept;
+    };
+    expect(press(total, { button: 1 })).toBe(true); // not held: the link covers the row
+    scrollTo(box, 2);
+    expect(press(total, { button: 1 })).toBe(false);
+    expect(press(total, { shiftKey: true })).toBe(false);
+    // A plain press selects and drags as ever, and so does the right button.
+    expect(press(total, {})).toBe(true);
+    expect(press(total, { button: 2 })).toBe(true);
+    expect(press(total, { button: 1, altKey: true })).toBe(true);
+    expect(press(link, { button: 1 })).toBe(true);
+    expect(press(button, { shiftKey: true })).toBe(true);
+    // Text already selected is still extended with Shift.
+    vi.stubGlobal('getSelection', () => ({ toString: () => '100' }));
+    expect(press(total, { shiftKey: true })).toBe(true);
+    expect(press(total, { button: 1 })).toBe(false);
+  });
+
+  it('opens the tab on a middle click while text is selected somewhere on the page', () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    const { box, total, link } = mount();
+    scrollTo(box, 2);
+    vi.stubGlobal('getSelection', () => ({ toString: () => '100' }));
+    act(() => void total.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })));
+    expect(open).toHaveBeenCalledExactlyOnceWith(link.href, '_blank', 'noopener');
+  });
+
+  it('leaves every press alone in a table without a row link', () => {
+    const { box, total } = mount(false);
+    scrollTo(box, 2);
+    let kept = false;
+    act(() => void (kept = total.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }))));
+    expect(kept).toBe(true);
   });
 
   it('adds no click of its own at the start, or to a table without a row link', () => {
@@ -114,5 +183,56 @@ describe('a mounted table', () => {
     byKeyboard = true;
     act(() => link.focus());
     expect(moved).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+  });
+
+  it('leaves every kind of control alone, and still opens from plain cells inside the tab stop', () => {
+    const { box, total } = mount();
+    scrollTo(box, 2);
+    const cell = total.closest('td')!;
+    for (const html of [
+      '<details><summary>s</summary></details>', '<span role="button">b</span>', '<span role="checkbox">c</span>',
+      '<span role="menuitem">m</span>', '<div contenteditable="true">e</div>', '<span tabindex="-1">t</span>',
+      '<input type="checkbox">', '<select><option>o</option></select>', '<textarea></textarea>', '<label>l</label>',
+    ]) {
+      const holder = cell.appendChild(document.createElement('div'));
+      holder.innerHTML = html;
+      const inner = holder.firstElementChild!;
+      // The control itself; for details, the summary inside it.
+      click(inner.matches('details') ? inner.firstElementChild! : inner);
+      expect(opened, html).not.toHaveBeenCalled();
+    }
+    // The box around the table has a tabindex of its own, which is not a control in the row.
+    expect(box.getAttribute('tabindex')).toBe('0');
+    click(total);
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the tab stop while the box has the focus and the table stops scrolling, then drops it', () => {
+    const { box } = mount();
+    act(() => box.focus());
+    wide = 300;
+    scrollTo(box, 0);
+    expect(box.getAttribute('tabindex')).toBe('0');
+    expect(box.getAttribute('role')).toBe('region');
+    act(() => box.blur());
+    expect(box.hasAttribute('tabindex')).toBe(false);
+    expect(box.hasAttribute('role')).toBe(false);
+  });
+
+  it('keeps the tab stop when only the window loses the focus', () => {
+    const { box } = mount();
+    act(() => box.focus());
+    wide = 300;
+    scrollTo(box, 0);
+    // A switch to another window reports a blur while the box stays the focused element.
+    act(() => void box.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(box.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('adds no tab stop for focus on something inside a table that fits', () => {
+    wide = 300;
+    const { box, link } = mount();
+    act(() => link.focus());
+    expect(box.hasAttribute('tabindex')).toBe(false);
   });
 });

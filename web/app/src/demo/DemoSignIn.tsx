@@ -8,7 +8,9 @@ import { onlineDemo } from '../lib/live';
 import { forgetVisit } from '../records/planData';
 import { Alert, Button, Stack, TextField } from '../ui';
 import { demoSession, demoSignIn, type SignInError } from './api';
+import { BusyLine } from './BusyLine';
 import { DemoNotice } from './DemoNotice';
+import { tellOtherTabs } from './visit';
 
 /** The judges' sign-in page (ADR-0141). Renders nothing in every other build. */
 export function DemoSignIn({ brand }: { brand: ReactNode }) {
@@ -16,6 +18,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
   const enabled = onlineDemo();
   const [ready, setReady] = useState(false); // until then the form cannot be sent, so never natively
   const field = useRef<HTMLInputElement>(null);
+  const wanted = useRef(false); // the way to the passcode was taken while the field was still off
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SignInError | null>(null);
   useEffect(() => {
@@ -23,18 +26,23 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     const abort = new AbortController();
     void demoSession(abort.signal).then((s) => {
       if (abort.signal.aborted) return;
-      if (s?.signedIn) window.location.replace('/chat/');
-      else if (s?.ended) setError('ended');
-      else {
-        if (!s) setError('generic');
-        setReady(true);
-      }
+      if (!s || s === 'busy') setError(s ?? 'generic');
+      else if (s.signedIn) return window.location.replace('/chat/');
+      else if (s.ended) return setError('ended');
+      setReady(true);
     });
     return () => abort.abort();
   }, [enabled]);
   useEffect(() => {
-    if (error === 'ended') forgetVisit();
+    if (error !== 'ended') return;
+    forgetVisit();
+    const title = document.getElementById('auth-title'); // the page is another one now: a screen reader and the keyboard start at its title
+    if (title) title.tabIndex = -1;
+    title?.focus();
   }, [error]);
+  useEffect(() => {
+    if (ready && wanted.current) field.current?.focus({ preventScroll: true });
+  }, [ready]);
   if (!enabled) return null;
   if (error === 'ended') {
     return (
@@ -51,6 +59,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     e.preventDefault();
     field.current?.scrollIntoView({ block: 'center' });
     field.current?.focus({ preventScroll: true });
+    wanted.current = !ready;
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -59,10 +68,13 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
     setBusy(true);
     setError(null);
     const failed = await demoSignIn(passcode);
-    if (!failed) {
-      forgetVisit(); // what somebody typed in this tab before a session that ran out is not for the next person
-      return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
+    if (!failed || failed === 'generic') {
+      // Another visit begins, or may have begun when the answer was lost: what somebody left in this tab, or in another one
+      // after a session that ran out, is not for the next person.
+      forgetVisit();
+      tellOtherTabs();
     }
+    if (!failed) return window.location.replace('/chat/'); // so Back never shows this page with the passcode in it
     setError(failed);
     setBusy(false);
   }
@@ -73,6 +85,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
       <p className={auth.intro}>
         <a href="#demo-passcode" onClick={toPasscode}>{t('signIn.toPasscode')}</a>
       </p>
+      <BusyLine />
       <form className={auth.form} method="post" action="/demo/" onSubmit={(e) => void submit(e)}>
         <Stack gap={2}>
           <DemoNotice agree />

@@ -52,6 +52,9 @@ const ICONS: Readonly<Record<string, IconName>> = {
   approvals: 'statusWaiting',
   reminders: 'receipt',
   ask: 'chat',
+  accountant: 'receipt',
+  tools: 'settings',
+  search: 'search',
   notifications: 'bell',
   sampleDocuments: 'receipt',
   files: 'sheet',
@@ -81,6 +84,9 @@ function useDemoSections() {
   const reminders = useTranslations('practiceReminders');
   const ask = useTranslations('practiceAsk');
   const users = useTranslations('settingsUsers');
+  const accountant = useTranslations('demoAccountant');
+  const tools = useTranslations('demoTools');
+  const search = useTranslations('demoSearch');
   const notifications = useTranslations('demoNotifications');
   const documents = useTranslations('demoDocuments');
   const files = useTranslations('demoFiles');
@@ -94,6 +100,9 @@ function useDemoSections() {
     departments: { href: `/departments/${fixtureHomes[0]!.id}/` },
     reminders: { label: reminders('title') },
     ask: { label: ask('nav') },
+    accountant: { label: accountant('title') },
+    tools: { label: tools('title') },
+    search: { label: search('title') },
     notifications: { label: notifications('title') },
     documents: { id: 'sampleDocuments', label: documents('title') }, // settings/documents has the id `documents`
     files: { label: files('title') },

@@ -18,6 +18,7 @@ import { usesDrawer, usesRail } from '../../lib/viewport';
 import { dockShown, keyboardOpen } from '../../lib/dock';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import { demoPageOf } from '../../lib/demoPages';
 import styles from './Shell.module.css';
 
 /**
@@ -28,6 +29,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
   const demo = demoNotice !== undefined;
   const t = useTranslations('shell');
   const bell = useTranslations('demoNotifications');
+  const ask = useTranslations('practiceAsk');
   const pathname = usePathname() ?? '';
   const { session, switchFailed, dismissError, retry } = useSession();
   const [drawer, setDrawer] = useState(false);
@@ -40,6 +42,8 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
   const navWrap = useRef<HTMLDivElement>(null);
   const navInner = useRef<HTMLDivElement>(null);
   const onChat = pathname.startsWith('/chat');
+  // On the pages of the practice company the dock asks about its figures; elsewhere it opens the interview.
+  const askFigures = demo && demoPageOf(pathname)?.group === 'practice';
   const reportInlineAsk = useCallback((inView: boolean) => setInlineAsk(inView), []);
 
   useEffect(() => {
@@ -239,13 +243,13 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
         </div>
         {onChat ? null : (
           <nav
-            aria-label={t('dock.label')}
+            aria-label={askFigures ? ask('title') : t('dock.label')}
             className={styles.dock}
             data-hidden={dockShown({ onChat, keyboard, inlineAskInView: inlineAsk }) ? undefined : 'true'}
             inert={drawer || keyboard || inlineAsk}
           >
-            <Link href="/chat/" className={styles.dockLink}>
-              <span>{t.rich('dock.ask', { brand: (c) => <bdi>{c}</bdi> })}</span>
+            <Link href={askFigures ? '/ask/' : '/chat/'} className={styles.dockLink}>
+              <span>{askFigures ? ask('title') : t.rich('dock.ask', { brand: (c) => <bdi>{c}</bdi> })}</span>
             </Link>
           </nav>
         )}

@@ -28,10 +28,13 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
   const [second, setSecond] = useState(false); // another question was asked while one is being worked out
   const [all, setAll] = useState(false);
   const [shown, setShown] = useState<Shown>(null);
+  const [heard, setHeard] = useState(''); // the title of an answer that came while the visitor was elsewhere, for a screen reader
   const last = useRef<{ request: AskRequest; asked: string | null } | null>(null);
   const running = useRef<AbortController | null>(null);
   const turn = useRef(0); // a new answer starts with its first rows
   const title = useRef<HTMLHeadingElement>(null);
+  const head = useRef<HTMLHeadingElement>(null);
+  const from = useRef<Element | null>(null); // where the visitor was when they asked, until they type again
 
   const reportInlineAsk = useContext(InlineAskContext);
 
@@ -42,7 +45,13 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     return () => reportInlineAsk(false);
   }, [reportInlineAsk]);
   useEffect(() => {
-    if (shown?.kind === 'ready') title.current?.focus(); // the answer stands above the buttons that asked for it
+    if (!shown) return;
+    const at = document.activeElement;
+    const lost = !at || at === document.body; // the button that asked went away with what was there before
+    // The answer stands above what asked for it, so it takes the reading place of somebody who still waits there. Who has moved on keeps theirs.
+    if (shown.kind === 'ready' && (lost || at === from.current)) title.current?.focus();
+    else if (shown.kind === 'ready') setHeard(title.current?.textContent ?? '');
+    else if (lost) head.current?.focus();
   }, [shown]);
 
   const ask = async (request: AskRequest, asked: string | null = null) => {
@@ -50,6 +59,8 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     const abort = new AbortController();
     running.current = abort;
     last.current = { request, asked };
+    from.current = document.activeElement;
+    setHeard('');
     setWorking(true);
     setEmpty(false);
     const answer = await sendQuestion(request, locale, abort.signal);
@@ -101,7 +112,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
   return (
     <section className={styles.panel} aria-labelledby="practice-ask">
       <header className={styles.head}>
-        <Heading id="practice-ask" className={Heading === 'h1' ? styles.title : styles.heading}>
+        <Heading id="practice-ask" ref={head} tabIndex={-1} className={Heading === 'h1' ? styles.title : styles.heading}>
           {t('title')}
         </Heading>
         <p className={styles.intro}>{t('intro')}</p>
@@ -120,6 +131,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
           className={styles.box}
           onChange={(e) => {
             setText(e.target.value);
+            from.current = null;
             setEmpty(false);
           }}
         />
@@ -129,12 +141,12 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
           {t('send')}
         </Button>
       </form>
-      <p role="status" className={styles.status}>
+      <p role="status" className={working ? styles.status : styles.heard}>
         {working ? (
           <>
             <Spinner decorative /> {t('working')} {second ? t('oneAtATime') : null}
           </>
-        ) : null}
+        ) : heard}
       </p>
       {shown?.kind === 'ready' ? <AskAnswer key={shown.turn} asked={shown.asked} reply={shown.data} titleRef={title} heading={Sub} onAsk={(r) => void ask(r)} /> : null}
       {shown?.kind === 'refusal' ? refusal(shown.answer) : null}

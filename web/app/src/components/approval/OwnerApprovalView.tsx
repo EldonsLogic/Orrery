@@ -26,6 +26,8 @@ type Props = {
   initialChoice?: DecisionKey | null;
   /** Where each line came from; null when the host could not say, absent when it has no such list. */
   origins?: Origins | null;
+  /** What the owner can do now with a plan that cannot go live yet, said right after that sentence. */
+  draftNote?: string;
   /** What the plan lacks for the owner's kind of business: read after the summary and before the decision. */
   beforePlan?: ReactNode;
   /** What the host says about its list of covered items. */
@@ -63,7 +65,7 @@ export function OwnerApprovalView(props: Props) {
   return <ApprovalScreen key={JSON.stringify([v.tenantId, v.blueprintId, v.blueprintDigest, v.quoteDigest])} {...props} />;
 }
 
-function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan, coverageNote, stepUp, approved }: Props) {
+function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, beforePlan, coverageNote, stepUp, approved }: Props) {
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
   const to = useTranslations('planOrigins');
@@ -105,6 +107,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const undecided = !settled && !isApproved;
   const mine = status.kind === 'done' || view.blockers.some((b) => b.key === 'already_decided');
   const mayDecide = status.kind !== 'done' && view.decisions.some((d) => d.allowed);
+  const canDraft = !!draftNote && undecided && !stale && status.kind !== 'done' && view.decisions.some((d) => d.key === 'approve' && d.allowed);
   const closed = settled !== null && !mayDecide;
   const next = isApproved && !mayDecide ? approved : null; // a second owner may still decide on an approved plan
   const [sent, setSent] = useState<DecisionKey | null>(null); // the choice on the form may move on after a refusal
@@ -364,7 +367,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   };
   const gaps = (s: GapsSection) => (
     <>
-      {s.blocksProductionKey ? <Alert tone="warning" role="note" title={notLive(s, !undecided)} /> : null}
+      {s.blocksProductionKey ? <Alert tone="warning" role="note" title={notLive(s, !undecided)}>{canDraft ? <p>{draftNote}</p> : null}</Alert> : null}
       {coverageNote ? <p className={styles.text}>{coverageNote}</p> : null}
       <p className={styles.text}>{gapCounts(s)}</p>
       {s.noneKey ? <p className={styles.muted}>{say(s.noneKey)}</p> : null}
@@ -405,7 +408,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     s.id === 'summary' ? tally(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
       : s.id === 'cost' ? ('plannedKey' in s ? say(s.plannedKey) : priced(s))
       : s.id === 'simulation' ? <>{say(s.introKey)}<p className={styles.muted}>{say(s.noticeKey)}</p></>
-      : <>{gapCounts(s)}{[notLive(s, true), missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
+      : <>{gapCounts(s)}{[notLive(s, true), s.blocksProductionKey && canDraft ? draftNote : null, missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
   const whole = view.sections.find((s): s is SummarySection => s.id === 'summary');
   const company = whole?.company;
   const parts = [...view.sections].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));

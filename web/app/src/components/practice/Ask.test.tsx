@@ -183,6 +183,66 @@ describe('what is sent', () => {
     expect([again.disabled, again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([false, 'true', true]);
   });
 
+  it('gives the answer the reading place only when the visitor has not moved on', async () => {
+    let open: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => (open = r))));
+    await mount();
+    const box = () => host.querySelector('input')!;
+    const answered = async () => {
+      await act(async () => open(new Response(JSON.stringify(fixture.sales))));
+      await settle();
+    };
+    box().focus();
+    await ask('sales this month'); // sent with Enter: the box still has the focus and nothing more is typed
+    await answered();
+    expect(document.activeElement).toBe(card().querySelector('h2'));
+    expect(host.querySelector('[role="status"]')!.textContent).toBe(''); // the reading place says it already
+
+    box().focus();
+    await ask('sales this month');
+    await type('who owes us'); // the next question is on its way
+    await answered();
+    expect([document.activeElement === box(), box().value]).toEqual([true, 'who owes us']);
+    const said = () => host.querySelector('[role="status"]')!.textContent;
+    expect(said()).toBe(card().querySelector('h2')!.textContent); // who types on is not moved, and still hears that it is here
+
+    const send = button(messages.en.practiceAsk.send);
+    send.focus();
+    await act(async () => send.click());
+    expect(said()).toContain(messages.en.practiceAsk.working);
+    expect(said()).not.toContain(card().querySelector('h2')!.textContent); // gone with the next question
+    box().focus(); // went to the box, no key yet
+    await answered();
+    expect([document.activeElement === box(), said()]).toEqual([true, card().querySelector('h2')!.textContent]);
+
+    await ask('sales this month'); // and the title of this one is not read twice
+    await answered();
+    expect([document.activeElement === card().querySelector('h2'), said()]).toEqual([true, '']);
+  });
+
+  it.each([
+    [429, { error: { code: 'daily_limit' } }, 'dailyLimit'],
+    [409, { error: { code: 'not_approved' } }, 'notApproved'],
+  ] as const)('keeps a reading place when "Try again" ends in an answer without that button (%s)', async (status, body, words) => {
+    serve(500, {});
+    await mount();
+    await ask('sales');
+    const again = button(messages.en.practiceAsk.retry);
+    again.focus();
+    serve(status, body);
+    await act(async () => again.click());
+    await settle();
+    expect(host.textContent).toContain(messages.en.practiceAsk[words]);
+    expect(again.isConnected).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('h1'));
+
+    host.querySelector('input')!.focus(); // somebody who went on typing keeps the box
+    serve(200, fixture.sales);
+    await type('sales');
+    await press(messages.en.practiceAsk.send);
+    expect(host.querySelector('[data-figure]')).not.toBeNull();
+  });
+
   it('shows six questions first and all of them on request', async () => {
     serve(200, fixture.sales);
     await mount();
@@ -566,9 +626,10 @@ describe('what the page says of itself', () => {
 
   // jsdom draws nothing, so the two rules of the sheet are read here; both were seen in a browser too.
   const sheet = readFileSync(join(__dirname, 'Ask.module.css'), 'utf8');
-  it('keeps an empty status line where a screen reader listens', () => {
-    expect(sheet).toMatch(/\.status:empty \{[^}]*clip-path/);
-    expect(sheet.match(/\.status:empty \{[^}]*\}/)![0]).not.toMatch(/display:\s*none|visibility/);
+  it('keeps a status line without words to see where a screen reader listens, on this page and on the reminders', () => {
+    const rule = sheet.match(/\.status:empty,\s*\.heard \{[^}]*\}/)?.[0]; // ReminderCard.tsx has the first of the two
+    expect(rule).toMatch(/position: absolute;[^}]*clip-path/);
+    expect(rule).not.toMatch(/display:\s*none|visibility/);
   });
   it('draws no frame around a title that only gets the reading place', () => {
     expect(sheet).toMatch(/\.panel \[tabindex='-1'\]:focus-visible \{\s*outline: none;/);

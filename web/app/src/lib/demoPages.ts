@@ -10,7 +10,7 @@ export const DEMO_PAGES = list as ReadonlyArray<DemoPage>;
 
 /** The pages that say themselves that their data is made up and stays here (`*`: any one part of an address). onceSaid.test.tsx opens every page and compares. */
 export const SAYS_ITSELF: ReadonlyArray<string> = [
-  'practice', 'home', 'reports', 'departments/*', 'records',
+  'practice', 'home', 'reports', 'departments/*', 'records', 'ask', 'search',
   'documents', 'files', 'inbox', 'connections', 'crm', 'crm/leads', 'marketing', 'marketing/consent', 'marketing/segments', 'marketing/email', 'marketing/email/*',
   'projects', 'manufacturing', 'manufacturing/boms', 'payroll', 'payroll/runs/*/payslips/*', 'settings/users',
   'console/components', 'console/packs', 'console/controls',

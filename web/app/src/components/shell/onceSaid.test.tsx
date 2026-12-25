@@ -9,7 +9,9 @@ import { DemoArea } from '../../demo/DemoArea';
 import { messages, type Locale } from '../../i18n';
 import { demoPageOf, SAYS_ITSELF, saysItself } from '../../lib/demoPages';
 import figures from '../../home/practiceParts.fixture.json';
+import tools from '../../practice-tools/answers.fixture.json';
 import { fixtureData } from '../../records/fixture/rows';
+import reminders from '../practice/ReminderCard.fixture.json';
 import built from '../practice/fixture.json';
 import { Providers } from '../Providers';
 
@@ -30,7 +32,8 @@ const records = {
 };
 const NAME = { en: 'Al Noor Trading', ar: 'النور للتجارة' };
 const ANSWERS: Record<string, unknown> = {
-  session: { signedIn: true }, company: { company: NAME }, practice: { ...built, held: built.held.map((h) => ({ ...h, against: null })), vatRegistered: true, approved: [] }, figures: figures.after, records,
+  session: { signedIn: true }, company: { company: NAME }, practice: { ...built, held: built.held.map((h) => ({ ...h, against: null })), vatRegistered: true, approved: [] }, figures: figures.after, records, reminders: reminders.none_late,
+  tools: tools.tools, accountant: tools.accountant, search: tools.search.owner,
 };
 let root: Root | null = null;
 let refused = false; // the service has no approved plan of this visitor
@@ -89,7 +92,7 @@ type Words = (typeof messages)['en'];
 /** The line of each page that says it, by the address in SAYS_ITSELF. */
 const OWN: Record<string, (m: Words) => string> = {
   practice: (m) => m.practice.intro, home: (m) => m.practiceHome.line, reports: (m) => m.practiceHome.line, 'departments/*': (m) => m.practiceHome.line, records: (m) => m.records.plan.intro,
-
+  ask: (m) => m.practiceAsk.intro, search: (m) => m.demoSearch.intro,
   documents: (m) => m.demoDocuments.intro, files: (m) => m.demoFiles.intro, inbox: (m) => m.inbox.sampleNotice, connections: (m) => m.demoConnections.intro,
   crm: (m) => m.crm.sampleNotice, 'crm/leads': (m) => m.crm.sampleNotice, marketing: (m) => m.marketing.sampleNotice, 'marketing/consent': (m) => m.marketing.sampleNotice, 'marketing/segments': (m) => m.marketing.sampleNotice,
   'marketing/email': (m) => m.emailBuilder.sampleNotice, 'marketing/email/*': (m) => m.emailBuilder.sampleNotice, projects: (m) => m.projects.sampleNotice,

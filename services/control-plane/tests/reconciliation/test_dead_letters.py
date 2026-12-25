@@ -8,6 +8,8 @@ import pytest
 from test_outbox_checks import (  # noqa: E402
     NIGHT_0200, ROOT, SERVICE, T1, T2, TIMES, Refused, Sink, checks, dead, ev, evstream, outbox, relay, store_with)
 
+from auditstore import FakeAuditStore  # noqa: E402
+
 HELD = {"EVS-ENV-002", "EVS-CAUSE-001", "EVS-READ-001", "EVS-SEQ-002", "EVS-SEQ-003", "EVS-TENANT-003",
         "EVS-TYPE-002", "EVS-CLASS-001"}
 CONTEXT = evstream.Context(tenant_id=T1, actor_kind="user", actor_id="u_1", service="mappings", correlation_id="c1")
@@ -86,3 +88,143 @@ def test_what_the_reference_store_refuses_for_good_is_a_dead_letter(code, change
     store = store_with(event)
     relay(store, events, TIMES)
     assert [r["reason"] for r in dead(store)] == [code]
+
+
+# --- F2, F3: a person releases or drops one ------------------------------------------------------------------
+class Entries(list):
+    def __call__(self, entry):
+        self.append(entry)
+
+
+def letter(*later, code="EVS-DATA-001"):
+    """A store whose event a1 is refused for good, or held under another code; the relay has done all it can."""
+    store, sink = store_with(ev("a1"), ev("a2"), *later), Sink(a1=Refused(code))
+    relay(store, sink, TIMES)
+    return store, sink
+
+
+def ready(act):
+    """A store on which person staff_8 may do `act` with event a1."""
+    store, _ = letter(ev("b1", "r2"))
+    if act == "drop":
+        store.ask_drop("a1", "staff_7", Entries())
+    return store
+
+
+ACTS = ["requeue", "ask_drop", "drop"]
+
+
+def test_a_release_names_the_person_in_an_entry_and_keeps_the_place():
+    store, sink = letter()
+    entries, sink.bad = Entries(), {}
+    store.requeue("a1", "staff_7", entries)
+    assert entries == [{"action": "outbox.event_released", "tenant_id": T1, "service": SERVICE, "event_id": "a1",
+                        "person_id": "staff_7", "reason": "EVS-DATA-001", "asked_by": None, "at": 100}]
+    relay(store, sink)
+    assert sink.got == ["a1", "a2"]
+
+
+def test_dropping_takes_two_people_and_an_entry_each_and_lets_the_record_go_on():
+    store, sink = letter()
+    entries, log = Entries(), FakeAuditStore()
+
+    def audit(entry):
+        entries(entry)
+        log.append(entry["tenant_id"], entry)
+    with pytest.raises(ValueError):
+        store.drop("a1", "staff_8", audit)  # nobody has asked for it
+    store.ask_drop("a1", "staff_7", audit)
+    relay(store, sink)
+    assert sink.got == [] and len(dead(store)) == 1, "asked for is not dropped"
+    for act, person in ((store.drop, "staff_7"), (store.ask_drop, "staff_8")):
+        with pytest.raises(ValueError):
+            act("a1", person, audit)
+    store.drop("a1", "staff_8", audit)
+    assert [(e["action"], e["person_id"], e["asked_by"]) for e in entries] == [
+        ("outbox.drop_asked", "staff_7", None), ("outbox.event_dropped", "staff_8", "staff_7")]
+    assert log.verify(T1) == 2 and "example-payload-value" not in repr(entries)
+    relay(store, sink)
+    assert sink.got == ["a2"] and store.report() == []
+    [row] = [r for r in store.outbox if r["status"] == outbox.DROPPED]
+    assert (row["event"]["event_id"], row["drop_asked_by"], row["dropped_by"]) == ("a1", "staff_7", "staff_8")
+    for act in ACTS:
+        with pytest.raises(ValueError):
+            getattr(store, act)("a1", "staff_9", audit)
+    with pytest.raises(ValueError), store.transaction() as tx:
+        tx.emit(ev("a1"))  # the row stays, so its id is never used again
+
+
+def test_a_release_ends_the_wish_to_drop():
+    store, sink = letter()
+    store.ask_drop("a1", "staff_7", Entries())
+    store.requeue("a1", "staff_8", Entries())
+    relay(store, sink, TIMES)
+    with pytest.raises(ValueError):
+        store.drop("a1", "staff_8", Entries())
+
+
+@pytest.mark.parametrize("act", ACTS)
+def test_without_its_entry_nothing_is_released_or_dropped(act):
+    store = ready(act)
+    before = repr(store.outbox)
+
+    def down(entry):
+        raise OSError
+    with pytest.raises(OSError):
+        getattr(store, act)("a1", "staff_8", down)
+    with pytest.raises(TypeError):
+        getattr(store, act)("a1", "staff_8")  # person and entry are not optional
+    assert repr(store.outbox) == before
+    getattr(store, act)("a1", "staff_8", Entries())  # and the outbox is free again
+    assert repr(store.outbox) != before
+
+
+NO_PERSON = [None, "", 7, "a" * 129, "Sara Example", "sara@example.com", "staff_7\n", "staff\u200b7"]
+
+
+@pytest.mark.parametrize("person", NO_PERSON)
+@pytest.mark.parametrize("act", ACTS)
+def test_an_act_needs_the_id_of_a_person_never_a_name_or_an_address(act, person):
+    store = ready(act)
+    before, entries = repr(store.outbox), Entries()
+    with pytest.raises(ValueError):
+        getattr(store, act)("a1", person, entries)
+    assert repr(store.outbox) == before and entries == []
+
+
+def test_an_event_that_waits_for_a_dropped_cause_can_be_dropped_too_and_no_other_waiting_one():
+    store, sink = letter(code="EVS-CAUSE-001")
+    with pytest.raises(ValueError):
+        store.requeue("a1", "staff_7", Entries())  # it is sent again by itself
+    store.ask_drop("a1", "staff_7", Entries())
+    sink.bad = {"a1": Refused("EVS-ENV-002")}
+    relay(store, sink)
+    with pytest.raises(ValueError):
+        store.drop("a1", "staff_8", Entries())  # asked for under another reason than it waits for now
+    sink.bad = {"a1": Refused("EVS-CAUSE-001")}
+    relay(store, sink)
+    store.ask_drop("a1", "staff_7", Entries())
+    store.drop("a1", "staff_8", Entries())
+    relay(store, sink)
+    assert sink.got == ["a2"] and store.report() == []
+    for code in ("EVS-ENV-002", "EVS-DATA-001"):  # a fault of the store, and a refusal that has tries left
+        waits = store_with(ev("a1"))
+        relay(waits, Sink(a1=Refused(code)))
+        with pytest.raises(ValueError):
+            waits.ask_drop("a1", "staff_7", Entries())
+
+
+@pytest.mark.parametrize("act", ACTS)
+def test_nothing_is_released_or_dropped_while_events_are_sent(act):
+    store, refused = ready(act), []
+
+    class Slow(Sink):
+        def append(self, event):
+            with pytest.raises(outbox.OutboxBusy):
+                getattr(store, act)("a1", "staff_8", Entries())
+            refused.append(event["event_id"])
+            return super().append(event)
+    with store.transaction() as tx:
+        tx.emit(ev("c1", "r3"))
+    relay(store, Slow())
+    assert refused == ["c1"] and len(dead(store)) == 1

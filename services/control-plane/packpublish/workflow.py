@@ -38,6 +38,7 @@ class Draft:
     version: str
     base_version: str
     base_digest: str
+    base_files: dict  # path -> the exact bytes the changes are counted from
     files: dict  # path -> exact stored bytes
     changes: tuple  # the field-level diff against the base, each classed statutory or product_choice
     diff_digest: str
@@ -122,23 +123,15 @@ class PackPublisher:
     @_closed
     def draft(self, *, base_files: dict, edits: list, evidence_refs: list, new_version: str,
               change_kind: str = "scheduled", review_ref: str | None = None) -> Draft:
-        base = canon.parse_files(base_files)
-        ident = {k: base["pack.json"].get(k) for k in ("packId", "countryCode", "componentId", "version")}
-        _check(all(isinstance(v, str) for v in ident.values()), "PP-002")
-        _check(canon.semver(new_version) > canon.semver(ident["version"]), "PP-021")
-        _check(change_kind in ("scheduled", "urgent") and (review_ref is not None) == (change_kind == "urgent"), "PP-022")
-        _check(review_ref is None or (isinstance(review_ref, str) and REF_RE.match(review_ref)), "PP-022")
-        refs = self._evidence(evidence_refs)
-        new = copy.deepcopy(base)
+        canon.semver(new_version)  # refused before it goes into the files; `_build` checks everything else
+        new = canon.parse_files(base_files)
         for e in edits:
             canon.apply_edit(new, e)
         for f in ("pack.json", "manifest.json"):
             if "version" in new[f] or f == "pack.json":
                 new[f]["version"] = new_version
         files = {p: canonical(v) + b"\n" for p, v in new.items()}
-        country = ident["countryCode"]
-        changes = canon.diff(base, canon.parse_files(files), self.paths.get(country, frozenset()))
-        return self._build(country, ident, new_version, base_files, files, tuple(changes), change_kind, review_ref, refs)
+        return self._build(dict(base_files), files, new_version, change_kind, review_ref, evidence_refs)
 
     def _evidence(self, refs) -> tuple:
         ok = isinstance(refs, list) and refs and all(
@@ -147,29 +140,41 @@ class PackPublisher:
         _check(ok and len({canonical(r) for r in refs}) == len(refs), "PP-001")
         return tuple(sorted((dict(r) for r in refs), key=lambda r: r["id"]))
 
-    def _build(self, country, ident, version, base_files, files, changes, kind, review_ref, refs) -> Draft:
-        cd = canon.content_digest(country, ident["packId"], version, files)
-        dd = digest(canonical(list(changes)))
-        stmt = digest(canonical({"packId": ident["packId"], "version": version, "contentDigest": cd,
-                                 "diffDigest": dd, "changeKind": kind}))
-        base_cd = canon.content_digest(country, ident["packId"], ident["version"], base_files)
-        return Draft(country, ident["packId"], ident["componentId"], version, ident["version"], base_cd, files,
+    def _build(self, base_files, files, version, kind, review_ref, evidence_refs) -> Draft:
+        """The only way to a draft, for `draft` and for each recheck. Every rule about a draft is here, and everything
+        that can be computed from the two sets of bytes is computed."""
+        base, new = canon.parse_files(base_files), canon.parse_files(files)
+        ident = {k: base["pack.json"].get(k) for k in ("packId", "countryCode", "componentId", "version")}
+        _check(all(isinstance(v, str) for v in ident.values()), "PP-002")
+        _check(canon.semver(version) > canon.semver(ident["version"]), "PP-021")
+        _check(kind in ("scheduled", "urgent") and (review_ref is not None) == (kind == "urgent"), "PP-022")
+        _check(review_ref is None or (isinstance(review_ref, str) and REF_RE.match(review_ref)), "PP-022")
+        refs = self._evidence(evidence_refs)
+        # one form only, so no reader finds another value in the same bytes
+        _check(set(new) == set(base) and all(files[f] == canonical(v) + b"\n" for f, v in new.items()), "PP-002")
+        for f in ("pack.json", "manifest.json"):
+            want = {k: base[f][k] for k in canon.IDENTITY if k in base[f]}
+            if "version" in want or f == "pack.json":
+                want["version"] = version
+            _check({k: new[f][k] for k in canon.IDENTITY if k in new[f]} == want, "PP-002")
+        country, pack_id = ident["countryCode"], ident["packId"]
+        changes = tuple(canon.diff(base, new, self.paths.get(country, frozenset())))
+        cd, dd = canon.content_digest(country, pack_id, version, files), digest(canonical(list(changes)))
+        stmt = digest(canonical({"packId": pack_id, "version": version, "contentDigest": cd, "diffDigest": dd,
+                                 "changeKind": kind}))
+        base_cd = canon.content_digest(country, pack_id, ident["version"], base_files)
+        return Draft(country, pack_id, ident["componentId"], version, ident["version"], base_cd, base_files, files,
                      changes, dd, cd, kind, review_ref, refs, stmt)
 
     def _recheck_draft(self, d: Draft) -> None:
-        """Rebuild every digest from the bytes; a draft changed after it was made is refused."""
+        """Make the draft again from its bytes, with every rule of `draft`. Anything else than the same draft is refused:
+        one that was changed, one that was put together by hand, or one whose product choices are listed otherwise now."""
         try:
-            parsed = canon.parse_files(d.files)
-            ok = (canon.content_digest(d.country, d.pack_id, d.version, d.files) == d.content_digest
-                  and digest(canonical(list(d.changes))) == d.diff_digest
-                  and parsed["pack.json"].get("version") == d.version and parsed["pack.json"].get("packId") == d.pack_id
-                  and parsed["pack.json"].get("countryCode") == d.country
-                  and parsed["pack.json"].get("componentId") == d.component_id)
-            stmt = digest(canonical({"packId": d.pack_id, "version": d.version, "contentDigest": d.content_digest,
-                                     "diffDigest": d.diff_digest, "changeKind": d.change_kind}))
-        except PublishError:
+            again = self._build(d.base_files, d.files, d.version, d.change_kind, d.review_ref, list(d.evidence_refs))
+            same = type(d) is Draft and again == d and digest(canonical(list(d.changes))) == again.diff_digest
+        except Exception:
             raise PublishError("PP-020") from None
-        _check(ok and stmt == d.statement_digest and d.country in ("SA", "AE", "EG", "QA"), "PP-020")
+        _check(same and d.country in ("SA", "AE", "EG", "QA"), "PP-020")
 
     # 2. sign-off --------------------------------------------------------------------------------------------
     @_closed

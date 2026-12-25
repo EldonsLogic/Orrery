@@ -30,6 +30,8 @@ One version has one spelling: `packpublish/canon.py` and `pinregistry.py` take t
 
 The version pattern in `contracts/country-pack-common.schema.json` writes `[0-9]` in place of `\d` (same meaning, inside 0.5.2).
 
+A recheck of a draft trusts nothing: `packpublish/workflow.py` makes the draft again from its two sets of bytes with every rule of `draft`, before each sign-off and before the publish. A draft that somebody put together by hand is refused (`PP-020`) when `draft` would not have made it, at a market's first publication too. Tests: `tests/packpublish/test_draft_recheck.py`.
+
 ## Tokens or cost
 Unknown.
 

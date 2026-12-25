@@ -197,10 +197,12 @@ class TestErp012FrappeAdapter(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertEqual(res["error"]["code"], "engine_unavailable")
         self.assertNotIn("frappe", json.dumps(res).lower())
-        # Must not persist half-provisioned site on fail-closed
+        # Must not persist half-provisioned site on fail-closed: no operation-store row. ERP-022: with no engine the
+        # site's own state cannot be read, so site_status is refused (retryable), never answered "not found".
+        self.assertIsNone(adapter.store.get_site("t_alpha"))
         status = adapter.call("site_status", _ctx("t_alpha"), {})
         self.assertFalse(status["ok"])
-        self.assertEqual(status["error"]["code"], "tenant_not_found")
+        self.assertEqual((status["error"]["code"], status["error"]["retryable"]), ("engine_unavailable", True))
 
     def test_make_frappe_harness_factory(self):
         h = make_frappe_harness()

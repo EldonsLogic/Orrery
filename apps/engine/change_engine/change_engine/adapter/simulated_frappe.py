@@ -24,6 +24,10 @@ class SimulatedPermissionError(PermissionError):
     """Equivalent to frappe.PermissionError for T36 and DocPerm checks."""
 
 
+class SimulatedIncorrectSitePath(RuntimeError):
+    """Equivalent to frappe.IncorrectSitePath: the site has no folder, so it does not exist (ERP-022)."""
+
+
 class SimulatedColumnDesc(dict):
     def __init__(self, name: str, type: str, default: Any = None, index: int = 0, unique: int = 0) -> None:
         super().__init__(name=name, type=type, default=default, index=int(bool(index)), unique=int(bool(unique)))
@@ -797,6 +801,7 @@ class SimulatedFrappeRuntime:
     """Thread/instance-local Frappe runtime simulator supporting multi-site isolation."""
 
     PermissionError = SimulatedPermissionError
+    IncorrectSitePath = SimulatedIncorrectSitePath
 
     def __init__(self) -> None:
         self.sites: dict[str, SimulatedSiteDB] = {}
@@ -806,8 +811,10 @@ class SimulatedFrappeRuntime:
 
     def current_site_db(self) -> SimulatedSiteDB:
         site_name = self.local.site
-        if not site_name or site_name not in self.sites:
+        if not site_name:
             raise RuntimeError(f"Unknown or unconnected site: {site_name}")
+        if site_name not in self.sites:  # as the engine: a site with no folder does not exist
+            raise SimulatedIncorrectSitePath(f"Unknown or unconnected site: {site_name}")
         return self.sites[site_name]
 
     def ensure_site(self, site_name: str) -> SimulatedSiteDB:
@@ -822,7 +829,7 @@ class SimulatedFrappeRuntime:
         if site:
             self.local.site = site
         if self.local.site not in self.sites:
-            raise RuntimeError(f"Site not initialized: {self.local.site}")
+            raise SimulatedIncorrectSitePath(f"Site not initialized: {self.local.site}")
 
     def destroy(self) -> None:
         self.local.site = None

@@ -13,8 +13,10 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -62,6 +64,12 @@ from change_engine.guarded_apply.workflow_engine import (
     execute_workflow_deployment,
 )
 from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
+
+_LOGGER = logging.getLogger(__name__)
+# ERP-022 #1052 item 5: the working folder a session changes to is one per process while the engine's binding is one
+# per thread, so the process runs one engine session at a time; a nested session of the same thread takes it again.
+_ENGINE_SESSION_LOCK = threading.RLock()
+_ENGINE_SESSION_WAIT_SECONDS = 30.0
 
 
 COUNTRY_DEFAULTS: dict[str, dict[str, str]] = {
@@ -807,10 +815,12 @@ class FrappeRuntimeBackend:
 
     @contextlib.contextmanager
     def _site_session(self, tenant_id: str, create_if_missing: bool = False) -> Iterator[tuple[Any, str]]:
-        import os
-
         site_name = self.site_resolver.resolve(tenant_id)
         f = self._acquire_frappe()
+        if hasattr(f, "init") and not hasattr(f, "ensure_site"):  # the real engine (the simulator has ensure_site)
+            with self._engine_site_session(f, site_name) as pair:
+                yield pair
+            return
 
         prev_site = self._safe_attr(f, "local", "site")
         prev_user = self._safe_attr(f, "session", "user")
@@ -843,6 +853,8 @@ class FrappeRuntimeBackend:
                         f.connect()
                 switched = True
 
+            if hasattr(f, "init") and self._safe_attr(f, "local", "site") != site_name:
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
             if self._safe_attr(f, "db", "sql") is None:
                 raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
 
@@ -851,11 +863,18 @@ class FrappeRuntimeBackend:
         except FrappeBackendError:
             raise
         except Exception as exc:
-            raise FrappeBackendError(
+            err = FrappeBackendError(
                 "engine_unavailable",
                 stage="execute" if yielded else "acquire",
                 side_effect_free=not yielded,
-            ) from exc
+            )
+            # ERP-022: only the engine's own "this site does not exist" (init raises it when the site has no
+            # site_config.json: no folder, or a folder whose file is missing, as after half a restore) is
+            # told apart; no detail goes into the response. Not limited to before the yield for the simulator: a failed
+            # init leaves it bound to that site, and its next session meets the missing site in the first query.
+            missing = getattr(f, "IncorrectSitePath", None)
+            err.site_missing = isinstance(missing, type) and isinstance(exc, missing)
+            raise err from exc
         finally:
             if switched:
                 try:
@@ -877,6 +896,117 @@ class FrappeRuntimeBackend:
                     os.chdir(prev_cwd)
                 except Exception:
                     pass
+
+    @contextlib.contextmanager
+    def _engine_site_session(self, f: Any, site_name: str) -> Iterator[tuple[Any, str]]:
+        """One engine session at a time per process (#1052 item 5); waiting too long is a retryable refusal."""
+        if not _ENGINE_SESSION_LOCK.acquire(timeout=_ENGINE_SESSION_WAIT_SECONDS):
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        try:
+            with self._engine_site_session_once(f, site_name) as pair:
+                yield pair
+        finally:
+            _ENGINE_SESSION_LOCK.release()
+
+    @contextlib.contextmanager
+    def _engine_site_session_once(self, f: Any, site_name: str) -> Iterator[tuple[Any, str]]:
+        """ERP-022, ADR-0157: one session on the real engine, which serves one site per process at a time.
+
+        The engine's `init` returns at once when the process is already initialised, and `connect(site)` only calls it,
+        so asking for site B in a process bound to A would run in A's database. Hence: a process another caller bound to
+        a different site is refused, never unbound (`destroy()` would close that caller's connection and drop its open
+        transaction); a process bound to this site is reused and not unbound, but it shares that caller's transaction (a
+        commit inside the block, such as `persist_site_state`'s, also commits the caller's open work, and a block that
+        fails leaves its writes in that transaction); an unbound one (or one left half-bound by a failed init) is cleared,
+        bound here and unbound again on every exit, so sessions for A and then B work, and a block that wrote without
+        committing is rolled back by that unbind. Before the yield three names must agree: the asked site's own
+        `db_name`, read fresh from its `site_config.json` and never from the binding being checked (a failed forced
+        `init` leaves the new site's name with the old site's config and connection), the bound config's `db_name`, and
+        the connected database; the query also opens the engine's lazy connection, so a lost connection is a refusal."""
+        bound = bool(self._safe_attr(f, "local", "initialised"))
+        if bound and self._safe_attr(f, "local", "site") != site_name:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        prev_cwd = os.getcwd()
+        sites_dir = os.path.abspath(self._sites_path or prev_cwd)  # the engine's own default is the working folder
+        changed_cwd = owned = yielded = False
+        try:
+            if self._sites_path and os.path.isdir(self._sites_path) and os.path.abspath(prev_cwd) != os.path.abspath(self._sites_path):
+                os.chdir(self._sites_path)
+                changed_cwd = True
+            if not bound:
+                owned = True
+                self._unbind(f)
+                if self._sites_path:
+                    f.init(site=site_name, sites_path=".")
+                else:
+                    f.init(site=site_name)
+                f.connect(site=site_name)
+            expected = self._site_db_name(sites_dir, site_name)
+            db_name = self._safe_attr(f, "local", "conf", "db_name")
+            if (expected is None or db_name != expected or self._safe_attr(f, "local", "site") != site_name
+                    or self._safe_attr(f, "db", "sql") is None):
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            rows = f.db.sql("SELECT DATABASE()")
+            row = rows[0] if rows else None
+            connected = (next(iter(row.values()), None) if isinstance(row, dict) else row[0]) if row else None
+            if connected != expected:
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            yielded = True
+            yield f, site_name
+        except FrappeBackendError:
+            raise
+        except Exception as exc:
+            err = FrappeBackendError(
+                "engine_unavailable", stage="execute" if yielded else "acquire", side_effect_free=not yielded
+            )
+            missing = getattr(f, "IncorrectSitePath", None)
+            err.site_missing = not yielded and isinstance(missing, type) and isinstance(exc, missing)
+            raise err from exc
+        finally:
+            if owned:
+                self._unbind(f)
+            if changed_cwd:
+                try:
+                    os.chdir(prev_cwd)
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _site_db_name(sites_dir: str, site_name: str) -> str | None:
+        """ERP-022 #1052 M1: the `db_name` in the site's own `site_config.json` under `sites_dir`, read fresh; None when
+        the name is not one folder inside `sites_dir`, or the file is missing, unreadable, not an object or has no name.
+        Nothing from the file leaves this function but the name: the caller raises outside any `except`, so no parse
+        error (which carries the file's text, password included) is chained to the refusal."""
+        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
+                os.altsep and os.altsep in site_name):
+            return None
+        try:
+            with open(os.path.join(sites_dir, site_name, "site_config.json"), encoding="utf-8") as fh:
+                config = json.load(fh)
+        except Exception:
+            return None
+        name = config.get("db_name") if isinstance(config, dict) else None
+        return name if isinstance(name, str) and name else None
+
+    @staticmethod
+    def _unbind(f: Any) -> None:
+        """The engine's own `destroy()` (frappe 15.131.0 `frappe/__init__.py:434`: close the connection, release the
+        binding). It closes before it releases, so when the close fails the binding is released here; if that fails too,
+        the process stays bound to this site and every session for another site is refused. Either failure is logged
+        internally with the error's class only (no site, no message, no config)."""
+        try:
+            f.destroy()
+        except Exception as exc:
+            release = getattr(getattr(f, "local", None), "__release_local__", None)
+            try:
+                if not callable(release):
+                    raise RuntimeError("no release")
+                release()
+                _LOGGER.warning("engine session clean-up: close failed (%s); connection dropped unclosed, binding released",
+                                type(exc).__name__)
+            except Exception as exc2:
+                _LOGGER.error("engine session clean-up: close and release failed (%s, %s); the process stays bound to "
+                              "its site and other sites are refused until restart", type(exc).__name__, type(exc2).__name__)
 
     def _deployment_adapter(self, f: Any) -> FrappeDeploymentAdapter:
         # Offline mode is the explicit constructor flag only (simulated runtime, no real DDL);
@@ -917,11 +1047,41 @@ class FrappeRuntimeBackend:
         self._deployment_adapter(f)._ensure_audit_table()
 
     # ------------------------------------------------------------------ lifecycle & health
+    @contextlib.contextmanager
+    def _provision_lock(self, f: Any, site_name: str) -> Iterator[None]:
+        """ERP-022 #1052 L-e: one provisioning per site at a time (a named lock on the session's connection, kept across
+        its commits), so a second run waits, then finds the first run's copy and goes on only if it says the same."""
+        dep = self._deployment_adapter(f)
+        key = f"ce:provision:{hashlib.sha256(site_name.encode()).hexdigest()[:24]}"
+        if dep.acquire_advisory_lock(key, wait_seconds=10) != 1:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        try:
+            yield
+        finally:
+            dep.release_advisory_lock(key)
+
     def provision_tenant_site(self, tenant_id: str, params: dict[str, Any], site_state: dict[str, Any]) -> None:
-        with self._site_session(tenant_id, create_if_missing=True) as (f, _site_name):
+        with self._site_session(tenant_id, create_if_missing=True) as (f, _site_name), self._provision_lock(f, _site_name):
             f.db.sql("SELECT 1")
-            self._ensure_audit_table(f)
             self._ensure_state_table(f)
+            # ERP-022 #1052 item 8: a database holding another tenant's copy is not this tenant's (a site config copied
+            # from another site): refuse before any default or copy is written. The other tenant is never named.
+            if f.db.sql(f"SELECT 1 FROM `{_STATE_TABLE}` WHERE tenant_id <> %s LIMIT 1", (tenant_id,)):
+                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy")
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            # ERP-022 (#1047 review L1): a site that already holds a state copy is not new, whatever the read before said
+            # (a site folder unreadable then, a restore): refuse before any write; a retry reads the copy. Only a copy
+            # that says what this run would write (a re-run on a fresh site) goes on, and then only the ERP-030 rule is
+            # applied again: never the defaults, never the copy.
+            rows = f.db.sql(f"SELECT * FROM `{_STATE_TABLE}` WHERE tenant_id = %s", (tenant_id,), as_dict=True)
+            if rows and not self._same_site_state(rows[0], site_state):
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            self._ensure_audit_table(f)
+            if rows:
+                apply_sales_discount_rule(f, _site_name)
+                if hasattr(f.db, "commit"):
+                    f.db.commit()
+                return
 
             # Apply ADR-0033, Q-23, and E0-7 #4 safe defaults when ERPNext settings DocTypes exist
             pack = str(params.get("countryPack", "sa")).lower()
@@ -964,18 +1124,35 @@ class FrappeRuntimeBackend:
             if hasattr(f.db, "commit"):
                 f.db.commit()
 
-            self.persist_site_state(tenant_id, site_state)
+            self.persist_site_state(tenant_id, site_state, insert_only=True)
 
-    def persist_site_state(self, tenant_id: str, site_state: dict[str, Any]) -> bool:
+    def _same_site_state(self, row: Any, site_state: dict[str, Any]) -> bool:
+        try:
+            have = self._site_state_from_row(row)
+        except Exception:
+            return False
+        keys = ("state", "site_class", "engine_target", "blueprint_id", "country_pack", "applied", "applied_ids",
+                "history", "sync_version", "config", "retained")
+        return all(json.dumps(have[k], sort_keys=True, default=sorted) == json.dumps(site_state[k], sort_keys=True,
+                                                                                    default=sorted) for k in keys)
+
+    def persist_site_state(self, tenant_id: str, site_state: dict[str, Any], *, insert_only: bool = False) -> bool:
         """Write the tenant-database copy of the site state; the operation store stays the source of truth (BPL-033).
 
         `write_token` tags the write. With an `expect_token` key the write is a compare-and-set: it replaces the copy only
         while the copy still carries that token (None: a copy with no token, or no copy at all); otherwise it changes
         nothing and returns False, so a writer that was overtaken cannot put an older state over a newer one. Without
-        `expect_token` the write is unconditional: provisioning, and the operation that still holds the site lock."""
+        `expect_token` the write is unconditional: the operation that still holds the site lock. `insert_only`
+        (provisioning) never replaces a copy: an existing row is a refusal, and a row made in between fails the insert."""
         with self._site_session(tenant_id) as (f, _):
             self._ensure_state_table(f)
-            if "expect_token" in site_state:
+            if insert_only:
+                if f.db.sql(f"SELECT tenant_id FROM `{_STATE_TABLE}` WHERE tenant_id = %s FOR UPDATE", (tenant_id,)):
+                    if hasattr(f.db, "commit"):
+                        f.db.commit()  # release the row lock
+                    # provisioning committed its settings before this write: not side-effect free
+                    raise FrappeBackendError("engine_unavailable", stage="execute")
+            elif "expect_token" in site_state:
                 # the row lock lasts until the commit below, so the check and the write are one step for other writers
                 rows = f.db.sql(
                     f"SELECT write_token FROM `{_STATE_TABLE}` WHERE tenant_id = %s FOR UPDATE", (tenant_id,), as_dict=True
@@ -995,6 +1172,7 @@ class FrappeRuntimeBackend:
                     country_pack, applied_json, applied_ids_json, history_json,
                     sync_version, config_json, retained_json, write_token
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """ + ("" if insert_only else """
                 ON DUPLICATE KEY UPDATE
                     state = VALUES(state),
                     site_class = VALUES(site_class),
@@ -1008,7 +1186,7 @@ class FrappeRuntimeBackend:
                     config_json = VALUES(config_json),
                     retained_json = VALUES(retained_json),
                     write_token = VALUES(write_token)
-                """,
+                """),
                 (
                     tenant_id,
                     site_state["state"],
@@ -1044,11 +1222,28 @@ class FrappeRuntimeBackend:
                     (tenant_id,),
                     as_dict=True,
                 )
-        except Exception:
-            return None
+        except FrappeBackendError as exc:
+            # ERP-022: only a site that does not exist is "no state" (a new tenant's site may not exist yet). A missing
+            # table is made above and a missing row gives no rows. Any other failure is a refusal that can be retried:
+            # read as "new", provision_site would write defaults and the state copy over an existing site.
+            if getattr(exc, "site_missing", False):
+                return None
+            if exc.code != "engine_unavailable":
+                raise
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
         if not rows:
             return None
-        row = rows[0]
+        try:
+            return self._site_state_from_row(rows[0])
+        except Exception as exc:
+            # a copy that cannot be read is never taken for no copy; a retry would read the same bytes, so it is not
+            # retryable: the site is blocked until a person repairs the copy (contract 6: recovery_required, "no")
+            raise FrappeBackendError("recovery_required", stage="acquire", side_effect_free=True) from exc
+
+    @staticmethod
+    def _site_state_from_row(row: Any) -> dict[str, Any]:
         if not isinstance(row, dict):
             keys = (
                 "tenant_id",

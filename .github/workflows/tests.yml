@@ -443,7 +443,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine
-        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_bpl_012_engine_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_012_frappe_adapter.py -q
+        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_bpl_012_engine_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_012_frappe_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_022_site_state_read.py apps/engine/change_engine/change_engine/tests/test_erp_022_site_session.py -q
 
       - name: Opening balances and master data importer tests (ERP-013)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

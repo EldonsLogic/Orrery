@@ -810,7 +810,12 @@ class TenantProvisioner:
         rc, stdout, stderr = self._run(new_site_cmd, env_overrides=new_site_env)
         if rc != 0:
             detail = _redact_secrets(stderr or stdout, secrets_to_mask)
-            raise ProvisioningError(f"bench new-site failed (code {rc}): {detail}")
+            # #1047 review L4: a failed new-site can leave a part-made site folder or database behind; it also fails for
+            # a site that already existed, which must never be removed
+            site = self.config.site_name
+            raise ProvisioningError(f"bench new-site failed (code {rc}): {detail} (if {site} did not exist before this "
+                                    f"run, it may be part-made: remove it and start again; if it existed, do not "
+                                    f"remove it)")
         self.created_credentials = {
             "tenant_id": self.config.tenant_id, "site_name": self.config.site_name, "admin_user": "Administrator",
             "admin_password": admin_password, "db_name": self.config.db_name, "db_user": self.config.db_name,
@@ -921,7 +926,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--regional-settings-only", metavar="SITE",
         help="Create nothing: check this existing site's System Settings time zone and country against its country_code "
              "and repair them, printing old and new values; users whose own zone is empty or Asia/Kolkata get the "
-             "country's. A site that holds records is refused, not changed, unless only users are wrong: their zone "
+             "country's (a user who chose Asia/Kolkata looks the same and is changed too; --dry-run is refused "
+             "here). A site that holds records is refused, not changed, unless only users are wrong: their zone "
              "converts only what they see and type, so they are repaired. Run it "
              "with the site's scheduler paused and no one signed in: a record made during the check is not seen. After "
              "company setup it usually only checks: setup leaves records, so a needed change is refused and listed.",
@@ -1060,7 +1066,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 # Review L4: the site exists, so its random admin password is kept (0600) and the message says where.
                 # Review item 13: the two repair modes run no index sync, site config or app install, so they are advised
                 # only after a failure of step 4 or 5; after an earlier one the site is removed and made again.
-                advice = ("finish it with --ledger-settings-only SITE and --regional-settings-only SITE, or remove it"
+                advice = (f"finish it with --compose-project {compose_project or '<project>'} and --ledger-settings-only "
+                          "SITE, then --regional-settings-only SITE, or remove it"
                           if provisioner.reached_settings_steps else "remove the site and start again")
                 fd, creds_fd = creds_fd, None
                 try:
@@ -1071,6 +1078,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                                             f"{creds_path}: {lost}; remove the site and start again)") from failed
                 raise ProvisioningError(f"{failed} (the site exists; its credentials are kept in {creds_path}, mode 0600; "
                                         f"{advice})") from failed
+            if provisioner.created_credentials is not None and creds_path is None:
+                # Review item 13: without --credentials-file the site still exists; say so and what to do. A password
+                # this run generated is lost (never printed), so that site is removed; one the operator gave is kept.
+                site = config.site_name
+                if config.admin_password and provisioner.reached_settings_steps:
+                    advice = (f"finish it with --compose-project {compose_project or '<project>'} --ledger-settings-only "
+                              f"{site}, then --regional-settings-only {site}, or remove it")
+                elif config.admin_password:
+                    advice = "remove the site and start again"
+                else:
+                    advice = ("its generated admin password was not kept; remove the site and start again with "
+                              "--credentials-file")
+                raise ProvisioningError(f"{failed} (the site {site} exists; {advice})") from failed
             if creds_fd is not None:
                 try:
                     os.close(creds_fd)
@@ -1085,19 +1105,23 @@ def main(argv: Optional[List[str]] = None) -> int:
             raise
 
         if creds_fd is not None and creds_path is not None:
-            _write_reserved_credentials_file(
-                creds_fd,
-                {
-                    "tenant_id": result["tenant_id"],
-                    "site_name": result["site_name"],
-                    "admin_user": result["admin_user"],
-                    "admin_password": result["admin_password"],
-                    "db_name": result["db_name"],
-                    "db_user": result["db_user"],
-                    "db_password": result["db_password"],
-                },
-            )
-            creds_fd = None
+            fd, creds_fd = creds_fd, None
+            try:
+                _write_reserved_credentials_file(
+                    fd,
+                    {
+                        "tenant_id": result["tenant_id"],
+                        "site_name": result["site_name"],
+                        "admin_user": result["admin_user"],
+                        "admin_password": result["admin_password"],
+                        "db_name": result["db_name"],
+                        "db_user": result["db_user"],
+                        "db_password": result["db_password"],
+                    },
+                )
+            except OSError as lost:  # #1047 review L4: the site was made; say so (no password in the message)
+                raise ProvisioningError(f"the site {config.site_name} exists, but its credentials could not be written "
+                                        f"to {creds_path}: {lost}; remove the site and start again") from lost
             result.pop("admin_password", None)
             result.pop("db_password", None)
             result["credentials_file"] = str(creds_path)

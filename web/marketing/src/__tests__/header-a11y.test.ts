@@ -2,20 +2,23 @@
 // QA-014 browser pass: the language link is named by what it shows, and closing the phone menu keeps the focus.
 import { createElement } from 'react';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SiteHeader } from '../components/site/SiteHeader';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/en/' }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-afterEach(() => { document.body.innerHTML = ''; });
+const roots: Root[] = [];
+// Unmounted, or React goes on working after the test window is gone.
+afterEach(() => { act(() => { for (const root of roots.splice(0)) root.unmount(); }); document.body.innerHTML = ''; });
 
 function mount() {
   window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
+  roots.push(root);
   const labels = { nav: 'Main', logo: 'Home', openMenu: 'Open menu', closeMenu: 'Close menu', bookDemo: 'Book', signIn: 'Sign in', pricing: 'Pricing', switchTo: 'العربية', themeToLight: 'Light', themeToDark: 'Dark' };
   act(() => { root.render(createElement(SiteHeader, { locale: 'en', menu: [], labels, steps: { draft: 'd', compute: 'c', approve: 'a' }, hrefs: { home: '/en/', pricing: '/en/pricing/', demo: '/en/contact/', signIn: '/login/' } })); });
   return host;

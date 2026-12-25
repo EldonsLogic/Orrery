@@ -38,3 +38,8 @@ WEB-062: C2 (the service) stands on this branch, C3 (container, load run) on C2.
 ## With #1071 (typed amounts) in the base
 - The final head b32542e66a7f963e895c9f77af0941170f6e6802 is merged into the collecting branch, and that into this one. Both changes to the chat are tested together: a limit in words beside a waiting change of country, and a limit in words beside a word that turns the sentence around, in both languages.
 - Seen, not changed here: right behind an amount the reader does not know the word "مش" («فوق خمسين ألف مش بتطلع»), so the limit is asked again. It was so before #1071. The word belongs into the list of short words in `services/discovery/interview/number_words.py`.
+
+## After the second review and the security read of the demo branch (both claude-sonnet-5-6)
+- An approval looks once more, right before its turn, whether its page is still open and its 15 seconds are not over. Before, a page closed in the last half second still approved.
+- Word of a failed database is sent again, up to three times, when the alert address did not answer; the log says "sent" when it went out.
+- Accepted as it is, and said in the code: typed questions have no share per address, because the judges sit behind one.

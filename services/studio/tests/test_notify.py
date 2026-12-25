@@ -92,10 +92,25 @@ def test_a_database_that_takes_no_write_is_told_once_although_it_cannot_note_it(
         n.limit("store")
         settle()
     assert hook.texts == [notify.TEXT["store"]]
+    assert said[0] == "alert_sent"  # it went out, although the note about it failed
     other = notify.Notifier(Full(":memory:"), hook, lambda event, **more: said.append(event))
     other.limit("day")  # any other limit is counted there, and without the count nothing is sent
     settle()
     assert len(hook.texts) == 1 and said[-1] == "alert_failed"
+
+
+@pytest.mark.parametrize("fail,sent,tried", [(1, 1, 2), (99, 0, notify.TRIES)])
+def test_word_of_a_failed_database_is_sent_again_when_the_address_did_not_answer(fail, sent, tried):
+    class Full(Store):
+        def claim_alert(self, kind, tries):
+            raise sqlite3.OperationalError("database or disk is full")
+        alert_sent = claim_alert
+    hook = Hook(fail)
+    n = notify.Notifier(Full(":memory:"), hook, lambda *a, **k: None)
+    for _ in range(9):
+        n.limit("store")
+        settle()
+    assert (len(hook.texts), hook.tried) == (sent, tried)
 
 
 @pytest.mark.parametrize("url", ["http://hooks.example.test/x", "ftp://a", "hooks.example.test", "https://", "https://u:p@hooks.example.test/"])

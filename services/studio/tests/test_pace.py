@@ -246,6 +246,41 @@ def test_who_waited_too_long_or_left_gives_the_place_free(monkeypatch, why, gone
         pass
 
 
+@pytest.mark.parametrize("why", ["late", "left"])
+@pytest.mark.parametrize("order", ["before the turn is free", "after it is free"])
+def test_nobody_gets_a_turn_who_left_or_ran_out_of_time_in_the_last_moment(why, order):
+    """Both within the half second between two looks: the place in front becomes free, and this one leaves or its time ends."""
+    turns, ended, said = pace.Turns(lambda: 0.0), [], []
+
+    def over(what):
+        return what == why and bool(ended if order == "before the turn is free" else ended and turns.waiting() == 1)
+
+    def go():
+        try:
+            with turns.mine(lambda: over("left")):
+                said.append("it had a turn")
+        except pace.Busy as exc:
+            said.append(str(exc))
+    t = threading.Thread(target=go, daemon=True)
+    with turns.mine():
+        t.start()
+        until = time.monotonic() + 5
+        while turns.waiting() < 2 and time.monotonic() < until:
+            time.sleep(0.002)
+        time.sleep(0.05)  # now it waits, and looks again when the place is free
+        turns._clock = lambda: pace.TURN_SECONDS + 1 if over("late") else 0.0
+        ended.append(True)
+    t.join(5)
+    assert said == [why] and not turns.waiting()
+
+
+def test_who_left_before_coming_gets_no_turn_also_when_nobody_is_in_front():
+    turns = pace.Turns()
+    with pytest.raises(pace.Busy, match="left"), turns.mine(lambda: True):
+        raise AssertionError("it had a turn")
+    assert not turns.waiting()
+
+
 def test_only_so_many_wait_for_a_turn_and_an_error_gives_it_back(monkeypatch):
     monkeypatch.setattr(pace, "TURNS", 1)
     turns = pace.Turns()

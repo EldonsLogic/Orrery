@@ -44,3 +44,4 @@ WEB-062: F1, F3, F8, F9, F18, F19 and F23 are not page changes of this branch.
 - Where a plan sets no week, hours or financial year, the plan page says so. The builder leaves them to the country, and showing them needs the service to send the country's values.
 - A staff sample's role and test paths are its own; its made-up need code is not shown. The component's own identifiers stay.
 - Older lines above that this replaces: "24 actions" and the note that `tool_list.py` was outside this branch.
+- While a judge's own company is being made, a reading is asked again for up to 180 seconds and the line above the page says the company is being prepared (`demo/patient.ts`; needs the service branch `web-062-ten-judges` to send `error.making`).

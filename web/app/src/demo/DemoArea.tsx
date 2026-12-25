@@ -34,12 +34,12 @@ function tellOtherTabs(): void {
 /** While the service is busy and a page asks it again by itself. Always there, so that a screen reader hears the words come. */
 function BusyLine() {
   const t = useTranslations('demo');
-  const busy = useSyncExternalStore(watchBusy, busyNow, () => false);
+  const waiting = useSyncExternalStore(watchBusy, busyNow, () => null);
   return (
     <div role="status" className={styles.busy}>
-      {busy ? (
+      {waiting ? (
         <>
-          <Icon name="statusWaiting" size="sm" /> {t('busy')}
+          <Icon name="statusWaiting" size="sm" /> {t(waiting)}
         </>
       ) : null}
     </div>

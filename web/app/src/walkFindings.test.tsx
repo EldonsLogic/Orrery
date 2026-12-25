@@ -36,10 +36,12 @@ import { BuildSection } from './components/practice/BuildSection';
 import { ImportWizard } from './components/records/ImportWizard';
 import { Providers } from './components/Providers';
 import { DemoSignIn } from './demo/DemoSignIn';
+import { DemoNotice } from './demo/DemoArea';
+import { patientFetch } from './demo/patient';
 import { PracticeState } from './home/PracticeState';
 import { ToolList } from './practice-tools/ToolList';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/', notFound: vi.fn() }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), notFound: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
@@ -366,5 +368,19 @@ describe('F8: departments', () => {
     if (places?.id !== 'places') throw new Error('places');
     expect(places.departments).toEqual([{ id: 'dept_finance', label: l === 'en' ? 'Finance department' : 'الإدارة المالية' }]);
     expect(places.locations.map((x) => x.id)).not.toContain('dept_finance');
+  });
+});
+
+describe('a company that is still being made', () => {
+  it.each(['en', 'ar'] as const)('is what the line above the page says, in %s', async (l) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'busy', making: true } }), { status: 429, headers: { 'Retry-After': '1' } })));
+    await mount(inIntl(<DemoNotice />, l));
+    const left = new AbortController();
+    let read!: Promise<unknown>;
+    await act(async () => { read = patientFetch('/x', { signal: left.signal }).catch(() => null); await new Promise((r) => setTimeout(r, 0)); });
+    expect(host.querySelector('[role="status"]')!.textContent).toContain(messages[l].demo.making);
+    await act(async () => { left.abort(); await read; });
+    expect(host.querySelector('[role="status"]')!.textContent).not.toContain(messages[l].demo.making);
   });
 });

@@ -65,6 +65,7 @@ The first full run listed 1,952 lines (the same fault counted on each page, lang
 | A-28 | 2.4.3 | marketing `SiteHeader` | Escape in the phone menu dropped focus to the page | Fixed: focus goes to the menu button |
 | A-29 | 1.4.3 | marketing home, approval step | "Approved" at 4.3:1 | Fixed |
 | A-30 | 1.4.10 | marketing `body` | A 320 px minimum width scrolled sideways where a scrollbar takes part of the 320 px (seen on Linux) | Fixed |
+| A-32 | 2.2.2 | marketing home, approval pipeline | The animation looped with no pause | Fixed: plays once; still with reduced motion |
 | A-31 | 1.4.10 | inbox list | The message preview line was cut off at 320 px (seen on Linux) | Fixed: it wraps |
 
 Open:
@@ -72,8 +73,16 @@ Open:
 | What | Why |
 |---|---|
 | Email builder at 320 px: the preview line of a block row is cut off | The style file is being changed by #1039; listed in `open.mjs` |
-| The exported marketing `/404/` page is the framework's own: English only, no `lang` | A site-wide 404 page needs a decision (an experimental Next setting, or one page under each language); listed in `open.mjs` |
-| Marketing home: the approval pipeline animation loops with no pause button (2.2.2) | It stops for reduced motion; a pause button or a single play is a design choice |
+| The exported marketing `/404/` page is the framework's own: English only, no `lang` | Answered below (one page per language); not built: the host must also serve the right one for an unknown address; listed in `open.mjs` |
+
+### Two answers
+**The marketing 404 page:** one 404 page for each language, with its own `lang` (not built yet, see the open table).
+> Eldon's side, 2026-12-24, on his general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
+> Partner: pending.
+
+**The home pipeline animation:** it plays once and then stands still, and does not move with reduced motion (built).
+> Eldon's side, 2026-12-24, on his general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
+> Partner: pending.
 
 ## Screen-reader script (for a person; open)
 Run with VoiceOver and Safari, or NVDA and Firefox, once in English and once in Arabic (set the language in the app, or open `/ar/` and `/en/`). Write what was heard next to each line; the full app tasks, devices and results template are in the [protocol](../runbooks/screen-reader-test-protocol.md). These are the steps for what this audit changed or could not judge.

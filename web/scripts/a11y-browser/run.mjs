@@ -1,5 +1,6 @@
 // QA-014: the repeatable browser pass over web/app, web/marketing and web/public, in English and Arabic.
 //   node web/scripts/a11y-browser/run.mjs [app|marketing|public ...] [--only <regex on the address>] [--all]
+// --jobs N splits the visits into N parts that run at the same time (the Web check uses 4).
 // --all visits every marketing page; without it one article of each kind stands for the rest.
 // Needs a build first (`pnpm -C web build`, and `node web/public/scripts/copy-tokens.mjs`) and Chrome (or CHROME_PATH).
 // One page is open at a time. It first proves on a broken page that each check can fail. Exit code 1 on any finding.
@@ -12,6 +13,7 @@ import { axe, keyboard, openers, reflow } from './checks.mjs';
 import { control } from './control.mjs';
 import { dialog, FLOWS } from './flows.mjs';
 import { OPEN } from './open.mjs';
+import { part, runParts } from './parts.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
 const axeSource = readFileSync(createRequire(join(web, 'package.json')).resolve('axe-core/axe.min.js'), 'utf8');
@@ -124,6 +126,16 @@ const args = process.argv.slice(2);
 const all = args.includes('--all') && Boolean(args.splice(args.indexOf('--all'), 1));
 const at = args.indexOf('--only');
 const only = at >= 0 ? new RegExp(args.splice(at, 2)[1]) : null;
+const option = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args.splice(i, 2)[1] : null;
+};
+const jobs = Number(option('--jobs') ?? 1);
+const [k, n] = (option('--part') ?? '1/1').split('/').map(Number);
+if (jobs > 1) {
+  const passed = [fileURLToPath(import.meta.url), ...args, ...(all ? ['--all'] : []), ...(only ? ['--only', only.source] : [])];
+  process.exit(await runParts(jobs, passed));
+}
 const names = args.length ? args : Object.keys(TARGETS);
 const browser = await launch();
 let failures = 0;
@@ -136,11 +148,11 @@ try {
   for (const name of names) {
     const { server, visits } = await TARGETS[name]();
     try {
-      for (const v of visits) {
+      for (const v of part(visits, k, n)) {
         const address = `${name} ${v.locale} ${v.path.replace(/\/(pay|unsubscribe|accept)\/[\w.-]{20,}/, '/$1/<link>')}${v.submit ? ' (sent)' : ''}${v.flow ? ` (${v.flow.name})` : ''}`;
         if (only && !only.test(address)) continue;
         pages += 1;
-        const found = await visit(browser, server.origin, v);
+        const found = await visit(browser, server.origin, v).catch((error) => [`the check itself failed: ${error.message}`]);
         const mine = found.filter((f) => !OPEN.some((o) => o.address.test(address) && o.finding.test(f)));
         known += found.length - mine.length;
         failures += mine.length;

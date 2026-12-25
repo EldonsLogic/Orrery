@@ -23,6 +23,7 @@ from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio import practice  # noqa: E402
 from services.studio.practice import PracticeError, build, month as month_mod  # noqa: E402
 from services.studio.practice.records import company_records  # noqa: E402
+from services.studio.sample_parts import sample_parts  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
 from simulator import simulated_port  # noqa: E402
 from build_state.canon import content_digest, plain  # noqa: E402
@@ -147,6 +148,7 @@ def switched_on(bp) -> tuple:
 @pytest.mark.parametrize("given", [{}, SAUDI], ids=["Emirates", "Saudi Arabia with VAT"])
 def test_every_part_that_is_only_a_sample_is_marked_and_no_other(given):
     names, marked = switched_on(plan(**given))
+    assert marked == set(sample_parts(plan(**given)))   # the approval page marks the same parts
     assert marked == {part for part in names if (SAMPLES / f"{part}.json").exists()}
     assert set(names) - marked == {part for part in names if (OURS / f"{part}.json").exists()}
     assert "core.customer" in marked and "reports.sales_overview" in set(names) - marked   # both kinds are there, one of them under the plan's own name

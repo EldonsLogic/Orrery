@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import _paths as P
 from ..digests import content_digest  # the digest the owner approves
 from ..engine import FAKE_UNSUPPORTED_FIELD_TYPES, Engine
+from ..sample_parts import sample_parts
 from ..server import ENGINE_NAME
 from ..session import Session, StudioError
 from adapter.harness import FakeHarness  # type: ignore  # noqa: E402
@@ -214,11 +215,11 @@ def build_plan(plan: dict, tools: dict) -> dict:
         raise PracticeError("PRACTICE-PLAN", "build: fields left out")
     rows, parts = {}, {m["id"]: m["name"] for m in session._manifests}   # row -> the names of what it set up, in the order the build first meets them
     own = {e["id"]: e.get("pluralLabels") or e["labels"] for e in plan["entities"]}
-    ours, samples = {m["id"] for m in _manifests(REPORT_PARTS)}, []   # a manifest has no field for it: a part is a sample unless it stands in our library
+    marked, samples = sample_parts(plan), []   # the rule of the approval page too
     for step in session.last_applied["steps"]:
         kind, name = _thing(step, parts, own)
         rows.setdefault(kind, []).append(name)
-        if kind == "component.enable" and step["subject"]["id"] not in ours:
+        if kind == "component.enable" and step["subject"]["id"] in marked:
             samples.append(len(rows[kind]) - 1)
     checks, risks = res["postConditions"], [t["risk_class"] for t in tools["tools"]]
     return {**STAND_IN, "teamCheck": "skipped",

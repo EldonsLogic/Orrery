@@ -18,6 +18,8 @@ _WORDS = {
 }
 # Beside every figure without a branch or a customer: a limit that the person asked for and the model left out shows here.
 WHOLE = {"en": "The figures cover the whole company.", "ar": "تشمل الأرقام الشركة كلها."}
+# Beside every figure until a cancellation is written with its own date and taken off (OPR-047, ADR-0172).
+NOT_OFF = {"en": "A cancelled document is not taken off yet.", "ar": "المستند الملغى لا يُخصم من الأرقام بعد."}
 
 
 def figure_lines(results, branch: dict | None = None) -> dict:

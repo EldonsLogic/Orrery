@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from metrics.registry import MINOR_UNITS, parse_window
-from metrics.words import WHOLE
+from metrics.words import NOT_OFF, WHOLE
 
 from .errors import ReportError
 
@@ -102,6 +102,6 @@ def counting(params: dict, today: date, branch: dict | None = None) -> dict:
             start, end = parse_window(grain, params)
             still_open = still_open or today < end
             parts.append((grain, {key: params[key], "start": start.isoformat(), "end": (end - timedelta(days=1)).isoformat()}))
-    return {lang: " ".join([t[grain].format(**v) for grain, v in parts] + [t["open"]] * still_open + [t["rule"]]
+    return {lang: " ".join([t[grain].format(**v) for grain, v in parts] + [t["open"]] * still_open + [t["rule"], NOT_OFF[lang]]
                            + [t["branch"].format(branch=branch[lang]) if branch else WHOLE[lang]])
             for lang, t in _COUNTING.items()}

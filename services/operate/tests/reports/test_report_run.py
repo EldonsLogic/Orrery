@@ -206,6 +206,17 @@ def test_the_note_of_a_balance_and_of_a_running_month():
     assert "balance on 2026-11-10 " in only["en"] and " from " not in only["en"] and "not over yet" not in only["en"]
     assert "not over yet" in World().run("open_money", as_of="2026-12-25")["counting"]["en"]  # today is still running
     assert "not over yet" in World(now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc)).run(period="2026-11")["counting"]["en"]
+    first_day_after = World(now=datetime(2026, 12, 1, 12, tzinfo=timezone.utc))
+    assert "not over yet" not in first_day_after.run(period="2026-11")["counting"]["en"]
+    assert "not over yet" not in first_day_after.run("open_money", as_of="2026-11-30")["counting"]["en"]
+
+
+def test_beside_every_figure_code_says_that_a_cancelled_document_is_not_taken_off():
+    for args in ({"report_id": "monthly_sales", "period": "2026-11"}, {"report_id": "open_money", "as_of": "2026-11-10"}):
+        r = World().call(args)
+        for text in (r.said, r.result["counting"]):
+            assert text["en"].count("A cancelled document is not taken off yet.") == 1
+            assert text["ar"].count("المستند الملغى لا يُخصم من الأرقام بعد.") == 1
 
 
 # ---- role and scope, at every run --------------------------------------------------------------------------------------

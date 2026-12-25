@@ -16,6 +16,7 @@ from evstream import Context, EventError, MemoryStore, build_event  # noqa: E402
 from metric_people import reads_all  # noqa: E402
 from metrics import MetricError, MetricService, default_registry  # noqa: E402
 from metrics.registry import parse_window  # noqa: E402
+from metrics.words import NOT_OFF  # noqa: E402
 
 T = "t_abc"
 OWNER = reads_all(T, "u1", "owner")
@@ -69,6 +70,23 @@ def test_a_correction_counts_on_its_own_date():
     assert [ask(both, "sales.revenue", period=p) for p in ("2026-11", "2026-12")] == ["10.00", "-4.00"]
 
 
+@pytest.mark.parametrize("typ", ["sales_invoice.cancelled", "document.cancelled", "credit_note.cancelled", "payment.cancelled"])
+def test_a_cancelled_document_is_not_taken_off_yet(typ):
+    """OPR-047 changes this on purpose, and with it the sentence beside every figure (`NOT_OFF`)."""
+    before = [event("2026-11-20")]
+    after = [*before, event("2026-11-21", typ, 2, id="INV-1", changes={"status": "cancelled"})]
+    for events in (before, after):
+        assert [ask(events, m, period="2026-11") for m in MONTHLY] == ["10.00", "9.00", 1]
+        assert ask(events, "finance.receivables_outstanding", as_of="2026-11-30") == "10.00"
+    assert "cancelled document is not taken off yet" in NOT_OFF["en"] and "الملغى" in NOT_OFF["ar"]
+
+
+def test_an_undated_document_stays_a_refusal_whatever_is_written_after_it():
+    """Why the contract asks for the date: neither a new event nor the same one again takes the place of the first."""
+    again = [event(None), {**event("2026-11-20", seq=2), "causation_id": "E1"}, {**event("2026-11-20", seq=3), "event_id": "E1"}]
+    assert code(ask, again, "sales.revenue", period="2026-11") == "MET-006"
+
+
 def test_the_first_and_the_last_day_belong_to_the_month():
     days = [event(d, seq=n) for n, d in enumerate(("2026-10-31", "2026-11-01", "2026-11-30", "2026-12-01"), 1)]
     assert [ask(days, "sales.order_count", period=p) for p in ("2026-10", "2026-11", "2026-12")] == [1, 2, 1]
@@ -110,8 +128,9 @@ def test_the_event_contract_takes_the_date_and_our_stream_carries_it():
     for day in ("2026-11", "30.11.2026", "2026-11-30T00:00:00Z", "2026-11-30\n", "2026-13-01", 20261130, None):
         with pytest.raises(EventError):
             write({**DATA, "posting_date": day})
-    write(DATA)  # optional in the contract, because older records have none; the figures refuse it
-    assert code(ask, store.read(T, 0, 10), "sales.revenue", period="2026-11") == "MET-006"
+    with pytest.raises(EventError):  # and without the date nothing is written: no later event could repair it
+        write(DATA)
+    assert len(store.read(T, 0, 10)) == 1
     assert re.search(CONTRACT["posting_date"]["pattern"], "2026-11-30")
 
 

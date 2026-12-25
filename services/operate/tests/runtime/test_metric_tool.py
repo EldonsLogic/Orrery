@@ -10,6 +10,7 @@ sys.path.insert(0, str(OPERATE))
 sys.path.insert(0, str(OPERATE.parent))
 
 from metrics import MetricService, default_registry  # noqa: E402
+from metrics.words import NOT_OFF  # noqa: E402
 from metrics.errors import CODES  # noqa: E402
 from runtime import ToolRequest  # noqa: E402
 from runtime.metric_tool import DOMAIN, MetricToolPort  # noqa: E402
@@ -66,8 +67,8 @@ def test_value_is_code_computed_and_result_has_no_events():
     assert r.result["value"] == "115.01" and r.result["metric"] == "sales.revenue"
     assert set(r.result) == {"metric", "label_key", "unit", "value", "currency", "params"}
     assert "E1" not in json.dumps(r.result) and "INV-1" not in json.dumps(r.result)
-    assert r.said == {"en": "Sales revenue in 2026-11: SAR 115.01\nThe figures cover the whole company.",
-                      "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nتشمل الأرقام الشركة كلها."}
+    assert r.said == {"en": "Sales revenue in 2026-11: SAR 115.01\nA cancelled document is not taken off yet.\nThe figures cover the whole company.",
+                      "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nالمستند الملغى لا يُخصم من الأرقام بعد.\nتشمل الأرقام الشركة كلها."}
 
 
 @pytest.mark.parametrize("more,en,ar", [
@@ -76,7 +77,7 @@ def test_value_is_code_computed_and_result_has_no_events():
 def test_a_figure_of_a_part_is_told_as_one(more, en, ar):
     events = [{**EVENTS[0], "data": {**EVENTS[0]["data"], "branch_id": "hq", "customer_id": "C-7"}}]
     r = port(events).call(req({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR", **more}))
-    assert r.said == {"en": en, "ar": ar}
+    assert r.said == {"en": en + "\n" + NOT_OFF["en"], "ar": ar + "\n" + NOT_OFF["ar"]}
 
 
 def test_a_refused_figure_is_told_by_nobody():

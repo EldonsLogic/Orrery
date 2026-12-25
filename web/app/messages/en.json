@@ -40,7 +40,7 @@
       "heading": "{market}, {period}",
       "payDate": "Pay date {date}",
       "lines": "People in this run",
-      "linesIn": "People in this run, amounts in {currency}",
+      "linesIn": "People, amounts in {currency}",
       "empty": "No payroll runs yet.",
       "noPeople": "No people in this run."
     },

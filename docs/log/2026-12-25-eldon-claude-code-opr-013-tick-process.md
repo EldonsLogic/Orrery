@@ -21,7 +21,8 @@ The process that runs scheduled agents: an orderly stop, a watchdog that ends a 
 - OPR-013: a first version lost the finished drafts of another company when an agent hung later in the same tick. They are handed over now before the tick ends.
 - OPR-013: a first version saw a hang only when nobody asked for the time. An agent that keeps asking after its time is up was missed. The length of the run counts now.
 - OPR-013: `test_kill_switch_hang.py` expected that a lookup without an answer stops one agent only. Item 10 of ADR-0064 asks for more: that tick, the other drafts of the company are withheld. The test expects that now, for the first tick only.
-- OPR-013: the new guards were broken one by one. Results are in the PR.
+- OPR-013: took the reviewed store of #1097 (second version) and #1098 into this branch.
+- OPR-013: the new guards were broken one by one. The first run missed one, a watchdog that never hears that somebody asked for the time. It has a test now: a program that works for longer than the limit ends with code 0. Results are in the PR.
 
 ## Decisions
 - [ADR-0170](../decisions/ADR-0170-the-process-that-runs-scheduled-agents.md), Proposed.

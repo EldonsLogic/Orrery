@@ -61,7 +61,7 @@ def plans_validated_once():
 
 # What a judge may type -> the question it is. "|" separates phrasings.
 HEARD = {
-    "sales_month": "What were our sales this month?|sales this month|How are sales?|how much did we sell|total sales|what is our revenue|turnover for the month|"
+    "sales_month": "What were our sales this month?|sales by month|sales this month|How are sales?|how much did we sell|total sales|what is our revenue|turnover for the month|"
                    "How much have we sold in October?|show me the sales figure|slaes this month|sales before VAT|how much did we sell in october 2026|"
                    "كم مبيعات هذا الشهر؟|كم المبيعات|ما هي مبيعاتنا هذا الشهر|كم بعنا هذا الشهر|مبيعات أكتوبر|إجمالي المبيعات|وش مبيعات الشهر|المبعات هذا الشهر|"
                    "إيرادات الشهر|كم sales هذا الشهر|sales كم|المبيعات قبل الضريبة",
@@ -124,7 +124,7 @@ NAMED = {
 }
 CANNOT = {
     "profit": "what is our profit|كم الربح|هل ربحنا|gross margin", "staff": "how much are salaries|رواتب الموظفين",
-    "other_time": "sales last month|sales today|compare with last year|مبيعات الشهر الماضي|sales in September|مبيعات اليوم|sales in 2025|مبيعات سبتمبر|"
+    "other_time": "receivables from last month|receivables from June|money owed by September|sales by month last year|sales last month|sales today|compare with last year|مبيعات الشهر الماضي|sales in September|مبيعات اليوم|sales in 2025|مبيعات سبتمبر|"
                   "2025 sales|sales FY2025|sales for Q1|quarterly sales|annual sales|yearly sales|daily sales|average daily sales|sales on 5 October|sales on Monday|"
                   "sales in the first week of October|sales between 1 and 10 October|sales last 7 days|sales for the last 3 months|sales since Sunday|weekly sales|"
                   "sales year to date|sales 10/2025|sales 2025-09|sales in month 9|sales in 2026|purchases 2025|best customer of the week|VAT per quarter|sales by branch on 3 October|"
@@ -219,7 +219,17 @@ STRANGERS = (
     "how much do we owe May|how much do we owe Will|Money Company owes us|how much does Ali owe us|is Total late|how much does Zebra Stores owe us|"
     "كم لنا عند علي|كم يدين لنا علي|كم علينا لعلي|هل علي متأخر|مبيعات علي|كم لنا عند أفضل|كم لنا عند شركة المال|كم علينا لشركة المال|مبيعات شركة الإجمالي|"
     "هل شركة المال متأخرة|كم اشترينا من شركة الإجمالي|كم لنا عند خيمة|"
-    "متى يدفع علي|متى يسدد لنا علي|رصيد علي|when will Total pay|when does Best Buy pay")
+    "متى يدفع علي|متى يسدد لنا علي|رصيد علي|when will Total pay|when does Best Buy pay|"
+    # The nine of the partner's second review: after "from", "to", "by" or "for", before "balance", after «مبيعاتنا لـ» and «رصيد».
+    "receivables from Best Buy|payables to Best Buy|how much did we sell to Best Buy|كم مبيعاتنا لعلي|Best Buy balance|money owed by May|how much is owed by Best Buy|outstanding for Best Buy|رصيد أفضل شراء|"
+    "receivables from May|payables to Will|sales for Total this month|how much is owed by Will?|receivables from First|outstanding for Green|sales for Al First in October|receivables from Best Buy 24|money owed by Buy More 7|"
+    "receivables from the Money Company|receivables from Best Buy and May|sales to Al Best & Total|Best Buy's balance|What is TOTAL'S balance?|May's sales|First’s receivables|our balance with Best Buy|stock at Best Buy|"
+    "receivables Best Buy|balance May|who owes Best Buy|what do we owe supplier May|how much does the customer May owe us|show me Best Buy receivables|May receivables|May bought how much|how much Best Buy owes|"
+    "Best Buy has not paid|May is late|is Total overdue|is Best Buy our best customer|when is Best Buy due|Best Buy: receivables|receivables - May|receivables from customers and Best Buy|largest order from May|VAT for Best Buy|"
+    "payables to Right|Bill owes us|how much do we owe Bill|what is running low and May|payables to Big Money|receivables from Big Business|sales for Big Value|sales for Important Goods|balance of View|how much is owed by Together|receivables from Bill|outstanding for Good Business|sales of Right Value|payments to Buy Right|debts to Buy More|how late is Best Buy|"
+    "how much do Al Khaima and Best Buy owe us|receivables from Al Khaima and May|"
+    "مستحقات أفضل شراء|كم مبيعاتنا لأفضل شراء|كم بعنا للإجمالي|كم بعنا لمحمد|المبيعات لعلي|رصيد علي عندنا|مستحقات العميل علي|المستحق على علي|كم على علي|مبيعات المال|ديون الإجمالي|كم دفع علي|أكبر طلب من علي|المخزون عند الأفضل|"
+    "علي مدين لنا|الإجمالي متأخر|هل على علي فلوس|هل علي أفضل عميل|من مدين لنا، علي|كم لنا عند الخيمة وأفضل شراء|مستحقات الأهم|رصيد القيمة")
 
 
 @pytest.mark.parametrize("text", split(STRANGERS))
@@ -230,6 +240,68 @@ def test_a_name_the_records_do_not_have_is_said_to_be_unknown(text):
                 out = ask(text, PLAN, MONTH, released, lang, choose)
                 assert (out["kind"], out.get("text")) == ("cannot", A.WORDS[lang]["cannot.unknown_name"]), (text, out["kind"], out.get("question"))
                 assert "figure" not in out and "rows" not in out
+                assert not (choose and choose.seen), "a name goes to no AI"
+
+
+# The same places with words that name nobody: the 20 questions as the page writes them, and words that would be a name elsewhere ("total", "money", "best", "may", «علي»).
+NO_NAME_IN_IT = {
+    "sales_month": "How much did we sell this month?|total sales|total sales for October|total sales of the company|what is the total of our sales|value of sales|sales amount|sales total|sales for our business|business sales|our business revenue|"
+                   "may I see the sales|how much money did we make from sales|sales made this month|the company's sales|this month's sales|What's our revenue?|how much did we sell in total|view sales|sales of the business|Right, what are our sales?|What are our sales? The total.|sales, total|"
+                   "كم بعنا هذا الشهر؟|كم مبيعاتنا|كم مبيعاتنا لهذا الشهر|كم مبيعاتنا لشهر أكتوبر|إجمالي المبيعات كم|مجموع مبيعات الشهر|كم قيمة مبيعاتنا|قيمة المبيعات كم|مبيعات الشركة",
+    "waiting": "What is waiting for approval, and why?|purchase orders waiting for approval|what is waiting for a person|how much money is waiting for approval|what is waiting right now|ما الذي ينتظر الموافقة ولماذا؟|طلبات الشراء المعلقة",
+    "receivables": "Who owes us money, and how much?|receivables from customers|receivables from our customers|receivables by customer|receivables for October|receivables from all customers|total receivables|receivables total|money owed to us|money owed by customers|"
+                   "total amount owed by customers|how much is owed by our customers|how much money is owed by customers|the money customers owe us|outstanding from customers|outstanding for customers|customers' debts|our best customer owes us how much|which customer owes us the most money|"
+                   "who owes us the largest amount|biggest debt of a customer|may we see the receivables|how much may customers owe us|amount of receivables|unpaid invoices by customer|"
+                   "من عليه مبالغ لنا وكم؟|مستحقاتنا على العملاء|مستحقاتنا من كل العملاء|المستحق على العملاء|أكبر مدين لنا|كم مجموع ديون العملاء|من عليه فلوس لنا",
+    "low_stock": "What is running low in stock?|what do we need to reorder|stock running low|goods low in stock|ما الأصناف التي أوشكت على النفاد؟",
+    "best_customer": "Who is our best customer?|best customer by sales|best customer this month|which customer bought the most|which customer gives us the most business|من أفضل عميل لدينا؟|من هو أفضل عميل|أفضل عميل حسب المبيعات",
+    "largest_order": "What is our largest order?|which order is the largest|largest order this month|largest order value|highest value order|value of the largest order|most expensive order|total of the largest order|ما أكبر طلب لدينا؟|كم قيمة أكبر طلب|أكبر أمر بيع هذا الشهر",
+    "who_approves": "Who approves a large order?|who may approve a large order|who approves orders of high value|approval limit for purchase orders|من يوافق على الطلب الكبير؟|من يوافق على أكبر طلب|من يوافق على أوامر الشراء",
+    "payables": "How much do we owe suppliers?|payables to suppliers|payables to our suppliers|total payables|money we owe suppliers|total we owe suppliers|how much money do we owe|how much is owed to suppliers|our debts to suppliers|biggest debt to a supplier|"
+                "unpaid bills from suppliers|payables by supplier|كم علينا للموردين؟|كم علينا من المال|كم علينا فلوس للموردين|مستحقات الموردين علينا|إجمالي مستحقات الموردين",
+    "best_item": "What is our best item?|which items sell best|what do we sell the most|top products by sales|ما أفضل صنف لدينا؟|أفضل صنف حسب المبيعات|أهم الأصناف",
+    "vat_month": "How much VAT is there this month?|VAT on sales|VAT on purchases|VAT for October|total VAT|how much money do we owe in VAT|كم ضريبة القيمة المضافة هذا الشهر؟|ضريبة القيمة المضافة لشهر أكتوبر|الضريبة على المبيعات|الضريبة على المشتريات|ضريبة المشتريات",
+    "sales_waiting": "Which sales are waiting for a person?|sales waiting for approval|value of sales waiting for approval|أي مبيعات تنتظر قرار شخص؟|إجمالي المبيعات المعلقة",
+    "purchases_month": "How much did we buy this month?|what do we have to buy|value of goods bought|total bought this month|purchases from suppliers|how much did we spend with suppliers|how much money have we spent|كم اشترينا هذا الشهر؟|كم من المال صرفنا|كم اشترينا من الموردين|مشترياتنا من الموردين",
+    "overdue": "Which invoices are overdue?|overdue invoices from customers|late payments from customers|total overdue|money overdue|how much money is overdue|amount overdue|ما الفواتير المتأخرة؟|مبالغ متأخرة|فواتير متأخرة على العملاء",
+    "customer_orders": "What are the orders of one customer?|orders from customers|orders of a customer|ما طلبات عميل معيّن؟|طلبات للعملاء",
+    "record_state": "What is the state of a document?|state of a bill|status of the bill|state of a purchase order|ما حالة مستند معيّن؟",
+    "stock_on_hand": "How much stock do we have?|stock on hand|how much stock right now in the warehouse|stock in total|value of the goods in stock|what is left in stock|كم لدينا في المخزون؟|كم قيمة المخزون|مخزون البضاعة",
+    "bank_balance": "How much money is in the bank?|how much money is left in the bank|total bank balance|today's bank balance|our balance|balance of the bank account|the money in the bank|amount of money in the bank|do we have enough cash|كم رصيدنا في البنك؟|رصيد الشركة|كم المال في البنك|كم لدينا من المال في البنك",
+    "sales_by_customer": "How much did we sell to each customer?|sales to customers|total sales by customer|sales to our customers|كم بعنا لكل عميل؟|كم مبيعاتنا للعملاء|إجمالي مبيعات كل عميل",
+    "sales_by_branch": "How much did each branch sell?|sales for every branch|total sales in each branch|كم باع كل فرع؟|مبيعات كل فرع|إجمالي المبيعات حسب الفرع",
+    "owed_until": "When do customers have to pay?|when will our customers pay|when will the invoices be paid|when is money due from customers|when must customers pay|متى موعد سداد العملاء؟|متى يدفع لنا العملاء|متى يدفع العملاء المبالغ",
+}
+
+
+@pytest.mark.parametrize("text,question", [(p, q) for q, ps in NO_NAME_IN_IT.items() for p in split(ps)])
+def test_a_question_that_names_nobody_keeps_its_answer(text, question):
+    found = heard(text)
+    assert (found.question, found.about, found.topic) == (question, None, None)
+
+
+@pytest.mark.parametrize("text,question", [("customer balance", "receivables"), ("balance of customers", "receivables"), ("supplier balance", "payables"), ("total outstanding", "receivables"), ("how much did customers pay us", "receivables"),
+                                           ("how much money do we make", "sales_month"), ("what is owed", "payables"), ("مستحقاتنا", "receivables"), ("رصيد العملاء", "receivables"), ("when is our money due", "owed_until"), ("when is the total due", "owed_until"), ("كم لدينا من المال", "bank_balance")])
+def test_an_ai_pick_is_still_an_answer_when_nobody_is_named(text, question):
+    out = ask(text, PLAN, MONTH, [], "en", Chooser(question))
+    assert (out["kind"], out["question"], out["by"]) == ("answer", question, "ai")
+
+
+def test_a_customer_or_supplier_of_the_records_is_known_in_the_same_places():
+    for customer in MONTH["customers"]:
+        en, ar = customer["name"]["en"], customer["name"]["ar"]
+        to = "ل" + (ar[1:] if ar.startswith("ال") else ar)   # «للخيمة», «لبقالة»
+        for text in (f"receivables from {en}", f"how much is owed by {en}", f"money owed by {en}", f"outstanding from {en}", f"{en}'s receivables", f"كم لنا عند {ar}", f"كم يدين لنا {ar}"):
+            assert (heard(text).question, heard(text).about) == ("receivables", customer["id"]), text
+        assert (heard(f"طلبات {to}").question, heard(f"طلبات {to}").about) == ("customer_orders", customer["id"])
+        for text in (f"sales to {en}", f"how much did we sell to {en}?", f"كم مبيعاتنا {to}", f"كم بعنا {to}"):
+            assert heard(text).one == {"topic": "one_customer", "page": {"id": "reports"}}, text
+        for text in (f"{en} balance", f"balance of {en}", f"رصيد {ar}"):   # the bank's balance or what is owed: the visitor says
+            assert heard(text).topic is None and heard(text).about == customer["id"], text
+    for supplier in MONTH["suppliers"]:
+        en, ar = supplier["name"]["en"], supplier["name"]["ar"]
+        for text in (f"payables to {en}", f"what do we owe {en}", f"{en}'s balance", f"money owed to {en}", f"رصيد {ar}", f"مستحقات {ar}", f"كم علينا ل{ar[1:]}"):
+            assert heard(text).one["topic"] == "one_supplier", text
 
 
 @pytest.mark.parametrize("text", split("largest order of Zebra SO-0012|best customer in Dubai inv 99|VAT of Zebra Stores invoice 1"))
@@ -416,7 +488,7 @@ def test_an_answer_links_to_the_page_that_has_its_figure():
 
 def test_a_name_the_records_do_not_have_is_not_guessed():
     out = ask("orders of Acme <b>Industries</b>", PLAN, MONTH, [], "en")
-    assert out["kind"] in ("which", "unsure") and "Acme" not in json.dumps(out)
+    assert (out["kind"], out["text"]) == ("cannot", A.WORDS["en"]["cannot.unknown_name"]) and "Acme" not in json.dumps(out)
     for text in ("status of INV-0099", "حالة INV-0099"):
         out = ask(text, PLAN, MONTH, [], "en")
         assert (out["kind"], out["question"]) == ("which", "record_state") and "99" not in json.dumps(out)
@@ -600,10 +672,10 @@ def test_an_id_that_does_not_wait_is_refused():
 
 def test_an_address_in_the_words_does_not_reach_an_ai():
     chooser = Chooser("none")
-    for text in ("write to sec@zebra.com how business is", "كيف العمل، راسل sec@zebra.com", "is business good sec@zebra.com"):
+    for text in ("write to sec@zebra.com how business is", "mail sec@zebra.com how business is", "كيف العمل، راسل sec@zebra.com", "is business good sec@zebra.com"):
         ask(text, PLAN, MONTH, [], "en", chooser)
         assert not {"sec", "zebra", "com"} & set(A.open_words(text, PLAN, MONTH, approved_digest=digest_of(PLAN)).split())
-    assert len(chooser.seen) == 3 and not re.search("sec|zebra", str(chooser.seen))
+    assert len(chooser.seen) == 3 and not re.search("sec|zebra", str(chooser.seen))   # the first names somebody after "to": no AI is asked
 
 
 def test_no_answer_and_no_reminder_leaves_with_the_engines_name():

@@ -206,8 +206,8 @@ def _phrases(records: list) -> dict:
 
 
 def _first(word: str) -> list:
-    """The word as a name may start with it: as typed, and an Arabic one without "for" or "and" before "the"."""
-    return [word] + (["ال" + word[2:]] if word.startswith("لل") else []) + ([word[1:]] if word[1:3] == "ال" else [])
+    """The word as a name may start with it: as typed, and an Arabic one without "for", or without "and" before "the"."""
+    return [word] + (["ال" + word[2:]] if word.startswith("لل") else []) + ([word[1:]] if word[1:3] == "ال" or word[:1] == "ل" else [])
 
 
 def _named(words: list, i: int, phrases: dict, starts) -> tuple:
@@ -379,23 +379,82 @@ BEFORE_COMPANY = re.compile(r"\b(\w+) (?:company|llc|ltd)\b")
 NO_FIRM = frozenset("the our this that my your a an practice whole entire total of in for is does do did has have and to by from what which each every any how about".split())
 
 
+# A name may stand in more places: after "from", "to", "by" or "for", on either side of "balance" or "sales", before "'s", after «رصيد», «مبيعات» or «لـ». There every word
+# has to be plain: a word of the lists above that nobody is called. Not plain are "best" and "largest" (see `_is_plain`), and these:
+CALLED_SO = frozenset(_plain("may total together money business right value important view bill buy مال اجمالي قيمه اهم"))
+_MONEY = r"balances?|receivables?|payables?|sales|sold|sell|revenues?|turnover|debts?|purchases|invoices?|bills|payments?|orders?|stock|inventory|vat|outstanding|overdue|unpaid|late|waiting|pending"
+_MONEY_AR = "مستحق مستحقه مستحقات مستحقاتنا رصيد رصيدنا مبيعات مبيعاتنا بعنا ايراد ايرادات ايراداتنا ديون ديوننا مشتريات مشترياتنا اشترينا فواتير متاخرات ضريبه مخزون طلبات حساب اشتري اشترت دفع دفعت سدد سداد يدين تدين يدفع".replace(" ", "|")
+_NEXT = r"(?:from|to|by|for|of|with|at|on|in|against|than|is|are|was|were|do|does|did|has|have|had|can|could|should|must|that|which|who|when|how|what|or|if|until)\b"
+_TO = r"to(?! (?:pay|be|have|see|know|do|get|collect|receive|settle|approve|sign|buy(?= (?:from|for|in)\b|$)|order|sell|make|reorder|restock|date|spend|come|enter|run)\b)"
+_AFTER, _BEFORE = rf"(?!{_NEXT})(.+?)(?= {_NEXT}|$)", rf"(?:^|\b{_NEXT} )((?:(?!{_NEXT})\w+ )+?)"
+# Where; whether a word that no list has is a name there; which words beside the plain ones are none there.
+NAME_PLACES = tuple((re.compile(place), strange, frozenset(beside.split())) for place, strange, beside in (
+    (rf"\b(?:from|for|of|by(?! (?:value|amount|age)\b)|{_TO}) {_AFTER}", True, ""),
+    (r"((?:\w+ )+?)whose\b", True, ""),   # `find` writes "'s" so
+    (rf"\b(?:on|at|with|against|in(?! (?:total|value)\b)) {_AFTER}", False, ""),
+    (rf"\b(?:{_MONEY}|late is) {_AFTER}", False, "total value"),
+    (rf"\b(?:owes?|pay|paid|customer(?! buy\b)|supplier) {_AFTER}", False, "money business"),
+    (rf"{_BEFORE}(?:{_MONEY}|owed|paid|bought)\b", False, "total value view"),
+    (rf"{_BEFORE}(?:owes?|has|have|hasnt|havent|(?:is|are) (?:our|the|late|overdue|due))\b", False, ""),
+    (rf"\b(?:is|are|was|were) ((?:(?!{_NEXT})\w+ )+?)(?:our|the|a|due|owed|paid|waiting)\b", False, ""),
+    (rf"(?:\b(?:و|ب)?(?:ال)?(?:{_MONEY_AR})|^كم (?:علي|عليه)) (.+)$", False, ""),
+    (r"(?<=\w )(?:من|الي|عند|لدي|مع) (.+)$", False, "المال"),
+    (r"\b(?!(?:لنا|لي|لدي|لدينا|لمن|لكل|لماذا|لم|لا|لازم)\b)(ل\w+(?: .+)?)$", True, ""),
+    (r"^(?:من |هل |عند )?(.+?) (?:كم|مدين|مدينه|متاخر|متاخره|عليه|عليها|فلوس)\b", False, "اجمالي قيمه"),
+    (r"^هل (.+?) (?:افضل|اكبر|اهم)\b", False, "")))
+# Words that are no name where they stand: "may I", "how much money", "total sales", "the bill", "value added tax" in Arabic.
+NO_NAME_HERE = re.compile("|".join((
+    r"(?<!\bis )(?<!\bare )\b(?:may|will)(?= (?:i|we|you|they|it|he|she|the|our|be|have|not|approve|customers?|clients?|suppliers?|(?:invoices?|payments?) be)\b)",
+    r"(?:(?<=\bmuch )|(?<=\bamount of ))money\b", r"^money(?= (?:overdue|outstanding)\b)", r"\b(?:money|the total)(?= due\b)",
+    r"\b(?:money|total|amounts?)(?= (?:(?:we|i|they|customers?|suppliers?|is|are) )?ow(?:e|ed|ing)\b)", rf"(?<!^is )\b(?:total|business)(?= (?:{_MONEY}|owed|paid|amounts?|value)\b)",
+    r"\b(?:an?|the|this|that|per|each|every|any|our|supplier|purchase) bill\b", r"\b(?:the|our|my) business\b", r"\bright now\b", r"\bfor a person\b", r"\bhigh value\b",
+    r"(?:(?<=\bsell )|(?<=\bsells ))best\b", r"(?<=ضريبه )(?:ال)?قيمه (?:ال)?مضافه\b")))
+ON = frozenset(("sales", "buy"))   # «علي» before one of these is "on", and a name before anything else
+ALONE = frozenset("total right".split())   # may stand between two signs and name nobody
+
+
 SUBJECT = frozenset("money business فلوس مال عمل اعمال".split())   # words about the company as a whole: an AI may pick any question
 AND = re.compile(r" (?:and|also|plus|ثم|كذلك|ايضا) ")
 
 
-def _somebody(line: str) -> bool:
-    """Whether the words name, where a customer or a supplier stands, somebody who is neither: the records' names are out of `line` already."""
-    for part in AND.split(f" {line.strip()} "):
-        part = re.sub(r"\b(?:total|whole|entire) company\b", "company", NAME_TAIL.sub("", part.strip()))
-        for slot in NAME_SLOTS:
-            for said in slot.finditer(part):
-                words = said[1].split()
-                if any(_concept(w) in ("customer", "supplier") for w in words):
-                    continue
-                if any(NOBODY.isdisjoint(_stems(w)) and not w.isdigit() and w not in ("whole", "entire") for w in words):
-                    return True
-        if any(said[1] not in NO_FIRM for said in BEFORE_COMPANY.finditer(part)):
-            return True
+def _behind_party(words: list) -> list:
+    """The words behind the last one for a customer or a supplier: "customer May" names somebody, "our best customer" does not."""
+    return words[max((i + 1 for i, w in enumerate(words) if _concept(w) in ("customer", "supplier")), default=0):]
+
+
+def _is_plain(word: str, after: str = "", strange: bool = False) -> bool:
+    """Whether the word names nobody where a name may stand, `after` the word that follows it. A word that no list has counts as a name only when `strange`:
+    `_unknown` has it, so it gets no figure either way."""
+    stems = _stems(word)
+    if stems[-1] == "علي":
+        return _concept(after) in ON
+    if any(s in CALLED_SO for s in stems if s == word or not word.startswith("ب")):
+        return False
+    if word.isdigit() or any(s in NOBODY or s in FILLER for s in stems):
+        return True
+    concept = _concept(word)
+    if concept in ("best", "largest"):   # "largest order", "top sales", "biggest debt"; not "Best Buy", "Best Value"
+        return after == "purchase" or _concept(after) in ("order", "sales", "invoice") or (concept == "largest" and (after in ("value", "amount") or _concept(after) in ("owe", "to_us")))
+    return concept is not None or not strange
+
+
+def _somebody(part: str) -> bool:
+    """Whether the words name, where a customer or a supplier stands, somebody who is neither: the records' names are out of `part` already."""
+    part = re.sub(r"\b(?:total|whole|entire) company\b", "company", NAME_TAIL.sub("", part.strip()))
+    part = " ".join(NO_NAME_HERE.sub(" ", part).split())
+    for slot in NAME_SLOTS:
+        for said in slot.finditer(part):
+            words = said[1].split()
+            behind = _behind_party(words)
+            if any(NOBODY.isdisjoint(_stems(w)) and not w.isdigit() and w not in ("whole", "entire") and not (behind != words and _is_plain(w, strange=True)) for w in behind):
+                return True
+    if any(said[1] not in NO_FIRM for said in BEFORE_COMPANY.finditer(part)):
+        return True
+    for place, strange, beside in NAME_PLACES:
+        for said in place.finditer(part):
+            words = _behind_party(said[1].split())
+            if any(w not in beside and not _is_plain(w, after, strange) for w, after in zip(words, [*words[1:], *part[said.end(1):].split()[:1], ""])):
+                return True
     return False
 
 
@@ -588,12 +647,14 @@ def find(text: str, month: dict) -> Found:
     two = ("buy" in c and not c.isdisjoint(("sales", "sell"))) or not (c.isdisjoint(("customer", "to_us")) or c.isdisjoint(("supplier", "by_us")))
     if question is None and ("branch" in c or two):   # one place, or two questions at once: no single figure answers it
         unknown = unknown or ("branch",)
-    parts = [_without_vat(_take_names(_plain(part), month)[0])[0] for part in MARKS.split(unicodedata.normalize("NFKC", text)) if part.strip()]
-    parts = parts if len(parts) > 1 else [line]
+    split = [part for part in MARKS.split(unicodedata.normalize("NFKC", text)) if part.strip()]
+    parts, owned = ([_without_vat(_take_names(_plain(re.sub(r"['’`]s\b", mark, part, flags=re.I)), month)[0])[0] for part in split] for mark in (" ", " whose "))   # `_plain` drops "'s"
+    parts, owned = parts if len(parts) > 1 else [line], [part for line in owned for part in AND.split(f" {line.strip()} ") if part.strip()]
     both = _asked(parts) if topic is None and one is None and question != "owed_until" else []
     if len(both) > 1:   # two questions in one: the visitor says which, neither is dropped silently
         question, unknown = None, unknown or ("two",)
-    if topic in (None, "other_time") and one is None and not people and not (papers or missing) and any(map(_somebody, parts)):   # a document number: no name is looked for
+    if topic in (None, "other_time") and one is None and not (papers or missing) and (
+            any(map(_somebody, owned)) or (len(owned) > 1 and any(not any(_is_plain(w) or w in ALONE for w in part.split()) for part in owned))):   # a document number: no name is looked for
         question, topic = None, topic or "unknown_name"
     # An AI's pick is an answer only when a word of the visitor is about it: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(

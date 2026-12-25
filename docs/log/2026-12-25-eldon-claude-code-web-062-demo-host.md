@@ -98,7 +98,13 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 
 ## Four answers by Eldon in chat (2026-12-25, recorded on #950)
 - A5: the alarms go to a Slack channel that both founders read. The end day: 10 May 2027, the first day on which the demo is closed. B8: the terms of Let's Encrypt are accepted for `demo.seshna.com`, with hello@seshna.com as the contact. The runbook says all three.
-- The partner's side may measure the speed on a second, closed machine of the same type for a few hours. Its script lives on #1084 only (`speed_test.sh`): it needs no open port, no secret and no right at Google, and was tried first on a machine at GitHub with one core and 4 GB.
+- The partner's side may measure the speed on a second, closed machine for a few hours, with its own steps (#950). It measures 36abdc6e43b8907836f4a3f90eb48b1be9a30142 of #1084, where all 117 proofs of this setup passed.
+
+## The image held to one core, and where the time goes (run 51828563002, on #1084 only)
+- Ten judges on an EPYC 7763, the image alone: held to one core the last company opened after 13.0 to 15.0 seconds and the slowest approval took 3.4 to 5.2; free on 4 cores 11.5 to 13.9 and 3.3 to 5.0. A second core hardly helps, because Python works out one thing at a time.
+- The partner's old processor was too slow with the same code: 37 to 39 and 29 to 32 seconds (#950). The speed of one core decides, so C4 on the real server stays the answer.
+- Each judge costs about 2.7 seconds of the EPYC 7763, one after the other. About half of it repeats work on content that was worked out before. What can be done about it belongs to #1093 and its own security review; nothing of it is in this change.
+- A machine at GitHub that was to rehearse a speed test never reported. It is taken out again.
 
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.

@@ -422,6 +422,7 @@ sys.stdout.buffer.write(json.dumps({"files": [[n, 1] for n in names], "warnings"
     ANSWER % (list(I.ICON_FILES),) + "sys.stdout.flush(); sys.exit(3)\n",
     'sys.stdout.write("not json\\n")\n',
     'sys.stdout.write(json.dumps({"refused": "anything"}) + "\\n")\n',
+    (ANSWER % (list(I.ICON_FILES),)).replace('"warnings": []', '"warnings": ["anything"]'),
 ])
 def test_only_a_whole_answer_from_the_child_is_taken(monkeypatch, tmp_path, source):
     stand_in(monkeypatch, tmp_path, source)
@@ -568,3 +569,20 @@ def test_every_refusal_has_a_message_in_both_languages(lang):
         for part in key.split("."):
             node = node[part]
         assert set(re.findall(r"\{(\w+)\}", node)) == set(I.IconRefused(code).params), (lang, code)
+
+
+def test_a_shape_that_crosses_itself_under_another_leaves_no_hole():
+    crossing = '<path d="M30 10L90 50L10 80L70 90Z" fill="#000"/>'
+    over = '<rect x="40" y="60" width="30" height="30" fill="#000"/>'
+    assert refused(wrap(crossing + over).encode()) == "logo_svg_unsupported"
+    assert build(wrap(crossing).encode()).source == "mark"       # alone it is drawn as a browser draws it
+
+
+def test_shapes_that_overlap_and_turn_the_same_way_are_drawn():
+    squares = '<rect x="10" y="10" width="50" height="50" fill="#000"/><rect x="35.5" y="35.5" width="50" height="50" fill="#000"/>'
+    assert build(wrap(squares).encode()).source == "mark"
+
+
+@pytest.mark.parametrize("d", ["M10 10L50 10L90 10Z", "M10 10L50 50L90 90Z"])
+def test_a_line_without_an_area_is_blank(d):
+    assert refused(wrap(path(d)).encode()) == "logo_blank"

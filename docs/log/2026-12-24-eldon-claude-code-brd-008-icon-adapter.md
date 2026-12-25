@@ -41,3 +41,10 @@ Unknown.
 
 ## Next step
 BRD-008: Eldon to say whether the row closes now (SEC-006 owns the gate and the call, BAU-080) or stays open until the upload route calls `build_icon_set`.
+
+## Re-check points (2026-12-25)
+- Delegated: independent re-check of 38fd5140 (claude-opus-5-6): RULES 42 pass apart from the Pillow advisory; 1 Medium, 3 Low.
+- SVG: a self-crossing path that leaves a hole under another shape is refused; a drawing with no area is refused as blank. Both tests red first.
+- A test for the unknown warning from the child (red with the guard taken out). Share per company (at most 2 at once) named in the README, the docstring and the BRD-008 row, held by SEC-006.
+- A pathological SVG of 3500 full-size paths now takes 18 s here and is refused by the 15 s processor limit on a machine this fast.
+- Tokens and theme surfaces 399 passed, 1 skipped; docs tools and CI filter 35 passed; repo checks pass.

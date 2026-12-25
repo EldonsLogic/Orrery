@@ -200,7 +200,8 @@ def build_icon_set(*, tenant_id: str, display_name: str, primary: str, cleaned_l
                    monogram_chosen: bool = False, glyph: Optional[Callable] = None, limits: Limits = LIMITS) -> IconSet:
     """The icon set for one tenant. `cleaned_logo` is the file the upload check (SEC-006) has sanitised or re-encoded
     (BAU-080), as `bytes`, or None when the tenant has no logo; its name and declared type are not taken. `glyph`
-    replaces the Cairo font for the monogram (tests)."""
+    replaces the Cairo font for the monogram (tests). The caller holds the share per company, at most 2 at once
+    (SEC-018 section 4), before this is connected."""
     if not isinstance(tenant_id, str) or not tenant_id:
         raise ValueError("tenant_id is required")
     if not isinstance(primary, str) or not HEX.fullmatch(primary):

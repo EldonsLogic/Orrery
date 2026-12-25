@@ -180,6 +180,33 @@ def _overlap_cancels(layers):
                for _, n, x0, y0, x1, y1 in one_way for _, m, a0, b0, a1, b1 in other_way)
 
 
+def _refuse_wrong_drawing(layers, is_path, coverage):
+    """Draw the shapes together, as the generator will, and each one alone, at 64 px. A pixel that a shape covers and
+    the whole drawing does not is a hole a browser would not show (a shape that crosses its own line turns both ways,
+    which `_overlap_cancels` cannot see). Only paths are drawn alone: a rect always turns the same way, so whatever
+    cancels it is a path. A drawing that covers nothing would be an empty tile."""
+    drawn = [([p for p in polys if len(p) >= 3], path) for (_, polys), path in zip(layers, is_path)]
+    shapes = [polys for polys, _ in drawn if polys]
+    points = [point for polys in shapes for poly in polys for point in poly]
+    if not points:
+        raise Refused("logo_blank")
+    left, top = min(x for x, _ in points), min(y for _, y in points)
+    scale = 64 / (max(max(x for x, _ in points) - left, max(y for _, y in points) - top) or 1)
+    together = coverage([[(x - left, y - top) for x, y in poly] for polys in shapes for poly in polys], scale, 66, 66)
+    for polys in [polys for polys, path in drawn if polys and path] if len(shapes) > 1 else []:
+        xs, ys = [x for poly in polys for x, _ in poly], [y for poly in polys for _, y in poly]
+        column, row = int((min(xs) - left) * scale), int((min(ys) - top) * scale)
+        width, height = math.ceil((max(xs) - left) * scale) - column + 1, math.ceil((max(ys) - top) * scale) - row + 1
+        alone = coverage([[(x - left - column / scale, y - top - row / scale) for x, y in poly] for poly in polys],
+                         scale, width, height)
+        for line in range(height):
+            start = (row + line) * 66 + column
+            if any(a - b > 2 for a, b in zip(alone[line * width:(line + 1) * width], together[start:start + width])):
+                raise Refused("logo_svg_unsupported")
+    if not any(together):
+        raise Refused("logo_blank")
+
+
 def check_svg(data):
     """The text of an SVG the generator draws as a browser would. It reads the text with its own patterns and skips what
     it does not know, so everything is judged from the XML tree and then matched against that reading. UNSAFE (scripts,
@@ -244,6 +271,7 @@ def check_svg(data):
                 raise refuse
     if _overlap_cancels(layers):
         raise refuse
+    _refuse_wrong_drawing(layers, [_tag(element) == "path" for element in shapes], tools.B.coverage)
     return svg
 
 

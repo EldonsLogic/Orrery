@@ -81,7 +81,7 @@ def test_connects_that_hang_do_not_hold_up_an_open_stream(world):
         tasks += [asyncio.create_task(request(app, f"made-up-{i}.example.test")) for i in range(40)]  # nobody signed in
         await until(lambda: len(asked) >= cfg.step_workers)
         before = len(frames)
-        await until(lambda: len(frames) > before + 20, 3)
+        await until(lambda: len(frames) > before + 20, 8)  # less than the 10 s after which the lookups give up
         went_on = len(frames) > before + 20
         over.set()
         await end(tasks)

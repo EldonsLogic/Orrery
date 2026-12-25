@@ -42,6 +42,14 @@ Three of the gaps ADR-0097 item 8 lists before the live feed may be switched on 
 ## A red check at 015970a58
 - `python-tests` failed in `test_a_company_whose_services_all_hang_stays_below_the_limit_of_the_process`, new in that push: it expected exactly 31 stuck calls, which needs 16 threads to start within 50 ms. On GitHub it was 29. The limit held, the test was wrong. It now asserts the limit, which holds at any speed. The other new tests that leaned on a short time (threads at one moment, a healthy call with a limit of 50 ms) are changed in the same way. No product code changed.
 
+## After the second re-check (Claude Sonnet 5.6, 2026-12-25)
+- Medium, app.py: connects ran on the step threads of the open streams. New connects.py: threads of their own, 10 places per company, 40 in total. Past either a connect is refused at once with 429; a place comes back when the work has ended, also after an error, a time limit or a client that went away.
+- Added beyond the finding: what a connect asks (lookup, sign-in check, audit) is counted apart from what open streams ask. Before, four connects with a made-up token on a hanging identity service were enough to get the checks of that company's open streams refused.
+- The probe of the reviewer again (192 connects, call limit 0.5 s, poll 0.25 s), longest silence of another company's open stream: invented names while the lookup hangs 12.42 s before, 0.25 s now; one company with an identity service that needs 0.4 s 10.02 s before, 0.26 s now.
+- Left, in ADR-0097 item 9: a stranger can still use up the places for connects while a lookup or identity service hangs or is slow. New screens then get 429 until places come free. That needs the gateway's limit per sender.
+- main merged, no conflict.
+- Checked locally: the agui tests (376 passed, 1 skipped), and each of 14 guards taken out once: every one turns a test red.
+
 ## Tokens or cost
 Unknown.
 

@@ -51,13 +51,13 @@ MONTHS = ("january february march april june july august september october novem
           " يناير فبراير مارس ابريل مايو يونيو يوليو اغسطس سبتمبر اكتوبر نوفمبر ديسمبر كانون شباط اذار نيسان ايار حزيران تموز اب ايلول تشرين"
           " محرم صفر ربيع جمادي رجب شعبان رمضان شوال ذو ذي").split()
 # Ordinary words that are one letter off "fifty", "ثمانون" and the like.
-ORDINARY = set("""fort nifty forth thirsty weighty mighty height weight unity elven eileen ائتمان تحسين تعاين تعينه تسميها تسميهم ثلاثيه عشريه
+ORDINARY = set("""nifty forth thirsty weighty mighty height weight unity elven eileen ائتمان تحسين تعاين تعينه تسميها تسميهم ثلاثيه عشريه
                تكون ستكون ياتي ميزان مرتين سنتين شهرين بعدين تعيين تسعير تسعيره بعينه تشرين تسميه رسميه""".split())
 # A lone "thousand" is 1,000 behind these words. Behind another one it may be counted: "a few thousand", "fivty thousand", "fifty odd thousand".
 BEFORE_ONE = set("""a an above over than exceed exceeds exceeding beyond below under within to from at is are be about around approx approximately nearly almost
     least most upto up reach reaches hits by with pay pays only just exactly till until if when sar aed egp qar usd eur sr qr le dh dhs riyal riyals rial rials dirham dirhams
     pound pounds dollar dollars limit limits amount amounts value total sum worth order orders sales purchases
-    for the this and or not my our your give live line fine mine nice hour there these then""".split()) | ORDINARY - {"fort"}  # "fort thousand" may be forty
+    for the this and or not my our your give live line fine mine nice hour there these then""".split()) | ORDINARY
 COUNTS = {"few", "couple", "several", "some", "many", "of", "per", "every", "each", "dozens", "كام", "كم", "بضع", "بضعه", "عده", "كل", "كذا"}
 # Nobody has hundreds of these: "above five hundred 2 managers sign".
 SIGNERS = set("manager managers director directors partner partners owner owners accountant accountants signature signatures approval approvals approver approvers"
@@ -81,7 +81,8 @@ GLUED, PIECE = re.compile(rf"(?:{'|'.join(_TOGETHER)}){{2,}}"), re.compile("|".j
 _NEAR_TENS = cuts(w for table in (TEENS, TENS, HUNDREDS) for w in table if len(w) > 4 + (table is HUNDREDS))
 _NEAR_SCALES = cuts(("thousand", "million", "billion"), 2) | cuts(("hundred", "مليون", "مليار", "ملايين"))
 _ODD_SCALES = {"افل", "تالاف", "الفف", "ءالاف", "الالاف"}
-_NO_SCALES = {"billing", "milling", "husband", "minion", "bullion", "pillion", "مليان", "محليا", "ماليا", "ليكون"}  # ordinary words that are as near
+LIKE_SCALES = {"bullion", "pillion", "minion", "مليان"}  # ordinary words, but "2 bullion" may be two billion
+_NO_SCALES = {"billing", "milling", "husband", "محليا", "ماليا", "ليكون"} | LIKE_SCALES  # ordinary words that are as near
 
 
 @lru_cache(maxsize=2048)

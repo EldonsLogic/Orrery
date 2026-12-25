@@ -13,8 +13,8 @@ from typing import NamedTuple, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .number_vocabulary import (ALONE, AND, BEFORE_ONE, BEFORE_TEN, COUNTED, COUNTS, FRACTIONS, GLUED, HUNDRED, HUNDREDS, MANY, MONTHS,
-                                NEAR_COUNT, ONES, ORDINAL, PARTS, PIECE, POINT, SCALES, SIGNERS, TEENS, TENS, TO, TWO_SCALES, UNITS,
+from .number_vocabulary import (ALONE, AND, BEFORE_ONE, BEFORE_TEN, COUNTED, COUNTS, FRACTIONS, GLUED, HUNDRED, HUNDREDS, LIKE_SCALES, MANY,
+                                MONTHS, NEAR_COUNT, ONES, ORDINAL, PARTS, PIECE, POINT, SCALES, SIGNERS, TEENS, TENS, TO, TWO_SCALES, UNITS,
                                 WHOLE, cuts, misspelt, word_table)
 
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
@@ -49,8 +49,9 @@ _FOR = re.compile(r"(?:^|\s)(?:for\s|لل)")  # "50,000 for sales plus 20,000 fo
 _NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثنان", "اتنين", "ثلث", "ربع", *WHOLE}
 # Something is taken away from the amount: "a million riyals less ...", "a million, less ...", "مليون ريال إلا ...". "إلا" and "but" may
 # also begin an exception ("إلا أنا", "but we also sell"), and after a comma "less" may begin a sentence ("less is fine").
+_TAKE = r"less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|tak(?:e|en|ing) (?:away|off)|(?:deduct|subtract)(?:ed|ing)?"
 _LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+){0,5})??)(?:\s+|(?=\+)|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
-                   r"(?:(?P<sure>less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|tak(?:e|en|ing) (?:away|off)|(?P<deduct>(?:deduct|subtract)(?:ed|ing)?))"
+                   rf"(?:(?P<sure>(?=(?P<deduct>deduct|subtract)?)(?:{_TAKE}))"
                    r"|(?P<more>plus|\+|and another|زائد|زايد)|الا|but|except|without|بدون|من غير)(?:(?<=\+)|(?![^\W_]))\s*")
 _ENDED = re.compile(r"[^\W\d_]{3}\.(?!\S)")  # a sentence ends between them
 _OFF = re.compile(r"(?:the |any |our |a )?(?:discounts?|vat|tax|taxes|fees?|returns?|costs?)(?![^\W_])")
@@ -59,6 +60,9 @@ _OWN_RULE = re.compile(rf"(?:{PERCENT_AFTER.pattern})?\s+(?:discounts?|vat|tax|�
 _WHOLE_OF = {"of", "the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "hour", "hours", "ساعه"}  # "less half the orders" is no half million
 _LESS_BEFORE = re.compile(r"(?<![^\W_])(?:(?:less|short of|shy of|الا)(?: an?)?|under an?) $")
 _MONEY = re.compile(r"\s*(?:riyals?|rials?|dirhams?|pounds?|dollars?|euros?|sar|aed|egp|qar|usd|eur|sr|qr|dhs?|le|ريالا?|درهما?|جنيها?|دولارا?|[$€£]|(?:ر|د|ج)\.? ?[سقام])\.?")
+# What we deduct is no figure of its own here: "a million riyals minus what we deduct 500", "from which we deduct 500".
+_TAKING = re.compile(rf"(?<![^\W_])(?:{_TAKE}|what(?:ever)?|which)(?![^\W_])")
+_CURRENCY = re.compile(rf"(?<![^\W_])(?:(?:saudi|emirati|uae|egyptian|qatari|us)\s+)?{_MONEY.pattern}(?![^\W_])")
 _BIT = re.compile(r"(?:ال(?:ربع|ثلث|نصف?|خمس|عشر)|a (?:bit|little|few|couple|touch)|شوي[هة]?|شويا|قليلا?|بسيط|كام|كم|حاج[هة]|شي)(?![^\W_])")
 _LIST_NUMBER = re.compile(r"1?\d[.)]\s+\S")
 _WORD = re.compile(rf"(?P<run>{RUN})|[^\W\d_]+|[&¼½¾]")
@@ -140,7 +144,7 @@ def _tokens(copy: str) -> list:
         elif len(word) <= 40 and GLUED.fullmatch(word):
             for piece in PIECE.finditer(word):
                 add(*_KINDS[piece[0]], a + piece.start(), a + piece.end(), piece[0])
-        elif misspelt(word):
+        elif misspelt(word) or word in LIKE_SCALES and out and out[-1][0] in _NUMERIC[:-1] and copy[last:a].strip(" \t") in ("", "-"):
             add("typo", 0, a, b, word)
     return out
 
@@ -385,7 +389,8 @@ class _Reader:
                 own = not self.percent(last) or m["more"] or _OWN_RULE.match(self.copy, self.tokens[last][3])
                 money = _MONEY.match(self.copy, self.tokens[last][3])
                 other = m["more"] and _FOR.match(self.copy, money.end() if money else self.tokens[last][3])  # "plus 20,000 for purchases"
-                other = other or m["deduct"] and far  # "above 50,000 need me and we deduct 500 from commission"
+                if m["deduct"] and not _TAKING.search(m["between"]):  # "above 50,000 need me and we deduct 500 from commission"
+                    other = len(_CURRENCY.sub("", m["between"]).split()) > 2
                 apart = other or self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
                 return (value, to) if apart else (None, taken[1])
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j

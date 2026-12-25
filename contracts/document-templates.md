@@ -4,7 +4,7 @@ Version: 0.1.0
 Status: draft
 Owner: eldon
 
-HTTP routes of Settings > Document templates (WEB-009). Decision: [ADR-0162](../docs/decisions/ADR-0162-saved-document-templates-and-the-print-gate.md) (Proposed). Consumer: `web/app/src/settings/documents/httpPort.ts`. Producer: `services/operate/doctemplates/`. Shapes: [document-templates.schema.json](document-templates.schema.json), examples `examples/document-templates-*.json`, checked against the producer by `services/operate/tests/doctemplates/test_contract.py`.
+HTTP routes of Settings > Document templates (WEB-009). Decision: [ADR-0162](../docs/decisions/ADR-0162-saved-document-templates-and-the-print-gate.md) (Proposed). Consumer: `web/app/src/settings/documents/httpPort.ts`. Producer: `services/operate/doctemplates/`. Shapes: [document-templates.schema.json](document-templates.schema.json), examples `examples/document-templates-*.json`, checked against the producer by `services/operate/tests/doctemplates/test_document_templates_contract.py`.
 
 ## 1. Common rules
 - Same-origin, behind the gateway. The browser sends its session cookie only. The company, the person and the roles come from the session verified on every call and from the gateway host, never from the body, path or query.

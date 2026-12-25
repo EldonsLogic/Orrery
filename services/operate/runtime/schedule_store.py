@@ -93,13 +93,15 @@ MIGRATIONS = (                                                    # forward only
      "CREATE TABLE clock (one INTEGER PRIMARY KEY CHECK (one = 1), last REAL, backward TEXT NOT NULL)",
      "INSERT INTO clock VALUES (1, NULL, '[]')"),
     ("ALTER TABLE notice ADD COLUMN drafts INTEGER NOT NULL DEFAULT 0",
+     # 1 once the platform was alerted that it cannot be delivered
+     "ALTER TABLE notice ADD COLUMN alerted INTEGER NOT NULL DEFAULT 0",
      # when the owner was last told of each way a run can end: {reason: time}
      "ALTER TABLE schedule ADD COLUMN told TEXT NOT NULL DEFAULT '{}'"),
     # its last runs in a row that ended with their process
     ("ALTER TABLE schedule ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",),
 )
 _NOTICE = ("n.notice_id, n.tenant_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, s.agent_role, n.drafts, "
-           "n.attempts FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
+           "n.attempts, n.alerted FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
 
 
 class ScheduleStore:
@@ -303,27 +305,30 @@ class Tx:
         self.c.execute("DELETE FROM open_run WHERE tenant_id=? AND run_id=? AND held=0", (tenant_id, run_id))
 
     # -- notices ------------------------------------------------------------------------------------------------------
-    def add_notice(self, n, due: float = 0) -> None:
+    def add_notice(self, n, due: float = 0, attempts: int = 0, alerted: int = 0) -> None:
         """To be sent from `due` on. The same id again replaces what it says."""
-        self.c.execute("INSERT INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at, drafts, due) "
-                       "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (tenant_id, notice_id) DO UPDATE SET reason=excluded.reason, "
-                       "drafts=excluded.drafts, due=excluded.due, attempts=0",
-                       (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, n.drafts, due))
+        self.c.execute("INSERT OR REPLACE INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at, "
+                       "drafts, due, attempts, alerted) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, n.drafts, due,
+                        attempts, alerted))
 
     def notices(self, tenant_id: str) -> list:
-        return [r[:-1] for r in self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? ORDER BY n.rowid", (tenant_id,))]
+        return [r[:-2] for r in self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? ORDER BY n.rowid", (tenant_id,))]
 
     def take_notice(self, tenant_id: str, notice_id: str, now: float, wait) -> tuple | None:
-        """Its fields and the attempts before this one, for the one worker that sends it now. The next attempt is due
-        after `wait(attempts)` seconds, also when this worker stops in the middle."""
+        """Its fields, the attempts before this one and whether the platform was alerted, for the one worker that sends it
+        now. The next attempt is due after `wait(attempts)` seconds, also when this worker stops in the middle."""
         row = self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? AND n.notice_id=? AND n.due<=?",
                              (tenant_id, notice_id, now)).fetchone()
         if row is None:
             return None
-        _whole(row[-1])
+        *fields, attempts, alerted = row
         self.c.execute("UPDATE notice SET attempts=attempts+1, due=? WHERE tenant_id=? AND notice_id=?",
-                       (now + wait(row[-1]), tenant_id, notice_id))
-        return row[:-1], row[-1]
+                       (now + wait(_whole(attempts)), tenant_id, notice_id))
+        return fields, attempts, alerted == 1
+
+    def set_alerted(self, tenant_id: str, notice_id: str) -> None:
+        self.c.execute("UPDATE notice SET alerted=1 WHERE tenant_id=? AND notice_id=?", (tenant_id, notice_id))
 
     def drop_notice(self, tenant_id: str, notice_id: str, reason: str) -> None:
         """Only while it still says `reason`: another worker may have put the true end of the run there meanwhile."""
@@ -342,11 +347,13 @@ class Tx:
                                          (sch.tenant_id, sch.id)).fetchone()[0])
         if not notice.drafts and not (started and early) and 0 <= notice.at - told.get(notice.reason, -again_s) < again_s:
             return
-        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason=?",
-                       (sch.tenant_id, sch.id, notice.reason))
+        older = (sch.tenant_id, sch.id, notice.reason)            # its failures go on counting until one is delivered
+        tried = self.c.execute("SELECT COALESCE(MAX(attempts), 0), COALESCE(MAX(alerted), 0) FROM notice WHERE tenant_id=? "
+                               "AND schedule_id=? AND reason=? AND typeof(attempts)='integer'", older).fetchone()
+        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason=?", older)
         self.c.execute("UPDATE schedule SET told=? WHERE tenant_id=? AND id=?",
                        (json.dumps(told | {notice.reason: notice.at}), sch.tenant_id, sch.id))
-        self.add_notice(notice)
+        self.add_notice(notice, 0, *tried)
 
     # -- the platform's clock: one for all tenants --------------------------------------------------------------------
     def clock(self) -> tuple:

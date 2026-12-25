@@ -16,6 +16,7 @@ from test_schedule import DAY, OWNER, SPEC, Clock, call, digest_agent, match_the
 OTHER = Principal("t_beta", "u_9", ("sales",))
 ROOM = SPEC | {"period_cap": 50_000}
 HOUR = 3600
+STUCK_AFTER = 10                                                      # failures in a row: the longest interval is reached
 
 
 class World:
@@ -295,17 +296,60 @@ def test_a_company_with_many_notices_leaves_room_for_the_others_in_the_same_roun
     assert order == ["t_acme", "t_beta"]
 
 
-def test_a_notice_nobody_could_deliver_for_long_alerts_the_platform_once_a_day(caplog):
+def quarters(w, agent, first, last):
+    """The scheduler looks every 15 minutes, from one day to another."""
+    for at in range(1000 + first * DAY, 1000 + last * DAY, 900):
+        w.tick(agent, at)
+
+
+def count_calls(w):
+    calls, send = [], w.notifier.notify
+    w.notifier.notify = lambda notice: (calls.append(len(w.alerts)), send(notice))
+    return calls
+
+
+def test_a_notice_nobody_could_deliver_for_long_alerts_the_platform_once():
     w = World()
     sch = w.s.create(OWNER, **ROOM)
     w.admins["t_acme"], w.roles["u_1"] = (), ("viewer",)
-    for quarter in range(4 * 24 * 4):                                 # four days
-        w.tick(quiet, 1000 + quarter * 900)
+    calls = count_calls(w)
+    quarters(w, quiet, 0, 6)
     assert len(w.s.pending_notices("t_acme")) == 1, "never dropped"
-    assert w.alerts == [("notice_stuck", "t_acme", sch.id)] * len(w.alerts) and 2 <= len(w.alerts) <= 3
-    w.s._on_alert = lambda *a: 1 / 0                                  # an alert that fails stops nothing
-    w.tick(quiet, 1000 + 6 * DAY)
-    assert w.s.pending_notices("t_acme") and "alert" in caplog.text
+    assert w.alerts == [("notice_stuck", "t_acme", sch.id)] and calls.count(0) == STUCK_AFTER
+
+
+@pytest.mark.parametrize("agent,cadence", [(quiet, DAY), (digest_agent, DAY), (digest_agent, HOUR), (boom, DAY)],
+                         ids=["daily", "daily drafts", "hourly drafts", "daily failure"])
+def test_newer_news_does_not_hide_that_nobody_is_told(agent, cadence):
+    """Every run replaces the notice of the one before. A channel that is down for ten days is still one alert."""
+    w = World()
+    sch = w.s.create(OWNER, **ROOM | {"cadence_s": cadence, "run_cap": 100})
+    calls, stuck = count_calls(w), ("notice_stuck", "t_acme", sch.id)
+    w.s._count_failure = lambda sch: None                             # no pause after three failures: only the news counts
+    w.down.add("agent.notice_sent")
+    quarters(w, agent, 0, 10)
+    assert w.alerts == [stuck] and calls.count(0) == STUCK_AFTER, "at the tenth failure, and once"
+    w.down.clear()
+    quarters(w, agent, 10, 12)
+    assert w.told and w.s.pending_notices("t_acme") == ()
+    calls.clear()
+    w.down.add("agent.notice_sent")
+    quarters(w, agent, 12, 16)
+    assert w.alerts == [stuck] * 2 and calls.count(1) == STUCK_AFTER, "after a delivery it counts from the start"
+
+
+def test_an_alert_that_did_not_get_through_is_given_again():
+    w, heard = World(), []
+    w.s.create(OWNER, **ROOM)
+    w.down.add("agent.notice_sent")
+
+    def on_alert(*a):
+        heard.append(a)
+        if len(heard) < 3:
+            raise OSError("alerting down")
+    w.s._on_alert = on_alert
+    quarters(w, quiet, 0, 8)
+    assert len(heard) == 3 and w.s.pending_notices("t_acme")
 
 
 # -- the store ---------------------------------------------------------------------------------------------------------

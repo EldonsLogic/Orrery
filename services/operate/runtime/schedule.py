@@ -875,7 +875,8 @@ class Scheduler:
     def _send_notices(self, now) -> None:
         """On a tick that runs, after each run and at its end. Never dropped: a notice is taken by one worker, and before
         it is sent its next attempt is written down, after a doubling interval (at most NOTICE_MAX_BACKOFF_S); it is
-        logged at its first failure and when the interval grows, and at the longest interval each failure is an alert.
+        logged at its first failure and when the interval grows, and once the interval is the longest there is one alert.
+        A newer end of a run takes the place of a waiting one of the same kind and goes on counting its failures.
         No tenant holds back another: each has its first notice sent before anybody's second; after one failure all
         notices of that tenant wait at least NOTICE_BASE_S; a tick spends NOTICE_PASS_S on notices. A pause stays
         whatever happens here."""
@@ -907,7 +908,7 @@ class Scheduler:
             return
         if taken is None:                                         # another worker has it
             return
-        fields, attempts = taken
+        fields, attempts, alerted = taken
         try:
             self._notifier.notify(AgentNotice(*fields))
         except Exception as exc:
@@ -916,8 +917,9 @@ class Scheduler:
             if attempts == 0 or wait > _notice_wait(attempts - 1):
                 log.error("notice %s not delivered (attempt %d, next in %d s): %s", notice_id, attempts + 1, wait,
                           type(exc).__name__)
-            if wait >= NOTICE_MAX_BACKOFF_S:
-                self._alert("notice_stuck", tenant_id, fields[2])
+            if wait >= NOTICE_MAX_BACKOFF_S and not alerted and self._alert("notice_stuck", tenant_id, fields[2]):
+                with self._tx() as db:
+                    db.set_alerted(tenant_id, notice_id)
             return
         with self._tx() as db:
             db.drop_notice(tenant_id, notice_id, fields[4])
@@ -934,13 +936,16 @@ class Scheduler:
             except ScheduleRefused:                               # logged by `_tx`: they are only asked a little earlier
                 return
 
-    def _alert(self, name: str, tenant_id: str, schedule_id: str) -> None:
+    def _alert(self, name: str, tenant_id: str, schedule_id: str) -> bool:
+        """False when the host's hook failed. Without a hook the log is the alert."""
         log.error("scheduler alert name=%s tenant=%s schedule=%s", name, tenant_id, schedule_id)
-        if self._on_alert is not None:
-            try:
+        try:
+            if self._on_alert is not None:
                 self._on_alert(name, tenant_id, schedule_id)
-            except Exception as exc:
-                log.error("scheduler alert hook failed: %s", type(exc).__name__)
+            return True
+        except Exception as exc:
+            log.error("scheduler alert hook failed: %s", type(exc).__name__)
+            return False
 
     def _clock_event(self, type_: str, last) -> None:
         try:

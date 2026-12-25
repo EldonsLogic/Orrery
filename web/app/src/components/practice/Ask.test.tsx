@@ -249,6 +249,12 @@ describe('the answers', () => {
     expect(lines[0]).toContain('2,676.68');
     expect(lines[0]).toContain(fixture.still_open.rows![0]!.note);
     expect(await axeClean()).toEqual([]);
+    serve(200, fixture.paid); // what was paid is the figure, and what is open stands below it
+    await ask('how much was paid on INV-0003');
+    expect(card().textContent).toContain(`${said.understood}: ${said.openOn.replace('{name}', 'INV-0003')}`);
+    expect(said.openOn).toMatch(locale === 'en' ? /was paid and what is still open/ : /المدفوع وكم المتبقي/);
+    expect(card().querySelector('[data-figure] bdi')!.textContent!.replace(/[^\d.]/g, '')).toBe('1606.00');
+    expect(card().querySelectorAll('li')[1]!.textContent).toContain('1,070.68');
     serve(200, fixture.state_entered);
     await ask('INV-0003');
     expect(card().textContent).toContain(`${said.understood}: ${said.stateOf.replace('{name}', 'INV-0003')}`);
@@ -456,7 +462,7 @@ describe('what it does not draw', () => {
 });
 
 describe('when there is no answer', () => {
-  it('waits half a minute for the service, says so, and then every question works again', async () => {
+  it('waits no longer than its limit for the service, says so, and then every question works again', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const hang = vi.fn<Fetch>((_path, init) => new Promise((_ok, no) => init.signal!.addEventListener('abort', () => no(init.signal!.reason as Error))));
@@ -469,7 +475,7 @@ describe('when there is no answer', () => {
       await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(host.textContent).toContain(messages.en.practiceAsk.error);
       expect(host.textContent).not.toContain(messages.en.practiceAsk.working);
-      expect(ANSWER_MS).toBe(30_000);
+      expect(ANSWER_MS).toBe(45_000);
       const f = serve(200, fixture.owes);
       await act(async () => button(messages.en.practiceAsk.questions.receivables).click());
       await act(async () => vi.advanceTimersByTimeAsync(0));

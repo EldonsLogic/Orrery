@@ -8,8 +8,8 @@ import { recordHref } from '../../records/href';
 import type { Text } from './port';
 
 export const MAX_QUESTION = 300; // MAX_TEXT in ask.py
-/** The longest a page waits for one answer, the waits for a busy service included. */
-export const ANSWER_MS = 30_000;
+/** The longest a page waits for one answer. A busy service is asked again for up to half a minute (demo/patient.ts), and that has to end first: it has its own sentence. */
+export const ANSWER_MS = 45_000;
 export const QUESTIONS = [
   'sales_month', 'waiting', 'receivables', 'low_stock', 'best_customer', 'largest_order', 'who_approves', 'payables', 'best_item', 'vat_month',
   'sales_waiting', 'purchases_month', 'overdue', 'customer_orders', 'record_state', 'stock_on_hand', 'bank_balance', 'sales_by_customer', 'sales_by_branch',

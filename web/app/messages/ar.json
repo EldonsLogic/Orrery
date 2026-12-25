@@ -3528,7 +3528,7 @@
     "ordersOf": "ما طلبات {name}؟",
     "owedBy": "كم لنا عند {name}؟",
     "stateOf": "ما حالة {name}؟",
-    "openOn": "كم المتبقي على {name}؟",
+    "openOn": "كم المدفوع وكم المتبقي على {name}؟",
     "questions": {
       "sales_month": "كم بعنا هذا الشهر؟",
       "waiting": "ما الذي ينتظر الموافقة ولماذا؟",

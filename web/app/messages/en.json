@@ -3528,7 +3528,7 @@
     "ordersOf": "What did {name} order?",
     "owedBy": "What does {name} owe us?",
     "stateOf": "What is the state of {name}?",
-    "openOn": "What is still open on {name}?",
+    "openOn": "What was paid and what is still open on {name}?",
     "questions": {
       "sales_month": "How much did we sell this month?",
       "waiting": "What is waiting for approval, and why?",

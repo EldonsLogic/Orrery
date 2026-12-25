@@ -13,6 +13,26 @@ import { ANSWER_MS } from './AskPort';
 import { readReminders } from './ReminderCardPort';
 import fixture from './ReminderCard.fixture.json';
 
+// The waits for a busy service, when a test sets them; else the page's own.
+const patient = vi.hoisted(() => ({ waits: null as number[] | null }));
+vi.mock('../../demo/patient', async (original) => {
+  const real = await original<typeof import('../../demo/patient')>();
+  return {
+    ...real,
+    patientFetch: async (path: string, init: RequestInit) => {
+      if (!patient.waits) return real.patientFetch(path, init);
+      for (const ms of patient.waits) {
+        await fetch(path, init);
+        await new Promise<void>((done, stop) => {
+          setTimeout(done, ms);
+          init.signal!.addEventListener('abort', () => stop(init.signal!.reason as Error));
+        });
+      }
+      return fetch(path, init);
+    },
+  };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
@@ -247,7 +267,31 @@ describe('a service that cannot answer now', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('waits half a minute for the drafts of a later day, says so, and the button works again', async () => {
+  it.each(['en', 'ar'] as const)('says that a service is busy, also when it was asked for half a minute and answers slowly (%s)', async (locale) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    patient.waits = [2000, 3000, 5000, 8000, 12_000].map((gap) => gap + 1000); // the longest a page asks by itself, and a second for each answer
+    try {
+      const f = serve(429, { error: { code: 'busy' } });
+      host = document.body.appendChild(document.createElement('main'));
+      root = createRoot(host);
+      await act(async () =>
+        root!.render(
+          <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+            <ReminderCard heading="h1" />
+          </NextIntlClientProvider>,
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(ANSWER_MS));
+      expect(f).toHaveBeenCalledTimes(6); // the last try goes out too
+      expect(host.textContent).toContain(messages[locale].practiceReminders.busy);
+      expect(host.textContent).not.toContain(messages[locale].practiceReminders.errorText);
+    } finally {
+      patient.waits = null;
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits no longer than its limit for the drafts of a later day, says so, and the button works again', async () => {
     serve(200, fixture.none_late);
     await mount();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

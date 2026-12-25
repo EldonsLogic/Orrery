@@ -721,6 +721,58 @@
    }
   ]
  },
+ "paid": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "record_state",
+  "title": "Paid by the customer on this invoice, with VAT",
+  "figure": {
+   "amount": "1606.00",
+   "currency": "AED"
+  },
+  "text": "Part of it is paid. Amounts include VAT.",
+  "how": "The payments entered for the invoice, added up.",
+  "rows": [
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "Total of this document",
+    "date": "2026-10-12",
+    "until": "2026-11-11"
+   },
+   {
+    "what": "",
+    "label": "Still open",
+    "value": {
+     "amount": "1070.68",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "records",
+   "type": "sales_invoice",
+   "record": "INV-0003"
+  },
+  "about": {
+   "id": "INV-0003",
+   "name": "INV-0003"
+  }
+ },
  "chosen": {
   "standIn": true,
   "realSystemBuilt": false,

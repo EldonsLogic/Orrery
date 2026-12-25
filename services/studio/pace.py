@@ -22,7 +22,7 @@ MESSAGES_AT_ONCE = 24  # what may wait for seconds: chat messages, questions and
 # Request bodies of one address on their way at one moment, of judges and of visitors who sign in: a slow one holds a thread (online.py, BODY_SECONDS).
 ARRIVING, SIGNING_IN = 16, 8
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
-# Questions and lists of reminders, and beside them approvals in the company: (at one moment, then this many a second). 19 judges at one
+# Questions and lists of reminders, and beside them approvals, of the plan and in the company: (at one moment, then this many a second). 19 judges at one
 # address asked 153 times in a minute.
 WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
 # Chat messages that may wait until money set aside for others is free again (`Line`): of one address, of all, and for how many seconds. An
@@ -34,7 +34,8 @@ LINE_ADDRESS, LINE_ALL, LINE_SECONDS, LOOK_SECONDS = 8, 10, 20.0, 0.5
 QUESTIONS_AT_ONCE = 10
 # Approvals, of the plan and in the company, are worked out one after the other: how many there may be with the one at work, and for how many
 # seconds one waits. A room of ten may press at one moment. A page gives up after 20 seconds, and an approval must not go through after that.
-TURNS, TURN_SECONDS = 12, 15.0
+# One address has 10 of the 12 places at most, so it leaves some to judges elsewhere.
+TURNS, TURN_SECONDS, TURNS_ADDRESS = 12, 15.0, 10
 KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
 
 
@@ -101,12 +102,12 @@ class Turns:
         return len(self._line)
 
     @contextmanager
-    def mine(self, gone=None):
+    def mine(self, gone=None, address: str = ""):
         """Around the work of one turn, or `Busy` with the reason: "full" at once, "late" after TURN_SECONDS, "left" when `gone()` tells that
-        nobody waits for the answer any more. The place is given back however it ends."""
-        me = object()
+        nobody waits for the answer any more. "full" also when `address` has TURNS_ADDRESS places. The place is given back however it ends."""
+        me = _Waiting(address)
         with self._moved:
-            if len(self._line) >= TURNS:
+            if len(self._line) >= TURNS or (address and sum(w.address == address for w in self._line) >= TURNS_ADDRESS):
                 raise Busy("full")
             until = self._clock() + TURN_SECONDS
             self._line.append(me)
@@ -143,7 +144,7 @@ class Pace:
         return left >= 1
 
     def work(self, space: str, address: str, what: str = "asks") -> None:
-        """Counts one question or one list of reminders, or one approval in the company ("approves"), or raises `Busy`. Each of the two
+        """Counts one question or one list of reminders, or one approval, of the plan or in the company ("approves"), or raises `Busy`. Each of the two
         has its own count, so no question uses up an approval."""
         with self._room:
             if not self._take((what, space), *WORK_SPACE) or not self._take((what, "of", address), *WORK_ADDRESS):

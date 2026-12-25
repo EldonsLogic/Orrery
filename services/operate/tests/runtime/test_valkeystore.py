@@ -129,9 +129,11 @@ def test_without_tls_only_the_two_addresses_of_this_machine_are_accepted(host):
 
 @pytest.mark.parametrize("polite", [False, True])
 def test_a_server_that_never_answers_is_given_up_in_time(stub, polite):
-    store, start = ValkeyCounterStore(settings(stub(polite=polite).server_address[1])), time.monotonic()
+    store = ValkeyCounterStore(settings(stub(polite=polite).server_address[1]))
+    made, start = opened(store), time.monotonic()
     assert fault(store.take, one(), "a", (), WAIT) == "timeout"
     assert WAIT - 0.05 <= time.monotonic() - start < WAIT + 0.5 and store._idle == []
+    assert [conn._sock for conn in made] == [None]  # closed at once
 
 
 def test_half_an_answer_holds_no_call_for_the_time_the_check_may_take(stub):
@@ -163,6 +165,13 @@ def test_a_connection_without_work_for_a_minute_is_replaced(stub, monkeypatch):
         store.take(one(), "a", (), WAIT)
         assert server.connections == expected
     assert made[0]._sock is None and made[1]._sock is not None
+
+
+def test_the_system_watches_an_open_connection(stub):
+    store = ValkeyCounterStore(settings(stub(answer=GOOD).server_address[1]))
+    made = opened(store)
+    store.take(one(), "a", (), WAIT)
+    assert made[0]._sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0
 
 
 def test_a_forked_process_has_free_slots_and_its_own_connection(stub):
@@ -331,6 +340,14 @@ def test_a_server_without_a_memory_limit_is_refused(server):
     finally:
         server.admin.config_set("maxmemory", before)
     assert store.take(w, "c", (), 1.0).counts[0][0] == 2
+
+
+@pytest.mark.parametrize("name", ["run_id", "master_replid", "evicted_keys", "maxmemory"])
+def test_a_server_that_does_not_say_what_the_script_must_know_is_refused(server, monkeypatch, name):
+    """As a managed service might: here the script asks a real server for a line it does not have."""
+    assert SCRIPT.count(f"field('{name}')") == 1
+    monkeypatch.setattr(valkeystore, "SCRIPT", SCRIPT.replace(f"field('{name}')", "field('not_there')"))
+    assert fault(server.store().check) == "unknown_server"
 
 
 def test_counters_thrown_out_while_nobody_looked_start_the_memory_again(server):

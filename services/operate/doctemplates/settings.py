@@ -1,8 +1,8 @@
 """What a company may set for its printed documents, checked on the server (WEB-009).
 
-The shape is the Blueprint's own: `branding.documentHeader`, and an `assetRef` for a logo that only the documents use
-(contracts/blueprint.schema.json); a test runs accepted values through that schema. Without one the documents use the
-logo of Settings > Branding. The browser sends only the id of a logo: its type, size and check result come from the
+The shape is the Blueprint's `branding.documentHeader`, and an `assetRef` for a logo that only the documents use
+(contracts/blueprint.schema.json, which has no field for that logo yet: ADR-0162 item 1); a test runs accepted values
+through that schema. Without one the documents use the logo of Settings > Branding. The browser sends only the id of a logo: its type, size and check result come from the
 company's own asset record, never from the request."""
 from __future__ import annotations
 

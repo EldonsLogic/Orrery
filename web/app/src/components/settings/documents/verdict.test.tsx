@@ -149,6 +149,42 @@ describe('saving on the screen', () => {
     await check(v.button(t.save)!);
     expect(port.saved.map((s) => s.logoAssetId)).toEqual(['logo-sample-0001', null]);
   });
+  describe.each(['en', 'ar'] as const)('a stored footer the page finds wrong (%s)', (l) => {
+    const t = messages[l].documents;
+    const open = async (footerText: { ar: string; en: string }, mayChange = true) => {
+      const port = createFakeDocumentTemplatesPort({ ...DEFAULT_TEMPLATES, footerText }, mayChange);
+      await mount(l, port);
+      const save = () => [...host!.querySelectorAll('button')].find((b) => b.textContent === t.save);
+      return { port, save, field: host!.querySelectorAll<HTMLInputElement>('input[dir]')[1]! };
+    };
+    it('too long: the page opens, names the problem at the field, and the shortened text is saved', async () => {
+      const { port, save, field } = await open({ ar: 'نص', en: 'x'.repeat(201) });
+      expect(host!.textContent).not.toContain(t.loadFailed);
+      expect(field.value).toHaveLength(201);
+      expect(host!.textContent).toContain(t.footer.invalid);
+      expect(save()!.disabled).toBe(true);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'x'.repeat(200));
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(host!.textContent).not.toContain(t.footer.invalid);
+      await check(save()!);
+      expect(port.saved[0]!.documentHeader.footerText!.en).toHaveLength(200);
+    });
+    it('200 emoji are 200 characters: nothing is marked, and the field has no other count of its own', async () => {
+      const { save, field } = await open({ ar: '😀'.repeat(200), en: '😀'.repeat(200) });
+      expect(host!.textContent).not.toContain(t.footer.invalid);
+      expect(save()!.disabled).toBe(false);
+      expect(field.maxLength).toBe(-1);
+    });
+    it('a person who may not change it sees the settings without a correction they cannot make', async () => {
+      const { save } = await open({ ar: '', en: 'x'.repeat(201) }, false);
+      expect(host!.textContent).toContain(t.readOnly.title);
+      expect(host!.textContent).not.toContain(t.footer.invalid);
+      expect(host!.textContent).not.toContain(t.footer.both);
+      expect(save()).toBeUndefined();
+    });
+  });
   it('an ended sign-in is named when the settings cannot be read', async () => {
     await mount('en', { ...createFakeDocumentTemplatesPort(), load: () => Promise.reject(new LoadRefused('session')) });
     expect(host!.textContent).toContain(messages.en.documents.errors.session);

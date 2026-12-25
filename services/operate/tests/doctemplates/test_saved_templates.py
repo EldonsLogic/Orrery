@@ -164,6 +164,19 @@ def test_a_footer_that_cannot_be_printed_as_typed_is_refused(deps, footer):
     assert d.store.current("t_acme") is None and events(d) == []
 
 
+def test_a_footer_is_counted_in_characters_as_the_screen_counts_it(deps):
+    """200 emoji are 200 characters (JavaScript's `length` says 400): web/app/src/settings/documents/footer.ts."""
+    d, footer = deps(), {"ar": "\U0001f600" * 200, "en": "\U0001f9fe" * 200}
+
+    def send(expected, footer):  # as a browser writes it, in UTF-8 and without escapes: the longest footer fits the body
+        body = {"expectedVersion": expected,
+                "settings": {"documentHeader": {**HEADER, "footerText": footer}, "logoAssetId": None}}
+        return call(d, "POST", body=json.dumps(body, ensure_ascii=False).encode())
+    assert send(0, footer)[0] == 200
+    assert call(d)[1]["settings"]["documentHeader"]["footerText"] == footer
+    assert send(1, {**footer, "en": footer["en"] + "\U0001f9fe"}) == (422, {"code": "DTP-003"})
+
+
 @pytest.mark.parametrize("patch", [{"logoPosition": "left"}, {"showLogo": 1}, {"accentOnDocuments": "#ff0000"}, {"css": "x"}])
 def test_only_the_contracts_settings_are_saved(deps, patch):
     assert save(deps(), header={**HEADER, **patch}) == (422, {"code": "DTP-003"})

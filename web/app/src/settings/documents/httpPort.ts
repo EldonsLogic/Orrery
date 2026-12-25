@@ -1,7 +1,7 @@
 import { isMatch, isObject, isOneOf, requestJson, type HttpOptions } from '../../lib/liveData';
 import { checkTemplate, fromStored, isPrintable, LoadRefused, toStored, VERDICTS, type BuyerVatCode, type DocumentTemplatesPort, type SavedTemplates, type SaveRefusal, type StoredDocumentTemplates } from './port';
 
-// Served by services/operate/doctemplates (contracts/document-templates.md), off in deployed environments (ADR-0162). Bodies are untrusted and checked whole: one bad part refuses all.
+// Served by services/operate/doctemplates (contracts/document-templates.md), off in deployed environments (ADR-0162). Bodies are untrusted and checked whole: one bad part refuses all, except the words of a footer (below).
 export const SETTINGS_PATH = '/v1/settings/document-templates';
 export const CHECK_PATH = '/v1/documents/print-check';
 
@@ -18,9 +18,10 @@ const hasOnly = (v: unknown, keys: ReadonlyArray<string>, optional: ReadonlyArra
 const isStored = (v: unknown): v is StoredDocumentTemplates =>
   hasOnly(v, ['documentHeader', 'logoAssetId']) &&
   hasOnly(v.documentHeader, ['showLogo', 'logoPosition', 'showAddress', 'accentOnDocuments'], ['footerText']) &&
-  (v.documentHeader.footerText === undefined || hasOnly(v.documentHeader.footerText, ['ar', 'en'])) &&
+  (v.documentHeader.footerText === undefined || (hasOnly(v.documentHeader.footerText, ['ar', 'en']) && Object.values(v.documentHeader.footerText).every((text) => typeof text === 'string'))) &&
   (v.logoAssetId === null || isMatch(v.logoAssetId, /^[a-z0-9][a-z0-9-]{7,63}$/)) &&
-  checkTemplate(fromStored(v as StoredDocumentTemplates));
+  // A stored footer that this page would refuse still loads: the field marks it, and saving stays off until it is right.
+  checkTemplate({ ...fromStored(v as StoredDocumentTemplates), footerText: { ar: '', en: '' } });
 
 const savedOf = (b: unknown): SavedTemplates | null =>
   hasOnly(b, ['version', 'mayChange', 'settings']) && Number.isSafeInteger(b.version) && (b.version as number) >= 0 && typeof b.mayChange === 'boolean' && isStored(b.settings)

@@ -2,13 +2,19 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CHECK_PATH, CODES, SETTINGS_PATH, createHttpDocumentTemplatesPort } from './httpPort';
-import { DEFAULT_TEMPLATES, LoadRefused, VERDICTS, footerLocaleOk, fromStored, isPrintable } from './port';
+import { DEFAULT_TEMPLATES, FOOTER_MAX, LoadRefused, VERDICTS, footerLocaleOk, fromStored, isPrintable } from './port';
 
 type Json = Record<string, unknown>;
 const read = (path: string) => JSON.parse(readFileSync(new URL(`../../../../../contracts/${path}`, import.meta.url), 'utf-8')) as Json;
 const example = (name: string) => read(`examples/document-templates-${name}.json`);
-const DEFS = (read('document-templates.schema.json') as { $defs: Record<string, { properties: Record<string, { enum?: string[] }> }> }).$defs;
+const DEFS = (read('document-templates.schema.json') as { $defs: Record<string, { maxLength?: number; properties: Record<string, { enum?: string[] }> }> }).$defs;
 const STATE = example('state');
+
+/** The state of the contract with another footer. */
+const withFooter = (footerText: unknown) => {
+  const settings = STATE.settings as { documentHeader: Json; logoAssetId: null };
+  return { ...STATE, settings: { ...settings, documentHeader: { ...settings.documentHeader, footerText } } };
+};
 
 const answering = (status: number, body: unknown) => {
   const calls: Array<{ path: string; init: RequestInit }> = [];
@@ -46,10 +52,23 @@ describe('the settings over HTTP', () => {
   it.each([
     ['another shape', { ok: true }], ['no JSON', 'hello'], ['a negative version', { ...STATE, version: -1 }], ['a right as text', { ...STATE, mayChange: 'true' }],
     ['an unknown key', { ...STATE, tenant: 't' }], ['a position outside the list', { ...STATE, settings: { documentHeader: { ...DEFAULT_TEMPLATES, logoPosition: 'left' }, logoAssetId: null } }],
-    ['hidden characters', { ...STATE, settings: { logoAssetId: null, documentHeader: { ...((STATE.settings as Json).documentHeader as Json), footerText: { ar: 'نص', en: 'a\u202eb' } } } }],
+    ['a footer that is no text', withFooter({ ar: 'نص', en: 5 })], ['a footer in a third language', withFooter({ ar: 'نص', en: 'Hello', fr: 'Bonjour' })],
   ])('refuses %s', async (_name, body) => {
     await expect(answering(200, body).port.load()).rejects.toMatchObject({ code: 'failed' });
     expect(await answering(200, body).port.save(DEFAULT_TEMPLATES, 0)).toEqual({ ok: false, code: 'failed' });
+  });
+  it('a footer the server accepts comes back whole and can be saved again: 150 emoji in each language', async () => {
+    const footerText = { ar: '😀'.repeat(150), en: '🧾'.repeat(150) };
+    const { port, calls } = answering(200, withFooter(footerText));
+    const { settings } = await port.load();
+    expect(settings.footerText).toEqual(footerText);
+    expect(await port.save(settings, 3)).toMatchObject({ ok: true });
+    expect(JSON.parse(calls[1]!.init.body as string).settings.documentHeader.footerText).toEqual(footerText);
+  });
+  it.each([
+    ['too long', { ar: 'ن'.repeat(201), en: 'x'.repeat(5000) }], ['with a hidden character', { ar: 'نص', en: 'a\u202eb' }], ['in one language only', { ar: '', en: 'Hello' }],
+  ])('a stored footer %s does not keep the page from loading', async (_name, footerText) => {
+    expect(await answering(200, withFooter(footerText)).port.load()).toMatchObject({ version: 3, mayChange: true, settings: { logoPosition: 'center', footerText } });
   });
   it('an ended sign-in is told apart when reading', async () => {
     await expect(answering(401, { code: 'denied' }).port.load()).rejects.toEqual(new LoadRefused('session'));
@@ -84,7 +103,10 @@ describe('the check before printing over HTTP', () => {
   });
 });
 
-it('a footer is one visible line', () => {
+it('a footer is one visible line, counted in characters as the contract and the server do', () => {
+  expect(FOOTER_MAX).toBe(DEFS.footerLine!.maxLength);
+  expect(footerLocaleOk('😀'.repeat(200))).toBe(true);
+  expect(footerLocaleOk('😀'.repeat(201))).toBe(false);
   for (const ok of ['', 'Thank you', 'شكراً لتعاملكم معنا', 'x'.repeat(200)]) expect(footerLocaleOk(ok)).toBe(true);
   for (const bad of ['   ', 'two\nlines', 'a\tb', 'a\u202eb', 'a\u200bb', 'a\u00adb', '\ue000', 'x'.repeat(201), 5]) expect(footerLocaleOk(bad)).toBe(false);
 });

@@ -123,9 +123,8 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
                   value={cur.footerText[l]}
                   dir={l === 'ar' ? 'rtl' : 'ltr'}
                   disabled={!editable}
-                  maxLength={FOOTER_MAX}
                   onChange={(e) => ctrl.edit({ footerText: { ...cur.footerText, [l]: e.target.value } })}
-                  error={footerLocaleOk(cur.footerText[l]) ? (footerMixed && cur.footerText[l] === '' ? t('footer.both') : undefined) : t('footer.invalid')}
+                  error={!editable ? undefined : !footerLocaleOk(cur.footerText[l]) ? t('footer.invalid') : footerMixed && cur.footerText[l] === '' ? t('footer.both') : undefined}
                 />
               ))}
             </Stack>

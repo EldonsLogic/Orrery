@@ -333,3 +333,33 @@ def test_the_wait_for_a_turn_ends_before_the_page_gives_up():
     limit = int(re.search(r"WAIT_MS = ([\d_]+);", api).group(1)) / 1000
     assert limit == 20 and pace.TURN_SECONDS <= limit - 5
     assert pace.TURNS >= 10 and pace.TURNS + 10 < pace.MESSAGES_AT_ONCE  # ten judges who approve and ten who wait for the AI
+
+
+def test_one_address_has_its_share_of_the_line_and_no_more(monkeypatch):
+    monkeypatch.setattr(pace, "TURNS", 3)
+    monkeypatch.setattr(pace, "TURNS_ADDRESS", 2)
+    turns, end, said = pace.Turns(), threading.Event(), []
+
+    def one(address):
+        try:
+            with turns.mine(address=address):
+                end.wait(10)
+                said.append(address)
+        except pace.Busy as exc:
+            said.append(f"{address} {exc}")
+    held = [threading.Thread(target=one, args=("room",), daemon=True) for _ in range(2)]
+    for t in held:
+        t.start()
+    until = time.monotonic() + 5
+    while turns.waiting() < 2 and time.monotonic() < until:
+        time.sleep(0.002)
+    one("room")
+    assert said == ["room full"] and turns.waiting() == 2
+    other = threading.Thread(target=one, args=("elsewhere",), daemon=True)
+    other.start()
+    while turns.waiting() < 3 and time.monotonic() < until:
+        time.sleep(0.002)
+    end.set()
+    for t in (*held, other):
+        t.join(5)
+    assert sorted(said) == ["elsewhere", "room", "room", "room full"] and not turns.waiting()

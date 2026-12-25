@@ -21,6 +21,8 @@ Written by Eldon's coordinator session. Author model: Claude Opus 5.6, no adviso
 ## Decisions
 - ADR-0164. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read.
 
+- From the partner's coordinator (PR #981, 2026-12-25 09:58Z), taken in as Eldon's coordinator asked: what counts as the approval and as the security review; a High is fixed in the PR itself; and, as a proposed addition that needs both founders' yes, a Medium fixed one PR higher.
+
 ## Founders' read of the list
 Open. A founder reads docs/security/off-until-checked.md; only then their line is added here. Until then the last step of `pr-log-gate` is red.
 

@@ -10,10 +10,12 @@ ADR-0031 condition 2 and ADR-0035 ask a founder to read every Tier 3 change line
 ## Decision
 1. **To merge a Tier 3 PR**, all of these are on record in the PR:
    - a review by a model other than the author's (ADR-0102, "Different model" and the model rule);
-   - a separate security review (RULES 42);
+   - a separate security review (RULES 42), by a model other than the author's. A section inside the review is enough when it has its own PASS or FAIL and names the head and the model;
    - no open Blocker, High or Medium finding in either;
    - all required checks green;
-   - the other side's approval of the final head, as a GitHub review (ADR-0032).
+   - the other side's approval of the final head: a formal GitHub approval at that head (ADR-0032). A comment is not one.
+
+   A Blocker or High is never settled by a fix in another PR: its fix goes into the PR itself. This sentence and the exact meaning of the security review and the approval above were worked out between the two coordinators on PR #981, not by the founders.
 2. **Seven parts stay off for real customers and real data** until a person who can judge them has checked them and the result is on record: sign-in, separation of customers, secrets, tax, ledger, payroll, e-invoicing. An outside security expert checks the parts, a qualified accountant the figures (ADR-0031 condition 3 stays).
 3. **One short card per Tier 3 PR for the founders:** what it does, the worst that can happen, how to undo it. Switching anything on for real customers takes both founders.
 4. **Records say what happened.** An approval on a recommendation is recorded as "approved on recommendation". "Read" is used only for what a founder has read.
@@ -22,6 +24,16 @@ ADR-0031 condition 2 and ADR-0035 ask a founder to read every Tier 3 change line
 
 ### Start
 The rule starts when this record and the test are both on `main`. Until then no Tier 3 PR merges without a founder's own read, on either side.
+
+### Proposed addition, not accepted: a Medium fixed one PR higher
+Suggested by the partner's coordinator ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062900502)), not by a founder. It loosens point 1, so it holds only if both founders accept it. Without both answers the strict text of point 1 holds, and this record stands without this section.
+
+- Eldon's answer: open
+- The partner's answer: open
+
+> A Medium counts as settled when its fix is in an open PR stacked above, that PR has met every condition itself at its final head, and both merge one right after the other, the lower one first. The review of the upper PR names the Medium and says it is closed. If the upper PR cannot merge right after, the lower one does not merge. This never covers a Blocker or a High.
+
+What it costs: a known Medium fault can be on `main` for the minutes between two merges, and longer if the second merge fails.
 
 ### How the test works
 The founders agreed to the test; these details are the author's.

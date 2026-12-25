@@ -1,0 +1,445 @@
+# The judges' online demo on its server: runbook
+
+Plan row WEB-062, [ADR-0141](../../../docs/decisions/ADR-0141-online-judge-demo.md) (item 10: one small container in Frankfurt). Internal. The host is Google Cloud in Frankfurt (Eldon, 2026-12-25). What the service itself needs stands in [the README of the studio](../README.md), "Online judge demo".
+
+**Do not start before** the demo's code is on `main` and its security review has passed, and put the demo online only on Eldon's word on the day (ADR-0141).
+
+**What is tried and what is not.** [`try_on_linux.sh`](try_on_linux.sh) runs the files of this folder on a real Debian 13 machine on GitHub: marked **[tried]** below. Every command that needs Google runs for the first time when you do it: marked **[first time]**. The last part says what only the real server can show. Web pages named here were read on 2026-12-25.
+
+One server, one disk for the data at `/data`, our container, and nginx in front of it. No secret stands in this file, in the repo or on the disk that is backed up.
+
+| File here | What it is |
+|---|---|
+| `install.sh` | puts everything below in its place; safe to run again |
+| `nginx.conf` | the front door: https, whole requests, limits, no list of visitors |
+| `demo-firewall` | keeps the container away from the address where Google hands out the server's rights; caps connections |
+| `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
+| `demo-watch` | one message to the owner's phone when a disk is more than 80 % full |
+| `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies |
+| `check_front.py` | checks the front door from outside |
+
+---
+
+## A. What the owner does by hand
+
+Do A1 to A5, then somebody runs part B. The text says when it is your turn again.
+
+**Never into a chat, a mail, a screenshot or the vault:** the passcode, the AI key, the alert address, your Google password, sign-in codes, card numbers. **Fine to share:** the project ID, the demo's address on the internet, the server's IP number, everything part B prints.
+
+Use the Mac's own Terminal app when a step says Terminal, not the terminal panel beside a Claude chat: Claude can read that panel. Do not sign in to Google Cloud with a tool on your Mac: whoever works there, an AI agent too, could then read the secrets. Part B runs in the browser instead.
+
+**A1. Account.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then open https://console.cloud.google.com and sign in. Read and accept Google's terms yourself.
+
+**A2. Project.** Click the project name at the top, then **New project**. Name: `demo`. Click **Create**. Write down the **Project ID** (it stands under the name).
+
+**A3. Payment.** Menu (three lines, top left) > **Billing**. Create a billing account and type the card yourself. A person who is new to Google Cloud gets 300 USD for 90 days. Without an upgrade Google stops the server when they are over and deletes it 30 days later. So click **Activate** (upgrade) now; the credit stays usable (https://docs.cloud.google.com/free/docs/free-cloud-features).
+
+**A4. Budget.** Billing > **Budgets & alerts** > **Create budget** > **Alerts only**. Amount: 60 USD a month (100 with the faster machine). Keep 50, 90 and 100 percent, keep the e-mail box ticked, **Finish**. It writes to you; it does not stop the spending (https://docs.cloud.google.com/billing/docs/how-to/budgets).
+
+**A5. Who may look.** Menu > **IAM & Admin** > **IAM**. Every person with the role **Owner** can read the secrets. Leave only you, and your partner if that is what you both want.
+
+*Now part B, steps B1 to B5. B3 prints the server's IP number.*
+
+**A6. The address.** Where your domain is managed, add a record: type `A`, name = the part before your domain (for example `demo`), value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
+
+**A7. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
+- **Scope:** this one workspace. A key for the whole organisation does not work here.
+- **Expiration:** a custom date, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
+- Keep the page open until A9, then close it.
+
+**A8. The alert.** You need an address that takes a message and shows it on your phone, for example Slack: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose a channel only you read > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+
+**A9. Put in the two secrets.** In the Google console, search for **Secret Manager**. Four names are there, made by B5. For `ANTHROPIC_API_KEY`: three dots at the right > **Add new version** > paste the key > **Add new version**. The same for `DEMO_ALERT_URL` with the address from A8. Leave the other two: B5 has filled them, `DEMO_PASSCODE` with one for testing only.
+
+*Now steps B6 to B9, then part C. C4 needs you for a few minutes.*
+
+**A10. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `"ok": true`. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
+
+**A11. The real passcode, last.** After C1 to C9 have passed, open Terminal on your Mac and paste:
+
+```bash
+python3 -c 'import secrets; w=[x.strip() for x in open("/usr/share/dict/words") if x.strip().isascii() and x.strip().isalpha() and x.strip().islower() and 5<=len(x.strip())<=7]; print("-".join(secrets.choice(w) for _ in range(4)))'
+```
+
+It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A9. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
+
+**A12. The word.** Only after every line of part C has its tick, say in the chat that the demo may open.
+
+---
+
+## B. Setting it up
+
+B1 to B6 run in the browser: Google console > the `>_` sign at the top right (**Cloud Shell**). Paste one block at a time and read what it says. No block shows a secret. Replace the words in CAPITALS in B1.
+
+**B1. Names [first time]**
+
+```bash
+cat > ~/demo.env <<'END'
+PROJECT=PROJECT_ID
+HOST=DEMO_HOSTNAME
+COMMIT=FULL_COMMIT_ON_MAIN
+MACHINE=t2d-standard-1
+DISK=pd-balanced
+REGION=europe-west3
+ZONE=europe-west3-a
+VM_SA=demo-vm@$PROJECT.iam.gserviceaccount.com
+BUILD_SA=demo-build@$PROJECT.iam.gserviceaccount.com
+REPO=$REGION-docker.pkg.dev/$PROJECT/demo
+END
+. ~/demo.env && gcloud config set project "$PROJECT"
+```
+
+When Cloud Shell was closed, start again with `. ~/demo.env`. The faster machine, should C4 ask for it: `MACHINE=c4d-standard-2` and `DISK=hyperdisk-balanced`. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month, third-party list, UNVERIFIED: about 47 or 87 USD with disks, address and backups.
+
+**B2. Services, two helpers with few rights, the image store [first time]**
+
+```bash
+gcloud services enable compute.googleapis.com iap.googleapis.com secretmanager.googleapis.com \
+  artifactregistry.googleapis.com cloudbuild.googleapis.com monitoring.googleapis.com
+gcloud iam service-accounts create demo-vm
+gcloud iam service-accounts create demo-build
+gcloud artifacts repositories create demo --repository-format=docker --location="$REGION"
+gcloud artifacts repositories add-iam-policy-binding demo --location="$REGION" \
+  --member="serviceAccount:$VM_SA" --role=roles/artifactregistry.reader
+gcloud artifacts repositories add-iam-policy-binding demo --location="$REGION" \
+  --member="serviceAccount:$BUILD_SA" --role=roles/artifactregistry.writer
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$BUILD_SA" \
+  --role=roles/logging.logWriter --condition=None
+gcloud storage buckets create "gs://$PROJECT-demo-src" --location="$REGION" --uniform-bucket-level-access
+gcloud storage buckets add-iam-policy-binding "gs://$PROJECT-demo-src" \
+  --member="serviceAccount:$BUILD_SA" --role=roles/storage.objectViewer
+# Google's ready-made helper may have the wide role Editor. Nothing here uses it.
+NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+gcloud iam service-accounts disable "$NUMBER-compute@developer.gserviceaccount.com"
+```
+
+If a command says that a helper does not exist, wait a minute and send it again. The server's helper `demo-vm` may read this one image store and the four secrets, nothing else.
+
+**B3. Network, firewall, address [first time]**
+
+```bash
+gcloud compute networks create demo-net --subnet-mode=custom
+gcloud compute networks subnets create demo-sub --network=demo-net --region="$REGION" \
+  --range=10.10.0.0/24 --stack-type=IPV4_ONLY
+gcloud compute firewall-rules create demo-web --network=demo-net --allow=tcp:80,tcp:443 \
+  --source-ranges=0.0.0.0/0 --target-tags=demo
+gcloud compute firewall-rules create demo-ssh --network=demo-net --allow=tcp:22 \
+  --source-ranges=35.235.240.0/20 --target-tags=demo
+gcloud compute addresses create demo-ip --region="$REGION"
+gcloud compute addresses describe demo-ip --region="$REGION" --format='value(address)'
+```
+
+The last line prints the IP number for A6. Port 22 is open only to Google's own tunnel, which asks for a Google sign-in. Flow logs and firewall logs, which would record visitors' addresses, stay off: switch neither on. The server gets no IPv6 address, so there is no second firewall to forget.
+
+**B4. Backups, disk, server [first time]**
+
+```bash
+gcloud compute resource-policies create snapshot-schedule demo-daily --region="$REGION" \
+  --daily-schedule --start-time=21:00 --max-retention-days=3 \
+  --on-source-disk-delete=apply-retention-policy --storage-location="$REGION"
+gcloud compute disks create demo-data --zone="$ZONE" --size=10GB --type="$DISK" --resource-policies=demo-daily
+gcloud compute instances create demo-vm --zone="$ZONE" --machine-type="$MACHINE" \
+  --image-family=debian-13 --image-project=debian-cloud --boot-disk-size=20GB --boot-disk-type="$DISK" \
+  --disk=name=demo-data,device-name=demo-data,auto-delete=no \
+  --subnet=demo-sub --address=demo-ip --tags=demo \
+  --service-account="$VM_SA" --scopes=cloud-platform \
+  --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE,serial-port-enable=FALSE \
+  --shielded-secure-boot --deletion-protection
+```
+
+**Why backups for 3 days and not 7:** Google keeps a deleted snapshot 3 more days in a recycle bin, also one that its schedule deleted (https://docs.cloud.google.com/compute/docs/disks/retain-deleted-resources). 3 + 3 = 6, and a day in which the schedule may be late: inside the 7 days that the sign-in page promises.
+
+**B5. The four secrets [first time]**
+
+```bash
+for N in DEMO_PASSCODE DEMO_SECRET ANTHROPIC_API_KEY DEMO_ALERT_URL; do
+  gcloud secrets create "$N" --replication-policy=user-managed --locations="$REGION"
+  gcloud secrets add-iam-policy-binding "$N" --member="serviceAccount:$VM_SA" --role=roles/secretmanager.secretAccessor
+done
+openssl rand -hex 32 | tr -d '\n' | gcloud secrets versions add DEMO_SECRET --data-file=-
+openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add DEMO_PASSCODE --data-file=-
+```
+
+Neither value is shown or lands in the list of past commands. The passcode is one for testing. *Now A6 to A9.*
+
+**B6. The image, from reviewed code [the package and the image: tried; the rest: first time]**
+
+On the Mac, from the repo, by whoever coordinates. This makes a package of exactly the committed files; no secret is in it, and no Docker runs:
+
+```bash
+COMMIT=FULL_COMMIT_ON_MAIN
+git fetch origin main && git merge-base --is-ancestor "$COMMIT" origin/main && echo "is on main"
+git archive --format=tar.gz -o ~/Desktop/demo-src.tgz "$COMMIT" contracts services components/compliance docs/brand web
+shasum -a 256 ~/Desktop/demo-src.tgz
+```
+
+It must say `is on main`. In Cloud Shell: three dots > **Upload** > `demo-src.tgz`. Then:
+
+```bash
+. ~/demo.env
+sha256sum ~/demo-src.tgz   # the same long number as on the Mac
+IMAGE="$REPO/judges:$COMMIT"
+cat > ~/build.yaml <<END
+steps:
+- name: gcr.io/cloud-builders/docker
+  env: ['DOCKER_BUILDKIT=1']
+  args: ['build', '-f', 'services/studio/Dockerfile', '-t', '$IMAGE', '.']
+images: ['$IMAGE']
+serviceAccount: 'projects/$PROJECT/serviceAccounts/$BUILD_SA'
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1800s
+END
+gcloud builds submit ~/demo-src.tgz --config="$HOME/build.yaml" --region="$REGION" \
+  --gcs-source-staging-dir="gs://$PROJECT-demo-src/source"
+gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.fully_qualified_digest)'
+```
+
+The last line prints the image with `@sha256:` and its fingerprint. That goes to the server: a name can be pointed at something else later, a fingerprint cannot, and `install.sh` takes nothing else. If Google refuses to build in Frankfurt for a new project, use `--region=europe-west1`: the build holds only our code, nothing of a judge.
+
+**B7. Set up the server [install.sh: tried; the way there: first time]**
+
+In Cloud Shell. The files come out of the package that was just checked:
+
+```bash
+mkdir -p ~/demo-src && tar -xzf ~/demo-src.tgz -C ~/demo-src services/studio/host
+gcloud compute scp --recurse --zone="$ZONE" --tunnel-through-iap ~/demo-src/services/studio/host demo-vm:~/
+gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap
+```
+
+On the server:
+
+```bash
+sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD IMAGE_WITH_SHA256_FROM_B6
+```
+
+The day is the first one on which the demo is closed (UTC). It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
+
+**B8. The certificate and the front door [the front door: tried; the certificate: first time]**
+
+Needs the record of A6. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: the owner decides that.
+
+```bash
+sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --deploy-hook "systemctl reload nginx"
+sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD IMAGE_WITH_SHA256_FROM_B6
+sudo certbot renew --dry-run
+```
+
+The second line is the one of B7 again. Now it must end with `DONE`. The third shows that the certificate can renew itself.
+
+**B9. Start [tried]**
+
+```bash
+sudo systemctl restart demo
+sudo journalctl -u demo -f -o cat
+```
+
+Wait up to two minutes for the line with `"event": "started"`, then press Ctrl and C.
+
+---
+
+## C. Proof, before anybody gets the address
+
+Every line needs its tick. On the server after `sudo -i`, unless it says otherwise. **Never run `docker inspect demo` without `--format`, and never show `/run/demo/env`: both print the secrets.**
+
+**C1. The start.** `journalctl -u demo -o cat | grep -E '"(rehearsed|started)"' | tail -2`
+Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and the right end day.
+
+**C2. The right image, without root, on the lasting disk.**
+
+```bash
+docker inspect demo --format '{{.Config.Image}} read-only {{.HostConfig.ReadonlyRootfs}}'
+docker exec demo id -u                 # 10001
+findmnt /data && ls -ln /data          # its own disk; demo.sqlite belongs to 10001, -rw-------
+```
+
+**C3. The doors inside are closed.** Both must say "refused" at once:
+
+```bash
+docker exec demo python -c "import urllib.request as u; print(u.urlopen(u.Request('http://169.254.169.254/computeMetadata/v1/', headers={'Metadata-Flavor': 'Google'}), timeout=5).status)" 2>&1 | tail -1
+runuser -u www-data -- curl -sS -m 5 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/
+```
+
+Then `systemctl restart docker`, wait two minutes, and both again. After the restart of the whole server (C8), both once more.
+
+**C4. Ten judges at once, without cost. This decides the machine.** On the server:
+
+```bash
+. /etc/demo/image
+docker run -d --rm --name stand-in --network demo-net --read-only --cap-drop ALL "$IMAGE" \
+  python -m services.studio.stand_in_ai --host 0.0.0.0 --port 9000
+touch /run/demo/load-run && systemctl restart demo
+sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_in": true
+```
+
+The owner, in Terminal on the Mac. The test passcode is in Secret Manager: `DEMO_PASSCODE` > three dots at the version > **View secret value**. Typing it is not shown:
+
+```bash
+cd FOLDER_OF_THE_REPO
+read -rs "DEMO_PASSCODE?Passcode (not shown): " && export DEMO_PASSCODE
+python3 services/studio/load_check.py https://DEMO_HOSTNAME
+unset DEMO_PASSCODE
+```
+
+`PASS`: keep the machine. `FAIL` with `SLOW`: run it once more; if it fails again, take the faster machine (part D, last point). Three runs a day from one network at most. Then on the server, always:
+
+```bash
+rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
+sleep 60; journalctl -u demo -o cat | grep '"started"' | tail -1    # "ai_stand_in": false
+```
+
+**C5. The front door.** On the Mac, from the repo. Both must end with `PASS`:
+
+```bash
+python3 services/studio/check_proxy.py https://DEMO_HOSTNAME        # it waits for slow visitors, about two minutes
+python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, invented addresses, the share of one address
+```
+
+Then in Cloud Shell. Both must fail:
+
+```bash
+. ~/demo.env; IP=$(gcloud compute addresses describe demo-ip --region="$REGION" --format='value(address)')
+curl -m 5 "http://$IP:8080/healthz"; nc -zvw 5 "$IP" 22
+```
+
+These checks type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". Do C6 within these minutes; it ends with a restart, which clears the count.
+
+**C6. Visitors are told apart.** Right after C5, on a phone with Wi-Fi off: a wrong passcode there must say "not right", not "wait". Then on the server: `systemctl restart demo`.
+
+**C7. The message to the phone.** `demo-watch test`: the owner's phone shows the test message.
+
+**C8. It comes back by itself.** Sign in, send one message (this one uses the real AI), approve the plan. Then `reboot`. After three minutes: the page opens, you are still signed in, the plan is still approved, and `started` says `"spaces": 1` or more. Repeat C3.
+
+**C9. Backups, the mail, the logs.**
+
+```bash
+# in Cloud Shell: a backup by hand, and where it lies
+gcloud compute snapshots create demo-drill --source-disk=demo-data --source-disk-zone="$ZONE" --storage-location="$REGION"
+gcloud compute snapshots list --format='table(name,storageLocations,creationTimestamp)'
+gcloud compute disks create demo-drill --source-snapshot=demo-drill --zone="$ZONE" --type="$DISK"
+gcloud compute instances attach-disk demo-vm --disk=demo-drill --device-name=demo-drill --zone="$ZONE"
+```
+
+```bash
+# on the server: does the copy open? It must print: ok
+mkdir -p /run/drill && mount -o nodev,nosuid,noexec /dev/disk/by-id/google-demo-drill /run/drill
+D=$(mktemp -d) && cp /run/drill/demo.sqlite* "$D"/ && python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])' "$D/demo.sqlite"
+rm -rf "$D"; umount /run/drill
+journalctl -b | grep -E '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '169\.254|10\.10\.|172\.1[78]\.|127\.0\.0|0\.0\.0\.0|35\.235\.24' | head
+```
+
+The last line must show no visitor's address (yours is easy to look for). Then in Cloud Shell remove the drill. Its copy stays in the recycle bin for up to 3 days; it holds test data only:
+
+```bash
+gcloud compute instances detach-disk demo-vm --disk=demo-drill --zone="$ZONE"
+gcloud compute disks delete demo-drill --zone="$ZONE" --quiet
+gcloud compute snapshots delete demo-drill --quiet
+gcloud beta compute recoverable-snapshots list --project="$PROJECT" --format='yaml(name,creationTimestamp,purgeTimestamp)'
+```
+
+Look at the last answer: from making to final deletion no snapshot may take more than 7 days. Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
+
+For the mail of A10: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
+
+**C10. The real passcode (after A11).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. The owner signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
+
+---
+
+## D. Update, going back, restore, trouble
+
+Do planned work when no judge is there. **Any restart** means up to three minutes in which the page cannot be reached. Judges stay signed in, answers and approvals stay, a message on its way must be sent again.
+
+**New version.** Never two at once: the old one stops, then the new one starts. Do B6 and the copying of B7 with the new commit, then on the server:
+
+```bash
+sudo cp /etc/demo/image /etc/demo/image.before
+sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD NEW_IMAGE_WITH_SHA256
+sudo systemctl restart demo
+```
+
+Then C1, C2 and one walk through the pages.
+
+**Going back.** `sudo cp /etc/demo/image.before /etc/demo/image && sudo systemctl restart demo`. The database needs no restore as long as a new version only adds columns, which the old one ignores (`online_store.py`). Check that for each new version before you update.
+
+**A backup by hand before an update** is only needed when the database changes. Make it as in C9 with the name `demo-before`, and **delete it the same day**: the schedule never deletes a snapshot made by hand.
+
+**A new setting or secret.** The end day: run `install.sh` with the new one. A secret: add a new version in Secret Manager. Then `systemctl restart demo`. A new passcode signs everybody out. To go on after the end day, set a later one, and look at the expiry of the AI key.
+
+**The server restarts during the judging.** Nothing to do: everything starts by itself. Google moves or restarts the server when its hardware fails. Security updates come at 23:00 UTC (03:00 in Dubai), and a restart at 23:45 UTC only if one is needed. An update of Docker itself restarts the demo at 23:00.
+
+**"The demo is down" arrives.** On the server: `systemctl status demo nginx`, `journalctl -u demo -o cat | tail -30`. Then `systemctl restart demo`. A setting that is wrong is named in the log. When Google does not answer, the start tries again every 15 seconds.
+
+**A room of judges is locked out** after 100 wrong passcodes from their address: `systemctl restart demo` clears the count.
+
+**A disk is full.** The service then keeps running but saves nothing new and stops asking the AI; the phone gets "the demo's database failed". `/healthz` only reads, so it can stay green and the mail may not come. The warning at 80 % comes first. Data disk: in Cloud Shell `gcloud compute disks resize demo-data --size=20GB --zone="$ZONE"`, then on the server `resize2fs /dev/disk/by-id/google-demo-data`, no restart. System disk: `docker image prune -a`, which keeps the running image.
+
+**Restore from a backup.** Only when the database is broken, and only on the owner's word, because a restore brings back words that a judge has deleted since, and sets the counted AI spending back. The limit of 50 USD in the Claude Console still holds. If no judge's work is worth it, start with an empty disk instead: the same steps without `--source-snapshot`, and on the server `install.sh` in the place of `mount /data`; it formats an empty disk.
+
+```bash
+# on the server
+systemctl stop demo && umount /data
+```
+
+```bash
+# in Cloud Shell; pick SNAPSHOT_NAME from: gcloud compute snapshots list
+gcloud compute instances detach-disk demo-vm --disk=demo-data --zone="$ZONE"
+gcloud compute disks create demo-data-2 --source-snapshot=SNAPSHOT_NAME --zone="$ZONE" --type="$DISK" --resource-policies=demo-daily
+gcloud compute instances attach-disk demo-vm --disk=demo-data-2 --device-name=demo-data --zone="$ZONE"
+```
+
+```bash
+# on the server
+mount /data && systemctl start demo
+```
+
+Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
+
+**A faster machine (before judges come).** In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, change `MACHINE` and `DISK` in `~/demo.env`, and run B4 (without its first command) and B7 to B9 again.
+
+---
+
+## E. The end
+
+The sign-in page promises: words are deleted 30 days after the last visit at the latest, backups 7 days later. Deleting earlier keeps the promise. **No copy of the database is made at the end.** All of it is **[first time]**.
+
+1. **On the end day** the demo closes by itself: nobody signs in, the AI is not called. "Sign out" goes on deleting. The owner deletes the AI key (https://platform.claude.com/keys/api-keys) and the webhook at Slack.
+2. **Within 7 days**, first the owner deletes the `A` record of A6. First, because an address that still points to a number we gave back can be taken over by a stranger.
+3. Then, on the owner's word, in Cloud Shell. This cannot be undone:
+
+```bash
+. ~/demo.env
+gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection
+gcloud compute instances delete demo-vm --zone="$ZONE" --quiet
+for D in $(gcloud compute disks list --format='value(name)'); do gcloud compute disks delete "$D" --zone="$ZONE" --quiet; done
+```
+
+4. The backups, and the recycle bin behind them. The last line must list nothing:
+
+```bash
+for S in $(gcloud compute snapshots list --format='value(name)'); do gcloud compute snapshots delete "$S" --quiet; done
+for S in $(gcloud beta compute recoverable-snapshots list --project="$PROJECT" --format='value(name)'); do
+  gcloud beta compute recoverable-snapshots delete "$S" --project="$PROJECT" --quiet; done
+gcloud compute disks list; gcloud compute snapshots list; gcloud beta compute recoverable-snapshots list --project="$PROJECT"
+```
+
+5. The rest:
+
+```bash
+gcloud compute addresses delete demo-ip --region="$REGION" --quiet
+for N in DEMO_PASSCODE DEMO_SECRET ANTHROPIC_API_KEY DEMO_ALERT_URL; do gcloud secrets delete "$N" --quiet; done
+gcloud projects delete "$PROJECT"
+```
+
+**Why not only the last command:** a deleted project can be brought back for 30 days (https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects), with the judges' words in it. After steps 3 and 4 nothing of theirs is in it. Google itself says that traces in its own systems are gone after about 180 days at the latest (https://docs.cloud.google.com/docs/security/deletion).
+
+6. Remove `~/demo.env`, `~/build.yaml`, `~/demo-src` and `~/demo-src.tgz` in Cloud Shell. Look at Billing a month later: it must show zero.
+
+---
+
+## What was proved, and what only the real server can show
+
+**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own file on the system disk while the demo runs, and in its copy under `/run` (memory). That disk is encrypted and never backed up. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
+
+**The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. Google keeps for 400 days who of us changed what in the project.
+
+@@TRIED@@

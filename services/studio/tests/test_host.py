@@ -218,6 +218,19 @@ def test_install_formats_only_an_empty_disk():
     assert not re.search(r"mkfs[^\n]* -F|wipefs|--force", text)
 
 
+def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
+    text = read("RUNBOOK.md")
+    table = [x for row in re.findall(r"^\| (`.*?) \|", text, re.M) for x in re.findall(r"`([^`]+)`", row)]
+    here = {f.name for f in HOST.iterdir() if f.is_file()} - {"RUNBOOK.md", "try_on_linux.sh", "try_parts.py", "demo-firewall.service", "demo-watch.service", "demo-watch.timer"}
+    assert set(table) == here
+    blocks = re.findall(r"```bash\n(.*?)```", text, re.S)
+    assert len(blocks) > 20
+    for block in blocks:
+        ran = subprocess.run(["bash", "-n"], input=block, capture_output=True, text=True)
+        assert ran.returncode == 0 and not ran.stderr, block
+    assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text)
+
+
 # ----- the check of the front door ------------------------------------------------------------------------------------
 def test_the_check_of_the_front_door_takes_https_addresses_only():
     for wrong in ("http://demo.example.com", "https://demo.example.com/chat", "demo.example.com", "https://demo.example.com:8443"):

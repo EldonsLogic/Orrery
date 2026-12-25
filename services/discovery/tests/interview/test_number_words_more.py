@@ -103,7 +103,9 @@ def test_a_very_long_word_is_not_spelled_out(monkeypatch):
     ("above 50 thousand or 100 units", {50000, 100}), ("above 50 thousand or 20 cartons", {50000, 20}),
     ("above 50 thousand plus 100 units", {50000, 100}), ("فوق 50 ألف حتى 31 ديسمبر", {50000, 31}), ("فوق 50 ألف إلى 5 رمضان", {50000, 5}), ("فوق 50 ألف او 100 قطعة", {50000, 100}), ("فوق 50 ألف أو 5 طن", {50000, 5}),
     ("bullion 50 thousand, silver 20 thousand", {50000, 20000}), ("pillion 50 thousand", {50000}), ("above 50 thousand riyals bullion", {50000}), ("50 thousand, bullion", {50000}), ("مليان 50 ألف", {50000}),
-    ("above 50,000 SAR need me and we deduct 500 from commission", {50000, 500}), ("above 50,000 riyals need me but we subtract 500 for returns", {50000, 500})])
+    ("above 50,000 SAR need me and we deduct 500 from commission", {50000, 500}), ("above 50,000 riyals need me but we subtract 500 for returns", {50000, 500}),
+    ("above 50,000 need me unless we deduct 500 from commission", {50000, 500}), ("above 50,000 for all lessons and we deduct 500", {50000, 500}), ("a bullion order above 50 thousand", {50000}),
+    ("silver 20 thousand and bullion 50 thousand", {50000, 20000}), ("silver 20 thousand, bullion 50 thousand", {50000, 20000}), ("minion 50 thousand", {50000}), ("above 50,000 need me and deduct 500 from commission", {50000, 500})])
 def test_a_second_figure_a_date_and_a_real_word_leave_the_limit_alone(text, values):
     assert stated(LIMIT, text) == values and grounded(LIMIT, {LIMIT.id: 50000}, text)
 
@@ -117,8 +119,8 @@ def test_the_rules_around_them_still_ask(text):
 
 # ---- the read of 048a27ce by Claude Sonnet 5.6
 @pytest.mark.parametrize("text", ["2 bullion", "two bullion", "2-bullion", "2 pillion", "2 minion", "2 مليان", "above 50 thousand bullion orders", "50 fort", "fort five thousand", "fort 50 thousand",
-                                  "50,000 riyals and we deduct 500", "50,000 Saudi riyals and we deduct 500", "a million SAR and we subtract 500 from commission",
+                                  "50,000 riyals and we deduct 500", "50,000 Saudi riyals and we deduct 500", "50,000$ and we deduct 500", "a million SAR and we subtract 500 from commission",
                                   "a million riyals minus what we deduct 500", "a million riyals less whatever they subtract 500", "a million riyals minus fees and we deduct 500",
-                                  "a million riyals take away what we deduct 500", "a million riyals except what we deduct 500", "a million riyals from which we will deduct 500"])
+                                  "a million riyals take away what we deduct 500", "a million riyals except what we deduct 500", "a million riyals except whatever they subtract 500", "a million riyals from which we will deduct 500"])
 def test_a_word_like_billion_behind_a_number_and_something_deducted_are_asked_again(text):
     assert stated(LIMIT, text) == set() and parse_deterministic(LIMIT, text) is None

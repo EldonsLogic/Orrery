@@ -26,6 +26,15 @@ RULES 42 PASS, 0 Blocker, High or Medium, 4 Low, all four taken here:
 
 A first version also read "we take off a quarter" as two figures; "Orders above 50,000 and we take away a quarter" would then have counted as 50,000. The comparison showed it before the push, and it is asked again. Still asked again, where 0bc21671 gave the limit: "above 50 thousand until 31/12" (only the 12 is read there, as on fe155f5f), "till 5 pm", and "above 50,000 and we deduct 500".
 
+## The read of 048a27ce by Claude Sonnet 5.6
+RULES 42 PASS, 0 Blocker, High or Medium, 4 further Low. Two are closed here, both of them read a figure that the owner did not say:
+- **Words like "billion":** "2 bullion" and "2 مليان" counted as 2 at once. "Bullion", "pillion", "minion" and «مليان» directly behind a number are asked again, also in "above 50,000 bullion orders". Everywhere else they are ordinary words: "bullion 50 thousand, silver 20 thousand" gives both. "Fort" may be "forty" and is asked again beside a number.
+- **"Deduct" as a second figure:** "a million riyals minus what we deduct 500" offered 1,000,000. "Deduct" and "subtract" make a second figure only when no other word for taking away, and no "what" or "which", stands between the two. The currency is not counted as a word, so "50,000 riyals and we deduct 500" is asked again like "50,000 and we deduct 500".
+
+The other two stay: "above 50,000 plus 5,000 for the buffer" gives 50,000 and 5,000, never 55,000. "Fifty thousand until 31/12" leaves only the 12, and "5 thousand to 20 june approves" gives 5,000 and 20.
+
+"Billing", "milling", "husband" and the Arabic adverbs «محليا», «ماليا», «ليكون» stay ordinary behind a number, as on 0bc21671: "above 50,000 billing department approves" and "50 ألف محليا" are 50,000.
+
 ## Files touched
 - `services/discovery/interview/number_vocabulary.py`: new. The word tables (moved from `number_words.py`), the words beside a number, and the check for a misspelt number word.
 - `services/discovery/interview/number_words.py`: a point in front, sums, "or two", words written together, a count behind the amount.
@@ -37,6 +46,7 @@ A first version also read "we take off a quarter" as two figures; "Orders above 
 ## Checks
 - Tests first: the new test file has 188 cases. 109 fail on 0bc21671 and pass here, 78 pass on both because they must read as before, and one tests a function that is new.
 - After the read of fe155f5f: 41 more cases (229 now), 22 of them fail on fe155f5f; the interview suite passes (1,992). 20 new conditions taken out one at a time, all noticed. 144,857 texts against 0bc21671 and fe155f5f: no figure that fe155f5f gave is lost, and the 177 limit answers that count at once now and were asked before are all the right 50,000. 8,000 random amounts with the new endings: no part.
+- After the read of 048a27ce: 260 cases now, 21 of them fail on 048a27ce; the interview suite passes (2,023). 21 new conditions taken out one at a time, all noticed. 69,281 texts against 048a27ce: 7,196 differ and every one of them is asked again; none gives a figure that 048a27ce did not give. Against fe155f5f only a number directly in front of "minion" is lost.
 - 100 rules taken out one at a time: every one is noticed (99 turn a test red, without one the reader never ends). Most of them ran on earlier commits of this branch, those that the last changes touch ran again on the final code. Two conditions that added nothing are gone.
 - The table of the last rounds and more: old and new code on 45,301 texts (everyday sentences with amounts, all strings of the existing number tests, texts of this repo). 1,427 differ: the cases above, "50,000 plus 5,000" and "50 thousand or two" (asked now), commands such as "python3 -m", and "10 ب المية", which is a percent now and no limit. This table found two mistakes of this round before the push: the "m" of "I'm the owner" counted as an unread million, and a date beside a limit.
 - 23,378 random amounts written out and then added to, written together, followed by a count or reduced: the whole amount or a question, never a part. On the old code 12,693 of them gave a part or the amount without the change.

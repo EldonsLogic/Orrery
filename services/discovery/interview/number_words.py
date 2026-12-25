@@ -62,7 +62,7 @@ _LESS_BEFORE = re.compile(r"(?<![^\W_])(?:(?:less|short of|shy of|الا)(?: an?
 _MONEY = re.compile(r"\s*(?:riyals?|rials?|dirhams?|pounds?|dollars?|euros?|sar|aed|egp|qar|usd|eur|sr|qr|dhs?|le|ريالا?|درهما?|جنيها?|دولارا?|[$€£]|(?:ر|د|ج)\.? ?[سقام])\.?")
 # What we deduct is no figure of its own here: "a million riyals minus what we deduct 500", "from which we deduct 500".
 _TAKING = re.compile(rf"(?<![^\W_])(?:{_TAKE}|what(?:ever)?|which)(?![^\W_])")
-_CURRENCY = re.compile(rf"(?<![^\W_])(?:(?:saudi|emirati|uae|egyptian|qatari|us)\s+)?{_MONEY.pattern}(?![^\W_])")
+_NATION = {"saudi", "emirati", "uae", "egyptian", "qatari", "us"}  # "Saudi riyals"
 _BIT = re.compile(r"(?:ال(?:ربع|ثلث|نصف?|خمس|عشر)|a (?:bit|little|few|couple|touch)|شوي[هة]?|شويا|قليلا?|بسيط|كام|كم|حاج[هة]|شي)(?![^\W_])")
 _LIST_NUMBER = re.compile(r"1?\d[.)]\s+\S")
 _WORD = re.compile(rf"(?P<run>{RUN})|[^\W\d_]+|[&¼½¾]")
@@ -144,7 +144,7 @@ def _tokens(copy: str) -> list:
         elif len(word) <= 40 and GLUED.fullmatch(word):
             for piece in PIECE.finditer(word):
                 add(*_KINDS[piece[0]], a + piece.start(), a + piece.end(), piece[0])
-        elif misspelt(word) or word in LIKE_SCALES and out and out[-1][0] in _NUMERIC[:-1] and copy[last:a].strip(" \t") in ("", "-"):
+        elif misspelt(word) or word in LIKE_SCALES and out and out[-1][0] in _NUMERIC and copy[last:a].strip(" \t") in ("", "-"):
             add("typo", 0, a, b, word)
     return out
 
@@ -390,7 +390,7 @@ class _Reader:
                 money = _MONEY.match(self.copy, self.tokens[last][3])
                 other = m["more"] and _FOR.match(self.copy, money.end() if money else self.tokens[last][3])  # "plus 20,000 for purchases"
                 if m["deduct"] and not _TAKING.search(m["between"]):  # "above 50,000 need me and we deduct 500 from commission"
-                    other = len(_CURRENCY.sub("", m["between"]).split()) > 2
+                    other = len([w for w in m["between"].split() if w not in _NATION and not _MONEY.fullmatch(w)]) > 2
                 apart = other or self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
                 return (value, to) if apart else (None, taken[1])
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j

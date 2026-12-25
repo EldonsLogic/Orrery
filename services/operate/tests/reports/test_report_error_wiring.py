@@ -207,6 +207,22 @@ def test_chat_stream_names_the_refused_try_that_a_later_one_settled(same_tool):
     assert ends[1][1] == {"status": "ok", "said": said, **({"replaces": [ends[0][0]]} if same_tool else {})}
 
 
+@pytest.mark.parametrize("more,settled", [
+    ({}, True), ({"period": "2026-11"}, True), ({"as_of": "2026-11-30"}, True), ({"period": "2026-11", "as_of": "2026-11-30"}, True),
+    ({"customer_id": "c1"}, False), ({"branch_id": "riyadh"}, False), ({"period": "2026-11", "customer_id": "c1"}, False),
+    ({"anything": "new"}, False),
+])
+def test_only_a_month_or_a_day_completes_a_refused_figure(more, settled):
+    """`metric.query` says nothing when it works, so a refusal that is settled away leaves no line at all."""
+    tries = [{"metric": "sales.revenue"}, {"metric": "sales.revenue", **more}]
+    loop = AgentLoop.__new__(AgentLoop)
+    loop._refused = []
+    first = loop._tool_end("c1", "metric.query", tries[0], "error", {"ar": "أ", "en": "a"}).data
+    then = loop._tool_end("c2", "metric.query", tries[1], "ok").data
+    assert "replaces" not in first and then.get("replaces") == (["c1"] if settled else None)
+    assert [c for c, *_ in loop._refused] == ([] if settled else ["c1"])
+
+
 def test_a_refused_metric_also_brings_its_sentence_and_a_record_value_never_does():
     said = ENTRIES["metric_permission_denied"]["messages"]
     assert rterrors.map_tool_error(build_error("metric_permission_denied", {}, CATALOG))["said"] == said

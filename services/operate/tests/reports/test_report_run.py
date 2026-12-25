@@ -497,11 +497,12 @@ NOV = {"report_id": "monthly_sales", "period": "2026-11"}
 
 @pytest.mark.parametrize("first,then,settled", [
     ({"report_id": "monthly_sales"}, NOV, True),  # the model forgot the month
+    ({**NOV, "as_of": "2026-11-15"}, NOV, False),  # the day was asked for and is not in the figure
     ({"report_id": "monthly_sales", "period": "2027-01"}, NOV, False),  # another month is another question
     ({**NOV, "filters": {"branch": "nowhere"}}, NOV, False),  # the branch was asked for and is not in the figure
     ({"report_id": "nowhere"}, NOV, False),  # another report
 ])
-def test_a_refused_try_is_settled_only_by_a_later_one_that_asks_for_all_of_it(first, then, settled):
+def test_a_refused_try_is_settled_only_by_the_same_question_with_its_month_or_day(first, then, settled):
     _, ends = _chat(World(), first, then)
     assert [e["status"] for e in ends] == ["error", "ok"] and "said" in ends[0] and "replaces" not in ends[0]
     assert ends[1].get("replaces") == ([ends[0]["call_id"]] if settled else None)

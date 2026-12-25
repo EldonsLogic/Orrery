@@ -34,3 +34,8 @@ Unknown.
 
 ## Next step
 Reviews of the three PRs of this row (#1096, #1101 and this one).
+
+## After the review of #1102
+- The Event stream is 0.10.0, not 0.8.0 as written above: 0.8.0 is #1097 and 0.9.0 is #1098.
+- A cancelled document needs the writer and the metric layer. Both sides are now in ADR-0172, Q-670 and the OPR-047 row. The metric side was not built here: it touches four metrics and payments, the engine's event for a cancelled invoice carries neither an amount nor a date, and what a cancelled document does to the number of invoices is not decided.
+- A refused try is settled only by the same question, at most with the month or the day that was left out. A new filter settles nothing, so a refused figure of the whole company stays named (ADR-0168 item 7).

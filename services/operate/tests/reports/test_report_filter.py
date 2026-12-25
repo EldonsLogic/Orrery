@@ -61,6 +61,16 @@ def test_the_answer_names_the_branch_and_says_what_is_left_out():
     assert "branch" not in w.run(**NOV)["counting"]["en"]
 
 
+def test_a_figure_of_one_branch_does_not_settle_the_refused_figure_of_the_company():
+    """One broken record in Jeddah: the company has no figure, Riyadh has. The person must still read that the company's
+    figure was not given, also when the first try lacked the month as well."""
+    w = world(events=[*SALES, sale(5, "jeddah", "a lot")])
+    company, riyadh = {"report_id": "monthly_sales", **NOV}, {"report_id": "monthly_sales", "filters": {"branch": "Riyadh"}, **NOV}
+    for first in (company, {"report_id": "monthly_sales"}):
+        _, ends = _chat(w, first, riyadh)
+        assert [e["status"] for e in ends] == ["error", "ok"] and "said" in ends[0] and "replaces" not in ends[1]
+
+
 def test_what_that_line_says_is_what_the_figures_do():
     w = world(events=[*SALES, sale(5, "closed_branch", "1000.00")])
     assert w.values(**NOV) == ["1559.00", 4]

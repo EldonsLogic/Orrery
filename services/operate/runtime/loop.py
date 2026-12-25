@@ -52,10 +52,10 @@ def check_reply(reply) -> ModelReply:
     return reply
 
 
-def _asks_for_all_of(later, earlier) -> bool:
-    if isinstance(earlier, dict):
-        return isinstance(later, dict) and all(k in later and _asks_for_all_of(later[k], v) for k, v in earlier.items())
-    return later == earlier
+def _same_question(later: dict, earlier: dict) -> bool:
+    """The same arguments again, or with the month or the day that was left out. Every other new argument narrows the
+    figure (a branch, a customer), so the wider one that was refused was still not given."""
+    return later == {**{k: later[k] for k in ("period", "as_of") if k in later}, **earlier}
 
 
 def idempotency_key(run_id: str, step: int, tool: str, args: dict) -> str:
@@ -76,9 +76,9 @@ class AgentLoop:
     # ---- helpers -------------------------------------------------------------------------------------------
     def _tool_end(self, cid: str, name: str, args: dict, status: str, said=None, **data) -> RunEvent:
         """`replaces`: the earlier refused tries this one settles, so the person reads one line per answer. Only a try of
-        the same tool that asks for all the refused one asked for, or more: a dropped branch or another month settles
+        the same tool with the same question (`_same_question`): a new or a dropped branch or another month settles
         nothing, nor does an error without a reason, and a figure that was given is never settled away."""
-        settled = [c for c, n, a in self._refused if (said or status != "error") and n == name and _asks_for_all_of(args, a)]
+        settled = [c for c, n, a in self._refused if (said or status != "error") and n == name and _same_question(args, a)]
         self._refused = [r for r in self._refused if r[0] not in settled]
         if said and status == "error":
             self._refused.append((cid, name, args))

@@ -204,6 +204,20 @@ def test_both_roles_required_in_either_order():
     assert not validator("record").is_valid(two_acc)
 
 
+@pytest.mark.parametrize("version, valid", [("0.10.0", True), ("0.1\u0660.0", False), ("0.1\uff10.0", False),
+                                            ("1\u0660.0.0", False), ("0.0.1\u0660", False)])
+def test_a_version_has_the_digits_0_to_9_only(version, valid):
+    rec = _dev_record()
+    rec["version"] = version
+    assert validator("record").is_valid(rec) is valid
+
+
+def test_no_country_pack_schema_writes_digits_as_a_class():
+    """`[0-9]` means the digits 0 to 9 in every validator."""
+    for path in C.glob("country-pack-*.schema.json"):
+        assert "\\\\d" not in path.read_text(encoding="utf-8"), path.name
+
+
 def test_trailing_newline_refused_for_digest_and_id():
     # Python re.search lets `$` match before a final "\n"; the schemas use (?![\s\S]) so ECMA-262 agrees.
     rec = _dev_record()

@@ -28,6 +28,8 @@ Two Lows from the re-check (Claude Sonnet 5.6, RULES 42 passed) are closed: time
 
 One version has one spelling: `packpublish/canon.py` and `pinregistry.py` take the digits 0 to 9 only.
 
+The version pattern in `contracts/country-pack-common.schema.json` writes `[0-9]` in place of `\d` (same meaning, inside 0.5.2).
+
 ## Tokens or cost
 Unknown.
 

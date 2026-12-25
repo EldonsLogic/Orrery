@@ -41,5 +41,5 @@ WEB-062: C2 (the service) stands on this branch, C3 (container, load run) on C2.
 
 ## After the second review and the security read of the demo branch (both claude-sonnet-5-6)
 - An approval looks once more, right before its turn, whether its page is still open and its 15 seconds are not over. Before, a page closed in the last half second still approved.
-- Word of a failed database is sent again, up to three times, when the alert address did not answer; the log says "sent" when it went out.
+- Word of a failed database is sent again, up to three times, when the alert address did not answer; the log says "sent" when it went out. It says that judges get an error, which is what happens.
 - Accepted as it is, and said in the code: typed questions have no share per address, because the judges sit behind one.

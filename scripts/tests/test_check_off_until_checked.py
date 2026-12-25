@@ -190,6 +190,14 @@ def test_a_switch_or_lock_changed_a_second_time(root, path, line):
     says(root, path, "is used for more than a question")
 
 
+@pytest.mark.parametrize("path, line", [(OPENING, "from .flags import LIVE_POSTING_ALLOWED"),
+                                        (REGISTRY, "from .levels import ELIGIBLE_LEVELS")])
+def test_an_import_over_a_switch_in_its_own_file(root, path, line):
+    with (root / path).open("a", encoding="utf-8") as f:
+        f.write(f"\n{line}\n")
+    says(root, path, "is used for more than a question")
+
+
 def test_a_star_import_over_a_switch(root):
     with (root / OPENING).open("a", encoding="utf-8") as f:
         f.write("\nfrom .flags import *\n")

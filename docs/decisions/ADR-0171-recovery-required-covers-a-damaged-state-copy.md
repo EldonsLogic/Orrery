@@ -1,0 +1,30 @@
+# ADR-0171: `recovery_required` also covers a site whose saved state cannot be read
+
+Status: Proposed
+Owner: eldon
+Approved by: pending (Tier 3, `/contracts`: Eldon's line-by-line review, the partner's review, and a security review by a different model, RULES 42)
+
+## Context
+The engine adapter contract knew one cause of `recovery_required`: a change that could not be undone, or an outcome that could not be stored. The partner's #1047 (ERP-022, with ADR-0157 Proposed) needs an answer for a second case: the adapter has to read a company's state from its saved copy, and the copy is damaged. Before #1047 this counted as "no state", so `provision_site` could take a company in use for a new one and write its defaults over it. #1047 returns `recovery_required` at stage `acquire` and asks whether the contract widens this code or adds a new one.
+
+## Decision
+1. **The code is widened, no new code.** `recovery_required` means: this site is blocked and a person has to resolve it. That holds for both causes, a retry helps in neither, and no caller has to learn a new code.
+2. **The two causes stay apart in the text** (contract 5.6.5). A partial change is an outcome, a plan verdict or the site's state. A damaged copy is an error in the `ok: false` envelope, before an operation record exists.
+3. **Apply and roll-back stay blocked** until a person has resolved the cause. No automatic repair clears it.
+4. **The damaged copy is never deleted**, neither by the adapter nor by the person who repairs it, who first saves it outside the database. A site without a copy looks like a new site.
+5. **A copy that could not be reached is not damaged.** That stays `engine_unavailable`, which may be retried.
+6. **Contract version 0.4.1.** No schema, wire shape or conformance item changes. A minor version would make every adapter list a new contract version for a change of text (contract 4.3).
+
+## Alternatives rejected
+- A new code, for example `state_unreadable`: every caller and the error schema would change, and the caller would do the same thing with it.
+- `engine_unavailable`: it may be retried, and a retry reads the same damaged copy again.
+- `site_not_ready`: it says "yes, later" to a retry, and is also the answer for a site that is absent.
+
+## Consequences
+- The code alone does not tell the two causes apart. The form does: `ok: false` at stage `acquire` is the damaged copy. The run book `docs/runbooks/adapter-recovery-required.md` gets its case for it with #1047.
+- **A damaged copy raises no event**, because no operation record exists. Whoever calls the adapter, or the monitoring that calls `health`, has to tell the team. An event of its own is already a proposal in section 10 of the contract.
+- No conformance item covers the second cause: the shared harness has no way to damage a saved copy. The tests are in the partner's #1047.
+- #1047 reads the state before it checks the caller's permission (contract 4.2). For a damaged copy, a service that is not allowed the call therefore gets `recovery_required` and not `permission_denied`. This record does not settle that order; it is a point for the security review.
+
+## Supersedes
+none

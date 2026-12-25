@@ -19,7 +19,7 @@ for _p in (ROOT / "services/blueprint/events", OPERATE.parent, OPERATE / "tests/
 from metrics import MetricService, default_registry  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from change import ChangeRefused, ChangeService  # noqa: E402
-from change.edits import MAX_REPORTS, name_taken  # noqa: E402
+from change.edits import MAX_REPORTS, decode_draft, name_taken  # noqa: E402
 from change.policy import check_new_report  # noqa: E402
 from chat import ChatService, IntentRouterAdapter, MemoryChatStore  # noqa: E402
 from chat_helpers import Factory, collect, texts  # noqa: E402
@@ -178,6 +178,20 @@ def test_only_a_change_turn_that_asks_for_a_confirmation_can_save():
     assert w.asked == []
 
 
+@pytest.mark.parametrize("save_reports", [False, True])
+def test_a_host_without_the_report_builder_drafts_nothing_for_a_report_request(save_reports):
+    """Handed straight to the change service, a report request would be drafted as some other change and put up for a yes."""
+    drafter = ScriptedDrafter([{"op": "set", "path": ["locations", "hq", "labels", "en"], "value": "Head office"}])
+    bps = FakeBlueprints()
+    svc = ChangeService(blueprints=bps, drafter=drafter, clock=Clock(), allowed_roles={"owner"}, save_reports=save_reports)
+    refused("change_report_save_off", svc.propose, OWNER, SESSION, ASK, REPORT)
+    assert drafter.requests == [] and svc.store.active(TENANT, "u1", SESSION) is None
+    chat = ChatService(store=MemoryChatStore(), runtime_factory=Factory(), ids=SequentialIds(), clock=Clock(),
+                       router=IntentRouterAdapter(IntentRouter()), change=svc)
+    said = texts(collect(chat.send(OWNER, chat.open_session(OWNER).session_id, "msg-0001-abcdef", ASK)))
+    assert said == ChangeRefused("change_report_save_off").text("en") and drafter.requests == []
+
+
 def test_other_changes_still_go_to_the_ordinary_change_drafter():
     w = World()
     refused("change_draft_failed", w.port.propose, OWNER, SESSION, "rename the phone field", change_decision())
@@ -276,6 +290,32 @@ def test_the_policy_takes_only_metrics_names_and_readers(extra):
         svc.propose_report(OWNER, SESSION, {**FULL, **extra}, REPORT)
     assert e.value.code in ("change_forbidden_path", "change_invalid_blueprint")
     assert svc.store.active(TENANT, "u1", SESSION).edits[0].value == FULL  # the refused one never became the pending one
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], "report", {}, {"id": 5}, {"id": "x1"}, {**FULL, "labels": None}, {**FULL, "labels": ["Monthly"]}, {**FULL, "labels": {}},
+    {**FULL, "labels": {"en": 5, "ar": 5}}, {k: v for k, v in FULL.items() if k != "labels"}, {**FULL, "metrics": None},
+    {**FULL, "metrics": 5}, {**FULL, "metrics": ["sales.revenue"]}, {**FULL, "visibleToRoles": None}, {**FULL, "id": ""}, {**FULL, "id": ["x"]}])
+def test_a_report_of_another_shape_is_a_coded_refusal(bad):
+    svc, _ = service(Yes())
+    with pytest.raises(ChangeRefused):
+        svc.propose_report(OWNER, SESSION, bad, REPORT)
+    assert svc.store.active(TENANT, "u1", SESSION) is None
+
+
+def test_a_setup_with_a_broken_name_in_it_still_gets_a_coded_answer():
+    assert not name_taken(GOOD["labels"], [{"labels": ["Monthly sales"]}, {"labels": None}, None, {}])
+
+
+def test_a_stored_edit_says_that_it_is_the_report_edit():
+    """A shared proposal store (Q-281) that lost the mark would refuse every yes to a report."""
+    w = World()
+    w.propose()
+    edit = w.port._changes.store.active(TENANT, "u1", SESSION).edits[0]
+    assert edit.to_json() == {"op": "add", "path": ["reports"], "value": FULL, "report": True}
+    assert "report" not in dataclasses.replace(edit, report=False).to_json()
+    with pytest.raises(ChangeRefused):
+        decode_draft([edit.to_json()])  # the model's own list still cannot carry the mark
 
 
 ADDED = {"op": "add", "path": ["reports", "monthly_sales"], "schemaPath": "/reports/*", "after": FULL}
@@ -410,8 +450,10 @@ def test_a_company_can_have_a_hundred_reports_and_is_told_so():
         return bp
     World(bp=held(MAX_REPORTS - 1)).propose()
     w = World(bp=held(MAX_REPORTS))
-    assert "100 reports" in w.say(ASK) and w.bps.submitted == []
-    assert "100 تقرير" in ChangeRefused("change_report_limit").text("ar")
+    said = w.say(ASK)
+    assert "100 reports" in said and w.bps.submitted == []
+    assert "No screen removes a report yet, so ask support" in said  # who can, not a way that is not there
+    assert "100 تقرير" in ChangeRefused("change_report_limit").text("ar") and "الدعم" in ChangeRefused("change_report_limit").text("ar")
     assert MAX_REPORTS == MAX_LIST  # a saved report is always one the list can show
 
 

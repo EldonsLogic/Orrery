@@ -38,7 +38,7 @@ class Edit:
     report: bool = False  # set only by `new_report`, never decoded: the one edit that may add a report (ADR-0154)
 
     def to_json(self) -> dict:
-        return {"op": self.op, "path": list(self.pointer), "value": self.value}
+        return {"op": self.op, "path": list(self.pointer), "value": self.value, **({"report": True} if self.report else {})}
 
 
 def _deep_keys(v, depth=0):

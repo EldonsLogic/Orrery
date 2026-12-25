@@ -26,7 +26,7 @@ import logging
 import math
 from typing import Callable, Optional
 
-from router.models import RISK_ORDER, MODE_RISK_FLOOR, Pending, RouteDecision, max_risk
+from router.models import MODE_RISK_FLOOR, REPORT_REQUEST, RISK_ORDER, Pending, RouteDecision, max_risk
 
 from . import edits as ed
 from . import policy
@@ -165,7 +165,10 @@ class ChangeService:
     # ---- propose -------------------------------------------------------------------------------------------
     def propose(self, principal, session_id: str, turn: str, decision: RouteDecision, locale: str = "en",
                 data: tuple = ()) -> Preview:
-        """Draft, check and preview a change. `data` (untrusted L3) is never read. Writes nothing."""
+        """Draft, check and preview a change. `data` (untrusted L3) is never read. Writes nothing. A request to save a
+        report has its own way in (`propose_report`): drafted here, it would come back as some other change."""
+        if REPORT_REQUEST in getattr(decision, "reasons", ()):
+            raise ChangeRefused("change_report_save_off")
         self._check_caller(principal)
         self._check_decision(decision)
         if not isinstance(turn, str) or not turn.strip() or not session_id:
@@ -189,7 +192,8 @@ class ChangeService:
         """Preview adding one report the report builder drafted. Confirmed, applied and taken back like every other
         change; its metric rights are asked again here and at the confirmation. Writes nothing."""
         self.check_report_turn(principal, decision)
-        if not session_id or not isinstance(report, dict) or not isinstance(report.get("id"), str):
+        if not session_id or not isinstance(report, dict) or not isinstance(report.get("id"), str) \
+                or not isinstance(report.get("labels"), dict):
             raise ChangeRefused("change_draft_failed")
         current, ctx = self._current(principal.tenant_id)
         return self._put_up(principal, session_id, (ed.new_report(report, current),), current, ctx,

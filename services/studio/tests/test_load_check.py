@@ -64,7 +64,7 @@ def test_the_run_fails_when_a_page_is_slow_or_a_judge_is_stopped(demo, monkeypat
     assert load_check.run(start(None), T.PASS, judges=1, pause=0, say=said.append) is False
     assert any("STOPPED  plan made" in x and "stand-in" in x for x in said)  # without an AI the interview asks one question at a time
     said.clear()
-    assert load_check.run(start(the_example), "another passcode", judges=2, pause=0, say=said.append) is False
+    assert load_check.run(start(the_example), "another passcode", judges=2, pause=0, say=said.append, slow_is_fine=True) is False
     assert sum("STOPPED  sign in: 403" in x for x in said) == 2 and "another passcode" not in "\n".join(said)
     said.clear()
     judge = load_check.Judge(start(the_example), T.PASS, seen := [])
@@ -75,6 +75,7 @@ def test_the_run_fails_when_a_page_is_slow_or_a_judge_is_stopped(demo, monkeypat
     monkeypatch.setattr(load_check.Judge, "read", lambda self, step, path: None)
     assert seen[0][1] == 200 and load_check.run(judge.origin, T.PASS, judges=1, pause=0, say=said.append) is False
     assert any(x.startswith("  slow page") and "SLOW: 1 over 0" in x for x in said)
+    assert load_check.run(judge.origin, T.PASS, judges=1, pause=0, say=said.append, slow_is_fine=True) is True and said[-1].startswith("PASS, but 1 slow")
 
 
 def test_a_busy_service_is_asked_again_like_a_page_does_and_the_wait_counts(monkeypatch):

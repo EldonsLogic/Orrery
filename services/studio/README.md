@@ -143,7 +143,9 @@ A call that the provider refused before it read it (no credit, the spending limi
 
 An error in a part shared with the product is logged by its kind, the part and the line of code; its message and the traceback, which can hold what a judge typed, are left out. What is no HTTP request at all gets the same short JSON answer as any bad request, and no answer names the server program.
 
-`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, names the end day and the address header and counts the spaces the database holds.
+`DEMO_DB`, `DEMO_STATIC` and `PORT` are set in the image. The `started` line in the log says whether AI and alerts are on, names the end day and the address header and counts the spaces the database holds. `"ai_stand_in"` in it must be `false` for judges ("The load run").
+
+Before the service lets the first visitor in, it goes a judge's whole way once by itself, on a store in memory and with a stand-in for the AI (`rehearsal.py`): a second or two on a fast core, no cost, and nothing of it in the database. So no judge is the first to need a part that is loaded late. The line `rehearsed` says how it went. With `"ok": false` it names the step that stopped; the demo still opens, and this step will fail for judges too.
 
 **Check the address header before the event:** type 11 wrong passcodes on one network; the last one says to wait. A wrong passcode from another network (a phone without Wi-Fi) must then still say "not right". If it says to wait, the header names the same address for everybody. One address may open 40 spaces and use 1 US dollar of AI a day, whenever and wherever its spaces were opened; IPv6 visitors count together per /48 network.
 
@@ -159,8 +161,28 @@ Do them in this order, and write no value of a secret anywhere but in the host's
 6. **HTTPS and the proxy**, the next section: whole requests, whole replies, a cap on connections and on requests per address, and no way around it. Without it a visitor could invent the address header, and every limit per address would be gone.
 7. **One instance** only, with 1 GB of memory or more, and never two at once, also not while a new version starts: one process holds the database. In the host's settings choose that the old container stops first and the new one starts after it. A second container on the same disk waits 5 seconds, writes `database is locked` in its log and stops; the first one goes on. So a new version or setting means a short break. In it an open page says that the demo could not be reached and lets the judge try again, and a newly opened page shows the host's own error page. Nobody is signed out, and answers and approvals stay. A message that was on its way may have to be sent again. Do it when no judge is at work.
 8. **The health check** on `/healthz`, with a time limit of several seconds, so that a busy moment is no reason to restart.
-9. **Check it**: the `started` line must say `"ai": true` and `"alert": true` and name the header and the end day. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the two checks of the address header and of the proxy (above and below).
+9. **Check it**: the load run first (below), then the settings for judges. The `rehearsed` line must say `"ok": true`. The `started` line must say `"ai": true`, `"ai_stand_in": false` and `"alert": true` and name the header and the end day. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the two checks of the address header and of the proxy (above and below).
 10. **When the event ends**: the service closes by itself on `DEMO_END_DAY`. Then delete the host, its disk and backups, the AI key and the passcode.
+
+### The load run
+
+Ten judges behind one address, all at the same time, on the real host and before any judge has the link. A small rented server can be several times slower than the computer the numbers of this file come from.
+
+**The AI is a stand-in here**, so that the run costs nothing: `stand_in_ai.py` speaks the two calls the service makes, knows only the example story and waits five seconds before each reply. It is in the same image.
+1. Start a second container from the image, inside the host's private network, with the command `python -m services.studio.stand_in_ai --host 0.0.0.0 --port 9000`. It needs no setting, no disk and no public address.
+2. Give the demo `ANTHROPIC_BASE_URL=http://<that container>:9000` and `ANTHROPIC_API_KEY=made-up`, and restart it. `started` must say `"ai_stand_in": true`.
+3. On a founder's computer, from the repo root, with the passcode in the environment:
+
+   ```bash
+   DEMO_PASSCODE=... python3 services/studio/load_check.py https://demo.example.com
+   ```
+
+   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: everybody got through, no page took longer than 2 seconds, and the first look at a company not longer than 20. The waits of a page that asks a busy service again count as waiting.
+4. Take the address away, set the real key, stop the second container and restart the demo. `started` must say `"ai_stand_in": false`. **Do not leave this out:** judges would get the answers of the stand-in, which knows one story only.
+
+`FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the step at which a judge could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
+
+GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host.
 
 ### A proxy in front is required
 

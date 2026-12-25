@@ -1,0 +1,89 @@
+name: Online demo image
+
+# WEB-062, ADR-0141: build the online judge demo's container, start it as its host will, and let ten judges go the whole way in it.
+# The AI is the stand-in of services/studio/stand_in_ai.py: no key, no call to a provider, nothing is pushed or deployed. The settings
+# are made up in the run and end with it. What only the real host can show (its proxy, its processor, its disk) stays in
+# services/studio/README.md, "Steps for the person who sets up the host".
+on:
+  pull_request:
+    paths:
+      - "services/**"
+      - "web/**"
+      - "contracts/**"
+      - "components/compliance/**"
+      - "docs/brand/**"
+      - ".github/workflows/online-demo-image.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: online-demo-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  online-demo-image:
+    # Never move this job to a self-hosted runner: it builds a Dockerfile any pull request can change.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ORIGIN: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          docker build -f services/studio/Dockerfile --tag online-demo:check .
+          docker image inspect online-demo:check --format 'size {{.Size}} bytes, user {{.Config.User}}'
+          test "$(docker image inspect online-demo:check --format '{{.Config.User}}')" = demo
+
+      - name: Start it as the host will, with the stand-in for the AI
+        run: |
+          set -euo pipefail
+          docker run -d --name ai --network host online-demo:check python -m services.studio.stand_in_ai --port 9000 --seconds 5
+          umask 077
+          { echo "DEMO_ORIGIN=$ORIGIN"
+            echo "DEMO_PASSCODE=$(openssl rand -hex 16)"
+            echo "DEMO_SECRET=$(openssl rand -hex 32)"
+            echo "DEMO_END_DAY=9999-12-31"
+            echo "ANTHROPIC_API_KEY=made-up"
+            echo "ANTHROPIC_BASE_URL=http://127.0.0.1:9000"; } > "$RUNNER_TEMP/settings"
+          docker volume create demo-data
+          docker run -d --name demo --network host --memory 1g --cpus 1 --env-file "$RUNNER_TEMP/settings" --mount type=volume,src=demo-data,dst=/data online-demo:check
+          for _ in $(seq 60); do curl -fsS "$ORIGIN/healthz" && break; sleep 1; done
+          docker logs demo 2>&1 | tee "$RUNNER_TEMP/log" | grep '"started"'
+          grep -q '"ai": true, "ai_stand_in": true' "$RUNNER_TEMP/log"
+          test "$(docker exec demo id -u)" = 10001
+
+      - name: Ten judges go the whole way
+        run: |
+          set -euo pipefail
+          DEMO_PASSCODE="$(sed -n 's/^DEMO_PASSCODE=//p' "$RUNNER_TEMP/settings")"
+          export DEMO_PASSCODE
+          # A shared runner says nothing about the speed of the host, so here a slow page is named and does not fail the job.
+          python3 services/studio/load_check.py "$ORIGIN" --slow-is-fine | tee -a "$GITHUB_STEP_SUMMARY"
+          docker stats --no-stream --format 'memory {{.MemUsage}}' demo | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: A restart keeps what a judge did, and the log holds no words and no passcode
+        run: |
+          set -euo pipefail
+          passcode="$(sed -n 's/^DEMO_PASSCODE=//p' "$RUNNER_TEMP/settings")"
+          signed_in() { curl -fsS -b "$RUNNER_TEMP/cookie" -c "$RUNNER_TEMP/cookie" "$ORIGIN/v1/demo/session" | grep -q '"signedIn": *true'; }
+          curl -fsS -c "$RUNNER_TEMP/cookie" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' -d "{\"passcode\": \"$passcode\"}" "$ORIGIN/v1/demo/sign-in" > /dev/null
+          signed_in
+          docker restart demo
+          for _ in $(seq 60); do curl -fsS "$ORIGIN/healthz" && break; sleep 1; done
+          signed_in
+          docker logs demo > "$RUNNER_TEMP/log" 2>&1
+          if grep -qF -e "$passcode" -e "Al Noor" "$RUNNER_TEMP/log"; then echo "the log holds the passcode or a judge's words"; exit 1; fi
+
+      - name: The log of the service, when something went wrong
+        if: failure()
+        run: docker logs --tail 200 demo || true

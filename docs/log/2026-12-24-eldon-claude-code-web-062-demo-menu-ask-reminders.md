@@ -189,3 +189,12 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - The staff history says customer; the test email's sentence is whole without a name.
 - Start again while a message waits in line takes the message out of the line: it never reaches the AI, and the new interview stays as it is, also when money comes free at the same moment.
 - Nine web rules of the reviews' points were broken once each; a named test went red for each.
+
+## 2026-12-25, a load run for the real host, and what it found
+- `load_check.py` sends ten judges the whole way at one moment and names every wait; `stand_in_ai.py` answers in place of the AI, at no cost; `started` in the log says when it is in use. README, "The load run".
+- It found a fault that `main` has too: the first two plans checked at one moment after a start could disturb each other (`services/blueprint/tokens/brand_tools.py` `load`). One owner then read "We saved your decision but the next step did not complete"; nothing was approved, and a second press worked. One thread loads now, the others wait.
+- The start goes a judge's whole way once by itself (`rehearsal.py`), so no judge is the first to need a part that is loaded late.
+- A job on GitHub builds the image, starts it with the stand-in, does the load run, restarts it and looks into the log (`online-demo-image.yml`).
+- Two tests of the waiting line depended on the speed of the machine; they now keep every message until all ten have settled. A new one brings 24 at the same moment and holds the bound of eight and ten; 50 of 50 runs green with ten busy processes beside them.
+- The history of a record says "You approved the invoice"; the search page has one button that searches as the next role.
+- Merged #983, #1036 and #1038 at their latest heads.

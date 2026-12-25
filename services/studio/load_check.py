@@ -108,7 +108,7 @@ class Judge:
         self.read("company, again", "/v1/demo/practice", COMPANY)
 
 
-def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print) -> bool:
+def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False) -> bool:
     seen, stopped = [], []
     everybody = [Judge(url, passcode, seen, gaps) for _ in range(judges)]
     together = threading.Barrier(judges)
@@ -148,17 +148,20 @@ def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS
             + (f"  SLOW: {late} over {took[0][4]:g}" if late else ""))
     for why in stopped:
         say(f"  STOPPED  {why}")
-    say("PASS" if not slow and not stopped else "FAIL: do not open the demo on this host as it is (README, \"The load run\")")
-    return not slow and not stopped
+    good = not stopped and (slow_is_fine or not slow)
+    say("FAIL: do not open the demo on this host as it is (README, \"The load run\")" if not good
+        else f"PASS, but {slow} slow steps: fine only on a machine that is not the host" if slow else "PASS")
+    return good
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("url", help="the demo's public address, the same as DEMO_ORIGIN")
     ap.add_argument("--judges", type=int, default=10, help="at most 40: one address opens no more spaces a day")
+    ap.add_argument("--slow-is-fine", action="store_true", help="name slow steps without failing: for a shared test machine, never for the host")
     args = ap.parse_args()
     if not os.environ.get("DEMO_PASSCODE"):
         ap.error("set DEMO_PASSCODE in the environment")
     if not 1 <= args.judges <= 40:
         ap.error("between 1 and 40 judges")
-    sys.exit(0 if run(args.url, os.environ["DEMO_PASSCODE"], args.judges) else 1)
+    sys.exit(0 if run(args.url, os.environ["DEMO_PASSCODE"], args.judges, slow_is_fine=args.slow_is_fine) else 1)

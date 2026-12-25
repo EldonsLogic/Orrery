@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import pytest
 
+from studio_testlib import REPO
 from test_practice import digest_of, release
 from test_practice_figures import figures
 from test_practice_records import PLANS, changed, company_records, sample_month
@@ -253,3 +254,21 @@ def test_a_look_ahead_crosses_the_end_of_a_month_and_of_a_year(plus):
     assert reminders(plan, month, ids, day(last, 90))["on"] == day(last, 90)
     with pytest.raises(PracticeError):
         reminders(plan, month, ids, day(last, 91))
+
+
+def fixture():
+    plan, month = SHORT[7], sample_month(SHORT[7])
+    invoices, usual = approved(plan, month, "sales_invoice"), PLANS["ae, registered"]
+    late = sample_month(usual)
+    none_late = reminders(usual, late, approved(usual, late))
+    return {"drafts": reminders(plan, month, invoices), "none_entered": reminders(plan, month, []), "none_late": none_late,
+            "look_ahead": reminders(usual, late, approved(usual, late), none_late["ahead"])}
+
+
+def fixture_text() -> str:
+    """To write web/app/src/components/practice/ReminderCard.fixture.json again."""
+    return json.dumps(fixture(), ensure_ascii=False, indent=1) + "\n"
+
+
+def test_the_fixture_of_the_web_tests_is_real_output():
+    assert json.loads((REPO / "web/app/src/components/practice/ReminderCard.fixture.json").read_text(encoding="utf-8")) == json.loads(json.dumps(fixture()))

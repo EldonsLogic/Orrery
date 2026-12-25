@@ -1,0 +1,1402 @@
+{
+ "sales": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "sales_month",
+  "title": "Sales this month, before VAT",
+  "figure": {
+   "amount": "0.00",
+   "currency": "AED"
+  },
+  "text": "Only entered invoices count. More sales wait for a person.",
+  "how": "The entered sales invoices of the month, added up. Home shows the same figure.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Sales waiting for a person",
+    "value": {
+     "amount": "9604.68",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "home"
+  },
+  "about": null
+ },
+ "waiting": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "waiting",
+  "title": "Waiting for a person",
+  "figure": {
+   "count": 16
+  },
+  "text": "None of these goes ahead until a person says yes. Amounts include VAT.",
+  "how": "Your plan decides this: orders its approval rules stop, and invoices and payments before they are entered.",
+  "rows": [
+   {
+    "what": "Supplier invoice",
+    "ref": "BILL-0001",
+    "type": "purchase_invoice",
+    "label": "Al Shorouk Distribution LLC",
+    "value": {
+     "amount": "2988.09",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0001",
+    "type": "sales_invoice",
+    "label": "Al Ufuq Foodstuff Trading LLC",
+    "value": {
+     "amount": "157.50",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0002",
+    "type": "sales_invoice",
+    "label": "Al Ufuq Foodstuff Trading LLC",
+    "value": {
+     "amount": "189.00",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Supplier invoice",
+    "ref": "BILL-0002",
+    "type": "purchase_invoice",
+    "label": "Al Mina Imports LLC",
+    "value": {
+     "amount": "2819.54",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0004",
+    "type": "sales_invoice",
+    "label": "Al Yanabee Distribution LLC",
+    "value": {
+     "amount": "5116.02",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0005",
+    "type": "sales_invoice",
+    "label": "Al Khaima General Trading LLC",
+    "value": {
+     "amount": "1372.14",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0006",
+    "type": "sales_invoice",
+    "label": "Blue Window Grocery",
+    "value": {
+     "amount": "562.97",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Payment received",
+    "ref": "PAY-0001",
+    "type": "payment",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "1606.00",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Supplier invoice",
+    "ref": "BILL-0003",
+    "type": "purchase_invoice",
+    "label": "Al Nada Packaging LLC",
+    "value": {
+     "amount": "958.86",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0007",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "10.61",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Payment received",
+    "ref": "PAY-0002",
+    "type": "payment",
+    "label": "Al Yanabee Distribution LLC",
+    "value": {
+     "amount": "5116.02",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Payment to a supplier",
+    "ref": "PAY-0003",
+    "type": "payment",
+    "label": "Al Shorouk Distribution LLC",
+    "value": {
+     "amount": "2988.09",
+     "currency": "AED"
+    },
+    "note": "Your plan leaves this for a person to approve."
+   },
+   {
+    "what": "Sales order",
+    "ref": "SO-0012",
+    "type": "sales_order",
+    "label": "Al Khaima General Trading LLC",
+    "value": {
+     "amount": "50003.65",
+     "currency": "AED"
+    },
+    "note": "Large sales order approval. Who approves: General manager"
+   },
+   {
+    "what": "Purchase order",
+    "ref": "PO-0001",
+    "type": "purchase_order",
+    "label": "Al Mina Imports LLC",
+    "value": {
+     "amount": "100002.84",
+     "currency": "AED"
+    },
+    "note": "Large purchase order approval. Who approves: General manager, then Owner"
+   },
+   {
+    "what": "Sales order",
+    "ref": "SO-0014",
+    "type": "sales_order",
+    "label": "Al Khaima General Trading LLC",
+    "value": {
+     "amount": "440.15",
+     "currency": "AED"
+    },
+    "note": "Discount approval. Who approves: General manager"
+   }
+  ],
+  "page": {
+   "id": "approvals"
+  },
+  "about": null
+ },
+ "waiting_ar": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "waiting",
+  "title": "بانتظار قرار شخص",
+  "figure": {
+   "count": 16
+  },
+  "text": "لا يمضي أي من هذه العناصر قبل موافقة شخص. المبالغ شاملة الضريبة.",
+  "how": "خطتك تحدد ذلك: الأوامر التي توقفها قواعد الاعتماد، والفواتير والدفعات قبل تقييدها.",
+  "rows": [
+   {
+    "what": "فاتورة مورد",
+    "ref": "BILL-0001",
+    "type": "purchase_invoice",
+    "label": "الشروق للتوزيع ذ.م.م",
+    "value": {
+     "amount": "2988.09",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0001",
+    "type": "sales_invoice",
+    "label": "الأفق للمواد الغذائية ذ.م.م",
+    "value": {
+     "amount": "157.50",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0002",
+    "type": "sales_invoice",
+    "label": "الأفق للمواد الغذائية ذ.م.م",
+    "value": {
+     "amount": "189.00",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مورد",
+    "ref": "BILL-0002",
+    "type": "purchase_invoice",
+    "label": "الميناء للاستيراد ذ.م.م",
+    "value": {
+     "amount": "2819.54",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "السحاب للمستلزمات المكتبية ذ.م.م",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0004",
+    "type": "sales_invoice",
+    "label": "الينابيع للتوزيع ذ.م.م",
+    "value": {
+     "amount": "5116.02",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0005",
+    "type": "sales_invoice",
+    "label": "الخيمة للتجارة العامة ذ.م.م",
+    "value": {
+     "amount": "1372.14",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0006",
+    "type": "sales_invoice",
+    "label": "بقالة النافذة الزرقاء",
+    "value": {
+     "amount": "562.97",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "دفعة مستلمة",
+    "ref": "PAY-0001",
+    "type": "payment",
+    "label": "السحاب للمستلزمات المكتبية ذ.م.م",
+    "value": {
+     "amount": "1606.00",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مورد",
+    "ref": "BILL-0003",
+    "type": "purchase_invoice",
+    "label": "الندى للتغليف ذ.م.م",
+    "value": {
+     "amount": "958.86",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0007",
+    "type": "sales_invoice",
+    "label": "السحاب للمستلزمات المكتبية ذ.م.م",
+    "value": {
+     "amount": "10.61",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "دفعة مستلمة",
+    "ref": "PAY-0002",
+    "type": "payment",
+    "label": "الينابيع للتوزيع ذ.م.م",
+    "value": {
+     "amount": "5116.02",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "دفعة لمورد",
+    "ref": "PAY-0003",
+    "type": "payment",
+    "label": "الشروق للتوزيع ذ.م.م",
+    "value": {
+     "amount": "2988.09",
+     "currency": "AED"
+    },
+    "note": "خطتك تترك الموافقة على هذا المستند لشخص."
+   },
+   {
+    "what": "أمر بيع",
+    "ref": "SO-0012",
+    "type": "sales_order",
+    "label": "الخيمة للتجارة العامة ذ.م.م",
+    "value": {
+     "amount": "50003.65",
+     "currency": "AED"
+    },
+    "note": "اعتماد أوامر البيع الكبيرة. من يوافق: المدير العام"
+   },
+   {
+    "what": "أمر شراء",
+    "ref": "PO-0001",
+    "type": "purchase_order",
+    "label": "الميناء للاستيراد ذ.م.م",
+    "value": {
+     "amount": "100002.84",
+     "currency": "AED"
+    },
+    "note": "اعتماد أوامر الشراء الكبيرة. من يوافق: المدير العام، ثم المالك"
+   },
+   {
+    "what": "أمر بيع",
+    "ref": "SO-0014",
+    "type": "sales_order",
+    "label": "الخيمة للتجارة العامة ذ.م.م",
+    "value": {
+     "amount": "440.15",
+     "currency": "AED"
+    },
+    "note": "اعتماد الخصم. من يوافق: المدير العام"
+   }
+  ],
+  "page": {
+   "id": "approvals"
+  },
+  "about": null
+ },
+ "owes": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "receivables",
+  "title": "Customers owe you, with VAT",
+  "figure": {
+   "amount": "3362.90",
+   "currency": "AED"
+  },
+  "text": "",
+  "how": "Entered sales invoices less the payments entered for them. Home shows the total.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Al Khaima General Trading LLC",
+    "value": {
+     "amount": "1372.14",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "1081.29",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Blue Window Grocery",
+    "value": {
+     "amount": "562.97",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Al Ufuq Foodstuff Trading LLC",
+    "value": {
+     "amount": "346.50",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "home"
+  },
+  "about": null
+ },
+ "best": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "best_customer",
+  "title": "Best customer",
+  "figure": {
+   "text": "Al Yanabee Distribution LLC"
+  },
+  "text": "This customer bought the most, going by the entered sales invoices.",
+  "how": "Sales invoices added up for each customer, before VAT. The highest come first.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Al Yanabee Distribution LLC",
+    "value": {
+     "amount": "4872.40",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "2559.32",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Al Khaima General Trading LLC",
+    "value": {
+     "amount": "1306.80",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "reports"
+  },
+  "about": null
+ },
+ "state": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "record_state",
+  "title": "State of this document",
+  "figure": {
+   "text": "Waiting for a person"
+  },
+  "text": "It waits for a person. Amounts include VAT.",
+  "how": "Read from the record of this document.",
+  "rows": [
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "Total of this document. Your plan leaves this for a person to approve.",
+    "date": "2026-10-12"
+   }
+  ],
+  "page": {
+   "id": "records",
+   "type": "sales_invoice",
+   "record": "INV-0003"
+  },
+  "about": {
+   "id": "INV-0003",
+   "name": "INV-0003"
+  }
+ },
+ "state_entered": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "record_state",
+  "title": "حالة هذا المستند",
+  "figure": {
+   "text": "مُصدرة"
+  },
+  "text": "المبالغ شاملة الضريبة.",
+  "how": "مأخوذة من سجل هذا المستند.",
+  "rows": [
+   {
+    "what": "فاتورة مبيعات",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "السحاب للمستلزمات المكتبية ذ.م.م",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "إجمالي هذا المستند",
+    "date": "2026-10-12",
+    "until": "2026-11-11"
+   },
+   {
+    "what": "",
+    "label": "الدفعات المقيَّدة",
+    "value": {
+     "amount": "1606.00",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "المبلغ المتبقي",
+    "value": {
+     "amount": "1070.68",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "records",
+   "type": "sales_invoice",
+   "record": "INV-0003"
+  },
+  "about": {
+   "id": "INV-0003",
+   "name": "INV-0003"
+  }
+ },
+ "still_open": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "record_state",
+  "title": "The customer still owes you on this invoice, with VAT",
+  "figure": {
+   "amount": "1070.68",
+   "currency": "AED"
+  },
+  "text": "Part of it is paid. Amounts include VAT.",
+  "how": "The total of the invoice less the payments entered for it.",
+  "rows": [
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "Total of this document",
+    "date": "2026-10-12",
+    "until": "2026-11-11"
+   },
+   {
+    "what": "",
+    "label": "Payments entered",
+    "value": {
+     "amount": "1606.00",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "records",
+   "type": "sales_invoice",
+   "record": "INV-0003"
+  },
+  "about": {
+   "id": "INV-0003",
+   "name": "INV-0003"
+  }
+ },
+ "paper": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "unsure",
+  "question": null,
+  "near": [
+   {
+    "question": "record_state",
+    "about": "INV-0003",
+    "label": "INV-0003"
+   },
+   {
+    "question": "customer_orders"
+   },
+   {
+    "question": "receivables"
+   }
+  ]
+ },
+ "paid": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "record_state",
+  "title": "Paid by the customer on this invoice, with VAT",
+  "figure": {
+   "amount": "1606.00",
+   "currency": "AED"
+  },
+  "text": "Part of it is paid. Amounts include VAT.",
+  "how": "The payments entered for the invoice, added up.",
+  "rows": [
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "2676.68",
+     "currency": "AED"
+    },
+    "note": "Total of this document",
+    "date": "2026-10-12",
+    "until": "2026-11-11"
+   },
+   {
+    "what": "",
+    "label": "Still open",
+    "value": {
+     "amount": "1070.68",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "records",
+   "type": "sales_invoice",
+   "record": "INV-0003"
+  },
+  "about": {
+   "id": "INV-0003",
+   "name": "INV-0003"
+  }
+ },
+ "chosen": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "ai",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "sales_month",
+  "title": "Sales this month, before VAT",
+  "figure": {
+   "amount": "0.00",
+   "currency": "AED"
+  },
+  "text": "Only entered invoices count. More sales wait for a person.",
+  "how": "The entered sales invoices of the month, added up. Home shows the same figure.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Sales waiting for a person",
+    "value": {
+     "amount": "9604.68",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "home"
+  },
+  "about": null,
+  "near": [
+   {
+    "question": "waiting"
+   },
+   {
+    "question": "receivables"
+   },
+   {
+    "question": "low_stock"
+   }
+  ]
+ },
+ "which": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "which",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "customer_orders",
+  "text": "Which customer do you mean?",
+  "options": [
+   {
+    "about": "CUST-001",
+    "label": "Al Ufuq Foodstuff Trading LLC"
+   },
+   {
+    "about": "CUST-002",
+    "label": "Al Sahab Office Supplies LLC"
+   },
+   {
+    "about": "CUST-003",
+    "label": "Al Yanabee Distribution LLC"
+   },
+   {
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   },
+   {
+    "about": "CUST-005",
+    "label": "Blue Window Grocery"
+   },
+   {
+    "about": "CUST-006",
+    "label": "City Oasis Trading LLC"
+   },
+   {
+    "about": "CUST-007",
+    "label": "Quality Corner Supplies LLC"
+   },
+   {
+    "about": "CUST-008",
+    "label": "Dar Al Wafa Distribution LLC"
+   },
+   {
+    "about": "CUST-009",
+    "label": "Gulf Harbour Foods LLC"
+   }
+  ]
+ },
+ "cannot": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "cannot",
+  "question": null,
+  "text": "The practice month doesn't hold every cost, such as rent and salaries, so it can't tell the profit.",
+  "near": [
+   {
+    "question": "sales_month"
+   },
+   {
+    "question": "purchases_month"
+   },
+   {
+    "question": "vat_month"
+   }
+  ]
+ },
+ "unsure": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "unsure",
+  "question": null,
+  "near": [
+   {
+    "question": "sales_month"
+   },
+   {
+    "question": "waiting"
+   },
+   {
+    "question": "receivables"
+   }
+  ]
+ },
+ "unsure_named": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "unsure",
+  "question": null,
+  "near": [
+   {
+    "question": "customer_orders",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   },
+   {
+    "question": "best_customer"
+   },
+   {
+    "question": "receivables",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   }
+  ]
+ },
+ "one_customer": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "cannot",
+  "question": null,
+  "title": "Ask answers for the whole company",
+  "text": "It can't work this out for one customer. Reports shows the sales of each customer.",
+  "page": {
+   "id": "reports"
+  },
+  "near": [
+   {
+    "question": "customer_orders",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   },
+   {
+    "question": "receivables",
+    "about": "CUST-004",
+    "label": "Al Khaima General Trading LLC"
+   },
+   {
+    "question": "sales_by_customer"
+   }
+  ]
+ },
+ "one_item": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "cannot",
+  "question": null,
+  "title": "Ask answers for the whole company",
+  "text": "It can't work this out for one item. Records shows what is kept about each item, such as its price.",
+  "page": {
+   "id": "records",
+   "type": "item",
+   "record": "ITEM-001"
+  },
+  "near": [
+   {
+    "question": "stock_on_hand"
+   },
+   {
+    "question": "best_item"
+   },
+   {
+    "question": "sales_month"
+   }
+  ]
+ },
+ "vat_ar": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "vat_month",
+  "title": "ضريبة المبيعات ناقص ضريبة المشتريات",
+  "figure": {
+   "amount": "158.03",
+   "currency": "AED"
+  },
+  "text": "كل فواتير الشهر مقيَّدة.",
+  "how": "ضريبة الفواتير المقيَّدة. وتعرض صفحة التقارير الأرقام نفسها. هذا ليس إقرارًا ضريبيًا.",
+  "rows": [
+   {
+    "what": "",
+    "label": "ضريبة المبيعات",
+    "value": {
+     "amount": "480.24",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "ضريبة المشتريات",
+    "value": {
+     "amount": "322.21",
+     "currency": "AED"
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "reports"
+  },
+  "about": null
+ },
+ "stock": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "stock_on_hand",
+  "title": "Stock value at cost price",
+  "figure": {
+   "amount": "298609.46",
+   "currency": "AED"
+  },
+  "text": "The list shows the quantity of each item in all warehouses together. The opening quantities are made up.",
+  "how": "Opening quantities, less what was delivered, plus what was received. The Inventory page shows the same figure.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Notebook A5",
+    "value": {
+     "count": 278
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Long grain rice 10 kg",
+    "value": {
+     "count": 662
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "White sugar 1 kg",
+    "value": {
+     "count": 855
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Bottled water 330 ml",
+    "value": {
+     "count": 1031
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Orange juice 1 L",
+    "value": {
+     "count": 418
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Dish soap 750 ml",
+    "value": {
+     "count": 475
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Floor cleaner 4 L",
+    "value": {
+     "count": 434
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Corrugated box M",
+    "value": {
+     "count": 696
+    },
+    "note": "At or below its reorder level after orders"
+   },
+   {
+    "what": "",
+    "label": "Stretch film roll",
+    "value": {
+     "count": 1132
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Ballpoint pens blue",
+    "value": {
+     "count": 802
+    },
+    "note": "At or below its reorder level after orders"
+   },
+   {
+    "what": "",
+    "label": "Red lentils",
+    "value": {
+     "count": 487
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Copy paper pallet",
+    "value": {
+     "count": 100
+    },
+    "note": "At or below its reorder level after orders"
+   },
+   {
+    "what": "",
+    "label": "Box of staples",
+    "value": {
+     "count": 493
+    },
+    "note": ""
+   }
+  ],
+  "page": {
+   "id": "inventory"
+  },
+  "about": null
+ },
+ "low": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "low_stock",
+  "title": "Items low in stock",
+  "figure": {
+   "count": 3
+  },
+  "text": "After orders, these items are at or below their reorder level. The quantity beside each is what is left.",
+  "how": "What is left is what you have on hand, less what customers ordered and have not received yet, plus what you ordered from suppliers and have not received yet. An order that waits for a person does not count. The Inventory page shows the same list.",
+  "rows": [
+   {
+    "what": "",
+    "label": "Corrugated box M",
+    "value": {
+     "count": 2774
+    },
+    "note": "",
+    "level": 2800
+   },
+   {
+    "what": "",
+    "label": "Ballpoint pens blue",
+    "value": {
+     "count": 1652
+    },
+    "note": "",
+    "level": 1700
+   },
+   {
+    "what": "",
+    "label": "Copy paper pallet",
+    "value": {
+     "count": 143
+    },
+    "note": "",
+    "level": 150
+   }
+  ],
+  "page": {
+   "id": "inventory"
+  },
+  "about": null
+ },
+ "low_after": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "low_stock",
+  "title": "أصناف مخزونها منخفض",
+  "figure": {
+   "count": 0
+  },
+  "text": "بعد الأوامر، لا يوجد صنف عند حد إعادة الطلب أو أقل.",
+  "how": "المتبقي هو المتوفر لديك، ناقص ما طلبه العملاء ولم يُسلَّم بعد، زائد ما طلبته من الموردين ولم يصل بعد. ولا يُحتسب أمر ينتظر قرار شخص. وتعرض صفحة المخزون القائمة نفسها.",
+  "rows": [],
+  "page": {
+   "id": "inventory"
+  },
+  "about": null
+ },
+ "bank": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "bank_balance",
+  "title": "Money in the bank and the cash box",
+  "figure": {
+   "amount": "123000.00",
+   "currency": "AED"
+  },
+  "text": "Only entered payments count. More payments wait for a person.",
+  "how": "A made-up opening balance, plus payments received, less payments made. The Accounting page shows the same figure.",
+  "rows": [
+   {
+    "what": "",
+    "label": "In the bank",
+    "value": {
+     "amount": "120000.00",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "In the cash box",
+    "value": {
+     "amount": "3000.00",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "Payments from customers",
+    "value": {
+     "amount": "6722.02",
+     "currency": "AED"
+    },
+    "note": "Waiting for a person"
+   },
+   {
+    "what": "",
+    "label": "Payments to suppliers",
+    "value": {
+     "amount": "2988.09",
+     "currency": "AED"
+    },
+    "note": "Waiting for a person"
+   }
+  ],
+  "page": {
+   "id": "accounting"
+  },
+  "about": null
+ },
+ "until": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "answer",
+  "by": "code",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "owed_until",
+  "title": "Customers owe you, by due date, with VAT",
+  "figure": {
+   "amount": "3362.90",
+   "currency": "AED"
+  },
+  "text": "The invoice that falls due first comes first.",
+  "how": "What is still open on each entered sales invoice, and when it is due. Home shows the total.",
+  "rows": [
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0001",
+    "type": "sales_invoice",
+    "label": "Al Ufuq Foodstuff Trading LLC",
+    "value": {
+     "amount": "157.50",
+     "currency": "AED"
+    },
+    "note": "",
+    "until": "2026-11-05"
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0002",
+    "type": "sales_invoice",
+    "label": "Al Ufuq Foodstuff Trading LLC",
+    "value": {
+     "amount": "189.00",
+     "currency": "AED"
+    },
+    "note": "",
+    "until": "2026-11-07"
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0003",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "1070.68",
+     "currency": "AED"
+    },
+    "note": "",
+    "until": "2026-11-11"
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0005",
+    "type": "sales_invoice",
+    "label": "Al Khaima General Trading LLC",
+    "value": {
+     "amount": "1372.14",
+     "currency": "AED"
+    },
+    "note": "",
+    "until": "2026-11-13"
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0006",
+    "type": "sales_invoice",
+    "label": "Blue Window Grocery",
+    "value": {
+     "amount": "562.97",
+     "currency": "AED"
+    },
+    "note": "",
+    "until": "2026-11-15"
+   },
+   {
+    "what": "Sales invoice",
+    "ref": "INV-0007",
+    "type": "sales_invoice",
+    "label": "Al Sahab Office Supplies LLC",
+    "value": {
+     "amount": "10.61",
+     "currency": "AED"
+    },
+    "note": "",
+    "until": "2026-11-18"
+   }
+  ],
+  "page": {
+   "id": "reports"
+  },
+  "about": null
+ }
+}

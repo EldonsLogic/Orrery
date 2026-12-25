@@ -439,6 +439,16 @@ For the mail of A7: `systemctl stop demo`, wait for the mail (up to 10 minutes),
 
 **C10. The real passcode (after A8).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. Eldon signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
 
+**C11. Five points the partner's side wants to see before the demo goes online.** On the server, after `sudo -i`:
+
+| Point | Check | It must show |
+|---|---|---|
+| The service reads the header that nginx sets | `grep -h Forwarded /etc/demo/settings /etc/nginx/nginx.conf` | `DEMO_IP_HEADER=X-Forwarded-For` and `proxy_set_header X-Forwarded-For $remote_addr`. C5 has proved it from outside |
+| The database lies on the mounted disk | `findmnt -no SOURCE,TARGET -T /data/demo.sqlite` | the data disk and `/data` |
+| 50 USD a month at the AI provider | https://platform.claude.com/spending/spend-limits, in Eldon's browser | the workspace `Seshna demo` with a limit of 50 USD (A4) |
+| Headers with underscores are dropped | `grep underscores /etc/nginx/nginx.conf` | `underscores_in_headers off;`. C5 sends one, `X_Forwarded_For`, and it changes nothing |
+| gunicorn is the pinned version | `docker exec demo python -c "from importlib.metadata import version as v; print('gunicorn', v('gunicorn'))"` | `gunicorn 27.0.1` |
+
 ---
 
 ## D. Update, going back, restore, trouble

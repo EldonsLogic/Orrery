@@ -81,8 +81,8 @@ def test_there_is_one_instance():
 
 def test_the_visitors_address_comes_from_the_connection_only():
     assert re.findall(r"X-Forwarded-For\s+(.*?);", FRONT) == ["$remote_addr"]
-    assert not re.search(r"proxy_add_x_forwarded_for|real_ip|set_real_ip_from|underscores_in_headers|ignore_invalid_headers|proxy_protocol|http_x_", FRONT, re.I)
-    assert "DEMO_IP_HEADER=X-Forwarded-For\\n" in read("install.sh")
+    assert not re.search(r"proxy_add_x_forwarded_for|real_ip|set_real_ip_from|underscores_in_headers on|ignore_invalid_headers|proxy_protocol|http_x_", FRONT, re.I)
+    assert "DEMO_IP_HEADER=X-Forwarded-For\\n" in read("install.sh") and FRONT.count("underscores_in_headers off;") == 1
     for block in re.findall(r"location [^{]*\{([^}]*)\}", FRONT):  # a header set in a block would replace all of those above it
         assert "proxy_set_header" not in block
 
@@ -390,6 +390,8 @@ def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
     for block in blocks:
         ran = subprocess.run(["bash", "-n"], input=block, capture_output=True, text=True)
         assert ran.returncode == 0 and not ran.stderr, block
+    pinned = re.search(r"^gunicorn==(\S+)", (STUDIO / "requirements-online.txt").read_text(encoding="utf-8"), re.M)[1]
+    assert f"`gunicorn {pinned}`" in text
     assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text)
 
 

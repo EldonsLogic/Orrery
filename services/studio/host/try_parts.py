@@ -1,6 +1,6 @@
 """What try_on_linux.sh needs beside the server itself (WEB-062): two stand-ins for what lies outside it, a judge who comes back, and a crowd.
 
-    try_parts.py google              answers at the metadata address as Google's own does, to whoever can reach it
+    try_parts.py google              answers at the metadata address as Google's own does, to whoever can reach it, and for the rest of the internet
     try_parts.py alerts FILE         takes the owner's messages over https and writes each one into FILE
     try_parts.py visit FILE          a judge goes the whole way and stays signed in; what they saw goes into FILE
     try_parts.py again FILE          the same judge comes back: still signed in, the plan approved, the company as it was?
@@ -18,10 +18,12 @@ import os
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_proxy  # noqa: E402
@@ -111,7 +113,8 @@ def networks() -> bool:
         address = QUIET if "second network" in words else NOISY
         print(f"{words} -> {address}")
         subprocess.run(["ip", "route", "replace", "203.0.113.0/24", "dev", "eth0", "src", address], check=True)
-    return check_proxy.check(URL, "X-Forwarded-For", change=change)
+    check_proxy.on_enter, sys.stdin = change, SimpleNamespace(isatty=lambda: True)  # in the place of the person at the keyboard
+    return check_proxy.main([URL, "--ip-header", "X-Forwarded-For"]) == 0  # the line of the runbook (C5)
 
 
 def many(front: Front, count: int) -> list:
@@ -245,7 +248,8 @@ def streams() -> bool:
 if __name__ == "__main__":
     what, file = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
     if what == "google":
-        ThreadingHTTPServer(("169.254.169.254", 80), Google).serve_forever()
+        threading.Thread(target=ThreadingHTTPServer(("", 53), Google).serve_forever, daemon=True).start()  # so that an open door shows (check_way_out.py)
+        ThreadingHTTPServer(("", 80), Google).serve_forever()
     elif what == "alerts":
         alerts(file)
     elif what == "large":

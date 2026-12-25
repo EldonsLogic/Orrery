@@ -3,13 +3,18 @@
 The partner's answer "R. A" (2026-12-24): the accountant names the VAT account before the UAE VAT
 file is signed, and the code reads the VAT from that account, never from "the first row with a
 rate". Freight, fees and rows on other accounts are not read as VAT; the totals check judges them.
-Eldon's question "R" (may a company name its own account, with a start date): his side recommends
-"C", the partner's answer is pending, not built (ADR-0148).
+Eldon's question "R" (may a company name its own account, with a start date): the partner answered
+"1: A" on 2026-12-25 (yes, once an accountant has confirmed it, with a start date; our number stays
+the default); a company's own account is not built yet (ADR-0148).
 
 * The account is named in one small file, ``apps/engine/compliance/uae/vat_output_account.json``:
   an account number with its account type and root type, signed by the accountant (ADR-0031
   condition 3), pinned by version and SHA-256 like the VAT file (``uae_vat_rates``), the pin saying
-  whether it is signed. A draft, unpinned or not-signed-in-the-pin file names no account.
+  whether it is signed. A draft, unpinned or not-signed-in-the-pin file names no account. It may
+  name a number per period, each from its start date to the day before the next start (Eldon's
+  Medium 3 on #982); an invoice is judged by the number in force on its date of supply, the date
+  that also picks its VAT rate (``custom_uae_supply_date``), so a later number leaves older invoices
+  printable.
 * A company's own account is found by that number inside the company, never by its name text (an
   engine account name carries the company's abbreviation and an owner may rename it). The engine
   refuses a second account with the same number in one company (``Account.validate_account_number``,
@@ -27,17 +32,17 @@ Eldon's question "R" (may a company name its own account, with a start date): hi
   account's key. The engine's UAE set-up adds a read-only ``tax_rate`` to a line
   (``erpnext/regional/united_arab_emirates/setup.py``); it is filled from the rows and not read
   here. Nothing is computed or corrected (ADR-0031).
-* A tax amount typed by hand (a row of type "Actual", or of a blank or unknown type) on an account
-  of type Tax is never VAT this module can check (``typed_on_tax_account``, Eldon's item 3 on
+* A tax amount typed by hand (a row of type "Actual", "On Item Quantity", or of a blank or unknown
+  type; with no rate anywhere also a row computed as a share) on an account of type Tax is never VAT this module can check (``typed_on_tax_account``, Eldon's item 3 on
   #1027); beside a right VAT row it gets its own code, ``TYPED_BESIDE_VAT``. On an account whose
   type is blank or cannot be read it is refused with ``UNTYPED`` ("set the type of the account",
   the partner's "OO: A" of 2026-12-24, which narrows "V: B"; ``typed_on_untyped_account``). Freight
   and fee accounts of another type ("Chargeable", ...) are left to the totals check ("V: B"). The
   message names each row by its description (``typed_row_names``); with no row on the VAT account
   at all it is ``ROW_MISSING`` (``typed_code``, Eldon's item 1 on #1049).
-* While the VAT rate pin says unsigned, a draft gets at most one warning about its VAT rate
-  (``draft_rate_warning``): its rate is not checked (the partner's "EE: A" of 2026-12-24, Eldon's
-  "Q: C"), or, with no rate, its VAT typed by hand can never print (review M1 on #1059).
+* While the VAT rate pin says unsigned, a draft is warned about its VAT rate (``draft_rate_warning``):
+  its rate is not checked (the partner's "EE: A" of 2026-12-24, Eldon's "Q: C"), and its VAT typed by
+  hand can never print (review M1 on #1059, confirmed by the partner, "8 to 10 ok").
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -55,15 +60,18 @@ from pathlib import Path
 import re
 from typing import Any, Iterable
 
-from .bilingual_tax_invoice import _doc_num_to_dec, _get_attr_or_key
+from .bilingual_tax_invoice import _doc_num_to_dec, _format_issue_date, _get_attr_or_key
 from . import uae_vat_rates as _rates  # its clock and search roots, read at call time
-from .uae_vat_rates import VatFileRefused, _no_number, _object, _signoff, _text, _unique
+from .uae_vat_rates import VatFileRefused, _day, _no_number, _object, _signoff, _text, _unique
 
 ACCOUNT_FILE = "apps/engine/compliance/uae/vat_output_account.json"
 # The pin: the version and SHA-256 of the exact bytes the reviewers saw. A hash, not an account.
 # The last value: the pinned file is signed (a test keeps it equal to the file's status).
-PINNED_ACCOUNT_FILE = ("0.1.0", "7f525fc25e28ed082b9940da7d2b120f8a81c9f96477fe1e3049a1bc275e41e0", False)
+PINNED_ACCOUNT_FILE = ("0.2.0", "e1fbb221a1eb505ef32f2f5684d0a48c66d3b1008cfc22887d9e0b21e03b4270", False)
+SUPPLY_DATE_FIELD = "custom_uae_supply_date"  # as in ``uae_invoice_facts`` (a test keeps them equal)
 NOT_NAMED = "uae_vat_account_not_named"
+NOT_IN_FORCE = "uae_vat_account_not_in_force"  # signed file, but no number in force on the date of supply
+NOT_APPLICABLE_LINE = "uae_vat_line_not_applicable"  # "N/A" under the VAT account beside a rate
 NOT_IN_BOOKS = "uae_vat_account_not_in_books"
 ROW_MISSING = "uae_vat_row_missing"
 ROWS_SEVERAL = "uae_vat_rows_several"
@@ -78,8 +86,10 @@ TYPED_UNCHECKED = "uae_vat_typed_not_printable_draft"  # the same, for VAT typed
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
 _ON_NET_TOTAL = "On Net Total"
-# The engine computes a row's amount from its rate for these types; any other row's amount is typed.
-_RATE_KINDS = frozenset({_ON_NET_TOTAL, "On Previous Row Amount", "On Previous Row Total", "On Item Quantity"})
+# The engine computes a row's amount as a share of an amount for these types; any other row's amount
+# is typed, and "On Item Quantity" (an amount per piece) is judged as typed too (Eldon's side's
+# Medium on #1027 and #1059).
+_RATE_KINDS = frozenset({_ON_NET_TOTAL, "On Previous Row Amount", "On Previous Row Total"})
 _TAX_TYPE = "Tax"
 _TAG_RE = re.compile(r"<[^>]*>")
 _OPEN_TAG_RE = re.compile(r"<[^>]*$")  # a tag the cut left open
@@ -91,13 +101,16 @@ _NAME_CHARS = 60
 _MAX_BYTES = 16 * 1024
 _NUMBER_RE = re.compile(r"[0-9][0-9.\-]{0,19}")
 _SEMVER_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-_TOP_KEYS = frozenset({"status", "version", "review", "country", "signoffs", "vat_output_account"})
-_ACCOUNT_KEYS = frozenset({"account_number", "account_type", "root_type", "label", "note"})
+_TOP_KEYS = frozenset({"status", "version", "review", "country", "signoffs", "vat_output_accounts"})
+_ACCOUNT_KEYS = frozenset({"account_number", "account_type", "root_type", "valid_from", "label", "note"})
 
 
 def parse_account_file(text: str, today: date | None = None) -> dict[str, Any]:
-    """The checked content: ``version``, ``reviewed`` and the account's ``number``, ``type`` and
-    ``root``. Raises ``VatFileRefused`` on anything unknown, as the VAT file's reader does."""
+    """The checked content: ``version``, ``reviewed`` and ``accounts``, each with its start date
+    ``from``, ``number``, ``type`` and ``root``, in the file's order. Each start must be later than the
+    one before it: two entries for one date, or an earlier one after a later one, refuse the file, and
+    an entry has no end of its own, so a gap cannot be written. Raises ``VatFileRefused`` on anything
+    unknown, as the VAT file's reader does."""
     today = _rates._today() if today is None else today
     try:
         doc = json.loads(text, object_pairs_hook=_unique, parse_float=_no_number,
@@ -117,21 +130,30 @@ def parse_account_file(text: str, today: date | None = None) -> dict[str, Any]:
     reviewed = doc["status"] == "reviewed"
     if reviewed and not (signed and doc["review"] == "reviewed"):
         raise VatFileRefused("status: reviewed without the accountant's sign-off")
-    account = _object(doc["vat_output_account"], _ACCOUNT_KEYS, "vat_output_account")
-    number = account["account_number"]
-    if not isinstance(number, str) or not _NUMBER_RE.fullmatch(number):
-        raise VatFileRefused("vat_output_account.account_number: not an account number")
-    label = _object(account["label"], frozenset({"ar", "en"}), "vat_output_account.label")
-    for key, value in (("account_type", account["account_type"]), ("root_type", account["root_type"]),
-                       ("note", account["note"]), ("label.ar", label["ar"]), ("label.en", label["en"])):
-        _text(value, f"vat_output_account.{key}")
-    return {"version": doc["version"], "reviewed": reviewed, "number": number,
-            "type": account["account_type"], "root": account["root_type"]}
+    entries, accounts = doc["vat_output_accounts"], []
+    if not isinstance(entries, list) or not entries:
+        raise VatFileRefused("vat_output_accounts: no account")
+    for index, raw in enumerate(entries):
+        at = f"vat_output_accounts[{index}]"
+        account = _object(raw, _ACCOUNT_KEYS, at)
+        number = account["account_number"]
+        if not isinstance(number, str) or not _NUMBER_RE.fullmatch(number):
+            raise VatFileRefused(f"{at}.account_number: not an account number")
+        label = _object(account["label"], frozenset({"ar", "en"}), f"{at}.label")
+        for key, value in (("account_type", account["account_type"]), ("root_type", account["root_type"]),
+                           ("note", account["note"]), ("label.ar", label["ar"]), ("label.en", label["en"])):
+            _text(value, f"{at}.{key}")
+        start = _day(account["valid_from"], f"{at}.valid_from")
+        if accounts and start <= accounts[-1]["from"]:
+            raise VatFileRefused(f"{at}.valid_from: not after the start before it")
+        accounts.append({"from": start, "number": number, "type": account["account_type"],
+                         "root": account["root_type"]})
+    return {"version": doc["version"], "reviewed": reviewed, "accounts": accounts}
 
 
-def named_account(roots: Iterable[Path] | None = None) -> dict[str, Any] | None:
-    """The account the signed, pinned file names; None when the file is missing, unreadable,
-    unpinned or not reviewed."""
+def signed_accounts(roots: Iterable[Path] | None = None) -> list[dict[str, Any]] | None:
+    """The accounts the signed, pinned file names, by start date; None when the file is missing,
+    unreadable, unpinned or not reviewed."""
     for root in _rates.search_roots() if roots is None else roots:
         path = root / ACCOUNT_FILE
         if not path.is_file():
@@ -146,15 +168,50 @@ def named_account(roots: Iterable[Path] | None = None) -> dict[str, Any] | None:
         except (VatFileRefused, OSError, UnicodeDecodeError):
             return None
         signed = len(PINNED_ACCOUNT_FILE) > 2 and PINNED_ACCOUNT_FILE[2] is True
-        return content if signed and content["reviewed"] and content["version"] == PINNED_ACCOUNT_FILE[0] \
-            else None
+        return content["accounts"] if signed and content["reviewed"] \
+            and content["version"] == PINNED_ACCOUNT_FILE[0] else None
     return None
 
 
-def named_number() -> str | None:
-    """The account number the signed file names, for a message; None without one."""
-    named = named_account()
-    return named["number"] if named else None
+def in_force(accounts: list[dict[str, Any]], day: Any) -> dict[str, Any] | None:
+    """The entry in force on ``day``: the last one that starts on or before it (``accounts`` are in
+    the order of their starts). None before the first start, or when ``day`` is not a ``date``."""
+    if type(day) is not date:
+        return None
+    found = None
+    for entry in accounts:
+        if entry["from"] <= day:
+            found = entry
+    return found
+
+
+def supply_day(doc: Any) -> date | None:
+    """The invoice's date of supply, read as posting and the print read it (``canonical_date``);
+    None when it is blank or not a date."""
+    value = _get_attr_or_key(doc, SUPPLY_DATE_FIELD)
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(_format_issue_date(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def named_account(doc: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """``(account, None)``: the account in force on the invoice's date of supply; otherwise
+    ``(None, NOT_NAMED)`` without a signed file (checked first, so nothing changes while the file is
+    unsigned), or ``(None, NOT_IN_FORCE)`` when the date is blank, not a date or before the first
+    start. Never a guess."""
+    accounts = signed_accounts()
+    if accounts is None:
+        return None, NOT_NAMED
+    entry = in_force(accounts, supply_day(doc))
+    return (entry, None) if entry else (None, NOT_IN_FORCE)
+
+
+def named_number(doc: Any) -> str | None:
+    """The account number in force for this invoice, for a message; None without one."""
+    return (named_account(doc)[0] or {}).get("number")
 
 
 def _find_company_account(fm: Any, company: Any, named: Mapping[str, Any]) -> str | None:
@@ -253,15 +310,19 @@ def _account_type(fm: Any, company: Any, head: Any) -> str | None:
 Rows = list[tuple[int, Any]]
 
 
-def typed_rows(doc: Any, fm: Any) -> tuple[Rows, Rows]:
+def typed_rows(doc: Any, fm: Any, rated: bool | None = None) -> tuple[Rows, Rows]:
     """(position among all tax rows, row) of each tax row with an amount typed by hand (type
-    "Actual", blank or unknown): those on an account of type Tax, and those on an account whose type
-    is blank or cannot be read (fail closed). Each row's account type is read once, so a read that
-    fails puts the row in the second list, never in neither (item 1 of Eldon's side's read of #1059);
-    one check takes every answer, its row names included, from one call."""
+    "Actual", "On Item Quantity", blank or unknown): those on an account of type Tax, and those on an
+    account whose type is blank or cannot be read (fail closed). Each row's account type is read once,
+    so a read that fails puts the row in the second list, never in neither (item 1 of Eldon's side's
+    read of #1059); one check takes every answer, its row names included, from one call. A row of a
+    kind computed as a share (``_RATE_KINDS``) is skipped only when the invoice carries a rate
+    (``carries_rate``, read once; ``rated`` gives it): with no rate anywhere its amount came from no
+    rate, so it is judged as typed (line 1 of Eldon's side's read of #1059 at b2122741)."""
     company, on_tax, untyped = _get_attr_or_key(doc, "company"), [], []
+    rated = carries_rate(doc) if rated is None else rated
     for index, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1):
-        if _get_attr_or_key(row, "charge_type") in _RATE_KINDS or not _has_amount(row):
+        if (rated and _get_attr_or_key(row, "charge_type") in _RATE_KINDS) or not _has_amount(row):
             continue
         kind = _account_type(fm, company, _get_attr_or_key(row, "account_head"))
         if kind == _TAX_TYPE:
@@ -276,7 +337,7 @@ def _typed_rows(doc: Any, fm: Any, untyped: bool = False) -> Rows:
 
 
 def typed_on_tax_account(doc: Any, fm: Any) -> bool:
-    """True when a tax row with an amount typed by hand (type "Actual", blank or unknown) is on an
+    """True when a tax row with an amount typed by hand (``typed_rows``) is on an
     account of type Tax. Whether the VAT account file is signed, and whether the books hold its
     number, does not matter here (Eldon's item 3 on #1027)."""
     return bool(_typed_rows(doc, fm))
@@ -288,24 +349,33 @@ def typed_on_untyped_account(doc: Any, fm: Any) -> bool:
     return bool(_typed_rows(doc, fm, untyped=True))
 
 
-def draft_rate_warning(doc: Any, fm: Any) -> str | None:
-    """The one draft warning about the VAT rate while the rate pin says unsigned (so no rate is
-    usable, Eldon's item 1 on #1027), else None; once the pin says signed, posting decides.
-    ``RATE_UNCHECKED`` when the invoice carries a rate, or a value that cannot be read: the print
-    refuses it for that reason ("EE: A"). Otherwise ``TYPED_UNCHECKED`` when a tax amount is typed on
-    an account of type Tax, or of a blank or unreadable type, and the total tax is not 0 or cannot be
-    read: with no rate the lines carry no VAT, so the print refuses it in every state of the files
-    (review M1 on #1059, the coordinator's choice under the partner's delegation, 2026-12-25). A row
-    on an account of another type is not warned ("V: B")."""
+def _amount(row: Any) -> Decimal:
+    amount = _get_attr_or_key(row, "tax_amount_after_discount_amount")
+    return _doc_num_to_dec(_get_attr_or_key(row, "tax_amount") if amount in (None, "") else amount, "tax_amount")
+
+
+def draft_rate_warning(doc: Any, fm: Any) -> list[str]:
+    """The draft warnings about the VAT rate while the rate pin says unsigned (so no rate is usable,
+    Eldon's item 1 on #1027); once the pin says signed, posting decides. ``RATE_UNCHECKED`` when the
+    invoice carries a rate, or a value that cannot be read: the print refuses it for that reason
+    ("EE: A"). ``TYPED_UNCHECKED`` when a tax amount is typed by hand (type "Actual", blank or unknown)
+    on an account of type Tax, or of a blank or unreadable type: with no rate when the total tax is
+    not 0 or cannot be read, as the lines then carry no VAT; beside a rate (line 4 of Eldon's side's
+    read of #1059) when those typed amounts do not add up to 0 or cannot be read, as the VAT row's
+    amount then is not the whole tax (review M1 on #1059; the partner confirmed the warning, "8 to 10
+    ok", 2026-12-25). A row on an account of another type is not warned ("V: B"), nor an amount per
+    piece, whose words would be wrong."""
     if _rates.pinned_signed():
-        return None
-    if carries_rate(doc):
-        return RATE_UNCHECKED
+        return []
+    rated = carries_rate(doc)
+    typed = [row for _, row in sum(typed_rows(doc, fm, rated=True), [])
+             if _get_attr_or_key(row, "charge_type") != "On Item Quantity"]
     try:  # read as the print reads it (``uae_invoice_routing._refusals``)
-        total = _doc_num_to_dec(_get_attr_or_key(doc, "total_taxes_and_charges", 0), "total_taxes_and_charges")
+        total = sum(map(_amount, typed), Decimal(0)) if rated else _doc_num_to_dec(
+            _get_attr_or_key(doc, "total_taxes_and_charges", 0), "total_taxes_and_charges")
     except (ValueError, TypeError, ArithmeticError):
         total = None
-    return TYPED_UNCHECKED if total != 0 and any(typed_rows(doc, fm)) else None
+    return ([RATE_UNCHECKED] if rated else []) + ([TYPED_UNCHECKED] if typed and total != 0 else [])
 
 
 def warn(fm: Any, codes: list[str]) -> None:
@@ -326,16 +396,21 @@ def typed_code(doc: Any, fm: Any) -> str:
     """The code for a tax amount typed on an account of type Tax, by the rows on the VAT account:
     ``TYPED_BESIDE_VAT`` beside exactly one row of type "On Net Total" (its rate, 0 included, is judged
     elsewhere); ``ROW_MISSING`` when the company holds the named account and no row is on it (its
-    words fit a fee too, Eldon's item 1 on #1049); else ``NOT_PERCENTAGE``, also when the account is
-    not named or not in the books."""
-    named = named_account()
+    words fit a fee too, Eldon's item 1 on #1049); ``NOT_IN_BOOKS`` when the books lack the named
+    account (line 3 of the read at b2122741); ``NOT_IN_FORCE`` with no account for the date; else
+    ``NOT_PERCENTAGE``, also when no account is named."""
+    named, code = named_account(doc)
+    if code == NOT_IN_FORCE:
+        return code
     account = company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
-    if not account:
-        return NOT_PERCENTAGE
+    if not account:  # the books lack the named account: say so (line 3 of the read at b2122741)
+        return NOT_IN_BOOKS if named else NOT_PERCENTAGE
     rows = [row for row in _get_attr_or_key(doc, "taxes") or [] if _get_attr_or_key(row, "account_head") == account]
     if not rows:
         return ROW_MISSING
-    return TYPED_BESIDE_VAT if len(rows) == 1 and _get_attr_or_key(rows[0], "charge_type") == _ON_NET_TOTAL \
+    # The VAT row itself with an amount and no rate anywhere is the typed row: not "beside" it.
+    beside = not (_has_amount(rows[0]) and not carries_rate(doc))
+    return TYPED_BESIDE_VAT if len(rows) == 1 and beside and _get_attr_or_key(rows[0], "charge_type") == _ON_NET_TOTAL \
         else NOT_PERCENTAGE
 
 
@@ -378,7 +453,9 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
     one without a type."""
     taxes, items = _get_attr_or_key(doc, "taxes") or [], _get_attr_or_key(doc, "items") or []
     if not carries_rate(doc):
-        named = named_account() if any(_has_amount(row) for row in taxes) else None
+        named, code = named_account(doc) if any(_has_amount(row) for row in taxes) else (None, None)
+        if code == NOT_IN_FORCE:  # a signed file, but no account for that date: never let it through
+            return None, code, None
         try:
             account = _find_company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
         except Exception:
@@ -389,12 +466,15 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
         return [Decimal(0)] * len(items), None, None
     try:
         maps = [item_tax_map(_get_attr_or_key(item, "item_tax_rate")) for item in items]
-        named = named_account()
-        if named is None:
-            return None, NOT_NAMED, None
-        account = company_account(fm, _get_attr_or_key(doc, "company"), named)
-        if account is None:
-            return None, NOT_IN_BOOKS, None
+    except (ValueError, TypeError, ArithmeticError, RecursionError):
+        return None, UNREADABLE, None
+    named, code = named_account(doc)  # outside the reads of numbers: never turned into UNREADABLE
+    if code:
+        return None, code, None
+    account = company_account(fm, _get_attr_or_key(doc, "company"), named)
+    if account is None:
+        return None, NOT_IN_BOOKS, None
+    try:
         rows = [row for row in taxes if _get_attr_or_key(row, "account_head") == account]
         if len(rows) > 1:
             return None, ROWS_SEVERAL, None
@@ -407,15 +487,16 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
         row_rate = fraction(raw_row) if raw_row not in (None, "") else Decimal(0)
         # The value under the VAT account's key, else the row's; "N/A" there is refused.
         rates = [line_map.get(account, row_rate) for line_map in maps]
-        if None in rates:
-            raise ValueError("item_tax_rate: N/A under the VAT account")
     except (ValueError, TypeError, ArithmeticError, RecursionError):
         return None, UNREADABLE, None
+    if None in rates:  # "N/A" under the VAT account beside a rate: the line needs 0 % (Eldon's side, #1027)
+        return None, NOT_APPLICABLE_LINE, None
     return rates, None, rows[0]
 
 
-__all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBERED", "PINNED_ACCOUNT_FILE",
-           "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE",
-           "UNTYPED", "carries_rate", "company_account", "draft_rate_warning", "fraction", "item_tax_map",
-           "line_rates", "named_account", "named_number", "parse_account_file", "typed_code",
+__all__ = ["ACCOUNT_FILE", "NOT_APPLICABLE_LINE", "NOT_IN_BOOKS", "NOT_IN_FORCE", "NOT_NAMED", "NOT_PERCENTAGE",
+           "NUMBERED", "PINNED_ACCOUNT_FILE", "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING", "SUPPLY_DATE_FIELD",
+           "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE", "UNTYPED", "carries_rate", "company_account",
+           "draft_rate_warning", "fraction", "in_force", "item_tax_map", "line_rates", "named_account",
+           "named_number", "parse_account_file", "signed_accounts", "supply_day", "typed_code",
            "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names", "typed_rows", "warn"]

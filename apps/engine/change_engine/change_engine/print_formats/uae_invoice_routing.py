@@ -58,7 +58,7 @@ from .uae_tax_invoice import (
     _refuse_unbuilt_cases,
     render_branded_uae_tax_invoice_html,
 )
-from .uae_vat_account import NUMBERED, line_rates, named_number
+from .uae_vat_account import NOT_IN_FORCE, NUMBERED, line_rates, named_number
 from .uae_vat_rates import standard_rate
 
 _ZERO = Decimal(0)
@@ -318,7 +318,9 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
     if _rounds_tax_per_row(fm):
         codes.append("uae_row_tax_rounding_unsupported")
     # An unreadable line rate comes as ``account_code`` (``line_rates``), also with no tax row.
-    if account_code:  # no named and signed VAT account, none in the books, no VAT row, or two
+    if account_code == NOT_IN_FORCE and payload["supply_date"] is None:
+        pass  # no date of supply: refused above, no account is chosen (as no rate is)
+    elif account_code:  # no named and signed VAT account, none in the books, no VAT row, or two
         codes.append(account_code)
     elif vat_row is not None:
         # The VAT row's posted amount must be the invoice's whole tax: a fee or freight row on
@@ -372,7 +374,7 @@ def render_uae_sales_invoice_html(
         payload = _uae_payload(doc, invoice, rates)
     codes = _refusals(doc, payload, frappe_module, pack, account_code, vat_row)
     if codes:
-        raise UaeInvoiceNotPrintable(codes, named_number() if account_code in NUMBERED else None)
+        raise UaeInvoiceNotPrintable(codes, named_number(doc) if account_code in NUMBERED else None)
     if isinstance(branding, InvoiceBranding):
         branding = {"display_name": branding.display_name, "primary_color": branding.primary_color,
                     "logo": branding.logo_data_uri, "mono_logo": branding.mono_logo,

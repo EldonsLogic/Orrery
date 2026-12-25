@@ -293,19 +293,19 @@ def print_blockers(doc: Any) -> list[str]:
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting); and, in the
-    same message, while the VAT rate pin is unsigned, at most one sentence about the VAT rate ("EE: A";
-    review M1 on #1059: VAT typed by hand without a rate). The words are loaded only when there is
+    same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
+    review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
     try:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
     try:
-        rate_code = draft_rate_warning(doc, fm)
+        rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
-        rate_code = None
+        rate_codes = []
     head = [] if codes == [] else ["uae_invoice_posts_but_will_not_print", *(codes or [])]
-    warn(fm, head + ([rate_code] if rate_code else []))  # one message per save
+    warn(fm, head + rate_codes)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -476,7 +476,7 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
             text = DOCUMENT_LABELS[code][1]
             if code == "uae_special_cases_missing":  # name each blank field
                 text += " (" + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[f]][1] for f in missing_special_cases(doc)) + ")"
-            elif code in NUMBERED and (number := named_number()):  # the account to look for
+            elif code in NUMBERED and (number := named_number(doc)):  # in force on the date of supply  # the account to look for
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
             elif code in (TYPED_BESIDE_VAT, UNTYPED):  # which row, as the person typed it; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(

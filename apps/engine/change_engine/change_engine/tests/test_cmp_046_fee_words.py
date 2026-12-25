@@ -183,11 +183,13 @@ class TestAFeeWithoutVatSaysWhatToDo(unittest.TestCase):
 
 
 class TestTheRateKindsAreNotTyped(unittest.TestCase):
-    """Row 17: "On Previous Row Amount" and "On Item Quantity" are computed from a rate, never typed."""
+    """Row 17: "On Previous Row Amount" and "On Previous Row Total" are computed as a share, never
+    typed. "On Item Quantity" left the list (Eldon's side's Medium on #1027 and #1059): an amount per
+    piece is judged as typed (``test_cmp_046_draft_warning.TestAnAmountPerPieceIsJudgedAsTyped``)."""
 
     def test_each_rate_kind_with_an_amount_on_a_tax_account_is_not_typed(self):
         use_signed_vat_copy(self)
-        for kind in ("On Previous Row Amount", "On Item Quantity", "On Previous Row Total"):
+        for kind in ("On Previous Row Amount", "On Previous Row Total"):
             with self.subTest(kind=kind):
                 row = _typed(charge_type=kind, rate=1.0, tax_amount=2.0, tax_amount_after_discount_amount=2.0)
                 doc = _invoice(taxes=[_vat_row(), row])

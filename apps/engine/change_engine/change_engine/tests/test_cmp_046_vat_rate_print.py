@@ -431,7 +431,10 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         other = _item(item_tax_rate=f'{{"Excise - SC": "N/A", "{VAT_ACCOUNT}": 5}}')
         self.assertEqual(self._refusals(self._invoice(items=[other])), [])
         on_vat = _item(item_tax_rate=f'{{"{VAT_ACCOUNT}": "N/A"}}')
-        self.assertEqual(self._refusals(self._invoice(items=[on_vat])), ["uae_vat_rate_unreadable"])
+        # Beside a rate, words of its own: the line needs 0 % (Eldon's side's second read of #1027, Low).
+        self.assertEqual(self._refusals(self._invoice(items=[on_vat])), [account.NOT_APPLICABLE_LINE])
+        self.assertEqual(self._refusals(self._invoice(items=[on_vat, _item(item_tax_rate='{"x": "1e999999999"}')])),
+                         ["uae_vat_rate_unreadable"])  # a value that cannot be read still says so first
 
     def test_a_lone_line_rate_needs_the_account(self):
         # Eldon's item 16 on #982 (was the line field at uae_vat_account.py:172): a rate only under
@@ -548,7 +551,7 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
         return rates.search_roots()[0] / account.ACCOUNT_FILE
 
     def test_each_case_eldon_named_is_refused(self):
-        refused = ["uae_vat_row_not_percentage"]
+        refused = ["uae_vat_account_not_in_books"]  # line 3 of the read at b2122741: the reason itself
         use_signed_vat_copy(self)
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed()]), self._engine(lacks_number=True)),
                          refused)  # the books lack the number
@@ -567,9 +570,10 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
                     use_signed_vat_copy(self)
                     path = self._account_path()
                     path.write_text(path.read_text() + " ") if state == "changed" else path.unlink()
-                self.assertIsNone(account.named_account())
-                self.assertEqual(self._refusals(self._invoice(taxes=[self._typed()])), refused)
-                self.assertEqual(self._refusals(engine_set_up), refused)
+                self.assertIsNone(account.signed_accounts())
+                unnamed = [account.NOT_PERCENTAGE]  # no account named: not the books' fault
+                self.assertEqual(self._refusals(self._invoice(taxes=[self._typed()])), unnamed)
+                self.assertEqual(self._refusals(engine_set_up), unnamed)
 
     def test_an_account_that_cannot_be_read_is_refused(self):
         # Changed by "OO: A": still refused, with the words of an account without a type.

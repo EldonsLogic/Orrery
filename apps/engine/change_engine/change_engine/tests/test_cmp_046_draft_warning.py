@@ -12,11 +12,16 @@
 * Fix round 2 on #1059 (Eldon's side's read at 7e85f61b): with both files signed one failed read at
   any position refuses (item 1); a label file that cannot be loaded never stops a draft save (item
   2); both rate warnings say that a posted invoice cannot be changed (items 5 and 3).
+* The own-account slice (coordinator 287): the VAT account file names a number per period (Eldon's
+  Medium 3 on #982); an amount per piece and a computed row without any rate are judged as typed;
+  the Lows of Eldon's side's reads at b2122741 and of its second reads.
 Synthetic data only.
 """
 
 from __future__ import annotations
 
+from datetime import date, datetime
+import json
 import re
 import sys
 from unittest import mock
@@ -26,10 +31,12 @@ from change_engine.print_formats import render_frappe_sales_invoice_html
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats import uae_vat_account as account
+from change_engine.print_formats import uae_vat_rates as rates
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
 from change_engine.tests.test_cmp_046_uae_tax_invoice import (_ENV_PATCH, CHART, VAT_ACCOUNT, _Site, _item, _pack,
                                                        _posted, _record, _vat_row)
-from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
+from change_engine.tests.test_cmp_046_vat_rate_file import (REAL, REPO, signed_account_copy, trust_account,
+                                                         use_signed_vat_copy)
 from change_engine.tests import test_cmp_046_vat_rate_print as print_tests  # a module: its tests run there
 
 WARNING = DOCUMENT_LABELS[account.RATE_UNCHECKED][1]
@@ -196,7 +203,13 @@ class TestADraftWithVatOnlyTypedByHand(unittest.TestCase):
                 self.assertEqual(self._draft(doc), [])
 
     def test_one_message_about_the_rate_and_never_a_stopped_save(self):
-        self.assertEqual(self._draft(_invoice(taxes=[_vat_row(), _typed("VAT 5% - SC")])), [WARNING])
+        # Beside a rate the typed row is named too (line 4 of the read at b2122741), in one message.
+        self.assertEqual(self._draft(_invoice(taxes=[_vat_row(), _typed("VAT 5% - SC")])), [WARNING + " " + TYPED_WARNING])
+        self.assertEqual(self._draft(_invoice(taxes=[_vat_row(), _typed("Freight - SC")])), [WARNING])  # "V: B"
+        per_piece = _typed("VAT 5% - SC", charge_type="On Item Quantity", rate=1.0)
+        self.assertEqual(self._draft(_invoice(taxes=[_vat_row(), per_piece])), [WARNING])  # its words would be wrong
+        cancel = [_typed("VAT 5% - SC"), _typed("VAT 5% - SC", tax_amount=-25.0, tax_amount_after_discount_amount=-25.0)]
+        self.assertEqual(self._draft(_invoice(taxes=[_vat_row(), *cancel])), [WARNING])  # they add up to 0
         inside = _invoice(taxes=[_typed("VAT 5% - SC", included_in_print_rate=1)])
         self.assertEqual(self._draft(inside), [" ".join([HEAD, INSIDE, TYPED_WARNING])])
         broken = _engine()
@@ -389,6 +402,182 @@ class TestTheCutNeverLeavesTheAccountNumber(unittest.TestCase):
         self.assertEqual(self._names(" " * 295 + "Tower Bridge Fee"), ['"Tower"'])
         self.assertEqual(self._names(" " * 294 + "Tower Bridge Fee"), ['"Tower"'])
         self.assertEqual(self._names(" " * 293 + "Tower Bridge Fee"), ['"Tower B"'])
+
+NEW_VAT = "2211 - New VAT - SC"  # a second number of a test-only signed file
+
+
+def _two_numbers_site():
+    """The synthetic site, plus a second VAT account with the number 2211."""
+    site, engine = _Site(), _engine()
+    base = engine.db.get_all
+
+    def get_all(doctype, filters, fields):
+        if filters == {"company": "Synthetic Co", "account_number": "2211"}:
+            return [{"name": NEW_VAT, "company": "Synthetic Co", "account_number": "2211", "account_type": "Tax",
+                     "root_type": "Liability", "is_group": 0}]
+        return base(doctype, filters, fields)
+    site.db = _record(get_single_value=site.db.get_single_value, get_all=get_all)
+    engine.db.get_all = get_all
+    return site, engine
+
+
+class TestTheVatAccountHasAStartDate(unittest.TestCase):
+    """Eldon's Medium 3 on #982: each number from its start to the day before the next start; an
+    invoice is judged by the number in force on its date of supply, the date of its VAT rate."""
+
+    def setUp(self):
+        use_signed_vat_copy(self)
+        CHART[NEW_VAT] = "Tax"
+        self.addCleanup(CHART.pop, NEW_VAT)
+        self.site, self.engine = _two_numbers_site()
+
+    def _file(self, *starts):
+        entries = [{"account_number": number, "valid_from": start} for number, start in starts]
+        trust_account(self, signed_account_copy(rates.search_roots()[0], entries=entries))
+
+    def _print(self, doc):
+        try:
+            render_frappe_sales_invoice_html(doc, frappe_module=self.site)
+        except routing.UaeInvoiceNotPrintable as exc:
+            return list(exc.codes)
+        return "printed"
+
+    def _post(self, **changes):
+        doc = _invoice(**changes)
+        try:
+            facts.check_before_posting(doc, frappe_module=self.engine)
+        except ValueError as exc:
+            return facts.rate_refusals(doc, self.engine), str(exc)
+        return [], None
+
+    def test_an_old_invoice_keeps_its_number_after_a_later_one(self):
+        self._file(("2210", "2018-01-01"), ("2211", "2026-12-09"))
+        new_row = _record(rate=5.0, account_head=NEW_VAT, charge_type="On Net Total", tax_amount_after_discount_amount=10.0)
+        for day, row, posts in (("2026-12-08", _vat_row(), True), ("2026-12-09", new_row, True),
+                                ("2026-12-08", new_row, False), ("2026-12-09", _vat_row(), False)):
+            with self.subTest(day=day, row=row.account_head):
+                codes, words = self._post(custom_uae_supply_date=day, taxes=[row])
+                self.assertEqual(codes, [] if posts else [account.ROW_MISSING])
+                printed = self._print(_posted(custom_uae_supply_date=day, taxes=[row]))
+                self.assertEqual(printed, "printed" if posts else [account.ROW_MISSING])
+                if not posts:  # the number to look for is the one in force on that date
+                    self.assertIn(" " + ("2210" if day == "2026-12-08" else "2211"), words)
+
+    def test_before_the_first_start_or_without_a_date_nothing_is_guessed(self):
+        self._file(("2210", "2026-12-09"))
+        self.assertEqual(self._post()[0], [account.NOT_IN_FORCE])
+        self.assertEqual(self._print(_posted()), [account.NOT_IN_FORCE])
+        typed = _typed("Freight - SC")  # no rate: refused only because an amount is on a row
+        self.assertEqual(self._post(items=ZERO, taxes=[typed])[0], [account.NOT_IN_FORCE])
+        self.assertEqual(self._post(items=ZERO, taxes=[], total_taxes_and_charges=0.0)[0], [])
+        self.assertEqual(self._print(_posted(custom_uae_supply_date="")), ["uae_supply_date_missing"])
+        self.assertIsNone(account.named_number(_posted()))
+
+    def test_a_file_with_two_starts_on_one_day_out_of_order_or_an_end_is_refused(self):
+        root = rates.search_roots()[0]
+        for entries in ([{"valid_from": "2026-12-09"}, {"account_number": "2211", "valid_from": "2026-12-09"}],
+                        [{"valid_from": "2026-12-09"}, {"account_number": "2211", "valid_from": "2018-01-01"}],
+                        [{"valid_from": "2018-01-01", "valid_to": None}], [{"valid_from": "2026-13-01"}],
+                        [{"valid_from": "20181201"}], [{"valid_from": None}], []):
+            with self.subTest(entries=entries):
+                trust_account(self, signed_account_copy(root, entries=entries))
+                self.assertIsNone(account.signed_accounts())
+                self.assertEqual(self._post()[0], [account.NOT_NAMED])
+
+    def test_in_force_and_the_date_read_as_posting_reads_it(self):
+        two = [{"from": date(2018, 1, 1), "number": "2210"}, {"from": date(2026, 12, 9), "number": "2211"}]
+        for day, number in ((date(2017, 12, 31), None), (date(2018, 1, 1), "2210"), (date(2026, 12, 8), "2210"),
+                            (date(2026, 12, 9), "2211"), (datetime(2026, 12, 9), None), ("2026-12-09", None)):
+            with self.subTest(day=day):
+                self.assertEqual((account.in_force(two, day) or {}).get("number"), number)
+        for value in ("2026-12-08", date(2026, 12, 8), "08/12/2026", "", None, datetime(2026, 12, 8), "٢٠٢٦-١٢-٠٨"):
+            with self.subTest(value=value):
+                doc = _record(custom_uae_supply_date=value)
+                self.assertEqual(account.supply_day(doc), facts._as_date(value))
+        self.assertEqual(account.SUPPLY_DATE_FIELD, facts.SUPPLY_DATE_FIELD)
+
+class TestAnAmountPerPieceIsJudgedAsTyped(unittest.TestCase):
+    """Eldon's side's Medium on #1027 and #1059: "On Item Quantity" left ``_RATE_KINDS``."""
+
+    @staticmethod
+    def _per_piece(head):
+        return _typed(head, charge_type="On Item Quantity", rate=2.0, tax_amount=4.0,
+                      tax_amount_after_discount_amount=4.0, description="Excise per piece")
+
+    def test_refused_on_a_tax_or_untyped_account_once_signed_and_posts_on_others(self):
+        cases = {"VAT 5% - SC": [TYPED], "Shipping & Handling - SC": [UNTYPED], "Unknown - SC": [UNTYPED],
+                 "Freight - SC": [], "Office - SC": []}
+        for head in cases:  # today's unsigned files: posting does not change
+            self.assertEqual(facts.rate_refusals(_invoice(taxes=[_vat_row(), self._per_piece(head)]), _engine()), [])
+        use_signed_vat_copy(self)
+        for head, codes in cases.items():
+            with self.subTest(head=head):
+                doc = _invoice(taxes=[_vat_row(), self._per_piece(head)])
+                self.assertEqual(facts.rate_refusals(doc, _engine()), codes)
+        self.assertIn("or an amount per piece", DOCUMENT_LABELS[TYPED][1])
+        self.assertIn("or an amount per piece", DOCUMENT_LABELS[UNTYPED][1])
+
+
+class TestAComputedRowWithoutAnyRateIsJudgedAsTyped(unittest.TestCase):
+    """Line 1 of Eldon's side's read at b2122741: a row computed as a share, at rate 0 with an amount
+    on the VAT account and no rate anywhere, no longer posts when only the account file cannot be read."""
+
+    @staticmethod
+    def _doc(kind, **changes):
+        row = _record(account_head=VAT_ACCOUNT, charge_type=kind, rate=0.0, tax_amount=10.0,
+                      tax_amount_after_discount_amount=10.0)
+        return _invoice(**{"items": ZERO, "taxes": [row], **changes})
+
+    def test_refused_in_every_signed_state_and_unchanged_while_unsigned(self):
+        kinds = ("On Previous Row Total", "On Previous Row Amount", "On Net Total")
+        for kind in kinds:
+            self.assertEqual(facts.rate_refusals(self._doc(kind), _engine()), [])
+        use_signed_vat_copy(self, account=False)  # the rate pin signed, the account file unusable
+        for kind in kinds:
+            with self.subTest(kind=kind, account="unusable"):
+                self.assertEqual(facts.rate_refusals(self._doc(kind), _engine()), [OLD])
+        use_signed_vat_copy(self)  # every read working
+        for kind in kinds:
+            with self.subTest(kind=kind, account="signed"):
+                self.assertEqual(facts.rate_refusals(self._doc(kind), _engine()), [OLD])
+
+    def test_a_vat_row_at_0_whose_rate_stands_on_the_line_still_posts(self):
+        use_signed_vat_copy(self)
+        line = _item(item_tax_rate=f'{{"{VAT_ACCOUNT}": 5}}')
+        self.assertEqual(facts.rate_refusals(self._doc("On Net Total", items=[line]), _engine()), [])
+
+
+class TestTheLowsOfTheReadsAtB2122741(unittest.TestCase):
+    def test_the_real_file_starts_with_the_rate_file_and_stays_an_unsigned_draft(self):
+        real = json.loads((REPO / account.ACCOUNT_FILE).read_text(encoding="utf-8"))
+        first = json.loads(REAL.read_text(encoding="utf-8"))["treatments"]["domestic_sale_standard"]["rates"][0]
+        self.assertEqual(real["vat_output_accounts"][0]["valid_from"], first["valid_from"])
+        self.assertIn("start date is UNVERIFIED", real["vat_output_accounts"][0]["note"])
+        self.assertEqual((real["status"], real["signoffs"]["accountant"]), ("draft", None))
+        self.assertIs(account.PINNED_ACCOUNT_FILE[2], False)
+
+    def test_beside_a_rate_the_typed_words_are_true_the_print_refuses_it(self):  # line 4
+        use_signed_vat_copy(self)
+        with mock.patch.object(routing, "_load_ae_pack", return_value=_pack()), \
+                self.assertRaises(routing.UaeInvoiceNotPrintable) as printed:
+            render_frappe_sales_invoice_html(_posted(taxes=[_vat_row(), _typed("VAT 5% - SC")], total_taxes_and_charges=35.0,
+                                                     grand_total=235.0), frappe_module=_Site())
+        self.assertIn("uae_invoice_details_disagree", printed.exception.codes)
+
+    def test_a_total_tax_that_cannot_be_read_warns(self):  # line 5
+        engine = _engine()
+        facts.fill_defaults(_invoice(items=ZERO, taxes=[_typed("VAT 5% - SC")], total_taxes_and_charges="x"),
+                            frappe_module=engine)
+        self.assertEqual(engine.messages, [TYPED_WARNING])
+
+    def test_the_words_say_which_type_and_new_codes_have_unreviewed_arabic(self):
+        self.assertIn("(a tax account gets the type Tax)", DOCUMENT_LABELS[UNTYPED][1])
+        self.assertIn("«Tax»", DOCUMENT_LABELS[UNTYPED][0])
+        for code in (account.NOT_IN_FORCE, account.NOT_APPLICABLE_LINE):
+            with self.subTest(code=code):
+                self.assertIn(code, UNREVIEWED_ARABIC_LABELS)
+                self.assertNotIn(code, account.NUMBERED)
+        self.assertIn("rate 0 %", DOCUMENT_LABELS[account.NOT_APPLICABLE_LINE][1])
 
 
 if __name__ == "__main__":

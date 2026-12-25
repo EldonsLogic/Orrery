@@ -5,6 +5,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-inline-size: 0;
+  container-type: inline-size;
 }
 
 .tabs {
@@ -35,6 +36,13 @@
   gap: var(--space-0_5);
 }
 
+.headLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
 .title {
   margin: 0;
   font-family: var(--font-heading);
@@ -52,6 +60,7 @@
   color: var(--color-text-muted);
   font-size: var(--text-small-size);
   line-height: var(--text-small-line);
+  overflow-wrap: anywhere;
 }
 
 :lang(ar) .muted {
@@ -82,7 +91,7 @@
 
 .fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 2), 1fr));
   gap: var(--space-2);
   margin: 0;
 }
@@ -96,4 +105,39 @@
 
 .field dd {
   margin: 0;
+}
+
+/* Planned, produced and made quantities are the figures a record is opened for. */
+.figure {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+.emptyLine {
+  margin: 0;
+  padding-block: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+/* The item under the work order number, where a phone has no room for its column. */
+.phoneOnly {
+  display: none;
+}
+
+@container (width < 36rem) {
+  .wide {
+    display: none;
+  }
+
+  .phoneOnly {
+    display: block;
+    max-inline-size: var(--space-12);
+    overflow-wrap: break-word;
+    white-space: normal;
+    color: var(--color-text-muted);
+    font-size: var(--text-caption-size);
+    font-weight: var(--text-body-weight);
+  }
 }

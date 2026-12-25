@@ -1,16 +1,29 @@
 /* Data table (WEB-029). Foundation roles only. Rows 40 high (--row-compact), a sticky header in muted label type, hairline rules,
    row hover, figures in tabular digits at the logical end. The wrapper scrolls in both axes, so the header sticks inside it. */
-.wrap {
-  /* Positioned, so a visually hidden caption stays inside the scroller instead of widening the page. */
+
+/* The border sits on the frame, outside the scroller, so the signs can lie over its edges. No specificity: a screen's own
+   class (hide, size, full bleed) always wins. */
+:where(.frame) {
   position: relative;
-  overflow: auto;
-  overscroll-behavior-inline: contain;
+  display: flex;
+  flex-direction: column;
+  /* A wide table scrolls inside; it does not widen a flex or grid parent. */
+  min-inline-size: 0;
   border: var(--hairline);
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
 
-/* The wrapper is a keyboard tab stop so a wide table can be scrolled with the arrow keys. */
+.wrap {
+  min-block-size: 0;
+  /* Positioned, so a visually hidden caption stays inside the scroller instead of widening the page. */
+  position: relative;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  border-radius: inherit;
+}
+
+/* A wide table is a keyboard tab stop, so the arrow keys scroll it. */
 .wrap:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);
@@ -30,6 +43,9 @@
 }
 
 .caption {
+  /* Above the edge fades, which would otherwise cut through a long title. */
+  position: relative;
+  z-index: 6;
   padding: var(--space-2) var(--space-2) var(--space-1);
   text-align: start;
   font-family: var(--font-heading);
@@ -69,8 +85,8 @@ tbody tr:last-child .cell {
 thead .cell {
   position: sticky;
   inset-block-start: 0;
-  /* Above the in-row links (z-index 1) that scroll beneath it (PR 376 review M1). */
-  z-index: 2;
+  /* Above the in-row links (z-index 1, PR 376 review M1) and the held first column that scroll beneath it. */
+  z-index: 3;
   block-size: var(--table-header-height);
   background: var(--color-surface);
   color: var(--color-text-muted);
@@ -117,4 +133,114 @@ thead .cell {
 
 tbody tr:has(.emptyCell):hover {
   background: transparent;
+}
+
+/* More to a side: the cut edge fades into the surface under an arrow. It shows also where the cut falls between two columns. */
+.more {
+  position: absolute;
+  /* Ends before a classic scroll bar. */
+  inset-block: 0 var(--table-bar-block, 0px);
+  inline-size: var(--space-4);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.before {
+  inset-inline-start: var(--table-pin, 0);
+  background: linear-gradient(to left, transparent, var(--color-surface)); /* rtl-ok: mirrored below */
+}
+
+.after {
+  inset-inline-end: var(--table-bar-inline, 0px);
+  /* The frame's corners, or a square one covers its curve and the focus ring. */
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+  background: linear-gradient(to right, transparent, var(--color-surface)); /* rtl-ok: mirrored below */
+}
+
+/* At the start edge the same, unless a held column stands between the fade and the corner. */
+.wrap:not([data-pinned]) ~ .before {
+  border-start-start-radius: inherit;
+  border-end-start-radius: inherit;
+}
+
+[dir='rtl'] .before {
+  background: linear-gradient(to right, transparent, var(--color-surface)); /* rtl-ok: right-to-left counterpart */
+}
+
+[dir='rtl'] .after {
+  background: linear-gradient(to left, transparent, var(--color-surface)); /* rtl-ok: right-to-left counterpart */
+}
+
+/* A mark on the frame's top edge, clear of the title and the headers. It stays in view while the page scrolls a long
+   table. It takes no tap, so it has no outline that would make it look like a button. */
+.chip {
+  position: sticky;
+  inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-1));
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+  margin-block-start: calc(var(--space-3) / -2);
+  margin-inline: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+@media screen {
+  /* The first column stays at the start edge once the table has been scrolled, while it takes half the width at most. */
+  /* Always there and only coloured while held: a border that came with holding would widen the column, past half of
+     the width at some sizes, and it would be held and let go without end. */
+  .cell:first-child {
+    border-inline-end: var(--border-width) solid transparent;
+  }
+
+  [data-pinned] tbody .cell:first-child:not(.emptyCell) {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 2;
+    background: var(--color-surface);
+    border-inline-end-color: var(--color-border);
+  }
+
+  /* The held cell no longer lets the row link cover the row; a click still opens it, so the pointer still says so. */
+  [data-pinned] tbody tr:has([data-row-link]) {
+    cursor: pointer;
+  }
+
+  [data-pinned] tbody tr:hover .cell:first-child:not(.emptyCell) {
+    background: linear-gradient(var(--state-hover), var(--state-hover)), var(--color-surface);
+  }
+
+  [data-pinned] thead .cell:first-child {
+    inset-inline-start: 0;
+    z-index: 4;
+    border-inline-end-color: var(--color-border);
+  }
+
+  /* A link out of view that the keyboard reaches scrolls clear of the held column and of both fades. */
+  .wrap {
+    scroll-padding-inline: calc(var(--table-pin, 0px) + var(--space-4)) var(--space-4);
+  }
+
+  /* A link in the held column is in view already: the same amount back, so Tab does not pull the table to the start. */
+  [data-pinned] .cell:first-child :is(a, button) {
+    scroll-margin-inline-start: calc((var(--table-pin, 0px) + var(--space-4)) * -1);
+  }
+}
+
+/* Phones: a wrapping first column is narrow enough to be held (half of the width at most). It weighs one class, like
+   `.wrapText` above, so a screen that takes the floor off (CRM's fitted tables) still wins. */
+@media screen and (width < 37.5rem) {
+  .wrapText:where(:first-child) {
+    min-inline-size: calc(var(--space-8) * 2);
+  }
+}
+
+@media print {
+  .more {
+    display: none;
+  }
 }

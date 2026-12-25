@@ -92,7 +92,10 @@ def test_what_the_reference_store_refuses_for_good_is_a_dead_letter(code, change
 
 # --- F2, F3: a person releases or drops one ------------------------------------------------------------------
 class Entries(list):
-    def __call__(self, entry):
+    """Takes what `AuditStore.append` takes."""
+
+    def __call__(self, tenant_id, entry):
+        assert tenant_id == entry["tenant_id"]
         self.append(entry)
 
 
@@ -106,12 +109,12 @@ def letter(*later, code="EVS-DATA-001"):
 def ready(act):
     """A store on which person staff_8 may do `act` with event a1."""
     store, _ = letter(ev("b1", "r2"))
-    if act == "drop":
+    if act in ("drop", "cancel_drop"):
         store.ask_drop("a1", "staff_7", Entries())
     return store
 
 
-ACTS = ["requeue", "ask_drop", "drop"]
+ACTS = ["requeue", "ask_drop", "cancel_drop", "drop"]
 
 
 def test_a_release_names_the_person_in_an_entry_and_keeps_the_place():
@@ -128,9 +131,9 @@ def test_dropping_takes_two_people_and_an_entry_each_and_lets_the_record_go_on()
     store, sink = letter()
     entries, log = Entries(), FakeAuditStore()
 
-    def audit(entry):
-        entries(entry)
-        log.append(entry["tenant_id"], entry)
+    def audit(tenant_id, entry):
+        entries(tenant_id, entry)
+        log.append(tenant_id, entry)
     with pytest.raises(ValueError):
         store.drop("a1", "staff_8", audit)  # nobody has asked for it
     store.ask_drop("a1", "staff_7", audit)
@@ -169,7 +172,7 @@ def test_without_its_entry_nothing_is_released_or_dropped(act):
     store = ready(act)
     before = repr(store.outbox)
 
-    def down(entry):
+    def down(tenant_id, entry):
         raise OSError
     with pytest.raises(OSError):
         getattr(store, act)("a1", "staff_8", down)
@@ -193,26 +196,114 @@ def test_an_act_needs_the_id_of_a_person_never_a_name_or_an_address(act, person)
     assert repr(store.outbox) == before and entries == []
 
 
-def test_an_event_that_waits_for_a_dropped_cause_can_be_dropped_too_and_no_other_waiting_one():
-    store, sink = letter(code="EVS-CAUSE-001")
+def test_the_audit_store_takes_the_entry_of_each_act_as_it_is():
+    log = FakeAuditStore()
+    for act in ACTS:
+        getattr(ready(act), act)("a1", "staff_8", log.append)
+    assert log.verify(T1) == len(ACTS)
+
+
+def test_a_wish_to_drop_can_be_taken_back_and_the_event_stays():
+    store, sink = letter()
+    entries = Entries()
     with pytest.raises(ValueError):
-        store.requeue("a1", "staff_7", Entries())  # it is sent again by itself
+        store.cancel_drop("a1", "staff_7", entries)  # there is no wish
     store.ask_drop("a1", "staff_7", Entries())
-    sink.bad = {"a1": Refused("EVS-ENV-002")}
-    relay(store, sink)
+    store.cancel_drop("a1", "staff_9", entries)
+    assert [(e["action"], e["person_id"], e["asked_by"]) for e in entries] == [
+        ("outbox.drop_cancelled", "staff_9", "staff_7")]
     with pytest.raises(ValueError):
-        store.drop("a1", "staff_8", Entries())  # asked for under another reason than it waits for now
-    sink.bad = {"a1": Refused("EVS-CAUSE-001")}
-    relay(store, sink)
-    store.ask_drop("a1", "staff_7", Entries())
-    store.drop("a1", "staff_8", Entries())
+        store.drop("a1", "staff_8", Entries())
+    assert len(dead(store)) == 1
+    store.ask_drop("a1", "staff_8", Entries())  # and it can be asked for again
+
+
+# --- an event that waits for its cause -----------------------------------------------------------------------
+def drop(store, name, **more):
+    store.ask_drop(name, "staff_7", Entries(), **more)
+    store.drop(name, "staff_8", Entries(), **more)
+
+
+def effect(cause="a0", *others):
+    """A store whose event a1 waits for `cause`, with a2 of the same record behind it."""
+    store = store_with(*others, ev("a1", causation_id=cause), ev("a2"))
+    sink = Sink(a0=Refused("EVS-DATA-001"), a1=Refused("EVS-CAUSE-001"), b1=Refused("EVS-CAUSE-001"))
+    relay(store, sink, TIMES)
+    return store, sink
+
+
+def test_an_event_can_be_dropped_once_its_cause_was_dropped_and_not_before():
+    store, sink = effect("a0", ev("a0", "r0"), ev("b1", "r2", causation_id="a1"))
+    before, entries = repr(store.outbox), Entries()
+    for name in ("a1", "b1"):
+        with pytest.raises(outbox.CauseNotDropped):
+            store.ask_drop(name, "staff_7", entries)
+    assert repr(store.outbox) == before and entries == [], "its cause may still be released"
+    drop(store, "a0")
+    with pytest.raises(outbox.CauseNotDropped):
+        store.ask_drop("b1", "staff_7", entries)  # its own cause a1 only waits
+    with pytest.raises(ValueError):
+        store.requeue("a1", "staff_7", entries)  # it is sent again by itself
+    drop(store, "a1")
+    drop(store, "b1")
     relay(store, sink)
     assert sink.got == ["a2"] and store.report() == []
-    for code in ("EVS-ENV-002", "EVS-DATA-001"):  # a fault of the store, and a refusal that has tries left
-        waits = store_with(ev("a1"))
-        relay(waits, Sink(a1=Refused(code)))
+
+
+def test_the_dropped_cause_may_be_in_another_outbox_of_the_same_tenant():
+    (store, sink), (other, _) = effect(), effect("x", ev("a0", "r0"))
+    foreign = store_with(ev("a0", tenant=T2), tenant=T2)
+    relay(foreign, Sink(a0=Refused("EVS-DATA-001")), TIMES)
+    drop(foreign, "a0")
+    with pytest.raises(outbox.CauseNotDropped):
+        store.ask_drop("a1", "staff_7", Entries(), others=[other])  # there it is a dead letter
+    drop(other, "a0")
+    with pytest.raises(outbox.CauseNotDropped):
+        store.ask_drop("a1", "staff_7", Entries())  # nobody looked there
+    with pytest.raises(ValueError, match="another tenant"):
+        store.ask_drop("a1", "staff_7", Entries(), others=[foreign])
+    drop(store, "a1", others=[other])
+    relay(store, sink)
+    assert sink.got == ["a2"]
+
+
+@pytest.mark.parametrize("code", ["EVS-CAUSE-001", "EVS-ENV-002", "EVS-NEW-001", "EVS-DATA-001"])
+@pytest.mark.parametrize("cause", [None, "never_seen", "late"])
+def test_no_other_waiting_event_can_be_dropped(code, cause):
+    """A cause that is late or known nowhere, a fault of the store, a refusal that has tries left."""
+    store = store_with(ev("late", "r0"), ev("a1", causation_id=cause))
+    relay(store, Sink(late=Refused("EVS-ENV-002"), a1=Refused(code)))
+    before, entries = repr(store.outbox), Entries()
+    with pytest.raises(ValueError) as refused:
+        store.ask_drop("a1", "staff_7", entries)
+    assert (refused.type is outbox.CauseNotDropped) == (code == "EVS-CAUSE-001"), "a reason of its own"
+    assert repr(store.outbox) == before and entries == []
+
+
+def test_a_wish_ends_when_the_event_waits_for_another_reason():
+    store, sink = effect("a0", ev("a0", "r0"))
+    drop(store, "a0")
+    store.ask_drop("a1", "staff_7", Entries())
+    sink.bad["a1"] = Refused("EVS-ENV-002")
+    relay(store, sink)
+    sink.bad["a1"] = Refused("EVS-CAUSE-001")
+    relay(store, sink)
+    with pytest.raises(ValueError):
+        store.drop("a1", "staff_8", Entries())
+
+
+def test_an_event_that_was_sent_is_never_marked_as_dropped():
+    store, sink = effect("a0", ev("a0", "r0"))
+    drop(store, "a0")
+    store.ask_drop("a1", "staff_7", Entries())
+    del sink.bad["a1"]
+    relay(store, sink)
+    assert sink.got == ["a1", "a2"]
+    before = repr(store.outbox)
+    for act in ACTS:
         with pytest.raises(ValueError):
-            waits.ask_drop("a1", "staff_7", Entries())
+            getattr(store, act)("a1", "staff_8", Entries())
+    assert repr(store.outbox) == before
 
 
 @pytest.mark.parametrize("act", ACTS)

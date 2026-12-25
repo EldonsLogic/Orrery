@@ -10,9 +10,13 @@ sections 3.2 and 4; PLT-038). In-memory fake: a real store does the same in one 
   letter and still holds its record up, until `requeue` puts it back in its old place. Under every other code it waits
   without limit and is sent again at each run, with an alert each time; R-OUTBOX reports it once it waits too long.
 - A person releases a dead letter (`requeue`); dropping one takes two (`ask_drop`, then `drop` by another person), and
-  then its record goes on without it. Each act writes its entry in the audit log first (record-ownership.md section 8
-  point 11). Nothing here checks a right: the caller (the staff screen, plan row PLT-019) takes the person from the
-  verified staff session, checks the support grant and that two ids are not two accounts of one human.
+  then its record goes on without it. The wish has no time limit; any person may take it back (`cancel_drop`). An event
+  whose cause was dropped can be dropped the same way. For any other waiting event there is no way out by hand: a cause
+  that no store knows, a store check that fails each time or a code nobody has sorted needs a correction there, and
+  until then its record waits and every run of the relay alerts.
+- Each act writes its entry in the audit log first (record-ownership.md section 8 point 11). Nothing here checks a
+  right: the caller (the staff screen, plan row PLT-019) takes the person from the verified staff session, checks the
+  support grant and that two ids are not two accounts of one human.
 - Any other fault is one of the event store, not of the event: the run ends, every row stays as it is and the next
   run tries again. So an event that always makes the store fail without a refusal code holds up the whole outbox: the
   alert names it, and `outbox_check.py` (R-OUTBOX) reports what waits too long.
@@ -24,7 +28,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from typing import Callable, Iterator, Protocol
+from typing import Callable, Iterable, Iterator, Protocol
 
 from .owners import check_write, person_ok
 
@@ -71,7 +75,9 @@ STORE_CODES = {
 MAX_REFUSALS = 5
 
 
-Audit = Callable[[dict], object]  # writes one entry and raises when it could not (`AuditStore.append` of `auditstore`)
+# `AuditStore.append` (`auditstore`): takes the tenant and the entry, and raises when it could not write it. It must
+# give up by itself, because this outbox sends nothing while an act waits for it.
+Audit = Callable[[str, dict], object]
 
 
 class EventSink(Protocol):
@@ -80,6 +86,10 @@ class EventSink(Protocol):
 
 class OutboxBusy(Exception):
     """The relay sends right now, or another person acts: nothing was done, try again."""
+
+
+class CauseNotDropped(ValueError):
+    """The event waits for a cause that no outbox given here has dropped: the cause can still come, so it stays."""
 
 
 class BadAcknowledgement(Exception):
@@ -177,21 +187,43 @@ class ServiceStore:
         self._by_hand("outbox.event_released", event_id, person_id, audit, lambda row: row["status"] == DEAD,
                       {"status": PENDING, "refusals": 0, "reason": None, "dead_at": None, "drop_asked_by": None})
 
-    def ask_drop(self, event_id: str, person_id: str, audit: Audit) -> None:
-        """Ask that an event is never sent: a dead letter, or an event that waits for its cause, because a cause that
-        was dropped never comes. Nothing changes until a second person agrees (`drop`)."""
-        self._by_hand("outbox.drop_asked", event_id, person_id, audit, lambda row: _droppable(row)
+    def ask_drop(self, event_id: str, person_id: str, audit: Audit, others: Iterable[ServiceStore] = ()) -> None:
+        """Ask that an event is never sent: a dead letter, or an event that waits for a cause that was dropped. Nothing
+        changes until a second person agrees (`drop`). `others` are the tenant's other outboxes, where the cause may
+        have been dropped."""
+        others = list(others)
+        self._by_hand("outbox.drop_asked", event_id, person_id, audit, lambda row: self._droppable(row, others)
                       and row["drop_asked_by"] is None, {"drop_asked_by": person_id})
 
-    def drop(self, event_id: str, person_id: str, audit: Audit) -> None:
+    def cancel_drop(self, event_id: str, person_id: str, audit: Audit) -> None:
+        """Take back the wish to drop an event, one's own or another person's."""
+        self._by_hand("outbox.drop_cancelled", event_id, person_id, audit, lambda row: row["status"] in (PENDING, DEAD)
+                      and row["drop_asked_by"] is not None, {"drop_asked_by": None})
+
+    def drop(self, event_id: str, person_id: str, audit: Audit, others: Iterable[ServiceStore] = ()) -> None:
         """The second person agrees: the event is never sent and the later ones of its record go on. Its row stays."""
-        self._by_hand("outbox.event_dropped", event_id, person_id, audit, lambda row: _droppable(row)
+        others = list(others)
+        self._by_hand("outbox.event_dropped", event_id, person_id, audit, lambda row: self._droppable(row, others)
                       and row["drop_asked_by"] not in (None, person_id), {"status": DROPPED, "dropped_by": person_id})
+
+    def was_dropped(self, event_id: str | None) -> bool:
+        with self._lock:
+            return any(r["status"] == DROPPED and r["event"]["event_id"] == event_id for r in self.outbox)
+
+    def _droppable(self, row: dict, others: list[ServiceStore]) -> bool:
+        if any(store.tenant_id != self.tenant_id for store in others):
+            raise ValueError("outbox of another tenant")
+        if row["status"] != PENDING or row["reason"] != CAUSE_NOT_STORED:
+            return row["status"] == DEAD
+        if not any(store.was_dropped(row["event"].get("causation_id")) for store in (self, *others)):
+            raise CauseNotDropped("the cause this event waits for was not dropped")
+        return True
 
     def _by_hand(self, action: str, event_id: str, person_id: str, audit: Audit, allowed: Callable[[dict], bool],
                  change: dict) -> None:
         """One act of a person. Its entry comes first, so a crash can leave an entry without its act, never an act
-        without its entry. It takes the relay's place, so no event is on its way while it is dropped."""
+        without its entry. It takes the relay's place, so no event is on its way while it is dropped and nothing else
+        changes a row."""
         if not person_ok(person_id):
             raise ValueError("an act by hand needs the id of the person who does it")
         if not self.relaying.acquire(blocking=False):
@@ -199,20 +231,15 @@ class ServiceStore:
         try:
             with self._lock:
                 row = next((r for r in self.outbox if r["event"]["event_id"] == event_id), None)
-                if row is None or not allowed(row):
-                    raise ValueError(f"{action} is not possible for this event, or not for this person")
-                entry = {"action": action, "tenant_id": self.tenant_id, "service": self.service, "event_id": event_id,
-                         "person_id": person_id, "reason": row["reason"], "asked_by": row["drop_asked_by"],
-                         "at": self._clock()}
-            audit(entry)
+            if row is None or not allowed(row):
+                raise ValueError(f"{action} is not possible for this event, or not for this person")
+            audit(self.tenant_id, {"action": action, "tenant_id": self.tenant_id, "service": self.service,
+                                   "event_id": event_id, "person_id": person_id, "reason": row["reason"],
+                                   "asked_by": row["drop_asked_by"], "at": self._clock()})
             with self._lock:
                 row.update(change)
         finally:
             self.relaying.release()
-
-
-def _droppable(row: dict) -> bool:
-    return row["status"] == DEAD or row["status"] == PENDING and row["reason"] == CAUSE_NOT_STORED
 
 
 def relay(store: ServiceStore, sink: EventSink, on_alert: Callable[[str, dict], None]) -> int:

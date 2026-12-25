@@ -18,6 +18,10 @@ WAIT, DEAD, GAP = (T1, SERVICE, "R-OUTBOX"), "dead_letter", (T1, "event_store", 
 TIMES = outbox.MAX_REFUSALS
 
 
+def NO_LOG(tenant_id, entry):
+    """An audit store that takes every entry."""
+
+
 def ev(name, record="r1", tenant=T1, **more):
     subject = None if record is None else {"entity": "mapping", "id": record}
     return {"event_id": name, "tenant_id": tenant, "subject": subject, "data": {"note": PAYLOAD}, **more}
@@ -97,7 +101,7 @@ def test_a_later_event_never_overtakes_a_refused_one_of_its_own_record():
     sink.bad = {}
     relay(store, sink)
     assert sink.got == ["b1"], "only the release of the dead letter lets its record go on"
-    store.requeue("a1", "staff_7", list)
+    store.requeue("a1", "staff_7", NO_LOG)
     relay(store, sink)
     assert sink.got == ["b1", "a1", "a2", "a3", "a4"] and store.report() == []
 
@@ -106,11 +110,11 @@ def test_a_released_event_has_all_its_tries_again_and_only_a_dead_letter_can_be_
     store = store_with(ev("a1"), ev("a2"))
     sink = Sink(a1=Refused("EVS-DATA-001"))
     relay(store, sink, TIMES)
-    store.requeue("a1", "staff_7", list)
+    store.requeue("a1", "staff_7", NO_LOG)
     assert relay(store, sink)[0][0] == "outbox_event_refused" and dead(store) == []
     for name in ("a1", "a2", "unknown"):
         with pytest.raises(ValueError):
-            store.requeue(name, "staff_7", list)
+            store.requeue(name, "staff_7", NO_LOG)
 
 
 def test_an_event_without_a_record_holds_up_no_other():

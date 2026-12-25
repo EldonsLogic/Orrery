@@ -46,6 +46,14 @@ def test_every_package_has_one_exact_version_and_the_hashes_of_its_files():
     assert next(x for x in lines if x.startswith("anthropic==")).split()[0] in ai
 
 
+def test_github_runs_the_tests_with_the_images_server_and_ai_library():
+    """Without them the tests that need them would be skipped, and nobody would see it."""
+    jobs = (P.REPO / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+    line = re.search(r"Install dependencies \(services/studio\)\n.*\n +run: (pip install .*)", jobs)[1]
+    pinned = (HERE / "requirements-online.txt").read_text(encoding="utf-8")
+    assert "-r services/studio/requirements-ai.txt" in line and re.search(rf"^{re.escape(re.search(r'gunicorn==[0-9.]+', line)[0])} ", pinned, re.M)
+
+
 def _matches(pattern: str, path: str) -> bool:
     """One line of the ignore file, the way Docker reads it: `*` stays inside a folder, `**` does not, a folder is all in it."""
     words = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}

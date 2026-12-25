@@ -1161,10 +1161,10 @@
     "einv": {
       "none": "Not used",
       "waits": "Off until the plan has your VAT number",
-      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage})",
-      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage})",
-      "uae_e_invoicing": "UAE e-invoicing ({stage})",
-      "eg_e_invoice": "Egypt e-invoicing ({stage})"
+      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage}). Not covered yet: the part that issues e-invoices is not in our library yet.",
+      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "uae_e_invoicing": "UAE e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "eg_e_invoice": "Egypt e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet."
     },
     "env": {
       "sandbox": "test mode",

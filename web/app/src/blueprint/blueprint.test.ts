@@ -61,6 +61,18 @@ describe('plain-language content', () => {
     expect(einvoice(false)).toMatchObject({ key: 'einv.none' });
     for (const m of [messagesEn, messagesAr]) expect(m.blueprint.einv.waits).toBe(m.ownerApproval.ui.mode.waits);
   });
+  it('says of every e-invoicing that no part sends or issues it yet, as the approval page does', () => {
+    for (const m of [messagesEn, messagesAr]) {
+      const { none, waits, ...modes } = m.blueprint.einv;
+      expect(Object.keys(modes)).toEqual(Object.keys(m.ownerApproval.gap.item.einvoicing));
+      for (const [mode, said] of Object.entries(modes)) {
+        const why = m.ownerApproval.gap.item.einvoicing[mode as keyof typeof modes].split(': ')[1]!;
+        expect(said, mode).toMatch(/\(\{stage\}\)\. /);
+        expect(said.endsWith(`${m.ownerApproval.gap.status.uncovered}: ${why}`), said).toBe(true);
+      }
+      for (const off of [none, waits]) expect(off).not.toContain(m.ownerApproval.gap.status.uncovered);
+    }
+  });
   it('turns the sales flow into numbered steps with who, rules and approval', () => {
     const s = view(['owner']).sections.find((x) => x.id === 'flows');
     if (s?.id !== 'flows') throw new Error('flows');

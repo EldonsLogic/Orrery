@@ -66,11 +66,20 @@ class _DraftGate:
                 "rollbacks": 0, "pending": None, "recovery": None}
 
 
+def _parts(*folders) -> Registry:
+    files = [f for folder in folders for f in sorted(folder.glob("*.json"))]
+    return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
+
+
 def library() -> Registry:
     """The sample components and the library's report components, admitted by the registry's own checks: a manifest it refuses
     covers nothing."""
-    files = [f for folder in (P.REGISTRY_DIR, P.REPORTS_DIR) for f in sorted(folder.glob("*.json"))]
-    return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
+    return _parts(P.REGISTRY_DIR, P.REPORTS_DIR)
+
+
+def coverage(blueprint: dict, known: bool = True) -> dict:
+    """The gap report of a plan. For a tax need only our own parts count, never a sample (ADR-0174)."""
+    return analyse(blueprint, library(), "sandbox", needs(blueprint, known), tax_library=_parts(P.REPORTS_DIR))
 
 
 def planned_quote(blueprint: dict, gap: dict, now: int) -> dict:
@@ -97,7 +106,7 @@ def for_screen(view: dict, blueprint: dict) -> dict:
 
 def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
+    gap = coverage(blueprint, known)
     quote = planned_quote(blueprint, gap, now)
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),

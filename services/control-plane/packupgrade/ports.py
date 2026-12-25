@@ -14,10 +14,11 @@ class TrustedSigners(packpublish_ports.TrustedSigners, Protocol):
     def former_accountant(self, market: str, signer_id: str) -> Optional[str]:
         """The moment (`YYYY-MM-DDTHH:MM:SSZ`) from which this person is no longer an accountant of `market`, from the
         dated list of former accountants in the signed trust file (ADR-0152, question B). When the list gives only a day:
-        the start of that day in the market. None for a person who is not on that list for this market, whose end is
-        still to come, or whose access was withdrawn (fraud, a stolen passkey), also when both lists name them. Raise
-        when a list cannot be read. An implementation without this read gives nothing: its former accountants are
-        refused."""
+        the start of that day in the market. Anything but a real day and hour in the digits 0 to 9 counts as no answer.
+        None for a person who is not on that list for this market, whose end is still to come, or whose access was
+        withdrawn (fraud, a stolen passkey), also when both lists name them. Raise when a list cannot be read. An
+        implementation without this read gives nothing: its former accountants are refused."""
+
 
 class UpgradeStore(Protocol):
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...

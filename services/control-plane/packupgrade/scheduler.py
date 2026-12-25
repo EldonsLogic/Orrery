@@ -30,8 +30,8 @@ from typing import Callable
 
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
-from .approval import (ROLL_BACK, TIME_RE, accountant_boundary, action_statement, approval_refusal, approval_statement,
-                       derive_id as _derive_id, founder_rollback, schedule_id as _schedule_id)
+from .approval import (ROLL_BACK, accountant_boundary, action_statement, approval_refusal, approval_statement,
+                       derive_id as _derive_id, founder_rollback, moment, schedule_id as _schedule_id)
 from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
@@ -104,11 +104,9 @@ def _stamp(t: int) -> str:
 
 
 def _secs(s) -> int:
-    _check(isinstance(s, str) and TIME_RE.match(s), "PU-002")
-    try:
-        return int(datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
-    except ValueError:
-        raise UpgradeError("PU-002") from None
+    t = moment(s)
+    _check(t is not None, "PU-002")
+    return int(t.timestamp())
 
 
 def _ref(x) -> bool:
@@ -160,14 +158,10 @@ class UpgradeScheduler:
         """The step-up must be one the identity service verified for `subject` (else `not_theirs`), and its verified
         authTime, never the caller's, must be at most 300 s old (else PU-012)."""
         _check(isinstance(step_up, dict) and set(step_up) == {"ref", "authTime"} and _ref(step_up["ref"])
-               and isinstance(step_up["authTime"], str) and TIME_RE.match(step_up["authTime"]), "PU-012")
+               and moment(step_up["authTime"]) is not None, "PU-012")
         verified = _port("PU-012", self.stepups.verify, step_up["ref"], subject)
-        _check(isinstance(verified, str) and TIME_RE.match(verified), not_theirs)
-        try:
-            age = self.clock() - _secs(verified)
-        except UpgradeError:
-            raise UpgradeError("PU-012") from None
-        _check(0 <= age <= STEP_UP_SECONDS, "PU-012")
+        _check(moment(verified) is not None, not_theirs)
+        _check(0 <= self.clock() - _secs(verified) <= STEP_UP_SECONDS, "PU-012")
 
     def _load(self, schedule_id) -> dict:
         _check(_ref(schedule_id), "PU-001")
@@ -582,13 +576,12 @@ class UpgradeScheduler:
                                        s["contentDigest"], s["publishId"], accountant_boundary(s))
         if pins is None:
             return {}
-        _check(isinstance(pins, dict) and all(isinstance(at, str) and TIME_RE.match(at) for at in pins.values()),
-               "PU-031")
-        window, out = s["cohorts"][0], {}
+        _check(isinstance(pins, dict) and all(moment(at) is not None for at in pins.values()), "PU-031")
+        start, end, out = _secs(s["cohorts"][0]["start"]), _secs(s["cohorts"][0]["end"]), {}
         for t in s["rosters"]["canary"]["tenants"]:
-            at, answered = pins.get(t), s["moves"].get(t, {}).get("landedAt")
-            if at is not None and window["start"] <= at < window["end"] and type(answered) is int:
-                out[t] = max(_secs(at), answered)
+            answered = s["moves"].get(t, {}).get("landedAt")
+            if t in pins and start <= _secs(pins[t]) < end and type(answered) is int:
+                out[t] = max(_secs(pins[t]), answered)
         return out
 
     def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:

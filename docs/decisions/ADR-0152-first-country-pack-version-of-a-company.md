@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word; the partner 2026-12-25; Eldon's own answer on the missed window of A is not recorded). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
+Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes, A only in part (Eldon's side on the general word; the partner 2026-12-25; Eldon's own answer on the missed window of A is not recorded). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
 
 Plan ID: CMP-047.
 
@@ -33,7 +33,7 @@ Plan ID: CMP-047.
 7. **Refusals that point to a changed record are written down.** A first pin or draft pin refused for pack bytes that are not the signed ones, for an approval that is missing or does not match, or for a draft for a production company, gets one audit entry (`country_pack.pin.refused`).
 
 ## Questions A and B
-Both are answered yes ([Q-971 and Q-972](../open-questions.md)). The partner: the partner's own words, in chat, 2026-12-25 13:37Z, "Country tax rules: 7. A, 8. A, 9. A" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8067704223)); cards 7, 8 and 9 are question A, the missed window and question B. Both are built in `services/control-plane/packupgrade/`, with test doubles for the stores and the signer list. Nothing real is connected. The limits below come from the security review of PR #1008. An answer without them is not this answer. For the missed window of question A, Eldon's own answer is not recorded.
+Both are answered yes, question A only in part: Eldon's own answer on the missed window is open ([Q-971 and Q-972](../open-questions.md)). The partner: the partner's own words, in chat, 2026-12-25 13:37Z, "Country tax rules: 7. A, 8. A, 9. A" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8067704223)); cards 7, 8 and 9 are question A, the missed window and question B. Both are built in `services/control-plane/packupgrade/`, with test doubles for the stores and the signer list. Nothing real is connected. The limits below come from the security review of PR #1008. An answer without them is not this answer.
 
 ### A. May first pins count as the canary test for the very first version of a market?
 In a new market no canary company has an older version. So nothing is "moved". Without this answer the schedule stops at `canary_untested` (ADR-0093 section 2), and general companies cannot start.
@@ -58,7 +58,7 @@ Known weakness: 72 hours in a company without postings test nothing. At least on
 - `UpgradeStore.ever_completed` says whether the market ever completed a schedule, also one that was rolled back later. A clear yes or no, or the step is refused.
 - Tests: `tests/packupgrade/test_first_version_of_a_market.py`.
 
-Three points where the answer left room, and the stricter reading was taken:
+Three points where the answer left room. The author of the code chose the stricter reading each time. These three are not a part of the partner's answer, and neither founder was asked about them. Each founder can still change them in the review of the PR:
 - **The 72 hours** start at the later of two times: the pin's `changedAt`, and the moment the registry answered the scheduler about it. So a slow write, or a clock that is behind, never shortens the wait.
 - **The pin's time** must lie inside the canary window of its schedule.
 - **An urgent first version** goes to canary companies only while its follow-up is open (ADR-0093 section 2). First pins do not count there: that schedule stops at `canary_untested`, as before. If it completed, the market would no longer be new, and its general companies could not get this version any more. A founder rolls it back, and after the follow-up a new schedule with a new canary company goes on.
@@ -81,7 +81,7 @@ Limits:
 
 **Built (CMP-047):**
 - `approval.py` `boundary_refusal` accepts a former accountant within limits 1 to 4, with `StepUpVerifier.verify` for the time.
-- `TrustedSigners.former_accountant` (`ports.py`) gives the moment from which that person is no longer the market's accountant, and nothing for a revoked one, also when both lists name them. When the list gives only a day, the moment is the start of that day in the market. An approval at exactly that moment is too late.
+- `TrustedSigners.former_accountant` (`ports.py`) gives the moment from which that person is no longer the market's accountant, and nothing for a revoked one, also when both lists name them. When the list gives only a day, the moment is the start of that day in the market (the author's reading too). An approval at exactly that moment is too late. Both times are read as real dates and compared as times; one that is not a plain, existing date refuses.
 - A signer list without this read gives nothing, so every former accountant is still refused.
 - Tests: `tests/packupgrade/test_former_accountant.py`.
 

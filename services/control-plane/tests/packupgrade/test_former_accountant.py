@@ -58,6 +58,12 @@ REFUSED = {
     "no readable step-up": lambda m, s: setattr(m.w.stepups, "verify", lambda ref, subject: None),
     "a step-up without a proper time": lambda m, s: setattr(m.w.stepups, "verify", lambda ref, subject: "2030"),
     "an end that is only a day": lambda m, s: m.w.trusted.former.update({("SA", ACC): "2031-01-01"}),
+    "an end in Arabic-Indic digits": lambda m, s: m.w.trusted.former.update({("SA", ACC): "٢٠٢٠-01-01T00:00:00Z"}),
+    "an end in full-width digits": lambda m, s: m.w.trusted.former.update({("SA", ACC): "２０２０-01-01T00:00:00Z"}),
+    "an end on a day that does not exist": lambda m, s: m.w.trusted.former.update({("SA", ACC): "2031-02-30T00:00:00Z"}),
+    "an end at an hour that does not exist": lambda m, s: m.w.trusted.former.update({("SA", ACC): "2031-01-01T99:99:99Z"}),
+    "a step-up on a day that does not exist": lambda m, s: setattr(
+        m.w.stepups, "verify", lambda ref, subject: "2030-02-30T00:00:00Z"),
     "an end that is no text": lambda m, s: m.w.trusted.former.update({("SA", ACC): 2 ** 40}),
 }
 

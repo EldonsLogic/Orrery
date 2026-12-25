@@ -165,7 +165,9 @@ def test_every_canary_company_must_be_done_also_with_first_pins():
 
 
 @pytest.mark.parametrize("read", ["ever_completed", "first_pins"])
-@pytest.mark.parametrize("answer", ["down", "no", 0, [], {"tenant-c1": None}, {"tenant-c1": "soon"}])
+@pytest.mark.parametrize("answer", ["down", "no", 0, [], {"tenant-c1": None}, {"tenant-c1": "soon"},
+                                    {"tenant-c1": "2030-03-17T19:99:00Z"}, {"tenant-c1": "2030-03-17T1٩:00:00Z"},
+                                    {"tenant-g1": "2030-02-30T00:00:00Z"}])
 def test_without_a_clear_answer_nothing_goes_on(read, answer):
     m = NewMarket()
     sid = m.canary()
@@ -253,6 +255,14 @@ def test_a_record_without_the_time_of_the_answer_does_not_count():
     sid = m.canary()
     m.w.store.schedules[sid]["moves"]["tenant-c1"].pop("landedAt")
     assert m.advance_at(sid, 4.5) == CLOSED
+
+
+def test_a_window_in_other_digits_makes_no_schedule():
+    """It would sort after every real time, and a first pin compares the window as it is stored."""
+    m = NewMarket()
+    windows = m.w.cohorts()
+    windows[1]["end"] = "٢٠٣٠" + windows[1]["end"][4:]
+    assert pu(m.w.create, cohorts=windows) == "PU-002"
 
 
 # --- a missed window ------------------------------------------------------------------------------------------------

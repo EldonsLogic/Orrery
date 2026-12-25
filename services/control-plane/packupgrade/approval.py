@@ -17,14 +17,25 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import datetime, timezone
 
 from packpublish.canon import canonical, digest
 
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # `\d` would take other digits too
 FOUNDER_ROLLBACK = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")  # the pin contract's `founderRollback`
 # move states a roll-back covers: every tenant whose pin may be on the target because of this schedule
 ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
+
+
+def moment(s):
+    """The UTC time that `s` names, or None when it is not exactly `YYYY-MM-DDTHH:MM:SSZ` in the digits 0 to 9, or names a
+    day or an hour that does not exist. Times are compared as this, never as text."""
+    try:
+        ok = isinstance(s, str) and TIME_RE.fullmatch(s)
+        return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if ok else None
+    except ValueError:
+        return None
 
 
 def derive_id(seed: str, tag: str) -> str:
@@ -55,9 +66,9 @@ def _given_before_leaving(a, market, *, stepups, trusted) -> bool:
     the signed list gives the end, and the verified time of the step-up is earlier. The dates in the schedule say nothing:
     the accountant did not sign them. A signer list that cannot name former accountants names none."""
     read = getattr(trusted, "former_accountant", None)
-    end = read(market, a["approvedBy"]) if read is not None else None
-    given = stepups.verify(a["stepUpRef"], a["approvedBy"]) if end is not None else None
-    return all(isinstance(t, str) and TIME_RE.match(t) for t in (given, end)) and given < end
+    end = moment(read(market, a["approvedBy"])) if read is not None else None
+    given = moment(stepups.verify(a["stepUpRef"], a["approvedBy"])) if end is not None else None
+    return given is not None and given < end
 
 
 def boundary_refusal(s, schedule_ref, *, stepups, trusted):

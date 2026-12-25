@@ -847,6 +847,9 @@
     },
     "logo": {
       "label": "Logo position",
+      "show": "Show the logo on documents",
+      "own": "Your documents use a logo of their own.",
+      "useBranding": "Use the logo from Branding instead",
       "start": "Start of the header",
       "center": "Centre of the header",
       "end": "End of the header"
@@ -901,33 +904,49 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
-      "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
-      "sample": "Sample buyer",
+      "note": "A standard tax invoice needs a valid VAT number of the buyer. Check an invoice here before you print it.",
+      "sample": "Made-up invoice",
+      "invoice": "Invoice number",
+      "invoiceHint": "As it is written on the invoice.",
       "run": "Check buyer VAT number",
-      "passed": "Check passed",
-      "failed": "Check failed",
+      "passed": "Ready to print",
+      "failed": "This invoice cannot be printed",
       "samples": {
-        "valid": "Sample buyer with a VAT number",
-        "missing": "Sample buyer without a VAT number",
-        "invalid": "Sample buyer with a rejected VAT number"
+        "valid": "Buyer with a VAT number",
+        "missing": "Buyer without a VAT number",
+        "invalid": "Buyer with a wrong VAT number"
       },
       "result": {
-        "ok": "The buyer VAT number check passed.",
+        "ok": "The buyer's VAT number is written correctly.",
+        "not_needed": "It is a simplified tax invoice, so the buyer does not need a VAT number.",
         "missing": "The buyer has no VAT number. Add it to the customer record, then check again.",
-        "invalid": "The buyer VAT number was rejected. Correct it on the customer record, then check again.",
-        "unavailable": "The check did not finish. Try again."
+        "invalid": "The buyer's VAT number is not written correctly. Compare it with the buyer's VAT certificate, correct it on the customer record, then check again.",
+        "type_unknown": "The invoice does not say whether it is a standard or a simplified tax invoice. Set the type on the invoice, then check again.",
+        "country_closed": "Tax invoices with your branding are not available for your company's country yet. Contact support and we will tell you what you can use today.",
+        "unavailable": "The check did not finish. Try again. If it happens again, contact support.",
+        "not_found": "There is no invoice with this number, or you may not open it. Check the number, or ask an administrator for access.",
+        "session": "Your sign-in has ended. Sign in again, then repeat the check.",
+        "wait": "Too many checks in a short time. Wait a minute, then check again."
       }
     },
-    "noAccess": {
-      "title": "Not available",
-      "body": "Only workspace administrators can change document templates."
+    "readOnly": {
+      "title": "You can look, but not change",
+      "body": "Only administrators can change document templates. Ask one of them if something should be different."
     },
     "save": "Save templates",
     "saving": "Saving",
     "saved": "Document templates saved.",
-    "errForbidden": "You do not have permission to change document templates.",
-    "errInvalid": "The settings were refused. Check the footer text.",
-    "errFailed": "Saving failed. Try again.",
+    "errors": {
+      "forbidden": "You do not have permission to change document templates. Ask an administrator. Nothing was saved.",
+      "conflict": "Somebody else saved new settings while you were editing, so yours were not saved. Load the newest version, then make your change again.",
+      "invalid": "The settings were refused and nothing was saved. Check the footer text: one line for each language, without special characters.",
+      "logo": "The logo for documents is no longer available, so nothing was saved. Use the logo from Branding instead, then save again.",
+      "logoType": "The logo for documents must be a PNG or JPEG of at most 2 MB, with sides from 64 to 4096 pixels. Nothing was saved. Use the logo from Branding instead, then save again.",
+      "session": "Your sign-in has ended. Sign in again, then open this page once more.",
+      "wait": "Too many changes in a short time. Nothing was saved. Wait a minute, then save again.",
+      "failed": "Saving did not finish. Your changes are still on this page. Try again."
+    },
+    "loadNewest": "Load the newest version",
     "loading": "Loading your saved templates.",
     "loadFailed": "Your saved templates could not be loaded, so saving is turned off to protect them. Reload the page to try again."
   },

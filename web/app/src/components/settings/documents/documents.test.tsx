@@ -5,11 +5,11 @@ import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../../../i18n';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
-import { fixtureSession, type SessionState } from '../../../lib/session';
+import { fixtureSession, type SessionClaims, type SessionState } from '../../../lib/session';
 import { SessionProvider } from '../../shell/SessionProvider';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
-import { BUYER_SAMPLES, DEFAULT_TEMPLATES, LOCKED_REGIONS, TEMPLATE_KINDS, checkBuyerVat, checkTemplate, createFakeDocumentTemplatesPort, toStored, type DocumentTemplatesPort } from '../../../settings/documents/port';
+import { BUYER_SAMPLES, BUYER_VAT_CODES, DEFAULT_TEMPLATES, LOCKED_REGIONS, SAVE_REFUSALS, TEMPLATE_KINDS, checkBuyerVat, checkTemplate, createFakeDocumentTemplatesPort, toStored, type DocumentTemplatesPort, type SaveResult } from '../../../settings/documents/port';
 import { DocumentTemplatesEditor, DocumentTemplatesScreen } from './DocumentTemplatesScreen';
 
 const ENGINE = new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i');
@@ -21,8 +21,9 @@ const wrap = (locale: 'ar' | 'en', node: React.ReactNode) =>
       </NextIntlClientProvider>
     </div>,
   );
+const opened = (settings = DEFAULT_TEMPLATES, mayChange = true) => ({ version: 0, mayChange, settings });
 const view = (locale: 'ar' | 'en', kind?: (typeof TEMPLATE_KINDS)[number], initial = DEFAULT_TEMPLATES) =>
-  wrap(locale, <DocumentTemplatesEditor port={createFakeDocumentTemplatesPort()} initial={initial} initialKind={kind} />);
+  wrap(locale, <DocumentTemplatesEditor port={createFakeDocumentTemplatesPort()} initial={opened(initial)} initialKind={kind} />);
 
 describe('document templates screen', () => {
   it.each(['ar', 'en'] as const)('lists the three templates, locked regions and a preview (%s)', (l) => {
@@ -92,7 +93,7 @@ describe('document templates colour use', () => {
 describe('document templates screen with a session', () => {
   const as = (tenantId: string, roles: string[]): SessionState =>
     fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, tenantId, roles } } : fixtureSession;
-  const mount = (session: SessionState, portFor: (id: string) => ReturnType<typeof createFakeDocumentTemplatesPort>) =>
+  const mount = (session: SessionState, portFor?: (claims: SessionClaims) => ReturnType<typeof createFakeDocumentTemplatesPort>) =>
     renderToString(
       <NextIntlClientProvider locale="en" messages={messages.en}>
         <SessionProvider initial={session}>
@@ -102,30 +103,26 @@ describe('document templates screen with a session', () => {
     );
   it('asks for a separate port per active workspace', () => {
     const asked: string[] = [];
-    const portFor = (id: string) => (asked.push(id), createFakeDocumentTemplatesPort());
+    const portFor = (claims: SessionClaims) => (asked.push(claims.tenantId), createFakeDocumentTemplatesPort());
     for (const tenantId of ['tenant-fixture-a', 'tenant-fixture-b']) mount(as(tenantId, ['owner']), portFor);
     expect(asked).toEqual(['tenant-fixture-a', 'tenant-fixture-b']);
   });
-  it('denies a non-administrator: no editor, no save, no port data requested for editing', () => {
-    const out = mount(as('tenant-fixture-a', ['sales_rep']), () => createFakeDocumentTemplatesPort());
-    expect(out).toContain(messages.en.documents.noAccess.title);
-    expect(out).toContain(messages.en.documents.noAccess.body);
-    expect(out).not.toContain(messages.en.documents.save);
-    expect(out).not.toContain('data-locked-region');
-  });
-  it('a denied caller gets no port at all, so nothing can be loaded or saved', () => {
-    const asked: string[] = [];
-    const spy = createFakeDocumentTemplatesPort();
-    const calls: string[] = [];
-    const guarded = { load: () => (calls.push('load'), spy.load()), save: (x: Parameters<typeof spy.save>[0]) => (calls.push('save'), spy.save(x)) };
-    mount(as('tenant-fixture-a', ['sales_rep']), (id) => (asked.push(id), guarded as never));
-    expect(asked).toEqual([]);
-    expect(calls).toEqual([]);
+  it('a person who may not change the settings reads them: every control is off and there is no save button', () => {
+    const t = messages.en.documents;
+    const footerText = { ar: 'شكرا لتعاملكم', en: 'Thank you for your business' };
+    const out = wrap('en', <DocumentTemplatesEditor port={createFakeDocumentTemplatesPort()} initial={opened({ ...DEFAULT_TEMPLATES, footerText }, false)} />);
+    expect(out).toContain(t.readOnly.title);
+    expect(out).toContain('Thank you for your business');
+    expect(out).not.toContain(`${t.save}</button>`);
+    const settings = out.slice(out.indexOf(`aria-label="${t.settings}"`), out.indexOf('documents-locked'));
+    const controls = settings.match(/<(input|select)[^>]*>/g)!;
+    expect(controls).toHaveLength(5);
+    for (const c of controls) expect(c).toContain('disabled');
   });
   it('an administrator gets the editor', () => {
     const out = mount(as('tenant-fixture-a', ['owner']), () => createFakeDocumentTemplatesPort());
     expect(out).toContain(messages.en.documents.locked.title);
-    expect(out).not.toContain(messages.en.documents.noAccess.title);
+    expect(out).not.toContain(messages.en.documents.readOnly.title);
   });
 });
 
@@ -147,29 +144,30 @@ describe('document templates access, port and controller', () => {
   });
   it('the fake port saves valid settings and refuses invalid ones', async () => {
     const port = createFakeDocumentTemplatesPort();
-    expect(await port.save(DEFAULT_TEMPLATES)).toEqual({ ok: true });
+    expect(await port.save(DEFAULT_TEMPLATES, 0)).toEqual({ ok: true, saved: { version: 1, mayChange: true, settings: DEFAULT_TEMPLATES } });
     expect(port.saved).toHaveLength(1);
     const bad = { ...DEFAULT_TEMPLATES, footerText: { ar: 'a', en: 'a'.repeat(500) } };
-    expect(await port.save(bad)).toEqual({ ok: false, code: 'invalid' });
+    expect(await port.save(bad, 1)).toEqual({ ok: false, code: 'invalid' });
   });
   it('edits the settings and saves them through the port', async () => {
     const port = createFakeDocumentTemplatesPort();
-    const c = createDocumentTemplatesController(port, DEFAULT_TEMPLATES);
+    const c = createDocumentTemplatesController(port, opened());
     c.attach();
     c.edit({ logoPosition: 'center', accentOnDocuments: true });
     expect(c.get().settings).toMatchObject({ logoPosition: 'center', accentOnDocuments: true });
     await c.save();
     expect(c.get().status).toBe('saved');
-    expect(port.saved[0]?.logoPosition).toBe('center');
+    expect(port.saved[0]?.documentHeader.logoPosition).toBe('center');
+    expect(c.get().version).toBe(1);
   });
   it('a result arriving after detach is dropped', async () => {
-    let done: (r: { ok: true }) => void = () => {};
-    const port = { ...createFakeDocumentTemplatesPort(), save: () => new Promise<{ ok: true }>((r) => (done = r)) };
-    const c = createDocumentTemplatesController(port, DEFAULT_TEMPLATES);
+    let done: (r: SaveResult) => void = () => {};
+    const port = { ...createFakeDocumentTemplatesPort(), save: () => new Promise<SaveResult>((r) => (done = r)) };
+    const c = createDocumentTemplatesController(port, opened());
     const off = c.attach();
     const p = c.save();
     off();
-    done({ ok: true });
+    done({ ok: true, saved: opened() });
     await p;
     expect(c.get().status).toBe('saving');
   });
@@ -186,15 +184,66 @@ describe('document templates access, port and controller', () => {
   });
 });
 
+describe('two people and one version', () => {
+  const start = () => {
+    const port = createFakeDocumentTemplatesPort();
+    const c = createDocumentTemplatesController(port, opened());
+    c.attach();
+    return { port, c };
+  };
+  it('a save from an older version is refused, keeps what was typed, and the newest version can be loaded', async () => {
+    const { port, c } = start();
+    await port.save({ ...DEFAULT_TEMPLATES, logoPosition: 'end' }, 0); // somebody else
+    c.edit({ logoPosition: 'center' });
+    await c.save();
+    expect(c.get()).toMatchObject({ status: 'conflict', version: 0, settings: { logoPosition: 'center' } });
+    expect(port.saved).toHaveLength(1);
+    c.reload();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(c.get()).toMatchObject({ status: 'idle', loaded: 'ready', version: 1, settings: { logoPosition: 'end' } });
+    c.edit({ logoPosition: 'center' });
+    await c.save();
+    expect(c.get()).toMatchObject({ status: 'saved', version: 2 });
+  });
+  it('typing during a save is kept and saved next, on the new version, and a second click sends nothing', async () => {
+    const { port, c } = start();
+    const first = c.save();
+    c.edit({ logoPosition: 'end' });
+    expect(c.get().status).toBe('saving');
+    await c.save();
+    await first;
+    expect(c.get()).toMatchObject({ status: 'idle', version: 1, settings: { logoPosition: 'end' } });
+    await c.save();
+    expect(port.saved.map((s) => s.documentHeader.logoPosition)).toEqual(['start', 'end']);
+  });
+  it('a save that breaks off says so', async () => {
+    const c = createDocumentTemplatesController({ ...createFakeDocumentTemplatesPort(), save: () => Promise.reject(new Error('down')) }, opened());
+    c.attach();
+    await c.save();
+    expect(c.get().status).toBe('failed');
+  });
+  it('a person who may not change the settings edits and saves nothing', async () => {
+    const port = createFakeDocumentTemplatesPort(undefined, false);
+    const c = createDocumentTemplatesController(port, null);
+    c.attach();
+    await new Promise((r) => setTimeout(r, 0));
+    c.edit({ logoPosition: 'end' });
+    await c.save();
+    expect(c.get()).toMatchObject({ loaded: 'ready', mayChange: false, status: 'idle', settings: { logoPosition: 'start' } });
+    expect(await port.save(DEFAULT_TEMPLATES, 0)).toEqual({ ok: false, code: 'forbidden' });
+    expect(port.saved).toEqual([]);
+  });
+});
+
 describe('stored shape and accent scope', () => {
   it('omits footerText when both languages are empty and keeps it when filled', async () => {
-    expect(toStored(DEFAULT_TEMPLATES)).toEqual({ logoPosition: 'start', accentOnDocuments: false });
-    expect('footerText' in toStored({ ...DEFAULT_TEMPLATES, logoPosition: 'center' })).toBe(false);
-    expect(toStored({ ...DEFAULT_TEMPLATES, footerText: { ar: 'مرحبا', en: 'Hello' } }).footerText).toEqual({ ar: 'مرحبا', en: 'Hello' });
+    const header = { showLogo: true, logoPosition: 'start', showAddress: true, accentOnDocuments: false };
+    expect(toStored(DEFAULT_TEMPLATES)).toEqual({ documentHeader: header, logoAssetId: null });
+    expect(toStored({ ...DEFAULT_TEMPLATES, footerText: { ar: 'مرحبا', en: 'Hello' } }).documentHeader.footerText).toEqual({ ar: 'مرحبا', en: 'Hello' });
     const port = createFakeDocumentTemplatesPort({ ...DEFAULT_TEMPLATES, footerText: { ar: 'مرحبا', en: 'Hello' } });
-    await port.save({ ...DEFAULT_TEMPLATES, logoPosition: 'end' });                 // footers cleared
-    expect('footerText' in port.saved[0]).toBe(false);
-    expect(await port.load()).toEqual({ ...DEFAULT_TEMPLATES, logoPosition: 'end' });
+    await port.save({ ...DEFAULT_TEMPLATES, logoPosition: 'end' }, 0);                 // footers cleared
+    expect('footerText' in port.saved[0]!.documentHeader).toBe(false);
+    expect((await port.load()).settings).toEqual({ ...DEFAULT_TEMPLATES, logoPosition: 'end' });
   });
   it('the accent never styles the locked lines of a tax invoice, only an eligible table header', () => {
     const on = { ...DEFAULT_TEMPLATES, accentOnDocuments: true };
@@ -226,7 +275,8 @@ describe('stored shape and accent scope', () => {
     expect(out).toContain(t.title);
     for (const s of BUYER_SAMPLES) expect(out).toContain(t.samples[s]);
     for (const k of ['quote', 'purchase_order'] as const) expect(view(l, k)).not.toContain(t.title);
-    for (const c of ['ok', 'missing', 'invalid', 'unavailable'] as const) expect(t.result[c].length).toBeGreaterThan(0);
+    expect(Object.keys(t.result).sort()).toEqual([...BUYER_VAT_CODES].sort());
+    expect(Object.keys(messages[l].documents.errors).sort()).toEqual([...SAVE_REFUSALS].sort());
     expect(out).not.toMatch(ENGINE);
   });
   // A tripwire, not proof: it catches the usual ways to read or test a number in these two files. The real guard is that the UI only maps a code from the port (fail-closed tests above).

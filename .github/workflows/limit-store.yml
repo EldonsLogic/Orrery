@@ -1,0 +1,102 @@
+name: Shared limit store
+
+# SEC-009 (ADR-0156): the Valkey adapter keeps every rate limit, so its contract runs against real servers and may not
+# skip silently: REQUIRE_LIMIT_STORE=1 turns a missing server or package into a failure. A workflow of its own, so no
+# other job waits for it. When the store or its tests changed, about 40 seconds of measurement follow, printed in the
+# summary.
+on:
+  # No path filter here, and no condition on the job: it reports on every pull request, so it can be a required check
+  # (ADR-0156). GitHub shows a job that a condition skipped as passed; here nothing decides whether the tests run. It is
+  # also the cheaper way: one job of about a minute, where a path filter needs two (one looks, one sums up) and GitHub
+  # counts every started minute of each.
+  pull_request:
+  push:
+    branches:
+      - main
+    paths:
+      - "services/operate/runtime/**"
+      - "services/operate/tests/runtime/**"
+      - "services/operate/requirements-limit-store.txt"
+      - ".github/workflows/limit-store.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: limit-store-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  limit-store:
+    name: Limit store on Valkey 9.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      valkey:
+        image: valkey/valkey:9.1.5@sha256:9ab374a75bc29ec827307db7fb922365ce1e0af211366a886cbf4cc1aa74d93b
+        env:
+          VALKEY_EXTRA_FLAGS: "--requirepass ci_throwaway_not_a_secret --maxmemory 64mb --maxmemory-policy noeviction"
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="valkey-cli -a ci_throwaway_not_a_secret ping"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=20
+      valkey-copy:
+        image: valkey/valkey:9.1.5@sha256:9ab374a75bc29ec827307db7fb922365ce1e0af211366a886cbf4cc1aa74d93b
+        env:
+          VALKEY_EXTRA_FLAGS: "--requirepass ci_throwaway_not_a_secret --maxmemory 64mb --maxmemory-policy noeviction"
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd="valkey-cli -a ci_throwaway_not_a_secret ping"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=20
+      valkey-split:
+        image: valkey/valkey:9.1.5@sha256:9ab374a75bc29ec827307db7fb922365ce1e0af211366a886cbf4cc1aa74d93b
+        env:
+          VALKEY_EXTRA_FLAGS: "--requirepass ci_throwaway_not_a_secret --maxmemory 64mb --maxmemory-policy noeviction --cluster-enabled yes"
+        ports:
+          - 6381:6379
+        options: >-
+          --health-cmd="valkey-cli -a ci_throwaway_not_a_secret ping"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2  # the merge commit and its parents, for the last step
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r services/blueprint/requirements.txt -r services/operate/requirements-limit-store.txt "pytest==9.2.0" "pydantic>=2"
+      - name: Where the servers are
+        run: |
+          {
+            echo "REQUIRE_LIMIT_STORE=1"
+            echo "LIMIT_STORE_PORT=6379"
+            echo "LIMIT_STORE_COPY_PORT=6380"
+            echo "LIMIT_STORE_SPLIT_PORT=6381"
+            echo "LIMIT_STORE_PEER=valkey"
+            echo "LIMIT_STORE_COPY_PEER=valkey-copy"
+            echo "LIMIT_STORE_CONTAINER=${{ job.services.valkey.id }}"
+          } >> "$GITHUB_ENV"
+      - name: Contract and adapter tests (none may skip)
+        run: python3 -m pytest services/operate/tests/runtime/test_valkeystore.py -q -rs --durations=5
+      - name: Measure (on a pull request only when the store or its tests changed, or when that is not known)
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- services/operate/runtime \
+              services/operate/tests/runtime services/operate/requirements-limit-store.txt .github/workflows/limit-store.yml; then
+            echo "Tests passed. Not measured: nothing here changes the store." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 services/operate/tests/runtime/measure_limit_store.py > "$RUNNER_TEMP/measured.md" || FAILED=1
+          cat "$RUNNER_TEMP/measured.md"
+          cat "$RUNNER_TEMP/measured.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "${FAILED:-0}"

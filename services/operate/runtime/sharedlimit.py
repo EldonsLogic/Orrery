@@ -6,8 +6,8 @@ answer cannot be true, this server decides alone with its share: every limit div
 rounded down, so all shares together stay within the limit. Hits admitted alone are owed to the store and handed
 over when it is back. A refusal the store gave holds until the time it named, so a flood of refused calls stays off
 the store, and one tenant can hold only a few of the calls in flight. A store that fails again and again is left alone
-for a moment, so an outage does not hold up every call. Callers see `RateLimiter.admit` and its refusals unchanged. No
-cache product is chosen here: a host supplies the `CounterStore`."""
+for a moment, so an outage does not hold up every call. Callers see `RateLimiter.admit` and its refusals unchanged. A
+host supplies the `CounterStore`; `valkeystore.py` is the one for Valkey (ADR-0156)."""
 from __future__ import annotations
 
 import hashlib
@@ -15,9 +15,11 @@ import hmac
 import json
 import logging
 import math
+import os
 import secrets
 import threading
 import time
+import weakref
 from concurrent.futures import Future
 from dataclasses import dataclass
 from itertools import groupby
@@ -62,6 +64,15 @@ class StoreReply:
     counts: tuple     # per window (hits in it now, seconds until a place is free or 0.0 when there is one)
 
 
+class StoreFault(Exception):
+    """Why an adapter has no answer. `reason` is one fixed word for the log, never an address, a key or the server's own
+    words. "busy": the call found no way to a store that may be fine."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 class CounterStore(Protocol):
     def take(self, windows: tuple, hit: str, owed: tuple, timeout_s: float) -> StoreReply:
         """One atomic step for all servers, on the store's own clock:
@@ -101,11 +112,29 @@ class _Answer:
     busy: bool = False                # there was no slot to ask with
 
 
+_COPIED = weakref.WeakSet()  # the limiters and their slots: what `_after_fork` starts again
+
+
+def _after_fork() -> None:
+    """A forked process gets the locks, slots and timers as they were at that moment, but not the threads that would give
+    them back. So it starts them again. The counts stay as they are: on the strict side."""
+    for one in list(_COPIED):
+        one._start()
+
+
+if hasattr(os, "register_at_fork"):  # a system without `fork` does not have it
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 class _Slots:
     """`STORE_WORKERS` store calls at once, at most `TENANT_WORKERS` of them for one tenant. A free slot goes to the
     waiting tenant that was served longest ago, so no number of busy tenants can keep another one out."""
 
     def __init__(self):
+        self._start()
+        _COPIED.add(self)
+
+    def _start(self) -> None:
         self._changed, self._turn = threading.Condition(), 0
         self._used: dict = {}      # tenant digest -> calls in flight
         self._waiting: dict = {}   # tenant digest -> calls that wait, in the order the tenants came
@@ -174,10 +203,14 @@ class SharedRateLimiter(RateLimiter):
         self._to_tidy: list = []           # the keys the sweep has still to look at
         self._whole_since = -math.inf      # this server's clock when the store's memory began, as last told
         self._logged = -math.inf
-        self._timer, self._closed = None, False
-        self._slots = _Slots()
+        self._closed, self._slots = False, _Slots()
         self._answered = -math.inf         # when the store last answered in time (`time.monotonic`, as all waiting)
         self._faults, self._rest_until = 0, 0.0  # calls in a row without an answer; no call before this time
+        self._start()
+        _COPIED.add(self)
+
+    def _start(self) -> None:
+        self._lock, self._timer = threading.Lock(), None
 
     def _key(self, rule, tenant_id: str, user_id: str) -> str:
         """`<tenant digest>.<counter digest>`: every key of one call starts with the same tenant digest, so a store
@@ -294,7 +327,7 @@ class SharedRateLimiter(RateLimiter):
                 return _Answer(reply, asked, owed)
             return self._no_answer("bad_answer", began)
         except Exception as exc:
-            return self._no_answer(type(exc).__name__, began)
+            return self._no_answer(exc.reason if isinstance(exc, StoreFault) else type(exc).__name__, began)
 
     def _leave_alone(self, now: float) -> bool:
         """True while the store rests. When that time is over, the first call tries it; the others go on without it
@@ -373,20 +406,17 @@ class SharedRateLimiter(RateLimiter):
                 self._owing.discard(x.key)
 
     def sync(self) -> bool:
-        """Hand the store what this server admitted alone, one call for each tenant. False while something is still
-        owed: the store does not answer, a tenant is busy or has more than one call takes. Runs by itself every
-        `sync_every_s` until nothing is owed."""
+        """Hand the store what this server admitted alone, one call for each tenant. A tenant without an answer is
+        passed over; when the store answers nobody it rests, and the others are passed over at once. False while
+        something is still owed. Runs by itself every `sync_every_s` until nothing is owed."""
         with self._lock:
             keys = list(self._owing)
         for _, of_tenant in groupby(sorted(keys), lambda key: key.split(".")[0]):
             mine = tuple(of_tenant)
             answer = self._ask(mine[0], (), "", lambda mine=mine: self._still_owed(mine))
-            if answer.busy:
-                continue
-            if answer.reply is None:
-                return False
-            with self._lock:
-                self._handed_over(answer.owed)
+            if answer.reply is not None:
+                with self._lock:
+                    self._handed_over(answer.owed)
         with self._lock:
             return not self._owing
 

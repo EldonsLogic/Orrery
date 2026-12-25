@@ -5,10 +5,14 @@
 ends, and gives it at least STOP_S seconds between SIGTERM and killing it.
 
 A stop: no further run starts, and the open one may finish within GRACE_S; then it is cut off, which is not held against
-its agent. A hang: one run is open for HUNG_AFTER_S, or nobody has asked for the time for as long, so the program is stuck
-in an agent or in something it asked. The watchdog says so and ends it, and the agents of every other company go on in
-the next process. The slot that hung does not run again (ADR-0167 item 5). What other runs of that tick had finished is
-handed over first, unless the program does not even end when it is told to."""
+its agent. The runs of that tick that had finished are handed over before the program ends. What is not handed over
+LAST_S before CUT_S is over is lost: it is audited as `agent.run_failed` with the detail `interrupted`, and its owner is
+told that the run did not finish. Only when even that audit hangs is nothing written.
+
+A hang: one run is open for HUNG_AFTER_S, or nobody has asked for the time for as long, so the program is stuck in an
+agent or in something it asked. The watchdog says so and ends it in the same way, with HUNG_CUT_S for what had finished,
+and the agents of every other company go on in the next process. The slot that hung does not run again (ADR-0167 item 5).
+A program that does not end when it is told to is ended here, and then nothing more is written."""
 from __future__ import annotations
 
 import faulthandler
@@ -25,11 +29,13 @@ from .steady_clock import SteadyClock
 log = logging.getLogger("schedule")
 EVERY_S = 15.0                          # between two ticks; the shortest cadence is 300 s
 GRACE_S, CUT_S = 6.0, 2.0               # for the open run after a stop; then for what is left to do once it is cut off
+LAST_S = 0.5                            # of these: to audit what could not be handed over
 STOP_S = GRACE_S + CUT_S + 1.0          # inside the 10 s that a container gets by default
 HUNG_AFTER_S = MAX_RUN_S + LOST_AFTER_S / 5      # a run may take its whole time and be settled
 HUNG_CUT_S = 30.0                       # as CUT_S, after a hang: no supervisor is waiting then
 TROUBLE_AFTER = 4                       # ticks in a row that could not start: a minute
 HUNG = 75                               # exit code: temporary, start me again
+NO_STORE = 78                           # exit code: set up wrongly, starting again does not help
 
 
 class Runner:
@@ -110,16 +116,19 @@ class Runner:
                 break
             if self._stop_at is not None and now - self._stop_at > self._grace:
                 break
-        self._cut = True
+        self._cut, cut_s = True, self._hung_cut_s if self._code == HUNG else self._cut_s
         if self._code == HUNG:
             telling = threading.Thread(target=self._tell_hung, args=(runs,), daemon=True)
             telling.start()
             telling.join(self._cut_s)       # alerting may hang as well
-        if not over.is_set():               # afterwards the old handlers are back
-            signal.pthread_kill(main, signal.SIGTERM)
-        if not over.wait(self._hung_cut_s if self._code == HUNG else self._cut_s):
-            log.error("the program did not end when it was told to; it ends here")
-            os._exit(HUNG)
+        last = min(LAST_S, cut_s / 2)
+        for left in (cut_s - last, last):   # the first signal ends the open run, the second what is still handed over
+            if not over.is_set():           # afterwards the old handlers are back
+                signal.pthread_kill(main, signal.SIGTERM)
+            if over.wait(left):
+                return
+        log.error("the program did not end when it was told to; it ends here")
+        os._exit(HUNG)
 
     def _tell_hung(self, runs: tuple) -> None:
         for company, schedule in runs or ((None, None),):
@@ -136,4 +145,9 @@ class Runner:
 
 def main(build, on_alert=None, **times) -> int:
     clock = SteadyClock()
-    return Runner(build(clock=clock, on_alert=on_alert), clock, on_alert, **times).run()
+    host = build(clock=clock, on_alert=on_alert)
+    runner = Runner(host, clock, on_alert, **times)
+    if getattr(host, "lasting", None) is not True:                # it would forget every schedule and all that was spent
+        runner._alert("store_does_not_last")
+        return NO_STORE
+    return runner.run()

@@ -143,6 +143,11 @@ class PilotHost:
         """Why the last tick could not start at all, for the process that calls it (`runtime/runner.py`)."""
         return self._trouble
 
+    @property
+    def lasting(self) -> bool:
+        """Whether its schedules outlive the process: `runtime/runner.py` takes no host without."""
+        return self._scheduler.lasting
+
     def announce_stop(self) -> None:
         self._scheduler.announce_stop()
 

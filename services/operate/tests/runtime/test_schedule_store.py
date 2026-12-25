@@ -483,6 +483,7 @@ def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
     "UPDATE open_run SET slot='x' WHERE schedule_id=?", "UPDATE open_run SET owner_id='u_2' WHERE schedule_id=?",
     "DELETE FROM schedule WHERE id=?", "UPDATE schedule SET tools='{' WHERE id=?"])
 def test_a_lost_run_that_cannot_be_read_stays_open_and_closes_its_own_company_only(path, sql):
+    """Its hold alone stops the owner alone, who has both schedules here."""
     s, clock, _ = worker(path)
     sch, second = s.create(OWNER, **ROOM), s.create(OWNER, **ROOM)
     s.create(OTHER, **ROOM)
@@ -535,6 +536,47 @@ def test_an_owner_whose_budget_cannot_be_read_runs_nothing_and_the_others_of_the
     s.tick(digest_agent)
     assert len(refusals(events)) == 2 and alerts == [("store_damaged", "t_acme", sch.id)]
     refused("platform_unavailable", s.period_spent if "window" in sql else s.period_held, OWNER, sch.id)
+
+
+@pytest.mark.parametrize("roles,told", [(None, "roles_unavailable"), (("hr",), "owner_permission_lost")])
+def test_a_refusal_is_in_the_audit_also_when_the_spend_cannot_be_read(path, roles, told):
+    """The figure is left out, the refusal is not; and we hear of the damaged amount."""
+    alerts, found = [], {"u_1": ("sales",)}
+
+    def roles_of(tenant_id, user_id):
+        return found[user_id] or 1 / 0
+    s, clock, events = worker(path, roles_of=roles_of, on_alert=lambda *a: alerts.append(a))
+    sch = s.create(OWNER, **ROOM)
+    damage(path, "UPDATE owner_window SET window_s='x' WHERE tenant_id='t_acme'")
+    found["u_1"] = roles
+    for clock.t in (1000, 1000 + DAY):
+        s.tick(digest_agent)
+    said = [(e["data"]["code"], "spent" in e["data"]) for e in events if e["type"] == "agent.run_refused"]
+    assert said == [(told, False)] * (2 if roles is None else 1), "a lost role pauses the agent, so it has one slot"
+    assert alerts == [("store_damaged", "t_acme", sch.id)]
+    match_the_registry(events)
+
+
+def test_a_hold_that_cannot_be_read_stops_its_owner_only_also_when_its_run_is_overdue(path):
+    alerts = []
+    s, clock, events = worker(path, on_alert=lambda *a: alerts.append(a))
+    mine, _ = s.create(OWNER, **ROOM), s.create(OWNER, **ROOM)
+    s.create(S.Principal("t_acme", "u_2", ("sales",)), **ROOM)
+    with s._store.tx() as db:
+        db.open_run(mine, "srun_gone", 0, 500)                        # its worker is gone, and its time is over
+    damage(path, "UPDATE open_run SET held='x' WHERE tenant_id='t_acme'")
+    clock.t = 1000
+    ends = sorted((r.outcome, r.code) for r in s.tick(digest_agent))
+    assert ends == [("completed", ""), *[("refused", "platform_unavailable")] * 2]
+    clock.t = 1015
+    assert s.tick(digest_agent) == [] and len(refusals(events)) == 2, "once for each slot, also for the schedule of the run"
+    assert len(alerts) == 1 and rows(s, "SELECT run_id FROM open_run") == [("srun_gone",)], "nothing is guessed"
+    damage(path, "UPDATE open_run SET held=2000 WHERE tenant_id='t_acme'")
+    clock.t = 1030
+    s.tick(digest_agent)
+    assert [e["data"]["detail"] for e in events if e["type"] == "agent.run_failed"] == ["lost"]
+    clock.t = 1000 + DAY
+    assert [r.outcome for r in s.tick(digest_agent)] == ["completed"] * 3, "once a person has repaired the row"
 
 
 @pytest.mark.parametrize("value", ["backward='{'", "backward='5'", "backward='[\"x\"]'", "last='x'"])
@@ -815,7 +857,7 @@ def test_the_same_ids_in_two_companies_are_two_schedules_two_runs_and_two_budget
         assert [db.spent(t, "u_1", 1000) for t in ("t_acme", "t_beta")] == [0, 70]
         assert [db.window(t, "u_1") for t in ("t_acme", "t_beta")] == [7 * DAY, 3 * DAY]
         assert [(k.last_slot, k.fails) for k in (db.get(t, sch.id) for t in ("t_acme", "t_beta"))] == [(3, 1), (4, 2)]
-        assert db.is_open(sch) and not db.is_open(twin)
+        assert db.open_of(sch) and not db.open_of(twin)
         db.spend_not_after("t_acme", "u_1", 10)
         assert db.c.execute("SELECT at FROM spend").fetchall() == [(900,)]
         assert [len(db.of_owner(t, "u_1")) for t in ("t_acme", "t_beta", "t_none")] == [1, 1, 0]

@@ -102,7 +102,10 @@ MIGRATIONS = (                                                    # forward only
      # when the owner was last told of each way a run can end: {reason: time}
      "ALTER TABLE schedule ADD COLUMN told TEXT NOT NULL DEFAULT '{}'"),
     # its last runs in a row that ended with their process
-    ("ALTER TABLE schedule ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",),
+    ("ALTER TABLE schedule ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",
+     # its last run with a model call whose cost could not be read, and how many costs that run must have in the feed
+     "ALTER TABLE schedule ADD COLUMN owed_run TEXT",
+     "ALTER TABLE schedule ADD COLUMN owed_events INTEGER NOT NULL DEFAULT 0"),
 )
 _NOTICE = ("n.notice_id, n.tenant_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, s.agent_role, n.drafts, "
            "n.owner_told, n.attempts, n.alerted FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
@@ -136,6 +139,10 @@ class ScheduleStore:
         store._shared = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         store._migrate(True)
         return store
+
+    @property
+    def lasting(self) -> bool:
+        return self._path is not None
 
     @contextmanager
     def tx(self, write: bool = True, *, any_format: bool = False):
@@ -251,6 +258,16 @@ class Tx:
         return self.c.execute("SELECT interrupted FROM schedule WHERE tenant_id=? AND id=?",
                               (sch.tenant_id, sch.id)).fetchone()[0]
 
+    def owed(self, sch: Schedule) -> tuple | None:
+        """(run id, costs it must have in the feed) of the run whose cost could not be read, unchecked."""
+        found = self.c.execute("SELECT owed_run, owed_events FROM schedule WHERE tenant_id=? AND id=?",
+                               (sch.tenant_id, sch.id)).fetchone()
+        return found if found is not None and found[0] is not None else None
+
+    def set_owed(self, sch: Schedule, owed: tuple | None) -> None:
+        self.c.execute("UPDATE schedule SET owed_run=?, owed_events=? WHERE tenant_id=? AND id=?",
+                       (*(owed or (None, 0)), sch.tenant_id, sch.id))
+
     def set_fails(self, sch: Schedule, count: int) -> None:
         self.c.execute("UPDATE schedule SET fails=? WHERE tenant_id=? AND id=?", (count, sch.tenant_id, sch.id))
 
@@ -281,9 +298,10 @@ class Tx:
         self.c.execute("UPDATE spend SET at=? WHERE tenant_id=? AND owner_id=? AND at>?", (now, tenant_id, owner_id, now))
 
     # -- runs ---------------------------------------------------------------------------------------------------------
-    def is_open(self, sch: Schedule) -> bool:
-        return self.c.execute("SELECT 1 FROM open_run WHERE tenant_id=? AND schedule_id=?",
-                              (sch.tenant_id, sch.id)).fetchone() is not None
+    def open_of(self, sch: Schedule) -> tuple | None:
+        """(run id, until) of its open run, unchecked."""
+        return self.c.execute("SELECT run_id, until FROM open_run WHERE tenant_id=? AND schedule_id=?",
+                              (sch.tenant_id, sch.id)).fetchone()
 
     def open_run(self, sch: Schedule, run_id: str, slot: int, until: float) -> None:
         """Holds the run's cap. `until`: when a run nobody has settled counts as lost."""
@@ -420,7 +438,7 @@ class Tx:
     def take_lost(self, now: float, grace: float, mine) -> tuple:
         """Runs whose worker is gone: nobody settled them by `until`. Each costs its whole hold, dated at its deadline,
         and stays open until its end is audited (`forget_run`); a worker that stops before that leaves it to the next
-        one, `grace` seconds later. Second: {(company, schedule id)} of runs that cannot be read. Nothing is guessed about
+        one, `grace` seconds later. Second: {(company, schedule id)} of runs that cannot be read, their hold apart. Nothing is guessed about
         them, and they stay open."""
         found = self.c.execute("SELECT tenant_id, run_id, schedule_id, owner_id, version, slot, held, until FROM open_run "
                                "WHERE until<? ORDER BY rowid /* ALL_TENANTS */", (now,)).fetchall()
@@ -432,8 +450,10 @@ class Tx:
                 kept = self.get(tenant_id, schedule_id)
             except DamagedRow:
                 kept = None
-            if kept is None or kept.sch.owner_id != owner_id or any(type(v) is not int for v in (version, slot, held)):
+            if kept is None or kept.sch.owner_id != owner_id or any(type(v) is not int for v in (version, slot)):
                 damaged.add((tenant_id, schedule_id))
+                continue
+            if type(held) is not int:                             # an amount: it stops its owner only, see `held`
                 continue
             if held:
                 self._book(tenant_id, owner_id, run_id, until - grace, held)

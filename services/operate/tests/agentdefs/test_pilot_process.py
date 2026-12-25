@@ -10,6 +10,7 @@ import pytest
 from pilot_world import A, B, WHO, WHO_B
 from runtime import runner as R
 from runtime.schedule import Principal
+from runtime.schedule_store import ScheduleStore
 from test_pilot_host import items, last, world  # noqa: F401  (world is a fixture)
 
 WAIT = 10
@@ -60,6 +61,13 @@ def test_the_process_runs_the_host_and_its_drafts_are_in_the_inbox(world):
     a, b = world.pilot(), world.pilot(WHO_B)
     assert run(world.host, 3) == (0, [])
     assert len(items(world, a)) == 4 and world.tools_asked(B) and last(world, b, WHO_B)["drafts"] == 1
+
+
+def test_the_process_takes_the_host_only_with_a_store_that_lasts(world, tmp_path):
+    told = []
+    assert world.host.lasting is False and R.main(lambda **_: world.host, lambda *a: told.append(a[0])) == R.NO_STORE
+    ScheduleStore.create(tmp_path / "s.db")
+    assert told == ["store_does_not_last"] and world.another_host(store=ScheduleStore(tmp_path / "s.db")).lasting is True
 
 
 def test_at_a_stop_the_open_run_of_the_host_finishes_and_the_next_one_waits(world):

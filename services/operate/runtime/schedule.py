@@ -21,7 +21,8 @@ tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
 at the full hold when the cost cannot be attributed. While that cost cannot be read, no model is called and an agent that
-needs one does not run (Q-599). Any error fails closed. Every change, refusal and run is audited.
+needs one does not run; after a call whose cost never appeared, not before it does or a person starts the agent (Q-599).
+Any error fails closed. Every change, refusal and run is audited.
 State: everything that must outlive a run is in the store (`schedule_store`), which several workers may share. A slot is
 claimed, its cap held and its run opened in one transaction, so it runs once; a run that nobody settled in time costs its
 whole hold. Nothing outside is asked inside a transaction: owner, tools and classes are looked up before it, the audit
@@ -226,12 +227,13 @@ class _Meter:
     hang is asked (the port, the audit, the switch, the clock, what the agent hands over). It lets its own thread in
     again: Python may drop an object of the agent there, and the `__del__` of that object may take a step."""
 
-    def __init__(self, port, sch: Schedule, run_id: str, times: _TickTime, began, gate: RunGate):
+    def __init__(self, port, sch: Schedule, run_id: str, times: _TickTime, began, gate: RunGate, owed: tuple | None = None):
         self._port, self._sch, self._run_id, self._times = port, sch, run_id, times
         self.deadline, self._gate = began + MAX_RUN_S, gate
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
         self.over: str | None = None                              # the code of the first wrong time
         self.blind = False                                        # the cost of a model call cannot be read: final too
+        self.owed, self._read, self._unread = owed, 0, 0          # see `_still_owed`; costs of this run, read and not
         self._told: dict = {}                                     # id of a step's refusal -> (weak ref, code, detail)
         self._door, self._closed, self._out = threading.RLock(), False, 0    # `_out`: model calls that have not ended
         self.interrupted = False                                  # set by the Ctrl-C handler, which may take no lock
@@ -289,8 +291,8 @@ class _Meter:
     def complete(self, request: dict) -> dict:
         request = _mask_blocks(_plain(dict(request, thread_tainted=True)))   # unreadable: the agent's own failure
         self.check_step()                                         # after it: reading the request may take long (D-6)
-        before, charged = self._seen(), True
-        self.blind = self.blind or before is None                 # then no call goes out, and nothing is owed for it
+        before, charged, answered = self._seen(), True, False
+        self.blind = self.blind or before is None or self._still_owed()      # then no call goes out
         self._refuse_if_blind()
         with self._door:
             self._refuse_if_over()
@@ -298,6 +300,8 @@ class _Meter:
             self._out += 1
         try:
             reply = copy.deepcopy(self._port.complete(request))
+            answered = True                                       # an answer given before is not charged again (model-call 2.1)
+            charged = not (isinstance(reply, dict) and reply.get("replayed") is True)
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
             used_up = exc.code != "budget_refused" or exc.reason == "exceeded"      # else the budget could not be read
@@ -305,7 +309,7 @@ class _Meter:
         except Exception as exc:                                  # the port failed, not the schedule
             raise self.refuse("platform_unavailable") from exc
         finally:
-            self._attribute(before, charged)
+            self._attribute(before, charged, answered)
             with self._door:
                 self._out -= 1                                    # only now: its cost is booked
         self.check_step()                                         # stopped during the call: the reply is not handed over
@@ -337,21 +341,44 @@ class _Meter:
         except Exception:
             return None
 
-    def _attribute(self, before, charged: bool) -> None:
-        """Only meter.ai_usage events of this tenant and run, new since the call began, with an int cost >= 0. A cost that
-        cannot be read settles at the full hold (F1, F6), and the run gets no answer and no further step."""
+    def _usage(self, run_id: str, since: int = 0) -> tuple:
+        """(the meter.ai_usage events of this tenant and that run, their costs)."""
+        new = [e for e in self._port.events[since:] if isinstance(e, dict) and e.get("type") == "meter.ai_usage"
+               and e.get("tenant_id") == self._sch.tenant_id and e.get("correlation_id") == run_id]
+        return new, [e["data"]["cost_micro_usd"] for e in new]
+
+    def _still_owed(self) -> bool:
+        """An earlier run of this agent made a call whose cost never appeared, and it has not appeared since: a feed that
+        can be read and stays silent is found out by a paid call only, so there is one, and not one in every slot."""
+        if self.owed is None:
+            return False
         try:
-            new = [e for e in self._port.events[before:] if isinstance(e, dict) and e.get("type") == "meter.ai_usage"
-                   and e.get("tenant_id") == self._sch.tenant_id and e.get("correlation_id") == self._run_id]
-            costs = [e["data"]["cost_micro_usd"] for e in new]
+            run_id, needed = self.owed
+            costs = self._usage(run_id)[1]
+            if len(costs) >= needed and all(_int(c, 0, MAX_CAP) for c in costs):
+                self.owed = None
         except Exception:
-            self.unattributed = self.blind = True
-            return
-        if any(not _int(c, 0, MAX_CAP) for c in costs) or (charged and not costs):
-            self.unattributed = self.blind = True
-        cost = sum(c for c in costs if _int(c, 0, MAX_CAP))
+            log.error("schedule %s: a cost that is still owed could not be looked for", self._sch.id)
+        return self.owed is not None
+
+    def _attribute(self, before, charged: bool, answered: bool) -> None:
+        """Only events that are new since the call began, with an int cost >= 0. A cost that is not known settles at the
+        full hold (F1, F6). When the feed has no good cost for an answer, that cost cannot be read: the run gets no answer
+        and no further step. A port that failed says nothing about the feed."""
+        try:
+            (new, costs), broken = self._usage(self._run_id, before), False
+        except Exception:
+            new, costs, broken = [], [], True
+        good = [c for c in costs if _int(c, 0, MAX_CAP)]
+        owes = len(good) < len(costs) or charged and answered and not costs
         with self._door:                                          # calls of several threads may end at once
-            self.cost += cost
+            self.cost += sum(good)
+            self._read += len(good)
+            self.unattributed = self.unattributed or broken or owes or charged and not costs
+            self.blind = self.blind or owes
+            if owes:
+                self._unread += 1
+                self.owed = self._run_id, self._read + self._unread
         if new and isinstance(new[-1].get("trace"), dict):
             self.last_trace = {k: v for k, v in new[-1]["trace"].items() if k in ("model_id", "prompt_version")}
 
@@ -453,6 +480,11 @@ class Scheduler:
             log.error("the schedule store cannot be used: %s", exc)
             raise ScheduleRefused("platform_unavailable", DAMAGED if isinstance(exc, DamagedRow) else "") from exc
 
+    @property
+    def lasting(self) -> bool:
+        """Whether what it remembers outlives this process."""
+        return self._store.lasting
+
     def open_runs(self) -> tuple:
         """(tenant, schedule id) of the runs open in this process, for the host's watchdog."""
         return tuple((tenant_id, sid) for (tenant_id, _), sid in self._mine.copy().items())
@@ -487,6 +519,7 @@ class Scheduler:
                     db.set_window(*_owner(sch), max(db.window(*_owner(sch)) or 0, sch.period_s))
                 if type_ == "agent.schedule_resumed":
                     db.set_fails(sch, 0)
+                    db.set_owed(sch, None)                        # a person starts it again: one more call may go out
         except ScheduleRefused as exc:
             self._refused_change(who, sid, exc)
             raise
@@ -740,28 +773,46 @@ class Scheduler:
                                 exc.code if isinstance(exc, ScheduleRefused) else "run_failed", tenant_id=sch.tenant_id)
             if rec is not None:
                 out.append(rec)
-        if cut is None:
-            self._still_here(out, times)
-            self._send_notices(now)
-        for i, rec in enumerate(out):
-            if rec.drafts:
-                out[i] = self._last_look(rec, times, *begun[rec.run_id])
-        ready, off = [i for i, rec in enumerate(out) if rec.drafts], {}
-        try:                                                      # one look for all: a change came before it or waits
-            if ready:
-                with self._tx() as db:
-                    off = {i: "schedule_changed" for i in ready if self._changed(db, begun[out[i].run_id][0])}
-        except ScheduleRefused as exc:
-            off = dict.fromkeys(ready, exc.code)
-        for i, code in off.items():
-            out[i] = self._withhold(out[i], *begun[out[i].run_id][:2], code)
-        for rec in out:
-            self._end(rec, hand_over)
+        at = -1                                                   # the place in `out` of the run that is handed over
+        try:
+            if cut is None:
+                self._still_here(out, times)
+                self._send_notices(now)
+            for i, rec in enumerate(out):
+                if rec.drafts:
+                    out[i] = self._last_look(rec, times, *begun[rec.run_id])
+            ready, off = [i for i, rec in enumerate(out) if rec.drafts], {}
+            try:                                                  # one look for all: a change came before it or waits
+                if ready:
+                    with self._tx() as db:
+                        off = {i: "schedule_changed" for i in ready if self._changed(db, begun[out[i].run_id][0])}
+            except ScheduleRefused as exc:
+                off = dict.fromkeys(ready, exc.code)
+            for i, code in off.items():
+                out[i] = self._withhold(out[i], *begun[out[i].run_id][:2], code)
+            for at, rec in enumerate(out):
+                self._end(rec, hand_over)
+        except HARD_STOP:
+            self._left_behind(out, begun, at)
+            raise
         if cut is not None:                                       # the notices are kept, and another process sends them
             raise cut
         self._send_notices(now)
         self._hold_back(now)
         return out
+
+    def _left_behind(self, out: list, begun: dict, at: int) -> None:
+        """A stop ended the tick before every finished run was handed over. Their drafts are lost, and the audit says so;
+        of the one that was being handed over nobody knows here whether the host kept them, so it gives no number."""
+        for i, rec in enumerate(out):
+            if rec.drafts and i > at:
+                self._withhold(rec, *begun[rec.run_id][:2], "run_failed", "interrupted")
+            elif rec.drafts and i == at:
+                try:
+                    self._audit("agent.run_failed", begun[rec.run_id][0], None, begun[rec.run_id][1], run_id=rec.run_id,
+                                slot=rec.slot, code="run_failed", detail="interrupted")
+                except ScheduleRefused:
+                    log.error("run %s was cut off while it was handed over, and that was not audited", rec.run_id)
 
     def _end(self, rec: RunRecord, hand_over) -> None:
         """Hands a run over and queues what its owner is told."""
@@ -842,6 +893,12 @@ class Scheduler:
                 self._not_audited.discard((tenant_id, sid))
             except ScheduleRefused:
                 log.error("a damaged row was not audited; the next tick tries again")
+
+    def _tell_unread(self, sch: Schedule) -> None:
+        """An amount of this owner cannot be read: we are told once, until it can be read again."""
+        if _owner(sch) not in self._unread and all(tenant_id != sch.tenant_id for tenant_id, _ in self._damaged):
+            self._unread.add(_owner(sch))
+            self._alert("store_damaged", sch.tenant_id, sch.id)
 
     def _tell_lost(self, lost: list) -> None:
         """A run that nobody settled, because its worker stopped in the middle: its hold is booked as spent, its slot
@@ -1010,8 +1067,10 @@ class Scheduler:
         cur, slot = self._due(db.get(sch.tenant_id, sch.id), times.start)
         if cur != sch:                                            # taken by another worker, or edited: then due next tick
             return None
-        if stop is None and db.is_open(sch):
-            return slot, "overlap", None
+        if stop is None and (run := db.open_of(sch)) is not None:
+            if (sch.tenant_id, run[0]) in self._mine or type(run[1]) in (int, float) and run[1] >= times.start:
+                return slot, "overlap", None
+            refusal = refusal or ("platform_unavailable", DAMAGED)       # overdue, and this tick could not take it for lost
         why, began = stop or refusal, None                        # a stopped slot is claimed, so it is dropped (ALP-025)
         if why is None and db.spent(*_owner(sch), times.start) + db.held(*_owner(sch)) + sch.run_cap > sch.period_cap:
             why = "budget_exhausted"
@@ -1145,18 +1204,16 @@ class Scheduler:
         try:
             with self._tx() as db:
                 claimed = self._claim(db, sch, times, stop, refusal)
-            self._unread.discard(_owner(sch))
         except ScheduleRefused as exc:
             if exc.detail != DAMAGED:
                 raise
             with self._tx() as db:                                # an amount of this owner: the slot is refused, and audited
                 claimed = self._claim(db, sch, times, stop, (exc.code, DAMAGED))
-            if _owner(sch) not in self._unread:
-                self._unread.add(_owner(sch))
-                self._alert("store_damaged", sch.tenant_id, sid)
         if claimed is None:
             return None
         slot, why, began = claimed
+        if why is None or why == "budget_exhausted":              # then the amounts of the owner were read
+            self._unread.discard(_owner(sch))
         run_id = _run_id(sch, slot)
         if why is not None:
             why, extra = why if isinstance(why, tuple) else (why, {})
@@ -1166,13 +1223,20 @@ class Scheduler:
             kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
             if why == "budget_exhausted":
                 extra["budget_kind"] = "period"                                      # registry field name
-            if stop is None and extra.get("detail") != DAMAGED:                      # else it is not about a budget
-                with self._tx(write=False) as db:
-                    extra |= {"scope": "period", "spent": db.spent(*_owner(sch), now)}
+            damaged = extra.get("detail") == DAMAGED
+            if stop is None and not damaged:                                         # else it is not about a budget
+                extra["scope"] = "period"
+                try:
+                    with self._tx(write=False) as db:
+                        extra["spent"] = db.spent(*_owner(sch), now)
+                except ScheduleRefused as exc:                                       # the refusal is told without it
+                    damaged = exc.detail == DAMAGED
+            if damaged:
+                self._tell_unread(sch)
             self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
             return RunRecord(run_id, sid, slot, "refused", why, extra.get("detail", ""), tenant_id=sch.tenant_id)
         self._mine[(sch.tenant_id, run_id)] = sid
-        meter, drafts, cost, desk, rec, stopped = None, [], 0, None, None, False
+        meter, owed, drafts, cost, desk, rec, stopped = None, None, [], 0, None, None, False
         kinds = self._own_drafts or frozenset(sch.tools)
         try:
             self._check_tools(sch)
@@ -1198,7 +1262,9 @@ class Scheduler:
                 raise ScheduleRefused("tenant_mismatch")
             if "tenant" not in tuple(getattr(port, "layers", ())) or "run" not in tuple(getattr(port, "layers", ())):
                 raise ScheduleRefused("tenant_budget_missing")
-            meter = _Meter(port, sch, run_id, times, began, gate)
+            with self._tx(write=False) as db:
+                owed = db.owed(sch)
+            meter = _Meter(port, sch, run_id, times, began, gate, owed)
             begun[run_id] = sch, meter, gate
             desk = self._open_reads(principal)
             meter.check_step()                                    # switched off meanwhile: the run never starts
@@ -1271,7 +1337,7 @@ class Scheduler:
                 cost = meter.settled()
             at, stop = self._settled_at(times, meter)
             missed = self._settle(sch, run_id, at, max(0, cost), good=rec is not None and rec.outcome == "completed",
-                                  interrupted=stopped or stop is not None)
+                                  interrupted=stopped or stop is not None, owed=(owed, meter.owed) if meter else (None, None))
             if desk is not None:
                 try:
                     desk.close()
@@ -1283,7 +1349,7 @@ class Scheduler:
             return self._withhold(rec, sch, meter, missed)
         return rec
 
-    def _settle(self, sch: Schedule, run_id: str, at, cost: int, good: bool, interrupted: bool) -> str | None:
+    def _settle(self, sch: Schedule, run_id: str, at, cost: int, good: bool, interrupted: bool, owed: tuple) -> str | None:
         """The run's hold becomes its cost, once. When that cannot be written the hold stays and is booked as spent later,
         like that of a run whose worker is gone; the run then hands over nothing. Returns why, or None."""
         try:
@@ -1293,8 +1359,12 @@ class Scheduler:
                     db.add_notice(self._end_notice(sch, run_id, "run_failed"), at + MAX_RUN_S + LOST_AFTER_S)
                 if good and ours:
                     db.set_fails(sch, 0)
+                if owed[1] != owed[0]:                            # (before, now): the run whose cost never appeared
+                    db.set_owed(sch, owed[1])
                 in_a_row = db.count_interrupted(sch, interrupted) if ours else 0
             self._alert_interrupted(sch, in_a_row)
+            if owed[1] not in (None, owed[0]):
+                self._alert(NO_COST[1], sch.tenant_id, sch.id)
             return None if ours else "run_timeout"                # given up as lost: its time was over long ago
         except ScheduleRefused as exc:
             log.error("run %s was not settled: its whole hold counts", run_id)

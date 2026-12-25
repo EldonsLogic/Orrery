@@ -102,6 +102,17 @@ def test_at_a_stop_a_run_that_takes_too_long_is_cut_off_and_settled(start, store
     assert in_flight(s) == set() and rows(s, "SELECT max(fails) FROM schedule") == [(0,)], "not held against the agent"
 
 
+@pytest.mark.parametrize("what,first", [("works", ("keeps", "t_acme")), ("hangs after another one", ("agent", "t_beta"))])
+def test_finished_drafts_that_a_stop_leaves_behind_are_in_the_audit(start, what, first):
+    """Keeping them takes too long for the time a stop has: when it comes meanwhile, and when it cuts off a run first."""
+    p = start(what, 0.3, 660, "works", 60)
+    p.until(*first)
+    p.p.send_signal(signal.SIGTERM)
+    assert p.end() == 0 and p.told("run") == [], "it ends in order, and nobody has to end it"
+    cut = [tenant for kind, tenant, detail in p.told("event") if (kind, detail) == ("agent.run_failed", "interrupted")]
+    assert sorted(cut) == ["t_acme", "t_beta"]
+
+
 @pytest.mark.parametrize("what", ["hangs", "sleeps"])
 def test_an_agent_that_hangs_ends_the_process_and_the_next_one_runs_the_others(start, store, what):
     p = start(what, 6, 2)
@@ -212,6 +223,16 @@ def test_a_tick_that_fails_does_not_end_the_program_and_is_told_ever_less_often(
 def test_a_scheduler_that_cannot_start_a_tick_is_told():
     host, alerts = run(lambda n: "platform_unavailable" if n % 5 else None)
     assert alerts == [("scheduler_stands_still_platform_unavailable", None, None)] * 4, "each time anew after a good tick"
+
+
+@pytest.mark.parametrize("lasting", [False, None, "no answer"])
+def test_a_host_without_a_lasting_store_is_refused_at_the_start(lasting):
+    """It would run none of the saved schedules, spend every budget anew after each start, and say nothing."""
+    host, alerts = Host(lambda n: None), []
+    if lasting != "no answer":
+        host.lasting = lasting
+    assert R.main(lambda clock, on_alert: host, lambda *a: alerts.append(a)) == R.NO_STORE
+    assert host.ticks == 0 and alerts == [("store_does_not_last", None, None)]
 
 
 def test_nothing_runs_while_the_machines_clock_was_set():

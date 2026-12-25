@@ -10,6 +10,7 @@ from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
 from runtime.schedule import Principal, ScheduleRefused, gateway_agent_id
 from runtime.schedule_store import ScheduleStore
+from schedule_state import fails, rows
 from schedule_worker import scheduler
 from test_schedule import DAY, OWNER, SPEC, Clock, digest_agent
 
@@ -188,6 +189,39 @@ def test_a_stop_while_a_notice_is_sent_between_two_runs_loses_no_finished_draft(
     with pytest.raises(SystemExit):
         s.tick(digest_agent, lambda rec: (handed.append((rec.schedule_id, len(rec.drafts))), 1, "", "")[1:])
     assert handed == [(first.id, 1)]
+
+
+@pytest.mark.parametrize("where", ["look", "keeping", "after"])
+def test_finished_drafts_that_a_stop_leaves_behind_are_in_the_audit(world, where):
+    """Three finished runs. The stop comes while their owners' roles are looked at, while the second is handed over, or
+    when all are handed over."""
+    s, clock, _, _, _, events, _ = world
+    runs, handed = [s.create(who, **ROOM).id for who in (OWNER, OWNER, OTHER)], []
+
+    def stop(*_):
+        s.announce_stop()
+        raise SystemExit
+
+    def hand_over(rec):
+        if where == "keeping" and rec.schedule_id == runs[1]:
+            stop()
+        handed.append(rec.schedule_id)
+        return len(rec.drafts), "", ""
+    if where == "look":
+        s._last_look = stop
+    if where == "after":
+        s._hold_back = stop
+    clock.t = 1000
+    with pytest.raises(SystemExit):
+        s.tick(digest_agent, hand_over)
+    left = {e["subject"]: (e["data"]["code"], e["data"]["detail"], e["data"].get("withheld")) for e in events
+            if e["type"] == "agent.run_failed"}
+    gone = ("run_failed", "interrupted", 1)
+    assert (handed, left) == {
+        "look": ([], dict.fromkeys(runs, gone)),
+        "keeping": (runs[:1], {runs[1]: gone[:2] + (None,), runs[2]: gone}),       # nobody knows whether the host kept it
+        "after": (runs, {})}[where]
+    assert fails(s) == {} and [r for r in rows(s, "SELECT reason FROM notice")] == []
 
 
 def test_the_host_sees_which_runs_are_open(world):

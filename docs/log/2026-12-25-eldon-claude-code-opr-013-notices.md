@@ -22,6 +22,8 @@ The owner of a scheduled agent is told how each run ended, and owner and admins 
 - OPR-013: tests first. The older tests that acted between the runs and the last look did so through the notice step, which now also runs between two runs; they use a helper of their own now.
 - OPR-013: the new guards were broken one by one. Results are in the PR.
 
+- OPR-013: took the reviewed store of #1097 (its second version) into this branch. A damaged row, which closes its own company there, is an alert here (`store_damaged`), once and not at every tick.
+
 ## Decisions
 - [ADR-0169](../decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md), Proposed.
 

@@ -418,7 +418,7 @@ def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
     s, clock, events = worker(path, on_alert=lambda *a: alerts.append(a))
     bad, good, other = s.create(OWNER, **ROOM), s.create(OWNER, **ROOM), s.create(OTHER, **ROOM)
     damage(path, sql, bad.id)
-    clock.t = 1000
+    clock.t = 3000
     assert [(r.schedule_id, r.outcome, r.code, r.detail) for r in s.tick(digest_agent)] == [
         (good.id, "refused", "platform_unavailable", "store_damaged"), (other.id, "completed", "", "")]
     assert [(e["tenant_id"], e["data"]["code"], e["data"]["detail"]) for e in events if e["type"] == "agent.run_refused"] == [
@@ -427,7 +427,7 @@ def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
     assert s.tick(digest_agent) == [], "told once for each slot"
     refused("platform_unavailable", s.get, OWNER, bad.id)
     assert not s.disable(OWNER, good.id).active and s.get(OTHER, other.id) == other
-    for clock.t in (900, 901, 902):                                   # also while a clock that was set back is followed
+    for clock.t in (2000, 2001, 2002):                                 # also while a clock that was set back is followed
         try:
             s.tick(digest_agent)
         except S.ScheduleRefused as exc:
@@ -438,18 +438,19 @@ def test_a_damaged_row_closes_its_own_company_and_no_other(path, sql):
 
 
 @pytest.mark.parametrize("sql", [
-    "UPDATE open_run SET version='x' WHERE tenant_id='t_acme'", "UPDATE open_run SET held='x' WHERE tenant_id='t_acme'",
-    "UPDATE open_run SET slot='x' WHERE tenant_id='t_acme'", "DELETE FROM schedule WHERE tenant_id='t_acme'",
-    "UPDATE schedule SET tools='{' WHERE tenant_id='t_acme'"])
-def test_a_lost_run_that_cannot_be_read_stays_open_and_stops_no_other_company(path, sql):
+    "UPDATE open_run SET version='x' WHERE schedule_id=?", "UPDATE open_run SET held='x' WHERE schedule_id=?",
+    "UPDATE open_run SET slot='x' WHERE schedule_id=?", "UPDATE open_run SET owner_id='u_2' WHERE schedule_id=?",
+    "DELETE FROM schedule WHERE id=?", "UPDATE schedule SET tools='{' WHERE id=?"])
+def test_a_lost_run_that_cannot_be_read_stays_open_and_closes_its_own_company_only(path, sql):
     s, clock, _ = worker(path)
-    sch = s.create(OWNER, **ROOM)
+    sch, second = s.create(OWNER, **ROOM), s.create(OWNER, **ROOM)
     s.create(OTHER, **ROOM)
     with s._store.tx() as db:
         db.open_run(sch, f"srun_{sch.id}_v1_0", 0, 900)
-    damage(path, sql)
+    damage(path, sql, sch.id)
     clock.t = 1000
-    assert [(r.tenant_id, r.outcome) for r in s.tick(digest_agent) if r.tenant_id == "t_beta"] == [("t_beta", "completed")]
+    ends = {r.schedule_id: (r.tenant_id, r.outcome, r.detail) for r in s.tick(digest_agent) if r.schedule_id != sch.id}
+    assert ends.pop(second.id) == ("t_acme", "refused", "store_damaged") and [*ends.values()] == [("t_beta", "completed", "")]
     assert ledger(s, KEY) == [] and rows(s, "SELECT count(*) FROM open_run") == [(1,)], "nothing is guessed about it"
 
 
@@ -465,12 +466,13 @@ def test_a_row_damaged_while_runs_go_on_costs_only_its_own_drafts(path):
 def test_a_damaged_notice_holds_back_no_other_company(path):
     s, clock, _ = worker(path, roles_of=lambda t, u: ("viewer",))
     s.create(OWNER, **SPEC)
-    s.create(OTHER, **SPEC)
+    for _ in range(3):                                                # all but the first come after the damaged one
+        s.create(OTHER, **SPEC)
     clock.t = 1000
     s.tick(digest_agent)
     damage(path, "UPDATE notice SET attempts='x' WHERE tenant_id='t_acme'")
     s._notifier, clock.t = FakeAdminNotifier({"t_acme": ("u_1",), "t_beta": ("u_9",)}), 1300
-    assert s.tick(digest_agent) == [] and [n.tenant_id for n in s._notifier.sent] == ["t_beta"]
+    assert s.tick(digest_agent) == [] and [n.tenant_id for n in s._notifier.sent] == ["t_beta"] * 3
     assert len(s.pending_notices("t_acme")) == 1
 
 

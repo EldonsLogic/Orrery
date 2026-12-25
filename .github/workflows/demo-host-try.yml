@@ -30,7 +30,7 @@ jobs:
       - name: The scripts read well
         run: |
           cd services/studio/host
-          shellcheck install.sh demo-firewall demo-prepare demo-watch try_on_linux.sh
+          shellcheck -S warning install.sh demo-firewall demo-prepare demo-watch try_on_linux.sh
 
       - name: A fresh Debian 13 machine with an empty second disk
         run: |

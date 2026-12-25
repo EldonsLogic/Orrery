@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-opus-5-6
 Plan IDs: OPR-013
 
 ## Summary
-The owner of a scheduled agent is told how each run ended, and owner and admins are told of a pause, in English and Arabic, only while they may know. Nothing reaches a person until OPR-027 connects the feed of the notification list. Second of three PRs for what OPR-013 still needs, stacked on #1097.
+The owner of a scheduled agent is told how each run ended, and owner and admins are told of a pause, in English and Arabic, only while they may know. Nothing reaches a person until OPR-027 connects the feed of the notification list. In #1098, stacked on #1097. The process that calls the tick is in the same PR, with a log of its own.
 
 ## Files touched
 - services/operate/runtime/admin_notice.py: the notice, and `AppNotifier` that asks who may know when it sends
@@ -31,4 +31,4 @@ The owner of a scheduled agent is told how each run ended, and owner and admins 
 Not measured. No paid AI run.
 
 ## Next step
-OPR-013: the process that calls the tick, on a branch on top of this one.
+OPR-013: the process that calls the tick, in the same PR (log `2026-12-25-eldon-claude-code-opr-013-tick-process.md`).

@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-opus-5-6
 Plan IDs: OPR-013
 
 ## Summary
-The process that runs scheduled agents: an orderly stop, a watchdog that ends a hang, alerts, a clock checked against one that nobody can set, and one wait in a tick for a company whose switch or grant gives no answer. Nothing starts it yet, because the real stores are missing. Third of three PRs for what OPR-013 still needs, stacked on #1098.
+The process that runs scheduled agents: an orderly stop, a watchdog that ends a hang, alerts, a clock checked against one that nobody can set, and one wait in a tick for a company whose switch or grant gives no answer. Nothing starts it yet, because the real stores are missing. In #1098 as commits of its own, together with the notices, so that no further PR is opened.
 
 ## Files touched
 - services/operate/runtime/runner.py, steady_clock.py: new, the process and its clock

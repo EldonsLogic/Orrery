@@ -42,6 +42,19 @@ def during(port, method, act):
     setattr(port, method, call)
 
 
+ACTIONS = {"country_pack.sign_off.requested": "requested", "country_pack.sign_off": "counts",
+           "country_pack.sign_off.refused": "refused"}
+
+
+def trail(w):
+    """The sign-offs as the audit trail alone shows them."""
+    out = {name: {} for name in ACTIONS.values()}
+    for key, e in w.audit.entries.items():
+        if e["action"] in ACTIONS:
+            out[ACTIONS[e["action"]]][key] = e
+    return out
+
+
 def references(entry):
     return entry["reviewRef"], entry["evidenceRefs"]
 
@@ -220,29 +233,86 @@ def test_a_refused_signer_fixes_nothing():
 def test_all_three_steps_write_the_references_into_the_audit_trail(kind):
     w = World()
     d, r = w.publish(w.draft(**KINDS[kind]))
-    want = (KINDS[kind].get("review_ref"), EVIDENCE)
-    signs = [e for e in w.audit.entries.values() if e["action"] == "country_pack.sign_off"]
-    assert {(e["actor"]["subject"], e["role"]) for e in signs} == set(WHO.items()) and len(w.audit.entries) == 3
-    for e in signs:
-        assert references(e) == want and e["contentDigest"] == d.content_digest and e["version"] == "0.2.0"
-        assert e["statementDigest"] == d.statement_digest and e["stepUpRef"].startswith("stepup:")
+    want, t = (KINDS[kind].get("review_ref"), EVIDENCE), trail(w)
+    assert t["refused"] == {} and len(w.audit.entries) == 5
+    for signs in (t["requested"], t["counts"]):
+        assert {(e["actor"]["subject"], e["role"]) for e in signs.values()} == set(WHO.items())
+        for e in signs.values():
+            assert references(e) == want and e["contentDigest"] == d.content_digest and e["version"] == "0.2.0"
+            assert e["statementDigest"] == d.statement_digest and e["stepUpRef"].startswith("stepup:")
+    assert {e["requestedAuditId"] for e in t["counts"].values()} == set(t["requested"])
     assert references(w.audit.entries[r["auditId"]]) == want
 
 
-def test_a_sign_off_without_an_audit_entry_fixes_nothing_and_a_retry_is_one_entry():
+def test_the_trail_alone_tells_which_of_two_sign_offs_counts():
     w = World()
     d = w.draft()
+    late, step = dataclasses.replace(d, **OTHER["another evidence id"]), []
+    during(w.audit, "write", lambda: step or (step.append(1), w.sign(d, FDR, "founder")))
+    refused("PP-023", lambda: w.sign(late, ACC, "market_accountant"))
+    t = trail(w)
+    [counts], [no] = t["counts"].values(), t["refused"].values()
+    assert counts["actor"]["subject"] == FDR and references(counts) == (None, EVIDENCE)
+    assert no["actor"]["subject"] == ACC and no["evidenceRefs"][0]["id"] == MORE["id"] and no["reason"] == "PP-023"
+    assert t["requested"][no["requestedAuditId"]]["actor"]["subject"] == ACC
+    assert no["statementDigest"] == counts["statementDigest"] and len(t["requested"]) == 2
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_sign_off_that_the_store_did_not_answer_counts_only_after_a_retry(stored):
+    w = World()
+    d, mfa, real = w.draft(), w.mfa(ACC), w.store.bind_draft
+
+    def lost(*a):
+        if stored:
+            real(*a)
+        raise OSError("answer lost")
+    w.store.bind_draft = lost
+    refused("PP-031", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
+    t = trail(w)
+    assert t["counts"] == {} and [e["reason"] for e in t["refused"].values()] == ["PP-031"]
+    w.store.bind_draft = real
+    w.now += 5
+    w.sign(d, ACC, "market_accountant", mfa=mfa)  # the same step-up is sent again
+    t = trail(w)
+    [counts], [request] = t["counts"].values(), t["requested"]
+    assert counts["requestedAuditId"] == request and len(t["refused"]) == 1
+
+
+def test_a_sign_off_without_an_audit_entry_does_not_count():
+    w = World()
+    d, mfa, real = w.draft(), w.mfa(ACC), w.audit.write
     w.audit.fail = True
-    refused("PP-030", lambda: w.sign(d, ACC, "market_accountant"))
+    refused("PP-030", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
     assert w.store.bindings == {}
     w.audit.fail = False
-    w.sign(d, ACC, "market_accountant")
-    mfa = w.mfa(ACC)
+
+    def only(*actions):
+        def write(key, e):
+            if e["action"] not in actions:
+                raise OSError("audit down")
+            real(key, e)
+        return write
+    w.audit.write = only("country_pack.sign_off.requested")
+    refused("PP-030", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
+    assert trail(w)["counts"] == {}
+    # a refusal that cannot be written stays the refusal that tells the person what to do
+    other = dataclasses.replace(d, **OTHER["another evidence id"])
+    w.store.draft_binding = lambda *a: None
+    refused("PP-023", lambda: w.sign(other, FDR, "founder"))
+    del w.store.draft_binding
+    w.audit.write = real
+    w.sign(d, ACC, "market_accountant", mfa=mfa)
     w.now += 5
-    w.sign(d, ACC, "market_accountant", mfa=mfa)  # the answer was lost, the same step-up is sent again
-    assert len(w.audit.entries) == 1
+    w.sign(d, ACC, "market_accountant", mfa=mfa)
+    assert [e["actor"]["subject"] for e in trail(w)["counts"].values()] == [ACC]  # a retry is one entry
     w.sign(d, ACC, "market_accountant", mfa=w.mfa(ACC, n=2))
-    assert len(w.audit.entries) == 2
+    assert len(trail(w)["counts"]) == 2
+
+
+def test_the_two_messages_tell_the_person_what_to_do():
+    from packpublish.errors import CODES
+    assert "sign the draft again" in CODES["PP-024"] and "new version" in CODES["PP-023"]
 
 
 # each step uses its own copy ------------------------------------------------------------------------------------
@@ -281,7 +351,7 @@ def test_a_sign_off_takes_nothing_from_the_caller_after_the_check(port, method):
     during(getattr(w, port), method, lambda: spoil(d))
     w.sign(d, ACC, "market_accountant")
     assert w.store.bindings[true.statement_digest]["binding"]["evidenceRefs"] == EVIDENCE
-    assert [e["evidenceRefs"] for e in w.audit.entries.values()] == [EVIDENCE]
+    assert [e["evidenceRefs"] for e in w.audit.entries.values()] == [EVIDENCE, EVIDENCE]
 
 
 def test_the_checked_draft_shares_nothing_with_the_given_one():

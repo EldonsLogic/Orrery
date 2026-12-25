@@ -195,18 +195,31 @@ class PackPublisher:
         return so
 
     def _bind_references(self, d: Draft, so: dict) -> None:
-        """Comes after every check of the sign-off, so a refused signer fixes nothing. Audit first, as in `publish`: an
-        entry can stand for a sign-off that the store then refused."""
+        """Comes after every check of the sign-off, so a refused signer fixes nothing. Audit first, as in `publish`. In the
+        trail a sign-off counts only by its `country_pack.sign_off` entry, written once the store has it on record; what
+        was asked for (`.requested`) and what the store refused (`.refused`, with the reason) point to the same request."""
         want, sid = _references(d), so["signerId"]
         held = _port("PP-031", self.store.draft_binding, d.statement_digest)
         if held is not None:
             self._check_binding(held, want, [])
-        entry = {"action": "country_pack.sign_off", "countryCode": d.country, "packId": d.pack_id, "version": d.version,
-                 "statementDigest": d.statement_digest, **want, "role": so["role"], "stepUpRef": so["mfa"]["assertionRef"],
-                 "actor": {"kind": "staff", "subject": sid}}
-        audit_id = "audit:" + _derive_id(digest(canonical(entry)), "signoff")  # without the time: a retry is one entry
-        _port("PP-030", self.audit.write, audit_id, {**entry, "at": so["signedAt"]})
-        self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want, sid), want, [sid])
+        entry = {"action": "country_pack.sign_off.requested", "countryCode": d.country, "packId": d.pack_id,
+                 "version": d.version, "statementDigest": d.statement_digest, **want, "role": so["role"],
+                 "stepUpRef": so["mfa"]["assertionRef"], "actor": {"kind": "staff", "subject": sid}}
+        request = "audit:" + _derive_id(digest(canonical(entry)), "signoff")  # without the time: a retry is one entry
+
+        def outcome(tag, **more):
+            self.audit.write("audit:" + _derive_id(request, tag),
+                             {**entry, **more, "requestedAuditId": request, "at": _stamp(self.clock())})
+        _port("PP-030", self.audit.write, request, {**entry, "at": so["signedAt"]})
+        try:
+            self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want, sid), want, [sid])
+        except PublishError as e:
+            try:
+                outcome("signoff.refused", action="country_pack.sign_off.refused", reason=e.code)
+            except Exception:
+                pass  # the refusal stands and says what to do; a request without an outcome does not count
+            raise
+        _port("PP-030", lambda: outcome("signoff.done", action="country_pack.sign_off"))
 
     @staticmethod
     def _check_binding(held, want: dict, signers: list) -> None:

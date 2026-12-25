@@ -14,7 +14,7 @@ CODES = {
     "PP-021": "version or base does not follow the published chain",
     "PP-022": "change kind and follow-up review do not match",
     "PP-023": "evidence and review reference are fixed at the first sign-off; other ones need a new version",
-    "PP-024": "the store has no record of this sign-off for this draft",
+    "PP-024": "a sign-off for this draft is not on record; sign the draft again",
     "PP-030": "audit write failed, nothing was published",
     "PP-031": "store error, nothing was published",
     "PP-040": "request id was already used for a different request",

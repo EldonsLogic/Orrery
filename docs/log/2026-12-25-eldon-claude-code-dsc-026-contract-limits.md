@@ -25,6 +25,13 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - 22 guards were taken out one at a time in a copy, 18 in the code and 4 in the schema; each turned a test red.
 - `check_contracts.py`, `check_docs.py`, repo hygiene, secret scan and plan independence: OK.
 
+## Review round 1 (Claude Sonnet 5.6, at `2a373ca9e`: RULES 42 passed, no Blocker, High or Medium, 3 Low, all closed, words only)
+- The contract, the README and the ADR say that lowering a cap during a day gives nothing back, so invoices can wait up to 24 hours. The ADR's title says what holds: a campaign's number never holds back an invoice.
+- ADR-0158 links the diff.
+- Four answers are recorded, on Eldon's general word of 2026-12-24, partner pending: both corrections of section 5 (Q-973), 20 percent as the starting value (Q-942), the registrable domain as "parent domain", and two customers under one registrable domain (Q-944). This replaces what "Decisions" above says about them.
+- The README's list has two more points for the slice that verifies sender domains.
+- 265 passed on this machine (`test_email_contracts.py` and `test_send_limits.py`); no code changed.
+
 ## Tokens or cost
 Unknown.
 

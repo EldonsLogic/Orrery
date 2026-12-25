@@ -361,7 +361,7 @@ def test_warm_up_never_holds_back_an_invoice_and_subdomains_share_it():
 
 
 def test_the_budget_has_a_field_a_unit_and_a_window_and_no_share_is_invented():
-    """Q-940, Q-942 (ADR-0158): the size of the part for invoices is a founders' number, so the contract gives none."""
+    """Q-940, Q-942 (ADR-0158): the size of the part for invoices stands in the tenant's record, so the contract gives no default."""
     text = section(10)
     assert "`kind: send_budget`" in text and "whole tenant" in text and "`transactionalReservePercent`" in text
     share = SCHEMA["$defs"]["sendBudget"]["properties"]["transactionalReservePercent"]

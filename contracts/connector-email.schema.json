@@ -159,7 +159,7 @@
       "properties": {
         "kind": {"const": "send_budget"}, "tenantId": {"$ref": "#/$defs/tenantId"},
         "maxPerDay": {"type": "integer", "minimum": 0, "description": "Emails the whole tenant may send in any 24 hours in a row, one for each recipient, over all connections, sender domains and purposes."},
-        "transactionalReservePercent": {"type": "integer", "minimum": 1, "maximum": 99, "description": "The part of rateLimit.maxPerDay and of maxPerDay that marketing may not use. The founders have not set its size (Q-942); while it is missing, marketing is refused."}
+        "transactionalReservePercent": {"type": "integer", "minimum": 1, "maximum": 99, "description": "The part of rateLimit.maxPerDay and of maxPerDay that marketing may not use. The starting value is 20 (Q-942, ADR-0158, partner pending), written into the record and never assumed: while it is missing, marketing is refused."}
       }
     },
     "sendRequest": {

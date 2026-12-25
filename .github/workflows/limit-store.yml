@@ -1,15 +1,15 @@
 name: Shared limit store
 
 # SEC-009 (ADR-0156): the Valkey adapter keeps every rate limit, so its contract runs against real servers and may not
-# skip silently: REQUIRE_LIMIT_STORE=1 turns a missing server or package into a failure. A workflow of its own, only for
-# changes that can touch it, so no other job waits for it. Then about a minute of measurement, printed in the summary.
+# skip silently: REQUIRE_LIMIT_STORE=1 turns a missing server or package into a failure. A workflow of its own, so no
+# other job waits for it. When the store or its tests changed, about 40 seconds of measurement follow, printed in the
+# summary.
 on:
+  # No path filter here, and no condition on the job: it reports on every pull request, so it can be a required check
+  # (ADR-0156). GitHub shows a job that a condition skipped as passed; here nothing decides whether the tests run. It is
+  # also the cheaper way: one job of about a minute, where a path filter needs two (one looks, one sums up) and GitHub
+  # counts every started minute of each.
   pull_request:
-    paths:
-      - "services/operate/runtime/**"
-      - "services/operate/tests/runtime/**"
-      - "services/operate/requirements-limit-store.txt"
-      - ".github/workflows/limit-store.yml"
   push:
     branches:
       - main
@@ -70,6 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # the merge commit and its parents, for the last step
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -88,8 +89,13 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Contract and adapter tests (none may skip)
         run: python3 -m pytest services/operate/tests/runtime/test_valkeystore.py -q -rs --durations=5
-      - name: Measure
+      - name: Measure (on a pull request only when the store or its tests changed, or when that is not known)
         run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- services/operate/runtime \
+              services/operate/tests/runtime services/operate/requirements-limit-store.txt .github/workflows/limit-store.yml; then
+            echo "Tests passed. Not measured: nothing here changes the store." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           python3 services/operate/tests/runtime/measure_limit_store.py > "$RUNNER_TEMP/measured.md" || FAILED=1
           cat "$RUNNER_TEMP/measured.md"
           cat "$RUNNER_TEMP/measured.md" >> "$GITHUB_STEP_SUMMARY"

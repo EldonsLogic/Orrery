@@ -1,9 +1,10 @@
 """A company's own sender domain (contract section 4, EML-003, EML-019, ADR-0163).
 
 ``name_domain`` takes the name a person typed and answers with the one DNS record that proves it. ``check_domain``
-reads DNS through a port and is the only place that sets the state. The record stands at the registered domain and
-holds a code of this company, so the owner of the domain agrees to each company: two companies share a registered
-domain only if its owner let both in, and strangers on one shared domain cannot.
+(a person) and ``repeat_check`` (the later repeating job, verified domains only) read DNS through a port and are the
+only places that set the state. The record stands at the registered domain and holds a code of this company, so the
+owner of the domain agrees to each company: two companies share a registered domain only if its owner let both in,
+and strangers on one shared domain cannot.
 """
 
 import functools
@@ -11,14 +12,19 @@ import hashlib
 import json
 import re
 import secrets
-from datetime import timezone
+import unicodedata
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .registered_domain import UnknownEnding, registered_domain
+from .render import _ignorable
 
 LABELS = json.loads((Path(__file__).parent / "sender_domain_labels.json").read_text(encoding="utf-8"))
 CODE_NAME, CODE_VALUE = "_seshna-check.%s", "seshna-check=%s"
 START_WARMUP = {"state": "warming", "marketingDailyCap": 50}  # contract section 10, a placeholder until Q-729 is set
+FAIL_AFTER = timedelta(hours=24)  # a proposal, open as Q-976 point 4: how long a failure must last before sending stops
+CHECK_JOB = "platform:sender_domain_check"  # stands where a user id stands in an audit row; no user id has a colon
+TIME = "%Y-%m-%dT%H:%M:%SZ"
 NAME = re.compile(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 ARABIC = re.compile("[\u0621-\u063a\u0641-\u064a][\u0621-\u063a\u0641-\u064a0-9-]*")  # the letters of Arabic itself
 RESULTS = ("pass", "fail", "pending")
@@ -71,8 +77,11 @@ def clean_name(typed):
         refuse("too_long")
     if any(mark in name for mark in "@/:"):
         refuse("whole_address")
+    if any(_ignorable(ch) or unicodedata.category(ch) in ("Cc", "Zs", "Zl", "Zp") for ch in name):
+        refuse("hidden_character")
     if not name.isascii():  # before lower(): some other letters turn into a to z there
-        refuse("other_letters")
+        plain = all(label.isascii() or ARABIC.fullmatch(label) for label in name.split("."))
+        refuse("other_letters" if plain else "look_alike")
     name = name.lower()
     if not NAME.fullmatch(name):
         refuse("not_a_domain")
@@ -96,14 +105,27 @@ def _only_admin(store, tenant, user):
         raise DomainRefused("permission_denied", "not_allowed")
 
 
-def _code_value(store, tenant, registered):
+def _code(store, tenant, registered):
     """One code for each company and registered domain; it is public once published, so it only has to be its own."""
-    store.claim("domain_codes", (tenant, registered), secrets.token_hex(16), None)
-    return CODE_VALUE % store.get("domain_codes", (tenant, registered))
+    store.claim("domain_codes", (tenant, registered), _new_code(), None)
+    return store.get("domain_codes", (tenant, registered))["code"]
+
+
+def _new_code():
+    return {"code": secrets.token_hex(16)}
+
+
+def _publish(registered, code):
+    return {"type": "TXT", "name": CODE_NAME % registered, "value": CODE_VALUE % code}
+
+
+def _row(tenant, user, ref, code, now, alert=False):
+    return {"event": "email.sender_domain", "tenantId": tenant, "domainRef": ref, "code": code, "alert": alert,
+            "user": user, "at": _time(now)}
 
 
 def _time(now):
-    return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return now.astimezone(timezone.utc).strftime(TIME)
 
 
 @_fail_closed
@@ -115,17 +137,22 @@ def name_domain(store, tenant, user, typed, now):
     _only_admin(store, tenant, user)
     name, registered = clean_name(typed)
     ref = "dom_" + hashlib.sha256(("%s:%s" % (tenant, name)).encode()).hexdigest()[:32]
-    store.claim("domains", (tenant, ref), {
-        "kind": "sender_domain", "tenantId": tenant, "domainId": ref, "domain": name,
-        "dedicatedSubdomain": name != registered, "state": "pending", "checks": NOTHING_CHECKED,
-        "checkedAt": _time(now), "goLiveItem": True}, None)
-    return {"record": store.get("domains", (tenant, ref)), "reason": "publish",
-            "publish": {"type": "TXT", "name": CODE_NAME % registered, "value": _code_value(store, tenant, registered)}}
+    code = _code(store, tenant, registered)  # first: a name is kept only when its record can be shown
+    if store.get("domains", (tenant, ref)) is None:  # the store writes nothing if another click was faster
+        store.settle_domain((tenant, ref), None, {
+            "kind": "sender_domain", "tenantId": tenant, "domainId": ref, "domain": name,
+            "dedicatedSubdomain": name != registered, "state": "pending", "checks": NOTHING_CHECKED,
+            "checkedAt": _time(now), "goLiveItem": True}, _row(tenant, user, ref, "named", now))
+    return {"record": store.get("domains", (tenant, ref)), "reason": "publish", "publish": _publish(registered, code)}
 
 
-def _read(dns, name, registered):
-    """(TXT values at the code's name, mail checks in the contract's words); another shape is an error, not a result."""
-    answer = dns.read(name, CODE_NAME % registered)
+def _read(dns, name, place):
+    """(TXT values at the code's name, mail checks in the contract's words); another shape is an error, not a result.
+
+    The port raises unless all servers that answer for the domain give the same answer: one that is behind still has
+    the records of an earlier owner.
+    """
+    answer = dns.read(name, CODE_NAME % place)
     published, checks = answer["txt"], answer["checks"]
     dmarc = checks["dmarc"]
     if not (type(published) is list and all(type(value) is str for value in published)
@@ -136,44 +163,101 @@ def _read(dns, name, registered):
     return published, checks
 
 
-def _mail_ready(checks):
-    dmarc = checks["dmarc"]
-    return (checks["spf"] == checks["dkim"] == "pass" and dmarc["record"] == "present" and dmarc["policy"] is not None
-            and dmarc["aligned"])
+def _mail(checks):
+    """"pass", "fail", or "pending" when nothing has failed and something is not known yet."""
+    dmarc, senders = checks["dmarc"], (checks["spf"], checks["dkim"])
+    if "fail" in senders or dmarc["record"] != "present" or dmarc["policy"] is None:
+        return "fail"
+    return "pending" if "pending" in senders else "pass" if dmarc["aligned"] else "fail"
 
 
-def _warmup(store, tenant, registered):
-    """The lowest numbers the company's names under this registered domain have, this one included, else the start."""
-    known = [row["warmup"] for (owner, _), row in store.items("domains")
-             if owner == tenant and row.get("warmupDomain") == registered and "warmup" in row]
+def _warmup(store, key, registered):
+    """The lowest numbers the company's names under this registered domain and this name itself have, else the start."""
+    known = [row["warmup"] for (owner, ref), row in store.items("domains")
+             if owner == key[0] and (row.get("warmupDomain") == registered or ref == key[1]) and "warmup" in row]
     return dict(min(known, key=lambda warmup: warmup["marketingDailyCap"], default=START_WARMUP))
 
 
 @_fail_closed
 def check_domain(store, dns, tenant, user, ref, now):
-    """Read DNS now and set the state: ``verified`` with this company's code and every mail check, else not.
-
-    ``EML-019`` is told only to a company that has proved the domain. A holder whose own code is no longer published
-    has lost the domain (it was sold): its names there fail in the same step and the new company gets the name.
-    """
+    """Read DNS now for an administrator and set the state; the rules are in ``_check``."""
     _only_admin(store, tenant, user)
-    old = store.get("domains", (tenant, ref))
-    if old is None or old["tenantId"] != tenant:
+    return _check(store, dns, tenant, user, ref, _own(store, tenant, ref), now)
+
+
+@_fail_closed
+def repeat_check(store, dns, tenant, ref, now):
+    """The same check for the platform's repeating job: it never names a domain and never makes one verified."""
+    old = _own(store, tenant, ref)
+    if old["state"] != "verified":
+        raise DomainRefused("permission_denied", "not_allowed")
+    return _check(store, dns, tenant, CHECK_JOB, ref, old, now)
+
+
+def _own(store, tenant, ref):
+    row = store.get("domains", (tenant, ref))
+    if row is None or row["tenantId"] != tenant:
         raise DomainRefused("EML-014", "unknown_domain")
-    name, registered = clean_name(old["domain"])
-    code = _code_value(store, tenant, registered)
-    published, checks = _read(dns, name, registered)
-    reason = "no_code" if code not in published else "verified" if _mail_ready(checks) else "mail_checks"
-    record = dict(old, checks=checks, checkedAt=_time(now))
-    if reason == "verified":
-        record.update(state="verified", warmupDomain=registered, warmup=_warmup(store, tenant, registered))
-    elif old["state"] != "pending":
-        record["state"] = "failed"
-    # companies that have a code for this registered domain, and it is no longer there
-    gone = {owner for (owner, at), theirs in store.items("domain_codes")
-            if at == registered and CODE_VALUE % theirs not in published}
-    row = {"event": "email.sender_domain", "tenantId": tenant, "domainRef": ref, "code": record["state"],
-           "alert": record["state"] == "failed"}
-    if not store.settle_domain((tenant, ref), record, gone, row):
+    return row
+
+
+def _check(store, dns, tenant, user, ref, old, now):
+    """``verified`` with this company's code and every mail check; a verified domain fails only when a failure lasts.
+
+    For a verified domain an answer that is still open changes nothing. A failure warns, and stops the domain when a
+    check ``FAIL_AFTER`` later still sees it. A name that the list no longer takes stops at once.
+    ``EML-019`` is told only to a company that has proved the domain. When a company proves a domain it did not have
+    and the code of a holder is no longer published, the domain was sold: the holder's names there fail in that step.
+    """
+    was = old["state"]
+    record = {field: value for field, value in old.items() if field != "failingSince"}
+    try:
+        name, registered = clean_name(old["domain"])
+    except DomainRefused as exc:  # a newer list calls the name an ending, or has no rule for it
+        reason, publish, proof = exc.reason, None, None
+        record["state"] = "pending" if was == "pending" else "failed"
+    else:
+        place, code = registered, _code(store, tenant, registered)
+        publish = _publish(registered, code)
+        published, checks = _read(dns, name, registered)
+        missing = {owner for (owner, at), theirs in store.items("domain_codes")
+                   if at == registered and CODE_VALUE % theirs["code"] not in published}
+        found, before = tenant not in missing, old.get("warmupDomain", registered)
+        if not found and was == "verified" and before != registered:  # a newer list moved the registered domain
+            place, code = before, _code(store, tenant, before)
+            found = CODE_VALUE % code in _read(dns, name, before)[0]
+        proof, mail = {"at": place, "code": code, "missing": missing, "fresh": _new_code}, _mail(checks)
+        reason = ("no_code" if not found else "mail_checks" if mail != "pass"
+                  else "verified" if place == registered else "move_code")
+        if found and mail == "pass":
+            record.update(state="verified", checks=checks, checkedAt=_time(now), warmupDomain=place,
+                          warmup=_warmup(store, (tenant, ref), place))
+        elif was == "verified" and found and mail == "pending":
+            raise DomainRefused("unavailable", "try_again")
+        elif was == "verified" and not _lasted(old, now):
+            record = dict(old, failingSince=old.get("failingSince", _time(now)))
+        else:
+            record.update(state="pending" if was == "pending" else "failed", checks=checks, checkedAt=_time(now))
+    notice = _notice(record)
+    news = "failing" if notice == "stops_soon" else record["state"]
+    alert = notice == "stops_soon" and "failingSince" not in old or notice == "stopped" and was != "failed"
+    done = store.settle_domain((tenant, ref), old, record, _row(tenant, user, ref, news, now, alert), proof)
+    if done == "taken":
         raise DomainRefused("EML-019", "taken")
-    return {"record": record, "reason": reason}
+    if done == "new_code":
+        return {"record": old, "reason": "new_code", "notice": _notice(old),
+                "publish": _publish(registered, _code(store, tenant, registered))}
+    if done != "written":
+        raise DomainRefused("unavailable", "try_again")
+    return {"record": record, "reason": reason, "notice": notice, "publish": publish}
+
+
+def _notice(record):
+    """The words about sending itself, next to the reason: it has stopped, or it will."""
+    return "stopped" if record["state"] == "failed" else "stops_soon" if "failingSince" in record else None
+
+
+def _lasted(old, now):
+    """Whether the failure an earlier check saw is ``FAIL_AFTER`` old by now."""
+    since = old.get("failingSince")
+    return since is not None and now - datetime.strptime(since, TIME).replace(tzinfo=timezone.utc) >= FAIL_AFTER

@@ -26,6 +26,16 @@ A company can name its own sender domain. A pinned public suffix list says which
 - The expected results for the list are the public tests of its authors at the pinned commit, plus the endings of our four countries.
 - `check_contracts.py`, `check_docs.py`, repo hygiene, secret scan, plan independence and licences: OK.
 
+## Review round 1 (claude-sonnet-5-6 at `c6842dbe5`, changes needed)
+Every point was reproduced first (65 red tests) and none was refused. All in this PR:
+- **H1, an old answer gives a sold domain back.** `settle_domain` writes only if the record and the code are still those the check started from, and a company that loses a domain gets a new code. One more case came up: a company that was never verified but whose code stood in the old zone. A code from before the holder's proof now takes nothing and is replaced. A test runs two real threads.
+- **M1, one answer stops invoices.** An open answer changes nothing for a verified domain; a failure warns and stops it only when a check 24 hours later still sees it (`FAIL_AFTER`, Q-976 point 4, open). Only a company new at the registered domain moves a domain. `repeat_check` is for the later job and takes verified domains only. New optional contract field `failingSince`.
+- **M2, a renewed list.** A stored name that the list no longer takes fails at its next check, with an alert. A code at the old registered domain counts until the new one is there.
+- **L1 to L5.** The code is made before the name is kept; Latin pieces in Arabic texts are isolated; hidden characters and other scripts have their own words; "sending has stopped" and "will stop" have their own words; audit rows have user and time, and naming writes one.
+- Corrected sentences in ADR-0163, `PROVENANCE.md` and `README.md`; the CNAME question stands under "Not yet built".
+- 1,660 connector tests and 1,377 contract tests passed. 109 guards were cut out of a copy one at a time, from a green start: 108 turned a test red; the last (skipping the comment lines of the list) changes no result.
+- Not checked: real DNS, the Arabic texts in a browser and by a native reader.
+
 ## Tokens or cost
 Unknown.
 

@@ -10,7 +10,7 @@ Run: python3 -m pytest contracts/tests -q
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -390,11 +390,14 @@ def test_section_5_says_what_sns_signs_and_when_a_check_could_not_be_made():
 def test_a_sender_domain_is_proved_at_the_registered_domain_and_the_list_decides_which_that_is():
     """ADR-0163: a pinned list, a code of the tenant's own, and EML-019 only after that proof."""
     text = section(4)
-    for needle in ("`_seshna-check.<registered domain>`", "own code", "`isAdmin`", "pinned", "only after", "`xn--`", "IP address"):
+    for needle in ("`_seshna-check.<registered domain>`", "own code", "`isAdmin`", "pinned", "only after", "`xn--`", "IP address",
+                   "`failingSince`", "servers that answer for the domain agree", "still those it started from", "its code is replaced"):
         assert needle in text, needle
     assert "refuses every name" in rule("public suffix list", "missing or changed")
     assert "own code" in rule("_seshna-check", "becomes verified")
     assert "own code was found" in rule("another tenant", "verified")
+    assert "still those it started from" in rule("_seshna-check") and "its code is replaced" in rule("EML-019", "another tenant")
+    assert "24 hours" in rule("failingSince", "alert")
 
 
 @pytest.mark.parametrize("spf,codes,state", [("pending", 0, "pending"), ("fail", 1, "pending"), ("pass", 1, "verified")])
@@ -415,3 +418,10 @@ def test_the_connector_writes_sender_domains_this_schema_takes(monkeypatch, spf,
     assert V.is_valid(named["record"])
     record = check_domain(store, Dns(), "t_demo", "usr_1", named["record"]["domainId"], now)["record"]
     assert record["state"] == state and list(V.iter_errors(record)) == []
+    if state == "verified":
+        codes = 0
+        for later, after in ((now, "verified"), (now + timedelta(hours=24), "failed")):
+            record = check_domain(store, Dns(), "t_demo", "usr_1", record["domainId"], later)["record"]
+            assert record["state"] == after and list(V.iter_errors(record)) == []
+            assert ("failingSince" in record) is (after == "verified")
+        assert not V.is_valid(dict(record, failingSince="2026-12-16T00:00:00Z"))  # only a verified domain can be failing

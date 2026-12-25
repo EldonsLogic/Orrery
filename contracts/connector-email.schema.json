@@ -43,8 +43,9 @@
     "warmup.marketingDailyCap caps marketing in state warming and complete, for the connection and for the sender domain; a sender_domain without warmup refuses marketing only; a transactional send never reads a warm-up",
     "warmupDomain is the registrable parent of domain (or domain itself), written by platform code at verification, never typed; the sender domains of one tenant with the same warmupDomain share one count, and the lowest marketingDailyCap among them holds; a warmupDomain that is not the domain or a parent of it refuses marketing",
     "the domain of a sender_domain is typed by a human user of the tenant whose role has isAdmin and is refused unless it is a name below an ending of the pinned public suffix list; an xn-- label holds Arabic letters, digits and hyphens only; a list that is missing or changed refuses every name and every check (section 4)",
-    "a sender_domain becomes verified only when the TXT records at _seshna-check.<registered domain> hold the tenant's own code for that registered domain and every check passes; an answer that cannot be read changes nothing (section 4)",
-    "a domain that is verified for one tenant is refused for another tenant (EML-019), which is told so only after its own code was found; if the code of the first tenant is no longer published, every record of the first tenant under the registered domain fails in the step that verifies the other tenant"
+    "a check writes only if the record and the code are still those it started from; a sender_domain becomes verified only when the TXT records at _seshna-check.<registered domain> hold the tenant's own code for that registered domain and every check passes; an answer that cannot be read, or that the servers which answer for the domain do not agree on, changes nothing, and neither does an open check of a verified domain (section 4)",
+    "a verified sender_domain that fails a check stays verified with failingSince and an alert, and becomes failed when a check at least the waiting time later (24 hours proposed, Q-976) still sees the failure; a name that the pinned list no longer takes becomes failed at its next check (section 4)",
+    "a domain that is verified for one tenant is refused for another tenant (EML-019), which is told so only after its own code was found; if the code of the first tenant is no longer published when a tenant that is new at the registered domain proves it, every record of the first tenant under it fails and its code is replaced in the step that verifies the new tenant; a code from before the first tenant's proof is replaced instead and moves nothing (section 4)"
   ],
   "type": "object",
   "required": ["kind", "tenantId"],
@@ -147,13 +148,15 @@
           }
         },
         "checkedAt": {"$ref": "#/$defs/time"},
+        "failingSince": {"$ref": "#/$defs/time", "description": "A verified domain only: when a check first saw a failure that is still there. checks and checkedAt stay those of the last check that passed (section 4)."},
         "warmupDomain": {"$ref": "#/$defs/domain", "description": "The registrable domain whose warm-up count this one shares (section 10). Written by platform code at verification, never typed."},
         "warmup": {"type": "object", "additionalProperties": false, "required": ["state", "marketingDailyCap"], "properties": {"state": {"enum": ["warming", "complete"]}, "marketingDailyCap": {"type": "integer", "minimum": 1}}},
         "goLiveItem": {"const": true}
       },
       "dependentRequired": {"warmup": ["warmupDomain"]},
       "if": {"properties": {"state": {"const": "verified"}}},
-      "then": {"properties": {"checks": {"properties": {"spf": {"const": "pass"}, "dkim": {"const": "pass"}, "dmarc": {"properties": {"record": {"const": "present"}, "policy": {"enum": ["none", "quarantine", "reject"]}, "aligned": {"const": true}}}}}}}
+      "then": {"properties": {"checks": {"properties": {"spf": {"const": "pass"}, "dkim": {"const": "pass"}, "dmarc": {"properties": {"record": {"const": "present"}, "policy": {"enum": ["none", "quarantine", "reject"]}, "aligned": {"const": true}}}}}}},
+      "else": {"not": {"required": ["failingSince"]}}
     },
     "sendBudget": {
       "type": "object", "additionalProperties": false,

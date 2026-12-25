@@ -38,6 +38,7 @@ class FakeDns:
 
     def __init__(self):
         self.txt, self.checks, self.asked, self.answer = {}, {}, [], None
+        self.meanwhile = lambda: None  # what happens elsewhere after DNS has answered and before we write
 
     def read(self, domain, code_name):
         self.asked.append((domain, code_name))
@@ -45,7 +46,10 @@ class FakeDns:
             raise self.answer
         if self.answer is not None:
             return self.answer
-        return {"txt": list(self.txt.get(code_name, [])), "checks": copy.deepcopy(self.checks.get(domain, GOOD))}
+        answer = {"txt": list(self.txt.get(code_name, [])), "checks": copy.deepcopy(self.checks.get(domain, GOOD))}
+        meanwhile, self.meanwhile = self.meanwhile, lambda: None
+        meanwhile()
+        return answer
 
 
 class World:
@@ -62,14 +66,17 @@ class World:
             assert exc.__cause__ is None and exc.reason in S.LABELS["en"]
             return exc.code, exc.reason
 
-    def check(self, ref=None, tenant=T, user="usr_admin", now=NOW):
+    def check(self, ref=None, tenant=T, user="usr_admin", now=NOW, job=False):
+        ref = ref or self.ref(tenant=tenant)
         try:
-            done = S.check_domain(self.store, self.dns, tenant, user, ref or self.ref(tenant=tenant), now)
+            done = (S.repeat_check(self.store, self.dns, tenant, ref, now) if job
+                    else S.check_domain(self.store, self.dns, tenant, user, ref, now))
         except S.DomainRefused as exc:
             assert exc.__cause__ is None and exc.reason in S.LABELS["en"]
             return exc.code, exc.reason
         assert in_the_contracts_shape(done["record"])
         assert self.store.domains[(tenant, done["record"]["domainId"])] == done["record"]
+        self.last = done
         return done["record"]["state"], done["reason"]
 
     def ref(self, typed=NEWS, tenant=T):
@@ -84,6 +91,10 @@ class World:
         self.publish(typed, tenant)
         assert self.check(self.ref(typed, tenant), tenant) == ("verified", "verified")
         return self.store.domains[(tenant, self.ref(typed, tenant))]
+
+    def zone(self, *tenants, typed=NEWS):
+        """The registered domain now holds the codes of exactly these companies."""
+        self.dns.txt[self.name(typed)["publish"]["name"]] = [self.name(typed, t)["publish"]["value"] for t in tenants]
 
     def state(self, typed=NEWS, tenant=T):
         return self.store.domains[(tenant, self.ref(typed, tenant))]["state"]
@@ -112,14 +123,18 @@ FAR = "xn--" + "apple".replace("a", "\u0430").encode("punycode").decode()  # Lat
 REFUSED = {
     "not_a_domain": [None, 7, b"example.com", "", " ", ".", "..", "example", "localhost", "com", "example..com", ".example.com",
                      "example.com..", "-a.example.com", "a-.example.com", "a_b.example.com", "*.example.com",
-                     "news example.com", "example.com\nevil.com", "exa\x00mple.com", "a" * 64 + ".com", "example.com,b.com",
+                     "a" * 64 + ".com", "example.com,b.com",
                      "[1.2.3.4]", "%65xample.com", "xn--example-.com", "xn--.com"],
     "too_long": [".".join(["a" * 60] * 5) + ".com", "a" * 100000],
     "whole_address": ["https://example.com", "example.com/news", "hello@example.com", "example.com:25", "::1", "[2001:db8::1]"],
     "ip_address": ["192.168.1.1", "10.0.0.1.", "127.1", "example.1"],
-    "other_letters": ["ex\u0430mple.com", "\u0645\u062b\u0627\u0644.com", "example\u3002com", "\uff45xample.com", "e\u200bxample.com",
-                      "\u202eexample.com", "\u212aelvin.com", "caf\u00e9.com", "example.com\u00a0"],
-    "look_alike": [FAR + ".com", "xn--80ak6aa92e.com", "xn--caf-dma.com", "xn--a.com", "ab--cd.com",
+    "hidden_character": ["news example.com", "example.com\nevil.com", "exa\x00mple.com", "\u200fexample.com.sa", "e\u200bxample.com",
+                         "\u202eexample.com", "example.com\u00a0", "exam\u00adple.com", "exam\u034fple.com", "\u3164example.com",
+                         "example\ufe0f.com", "\ufeffexample.com", "example.com\u2028"],
+    "other_letters": ["\u0645\u062b\u0627\u0644.com", "news.\u0645\u062b\u0627\u0644-1.com.sa"],  # these do have an xn-- form we take
+    "look_alike": ["ex\u0430mple.com", "example\u3002com", "\uff45xample.com", "\u212aelvin.com", "caf\u00e9.com",
+                   "\u0645\u062b\u0627\u0644a.com", "\u0645\u062b\u0627\u0644\u0661.com",
+                   FAR + ".com", "xn--80ak6aa92e.com", "xn--caf-dma.com", "xn--a.com", "ab--cd.com",
                    "xn--99999999999.com", "news." + FAR + ".com.sa",
                    "xn--" + "\u0627\u0644\u0631\u0627\u062c\u062d\u06cc".encode("punycode").decode() + ".com",  # Persian yeh
                    "xn--" + "\u0645a".encode("punycode").decode() + ".com", "xn--" + "1\u0645".encode("punycode").decode() + ".com",
@@ -189,31 +204,154 @@ def test_a_domain_is_verified_only_with_the_companys_own_code_at_the_registered_
     assert set(w.dns.asked) == {(NEWS, "_seshna-check.example.com.sa")}
 
 
-@pytest.mark.parametrize("change", [{"spf": "fail"}, {"spf": "pending"}, {"dkim": "fail"}, {"dkim": "pending"},
-                                    {"record": "missing"}, {"policy": None}, {"aligned": False}])
-def test_every_mail_check_of_the_contract_must_pass(w, change):
-    w.publish()
+BROKEN = [{"spf": "fail"}, {"dkim": "fail"}, {"record": "missing"}, {"policy": None}, {"aligned": False}]
+DAY = timedelta(hours=24)
+
+
+def broken(change):
     checks = copy.deepcopy(GOOD)
     for key, value in change.items():
         (checks if key in checks else checks["dmarc"])[key] = value
-    w.dns.checks[NEWS] = checks
-    assert w.check() == ("pending", "mail_checks")
+    return checks
+
+
+@pytest.mark.parametrize("change", BROKEN + [{"spf": "pending"}, {"dkim": "pending"}])
+def test_every_mail_check_of_the_contract_must_pass(w, change):
+    w.publish()
+    w.dns.checks[NEWS] = broken(change)
+    assert w.check() == ("pending", "mail_checks") and w.last["notice"] is None
     assert "warmup" not in w.store.domains[(T, w.ref())]
     w.dns.checks.clear()
-    assert w.check() == ("verified", "verified")
-    w.dns.checks[NEWS] = checks
-    later = NOW + timedelta(days=1)
-    assert w.check(now=later) == ("failed", "mail_checks") and w.store.audit[-1]["alert"] is True
-    assert w.store.domains[(T, w.ref())]["checkedAt"] == "2026-12-17T09:00:00Z"
+    assert w.check() == ("verified", "verified") and w.last["notice"] is None
 
 
-def test_a_verified_domain_whose_code_is_gone_fails_and_comes_back_with_its_numbers(w):
+# A verified domain stops only for a failure that lasts --------------------------------------------------------------
+
+@pytest.mark.parametrize("change", [{"spf": "pending"}, {"dkim": "pending"}, {"spf": "pending", "dkim": "pending"}])
+def test_an_open_answer_changes_nothing_for_a_verified_domain(w, change):
+    w.verified()
+    w.dns.checks[NEWS] = broken(change)
+    before = copy.deepcopy((w.store.domains, w.store.audit))
+    assert w.check() == ("unavailable", "try_again") and (w.store.domains, w.store.audit) == before
+    w.dns.checks[NEWS] = broken({"spf": "fail"})
+    w.check()
+    marked = copy.deepcopy(w.store.domains)
+    w.dns.checks[NEWS] = broken(change)
+    assert w.check(now=NOW + 2 * DAY) == ("unavailable", "try_again") and w.store.domains == marked
+
+
+def test_a_missing_code_is_a_failure_also_while_a_mail_check_is_open(w):
+    """Else a former owner with one check that never settles would go on sending."""
+    w.verified()
+    w.dns.txt, w.dns.checks[NEWS] = {}, broken({"spf": "pending"})
+    assert w.check() == ("verified", "no_code") and w.check(now=NOW + DAY) == ("failed", "no_code")
+
+
+@pytest.mark.parametrize("job", [False, True])
+@pytest.mark.parametrize("change", BROKEN + ["no_code"])
+def test_a_failure_warns_first_and_stops_the_domain_when_it_is_still_there_after_the_waiting_time(w, change, job):
+    good = copy.deepcopy(w.verified())
+    codes, reason = copy.deepcopy(w.dns.txt), "no_code" if change == "no_code" else "mail_checks"
+    if change == "no_code":
+        w.dns.txt = {}
+    else:
+        w.dns.checks[NEWS] = broken(change)
+    first = NOW + timedelta(hours=1)
+    assert w.check(now=first, job=job) == ("verified", reason) and w.last["notice"] == "stops_soon"
+    assert w.last["record"] == dict(good, failingSince="2026-12-16T10:00:00Z")  # the last good check stays on the record
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["alert"]) == ("failing", True) and send(w) is None
+    for later in (first, first + DAY - timedelta(seconds=1), NOW - DAY):  # again, too early, and a clock set back
+        assert w.check(now=later, job=job) == ("verified", reason)
+        assert w.store.audit[-1]["alert"] is False and w.last["record"]["failingSince"] == "2026-12-16T10:00:00Z"
+    assert w.check(now=first + DAY, job=job) == ("failed", reason) and w.last["notice"] == "stopped"
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["alert"]) == ("failed", True)
+    assert w.last["record"]["checkedAt"] == "2026-12-17T10:00:00Z" and "failingSince" not in w.last["record"]
+    assert w.check(now=first + 2 * DAY) == ("failed", reason)
+    assert w.last["notice"] == "stopped" and w.store.audit[-1]["alert"] is False
+    w.dns.txt, w.dns.checks = codes, {}
+    assert w.check(now=first + 2 * DAY) == ("verified", "verified")
+
+
+def test_a_check_that_passes_again_ends_the_warning(w):
     w.verified()["warmup"]["marketingDailyCap"] = 400
-    codes, w.dns.txt = w.dns.txt, {}
-    assert w.check() == ("failed", "no_code") and w.store.audit[-1]["alert"] is True
-    w.dns.txt = codes
-    assert w.check() == ("verified", "verified")
-    assert w.store.domains[(T, w.ref())]["warmup"]["marketingDailyCap"] == 400
+    w.dns.checks[NEWS] = broken({"dkim": "fail"})
+    w.check()
+    w.dns.checks.clear()
+    assert w.check(now=NOW + timedelta(hours=2)) == ("verified", "verified") and "failingSince" not in w.last["record"]
+    w.dns.checks[NEWS] = broken({"dkim": "fail"})
+    assert w.check(now=NOW + DAY) == ("verified", "mail_checks")  # a new failure waits again
+    assert w.last["record"]["warmup"]["marketingDailyCap"] == 400
+
+
+def test_the_waiting_time_is_one_number_and_the_words_name_it():
+    assert S.FAIL_AFTER == DAY
+    assert all(str(int(S.FAIL_AFTER.total_seconds() // 3600)) in S.LABELS[language]["stops_soon"] for language in S.LABELS)
+
+
+def test_the_job_looks_again_at_verified_domains_only_and_never_makes_one(w):
+    w.publish()
+    ref = w.ref()
+    assert w.check(ref, job=True) == ("permission_denied", "not_allowed") and w.state() == "pending" and w.dns.asked == []
+    w.check()
+    assert w.check(ref, job=True) == ("verified", "verified") and w.store.audit[-1]["user"] == S.CHECK_JOB
+    assert w.check(ref, tenant=OTHER, job=True) == ("EML-014", "unknown_domain")
+    w.store.domains[(T, ref)] = dict(w.store.domains[(T, ref)], state="failed")
+    assert w.check(ref, job=True) == ("permission_denied", "not_allowed") and w.state() == "failed"
+
+
+# The list was renewed -----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def renewed(monkeypatch):
+    rules = R._rules()
+    return lambda add=(), drop=(): monkeypatch.setattr(R, "_rules", lambda: (rules | set(add)) - set(drop))
+
+
+@pytest.mark.parametrize("change,reason", [({"add": ["example.com.sa"]}, "ending_only"), ({"drop": ["com.sa", "sa"]}, "unknown_ending")])
+def test_a_verified_name_that_a_new_list_refuses_fails_at_its_next_check(w, renewed, change, reason):
+    top = "example.com.sa"
+    w.verified(top), w.name("two.example.com.eg")
+    ref, asked = w.ref(top), len(w.dns.asked)
+    renewed(**change)
+    assert send(w, domain=top) is None
+    assert w.check(ref) == ("failed", reason) and w.last["notice"] == "stopped" and w.last["publish"] is None
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["alert"]) == ("failed", True) and len(w.dns.asked) == asked
+    w.store.sends.clear(), w.store.recipient_claims.clear()
+    assert send(w, domain=top) == "EML-003"
+
+
+def test_a_name_never_verified_that_a_new_list_refuses_stays_pending(w, renewed):
+    ref = w.ref("example.com.sa")
+    renewed(add=["example.com.sa"])
+    assert w.check(ref) == ("pending", "ending_only") and w.last["notice"] is None
+
+
+def test_the_code_at_the_old_place_counts_until_the_company_has_moved_it(w, renewed):
+    w.verified()["warmup"]["marketingDailyCap"] = 400
+    ref = w.ref()
+    renewed(add=["example.com.sa"])  # now news.example.com.sa is the registered domain itself
+    assert w.check(ref) == ("verified", "move_code") and w.last["notice"] is None
+    assert w.last["record"]["warmupDomain"] == "example.com.sa" and "failingSince" not in w.last["record"]
+    record = w.last["publish"]
+    assert record["name"] == "_seshna-check." + NEWS and record["value"] not in w.dns.txt["_seshna-check.example.com.sa"]
+    w.dns.checks[NEWS] = broken({"spf": "fail"})
+    assert w.check(ref) == ("verified", "mail_checks") and w.last["notice"] == "stops_soon"
+    w.dns.checks.clear()
+    w.dns.txt[record["name"]] = [record["value"]]
+    assert w.check(ref) == ("verified", "verified") and w.last["record"]["warmupDomain"] == NEWS
+    assert w.last["record"]["warmup"]["marketingDailyCap"] == 400  # its own numbers move with it
+    del w.dns.txt[record["name"]]
+    assert w.check(ref) == ("verified", "no_code")  # it has moved: the old place counts no more
+    w.store.domains[(T, ref)] = dict(w.store.domains[(T, ref)], state="failed", warmupDomain="example.com.sa")
+    assert w.check(ref) == ("failed", "no_code")  # nor for a domain that failed
+
+
+def test_without_a_code_at_either_place_a_moved_domain_fails_like_any_other(w, renewed):
+    w.verified()
+    ref = w.ref()
+    renewed(add=["example.com.sa"])
+    w.dns.txt.clear()
+    assert w.check(ref) == ("verified", "no_code") and w.check(ref, now=NOW + DAY) == ("failed", "no_code")
 
 
 def malformed():
@@ -241,8 +379,7 @@ def test_a_store_that_fails_changes_nothing(w, table):
     ref, before = w.ref(), copy.deepcopy(w.store.domains)
     w.store.fail_tables = {table}
     assert w.check(ref) == ("unavailable", "try_again") and w.store.domains == before
-    if table != "audit":
-        assert w.name("two.example.com.sa") == ("unavailable", "try_again")
+    assert w.name("two.example.com.sa") == ("unavailable", "try_again") and w.store.domains == before  # "nothing was changed"
 
 
 def test_without_the_list_no_domain_is_taken_and_a_verified_one_keeps_sending(w, monkeypatch, tmp_path):
@@ -287,17 +424,124 @@ def test_companies_below_a_shared_ending_never_meet(w):
     assert w.verified("news.two.com.sa", OTHER)["warmupDomain"] == "two.com.sa"
 
 
-def test_a_domain_that_was_sold_moves_to_the_company_its_owner_names_now(w):
+def test_a_domain_that_was_sold_moves_at_once_to_the_company_its_owner_names_now(w):
     w.verified()
-    old, new = w.name()["publish"]["value"], w.name(tenant=OTHER)["publish"]["value"]
-    w.dns.txt["_seshna-check.example.com.sa"] = [new]
+    old = w.name()["publish"]["value"]
+    w.zone(OTHER)
     assert w.check(tenant=OTHER) == ("verified", "verified")
     assert w.state() == "failed" and w.state(tenant=OTHER) == "verified"
-    moved = [r for r in w.store.audit if r["code"] == "domain_moved"]
-    assert [(r["tenantId"], r["domainRef"], r["alert"]) for r in moved] == [(T, w.ref(), True)]
-    assert w.check() == ("failed", "no_code")
-    w.dns.txt["_seshna-check.example.com.sa"] = [new, old]
+    [moved] = [r for r in w.store.audit if r["code"] == "domain_moved"]
+    assert (moved["tenantId"], moved["domainRef"], moved["alert"], moved["user"]) == (T, w.ref(), True, None)
+    assert OTHER not in json.dumps(moved) and "usr_" not in json.dumps(moved)
+    assert w.name()["publish"]["value"] != old  # the old code proves nothing any more
+    assert w.check() == ("failed", "no_code") and w.last["notice"] == "stopped"
+    w.zone(OTHER, T)
     assert w.check() == ("EML-019", "taken")
+    w.zone(T)
+    assert w.check() == ("verified", "verified") and w.state(tenant=OTHER) == "failed"  # bought back
+
+
+@pytest.mark.parametrize("ever_verified", [True, False])
+def test_an_old_zone_never_gives_a_sold_domain_back(w, ever_verified):
+    """Also not to a company that had its code in the old zone and never checked before the sale."""
+    w.publish()
+    if ever_verified:
+        w.check()
+    old_zone = copy.deepcopy(w.dns.txt)
+
+    def sale():
+        w.zone(OTHER)
+        assert w.check(tenant=OTHER) == ("verified", "verified")
+    w.dns.meanwhile = sale
+    ref, state = w.ref(), "failed" if ever_verified else "pending"
+    late = w.check(ref)  # DNS answered before the sale, we write after it
+    assert late == (("unavailable", "try_again") if ever_verified else ("pending", "new_code"))
+    assert (w.state(), w.state(tenant=OTHER)) == (state, "verified")
+    for _ in range(2):  # a server that still has the old zone
+        w.dns.txt = copy.deepcopy(old_zone)
+        assert w.check(ref) == (state, "no_code") and w.last["notice"] == ("stopped" if ever_verified else None)
+        assert (w.state(), w.state(tenant=OTHER)) == (state, "verified")
+    assert w.last["publish"]["value"] not in old_zone["_seshna-check.example.com.sa"]
+    w.zone(T)
+    assert w.check(ref) == ("verified", "verified") and w.state(tenant=OTHER) == "failed"
+
+
+def test_a_warning_ends_with_the_loss_of_the_domain(w):
+    w.verified()
+    w.dns.txt.clear()
+    w.check()
+    w.zone(OTHER)
+    assert w.check(tenant=OTHER) == ("verified", "verified")
+    assert w.state() == "failed" and "failingSince" not in w.store.domains[(T, w.ref())]
+
+
+def test_a_proof_makes_only_the_codes_of_others_at_that_domain_old(w):
+    for tenant in (T, OTHER):
+        w.name(tenant=tenant), w.name("news.example.com.eg", tenant)
+    w.verified()
+    assert [key for key, row in w.store.domain_codes.items() if row.get("old")] == [(OTHER, "example.com.sa")]
+
+
+def test_an_old_code_pushes_nobody_out_and_is_replaced_once(w):
+    w.publish()
+    w.zone(OTHER)
+    w.check(tenant=OTHER)
+    first = w.name()["publish"]["value"]
+    w.zone(T)
+    before = copy.deepcopy(w.store.domains)
+    assert w.check() == ("pending", "new_code") and w.store.domains == before and w.last["publish"]["value"] != first
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["alert"]) == ("new_code", True)
+    again = w.last["publish"]
+    assert w.check() == ("pending", "no_code") and w.last["publish"] == again
+
+
+def test_two_real_threads_the_older_answer_never_wins(w):
+    w.verified()
+    refs = {T: w.ref(), OTHER: w.ref(tenant=OTHER)}
+    answered, sold, results = threading.Event(), threading.Event(), {}
+
+    def slow():
+        answered.set()
+        assert sold.wait(10)
+    w.dns.meanwhile = slow
+
+    def old_company():
+        results[T] = w.check(refs[T])
+
+    def new_owner():
+        assert answered.wait(10)
+        w.zone(OTHER)
+        results[OTHER] = w.check(refs[OTHER], OTHER)
+        sold.set()
+    threads = [threading.Thread(target=run) for run in (old_company, new_owner)]
+    [t.start() for t in threads], [t.join(20) for t in threads]
+    assert results == {T: ("unavailable", "try_again"), OTHER: ("verified", "verified")}
+    assert (w.state(), w.state(tenant=OTHER)) == ("failed", "verified")
+
+
+@pytest.mark.parametrize("table", ["domains", "domain_codes"])
+def test_a_record_or_code_that_changed_meanwhile_is_not_written_over(w, table):
+    w.verified()
+    ref = w.ref()
+    key = (T, ref) if table == "domains" else (T, "example.com.sa")
+
+    def change():
+        rows = getattr(w.store, table)
+        rows[key] = dict(rows[key], **({"warmup": {"state": "warming", "marketingDailyCap": 100}} if table == "domains" else {"code": "0" * 32}))
+        w.now = copy.deepcopy((w.store.domains, w.store.domain_codes, w.store.audit))
+    w.dns.meanwhile = change
+    assert w.check(ref) == ("unavailable", "try_again")
+    assert (w.store.domains, w.store.domain_codes, w.store.audit) == w.now
+
+
+def test_a_verified_company_that_checks_again_touches_nobody_else(w):
+    w.verified("a.example.com.sa")
+    w.verified("b.example.com.sa", OTHER)
+    w.zone(T)  # the record of the other company is missing: a mistake, or a server that is behind
+    before = copy.deepcopy(w.store.domains[(OTHER, w.ref("b.example.com.sa", OTHER))])
+    for job in (False, True):
+        assert w.check(w.ref("a.example.com.sa"), job=job) == ("verified", "verified")
+    assert w.store.domains[(OTHER, before["domainId"])] == before
 
 
 def test_the_old_company_loses_every_name_under_the_sold_domain_and_nothing_else(w):
@@ -306,9 +550,7 @@ def test_the_old_company_loses_every_name_under_the_sold_domain_and_nothing_else
     third = "t_third"
     w.store.users[(third, "usr_admin")] = {"human": True, "isAdmin": True}
     w.verified("c.example.com.sa", third)
-    old = w.name()["publish"]["value"]
-    w.publish(tenant=OTHER)
-    w.dns.txt["_seshna-check.example.com.sa"].remove(old)
+    w.zone(third, OTHER)
     w.dns.checks[NEWS] = dict(GOOD, spf="fail")
     assert w.check(tenant=OTHER) == ("pending", "mail_checks")  # not verified yet: nobody else's record is touched
     assert w.state("a.example.com.sa") == "verified"
@@ -319,14 +561,31 @@ def test_the_old_company_loses_every_name_under_the_sold_domain_and_nothing_else
     assert [r["tenantId"] for r in w.store.audit if r["code"] == "domain_moved"] == [T, T]
 
 
-def test_a_holder_from_an_older_copy_of_the_list_still_keeps_its_name(w):
-    w.verified()["warmupDomain"] = NEWS  # as an older copy of the list said
-    code = w.store.domain_codes.pop((T, "example.com.sa"))
-    w.dns.txt.clear()
+def test_companies_of_one_group_set_up_side_by_side_keep_their_codes(w):
+    second = w.name("b.example.com.sa", OTHER)["publish"]["value"]  # named before the first company is verified
+    w.verified("a.example.com.sa")
+    assert w.name("b.example.com.sa", OTHER)["publish"]["value"] == second
+    w.verified("b.example.com.sa", OTHER)
+    assert w.state("a.example.com.sa") == "verified"
+
+
+def test_a_holder_whose_proof_stands_at_the_place_of_an_older_list_keeps_its_name(w, renewed):
+    w.verified()
+    renewed(add=["example.com.sa"])
     w.publish(tenant=OTHER)
-    assert w.check(tenant=OTHER) == ("EML-019", "taken")
-    w.store.domain_codes[(T, "example.com.sa")] = code  # now it has a code for the new place, and that is not published
-    assert w.check(tenant=OTHER) == ("verified", "verified") and w.state() == "failed"
+    for _ in range(2):
+        assert w.check(tenant=OTHER) == ("EML-019", "taken") and w.state() == "verified"
+        w.name()  # now the holder has a code for the new place too, and that is not published
+
+
+def test_a_holder_that_moved_its_code_is_not_pushed_out_by_an_older_one(w, renewed):
+    w.verified()
+    renewed(add=["example.com.sa"])
+    w.name(tenant=OTHER)
+    w.zone(T)
+    assert w.check() == ("verified", "verified") and w.last["record"]["warmupDomain"] == NEWS
+    w.zone(OTHER)
+    assert w.check(tenant=OTHER) == ("pending", "new_code") and w.state() == "verified"
 
 
 def test_a_holder_whose_code_is_lost_in_our_store_keeps_the_domain(w):
@@ -353,7 +612,8 @@ def test_of_many_checks_at_once_one_company_gets_the_domain(w):
         results.append(w.check(refs[tenant], tenant))
     threads = [threading.Thread(target=run, args=(t,)) for t in tenants]
     [t.start() for t in threads], [t.join() for t in threads]
-    assert sorted(results) == [("EML-019", "taken")] * 7 + [("verified", "verified")]
+    assert results.count(("verified", "verified")) == 1 and len(results) == 8
+    assert set(results) <= {("verified", "verified"), ("EML-019", "taken"), ("unavailable", "try_again")}
     assert [r["state"] for r in w.store.domains.values()].count("verified") == 1
 
 
@@ -388,9 +648,25 @@ def test_only_a_verified_domain_sends(w):
     w.verified()
     assert send(w) is None
     w.dns.txt.clear()
-    w.check()
+    w.check(), w.check(now=NOW + DAY)
     w.store.sends.clear(), w.store.recipient_claims.clear()
     assert send(w) == "EML-003"
+
+
+# Audit ------------------------------------------------------------------------------------------------------------
+
+def test_every_audit_row_says_who_and_when_also_for_a_new_name(w):
+    ref = w.ref()
+    assert w.store.audit == [{"event": "email.sender_domain", "tenantId": T, "domainRef": ref, "code": "named", "alert": False,
+                              "user": "usr_admin", "at": "2026-12-16T09:00:00Z"}]
+    w.name()
+    assert len(w.store.audit) == 1  # nothing new was kept
+    w.publish()
+    w.check(now=NOW + DAY)
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["user"], w.store.audit[-1]["at"]) == ("verified", "usr_admin", "2026-12-17T09:00:00Z")
+    w.publish(tenant=OTHER)
+    w.check(tenant=OTHER)
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["user"], w.store.audit[-1]["at"]) == ("EML-019", "usr_admin", "2026-12-16T09:00:00Z")
 
 
 # Words ------------------------------------------------------------------------------------------------------------
@@ -403,3 +679,18 @@ def test_every_reason_has_words_in_english_and_arabic():
         assert re.search("[\u0621-\u064a]", S.LABELS["ar"][key]) and S.LABELS["en"][key].isascii()
     everything = json.dumps(S.LABELS).lower()
     assert "frappe" not in everything and "erpnext" not in everything
+
+
+def test_latin_pieces_in_arabic_words_are_isolated_from_the_text_around_them():
+    """Without U+2066 and U+2069 a reader sees ".--xn" and "//:https" in a right-to-left line."""
+    for key, text in S.LABELS["ar"].items():
+        outside = re.sub("\u2066[^\u2066\u2069]+\u2069", "", text)
+        assert not re.search("[A-Za-z@/_\u2066\u2069]|--", outside), key
+    raw = (Path(S.__file__).parent / "sender_domain_labels.json").read_text(encoding="utf-8")
+    assert "\u2066" not in raw and "\\u2066" in raw  # written as escapes, so a reviewer sees them
+
+
+def test_a_domain_that_stopped_and_one_that_is_about_to_say_so():
+    for language, words in (("en", ("stop", "invoices")), ("ar", ("\u062a\u0648\u0642\u0641", "\u0627\u0644\u0641\u0648\u0627\u062a\u064a\u0631"))):
+        for key in ("stopped", "stops_soon"):
+            assert all(word in S.LABELS[language][key] for word in words), (language, key)

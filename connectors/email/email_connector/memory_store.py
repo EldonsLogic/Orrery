@@ -81,29 +81,49 @@ class MemoryStore:
             rows[key] = value
             return True
 
-    def settle_domain(self, key, record, gone, row):
-        """Write a checked sender domain and its audit ``row`` in one atomic step; at most one company has a name.
+    def settle_domain(self, key, old, record, row, proof=None):
+        """Write a sender domain and its audit ``row`` in one atomic step; at most one company has a name.
 
-        Another company that has the name ``verified`` keeps it: nothing is written but an alert (EML-019), and the
-        answer is False. The companies in ``gone`` have lost the registered domain: all their names under it fail in
-        this same step, so they cannot stop a new owner or go on sending.
+        ``old`` is the record the caller started from (None: there was none). ``proof``: ``at`` (registered domain),
+        ``code`` (the company's own code there when DNS was asked), ``missing`` (companies whose code there was not
+        in the answer), ``fresh`` (makes a new code). Returns what happened:
+        "changed": the record or the code is another one by now, so the answer is too old; nothing is written.
+        "taken": another company has the name (EML-019); only an alert is written.
+        "new_code": the company would push out a holder, with a code from before that holder's proof. An old zone can
+        still hold it, so it proves nothing about today: the company gets a new code, the holder stays.
+        "written": the record is kept. A company new at the registered domain pushes out the holders in ``missing``:
+        all their names there fail and their code is replaced, so an old zone cannot bring them back.
         """
         with self._lock:
-            self._check("domains")
-            self._check("audit")
-            others = [(k, other) for k, other in self.domains.items() if k[0] != key[0]
-                      and other["state"] == record["state"] == "verified"]
-            if any(other["domain"] == record["domain"] and tenant not in gone for (tenant, _), other in others):
-                self.audit.append(dict(row, code="EML-019", alert=True))
-                return False
-            lost = [k for k, other in others if k[0] in gone and (
-                other["domain"] == record["domain"] or other.get("warmupDomain") == record["warmupDomain"])]
-            for tenant, ref in lost:
-                self.domains[(tenant, ref)] = dict(self.domains[(tenant, ref)], state="failed")
-                self.audit.append(dict(row, tenantId=tenant, domainRef=ref, code="domain_moved", alert=True))
+            for table in ("domains", "domain_codes", "audit"):
+                self._check(table)
+            codes, tenant = self.domain_codes, key[0]
+            if self.domains.get(key) != old or proof and codes[(tenant, proof["at"])]["code"] != proof["code"]:
+                return "changed"
+            if record["state"] == "verified":
+                at = record["warmupDomain"]
+                held = {k: r for k, r in self.domains.items() if r["state"] == "verified"}
+                joins = not any(k[0] == tenant and r["warmupDomain"] == at for k, r in held.items())
+                lost = [k for k, r in held.items() if joins and k[0] in proof["missing"] and r["warmupDomain"] == at]
+                same = [k for k, r in held.items() if k[0] != tenant and r["domain"] == record["domain"]]
+                if any(k not in lost for k in same):
+                    self.audit.append(dict(row, code="EML-019", alert=True))
+                    return "taken"
+                if lost and codes[(tenant, at)].get("old"):
+                    codes[(tenant, at)] = proof["fresh"]()
+                    self.audit.append(dict(row, code="new_code", alert=True))
+                    return "new_code"
+                if joins:
+                    codes.update({k: dict(c, old=True) for k, c in codes.items() if k[1] == at and k[0] != tenant})
+                for k in lost:
+                    self.domains[k] = dict(self.domains[k], state="failed")
+                    self.domains[k].pop("failingSince", None)
+                    codes[(k[0], at)] = proof["fresh"]()
+                    self.audit.append(dict(row, tenantId=k[0], domainRef=k[1], user=None, code="domain_moved",
+                                           alert=True))
             self.domains[key] = record
             self.audit.append(row)
-            return True
+            return "written"
 
     def claim_counted(self, key, claim, limits, clock):
         """Take the recipient claim and count it against every limit, in one atomic step.

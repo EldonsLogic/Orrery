@@ -9,6 +9,8 @@ import pytest
 
 import validator
 from adapter import contract
+from registry import Registry, admission
+from registry.store import RawManifest
 from compiler import artifact as art
 from validator import accepted, schema_step
 from validator.accepted import remembered
@@ -110,6 +112,27 @@ def test_a_changed_compiled_plan_is_refused_by_both():
         for _ in range(2):
             assert any(i.message.startswith("artifact schema") for i in art.check(bad))
             assert any("artifact" in e.json_path for e in contract.validator_for(PREVIEW).iter_errors({"input": {"artifact": bad}, "context": {}}))
+
+
+def test_the_parts_library_is_read_once_in_one_build_and_a_changed_part_is_refused(reads):
+    parts = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((REPO / "services/blueprint/fixtures/registry").glob("*.json"))]
+    Registry.from_manifests(parts), Registry.from_manifests(parts)
+    assert parts and reads == ["component-manifest"] * 2 * len(parts) and not accepted._seen
+    reads.clear()
+    with remembered():
+        known = [Registry.from_manifests(copy.deepcopy(parts)) for _ in range(3)]
+        assert reads == ["component-manifest"] * len(parts) and len({len(r.issues) for r in known}) == 1
+        bad = {**parts[0], "id": "Not An Id"}
+        said = [admission._schema_issues(RawManifest("bad", bad), str(admission.SCHEMA_PATH)) for _ in range(2)]
+        assert said[0] and said[0] == said[1]
+
+
+def test_a_part_checked_against_another_schema_is_not_taken_as_accepted(reads, tmp_path):
+    other = tmp_path / "other.schema.json"
+    other.write_text('{"type": "object", "required": ["never"]}')
+    with remembered():
+        assert not admission._schema_issues(RawManifest("a", {"never": 1}), str(other)) and admission._schema_issues(RawManifest("a", {}), str(other))
+    assert not reads and not accepted._seen
 
 
 def test_what_one_thread_remembers_is_no_rule_for_another(reads):

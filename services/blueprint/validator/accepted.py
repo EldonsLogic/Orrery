@@ -1,6 +1,6 @@
 """What a contract schema has accepted, so that one build does not read the same document against the same schema again.
 
-A build hands its plan, and what it compiled from the plan, to several steps, and each checks it for itself. Reading a document
+A build hands its plan, what it compiled from the plan and the parts library to several steps, and each checks them for itself. Reading a document
 against a schema is most of that work. Inside `remembered()`, in that thread, a document whose very content the schema accepted before
 is taken as accepted. Outside it every check reads the document, and `remembered(read=False)`, for the moment of a decision, reads it
 too and only notes the result.
@@ -17,7 +17,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-BLUEPRINT, ARTIFACT = "blueprint", "compiled-artifact"
+BLUEPRINT, ARTIFACT, PART = "blueprint", "compiled-artifact", "component-manifest"
 MOST = 500
 _seen: OrderedDict = OrderedDict()
 _lock = threading.Lock()

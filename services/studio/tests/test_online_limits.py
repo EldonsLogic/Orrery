@@ -98,7 +98,7 @@ def test_one_space_has_three_requests_inside(make, monkeypatch):
     assert a.call("GET", "/v1/demo/next").status == 200  # the places are given back
 
 
-def test_one_address_has_six_inside_and_the_whole_service_twelve(make, monkeypatch):
+def test_one_address_has_six_inside_two_rooms_ten_and_the_whole_service_twelve(make, monkeypatch):
     assert pace.ADDRESS_AT_ONCE > 1 + online_practice.WAITING  # practice companies being made never take every place of a room
     monkeypatch.setattr(pace, "PATIENCE", 0.05)
     app = make()
@@ -113,9 +113,12 @@ def test_one_address_has_six_inside_and_the_whole_service_twelve(make, monkeypat
     for b in here[:6]:
         enter(b)
     assert busy(here[8].call("GET", "/v1/demo/next"))
-    for b in there[:6]:
+    for b in there[:4]:
         enter(b)
-    assert busy(Browser(app, "203.0.113.12").sign_in().call("GET", "/v1/demo/next"))
+    assert busy(there[8].call("GET", "/v1/demo/next"))  # the last two places are for addresses that have nobody inside
+    for ip in ("203.0.113.12", "203.0.113.13"):
+        enter(Browser(app, ip).sign_in())
+    assert busy(Browser(app, "203.0.113.14").sign_in().call("GET", "/v1/demo/next"))
     # what everybody needs is never behind these limits
     fresh = Browser(app, "203.0.113.11")
     assert fresh.call("GET", "/healthz").status == fresh.call("GET", "/demo/").status == fresh.sign_in().call("GET", "/v1/demo/session").status == 200

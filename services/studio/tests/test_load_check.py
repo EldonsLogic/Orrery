@@ -216,6 +216,19 @@ def test_a_page_is_asked_for_again_when_the_service_says_and_never_earlier(monke
     assert waits == [9, 3]
 
 
+def test_the_judges_can_come_from_one_room_or_from_many_and_only_on_this_machine(demo, monkeypatch):
+    start, _ = demo
+    url, came = start(the_example), []
+    request = load_check.http.client.HTTPConnection.request
+    monkeypatch.setattr(load_check.http.client.HTTPConnection, "request", lambda self, method, path, body, head: (came.append(head.get("X-Forwarded-For", "")), request(self, method, path, body, head))[1])
+    for rooms, addresses in ((1, {"203.0.113.1"}), (2, {"203.0.113.1", "203.0.113.2"})):
+        came.clear()
+        assert load_check.run(url, T.PASS, judges=3, pause=0, gaps=(0.2,) * 60, say=lambda line: None, slow_is_fine=True, ip_header="X-Forwarded-For", rooms=rooms) is True
+        assert set(came) == {"", *addresses} and came.count("") == 1  # the question which AI answers comes from nobody
+    with pytest.raises(ValueError, match="this machine"):
+        load_check.run("https://demo.example.com", T.PASS, ip_header="X-Forwarded-For")
+
+
 def test_the_passcode_is_asked_for_without_showing_it_or_read_from_a_file_of_its_owner(monkeypatch, tmp_path, capsys):
     """In front of the command it would stay in the shell's history."""
     used = []

@@ -28,7 +28,7 @@ from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
 from validator import accepted  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
-from .digests import content_digest  # noqa: E402
+from .digests import content_digest, deciding  # noqa: E402
 from .review import library, planned_quote  # noqa: E402
 from .sector import needs  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
@@ -135,7 +135,7 @@ class Approvals:
     def __init__(self, blueprint: dict, demo, clock=None, known: bool = True):
         clock = clock or (lambda: int(time.time()))
         now = clock()
-        self.blueprint, self.machine_tenant = blueprint, demo.tenant
+        self.blueprint, self.machine_tenant, self._state = blueprint, demo.tenant, None
         self.blueprint_id = blueprint["meta"]["id"]
         gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
         quote = planned_quote(blueprint, gap, now)
@@ -155,17 +155,24 @@ class Approvals:
         return self.flow.review(claims, tenant_id=claims.access.tenant, blueprint_id=self.blueprint_id)
 
     def state(self) -> str:
-        """What the flow's own record says of exactly this plan: awaiting, approved, rejected, changes_requested ..."""
-        return self.flow.status(self.machine_tenant, self.blueprint_id)["state"]
+        """What the flow's own record says of exactly this plan: awaiting, approved, rejected, changes_requested ... The plan and the quote
+        of this world never change, and only `decide` adds to the record: a page takes what was read after the last decision, and a
+        decision always reads the record itself."""
+        if self._state is None or deciding():
+            self._state = self.flow.status(self.machine_tenant, self.blueprint_id)["state"]
+        return self._state
 
     def approved(self) -> bool:
         return self.state() == "approved"
 
     def decide(self, claims: StepUp, body: dict) -> dict:
-        return self.flow.decide(
-            claims, tenant_id=claims.access.tenant, blueprint_id=self.blueprint_id, decision=body.get("decision"),
-            reason=body.get("reason"), note=body.get("note", ""), seen_blueprint_digest=body.get("seenBlueprintDigest"),
-            seen_quote_digest=body.get("seenQuoteDigest"), confirmations=body.get("confirmations", ()))
+        try:
+            return self.flow.decide(
+                claims, tenant_id=claims.access.tenant, blueprint_id=self.blueprint_id, decision=body.get("decision"),
+                reason=body.get("reason"), note=body.get("note", ""), seen_blueprint_digest=body.get("seenBlueprintDigest"),
+                seen_quote_digest=body.get("seenQuoteDigest"), confirmations=body.get("confirmations", ()))
+        finally:
+            self._state = None  # however it ended
 
 
 def with_ticket(claims: StepUp, ticket: str) -> StepUp:

@@ -18,6 +18,7 @@ from .online_store import SpendRefused
 SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this many a second); requests being answered
 ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice companies that may be made or wait, so a room can still read
 ALL_AT_ONCE = 12  # of the server's 48 threads, counting those that wait. Companies being made and lists being read take 8 at most (online_practice.py)
+NEWCOMERS = 2  # the last of these places are for addresses that have nobody inside, so two full rooms do not keep a third visitor out
 MESSAGES_AT_ONCE = 24  # what may wait for seconds: chat messages, questions and approvals. The other 12 threads are for `/healthz`, the pages and signing in
 # Request bodies of one address on their way at one moment, of judges and of visitors who sign in: a slow one holds a thread (online.py, BODY_SECONDS).
 ARRIVING, SIGNING_IN = 16, 8
@@ -187,6 +188,8 @@ class Pace:
         def room() -> bool:
             return self._inside[message] < 1 if long else self._inside[mine] < SPACE_AT_ONCE and self._inside[ours] < ADDRESS_AT_ONCE
         with self._room:
+            if not long and (self._inside[ours] or self._waiting[ours]):
+                most -= NEWCOMERS
             if not self._take(mine, *SPACE_RATE) or not self._take(ours, *ADDRESS_RATE) or self._inside[every] >= most or (asks and self._inside["questions"] >= QUESTIONS_AT_ONCE):
                 raise Busy()
             if not room():

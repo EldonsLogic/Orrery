@@ -43,7 +43,7 @@ class Stopped(Exception):
 
 
 class Judge:
-    def __init__(self, url: str, passcode: str, seen: list, gaps=GAPS):
+    def __init__(self, url: str, passcode: str, seen: list, gaps=GAPS, address=()):
         u = urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/") or u.query:
             raise ValueError("give the address judges open, for example https://demo.example.com")
@@ -51,11 +51,13 @@ class Judge:
             raise ValueError("use https: over http the passcode could be read on its way")
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         self.line = kind(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=120)
-        self.origin, self.cookie, self.thread = f"{u.scheme}://{u.netloc}", "", "t-1"
+        if address and u.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("judges with addresses of their own are for a service on this machine: a proxy in front writes the real one")
+        self.origin, self.cookie, self.thread, self.address = f"{u.scheme}://{u.netloc}", "", "t-1", dict(address)
         self.passcode, self.seen, self.gaps, self.at, self.later = passcode, seen, gaps, "before the first step", 0
 
     def _once(self, method: str, path: str, body) -> tuple:
-        head = {"Cookie": self.cookie, "User-Agent": "demo-load-check"}
+        head = {"Cookie": self.cookie, "User-Agent": "demo-load-check", **self.address}
         if method == "POST":
             head.update({"Origin": self.origin, "Content-Type": "application/json"})
         try:
@@ -133,14 +135,17 @@ def has_stand_in(url: str) -> bool:
     return json.loads(raw).get("aiStandIn") is True
 
 
-def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False, real_ai: bool = False) -> bool:
+def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False, real_ai: bool = False,
+        ip_header: str = "", rooms: int = 1) -> bool:
+    """`ip_header`: the judges sit in `rooms` rooms, each room behind an address of its own, made up here and written into this header."""
+    everybody_at = [{ip_header: f"203.0.113.{n % rooms + 1}"} if ip_header else {} for n in range(judges)]
+    seen, stopped, done = [], [], []
+    everybody = [Judge(url, passcode, seen, gaps, at) for at in everybody_at]
     stand_in = has_stand_in(url)
     if not stand_in and not real_ai:
         say("FAIL: this service does not say that its AI is the stand-in, so the run would cost money. Nothing was sent. Set the stand-in "
             "(README, \"The load run\"), or say --real-ai.")
         return False
-    seen, stopped, done = [], [], []
-    everybody = [Judge(url, passcode, seen, gaps) for _ in range(judges)]
     together = threading.Barrier(judges)
 
     def way(n: int, judge: Judge) -> None:
@@ -214,12 +219,15 @@ def main(words=None) -> int:
     ap.add_argument("--passcode-file", default="", help="a file with the passcode that only you can open; without it you are asked")
     ap.add_argument("--real-ai", action="store_true", help="also run without the stand-in: ten stories then go to the real AI and cost money")
     ap.add_argument("--slow-is-fine", action="store_true", help="name slow steps without failing: for a shared test machine, never for the host")
+    ap.add_argument("--ip-header", default="", help="the header named in DEMO_IP_HEADER, for a service on this machine without a proxy: the judges then have made-up addresses")
+    ap.add_argument("--rooms", type=int, default=1, help="with --ip-header: from how many addresses the judges come, 1 for all in one room")
     args = ap.parse_args(words)
-    if not 1 <= args.judges <= 40:
-        ap.error("between 1 and 40 judges")
+    if not 1 <= args.judges <= 40 or not 1 <= args.rooms <= args.judges:
+        ap.error("between 1 and 40 judges, and no more rooms than judges")
     try:
-        Judge(args.url, "", [])  # the address first: nobody types a passcode for one that is not taken
-        return 0 if run(args.url, the_passcode(args.passcode_file), args.judges, slow_is_fine=args.slow_is_fine, real_ai=args.real_ai) else 1
+        Judge(args.url, "", [], address={args.ip_header: ""} if args.ip_header else ())  # the address first: nobody types a passcode for one that is not taken
+        return 0 if run(args.url, the_passcode(args.passcode_file), args.judges, slow_is_fine=args.slow_is_fine, real_ai=args.real_ai,
+                        ip_header=args.ip_header, rooms=args.rooms) else 1
     except (ValueError, OSError) as exc:  # before anything is sent
         ap.error(str(exc))
 

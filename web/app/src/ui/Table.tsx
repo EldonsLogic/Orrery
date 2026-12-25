@@ -75,7 +75,8 @@ function followRowLink(e: MouseEvent<HTMLElement>) {
   const middle = e.type === 'auxclick' && e.button === 1;
   if (e.defaultPrevented || (!middle && e.button !== 0) || e.altKey) return;
   const link = rowLinkFor(e.target);
-  if (!link || window.getSelection()?.toString()) return;
+  // A selection means the click was a drag to select. A middle click selects nothing, and its held press keeps an old one.
+  if (!link || (!middle && window.getSelection()?.toString())) return;
   const { ctrlKey, metaKey, shiftKey } = e;
   // A click made by a script opens nothing for the middle button (tried in Chrome), so that one opens the address.
   if (middle) window.open(link.href, '_blank', 'noopener');

@@ -142,6 +142,16 @@ describe('a mounted table', () => {
     expect(press(total, { button: 1 })).toBe(false);
   });
 
+  it('opens the tab on a middle click while text is selected somewhere on the page', () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    const { box, total, link } = mount();
+    scrollTo(box, 2);
+    vi.stubGlobal('getSelection', () => ({ toString: () => '100' }));
+    act(() => void total.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })));
+    expect(open).toHaveBeenCalledExactlyOnceWith(link.href, '_blank', 'noopener');
+  });
+
   it('leaves every press alone in a table without a row link', () => {
     const { box, total } = mount(false);
     scrollTo(box, 2);

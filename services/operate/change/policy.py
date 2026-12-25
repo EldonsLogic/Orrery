@@ -211,15 +211,23 @@ def _check_report_name(path, current, target) -> None:
 REPORT_KEYS = frozenset({"id", "kind", "labels", "metrics", "visibleToRoles", "provenance"})
 
 
+def _one_branch(filters) -> bool:
+    f = filters[0] if isinstance(filters, list) and len(filters) == 1 else None
+    return (isinstance(f, dict) and set(f) == {"field", "type", "default"} and f["field"] == "branch_id"
+            and f["type"] == "select" and isinstance(f["default"], str))
+
+
 def check_new_report(diff: dict, report_id: str) -> None:
     """The one diff a report from the report builder may make: exactly that report is added, and it holds names, metric
-    references and readers only (no entity, filter, split or schedule). It changes no ledger, tax or access setup, so
+    references and readers only, and at most the filter on one branch (no entity, other filter, split or schedule). It
+    changes no ledger, tax or access setup, so
     `check_diff` does not apply; whose metrics it shows to whom is the report check's part (service)."""
     ops = diff.get("ops") or []
     op = ops[0] if len(ops) == 1 else {}
     after = op.get("after")
     if not (op.get("op") == "add" and _schema_path(op) == ("reports", "*") and op.get("path") == ["reports", report_id]
-            and isinstance(after, dict) and set(after) == REPORT_KEYS
+            and isinstance(after, dict) and set(after) - {"filters"} == REPORT_KEYS
+            and ("filters" not in after or _one_branch(after["filters"]))
             and all(isinstance(m, dict) and set(m) <= {"ref", "display"} for m in after["metrics"])):
         raise ChangeRefused("change_forbidden_path")
 

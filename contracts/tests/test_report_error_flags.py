@@ -17,9 +17,9 @@ TRY_AGAIN_AR = "مرة أخرى"  # shared stem of "يرجى المحاولة م
 
 
 def test_the_catalog_version_is_listed():
-    assert CAT["version"] == "0.6.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154), 0.6.0 two (ADR-0168)
+    assert CAT["version"] == "0.7.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154), 0.6.0 two and 0.7.0 one (ADR-0168)
     assert "| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), " \
-           "[schema](tool-api-error-catalog.schema.json) | 0.6.0 |" in README
+           "[schema](tool-api-error-catalog.schema.json) | 0.7.0 |" in README
 
 
 def test_draft_failed_is_a_hidden_cause_fault_not_retried_in_the_run():
@@ -58,7 +58,7 @@ def test_the_refusals_of_a_run_name_the_way_out_and_no_report():
 
 def test_text_and_flags_agree():
     for cid in ("report_draft_failed", "report_unverified_figure", "report_option_not_supported",
-                "report_period_not_valid", "report_needs_whole_company"):
+                "report_period_not_valid", "report_needs_whole_company", "report_branch_not_valid"):
         e = E[cid]
         assert e["retryable"] == (e["owner_action"] in ("retry_later", "retry_after_refresh")), cid
         assert e["params"] == {}, cid  # no slot: no engine, tenant or model text reaches the message

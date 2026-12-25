@@ -15,6 +15,7 @@ from runtime.errors import map_report_error
 from toolapi.errors import load_catalog, render_message
 
 from .errors import ReportError
+from .filters import branch_of
 
 # Names of the platform's metrics in the preview; a metric without one is shown by its id. Arabic is UNREVIEWED.
 METRIC_NAMES = {
@@ -31,6 +32,13 @@ _LINES = {
            "The figures are for the whole company: the report has no filter and is not sent out by itself."),
     "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}",
            "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه."),
+}
+
+
+_ONE_BRANCH = {
+    "en": "The figures are for the branch {branch} only; an invoice recorded without a branch is not in them. The report is "
+          "not sent out by itself.",
+    "ar": "الأرقام تخص فرع {branch} فقط، ولا تدخل فيها أي فاتورة سُجّلت من دون فرع. ولا يُرسل التقرير من تلقاء نفسه.",
 }
 
 
@@ -70,15 +78,18 @@ class ReportChecks:
     def check(self, principal, report: dict) -> None:
         _coded(self._builder.check_save, _reader(principal), report)
 
-    def describe(self, report: dict, role_names: dict, locale: str) -> tuple:
+    def describe(self, report: dict, names: dict, locale: str) -> tuple:
         lang, other, i = ("ar", "en", 1) if str(locale).lower().startswith("ar") else ("en", "ar", 0)
         sep = "، " if lang == "ar" else ", "
         metrics = [f"{METRIC_NAMES.get(m['ref'], {}).get(lang, m['ref'])} ({_DISPLAYS[m.get('display', 'table')][i]})"
                    for m in report["metrics"]]
-        readers = [(role_names.get(r) or {}).get(lang) or r for r in report["visibleToRoles"]]
+        readers = [(names["roles"].get(r) or {}).get(lang) or r for r in report["visibleToRoles"]]
         parts = {"name": report["labels"][lang], "other": report["labels"][other], "metrics": sep.join(metrics),
                  "readers": sep.join(readers), "kind": _KINDS[report["kind"]][i]}
-        return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in _LINES[lang])
+        lines = _LINES[lang]
+        if "filters" in report:  # a branch without a name is not described, so it is not put up for a yes
+            parts["branch"], lines = names["branches"][branch_of(report)][lang], (*lines[:-1], _ONE_BRANCH[lang])
+        return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in lines)
 
 
 class ReportSavePort:

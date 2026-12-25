@@ -15,6 +15,7 @@ from metrics import MetricError, Principal
 from metrics.registry import MINOR_UNITS
 
 from .errors import ReportError
+from .filters import FIELD, branch_of
 from .names import NUMBER_WORDS, WORDS, digits, name_ok
 
 _ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
@@ -47,9 +48,12 @@ _SYMBOL_CURRENCIES = {
 
 
 class ReportBuilder:
-    def __init__(self, metric_service, drafter):
+    def __init__(self, metric_service, drafter, branches=None):
+        """`branches(tenant_id)`: the branches of the live setup with their names (`filters.branches`). Without it no
+        report is filtered: a draft, a save and a run with a filter are refused (RPT-009)."""
         self._svc = metric_service
         self._drafter = drafter
+        self._branches = branches
 
     # ---- draft -------------------------------------------------------------------------------------------
     def draft(self, principal, request_text) -> dict:
@@ -63,8 +67,14 @@ class ReportBuilder:
             raise ReportError("RPT-007") from None
         if not catalog:
             raise ReportError("RPT-002")
+        catalog = copy.deepcopy(catalog)
+        if self._branches is not None:  # the values a drafter may choose from
+            offered = [{"id": k, **names} for k, names in self._known_branches(p).items()]
+            for m in catalog:
+                if FIELD in m["dimensions"]:
+                    m["branches"] = copy.deepcopy(offered)
         try:
-            raw = self._drafter(p, request_text, copy.deepcopy(catalog))
+            raw = self._drafter(p, request_text, catalog)
         except Exception:
             raise ReportError("RPT-006") from None
         if not isinstance(raw, dict):
@@ -74,6 +84,7 @@ class ReportBuilder:
             raise ReportError("RPT-009")
         self._shape(report, _DRAFT_KEYS)
         self._permitted(p, report, allowed)
+        self._branch(p, report, allowed)
         report["provenance"] = dict(PROVENANCE)
         return report
 
@@ -83,7 +94,9 @@ class ReportBuilder:
         r = self.check_definition(report)
         if report.get("provenance") != PROVENANCE:
             raise ReportError("RPT-001")
-        self._permitted(p, r, self._readable(p))
+        readable = self._readable(p)
+        self._permitted(p, r, readable)
+        self._branch(p, r, readable)
 
     def _permitted(self, p, report, allowed) -> None:
         for m in report["metrics"]:
@@ -98,11 +111,12 @@ class ReportBuilder:
     # ---- run ---------------------------------------------------------------------------------------------
     def grains(self, principal, report) -> frozenset:
         """What the figures of a checked definition are counted over: `month`, `as_of` or both. Refuses like `run()`
-        for a figure the caller may not read, and reads no records."""
+        for a figure the caller may not read or a filter that is not possible, and reads no records."""
         p = self._principal(principal)
         readable = self._readable(p)
         if not {m["ref"] for m in report["metrics"]} <= readable:
             raise ReportError("RPT-004")
+        self._branch(p, report, readable)
         return frozenset(self._definition(p, m["ref"])["grain"] for m in report["metrics"])
 
     def run(self, principal, report, params, *, events=None, cache=True, checkpoint=None) -> dict:
@@ -116,12 +130,17 @@ class ReportBuilder:
         if not (p.role_ids & set(r["visibleToRoles"])):
             raise ReportError("RPT-005")
         readable = self._readable(p)
+        branch = self._branch(p, r, readable)
+        if branch is not None:
+            params = {**params, FIELD: branch}
         rows = []
         for m in r["metrics"]:
             if m["ref"] not in readable:  # unknown and unreadable look the same, as in draft()
                 raise ReportError("RPT-004")
             d = self._definition(p, m["ref"])
             keys = {"period" if d["grain"] == "month" else "as_of"} | ({"currency"} if d["unit"] == "money" else set())
+            if branch is not None:
+                keys.add(FIELD)
             try:
                 if checkpoint is not None:
                     checkpoint()
@@ -193,6 +212,27 @@ class ReportBuilder:
         except Exception:  # one broken metric entry refuses every id alike, coded
             raise ReportError("RPT-007") from None
 
+    def _known_branches(self, p) -> dict:
+        try:
+            return dict(self._branches(p.tenant_id))
+        except Exception:
+            raise ReportError("RPT-007") from None
+
+    def _branch(self, p, report, readable) -> str | None:
+        """The branch a report of checked shape is limited to, or None. A figure `p` may not read refuses first, so a
+        filter tells nothing about it; then every figure must be counted per branch, and the branch must be in the live
+        setup. A filter is never left out: the figure would cover more than its name says."""
+        if "filters" not in report:
+            return None
+        if not {m["ref"] for m in report["metrics"]} <= readable:
+            raise ReportError("RPT-004")
+        if self._branches is None or not all(FIELD in self._definition(p, m["ref"])["dimensions"] for m in report["metrics"]):
+            raise ReportError("RPT-009")
+        branch = branch_of(report)
+        if branch not in self._known_branches(p):
+            raise ReportError("RPT-012")
+        return branch
+
     def _definition(self, p, ref) -> dict:
         """One metric definition, read with the rights of `p`. Call it only for an id in the catalog of `p`: for
         any other id a failure here (RPT-007) would tell `p` that the id exists. Any doubt refuses. Each field is
@@ -201,9 +241,9 @@ class ReportBuilder:
             d = self._svc.definition(p, ref)
             if type(d) is not dict:
                 raise ReportError("RPT-007")
-            ident, grain, unit, roles = d["id"], d["grain"], d["unit"], d["roles"]
+            ident, grain, unit, roles, dims = d["id"], d["grain"], d["unit"], d["roles"], d.get("dimensions", ())
             if not (type(ident) is str and ident == ref and type(grain) is str and grain in ("month", "as_of")
-                    and type(unit) is str and unit in ("money", "count") and type(roles) in (set, frozenset)):
+                    and type(unit) is str and unit in ("money", "count") and type(roles) in (set, frozenset) and type(dims) in (tuple, list)):
                 raise ReportError("RPT-007")
             roles = frozenset(roles)
             if not all(type(x) is str for x in roles):
@@ -212,7 +252,7 @@ class ReportBuilder:
             raise ReportError(_refusal(getattr(e, "code", None))) from None
         except Exception:
             raise ReportError("RPT-007") from None
-        return {"grain": grain, "unit": unit, "roles": roles}
+        return {"grain": grain, "unit": unit, "roles": roles, "dimensions": tuple(dims)}
 
     @staticmethod
     def _principal(principal):
@@ -251,14 +291,14 @@ class ReportBuilder:
         roles = r["visibleToRoles"]
         if not isinstance(roles, list) or not roles or not all(isinstance(x, str) and _ID.fullmatch(x) for x in roles):
             raise ReportError("RPT-001")
-        if "filters" in r or "schedule" in r or "entity" in r:  # v0: metric refs only; filters need dimensions
+        if "schedule" in r or "entity" in r or ("filters" in r and branch_of(r) is None):  # one branch, nothing else
             raise ReportError("RPT-001")
 
 
 def _asks_more(draft) -> bool:
-    """A filter, a split or a schedule: well meant, but a saved report cannot hold it yet (README, Limits)."""
+    """Another filter than one branch, a split or a schedule: well meant, but a report cannot hold it (README, Limits)."""
     metrics = draft.get("metrics")
-    return bool(draft.get("filters") or draft.get("schedule")
+    return bool((draft.get("filters") and branch_of(draft) is None) or draft.get("schedule")
                 or any(isinstance(m, dict) and m.get("groupBy") for m in (metrics if isinstance(metrics, list) else ())))
 
 

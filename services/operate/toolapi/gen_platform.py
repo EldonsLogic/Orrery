@@ -48,8 +48,14 @@ class PlatformTools:
         visible = {k: v for k, v in rroles.items() if v}
         if visible:
             fsch: dict[str, list] = {}
+            places = sorted(x["id"] for x in bp.get("locations") or [] if x.get("kind") == "branch")
             for r in reports:
                 if r.get("id") not in visible:
+                    continue
+                refs = [m.get("ref") for m in r.get("metrics") or []]
+                if places and refs and "entity" not in r and all(
+                        x in self.metric_defs and "branch_id" in self.metric_defs[x].dimensions for x in refs):
+                    fsch["branch_id"] = [{"type": "string", "enum": places}]  # figures counted per branch (ADR-0168)
                     continue
                 for f in r.get("filters") or []:
                     s = {"date_range": object_schema({"from": {"type": "string", "format": "date"},
@@ -79,7 +85,7 @@ class PlatformTools:
                                    ["report_id", "rows"]),
                      {"ar": "تشغيل تقرير", "en": "Run a report"},
                      "Run a saved report by id. `period` is one calendar month (YYYY-MM). `as_of` is a day (YYYY-MM-DD) for "
-                     "balances; left out, it is the last day of that month, or today. Code computes every figure. With the "
+                     "balances; left out, it is the last day of that month, or today. `filters` limits it to one branch. With the "
                      "figures always tell the person what `counting` says: the time they cover and the rule they follow.",
                      "report.run",
                      {"version": 2, "requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})

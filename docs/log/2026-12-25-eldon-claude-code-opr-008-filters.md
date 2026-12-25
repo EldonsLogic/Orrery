@@ -1,0 +1,29 @@
+# Session log: opr-008-filters
+
+Date: 2026-12-25
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: OPR-008
+
+## Summary
+A saved report can be limited to one branch, and a person can ask for one branch when a report is run from the chat (ADR-0168 items 8 to 11, Proposed). The branch is checked against the live setup, is never swapped or left out, and is named wherever the figures are shown.
+
+## Files touched
+- `services/operate/reports/filters.py`: the one filter shape, the branches of a setup, narrowing at a run; used by `builder.py`, `run.py`, `save.py` and the preview.
+- `services/operate/change/`: the policy takes exactly this one filter; the preview gets the branch names.
+- `services/operate/readroutes/core.py` and `web/app/src/reports/`: the run answer names the branch, the screen shows it; a report whose branch is not known is not listed.
+- `services/operate/toolapi/gen_platform.py`, `runtime/report_tool.py`: `filters` offers the branch ids of the setup.
+- `contracts/`: Tool API 0.9.0, error catalog 0.7.0 (one entry, one text changed), report routes 0.3.0, one example.
+- Docs: ADR-0168, the reports README, the OPR-008 row.
+
+## Decisions
+- ADR-0168 items 8 to 11 (Proposed). A filter by customer waits for a reader of customer records with the caller's rights. Splits and schedules are not built: the metric service cannot group and nothing runs reports on a schedule. All three are in OPR-047 (b).
+
+## Checks
+Tests were written before the code. Each rule was broken once in a scratch copy. Results are in the PR.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+Months follow the document's own date in the company's time zone (ADR-0169), on a branch on top of this one.

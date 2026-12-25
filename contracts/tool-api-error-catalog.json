@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "entries": [
     {
       "id": "insufficient_stock",
@@ -439,8 +439,8 @@
       "params": {},
       "message_key": "errors.domain.report_option_not_supported",
       "messages": {
-        "en": "A saved report cannot be filtered, split into groups or sent on a schedule yet. Ask for it without that part: its figures then cover the whole company.",
-        "ar": "لا يمكن حتى الآن تصفية التقرير المحفوظ أو تقسيمه إلى مجموعات أو إرساله وفق جدول زمني. اطلبه من دون هذا الجزء، وستشمل أرقامه عندها الشركة كلها."
+        "en": "This filter is not possible for this report, or it asks for groups or a schedule, which reports do not have yet. Ask for the report without that part.",
+        "ar": "هذه التصفية غير ممكنة لهذا التقرير، أو أن الطلب يتضمن تقسيمًا إلى مجموعات أو جدولًا زمنيًا، وهما غير متاحين للتقارير بعد. اطلب التقرير من دون هذا الجزء."
       },
       "review": "unreviewed",
       "owner_action": "fix_input"
@@ -470,6 +470,19 @@
       },
       "review": "unreviewed",
       "owner_action": "ask_owner"
+    },
+    {
+      "id": "report_branch_not_valid",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_branch_not_valid",
+      "messages": {
+        "en": "This report cannot be shown for that branch. Choose one of the company's branches that fits the report, or ask for the report without a branch.",
+        "ar": "لا يمكن عرض هذا التقرير لذلك الفرع. اختر أحد فروع الشركة المناسبة للتقرير، أو اطلب التقرير من دون تحديد فرع."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
     },
     {
       "id": "chat_session_not_found",

@@ -9,8 +9,8 @@ The contracts are the source of truth for how the five parts of the platform tal
 |---|---|---|---|
 | 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.15.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.3.0 |
-| 3 | Tool API | [tool-api.md](tool-api.md) | 0.8.0 |
-| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.6.0 |
+| 3 | Tool API | [tool-api.md](tool-api.md) | 0.9.0 |
+| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.7.0 |
 | 4 | Event stream (0.2.0 adds the proposed `payment.*` types, ADR-0077; 0.3.0 adds `message.*`, `consent.*` and `meter.message_sent`, ADR-0078; 0.4.0 adds the chat, memory audit and `component_request.*` types and `amended_from_id`, ADR-0084) | [events.md](events.md) | 0.4.0 |
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |
 | - | Messaging and SMS connector (draft, ADR-0078 Proposed; 0.2.0 records a STOP with a missing, malformed or implausible provider time and adds button replies, ADR-0123 Proposed; examples `examples/connector-messaging-*.json`, negative examples `examples/invalid/`) | [connector-messaging.md](connector-messaging.md), [schema](connector-messaging.schema.json) | 0.2.0 |
@@ -27,7 +27,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Email sending connector (draft, ADR-0081 Proposed; examples `examples/connector-email-*.json`, negative examples `examples/invalid/connector-email-*.json`, tests `tests/test_email_contracts.py`) | [connector-email.md](connector-email.md), [schema](connector-email.schema.json) | 0.1.0 |
 | - | Business operations: narrow business transactions, idempotency, unknown outcomes (draft 0.5.0, ADR-0089, ADR-0100, ADR-0105, ADR-0108 and ADR-0114 Proposed; vectors `business-operations-conformance.json`, examples `examples/business-operations-*.json`) | [business-operations.md](business-operations.md), [schema](business-operations.schema.json) | 0.5.0 |
 | - | Gap-analysis kinds: report kinds and the statutory (rigid) ones, read by gap analysis, quote, owner approval and the component request pipeline (draft, ADR-0101 Proposed, BPL-075; tests `services/discovery/gap_analysis/tests/test_kinds_one_source.py`) | [gap-analysis-kinds.json](gap-analysis-kinds.json) | 0.1.0 |
-| - | Report and department read routes (draft, ADR-0126 Proposed, Q-895; consumers `web/app/src/reports/httpPort.ts` and `web/app/src/departments/httpPort.ts`, producer OPR-046) | [report-routes.md](report-routes.md) | 0.2.0 |
+| - | Report and department read routes (draft, ADR-0126 Proposed, Q-895; consumers `web/app/src/reports/httpPort.ts` and `web/app/src/departments/httpPort.ts`, producer OPR-046) | [report-routes.md](report-routes.md) | 0.3.0 |
 | - | Notification and live-update stream (draft, ADR-0097 Proposed; consumer `web/app/src/updates/`, producer OPR-027, tests `services/operate/tests/agui/test_updates_contract.py`) | [updates-stream.md](updates-stream.md) | 0.1.0 |
 
 Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas).

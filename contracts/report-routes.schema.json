@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:report-routes:0.2.0",
-  "version": "0.2.0",
+  "$id": "urn:platform:contract:report-routes:0.3.0",
+  "version": "0.3.0",
   "title": "Report and department read routes",
   "description": "Request and answer bodies of contracts/report-routes.md (ADR-0126, OPR-046). A document is one of the $defs; tests pick the def by route. Every answer is checked whole by the web adapters.",
   "$defs": {
@@ -310,6 +310,9 @@
           "items": {
             "$ref": "#/$defs/resultRow"
           }
+        },
+        "branch": {
+          "$ref": "#/$defs/labels"
         }
       },
       "required": [

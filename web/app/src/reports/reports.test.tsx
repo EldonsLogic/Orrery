@@ -7,6 +7,7 @@ import { messages } from '../i18n';
 import { listReports, ReportsMessages, ReportsView, ResultView, runReport } from '../components/reports/ReportsView';
 import { fakePort, fixtureCurrency, fixtureDefinitions, fixturePeriods, INJECTION } from './fixture';
 import { figureText } from './format';
+import { createHttpReportsPort } from './httpPort';
 import { reportMessages } from './messages';
 import type { ReportResult, ReportsPort } from './types';
 
@@ -44,6 +45,27 @@ describe('report catalogue', () => {
       for (const r of (await run(d.id)).rows) for (const l of ['ar', 'en'] as const) expect(typeof at(reportMessages[l], r.label_key)).toBe('string');
     const word = new RegExp(['fra', 'ppe|erp', 'next'].join(''), 'i');
     expect(JSON.stringify(reportMessages)).not.toMatch(word);
+  });
+});
+
+describe('a report of one branch', () => {
+  it('names the branch with the figures, as plain text, and no other report has the line', async () => {
+    const whole = await run('monthly_sales');
+    const branch = { ar: `فرع ${INJECTION}`, en: `Riyadh ${INJECTION}` };
+    for (const [l, words] of [['en', 'an invoice recorded without a branch is not in them'], ['ar', 'من دون فرع']] as const) {
+      const html = render(<ResultView result={{ ...whole, branch }} kind="report" />, l);
+      expect(html).toContain(words);
+      expect(html).toContain(l === 'ar' ? 'فرع' : 'Riyadh');
+      expect(html).not.toContain(INJECTION);
+      expect(render(<ResultView result={whole} kind="report" />, l)).not.toContain(words);
+    }
+  });
+  it('is refused whole when the name of the branch cannot be read', async () => {
+    const whole = await run('monthly_sales');
+    for (const branch of [null, 'riyadh', {}, { en: 'Riyadh' }, { ar: 1, en: 'Riyadh' }]) {
+      const fetch = (async () => new Response(JSON.stringify({ ...whole, branch }), { status: 200 })) as unknown as typeof globalThis.fetch;
+      expect(await createHttpReportsPort({ fetch }).run('monthly_sales', params)).toEqual({ ok: false, code: 'other' });
+    }
   });
 });
 

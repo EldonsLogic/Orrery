@@ -9,7 +9,9 @@ Checked in this order, and the first refusal ends the run before any record is r
 3. the report has that role among its readers. If several of the person's roles are readers, all of them must cover the
    whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer alike (RPT-005);
 4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
-5. the period fits the figures (RPT-010, `period.py`).
+5. a filter is one branch of the live setup, and every figure is counted per branch (RPT-009, RPT-012, `filters.py`). The
+   person asks for it or the report holds it; one that the report holds cannot be swapped;
+6. the period fits the figures (RPT-010, `period.py`).
 Then the records are read once and `MetricService` computes every figure, all of them or none."""
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from metrics import MetricError, Principal
 
 from .builder import ReportBuilder
 from .errors import ReportError
+from .filters import branch_of, branches, narrowed
 from .period import company_day, counting, run_params
 
 COMPANY = {"type": "company"}
@@ -30,14 +33,15 @@ class SavedReports:
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
         """`blueprint(tenant_id)`: the live setup, never a copy that can lag. `tenant_profile` and `now`: as for the
         report routes (currency and time zone; a clock with a zone)."""
-        self._metrics, self._builder = metrics, ReportBuilder(metrics, None)
+        self._metrics = metrics
         self._blueprint, self._profile, self._now = blueprint, tenant_profile, now
 
-    def run(self, principal, report_id, *, period=None, as_of=None) -> dict:
+    def run(self, principal, report_id, *, period=None, as_of=None, filters=None) -> dict:
         """`{"report_id", "rows", "counting"}` or a `ReportError`. A record of another tenant raises `MET-004` as is."""
         p = ReportBuilder._principal(principal)
         try:
-            mine, reports = _setup(self._blueprint(p.tenant_id), p.role_ids)
+            setup = self._blueprint(p.tenant_id)
+            mine, reports = _setup(setup, p.role_ids)
         except Exception:
             raise ReportError("RPT-007") from None
         if mine and not any(mine.values()):
@@ -45,7 +49,11 @@ class SavedReports:
         report = _opened(reports, report_id, mine)
         p = Principal(p.tenant_id, p.user_id, frozenset(r for r, whole in mine.items() if whole))
         definition = ReportBuilder.check_definition(report)
-        grains = self._builder.grains(p, definition)
+        builder = ReportBuilder(self._metrics, None, branches=lambda _tenant: branches(setup))
+        grains = builder.grains(p, definition)
+        if filters not in (None, {}):
+            definition = narrowed(definition, filters)
+            builder.grains(p, definition)  # the same checks on what is asked for, before any record is read
         try:
             now = self._now()
             currency, zone, today = company_day(self._profile(p.tenant_id), now)
@@ -58,8 +66,8 @@ class SavedReports:
             raise
         except Exception:
             raise ReportError("RPT-007") from None
-        out = self._builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
-        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now)}
+        out = builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
+        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branches(setup)[branch_of(definition)] if "filters" in definition else None)}
 
 
 def _setup(bp: dict, role_ids) -> tuple:

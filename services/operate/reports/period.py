@@ -23,10 +23,12 @@ _COUNTING = {
     "en": {"month": "The month {period} covers everything recorded from {start} to {end}, company time.",
            "as_of": "The balance on {as_of} covers everything recorded up to {end}, company time.",
            "open": "This period is not over yet.",
+           "branch": "The figures cover the branch {branch} only; an invoice recorded without a branch is not in them.",
            "rule": "A document counts at the time it was recorded, not by the date written on it."},
     "ar": {"month": "يشمل الشهر {period} كل ما سُجّل من {start} إلى {end} بتوقيت الشركة.",
            "as_of": "يشمل الرصيد في {as_of} كل ما سُجّل حتى {end} بتوقيت الشركة.",
            "open": "هذه الفترة لم تنته بعد.",
+           "branch": "تشمل الأرقام فرع {branch} فقط، ولا تدخل فيها أي فاتورة سُجّلت من دون فرع.",
            "rule": "يُحتسب المستند في وقت تسجيله، لا بالتاريخ المكتوب عليه."},
 }
 
@@ -89,8 +91,9 @@ def run_params(grains, period, as_of, today: date) -> dict:
     return {**({"period": period} if by_month else {}), **({"as_of": as_of} if by_day else {})}
 
 
-def counting(params: dict, zone, now: datetime) -> dict:
-    """What the figures of these params cover and by which rule, in words: the same limits the metric layer uses."""
+def counting(params: dict, zone, now: datetime, branch: dict | None = None) -> dict:
+    """What the figures of these params cover and by which rule, in words: the same limits the metric layer uses.
+    `branch`: the names of the branch they are limited to."""
     parts, still_open = [], False
     for grain, key in (("month", "period"), ("as_of", "as_of")):
         if key in params:
@@ -100,5 +103,6 @@ def counting(params: dict, zone, now: datetime) -> dict:
                 local["start"] = start.astimezone(zone)
             still_open = still_open or now < end
             parts.append((grain, {key: params[key], **{k: v.strftime("%Y-%m-%d %H:%M") for k, v in local.items()}}))
-    return {lang: " ".join([t[grain].format(**v) for grain, v in parts] + [t["open"]] * still_open + [t["rule"]])
+    return {lang: " ".join([t[grain].format(**v) for grain, v in parts] + [t["open"]] * still_open + [t["rule"]]
+                           + ([t["branch"].format(branch=branch[lang])] if branch else []))
             for lang, t in _COUNTING.items()}

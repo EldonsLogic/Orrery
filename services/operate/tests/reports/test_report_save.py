@@ -26,6 +26,7 @@ from helpers import SESSION, TENANT, Clock, FakeBlueprints, ScriptedDrafter, blu
 from metrics import Principal as Reader  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import CODES  # noqa: E402
+from reports.filters import branches  # noqa: E402
 from reports.save import METRIC_NAMES, ReportRefused, wire_report_save  # noqa: E402
 from router import IntentRouter  # noqa: E402
 from runtime import SequentialIds  # noqa: E402
@@ -52,7 +53,8 @@ class World:
             if isinstance(draft, Exception):
                 raise draft
             return copy.deepcopy(draft)
-        self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter)
+        self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter,
+                                     branches=lambda tenant: branches(self.bps.current(tenant)))
         self.port = wire_report_save(self.builder, blueprints=self.bps, drafter=ScriptedDrafter([]), clock=self.clock,
                                      allowed_roles=set(allowed), audit=self.audit.append,
                                      **(switch or {"save_reports": True}))
@@ -236,6 +238,47 @@ def test_every_report_code_has_its_own_words_in_both_languages(code):
 def test_an_unknown_report_code_says_only_that_changes_are_unavailable(code):
     e = ReportRefused(code)
     assert e.code == "change_unavailable" and e.text("en") == ChangeRefused("change_unavailable").text("en")
+
+
+# ---- a report of one branch (ADR-0168) -----------------------------------------------------------------------------
+HEAD_OFFICE = [{"field": "branch_id", "type": "select", "default": "hq_riyadh"}]
+BRANCH = {**GOOD, "id": "head_office_sales", "labels": {"ar": "مبيعات المقر", "en": "Head office sales"},
+          "metrics": [{"ref": "sales.revenue"}], "filters": HEAD_OFFICE}
+
+
+@pytest.mark.parametrize("ask,parts,absent", [
+    (ASK, ("branch Head office - Riyadh only", "without a branch", "not sent out by itself"), "whole company"),
+    (ASK_AR, ("تخص فرع المقر الرئيسي - الرياض فقط", "من دون فرع", "لا يُرسل"), "الشركة كلها")])
+def test_a_report_of_one_branch_says_so_before_the_yes_and_is_saved_with_it(ask, parts, absent):
+    w = World(BRANCH)
+    shown = w.say(ask)
+    assert all(p in shown for p in parts) and absent not in shown and "hq_riyadh" not in shown, shown
+    assert w.bps.submitted == []
+    w.say("yes")
+    assert w.bps.submitted[0][1]["ops"][0]["after"]["filters"] == HEAD_OFFICE
+
+
+def test_a_branch_that_leaves_the_setup_after_the_preview_stops_the_save():
+    w = World(BRANCH)
+    pv = w.propose()
+    w.builder._branches = lambda tenant: {}
+    refused("RPT-012", w.confirm, pv)
+    assert w.bps.calls == []
+
+
+def test_a_branch_nobody_can_name_is_not_put_up_for_a_yes():
+    w = World(BRANCH)
+    w.builder._branches = lambda tenant: {"gone": {"ar": "x", "en": "x"}, "hq_riyadh": {"ar": "x", "en": "x"}}
+    checks = w.port._changes.reports
+    with pytest.raises(KeyError):
+        checks.describe({**BRANCH, "filters": [{**HEAD_OFFICE[0], "default": "gone"}]}, {"roles": {}, "branches": {}}, "en")
+
+
+@pytest.mark.parametrize("filters", [[], HEAD_OFFICE * 2, [{**HEAD_OFFICE[0], "field": "customer_id"}], [{**HEAD_OFFICE[0], "type": "text"}],
+                                     [{**HEAD_OFFICE[0], "default": None}], [{**HEAD_OFFICE[0], "op": "neq"}], {"branch_id": "hq_riyadh"}, None])
+def test_the_policy_takes_one_branch_and_no_other_filter(filters):
+    check_new_report({"ops": [{**ADDED, "after": {**FULL, "filters": HEAD_OFFICE}}]}, "monthly_sales")
+    refused("change_forbidden_path", check_new_report, {"ops": [{**ADDED, "after": {**FULL, "filters": filters}}]}, "monthly_sales")
 
 
 # ---- the change path's own guards ----------------------------------------------------------------------------------

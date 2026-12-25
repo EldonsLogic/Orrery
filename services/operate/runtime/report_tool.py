@@ -35,12 +35,11 @@ class ReportToolPort:
         args = request.arguments
         if not isinstance(args, dict) or not set(args) <= _ARGS or not isinstance(args.get("report_id"), str):
             return _err("invalid_arguments")
-        if args.get("filters"):  # a saved report holds none, so the figures would cover more than was asked for
-            return ToolResponse(status="error", error={"code": "RPT-009"})
         try:
             principal = Principal(tenant_id=request.tenant_id, user_id=request.user_id,
                                   role_ids=frozenset(request.role_ids or ()))
-            r = self._saved.run(principal, args["report_id"], period=args.get("period"), as_of=args.get("as_of"))
+            r = self._saved.run(principal, args["report_id"], period=args.get("period"), as_of=args.get("as_of"),
+                                filters=args.get("filters"))
             rows = [{"metric": x["metric_id"], **{k: x[k] for k in _SHOWN}} for x in r["rows"]]
             return ToolResponse(status="ok", result={"report_id": r["report_id"], "rows": rows,
                                                      "counting": r["counting"]})

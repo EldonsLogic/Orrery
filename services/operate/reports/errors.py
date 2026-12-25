@@ -12,6 +12,7 @@ CODES = {
     "RPT-009": "option_not_supported",
     "RPT-010": "period_not_valid",
     "RPT-011": "needs_whole_company",
+    "RPT-012": "branch_not_valid",
 }
 
 

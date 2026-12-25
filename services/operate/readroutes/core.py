@@ -18,6 +18,7 @@ from evstream import Context, build_event
 from metrics import MetricError, Principal
 from reports import ReportError
 from reports.builder import ReportBuilder
+from reports.filters import FIELD, branch_of
 from reports.period import DAY, MONTH, company_day, day_ok, fmt, month_ok
 from runtime.ratelimit import RateLimited, RateLimiter, RateRule
 
@@ -66,6 +67,7 @@ class Dependencies:
     slots: Any  # SlotPool
     watermark_secret: Any  # bytes from the secret store, shared by every instance
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+    branches: Optional[Callable[[str], dict]] = None  # tenant id -> `reports.filters.branches` of the live Blueprint
     time_limit_s: float = 5.0  # proposed (ADR-0126 item 16 (d))
     origin_scheme: str = "https"
 
@@ -225,6 +227,14 @@ def _readable(deps, p: Principal) -> dict:
         raise _Refusal(500, "other") from None
 
 
+def _branches(deps, p: Principal) -> dict:
+    """The branches a saved filter can name. Without the port there are none, so such a report is not listed."""
+    try:
+        return {} if deps.branches is None else dict(deps.branches(p.tenant_id))
+    except Exception:
+        raise _Refusal(500, "other") from None
+
+
 def _visible_reports(deps, p: Principal) -> list:
     """(definition, caller's matching roles, cleaned labels) for every report the caller may list or run."""
     readable = _readable(deps, p)
@@ -242,6 +252,9 @@ def _visible_reports(deps, p: Principal) -> list:
         except ReportError:
             continue
         if r["id"] in seen:
+            continue
+        if "filters" in r and not (all(FIELD in readable.get(m["ref"], {}).get("dimensions", ()) for m in r["metrics"])
+                                   and branch_of(r) in _branches(deps, p)):
             continue
         roles = list(dict.fromkeys(x for x in r["visibleToRoles"] if x in p.role_ids))
         labels = {k: clean_text(v) for k, v in r["labels"].items()}
@@ -297,7 +310,7 @@ def _compute(deps, tenant_id: str, work, template: str, timeout_code: str, metri
         raise _Refusal(status, code) from None
     except ReportError as e:
         status, code = {"RPT-001": (422, "RPT-001"), "RPT-004": (403, "RPT-004"), "RPT-005": (403, "RPT-005"),
-                        "RPT-007": (503, "RPT-007")}.get(e.code, (500, "other"))
+                        "RPT-007": (503, "RPT-007"), "RPT-012": (403, "RPT-005")}.get(e.code, (500, "other"))
         raise _Refusal(status, code) from None
     except (FutureTimeout, TimeoutError):
         raise _Refusal(503, timeout_code) from None
@@ -326,19 +339,22 @@ def _report_run(deps, p: Principal, h: dict, body: bytes, audit: _Audit, templat
     if not isinstance(secret, bytes) or len(secret) < MIN_SECRET_BYTES:
         raise _Refusal(500, "other")
     params = {"period": req["period"], "as_of": req["as_of"], "currency": currency}
+    known = _branches(deps, p) if "filters" in report else {}
 
     def work(deadline):
         deadline.check()
         snap = deps.metrics.snapshot(p)
         deadline.check()
-        return ReportBuilder(deps.metrics, None).run(p, report, params, events=snap, cache=False,
-                                                     checkpoint=deadline.check)
+        return ReportBuilder(deps.metrics, None, branches=lambda _tenant: known).run(
+            p, report, params, events=snap, cache=False, checkpoint=deadline.check)
     result = _compute(deps, p.tenant_id, work, template, "RPT-007", {})
     rows = []
     for row in result["rows"]:
+        row["params"].pop(FIELD, None)  # the reader gets the branch's name, not its id
         row = dict(row, watermark=watermark(secret, p.tenant_id, row["metric_id"], row["watermark"]))
         rows.append(row)
-    return {"report_id": report["id"], "labels": labels, "rows": rows}, len(rows)
+    names = {k: clean_text(v) for k, v in known[branch_of(report)].items()} if "filters" in report else None
+    return {"report_id": report["id"], "labels": labels, "rows": rows, **({"branch": names} if names else {})}, len(rows)
 
 
 def _department_home(deps, p: Principal, dept: str, template: str):

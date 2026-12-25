@@ -3,12 +3,13 @@ roles cover the whole company and hide nothing, as the live setup says at that m
 `metric.query` and a report run from the chat. All of them ask the same check (`metrics/rights.py`)."""
 import copy
 import json
+from dataclasses import fields
 
 import pytest
 from rr_support import AR_REPORT, NOW, READ_INVOICES, REPORT, SETUP, audit_events, call
 
 from metrics import Principal
-from readroutes import Session
+from readroutes import Dependencies, Session
 from reports import ReportError
 from reports.run import SavedReports
 from runtime import ToolRequest
@@ -43,13 +44,13 @@ class Ways:
         return MetricToolPort(self.deps.metrics, blueprint=self.deps.blueprint).call(
             ToolRequest("metric.query", args, "", "t_acme", "u_1", tuple(self.roles), "s9", "r1"))
 
-    def chat_run(self):
+    def chat_run(self, report_id="monthly_sales"):
         """The rows, or the refusal's code."""
         saved = SavedReports(self.deps.metrics, tenant_profile=self.deps.tenant_profile, now=lambda: NOW,
                              blueprint=lambda t: {**self.deps.blueprint(t), "reports": self.world.reports[t]})
         person = Principal("t_acme", "u_1", self.roles)
         try:
-            return saved.run(person, "monthly_sales", period="2026-11")["rows"]
+            return saved.run(person, report_id, period="2026-11")["rows"]
         except ReportError as e:
             return e.code
 
@@ -139,6 +140,32 @@ def test_a_setup_that_cannot_be_read(make_deps, world, setup):
     assert answer.result is None and answer.error["code"] == "internal_error" and world.loads == 0
 
 
+PORTS = {"enabled", "verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics", "limiter", "audit",
+         "counter", "slots", "watermark_secret", "now", "time_limit_s", "origin_scheme"}
+
+
+def test_a_report_limited_to_a_branch_asks_for_the_same_right(make_deps, world):
+    """No route serves a report with a filter yet, whoever asks. A change that serves one brings a new port, and the
+    first check here turns red. Give that port in `new`: the owner then sees both reports and all the rest must stay."""
+    new = {}
+    assert {f.name for f in fields(Dependencies)} - PORTS == set(new)
+    setup, names = world.setup["t_acme"], {"ar": "فرع", "en": "Branch"}
+    setup["locations"] = [{"id": b, "kind": "branch", "labels": names} for b in ("riyadh", "jeddah")]
+    setup["roles"][1] = role("accountant", {"type": "branch", "values": ["riyadh"]})
+    world.reports["t_acme"] = [REPORT] + [
+        {**REPORT, "id": f"{b}_sales", "filters": [{"field": "branch_id", "type": "select", "default": b}]}
+        for b in ("riyadh", "jeddah")]
+    limited, both = (Ways(make_deps, world, r, **new) for r in ({"accountant"}, {"owner", "accountant"}))
+    limited.no_figure()
+    assert both.get("/v1/reports") == (200, {"reports": []})
+    for rid in ("riyadh_sales", "jeddah_sales"):
+        assert limited.run(report_id=rid) == both.run(report_id=rid) == (403, {"code": "RPT-005"})
+        assert limited.chat_run(rid) == "RPT-011" and both.chat_run(rid) == "RPT-005"
+    assert world.loads == 0
+    listed = Ways(make_deps, world, {"owner"}, **new).get("/v1/reports")[1]["reports"]
+    assert [r["id"] for r in listed] == ["monthly_sales"] + ["riyadh_sales", "jeddah_sales"] * bool(new)
+
+
 # ---- what a refusal tells ------------------------------------------------------------------------------------------
 def test_a_refusal_is_the_same_for_what_exists_and_what_does_not(make_deps, world):
     asked = []
@@ -146,9 +173,9 @@ def test_a_refusal_is_the_same_for_what_exists_and_what_does_not(make_deps, worl
     world.setup["t_acme"]["roles"][1] = role("accountant", permissions=HIDES)
     assert ways.run() == ways.run(report_id="receivables") == ways.run(report_id="no_such_report")
     assert ways.get("/v1/departments/sales") == ways.get("/v1/departments/inventory")
-    asks = (REVENUE, {"metric": "no.such"}, {"metric": 7}, {})
+    asks = (REVENUE, {**REVENUE, "branch_id": "riyadh"}, {"metric": "no.such"}, {"metric": 7}, {})
     first, *others = [dict(ways.tool(a).error, correlation_id=None) for a in asks]
-    assert others == [first] * 3
+    assert others == [first] * 4
     assert asked == []  # the reports were not looked at
 
 

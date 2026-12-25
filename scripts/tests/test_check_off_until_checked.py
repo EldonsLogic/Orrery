@@ -297,6 +297,12 @@ def test_a_check_of_a_commit_outside_the_history_fails(root):
     says(root, "outside-check-sign-in-1.md", "Commit")
 
 
+def test_a_commit_by_name_or_cut_short_fails(root):
+    for n, value in enumerate(("HEAD", "main", git(root, "rev-parse", "--short", "HEAD")), 1):
+        claim(root, "Sign-in", n, Commit=value)
+        says(root, f"outside-check-sign-in-{n}.md", "Commit")
+
+
 @pytest.mark.parametrize("founders", [(), ("eldon",), ("partner",), ("eldon", "eldon")])
 def test_a_record_needs_the_yes_of_both_founders(root, founders):
     claim(root, "Sign-in", founders=founders)
@@ -405,6 +411,13 @@ def test_a_line_in_an_old_log_does_not_count(root):
     (root / LOG).write_text(READ.replace("PRINT", c.fingerprint(root, "HEAD")), encoding="utf-8")
     commit(root)
     assert change(root, c.LIST)
+
+
+def test_a_line_added_to_an_old_log_does_not_count(root):
+    (root / "docs/log").mkdir(parents=True)
+    (root / LOG).write_text("# Log\n", encoding="utf-8")
+    commit(root)
+    assert change(root, c.LIST, READ)
 
 
 def test_a_base_that_cannot_be_read_fails(root):

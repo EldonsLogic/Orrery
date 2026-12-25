@@ -147,7 +147,7 @@ An error in a part shared with the product is logged by its kind, the part and t
 
 Before the service lets the first visitor in, it goes a judge's whole way once by itself, on a store in memory and with a stand-in for the AI (`rehearsal.py`): a second or two on a fast core, no cost, and nothing of it in the database. So no judge is the first to need a part that is loaded late. The line `rehearsed` says how it went. With `"ok": false` it names the step that stopped; the demo still opens, and this step will fail for judges too.
 
-**Check the address header before the event:** type 11 wrong passcodes on one network; the last one says to wait. A wrong passcode from another network (a phone without Wi-Fi) must then still say "not right". If it says to wait, the header names the same address for everybody. One address may open 40 spaces and use 1 US dollar of AI a day, whenever and wherever its spaces were opened; IPv6 visitors count together per /48 network.
+**Check the address header before the event** with `check_proxy.py` ("A proxy in front is required"): it shows that an address a visitor invents changes nothing, and, from a second network, that two networks count apart. One address may open 40 spaces and use 1 US dollar of AI a day, whenever and wherever its spaces were opened; IPv6 visitors count together per /48 network.
 
 ### Steps for the person who sets up the host
 
@@ -155,14 +155,19 @@ Do them in this order, and write no value of a secret anywhere but in the host's
 
 1. **Build** from the reviewed commit on `main`, by the host, from the repo. A build from a working folder would take untracked files with it.
 2. **Settings** (the table above). `DEMO_ORIGIN` is the one address the service answers to. `DEMO_PASSCODE` is what the judges type. `DEMO_SECRET` is what every session, approval and stored practice company is sealed with; it has to be a random value of its own. `DEMO_END_DAY` is the first day on which the demo is closed. From then on every page leads to the sign-in page, which says in both languages that the demo has ended and where to write; "Sign out" still deletes, and the 30 days go on. A message that was sent before that moment is still answered. To go on longer, set a later day and restart. `DEMO_IP_HEADER` is where the limits per visitor get the visitor's address from. The start stops when one of these is missing or weak.
-3. **The AI key**: `ANTHROPIC_API_KEY`, made for this demo only, with a monthly spending limit at the provider, so that no mistake here can cost more. The start asks the provider about the key once: it stops when the provider refuses the key or the model, and goes on with `ai_unchecked` in the log when the provider cannot be reached.
+3. **The AI key**: `ANTHROPIC_API_KEY`, made for this demo only, in one workspace of its own at the provider, with a monthly spending limit on that workspace, so that no mistake here can cost more. Let it expire about a week after `DEMO_END_DAY`, never during the event; whoever sets a later end day looks at the key's last day too. The start asks the provider about the key once: it stops when the provider refuses the key or the model, and goes on with `ai_unchecked` in the log when the provider cannot be reached.
 4. **The founder's alert**: `DEMO_ALERT_URL`, where one message a day per limit goes.
-5. **The disk** at `/data`: lasting, encrypted, writable by user 10001, backups kept for 7 days and no longer. The container, the disk and the backups are in Frankfurt. The notice above the passcode promises the place and the 7 days, so check both in the host's settings. It holds the answers, the approvals and what the AI has cost so far; on a temporary disk each restart would set the spending limit back. It is a disk attached to this one container, no network share: there the lock on the file may not hold. The backups are the host's snapshots of the whole disk. No step, health check or script inside the service reads the file itself: only `online_store.py` opens it, because the system drops the lock when the same process opens and closes the file a second time.
+5. **The disk** at `/data`: lasting, encrypted, writable by user 10001, backups that can be read for 7 days and no longer. If the host keeps deleted backups for some days in which they can be brought back, these days count too: the days it keeps a backup and the days after that are 7 together at most. The container, the disk and the backups are in Frankfurt. The notice above the passcode promises the place and the 7 days, so check both in the host's settings. It holds the answers, the approvals and what the AI has cost so far; on a temporary disk each restart would set the spending limit back. It is a disk attached to this one container, no network share: there the lock on the file may not hold. The backups are the host's snapshots of the whole disk. No step, health check or script inside the service reads the file itself: only `online_store.py` opens it, because the system drops the lock when the same process opens and closes the file a second time.
 6. **HTTPS and the proxy**, the next section: whole requests, whole replies, a cap on connections and on requests per address, and no way around it. Without it a visitor could invent the address header, and every limit per address would be gone.
 7. **One instance** only, with 1 GB of memory or more, and never two at once, also not while a new version starts: one process holds the database. In the host's settings choose that the old container stops first and the new one starts after it. A second container on the same disk waits 5 seconds, writes `database is locked` in its log and stops; the first one goes on. So a new version or setting means a short break. In it an open page says that the demo could not be reached and lets the judge try again, and a newly opened page shows the host's own error page. Nobody is signed out, and answers and approvals stay. A message that was on its way may have to be sent again. Do it when no judge is at work.
 8. **The health check** on `/healthz`, with a time limit of several seconds, so that a busy moment is no reason to restart, and with a start time of more than 120 seconds in which no answer is no failure: the start asks the AI provider about the key and may wait that long for it.
-9. **Check it**: the load run first (below), then the settings for judges. The `rehearsed` line must say `"ok": true`. The `started` line must say `"ai": true`, `"ai_stand_in": false` and `"alert": true` and name the header and the end day. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the two checks of the address header and of the proxy (above and below).
-10. **When the event ends**: the service closes by itself on `DEMO_END_DAY`. Then delete the host, its disk and backups, the AI key and the passcode.
+9. **Check it**: the load run first (below), then the settings for judges. The `rehearsed` line must say `"ok": true`. The `started` line must say `"ai": true`, `"ai_stand_in": false` and `"alert": true` and name the header and the end day. Send one message in the chat. Approve a plan, restart the container, and look: the plan is still approved, and `started` now says `"spaces": 1` or more. `0` after a restart means that the disk is not the lasting one. Then the check of the proxy and of the address header (below).
+10. **When the event ends**: the service closes by itself on `DEMO_END_DAY`. **Make no copy of the database**, also not a last one: the sign-in page promises that judges' words are deleted. Then, within a week, in this order:
+    1. the AI key and the alert address;
+    2. the demo's name on the internet, before its number is given back, so that it never points to somebody else's server;
+    3. the container and the disk;
+    4. the backups, also those that can still be brought back. Look afterwards: the list must be empty;
+    5. the other secrets, the passcode among them, and what is left at the host.
 
 ### The load run
 
@@ -171,20 +176,24 @@ Ten judges behind one address, all at the same time, on the real host and before
 **The AI is a stand-in here**, so that the run costs nothing: `stand_in_ai.py` speaks the two calls the service makes, knows only the example story and waits five seconds before each reply. It is in the same image.
 1. Start a second container from the image, inside the host's private network, with the command `python -m services.studio.stand_in_ai --host 0.0.0.0 --port 9000`. It needs no setting, no disk and no public address.
 2. Give the demo `ANTHROPIC_BASE_URL=http://<that container>:9000` and `ANTHROPIC_API_KEY=made-up`, and restart it. `started` must say `"ai_stand_in": true`. It is the only key the service takes with that address: with another one it does not start, so a real key never goes there.
-3. On a founder's computer, from the repo root, with the passcode in the environment:
+3. On a founder's computer, from the repo root:
 
    ```bash
-   DEMO_PASSCODE=... python3 services/studio/load_check.py https://demo.example.com
+   python3 services/studio/load_check.py https://demo.example.com
    ```
 
-   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: everybody got through, no page took longer than 2 seconds, no approval longer than 10, and no look at the practice company, the first one and the one after an approval, longer than 20. The waits of a page that asks a busy service again count as waiting.
+   It asks for the passcode and does not show it. Do not type the passcode in front of the command: there it stays in the shell's history. Where nobody can type, `--passcode-file` names a file that only its owner can open (`chmod 600`).
+
+   Before it sends anything, it asks the service (`/healthz`) whether its AI is the stand-in. If not, it stops: ten stories would go to the real AI and cost money. `--real-ai` allows that, and the end of the run says which one answered.
+
+   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: every judge came to the end (the line `10 of 10 judges came to the end`), no page took longer than 2 seconds, no approval longer than 10, and no look at the practice company, the first one and the one after an approval, longer than 20. The waits of a page that asks a busy service again count as waiting.
 4. Take the address away, set the real key, stop the second container and restart the demo. `started` must say `"ai_stand_in": false`. Until then judges would get the answers of the stand-in, which knows one story only.
 
 **It does not show the money limits:** the stand-in counts one token per call. With the real AI ten judges behind one address share the dollar a day of that address (ADR-0141, item 5) and may use it up; then the interview goes on without the AI, and a founder gets the alert.
 
-**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20, which leaves room. For comparison, the shared test machine of GitHub, held to one core, with the stand-in (2026-12-25): half of ten judges had their company within 9.9 seconds, the last after 16.4. An earlier version of the service needed up to 37.9 seconds there, too long. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
+**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20, which leaves room. For comparison, the shared test machine of GitHub, held to one core, with the stand-in, two runs on 2026-12-25: half of ten judges had their company within 9.9 and 11.1 seconds, the last after 16.4 and 17.2. An earlier version of the service needed up to 37.9 seconds there, too long. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
 
-`FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the step at which a judge could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
+`FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the judge and the step at which they could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 
 GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run with one judge, with three and with ten (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host.
 
@@ -218,13 +227,27 @@ address judges open:
 python3 services/studio/check_proxy.py https://demo.example.com
 ```
 
-It takes about two minutes and must end with `PASS`. First, two visitors send their request more slowly than the container
-allows (headers over 10 seconds, a body over 25): only a proxy that receives whole requests gets them an answer. A third reads
-a reply after 40 seconds. Then 160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2
-seconds every time. It uses one wrong passcode of the 10 an address may type.
+It takes about two minutes and must end with `PASS`.
+1. Two visitors send their request more slowly than the container allows (headers over 10 seconds, a body over 25): only a proxy
+   that receives whole requests gets them an answer. A third reads a reply after 40 seconds.
+2. It types up to 11 wrong passcodes, each with another invented address in every header that proxies use for one. The service must
+   count them all as one visitor, so it must say "too many tries" at last. If `DEMO_IP_HEADER` is not `X-Forwarded-For`, name it
+   with `--ip-header`. For a quarter of an hour after that, only the right passcode is taken from this network.
+3. 160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2 seconds every time.
+
+**Then, within that quarter of an hour, from a second network** (a phone without Wi-Fi shares its connection with the computer):
+
+```bash
+python3 services/studio/check_proxy.py https://demo.example.com --other-network
+```
+
+One wrong passcode there must not be counted with the others. This also must say `PASS`: a header that names one address for
+everybody can't be invented either, and then all judges would share one limit.
 - `FAIL` on a slow visitor: the proxy passes requests on as they arrive, or its own time limit is shorter than the check. Look
   in its settings for request and response buffering. Do not open the demo until the check passes.
 - `FAIL` on the slow body only: first look in the log for `visitor_address_unreadable`; if it is there, fix `DEMO_IP_HEADER`.
+- `FAIL` on an invented address: the proxy passes on what a visitor wrote. It must write the header itself, with one entry, the address
+  of the connection and nothing else, or add that entry at the end.
 - `FAIL` only on the 160, with `/healthz answered 429` or `503`, or too few connections opened: this may be the proxy's own
   cap refusing your computer. Run the check again while a second computer on another network runs the same command with
   `--watch`, which follows `/healthz` for five minutes. That one must say `PASS`. If it does, and the three slow visitors

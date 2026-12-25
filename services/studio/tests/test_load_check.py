@@ -1,6 +1,9 @@
 """WEB-062: the load run of the online demo and the stand-in for the AI, against the real service on this machine. No call leaves it."""
+import importlib
 import json
+import os
 import re
+import sys
 import threading
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
@@ -29,11 +32,11 @@ def demo(static):  # noqa: F811
     """(start(send) -> address, the service's store): the service as judges reach it, with the example's facts as the AI's answer."""
     running, found = [], {}
 
-    def start(send):
+    def start(send, stand_in=True):
         web = make_server("127.0.0.1", 0, None, server_class=Threaded, handler_class=Quiet)
         address = f"http://127.0.0.1:{web.server_port}"
         found["store"] = Store(":memory:", Limits())
-        web.set_app(online.App(origin=address, passcode=T.PASS, secret=T.HOST_KEY, end_day=T.END, store=found["store"], static=static, send=send))
+        web.set_app(online.App(origin=address, passcode=T.PASS, secret=T.HOST_KEY, end_day=T.END, store=found["store"], static=static, send=send, stand_in=stand_in))
         threading.Thread(target=web.serve_forever, daemon=True).start()
         running.append(web)
         return address
@@ -57,7 +60,8 @@ def test_judges_go_the_whole_way_and_leave_nothing_behind(demo):
     for step in ("story", "plan made", "approve the plan", "company, first look", "a question", "search", "approve an invoice", "approval page, all at once"):
         assert re.search(rf"^  {step} +median", steps, re.M), steps
     assert said[-1].startswith("PASS") and T.PASS not in steps
-    assert "one token per call" in said[-2] and "money" in said[-2]
+    assert said[-2].startswith("The stand-in for the AI answered.") and "one token per call" in said[-2] and "money" in said[-2]
+    assert any(x == "3 of 3 judges came to the end." for x in said)
     assert found["store"]._db.execute("SELECT COUNT(*) FROM spaces WHERE closed = 0 OR answers IS NOT NULL OR practice IS NOT NULL").fetchone() == (0,)  # each judge signed out
 
 
@@ -72,13 +76,94 @@ def test_the_run_fails_when_a_page_is_slow_or_a_judge_is_stopped(demo, monkeypat
     said.clear()
     judge = load_check.Judge(start(the_example), T.PASS, seen := [])
     judge.ask("sign in", "POST", "/v1/demo/sign-in", {"passcode": T.PASS}, good=0)
-    monkeypatch.setattr(load_check.Judge, "to_plan", lambda self: self.ask("slow page", "GET", "/healthz", good=0))
+    monkeypatch.setattr(load_check.Judge, "to_plan", lambda self: (self.ask("sign in", "POST", "/v1/demo/sign-in", {"passcode": T.PASS}, good=60), self.ask("slow page", "GET", "/healthz", good=0)))
     monkeypatch.setattr(load_check.Judge, "approve", lambda self: None)
     monkeypatch.setattr(load_check.Judge, "company", lambda self: None)
     monkeypatch.setattr(load_check.Judge, "read", lambda self, step, path: None)
     assert seen[0][1] == 200 and load_check.run(judge.origin, T.PASS, judges=1, pause=0, say=said.append) is False
     assert any(x.startswith("  slow page") and "SLOW: 1 over 0" in x for x in said)
     assert load_check.run(judge.origin, T.PASS, judges=1, pause=0, say=said.append, slow_is_fine=True) is True and said[-1].startswith("PASS, but 1 slow")
+
+
+def test_the_run_fails_when_an_answer_ends_a_judges_way_in_any_other_manner(demo, monkeypatch):
+    """Whatever it is: only judges who did the last step count."""
+    start, _ = demo
+    url = start(the_example)
+    for fault in (AttributeError("no such part"), RuntimeError("anything")):
+        def ends(self, fault=fault):
+            raise fault
+        monkeypatch.setattr(load_check.Judge, "to_plan", ends)
+        said = []
+        assert load_check.run(url, T.PASS, judges=2, pause=0, say=said.append, slow_is_fine=True) is False
+        assert any("0 of 2 judges" in x for x in said) and any("STOPPED  before the first step" in x and type(fault).__name__ in x for x in said) and said[-1].startswith("FAIL")
+
+
+def test_the_run_fails_when_a_judge_ends_without_a_word(demo, monkeypatch):
+    """`SystemExit` ends a thread and nobody hears of it."""
+    start, _ = demo
+    monkeypatch.setattr(load_check.Judge, "to_plan", lambda self: sys.exit())
+    said = []
+    assert load_check.run(start(the_example), T.PASS, judges=2, pause=0, say=said.append, slow_is_fine=True) is False
+    assert "0 of 2 judges came to the end." in said
+
+
+def test_the_run_fails_when_a_judge_waits_for_one_who_never_comes(demo, monkeypatch):
+    start, _ = demo
+    for step in ("to_plan", "approve", "company"):
+        monkeypatch.setattr(load_check.Judge, step, lambda self: None)
+
+    class Never(threading.Barrier):
+        def wait(self, timeout=None):
+            raise threading.BrokenBarrierError
+    monkeypatch.setattr(load_check.threading, "Barrier", Never)
+    said = []
+    assert load_check.run(start(the_example), T.PASS, judges=2, pause=0, say=said.append, slow_is_fine=True) is False
+    assert any("0 of 2 judges" in x for x in said) and sum("waited for a judge who did not come" in x for x in said) == 2
+
+
+def test_the_run_fails_when_a_judge_can_not_sign_out(demo, monkeypatch):
+    """Signing out deletes what the judge did, and the run says that it does."""
+    start, _ = demo
+    once = load_check.Judge._once
+    monkeypatch.setattr(load_check.Judge, "_once", lambda self, method, path, body=None: (500, b"{}") if path == "/v1/demo/sign-out" else once(self, method, path, body))
+    said = []
+    assert load_check.run(start(the_example), T.PASS, judges=1, pause=0, gaps=(0.2,) * 60, say=said.append, slow_is_fine=True) is False
+    assert any(x.startswith("  STOPPED  sign out: 500") for x in said)
+
+
+def test_with_the_real_ai_the_run_starts_only_when_somebody_says_so(demo):
+    """Ten stories cost money there. The service itself says which AI it has, and the run says which one answered."""
+    start, found = demo
+    calls, said = [], []
+
+    def real(*sent):
+        calls.append(1)
+        return the_example(*sent)
+    url = start(real, stand_in=False)
+    assert load_check.run(url, T.PASS, judges=1, pause=0, say=said.append, slow_is_fine=True) is False
+    assert not calls and found["store"].count() == 0 and "--real-ai" in said[-1] and len(said) == 1
+    said.clear()
+    assert load_check.run(url, T.PASS, judges=1, pause=0, gaps=(0.2,) * 60, say=said.append, slow_is_fine=True, real_ai=True) is True
+    assert calls and "cost money" in said[-2] and "stand-in for the AI answered" not in "\n".join(said)
+
+
+def test_an_address_where_the_demo_does_not_answer_is_named(demo, monkeypatch, capsys):
+    start, _ = demo
+    monkeypatch.setenv("DEMO_PASSCODE", "x")
+    for url, once in ((start(the_example), (200, b"<html>")), (start(the_example), (502, b"{}")), ("http://127.0.0.1:9", None)):
+        with monkeypatch.context() as m:
+            if once:
+                m.setattr(load_check.Judge, "_once", lambda *a, once=once: once)
+            with pytest.raises(SystemExit):
+                load_check.main([url, "--real-ai"])
+    assert capsys.readouterr().err.count("does not answer at this address") == 3
+
+
+def test_the_word_for_the_real_ai_reaches_the_run(monkeypatch):
+    monkeypatch.setenv("DEMO_PASSCODE", "x")
+    asked = []
+    monkeypatch.setattr(load_check, "run", lambda *a, **k: asked.append(k["real_ai"]) or True)
+    assert load_check.main(["https://demo.example.com"]) == load_check.main(["https://demo.example.com", "--real-ai"]) == 0 and asked == [False, True]
 
 
 def test_the_run_fails_when_a_judge_has_no_company_after_the_repeats(demo, monkeypatch):
@@ -94,7 +179,7 @@ def test_the_run_fails_when_a_judge_has_no_company_after_the_repeats(demo, monke
     monkeypatch.setattr(load_check.Judge, "_once", no_company)
     said = []
     assert load_check.run(start(the_example), T.PASS, judges=1, pause=0, gaps=(0.05,) * 5, say=said.append, slow_is_fine=True) is False
-    assert len(asked) == 6 and any(x.startswith("  STOPPED  company, first look: 429") for x in said) and said[-1].startswith("FAIL")
+    assert len(asked) == 6 and any(x.startswith("  STOPPED  company, first look: 429") and x.endswith("(judge 1)") for x in said) and said[-1].startswith("FAIL")
 
 
 def test_an_approval_has_a_time_of_its_own(demo, monkeypatch):
@@ -116,6 +201,47 @@ def test_a_busy_service_is_asked_again_like_a_page_does_and_the_wait_counts(monk
     assert waited == [2, 3] and seen[0][:3] == ("page", 200, 2)
     source = (REPO / "web/app/src/demo/patient.ts").read_text(encoding="utf-8")
     assert [int(x.replace("_", "")) for x in re.search(r"BUSY_GAPS[^\[]*\[([^\]]+)\]", source)[1].split(",")] == [1000 * g for g in load_check.GAPS]
+
+
+def test_the_passcode_is_asked_for_without_showing_it_or_read_from_a_file_of_its_owner(monkeypatch, tmp_path, capsys):
+    """In front of the command it would stay in the shell's history."""
+    used = []
+    monkeypatch.setattr(load_check, "run", lambda url, passcode, *a, **k: used.append(passcode) or True)
+    monkeypatch.setattr(load_check.getpass, "getpass", lambda prompt: "typed-by-hand")
+    monkeypatch.delenv("DEMO_PASSCODE", raising=False)
+    monkeypatch.setattr(load_check.sys.stdin, "isatty", lambda: True, raising=False)
+    assert load_check.main(["https://demo.example.com"]) == 0
+    kept = tmp_path / "passcode"
+    kept.write_text("from-a-file\n")
+    kept.chmod(0o600)
+    assert load_check.main(["https://demo.example.com", "--passcode-file", str(kept)]) == 0
+    monkeypatch.setenv("DEMO_PASSCODE", "from-the-settings")
+    assert load_check.main(["https://demo.example.com"]) == 0
+    assert used == ["typed-by-hand", "from-a-file", "from-the-settings"]
+    assert "typed-by-hand" not in (said := capsys.readouterr()).out + said.err
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o620])
+def test_a_passcode_file_that_others_can_open_is_refused(monkeypatch, tmp_path, capsys, mode):
+    monkeypatch.setattr(load_check, "run", lambda *a, **k: pytest.fail("not with this file"))
+    kept = tmp_path / "passcode"
+    kept.write_text("from-a-file")
+    kept.chmod(mode)
+    with pytest.raises(SystemExit):
+        load_check.main(["https://demo.example.com", "--passcode-file", str(kept)])
+    assert "chmod 600" in (said := capsys.readouterr().err) and "from-a-file" not in said
+
+
+def test_without_a_passcode_and_without_a_person_nothing_starts(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(load_check, "run", lambda *a, **k: pytest.fail("not without a passcode"))
+    monkeypatch.setattr(load_check.getpass, "getpass", lambda prompt: pytest.fail("nobody is there to type"))
+    monkeypatch.delenv("DEMO_PASSCODE", raising=False)
+    monkeypatch.setattr(load_check.sys.stdin, "isatty", lambda: False, raising=False)
+    (tmp_path / "empty").touch(0o600)
+    for more in ([], ["--passcode-file", str(tmp_path / "empty")], ["--passcode-file", str(tmp_path / "none")]):
+        with pytest.raises(SystemExit):
+            load_check.main(["https://demo.example.com", *more])
+    assert "--passcode-file" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("address", ["demo.example.com", "ftp://demo.example.com", "https://demo.example.com/chat/", "https://demo.example.com?x=1"])
@@ -157,11 +283,17 @@ def test_the_service_does_not_start_when_a_real_key_would_go_to_another_address(
 
 
 def test_the_made_up_key_goes_to_the_stand_in_and_every_other_to_the_provider(host, monkeypatch, capsys):  # noqa: F811
-    assert online.create_app() and events(capsys)[-1]["ai_stand_in"] is False
+    def says():
+        """What the log and `/healthz`, which the load run asks, say about the AI."""
+        app = online.create_app()
+        health = T.Browser(app).call("GET", "/healthz").json
+        app.store.close()
+        return events(capsys)[-1]["ai_stand_in"], health
+    assert says() == (False, {"ok": True})  # so no load run starts by itself
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "")  # a setting left empty on the host's page
-    assert online.create_app() and events(capsys)[-1]["ai_stand_in"] is False
+    assert says() == (False, {"ok": True})
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://10.0.0.9:9000")
-    assert online.create_app() and events(capsys)[-1]["ai_stand_in"] is True
+    assert says() == (True, {"ok": True, "aiStandIn": True})
     assert [kw["base_url"] for kw in host.made] == ["https://api.anthropic.com", "https://api.anthropic.com", "http://10.0.0.9:9000"]
 
 
@@ -175,14 +307,16 @@ def stand_in():
 
 
 def test_the_stand_in_answers_the_services_own_calls(stand_in, monkeypatch):
-    anthropic = pytest.importorskip("anthropic")  # the image has it
+    # The image has it. GitHub installs it too, so there it is never skipped.
+    anthropic = importlib.import_module("anthropic") if os.environ.get("CI") else pytest.importorskip("anthropic")
     from services.studio import demo_ai
     client = anthropic.Anthropic(base_url=stand_in, api_key="made-up", max_retries=0, timeout=5)
     assert demo_ai.answers_for_us(client, anthropic) == (True, "")
     send = demo_ai.transport(client, anthropic)
     body = {"system": "s", "schema": {"type": "object"}, "user": json.dumps({"message": load_check.STORY})}
     got = send(T.NS(model_id=T.MODEL), T.NS(payload=body, max_output_tokens=100), None)
-    assert len(json.loads(got.output)["facts"]) == len(stand_in_ai.FACTS) and (got.input_tokens, got.output_tokens, got.model_id) == (1, 1, T.MODEL)
+    here = json.loads(stand_in_ai.reply_to({"messages": [{"content": body["user"]}]}))["facts"]
+    assert here and json.loads(got.output)["facts"] == here and (got.input_tokens, got.output_tokens, got.model_id) == (1, 1, T.MODEL)
 
 
 def test_the_stand_in_finds_only_words_that_stand_in_the_message():

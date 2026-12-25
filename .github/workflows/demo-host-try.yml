@@ -31,6 +31,9 @@ jobs:
         run: |
           cd services/studio/host
           shellcheck -S warning install.sh demo-firewall demo-prepare demo-watch try_on_linux.sh
+          sed -n '/<<RULES$/,/^RULES$/p' demo-firewall | sed '1d; $d; s/used .* bytes }/used 0 bytes }/' > "$RUNNER_TEMP/rules"
+          grep -c . "$RUNNER_TEMP/rules"
+          sudo nft -c -f "$RUNNER_TEMP/rules"
 
       - name: A fresh Debian 13 machine with an empty second disk
         run: |

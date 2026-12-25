@@ -103,6 +103,7 @@
 }
 
 /* Between two questions the line takes no room and stays where a screen reader listens: what is written into it later is then read out. */
+.status:empty,
 .heard {
   position: absolute;
   inline-size: 1px;

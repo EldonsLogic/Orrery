@@ -30,3 +30,4 @@ WEB-062: parts C1 (the small parts under the service), C2 (the service) and C3 (
 - "You can approve it as a draft now" stands only where Approve itself is allowed, and goes when the plan changed or the decision is sent.
 - The button "Search as" stays when the words are too short, so the keyboard stays on it.
 - Tests for each part of these rules, for a plan with one role, and for the product's phone dock, which leads to the chat.
+- The status line of a reminder card takes no room while it is empty, as before this branch (second read of #1072).

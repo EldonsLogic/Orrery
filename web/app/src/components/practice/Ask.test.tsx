@@ -626,9 +626,10 @@ describe('what the page says of itself', () => {
 
   // jsdom draws nothing, so the two rules of the sheet are read here; both were seen in a browser too.
   const sheet = readFileSync(join(__dirname, 'Ask.module.css'), 'utf8');
-  it('keeps an empty status line where a screen reader listens', () => {
-    expect(sheet).toMatch(/\.heard \{[^}]*clip-path/);
-    expect(sheet.match(/\.heard \{[^}]*\}/)![0]).not.toMatch(/display:\s*none|visibility/);
+  it('keeps a status line without words to see where a screen reader listens, on this page and on the reminders', () => {
+    const rule = sheet.match(/\.status:empty,\s*\.heard \{[^}]*\}/)?.[0]; // ReminderCard.tsx has the first of the two
+    expect(rule).toMatch(/position: absolute;[^}]*clip-path/);
+    expect(rule).not.toMatch(/display:\s*none|visibility/);
   });
   it('draws no frame around a title that only gets the reading place', () => {
     expect(sheet).toMatch(/\.panel \[tabindex='-1'\]:focus-visible \{\s*outline: none;/);

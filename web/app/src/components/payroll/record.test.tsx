@@ -3,7 +3,9 @@
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import { figureText } from '../../reports/format';
@@ -21,6 +23,90 @@ const page = (locale: 'ar' | 'en', el: ReactElement) =>
     'text/html',
   );
 const run = runs.find((r) => r.id === 'qa-2026-12')!;
+type Line = (typeof run.lines)[number];
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let root: Root | null = null;
+afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ''; root = null; });
+
+/** The record of a run with these lines, mounted, as its owner sees it. */
+async function mounted(locale: 'ar' | 'en', lines: Line[]) {
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () => root!.render(
+    <NextIntlClientProvider locale={locale} messages={{ payroll: locale === 'ar' ? ar.payroll : en.payroll }} timeZone="UTC" onError={(e) => { throw e; }}>
+      <RunRecord access={accessFor(['owner'])} id={run.id} rows={[{ ...run, lines }]} />
+    </NextIntlClientProvider>,
+  ));
+  const t = (locale === 'ar' ? ar : en).payroll.approval;
+  const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)!;
+  const card = () => [...host.querySelectorAll('h2')].find((h) => h.textContent === t.title)!.parentElement!;
+  return { host, t, card, approve: () => act(async () => button(t.approve).click()), confirm: () => button(t.confirmApprove) };
+}
+const paid = (n: number): Line[] => Array.from({ length: n }, (_, i) => ({ ...run.lines[0]!, employeeId: `p${i}` }));
+
+const SENTENCES = {
+  en: {
+    1: ['This run pays 1 person. Their pay is listed below.', 'which pays 1 person?'],
+    2: ['This run pays 2 people. Their pay is listed below.', 'which pays 2 people?'],
+    11: ['This run pays 11 people. Their pay is listed below.', 'which pays 11 people?'],
+    100: ['This run pays 100 people. Their pay is listed below.', 'which pays 100 people?'],
+  },
+  ar: {
+    1: ['يصرف هذا المسير أجر موظف واحد. أجره مدرج أدناه.', '(موظف واحد)'],
+    2: ['يصرف هذا المسير أجر موظفَين. أجراهما مدرجان أدناه.', '(موظفان)'],
+    11: ['يصرف هذا المسير أجور 11 موظفًا. أجورهم مدرجة أدناه.', '(11 موظفًا)'],
+    100: ['يصرف هذا المسير أجور 100 موظف. أجورهم مدرجة أدناه.', '(100 موظف)'],
+  },
+} as const;
+
+describe.each(['en', 'ar'] as const)('before a run is approved (%s)', (locale) => {
+  it.each([1, 2, 11, 100] as const)('says that %i people are paid, links to them, and asks again with the number', async (n) => {
+    const page = await mounted(locale, paid(n));
+    const [sentence, asked] = SENTENCES[locale][n];
+    const said = () => [...page.card().querySelectorAll('p')].map((p) => p.textContent);
+    expect(said()).toContain(sentence);
+    const link = page.card().querySelector('a')!;
+    expect(page.host.querySelector(link.getAttribute('href')!)!.querySelector('table')).not.toBeNull();
+    // Nobody in this run is without pay.
+    expect(page.card().querySelector('ul')).toBeNull();
+    await page.approve();
+    expect(said().join(' ')).toContain(asked);
+    expect(said()).toContain(sentence);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['zero', { ...run.lines[0]!.pay!, net: '0.00' }],
+    ['below zero', { ...run.lines[0]!.pay!, net: '-1250.50' }],
+  ])('names a person whose pay is %s, before and in the question', async (_, pay) => {
+    const page = await mounted(locale, [run.lines[0]!, { employeeId: 'e2', pay }]);
+    const name = locale === 'ar' ? 'يوسف ناصر' : 'Yousef Nasser';
+    const start = locale === 'ar' ? 'واحد منهم' : '1 of them has';
+    const check = () => {
+      expect(page.card().textContent).toContain(start);
+      expect([...page.card().querySelectorAll('li')].map((li) => li.textContent)).toEqual([name]);
+    };
+    check();
+    await page.approve();
+    expect(page.confirm()).toBeDefined();
+    check();
+  });
+
+  it('counts two people without pay as two', async () => {
+    const page = await mounted(locale, [run.lines[0]!, { employeeId: 'e2' }, { employeeId: 'e3' }]);
+    expect(page.card().textContent).toContain(locale === 'ar' ? 'اثنان منهم' : '2 of them have');
+    expect(page.card().querySelectorAll('li')).toHaveLength(2);
+  });
+
+  it('says on a phone that pay is missing and keeps the payslip link, as the table does', async () => {
+    const page = await mounted(locale, [{ employeeId: 'e2' }]);
+    const under = page.host.querySelector('th [class*="phoneOnly"]')!;
+    expect(under.querySelector('p')!.textContent).toBe((locale === 'ar' ? ar : en).payroll.runs.noPay);
+    expect(under.querySelector('dl')).toBeNull();
+    expect(under.querySelector('a')!.getAttribute('href')).toBe(page.host.querySelector('td a')!.getAttribute('href'));
+  });
+});
 
 describe.each(['en', 'ar'] as const)('payroll run record (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).payroll;

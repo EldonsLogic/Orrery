@@ -30,5 +30,11 @@ The three items above are done with markup, so "Left for a TSX change" is closed
 - The approval card stands after the totals and the warnings, above the people. The steps, the confirm question and who may approve are unchanged.
 - web/app/src/components/payroll/PayrollViews.tsx, record.test.tsx (new).
 
+## Third push (review of #1094 by Claude Opus: one Medium, one Low)
+- Beside the approval buttons: how many people the run pays, a link to the list, and by name those whose pay is missing, zero or below zero. The confirm question carries the number.
+- On a phone a person without pay shows "No pay calculated" and the payslip link.
+- docs/PLAN.md WEB-063: the service reports such pay as a warning.
+- web/app/messages/en.json and ar.json changed.
+
 ## Next step
 WEB-029: the screens held by open branches.

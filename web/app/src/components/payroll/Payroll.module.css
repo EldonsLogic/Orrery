@@ -321,6 +321,12 @@
   container-type: inline-size;
 }
 
+/* The link beside the approval buttons lands here, clear of the top bar. */
+.people {
+  min-inline-size: 0;
+  scroll-margin-block-start: var(--shell-bar-offset, 0rem);
+}
+
 .phoneOnly {
   display: none;
 }

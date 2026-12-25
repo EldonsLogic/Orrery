@@ -52,9 +52,12 @@ function Issues({ issues }: { issues: readonly Issue[] }) {
 
 type Step = 'idle' | 'approve' | 'return';
 
+/** Where the list of people starts, for the link beside the approval buttons. */
+const PEOPLE = 'payroll-people';
+
 /** The human decision (ADR-0027). Local to the screen on fixtures. */
 function Decision({ run, access, status, onStatus }: { run: Run; access: PayrollAccess; status: RunStatus; onStatus: (s: RunStatus) => void }) {
-  const { t, locale, period } = useText();
+  const { t, locale, period, employee } = useText();
   const [step, setStep] = useState<Step>('idle');
   const [reason, setReason] = useState('');
   const decided = status !== run.status;
@@ -85,6 +88,24 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
     if (step === 'approve') question.current?.focus();
   }, [step]);
 
+  // What the approver is told beside the buttons: how many people, and who among them would be paid nothing or less.
+  const unpaid = access.salaries ? run.lines.filter((l) => !(Number(l.pay?.net) > 0)) : [];
+  const who = (
+    <>
+      <p className={styles.confirm}>
+        {t.rich('approval.people', { count: run.lines.length, list: (c) => <a href={`#${PEOPLE}`} className={styles.link}>{c}</a> })}
+      </p>
+      {unpaid.length > 0 ? (
+        <Alert tone="warning">
+          {t('approval.noPay', { count: unpaid.length })}
+          <ul className={styles.confirm}>
+            {unpaid.map((l) => <li key={l.employeeId}><Data>{employee(l.employeeId)?.name[locale]}</Data></li>)}
+          </ul>
+        </Alert>
+      ) : null}
+    </>
+  );
+
   let body;
   if (decided)
     body = (
@@ -100,7 +121,8 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (step === 'approve')
     body = (
       <Fragment key="approve">
-        <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period) })}</p>
+        <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period), count: run.lines.length })}</p>
+        {who}
         <div className={styles.actions}>
           {/* The question takes a click of its own: the second click of a double-click on "Approve run" can land here. */}
           <Button onClick={(e) => { if (e.detail < 2) onStatus('approved'); }}>{t('approval.confirmApprove')}</Button>
@@ -123,6 +145,7 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
     body = (
       <Fragment key="idle">
         {blocked ? <p className={styles.muted}>{t('approval.blocked')}</p> : null}
+        {who}
         <div className={styles.actions}>
           <Button ref={approveButton} disabled={blocked} onClick={() => setStep('approve')}>{t('approval.approve')}</Button>
           <Button ref={returnButton} variant="secondary" onClick={() => setStep('return')}>{t('approval.sendBack')}</Button>
@@ -162,16 +185,18 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
               <span className={styles.unit}><Code>{e?.code}</Code> · <Data>{e?.job[locale]}</Data></span>
             </span>
             {/* On a phone the other columns stand here, under the name, so net pay needs no sideways scroll. */}
-            {access.salaries && l.pay ? (
+            {access.salaries ? (
               <div className={styles.phoneOnly}>
-                <dl className={styles.pay}>
-                  {([['gross', l.pay.gross], ['deductions', l.pay.totalDeductions], ['net', l.pay.net]] as const).map(([key, value]) => (
-                    <div key={key} className={styles.payRow}>
-                      <dt>{t(`fields.${key}`)}</dt>
-                      <dd><Amount value={value} /></dd>
-                    </div>
-                  ))}
-                </dl>
+                {l.pay ? (
+                  <dl className={styles.pay}>
+                    {([['gross', l.pay.gross], ['deductions', l.pay.totalDeductions], ['net', l.pay.net]] as const).map(([key, value]) => (
+                      <div key={key} className={styles.payRow}>
+                        <dt>{t(`fields.${key}`)}</dt>
+                        <dd><Amount value={value} /></dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : <p className={styles.muted}>{t('runs.noPay')}</p>}
                 {payslipLink(l)}
               </div>
             ) : null}
@@ -211,14 +236,16 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
       <Issues issues={run.issues} />
       {/* The decision stands with the totals and the warnings; every person follows below it. */}
       <Decision run={run} access={access} status={shown} onStatus={setStatus} />
-      <Table
-        className={styles.lines}
-        caption={access.salaries ? t('runs.linesIn', { currency: run.currency }) : t('runs.lines')}
-        columns={columns}
-        rows={run.lines}
-        rowKey={(l) => l.employeeId}
-        empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
-      />
+      <div id={PEOPLE} className={styles.people} tabIndex={-1}>
+        <Table
+          className={styles.lines}
+          caption={access.salaries ? t('runs.linesIn', { currency: run.currency }) : t('runs.lines')}
+          columns={columns}
+          rows={run.lines}
+          rowKey={(l) => l.employeeId}
+          empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
+        />
+      </div>
     </Frame>
   );
 }

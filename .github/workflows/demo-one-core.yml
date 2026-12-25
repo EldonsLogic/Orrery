@@ -1,0 +1,70 @@
+name: Demo on one core
+
+# WEB-062, ADR-0141: the demo's image with ten judges, free on the machine and held to exactly one core, on the same machine; how much of the processor a
+# run took; where the time of one visit goes; and what would be saved by doing once what is the same for every company. Tests only: this file lives on a
+# branch that is never merged. No secret, no call to an AI provider, nothing is pushed or deployed.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: demo-one-core-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  one-core:
+    # Never move this job to a self-hosted runner: it builds a Dockerfile any pull request can change.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    env:
+      ORIGIN: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the image
+        run: docker build -q -f services/studio/Dockerfile --tag online-demo:check .
+
+      - name: Ten judges, free and held to one core
+        run: |
+          set -euo pipefail
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          say "PROCESSOR $(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -1), $(nproc) cores"
+          docker run -d --name ai --network host online-demo:check python -m services.studio.stand_in_ai --port 9000 --seconds 5 > /dev/null
+          umask 077
+          DEMO_PASSCODE=$(openssl rand -hex 16); export DEMO_PASSCODE
+          { echo "DEMO_ORIGIN=$ORIGIN"; echo "DEMO_PASSCODE=$DEMO_PASSCODE"; echo "DEMO_SECRET=$(openssl rand -hex 32)"; echo "DEMO_END_DAY=9999-12-31"
+            echo "DEMO_IP_HEADER=X-Forwarded-For"; echo "ANTHROPIC_API_KEY=made-up"; echo "ANTHROPIC_BASE_URL=http://127.0.0.1:9000"; } > "$RUNNER_TEMP/settings"
+          used() { docker exec demo sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat; }
+          for round in 1 2 3; do
+            for held in "free" "--cpus 1"; do
+              limit=(); [ "$held" = free ] || limit=(--cpus 1)
+              docker run -d --name demo --network host --memory 2g "${limit[@]}" --env-file "$RUNNER_TEMP/settings" --tmpfs /data:uid=10001,mode=700 online-demo:check > /dev/null
+              for _ in $(seq 60); do curl -fsS -o /dev/null "$ORIGIN/healthz" 2> /dev/null && break; sleep 1; done
+              while read -r judges rooms; do
+                before=$(used); start=$(date +%s%N)
+                python3 services/studio/load_check.py "$ORIGIN" --judges "$judges" --ip-header X-Forwarded-For --rooms "$rooms" --slow-is-fine < /dev/null > "$RUNNER_TEMP/run" || true
+                took=$(( ($(date +%s%N) - start) / 1000000 )); cpu=$(( ($(used) - before) / 1000 ))
+                worst() { sed -n "s/^  $1 .*worst *\([0-9.]*\).*/\1/p" "$RUNNER_TEMP/run"; }
+                say "RESULT $held | $judges judge(s), $rooms address(es) | first look, worst $(worst 'company, first look') | approve, worst $(worst 'approve the plan') | $(grep 'came to the end' "$RUNNER_TEMP/run") | the service used $cpu ms of the processor in $took ms"
+              done <<< $'1 1\n3 1\n10 1\n10 10'
+              docker rm -f demo > /dev/null
+            done
+          done
+
+      - name: Where the time of one visit goes, and what doing it once would save
+        run: |
+          set -euo pipefail
+          inside() { docker run --rm --cpuset-cpus 0 --tmpfs /tmp:mode=1777 online-demo:check python -B "services/studio/$1" /app /tmp/pages "$2" 2>&1 | grep -v '^{"t"'; }
+          { echo '```'; inside profile_visit.py 20; inside profile_once.py 15; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

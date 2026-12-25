@@ -13,7 +13,7 @@ import { callerOf } from '../../lib/session';
 import { canDecideBlueprint } from '../../blueprint/access';
 import { useSession } from '../shell/SessionProvider';
 import { listComma } from '../../lib/format';
-import { liveServices } from '../../lib/live';
+import { liveServices, onlineDemo } from '../../lib/live';
 import { LiveBlueprint } from './LiveBlueprint';
 import { MoneyText } from '../records/Cells';
 import { FlowDiagram } from './FlowDiagram';
@@ -204,6 +204,8 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 </li>
               ))}
             </ul>
+            {/* The practice company counts in a way of its own; the accountant's page says the same. */}
+            {onlineDemo() ? <p className={styles.muted}>{t('numbering.practice')}</p> : null}
           </Card>
         );
       case 'assistants':

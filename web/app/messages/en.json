@@ -1137,7 +1137,8 @@
     "numbering": {
       "line": "{entity}, for example",
       "reset": "Starts again from 1 each financial year.",
-      "keep": "Keeps counting without a restart."
+      "keep": "Keeps counting without a restart.",
+      "practice": "The practice company's records are numbered differently, such as CUST-001 and INV-0001."
     },
     "settings": {
       "currency": "Currency",

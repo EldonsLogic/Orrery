@@ -10,6 +10,8 @@ import { NextIntlClientProvider } from 'next-intl';
 import { messages, type Locale } from './i18n';
 import { fakePort, fixtureReview } from './approval/fixture';
 import type { ReviewModel, Section } from './approval/types';
+import { fixtureBlueprint } from './blueprint/fixture';
+import { buildBlueprintView } from './blueprint/summary';
 import { buildAuditView } from './console/audit';
 import { fixtureData as consoleData, FIXTURE_NOW } from './console/fixture';
 import type { StaffClaims } from './console/types';
@@ -17,6 +19,7 @@ import { buildListModel } from './records/listModel';
 import { linkedName } from './records/detailModel';
 import { fixtureData as records } from './records/fixture/rows';
 import { OwnerApprovalView } from './components/approval/OwnerApprovalView';
+import { BlueprintDocument } from './components/blueprint/BlueprintView';
 import { AuditViewer } from './components/console/AuditViewer';
 import { ConsoleProvider } from './components/console/ConsoleProvider';
 import { GrantBanner } from './components/console/GrantBanner';
@@ -269,6 +272,18 @@ describe('the second reading by the partner side', () => {
       expect(error[code]).not.toBe(error.generic);
     }
     expect(error.plan_not_ready).toMatch(l === 'en' ? /^Nothing was approved/ : /^لم يُعتمد شيء/);
+  });
+});
+
+describe('W13: two ways of numbering', () => {
+  const numbering = (l: Locale) => html(<BlueprintDocument view={buildBlueprintView(fixtureBlueprint, { roleIds: ['owner'] }, l)} locale={l} />, l).querySelector('#bp-numbering')!.closest('section')!.textContent!;
+  it.each(BOTH)('the plan says that the practice company counts differently, only where there is one (%s)', (l) => {
+    const said = messages[l].blueprint.numbering.practice;
+    expect(numbering(l)).not.toContain(said);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    expect(numbering(l)).toContain(said);
+    // The two samples are numbers a judge finds in the practice company.
+    for (const number of said.match(/[A-Z]+-\d+/g)!) expect(JSON.stringify(askFixture)).toContain(number);
   });
 });
 

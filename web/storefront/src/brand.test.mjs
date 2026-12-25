@@ -69,7 +69,7 @@ test('a store sets the brandable colours and nothing else, in both themes', () =
   const broken = (mode, name, value) => ({ ...branding, [mode]: { ...branding[mode], [name]: value } });
   for (const wrong of [
     broken('light', '--color-danger', '#000000'), broken('dark', '--seshna-mark', '#000000'), broken('light', '--color-primary', 'red;} body{display:none'),
-    broken('light', '--color-primary', undefined), { ...branding, dark: undefined },
+    { ...branding, light: { '--color-primary': '#006E67' } }, { ...branding, dark: undefined }, { ...branding, light: null },
   ]) assert.equal(themeCss('demo-trading', wrong), '');
   assert.equal(themeCss('x"] body{', branding), '');
 });

@@ -46,7 +46,7 @@ const words = (html) => html.replace(/<head>[\s\S]*<\/head>/, '').replace(/<[^>]
 const heading = (html) => /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, '');
 
 test('a visitor without scripts goes from the catalogue over a product to the cart, in either language', async () => {
-  for (const [lang, dir, product, price] of [['ar', 'rtl', 'قهوة محمصة', '250.00 ج.م'], ['en', 'ltr', 'Roasted coffee', 'EGP 250.00']]) {
+  for (const [lang, dir, product, price, about] of [['ar', 'rtl', 'قهوة محمصة', '250.00 ج.م للقطعة', 'حبوب محمصة'], ['en', 'ltr', 'Roasted coffee', 'EGP 250.00 per piece', 'Roasted beans']]) {
     const shopper = setup().browser();
     const q = lang === 'ar' ? '' : '?lang=en';
     const list = await shopper.open(`/${q}`);
@@ -55,7 +55,7 @@ test('a visitor without scripts goes from the catalogue over a product to the ca
     assert.ok(list.html.includes(`href="/product/ITEM-A${q}"`));
     const item = await shopper.open(`/product/ITEM-A${q}`);
     assert.equal(heading(item.html), product);
-    assert.ok(words(item.html).includes(price), words(item.html));
+    assert.ok(words(item.html).includes(price) && words(item.html).includes(about), words(item.html));
     const cart = await add(shopper, 'ITEM-A', 3, lang);
     assert.equal(cart.from.headers.get('location'), `/cart${q}`);
     assert.match(cart.from.headers.get('set-cookie'), /^__Host-cart=[0-9a-f-]{36}; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
@@ -97,6 +97,7 @@ test('a product that is in the cart shows how many, and the form changes that nu
   const shopper = setup().browser();
   assert.match((await shopper.open('/product/ITEM-A?lang=en')).html, /value="1"/);
   await add(shopper, 'ITEM-A', 4);
+  assert.match(words((await add(shopper, 'ITEM-A', 'two')).html), /or 0 to remove the item/);
   const { html } = await shopper.open('/product/ITEM-A?lang=en');
   assert.match(html, /value="4"/);
   assert.match(words(html), /In your cart: 4/);
@@ -139,6 +140,7 @@ test('the plain error pages: what happened, and one way on', async () => {
   }
   const nowhere = await browser('nope.test').open('/?lang=en');
   assert.deepEqual([nowhere.status, heading(nowhere.html)], [404, 'There is no store here']);
+  assert.doesNotMatch(nowhere.html, /href="\/(cart)?\?lang=en"|data-tenant/); // nothing here to go to
   const closed = await setup({ mode: 'production' }).browser().open('/?lang=en'); // made-up ports outside local mode
   assert.deepEqual([closed.status, heading(closed.html)], [503, 'The store is not available']);
   const odd = await shopper.send('PATCH', '/cart?lang=en');
@@ -165,7 +167,7 @@ test('a form from another site changes nothing, and a form can bring no price', 
     const { status, html } = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 9 }, { origin });
     assert.deepEqual([status, heading(html)], [403, 'That did not work'], origin);
   }
-  for (const [body, type] of [['itemRef=ITEM-A&quantity=9&unitPriceMinor=1', 'application/x-www-form-urlencoded'], ['itemRef=ITEM-A&quantity=9&__proto__=1', 'application/x-www-form-urlencoded'], [`itemRef=ITEM-A&quantity=9&x=${'y'.repeat(5000)}`, 'application/x-www-form-urlencoded'], ['itemRef=ITEM-A&quantity=9', 'text/plain'], [undefined, 'application/x-www-form-urlencoded']]) {
+  for (const [body, type] of [['itemRef=ITEM-A&quantity=9&unitPriceMinor=1', 'application/x-www-form-urlencoded'], ['itemRef=ITEM-A&quantity=9&__proto__=1', 'application/x-www-form-urlencoded'], [`itemRef=ITEM-A&quantity=9&x=${'y'.repeat(5000)}`, 'application/x-www-form-urlencoded'], [`itemRef=ITEM-A&quantity=9${'&'.repeat(5000)}`, 'application/x-www-form-urlencoded'], ['itemRef=ITEM-A&quantity=9', 'text/plain'], [undefined, 'application/x-www-form-urlencoded']]) {
     const { status } = await shopper.send('POST', '/cart?lang=en', body, { 'content-type': type });
     assert.ok([400, 404].includes(status), `${body?.slice(0, 40)} ${type} ${status}`);
   }
@@ -178,6 +180,14 @@ test('a form that never ends is given up on, and its place is free again', async
   const request = new Request(`http://${TRADING}/cart?lang=en`, { method: 'POST', body, duplex: 'half', headers: { origin: `http://${TRADING}`, 'content-type': 'application/x-www-form-urlencoded' } });
   assert.equal((await page(request, { address: '203.0.113.7' })).status, 503);
   assert.equal((await browser().open('/')).status, 200);
+});
+
+test('a form the surface refuses at the door is not read at all', async () => {
+  let pulls = 0;
+  const body = new ReadableStream({ pull: (c) => { pulls += 1; c.enqueue(new Uint8Array([97])); } }, { highWaterMark: 0 });
+  const request = new Request(`http://${TRADING}/cart`, { method: 'POST', body, duplex: 'half', headers: { origin: 'http://evil.test' } });
+  assert.equal((await setup().page(request, { address: '203.0.113.7' })).status, 403);
+  assert.equal(pulls, 0);
 });
 
 test('names from the store table are text on the page, never markup', async () => {
@@ -193,7 +203,7 @@ test('names from the store table are text on the page, never markup', async () =
 });
 
 test('an item the store stopped selling can still be taken out of a cart', async () => {
-  const table = structuredClone(stores);
+  const table = with1({ items: { ...stores['demo-trading'].items } });
   const shopper = setup({ table }).browser();
   await add(shopper);
   await add(shopper, 'ITEM-B', 2);
@@ -214,6 +224,48 @@ test('no page links to another site, whatever address it was opened with', async
     for (const [, target] of html.matchAll(/(?:href|action)="([^"]*)"/g)) assert.equal(new URL(target.replaceAll('&amp;', '&'), `http://${TRADING}/`).host, TRADING, target);
     assert.ok(!html.includes('&quot;b'), path);
   }
+});
+
+test('a cart that cannot be read is a refusal, never a page that says the cart is empty', async () => {
+  const shopper = setup({ limits: { ...LIMITS, read: { visitor: 5, store: 100, total: 1000 } } }).browser();
+  const cart = await add(shopper, 'ITEM-A', 4);
+  assert.match(cart.html, /value="4"/); // two reads: the items and the cart
+  assert.match((await shopper.open('/product/ITEM-A?lang=en')).html, /value="4"/);
+  assert.equal((await shopper.open('/product/ITEM-A?lang=en')).status, 429); // the items can be read, the cart cannot
+});
+
+test('a price the pages cannot write is not shown at all', async () => {
+  const { status, html } = await setup({ table: with1({ currency: 'KWD' }) }).browser().open('/?lang=en');
+  assert.deepEqual([status, heading(html)], [503, 'The store is not available']); // three decimals: two would be a wrong price
+});
+
+test('amounts are written from the whole minor units, with groups and two decimals', async () => {
+  for (const [minor, text] of [[5, 'EGP 0.05'], [100, 'EGP 1.00'], [123456789, 'EGP 1,234,567.89']]) {
+    const items = { 'ITEM-A': { ...stores['demo-trading'].items['ITEM-A'], unitPriceMinor: minor } };
+    assert.ok(words((await setup({ table: with1({ items }) }).browser().open('/?lang=en')).html).includes(text), text);
+  }
+});
+
+test('after an order is confirmed the cart page says so, and the next item starts a new cart', async () => {
+  const { browser, handle } = setup();
+  const shopper = browser();
+  await add(shopper, 'ITEM-A', 3);
+  const send = async (method, path, body) => {
+    const headers = { cookie: shopper.cookie, origin: `http://${TRADING}`, 'content-type': 'application/json' };
+    const answer = await (await handle(new Request(`http://${TRADING}${path}`, { method, headers, body: body && JSON.stringify(body) }), { address: '203.0.113.7' })).json();
+    assert.equal(answer.ok, true, path);
+    return answer;
+  };
+  await send('PUT', '/v1/cart/delivery', { country: 'EG', connectionRef: 'con_bosta1' });
+  await send('POST', '/v1/order', { check: 'person-1' });
+  await send('POST', '/v1/order/cash', { quoteId: (await send('POST', '/v1/order/cash-quote')).quoteId });
+  const { html } = await shopper.open('/cart?lang=en');
+  assert.match(words(html), /already confirmed with cash on delivery/);
+  assert.doesNotMatch(html, /<form|Cart \(/);
+  assert.match((await shopper.open('/product/ITEM-A?lang=en')).html, /value="1"[\s\S]*Add to cart/);
+  const old = shopper.cookie;
+  assert.match((await add(shopper, 'ITEM-B')).html, /value="1"/);
+  assert.notEqual(shopper.cookie, old);
 });
 
 test('a cart with an order cannot be changed from the page', async () => {

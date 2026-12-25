@@ -359,7 +359,7 @@ test('a completed reply that does not match the request leaves the order pending
 });
 
 test('an item that left the store can be removed from a cart, and only that', () => {
-  const table = structuredClone(stores);
+  const table = { ...stores, [SLUG]: { ...stores[SLUG], items: { ...stores[SLUG].items } } };
   const shop = createStorefront({ stores: table, ...createFakes({ stores: table }) });
   const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
   shop.setLine(SLUG, cartId, 'ITEM-B', 1);
@@ -376,7 +376,8 @@ test('every refusal code has Arabic and English text', () => {
   const http = readFileSync(new URL('./http.mjs', import.meta.url), 'utf8');
   for (const [, code] of http.matchAll(/'([a-z]+(?:_[a-z]+)+|unavailable)'/g)) if (!STATES.has(code)) codes.add(code);
   for (const lang of ['ar', 'en']) {
-    const { couriers, pages: _pages, ...messages } = load(`../messages/${lang}.json`);
+    const { couriers, ...messages } = load(`../messages/${lang}.json`);
+    delete messages.pages; // texts of the pages, checked in brand.test.mjs
     assert.deepEqual(Object.keys(messages).sort(), [...codes].sort());
     assert.deepEqual(Object.keys(couriers), ['shipping.bosta', 'shipping.aramex']);
   }

@@ -300,44 +300,81 @@ proof "the watch runs by itself every minute" sh -c 'systemctl show -P TimersMon
 quiet() { journalctl -u demo-watch.service -o cat --no-pager | sort | uniq -c | tee "$WORK/watch-log"; ! grep -q 'Starting\|Finished' "$WORK/watch-log"; }
 proof "  and writes no line into the log each time" quiet
 
+say "The speed limit, and judges who come at the same time"
+paced() { /usr/local/sbin/demo-firewall to-visitors && tc qdisc show dev to-visitors | grep 'rate 100Mbit'; }
+proof "the speed limit stands on the line to the visitors" paced
+mapfile -t files < <(visitor curl -fsS "https://$TRY_HOST/demo/" | grep -oE '/_next/[^"\\]+\.(js|css|woff2)' | sort -u | sed "s|^|https://$TRY_HOST|")
+ten_first_visits() {  # milliseconds until ten browsers, each with an empty memory, have every file of the sign-in page
+  local start pids=() n; start=$(date +%s%N)
+  for n in $(seq 20 29); do visitor curl -fsS --interface "203.0.113.$n" "https://$TRY_HOST/demo/" "${files[@]}" > "$WORK/got-$n" & pids+=($!); done
+  wait "${pids[@]}"; echo $((($(date +%s%N) - start) / 1000000))
+}
+same_moment() {
+  local limit took good=0
+  for limit in 50 100 200 none; do
+    if [ $limit = none ]; then tc qdisc del dev to-visitors root; else tc qdisc replace dev to-visitors root tbf rate ${limit}mbit burst 256kb latency 400ms; fi
+    took=$(ten_first_visits); echo "limit $limit Mbit/s: $took ms for ten times ${#files[@]} files, $(cat "$WORK"/got-* | wc -c) bytes in all"
+    [ $limit != 100 ] || [ "$took" -lt 4000 ] || good=1
+  done
+  return $good
+}
+proof "ten browsers at the same moment have the sign-in page within 4 seconds" same_moment
+ten_judges() {  # the load run from another address each time: one address may open 40 spaces a day
+  from_address "$1"; visitor python3 "$REPO/services/studio/load_check.py" "https://$TRY_HOST" --slow-is-fine --passcode-file "$WORK/secrets/DEMO_PASSCODE"
+  local said=$?; from_address 203.0.113.7; return $said
+}
+proof "ten judges at once without the speed limit" ten_judges 203.0.113.30
+/usr/local/sbin/demo-firewall to-visitors
+proof "ten judges at once with it" ten_judges 203.0.113.31
+
 say "The cap on what the front door sends in one month"
 counted() { nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'; }
-fetch() {  # bytes that leave the server for the visitors while four of them ask for pages, 20 seconds at most
-  local before; before=$(cat /sys/class/net/to-visitors/statistics/tx_bytes)
-  for n in 20 21 22 23; do visitor curl -s -m 20 --interface "203.0.113.$n" -o /dev/null "https://$TRY_HOST$1?[1-100]" & pids[n]=$!; done; wait "${pids[@]}"
-  echo $(($(cat /sys/class/net/to-visitors/statistics/tx_bytes) - before))
-}
-restart_firewall() { nft delete table inet demo; systemctl restart demo-firewall; }
+this_month() { TZ=UTC+9 date +%Y-%m; }
+set_count() { echo "$(this_month) $1" > /var/lib/demo/sent; nft delete table inet demo; systemctl restart demo-firewall; }  # as after a restart of the server
+told() { grep -c "$1" "$WORK/phone"; }
 on_disk() {
   local before; before=$(counted); healthy; systemctl start demo-watch
   echo "$before, then $(counted); on the disk: $(cat /var/lib/demo/sent)"; [ "$(counted)" -gt "$before" ] && [ "$(cut -d' ' -f2 /var/lib/demo/sent)" -gt "$before" ]
 }
 proof "each answer is counted, and the count stands on the disk" on_disk
-systemctl stop demo-watch.timer
-page=$(visitor curl -fsS "https://$TRY_HOST/demo/" | grep -oE '/_next/[^"\\]+\.(js|css)' | sort -u | while read -r p; do echo "$(visitor curl -fsS "https://$TRY_HOST$p" | wc -c) $p"; done | sort -rn | head -1 | cut -d' ' -f2)
-freely() { local sent; sent=$(fetch "$page"); echo "$sent bytes for 400 times $page"; [ "$sent" -gt 5000000 ]; }
-proof "far below the cap everything passes" freely
-goes_on() { echo "$(date -u +%Y-%m) 149999000000" > /var/lib/demo/sent; restart_firewall; counted; [ "$(counted)" -ge 149999000000 ]; }
-proof "after a restart the count goes on from the disk: 1 MB is left" goes_on
-capped() { local sent; sent=$(fetch "$page"); echo "$sent bytes for the same"; [ "$sent" -gt 900000 ] && [ "$sent" -lt 2000000 ]; }
-proof "at the cap the kernel lets through that 1 MB and then 15 KB a second" capped
-systemctl start demo-watch.timer
+half() { set_count 104857600000; systemctl start demo-watch; systemctl start demo-watch; told "half of this month" | grep -qx 1 && healthy && echo "the count goes on from the disk: $(counted); one message; the site is open"; }
+proof "half of the month's traffic is used: one message" half
 closed() {
   local start=$SECONDS said=""
-  until [[ $said == *"closed for now"*503 ]]; do [ $((SECONDS - start)) -lt 120 ] || { echo "$said"; return 1; }; sleep 2; said=$(visitor curl -sS -m 15 -w '%{content_type} %{http_code}' "https://$TRY_HOST/demo/"); done
+  until [[ $said == *"closed for now"*503 ]]; do
+    [ $((SECONDS - start)) -lt 120 ] || { echo "$said"; return 1; }
+    sleep 2; said=$(visitor curl -sS -m 15 -w '%{content_type} %{http_code}' "https://$TRY_HOST/demo/")
+  done
   echo "$said"; echo "after $((SECONDS - start)) seconds"
 }
-proof "the watch closes the site by itself, and it says so in one sentence" closed
-used_up() { sleep 3; systemctl start demo-watch; grep -c "traffic is used up" "$WORK/phone"; }
+set_count 204472320000
+proof "nearly all of it is used: the watch closes the site by itself, and it says so in one sentence" closed
+used_up() { sleep 3; systemctl start demo-watch; told "traffic is used up"; }
 proof "  one message tells the owner" is 1 used_up
-proof "  it stays closed after a restart of the firewall" sh -c 'nft delete table inet demo; systemctl restart demo-firewall; sleep 1; ls /var/lib/demo'
-proof "    and for visitors" closed
-administration() { visitor ssh-keyscan -T 5 203.0.113.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
-proof "  administration goes on" administration
-opens() { echo "2000-01 160000000000" > /var/lib/demo/sent; systemctl start demo-watch; ls /var/lib/demo; cat /var/lib/demo/sent; wait_up; }
+opens() { echo "2000-01 204472320000" > /var/lib/demo/sent; systemctl start demo-watch; ls /var/lib/demo; cat /var/lib/demo/sent; wait_up; }
 proof "a new month opens it again by itself" opens
-by_hand() { touch /var/lib/demo/closed; refused healthy && /usr/local/sbin/demo-watch open && healthy && echo open; }
-proof "  and so does the administrator (demo-watch open)" by_hand
+systemctl stop demo-watch.timer
+big=$(for f in "${files[@]}"; do echo "$(visitor curl -fsS "$f" | wc -c) $f"; done | sort -rn | head -1 | cut -d' ' -f2)
+fetch() {  # bytes that leave the server for the visitors while four of them ask for 400 files, 20 seconds at most
+  local before n pids=(); before=$(cat /sys/class/net/to-visitors/statistics/tx_bytes)
+  for n in 20 21 22 23; do visitor curl -s -m 20 --interface "203.0.113.$n" -o /dev/null "$big?[1-100]" & pids+=($!); done; wait "${pids[@]}"
+  echo $(($(cat /sys/class/net/to-visitors/statistics/tx_bytes) - before))
+}
+sent_is() { local sent; sent=$(fetch); echo "$sent bytes"; [ "$sent" -gt "$1" ] && [ "$sent" -lt "$2" ]; }
+proof "400 files far below the cap" sent_is 3000000 1000000000
+set_count 209714200000
+proof "the same with 1 MB left: the kernel lets through that and no more" sent_is 900000 1300000
+stopped() { ! visitor curl -s -m 5 -o /dev/null "https://$TRY_HOST/healthz" && ! visitor curl -s -m 5 -o /dev/null "http://$TRY_HOST/" && echo "no page loads"; }
+proof "  the page stops" stopped
+restarted() { systemctl start demo-watch; nft delete table inet demo; systemctl restart demo-firewall nginx; sleep 2; stopped; }
+proof "  a restart keeps it stopped" restarted
+administration() { visitor ssh-keyscan -T 5 203.0.113.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
+proof "  administration works all the time" administration
+by_hand() { /usr/local/sbin/demo-watch open && wait_up; }
+proof "  demo-watch open: the page loads again" by_hand
+systemctl start demo-watch.timer
+uncounted() { nft delete table inet demo; systemctl restart nginx; refused healthy && /usr/local/sbin/demo-firewall to-visitors && wait_up; }
+proof "the front door does not open while nobody counts, and opens by itself when it is counted again" uncounted
 
 say "What was written down"
 rm "$WORK/sampling"; sleep 1

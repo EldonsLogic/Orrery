@@ -1,6 +1,6 @@
 #!/bin/sh
-# Every minute (WEB-062, RUNBOOK.md, D): closes the site when this month's traffic is used up, and tells the owner once about that or about a disk that
-# is more than 80 % full. "demo-watch test" sends a test message. "demo-watch open" starts the month's count again, which allows the same cost again.
+# Every minute (WEB-062, RUNBOOK.md, D): closes the site when this month's traffic is used up, and tells the owner once about that, about half of it
+# and about a disk that is more than 80 % full. "demo-watch test" sends a test message. "demo-watch open" starts the month's count again.
 set -eu
 tell() {  # tell WHAT "text": one message, until /run/demo/told-WHAT is gone
   [ ! -e "/run/demo/told-$1" ] || return 0
@@ -11,18 +11,21 @@ tell() {  # tell WHAT "text": one message, until /run/demo/told-WHAT is gone
 }
 if [ "${1:-}" = test ]; then rm -f /run/demo/told-test; tell test "this is a test of the warning."; exit 0; fi
 
-month=$(date -u +%Y-%m)
+month=$(TZ=UTC+9 date +%Y-%m)  # as in demo-firewall
 if [ "${1:-}" = open ] || ! grep -qs "^$month " /var/lib/demo/sent; then
   nft reset quota inet demo sent > /dev/null
-  rm -f /var/lib/demo/closed /run/demo/told-traffic
+  rm -f /var/lib/demo/closed /run/demo/told-traffic /run/demo/told-half
 fi
 counted=$(nft -j list quota inet demo sent | sed -n 's/.*"bytes": \([0-9]*\), "used": \([0-9]*\).*/\1 \2/p')
 [ -n "$counted" ]  # without a number the watch fails, and the log says so
-echo "$month ${counted#* }" > /var/lib/demo/sent.new
+most=${counted% *} used=${counted#* }
+echo "$month $used" > /var/lib/demo/sent.new
 mv /var/lib/demo/sent.new /var/lib/demo/sent
-if [ "${counted#* }" -ge "${counted% *}" ]; then
+if [ "$used" -ge $((most / 40 * 39)) ]; then  # the last 5,000 MB are for saying so
   touch /var/lib/demo/closed  # nginx.conf looks at this
   tell traffic "this month's traffic is used up, so the site says that it is closed. See the runbook, part D."
+elif [ "$used" -ge $((most / 2)) ]; then
+  tell half "half of this month's traffic is used. When all of it is, the site closes. See the runbook, part D."
 fi
 
 full=$(df -P / /data | awk 'NR > 1 { sub("%", "", $5); if ($5 + 0 > most) most = $5 + 0 } END { print most }')

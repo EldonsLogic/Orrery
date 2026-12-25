@@ -22,7 +22,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 
 ## A. What people do by hand
 
-**Nothing is created, the project included, before the partner has agreed the price.** The demo gets a project of its own in the company's account at Google Cloud, which is on the partner's side. The partner does P1 to P5 once. Eldon does A1 to A8; the text says when it is Eldon's turn. Part B runs with Eldon's sign-in.
+**Nothing is created, the project included, before the partner has agreed the price.** The demo gets a project of its own in the company's account at Google Cloud, which is on the partner's side. The partner does P1 to P5 once. Eldon does A1 to A9; the text says when it is Eldon's turn. Part B runs with Eldon's sign-in.
 
 **Never into a chat, a mail, a screenshot or the vault:** the passcode, the AI key, the alert address, a Google password, sign-in codes, card numbers. **Fine to share:** the project ID, the demo's address on the internet, the server's IP number, everything part B prints.
 
@@ -50,32 +50,43 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 **A1. Your sign-in.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then https://console.cloud.google.com, sign in, read and accept Google's terms yourself, and choose the project `demo` at the top. You open no account of your own and type no card.
 
+**A2. Lower the quotas.** After P2, because an account on the trial can't change them here. They are Google's own upper limits for the project, so nobody can start more or bigger machines by mistake or with a stolen sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
+
+| Quota | New value |
+|---|---|
+| CPUs (all regions) | 2 |
+| VM instances, region `europe-west3` | 1 |
+| GPUs (all regions) | 0 |
+| In-use external IP addresses, region `europe-west3` | 1 |
+| Persistent disk SSD (GB), region `europe-west3`; with the faster machine the one for Hyperdisk Balanced too | 50 |
+| Snapshots | 10 |
+
 *Now part B, steps B1 to B5. B3 prints the server's IP number.*
 
-**A2. The address.** Where your domain is managed, add a record: type `A`, name = the part before your domain (for example `demo`), value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
+**A3. The address.** Where your domain is managed, add a record: type `A`, name = the part before your domain (for example `demo`), value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
 
-**A3. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
+**A4. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
 - **Scope:** this one workspace. A key for the whole organisation does not work here.
 - **Expiration:** a custom date, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
-- Keep the page open until A5, then close it.
+- Keep the page open until A6, then close it.
 
-**A4. The alert.** You need an address that takes a message and shows it on your phone, for example Slack: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose a channel only you read > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+**A5. The alert.** You need an address that takes a message and shows it on your phone, for example Slack: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose a channel only you read > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
 
-**A5. Put in the two secrets.** In the Google console, search for **Secret Manager**. Four names are there, made by B5. For `ANTHROPIC_API_KEY`: three dots at the right > **Add new version** > paste the key > **Add new version**. The same for `DEMO_ALERT_URL` with the address from A4. Leave the other two: B5 has filled them, `DEMO_PASSCODE` with one for testing only.
+**A6. Put in the two secrets.** In the Google console, search for **Secret Manager**. Four names are there, made by B5. For `ANTHROPIC_API_KEY`: three dots at the right > **Add new version** > paste the key > **Add new version**. The same for `DEMO_ALERT_URL` with the address from A5. Leave the other two: B5 has filled them, `DEMO_PASSCODE` with one for testing only.
 
 *Now steps B6 to B9, then part C. C4 needs you for a few minutes.*
 
-**A6. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `"ok": true`. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
+**A7. The mail when the demo is down.** Before C9. Google console > search **Uptime checks** > **Create uptime check**. Protocol HTTPS, resource type URL, hostname = the demo's address without `https://`, path `/healthz`, every 5 minutes. **Continue**: content matching on, contains `"ok": true`. **Continue**: name it, choose your e-mail under **Notification channels** (add it there the first time). **Test**, then **Create**. Make a second one for the path `/demo/` without content matching (https://docs.cloud.google.com/monitoring/uptime-checks).
 
-**A7. The real passcode, last.** After C1 to C9 have passed, open Terminal on your Mac and paste:
+**A8. The real passcode, last.** After C1 to C9 have passed, open Terminal on your Mac and paste:
 
 ```bash
 python3 -c 'import secrets; w=[x.strip() for x in open("/usr/share/dict/words") if x.strip().isascii() and x.strip().isalpha() and x.strip().islower() and 5<=len(x.strip())<=7]; print("-".join(secrets.choice(w) for _ in range(4)))'
 ```
 
-It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A5. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
+It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A6. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
 
-**A8. The word.** Only after every line of part C has its tick, say in the chat that the demo may open.
+**A9. The word.** Only after every line of part C has its tick, say in the chat that the demo may open.
 
 ---
 
@@ -92,6 +103,10 @@ HOST=DEMO_HOSTNAME
 COMMIT=FULL_COMMIT_ON_MAIN
 MACHINE=t2d-standard-1
 DISK=pd-balanced
+# MACHINE=c4d-standard-2
+# DISK=hyperdisk-balanced
+# SPEED="--provisioned-iops=3000 --provisioned-throughput=140"
+# BOOT_SPEED="--boot-disk-provisioned-iops=3000 --boot-disk-provisioned-throughput=140"
 REGION=europe-west3
 ZONE=europe-west3-a
 VM_SA=demo-vm@$PROJECT.iam.gserviceaccount.com
@@ -101,7 +116,7 @@ END
 . ~/demo.env && gcloud config set project "$PROJECT"
 ```
 
-When Cloud Shell was closed, start again with `. ~/demo.env`. The faster machine, should C4 ask for it: `MACHINE=c4d-standard-2` and `DISK=hyperdisk-balanced`. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month stands in the price sheet that the partner agrees to.
+When Cloud Shell was closed, start again with `. ~/demo.env`. The four lines with `#` are the faster machine, should C4 ask for it: take the `#` away. Its last two keep the disks at the speed that is in their price. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month stands in the price sheet that the partner agrees to.
 
 **The rights for all of part B:** Owner of the project is enough. If Google answers with the word `constraint`, the organisation has a rule of its own: send that line to the partner.
 
@@ -139,11 +154,11 @@ gcloud compute firewall-rules create demo-web --network=demo-net --allow=tcp:80,
   --source-ranges=0.0.0.0/0 --target-tags=demo
 gcloud compute firewall-rules create demo-ssh --network=demo-net --allow=tcp:22 \
   --source-ranges=35.235.240.0/20 --target-tags=demo
-gcloud compute addresses create demo-ip --region="$REGION"
+gcloud compute addresses create demo-ip --region="$REGION" --network-tier=STANDARD
 gcloud compute addresses describe demo-ip --region="$REGION" --format='value(address)'
 ```
 
-The last line prints the IP number for A2. Port 22 is open only to Google's own tunnel, which asks for a Google sign-in. Flow logs and firewall logs, which would record visitors' addresses, stay off: switch neither on. The server gets no IPv6 address, so there is no second firewall to forget.
+The last line prints the IP number for A3. **Standard tier** on the address and on the server: there the first 200 GiB a month to the internet are free for the whole billing account (https://cloud.google.com/vpc/network-pricing), and the server's own cap stays below that. The tier of an address can't be changed later (https://docs.cloud.google.com/network-tiers/docs/overview). Port 22 is open only to Google's own tunnel, which asks for a Google sign-in. Flow logs and firewall logs, which would record visitors' addresses, stay off: switch neither on. The server gets no IPv6 address, so there is no second firewall to forget.
 
 **B4. Backups, disk, server [first time]**
 
@@ -151,11 +166,11 @@ The last line prints the IP number for A2. Port 22 is open only to Google's own 
 gcloud compute resource-policies create snapshot-schedule demo-daily --region="$REGION" \
   --daily-schedule --start-time=21:00 --max-retention-days=3 \
   --on-source-disk-delete=apply-retention-policy --storage-location="$REGION"
-gcloud compute disks create demo-data --zone="$ZONE" --size=10GB --type="$DISK" --resource-policies=demo-daily
+gcloud compute disks create demo-data --zone="$ZONE" --size=10GB --type="$DISK" $SPEED --resource-policies=demo-daily
 gcloud compute instances create demo-vm --zone="$ZONE" --machine-type="$MACHINE" \
-  --image-family=debian-13 --image-project=debian-cloud --boot-disk-size=20GB --boot-disk-type="$DISK" \
+  --image-family=debian-13 --image-project=debian-cloud --boot-disk-size=20GB --boot-disk-type="$DISK" $BOOT_SPEED \
   --disk=name=demo-data,device-name=demo-data,auto-delete=no \
-  --subnet=demo-sub --address=demo-ip --tags=demo \
+  --subnet=demo-sub --address=demo-ip --network-tier=STANDARD --tags=demo \
   --service-account="$VM_SA" --scopes=cloud-platform \
   --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE,serial-port-enable=FALSE \
   --shielded-secure-boot --deletion-protection
@@ -174,7 +189,7 @@ openssl rand -hex 32 | tr -d '\n' | gcloud secrets versions add DEMO_SECRET --da
 openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add DEMO_PASSCODE --data-file=-
 ```
 
-Neither value is shown or lands in the list of past commands. The passcode is one for testing. *Now A2 to A5.*
+Neither value is shown or lands in the list of past commands. The passcode is one for testing. *Now A3 to A6.*
 
 **B6. The image, from reviewed code [the package and the image: tried; the rest: first time]**
 
@@ -231,7 +246,7 @@ The day is the first one on which the demo is closed (UTC). It takes a few minut
 
 **B8. The certificate and the front door [the front door: tried; the certificate: first time]**
 
-Needs the record of A2. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: Eldon decides that.
+Needs the record of A3. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: Eldon decides that.
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --deploy-hook "systemctl reload nginx"
@@ -331,9 +346,16 @@ curl -m 5 "http://$IP:8080/healthz"; nc -zvw 5 "$IP" 22
 
 The checks of C5 and C6 type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. On the server, `systemctl restart demo` clears the count.
 
-**C7. The message to the phone.** `demo-watch test`: Eldon's phone shows the test message.
+**C7. The messages to the phone, and the cap on traffic.** `demo-watch test`: Eldon's phone shows the test message. Then let the server believe that the month is nearly used up:
 
-**C8. It comes back by itself.** Sign in, send one message (this one uses the real AI), approve the plan. Then `reboot`. After three minutes: the page opens, you are still signed in, the plan is still approved, and `started` says `"spaces": 1` or more. Repeat C3.
+```bash
+echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent
+nft delete table inet demo; systemctl restart demo-firewall
+```
+
+Within about a minute the page says that the demo is closed, and the phone shows a second message. `demo-watch open`: the page is back.
+
+**C8. It comes back by itself.** Sign in, send one message (this one uses the real AI), approve the plan. Then `reboot`. After three minutes: the page opens, you are still signed in, the plan is still approved, and `started` says `"spaces": 1` or more. Repeat C3, and look at `cat /var/lib/demo/sent`: the number went on.
 
 **C9. Backups, the mail, the logs.**
 
@@ -364,9 +386,9 @@ gcloud beta compute recoverable-snapshots list --project="$PROJECT" --format='ya
 
 Look at the last answer: from making to final deletion no snapshot may take more than 7 days. Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
 
-For the mail of A6: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
+For the mail of A7: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
 
-**C10. The real passcode (after A7).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. Eldon signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
+**C10. The real passcode (after A8).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. Eldon signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
 
 ---
 
@@ -386,9 +408,14 @@ Then C1, C2 and one walk through the pages.
 
 **What limits the cost.** The budget of P3 only writes mails. These do limit it:
 - **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.
-- **Traffic to visitors: never more than 200 GB a month.** The server counts what its front door sends, in the kernel, and keeps the number across a restart. At 150 GB the site closes by itself with one sentence, "This demo is closed for now", Eldon's phone gets a message, and only 15 KB a second still leave, enough for that sentence. Signing in to the server goes on as before. With a new month (UTC) it opens by itself. To open it earlier, on Eldon's word: `demo-watch open`. It starts the count again, so the same cost can come again. Where the number stands: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
-- **The AI:** the monthly limit of A3 at the provider, and the service's own limits before it.
+- **Traffic to visitors: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier. At half of it Eldon's phone gets a message. Shortly before the end the site closes with one sentence, "This demo is closed for now", and the phone gets another. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
+  - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
+  - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again, so from then on traffic can cost money.
+  - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
+- **More or bigger machines:** the quotas of A2.
+- **The AI:** the monthly limit of A4 at the provider, and the service's own limits before it.
 - **Backups:** 3 days of one small disk.
+- **What none of this stops** is somebody with the sign-in of an owner. That is why A1 asks for 2-Step Verification.
 - **The last stop** is the partner's: taking the project off the billing account stops everything at once, and what is on the server may be lost.
 
 **Going back.** `sudo cp /etc/demo/image.before /etc/demo/image && sudo systemctl restart demo`. The database needs no restore as long as a new version only adds columns, which the old one ignores (`online_store.py`). Check that for each new version before you update.
@@ -415,7 +442,7 @@ systemctl stop demo && umount /data
 ```bash
 # in Cloud Shell; pick SNAPSHOT_NAME from: gcloud compute snapshots list
 gcloud compute instances detach-disk demo-vm --disk=demo-data --zone="$ZONE"
-gcloud compute disks create demo-data-2 --source-snapshot=SNAPSHOT_NAME --zone="$ZONE" --type="$DISK" --resource-policies=demo-daily
+gcloud compute disks create demo-data-2 --source-snapshot=SNAPSHOT_NAME --zone="$ZONE" --type="$DISK" $SPEED --resource-policies=demo-daily
 gcloud compute instances attach-disk demo-vm --disk=demo-data-2 --device-name=demo-data --zone="$ZONE"
 ```
 
@@ -426,7 +453,7 @@ mount /data && systemctl start demo
 
 Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
 
-**A faster machine (before judges come).** In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, change `MACHINE` and `DISK` in `~/demo.env`, and run B4 (without its first command) and B7 to B9 again.
+**A faster machine (before judges come).** In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again.
 
 ---
 
@@ -435,7 +462,7 @@ Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup i
 The sign-in page promises: words are deleted 30 days after the last visit at the latest, backups 7 days later. Deleting earlier keeps the promise. **No copy of the database is made at the end.** All of it is **[first time]**.
 
 1. **On the end day** the demo closes by itself: nobody signs in, the AI is not called. "Sign out" goes on deleting. Eldon deletes the AI key (https://platform.claude.com/keys/api-keys) and the webhook at Slack.
-2. **Within 7 days**, first Eldon deletes the `A` record of A2. First, because an address that still points to a number we gave back can be taken over by a stranger.
+2. **Within 7 days**, first Eldon deletes the `A` record of A3. First, because an address that still points to a number we gave back can be taken over by a stranger.
 3. Then, on Eldon's word, in Cloud Shell. This cannot be undone:
 
 ```bash

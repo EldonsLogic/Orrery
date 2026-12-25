@@ -6,7 +6,7 @@ import re
 import socket
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -119,7 +119,9 @@ class Server:
         # nft: loads what it is given, keeps the count in a file
         self.program("nft", f'''case "$*" in "-f -") cat > "{root}/rules"; sed -n 's/.* used \\([0-9]*\\) bytes.*/\\1/p' "{root}/rules" > "{root}/count" ;;
 "list quota inet demo sent") [ -e "{root}/rules" ] ;; "reset quota inet demo sent") echo 0 > "{root}/count" ;;
-"-j list quota inet demo sent") echo "{{\\"nftables\\": [{{\\"quota\\": {{\\"name\\": \\"sent\\", \\"bytes\\": 150000000000, \\"used\\": $(cat "{root}/count"), \\"inv\\": true}}}}]}}" ;; esac''')
+"-j list quota inet demo sent") echo "{{\\"nftables\\": [{{\\"quota\\": {{\\"name\\": \\"sent\\", \\"bytes\\": 209715200000, \\"used\\": $(cat "{root}/count"), \\"inv\\": true}}}}]}}" ;; esac''')
+        self.program("tc")
+        self.program("ip", 'echo "default via 10.10.0.1 dev ens4 proto dhcp src 10.10.0.2 metric 100"')
         self.program("df", 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/a 9 9 9 20%% /\\n"')
         self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
 
@@ -214,7 +216,8 @@ def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(serv
 
 
 def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
-    now, state, closed = datetime.now(timezone.utc).strftime("%Y-%m"), server.root / "lib/sent", server.root / "lib/closed"
+    now = (datetime.now(timezone.utc) - timedelta(hours=9)).strftime("%Y-%m")  # Google's month begins at midnight Pacific time, 7:00 or 8:00 UTC
+    state, closed = server.root / "lib/sent", server.root / "lib/closed"
     watched(server)
 
     def start(kept: str) -> int:
@@ -226,22 +229,27 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     def look(count: int, *words) -> tuple:
         (server.root / "count").write_text(str(count))
         assert server.run("demo-watch", *words).returncode == 0
-        return state.read_text().split()[1], closed.exists(), len(server.called("curl"))
-    assert start(f"{now} 7000\n") == 7000 and len([x for x in server.called("nft") if x == "nft -f -"]) == 1
+        return int(state.read_text().split()[1]), closed.exists(), len(server.called("curl"))
+    assert start(f"{now} 7000\n") == 7000 and server.called("nft").count("nft -f -") == 1
     assert start("2000-01 7000\n") == start("") == 0
     rules = (server.root / "rules").read_text()
-    assert re.search(r'over 150000000000 bytes.*oifname != "lo" tcp sport { 80, 443 } quota name "sent" goto late.*chain late {\s+limit rate 15 kbytes/second burst 200 kbytes accept\s+drop', rules, re.S)
-    most = 150_000_000_000
-    assert most + 15 * 1024 * 31 * 86400 < 200_000_000_000  # what the runbook promises for a month
+    assert re.search(r'over 200000 mbytes used 0 bytes }.*hook output .*oifname != "lo" tcp sport { 80, 443 } quota name "sent" drop', rules, re.S)
+    assert server.called("tc")[0] == "tc qdisc replace dev ens4 root tbf rate 100mbit burst 256kb latency 400ms"
+    most = 200_000 * 1024 ** 2
+    assert most < 200 * 1024 ** 3  # what the Standard tier gives free
     state.write_text(f"{now} 0\n")
-    assert [look(5), look(most), look(most + 9)] == [("5", False, 0), (str(most), True, 1), (str(most + 9), True, 1)]
-    assert "traffic is used up" in server.called("curl")[0]
-    assert look(most + 9, "open") == ("0", False, 1)  # the administrator opens it
-    assert look(most)[1:] == (True, 2)
+    half, late = most // 2, most // 40 * 39
+    assert [look(x) for x in (half - 1, half, half + 1, late - 1)] == [(half - 1, False, 0), (half, False, 1), (half + 1, False, 1), (late - 1, False, 1)]
+    assert [look(x) for x in (late, most)] == [(late, True, 2), (most, True, 2)]
+    said = [json.loads(re.search(r"-d (\{.*\})", x)[1])["text"] for x in server.called("curl")]
+    assert "half of this month's traffic is used" in said[0] and "traffic is used up" in said[1]
+    assert look(most, "open") == (0, False, 2)  # the administrator opens it
+    assert look(late)[1:] == (True, 3)
     state.write_text(f"2000-01 {most}\n")
-    assert look(most) == ("0", False, 2)  # a new month
+    assert look(most) == (0, False, 3)  # a new month
     server.program("nft", "exit 1")
     assert server.run("demo-watch").returncode != 0
+    assert "ExecStartPre=/usr/sbin/nft list quota inet demo sent" in read("nginx-restart.conf")  # no front door that nobody counts
 
 
 def test_a_used_up_month_closes_the_site_with_the_sentence_and_no_more():

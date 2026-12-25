@@ -27,7 +27,8 @@ Draft #1084 (tests only, never merged) carries the workflow. A second image in a
 ## Taken in during the day
 - From the review of #1081: the check from the second network comes right after the first one, with no restart in between.
 - From the partner's answer on #950 (2026-12-25), as the coordinator passed it on: the demo gets a project of its own in the company's account at Google Cloud, on the partner's side. Nothing is created before the partner has agreed the price. Part A of the runbook now says what the partner does once and what Eldon does, and names each step that needs more than the rights of a project's owner.
-- The partner's question what really limits the cost: a cap on what the front door sends in a month, counted in the kernel (`demo-firewall`) and kept across a restart (`demo-watch`). The try covers it. The other limits stand in part D of the runbook.
+- The partner's question what really limits the cost: a cap on what the front door sends in a month, 200,000 MB, counted in the kernel (`demo-firewall`) and kept across a restart (`demo-watch`), and a limit on the speed. The try covers both. The other limits stand in part D of the runbook.
+- From the price sheet of the same day (outside the repo): the Standard network tier, lower quotas for the project (A2 of the runbook), the speed of the disks of the faster machine.
 
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.

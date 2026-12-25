@@ -4,6 +4,7 @@ The provider is a fake: no test calls one."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -104,7 +105,7 @@ def test_the_usual_settings_do_not_skip_a_number_that_the_plan_needs(judge):
 def test_without_a_number_the_plan_is_made_says_so_and_stays_closed_for_going_live(judge, lang, none):
     one = judge()
     reply = said(one, none, lang)
-    assert W[lang]["done"] in reply and W[lang]["number_missing_einvoicing"].format(reply=W[lang]["number_ask"]) in reply
+    assert W[lang]["done"] in reply and W[lang]["number_missing_einvoicing"] in reply
     draft, review = one.plan(), one.call("GET", "/v1/discovery/review").json
     plan = draft["blueprint"]
     assert "vatNumber" not in plan["company"] and plan["compliance"]["vat"]["registered"] is True
@@ -122,46 +123,120 @@ def test_with_the_number_e_invoicing_is_on(judge, late):
         one.say(NONE["en"])
     assert VAT in one.say(VAT) and one.next() == ["confirm"]
     reply = one.say("yes")
-    assert W["en"]["done"] in reply and W["en"]["number_ask"] not in reply
+    assert W["en"]["done"] in reply and W["en"]["number_missing_einvoicing"] not in reply
     plan = one.plan()["blueprint"]
     assert plan["company"]["vatNumber"] == VAT and plan["compliance"]["eInvoicing"]["mode"] == "zatca_phase2"
     assert one.approve().status == 200
     assert not [g for x in one.view()["sections"] if x["id"] == "gaps" for g in x["items"] if g["ref"] == "vat.number"]
 
 
-@pytest.mark.parametrize("lang,asks", [("en", x) for x in ("VAT number", f"our VAT number is {VAT}", "I have the VAT number now", "here is our tax number", "why do you need my VAT number?")]
-                         + [("ar", x) for x in ("الرقم الضريبي", "معي الرقم الضريبي الآن", "رقم التسجيل الضريبي")])
-def test_the_words_the_reply_names_bring_the_question_back(judge, lang, asks):
-    one = judge()
-    one.say(NONE["en"])
-    one.approve()
-    reply = said(one, asks, lang)
-    if VAT not in asks:
-        assert CATALOG.get(NUMBER).text[lang] in reply and one.session().current == NUMBER
-        reply = said(one, VAT, lang)
-    assert VAT in reply and one.next() == ["confirm"]
-    assert W[lang]["done"] in said(one, "yes" if lang == "en" else "نعم", lang) and one.plan()["blueprint"]["company"]["vatNumber"] == VAT
-    assert one.next() == ["plan", "approval"]  # another plan, so it needs an approval of its own
+PRACTICE = ["practice", "try", "plan"]
 
 
-def test_other_words_after_the_last_question_do_not_bring_it_back(judge):
+@pytest.fixture()
+def approved(judge):
+    """This judge approved the plan without a number."""
     one = judge()
     one.say(NONE["en"])
-    for text in ("thanks", "is the VAT report in the plan?", "how many branches do we have"):
-        one.say(text)
-        assert one.session().state == "complete", text
+    assert one.approve().status == 200 and one.next() == PRACTICE
+    return one
+
+
+@pytest.mark.parametrize("lang,text", [("en", x) for x in ("why do you need my VAT number?", "VAT number", "I have the VAT number now", "what is a TRN?", "is the VAT report in the plan?", "thanks")]
+                         + [("ar", x) for x in ("لماذا تحتاج إلى الرقم الضريبي؟", "الرقم الضريبي", "معي الرقم الضريبي الآن", "شكرًا")])
+def test_words_about_the_number_leave_the_approved_plan_and_its_practice_company(approved, lang, text):
+    plan = approved.plan()
+    reply = said(approved, text, lang)
+    assert W[lang]["number_missing_einvoicing"] in reply and CATALOG.get(NUMBER).text[lang] not in reply
+    assert approved.session().state == "complete" and approved.next() == PRACTICE and approved.plan() == plan
+
+
+@pytest.mark.parametrize("lang,text", [("en", VAT), ("en", f"our VAT number is {VAT}"), ("en", "3000 0000 0000 003"), ("ar", f"الرقم الضريبي {VAT}")])
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_the_number_given_later_makes_another_plan_only_with_a_yes(approved, lang, text, answer):
+    plan = approved.plan()
+    assert VAT in said(approved, text, lang) and approved.next() == ["confirm"]
+    reply = said(approved, answer if lang == "en" else {"yes": "نعم", "no": "لا"}[answer], lang)
+    assert approved.session().state == "complete"
+    if answer == "yes":
+        assert W[lang]["done"] in reply and approved.plan()["blueprint"]["company"]["vatNumber"] == VAT and approved.next() == ["plan", "approval"]
+    else:
+        assert approved.plan() == plan and approved.next() == PRACTICE
+
+
+def test_before_the_plan_is_made_words_about_the_number_bring_its_question_back(judge):
+    one = judge()
+    one.say(NONE["en"])
+    s = one.session()
+    s.answers.pop("q_branches"), s.retries.pop("q_branches", None)
+    s.current, s.state = "q_branches", "asking"
+    assert CATALOG.get(NUMBER).text["en"] in one.say("I have the VAT number now") and one.session().current == NUMBER
+
+
+# ---- a number that the plan cannot hold yet
+def test_the_question_gives_the_15_digits_as_our_limit_and_as_no_rule_of_a_country():
+    text = CATALOG.get(NUMBER).text
+    assert "for now we can store" in text["en"].lower() and "يمكننا حاليًا حفظ" in text["ar"] and all("15" in t for t in text.values())
+
+
+UNFIT = {lang: W[lang]["number_unfit"].format(digits=15) for lang in ("en", "ar")}
+
+
+@pytest.mark.parametrize("country", ["sa", "ae", "eg"])
+@pytest.mark.parametrize("lang,text", [("en", "123456789"), ("en", "123-456-789"), ("en", "our VAT number is 123456789"), ("en", "30000000000000034"), ("ar", "١٢٣٤٥٦٧٨٩"), ("ar", "رقمنا الضريبي 123456789")])
+def test_a_number_of_another_length_is_not_called_saved_and_the_plan_goes_on_without_it(judge, country, lang, text):
+    one = judge(country)
+    s = one.session()
+    s.retries.pop(NUMBER, None)
+    s.current, s.state = NUMBER, "asking"
+    reply = said(one, text, lang)
+    assert UNFIT[lang] in reply and W[lang]["saved"] not in reply and one.next() != ["confirm"]
+    assert (W[lang]["number_why"] if country == "sa" else W[lang]["number_go_on"]).format(reply=NONE[lang]) in reply
+    assert NUMBER not in one.session().answers and one.session().current == NUMBER
+    assert W[lang]["done"] in said(one, NONE[lang], lang) and one.approve().status == 200
+
+
+@pytest.mark.parametrize("text", ["123456789", "our VAT number is 123456789"])
+@pytest.mark.parametrize("country", ["sa", "eg"])
+def test_such_a_number_leaves_an_approved_plan_as_it_is(judge, country, text):
+    one = judge(country)
+    if one.session().current:
+        one.say(NONE["en"])
+    assert one.approve().status == 200
+    reply = one.say(text)
+    assert UNFIT["en"] in reply and W["en"]["number_go_on"].format(reply=NONE["en"]) not in reply and W["en"]["saved"] not in reply
+    assert one.next() == PRACTICE
+
+
+def test_a_commercial_registration_number_of_another_length_is_not_called_saved_either(judge):
+    one = judge("eg")
+    s = one.session()
+    s.retries.pop("q_cr_number", None)
+    s.current, s.state = "q_cr_number", "asking"
+    reply = one.say("123456")
+    assert W["en"]["number_unfit"].format(digits=10) in reply and "Saved" not in reply and one.next() != ["confirm"]
+    assert W["en"]["number_go_on"].format(reply=NONE["en"]) in reply
+    assert W["en"]["done"] in one.say(NONE["en"]) and one.approve().status == 200
+    s.retries.pop("q_cr_number", None)
+    s.current, s.state = "q_cr_number", "asking"
+    assert "1010123456" in one.say("1010123456") and one.next() == ["confirm"]
 
 
 @pytest.mark.parametrize("country", ["ae", "eg"])
 def test_a_registered_company_elsewhere_is_told_what_is_missing_and_stays_closed_too(judge, country):
     one = judge(country)
-    assert W["en"]["number_missing"].format(reply=W["en"]["number_ask"]) in one.reply
+    assert W["en"]["number_missing"] in one.reply
     gaps = next(x for x in one.view()["sections"] if x["id"] == "gaps")
     assert gaps["blocksProduction"] and "vat.number" in [g["ref"] for g in gaps["items"]]
-    assert CATALOG.get(NUMBER).text["en"] in one.say(W["en"]["number_ask"])
 
 
 # ---- a plan that the check refuses
+def stopped(one):
+    """This judge's test phone shows one code from now on: its clock stands still, so the half minute never ends in the middle of a test."""
+    space, now = one.app.spaces.get(one.app.store.space_of(one.cookie.split("=")[1])), int(time.time())
+    space.identity = online.TestPhone(space.tenant, online.SUBJECT, clock=lambda: now)
+
+
 @pytest.fixture()
 def refused_plan(judge, monkeypatch):
     """The plan as it was made before: e-invoicing on and no number."""
@@ -175,14 +250,16 @@ def refused_plan(judge, monkeypatch):
 
 def test_a_plan_the_check_refuses_is_not_approved_and_the_judge_hears_which_answer_is_missing(refused_plan):
     one = refused_plan
+    stopped(one)
     code = one.call("GET", "/v1/demo/phone").json["code"]
     r = one.approve(code)
     assert r.status == 409 and r.json["error"]["code"] == "plan_not_ready" and r.json["error"]["question"] == NUMBER
     for lang in ("en", "ar"):
-        assert r.json["error"]["message"][lang] == W[lang]["plan_missing"].format(answer=NAMES[lang][NUMBER], reply=W[lang]["number_ask"])
+        assert r.json["error"]["message"][lang] == W[lang]["plan_missing"].format(answer=NAMES[lang][NUMBER])
     assert one.view()["history"] == [] and one.next() == ["plan", "approval"]
     assert one.call("GET", "/v1/demo/phone").json["code"] == code  # not used up
-    assert CATALOG.get(NUMBER).text["en"] in one.say(W["en"]["number_ask"])  # where the message leads
+    assert VAT in one.say(VAT) and one.next() == ["confirm"] and W["en"]["done"] in one.say("yes")  # where the message leads
+    assert one.approve().status == 200
 
 
 def test_a_refused_plan_can_still_be_sent_back(refused_plan):
@@ -201,3 +278,29 @@ def test_a_gate_that_refuses_after_the_decision_was_written_is_not_called_saved(
     r = one.approve()
     assert r.status == 409 and r.json["error"] == {"code": "no_effect", "message": {lang: W[lang]["decision_no_effect"] for lang in ("en", "ar")}}
     assert one.next() != ["practice"] and one.call("GET", "/v1/discovery/draft").json.get("buildState") is None
+
+
+# ---- a decision holds for the content it was given on
+def test_a_rejection_stays_with_the_plan_it_was_given_on_and_new_content_asks_for_a_new_decision(judge, make, monkeypatch):  # noqa: F811
+    """Newer code can make another plan of the same answers, as when mada left the plans outside Saudi Arabia. The rule of the approval flow: a
+    rejection closes that content for good, and other content is another plan with a decision of its own."""
+    here = apphost.instantiate.__globals__["COUNTRIES"]["sa"]
+    ours = here["own_choices"]
+    monkeypatch.setitem(here, "own_choices", ())   # the code before
+    one = judge("ae")
+    old = one.plan()["blueprint"]
+    assert "mada" in json.dumps(old) and one.approve(decision="reject").status == 200
+    assert one.view()["state"]["value"] == "rejected"
+
+    def restarted(choices):
+        monkeypatch.setitem(here, "own_choices", choices)
+        one.app = make(heard("ae", "trading_distribution", "registered")[0])
+        return one.view()
+    new = restarted(ours)
+    assert "mada" not in json.dumps(one.plan()["blueprint"]) and (new["state"]["value"], new["canDecide"]) == ("awaiting", True)
+    assert one.approve().status == 200 and one.view()["state"]["value"] == "approved"
+    record = one.app.spaces.get(one.app.store.space_of(one.cookie.split("=")[1])).sent_back
+    assert len(record["rejected"]) == 1   # still on record beside the new approval
+    back = restarted(())
+    assert one.plan()["blueprint"] == old and (back["state"]["value"], back["canDecide"]) == ("rejected", False)
+    assert one.approve().json == {"error": {"code": "OA-007"}}

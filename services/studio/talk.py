@@ -11,7 +11,8 @@ from agui.events import ENGINE_MARKERS
 from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
-from interview.free_text import REGISTRATION, read_by_code, tell
+from interview.catalog import instantiate_module
+from interview.free_text import REGISTRATION, read_by_code, tell, unfit_number
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -230,6 +231,11 @@ class Talk:
         q = self.iv.catalog.get(s.current) if s.current else None
         if not waiting and q and no_number(q, text):
             return self.without_number(s, q, text, words)
+        if not waiting and q and q.id in REGISTRATION and unfit_number(q, text, named=q.id == VAT_NUMBER and names_vat_number(text)):
+            self.iv.begin_turn(s)  # it goes nowhere: neither to the AI nor into a list that waits for a yes
+            asked = s.retries.get(q.id, 0) <= self.iv.max_retries  # not in a finished plan; a needed VAT number says itself how to go on
+            return [words["number_unfit"].format(digits=instantiate_module().DIGITS[q.keys[0]]),
+                    *([words["number_go_on"].format(reply=words["no_number_reply"])] if asked and not (q.id == VAT_NUMBER and self.iv.number_needed(s)) else [])]
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         r = tell(self.iv, s, text, self.port)

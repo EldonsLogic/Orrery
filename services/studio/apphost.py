@@ -42,7 +42,7 @@ from interview import Interviewer, load_catalog  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
-from interview.free_text import REGISTRATION, hide_registration  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -190,9 +190,8 @@ class DiscoveryRuntime:
                 self.interviewer.advance(session)
                 if "q_vat_registered" not in self.lists.open(session):
                     parts.append(words["vat_no"])
-            elif not waiting and self._back_to_number(session, asked, ctx.user_text):
-                if self.talk and any(map(str.isdigit, ctx.user_text)):  # the number itself may stand in the message
-                    parts += self.talk.reply(session, ctx.user_text, words, lang)
+            elif not waiting and self._means_number(session, asked, ctx.user_text):
+                parts += self._about_number(session, asked, ctx.user_text, words, lang)
             elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
                 parts += own
             elif not self.talk and asked and no_number(self.interviewer.catalog.get(asked), ctx.user_text):
@@ -250,7 +249,7 @@ class DiscoveryRuntime:
                         parts.append(words["vat_open" if vat_applies(blueprint["company"]["country"]) else "no_vat"])
                     if blueprint and self._without_vat_number(session):
                         off = blueprint["compliance"]["eInvoicing"]["mode"] == "none"
-                        parts.append(words["number_missing_einvoicing" if off else "number_missing"].format(reply=words["number_ask"]))
+                        parts.append(words["number_missing_einvoicing" if off else "number_missing"])
                     noted = self.talk.noted(session) if self.talk else []
                     if noted:
                         parts.append("\n".join([words["noted"], *(f"- {x}" for x in noted)]))
@@ -277,14 +276,26 @@ class DiscoveryRuntime:
         iv = self.interviewer
         return all(q.id == qid or q.id in session.answers or session.retries.get(q.id, 0) > iv.max_retries for q in iv.catalog.questions)
 
-    def _back_to_number(self, session, asked, text: str) -> bool:
-        """The owner comes back to a VAT number that is missing, at any other question or after the last one: its question is on
-        the screen again."""
-        if asked in REGISTRATION or not self._without_vat_number(session) or not (names_vat_number(text) or _VAT_NUMBER.search(_plain_words(text))):
+    def _means_number(self, session, asked, text: str) -> bool:
+        """The owner comes back to a VAT number that is missing, at any other question or once the plan is made. Then our last line asks for
+        it, so a number on its own is it too, unless it can be the commercial registration that is missing as well."""
+        if asked in REGISTRATION or not self._without_vat_number(session):
             return False
-        self.interviewer.ask_again(session, VAT_NUMBER)
-        session.current, session.state = VAT_NUMBER, "asking"
-        return True
+        alone = number_alone(text) if asked is None else ""
+        if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text):
+            return False
+        return bool(alone) or names_vat_number(text) or bool(_VAT_NUMBER.search(_plain_words(text)))
+
+    def _about_number(self, session, asked, text: str, words: dict, lang: str) -> list:
+        """While the interview runs, the question is on the screen again. A plan that is made stays as it is, with its approval and its practice
+        company, until the owner says yes to the number itself: words about it hear what is missing (`number_missing`)."""
+        if asked:
+            self.interviewer.ask_again(session, VAT_NUMBER)
+        session.current, session.state = VAT_NUMBER, "asking"  # so that a number in the message is read as its answer
+        parts = self.talk.reply(session, text, words, lang) if self.talk and any(map(str.isdigit, text)) else []
+        if not asked:
+            self.interviewer.advance(session)  # the plan is finished again, unless a number waits for a yes
+        return parts
 
     def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:
         """How to write a number that was not read: one that is too long to keep, one that can be read in two ways, or (`by_code`) the
@@ -500,8 +511,8 @@ class DiscoveryRuntime:
         log.warning("the plan was refused by its check: %s", ", ".join(broken))
         if broken != ["BP-EINV-002"]:
             return {"code": "plan_not_ready", "message": self._both("plan_refused")}
-        ask = {lang: self.labels[lang]["number_ask"] for lang in ("en", "ar")}
-        return {"code": "plan_not_ready", "question": VAT_NUMBER, "message": self._both("plan_missing", answer={lang: NAMES[lang][VAT_NUMBER] for lang in ask}, reply=ask)}
+        return {"code": "plan_not_ready", "question": VAT_NUMBER,
+                "message": self._both("plan_missing", answer={lang: NAMES[lang][VAT_NUMBER] for lang in ("en", "ar")})}
 
 
 class _Verifier:

@@ -1160,6 +1160,7 @@
     },
     "einv": {
       "none": "Not used",
+      "waits": "Off until the plan has your VAT number",
       "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage})",
       "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage})",
       "uae_e_invoicing": "UAE e-invoicing ({stage})",
@@ -2433,6 +2434,7 @@
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
+        "waits": "Off until the plan has your VAT number",
         "zatca_phase1": "Saudi phase 1 (generation)",
         "zatca_phase2": "Saudi phase 2 (integration)",
         "uae_e_invoicing": "UAE e-invoicing",

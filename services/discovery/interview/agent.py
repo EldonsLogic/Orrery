@@ -288,8 +288,14 @@ class Interviewer:
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **_said(quote, around)}
-        s.retries.pop(q.id, None)
+        self._asked_anew(s, q.id)
         return True
+
+    def _asked_anew(self, s: Session, qid: str) -> None:
+        """Earlier failed answers no longer count. A question that the owner left open stays so, also when they take back what they said
+        later: a finished plan is not opened by that."""
+        if s.retries.get(qid, 0) <= self.max_retries:
+            s.retries.pop(qid, None)
 
     def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
@@ -307,7 +313,7 @@ class Interviewer:
         if not a or a["status"] != "proposed":
             raise InterviewError("nothing proposed for that question")
         del s.answers[qid]
-        s.retries.pop(qid, None)
+        self._asked_anew(s, qid)
         self._advance(s)
 
     @staticmethod

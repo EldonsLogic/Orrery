@@ -17,7 +17,7 @@ from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .catalog import Question, ValueRejected, validate_values
+from .catalog import Question, ValueRejected, instantiate_module, validate_values
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated
 from .number_words import number_values, read
 from .session import MAX_QUOTE, Session
@@ -240,6 +240,19 @@ def _code_alone(text: str) -> tuple:
     if _DIGITS_AND_MARKS.fullmatch(plain):
         plain = re.sub(r"\D", "", plain)
     return (code, plain) if _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5 else ("", "")
+
+
+def number_alone(text: str) -> str:
+    """The code to store when the whole message is one, else empty."""
+    return _code_alone(text)[1]
+
+
+def unfit_number(q: Question, text: str, named: bool = False) -> bool:
+    """The number given for `q`, a registration number, is one that a plan cannot hold (`instantiate.DIGITS`). It is the whole message, or
+    (`named`) stands in words that name it."""
+    alone = number_alone(text)
+    codes = [alone] if alone else [number_alone(m[0]) for m in _SPLIT_CODE.finditer(text) if not m["amount"]] if named else []
+    return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x) for x in codes)
 
 
 def _registration_facts(asked: Optional[str], catalog, text: str) -> list:

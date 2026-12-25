@@ -6,7 +6,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from helpers import ANSWERS, BLUEPRINT_SCHEMA, QUESTIONS, QUESTIONS_SCHEMA, TEMPLATE, TEMPLATE_DIR, registry
-from instantiate import COUNTRIES, InstantiationError, instantiate, load_template, main
+from instantiate import COUNTRIES, InstantiationError, instantiate, load_template, main, number_fits
 from validator import ValidationContext, validate
 
 PLACEHOLDER = "{{company.name}}"
@@ -344,3 +344,15 @@ def test_qa_has_no_vat_or_einvoicing_assumption():
     assert "BP-EINV-001" not in {e.code for e in validate(bp, ctx()).errors}
     with pytest.raises(InstantiationError):
         instantiate(TEMPLATE, {**ANSWERS["qa"], "vat_registered": True})
+
+
+@pytest.mark.parametrize("key,digits", [("vat_number", 15), ("cr_number", 10)])
+def test_the_chat_and_the_plan_have_one_rule_for_the_length_of_a_number(key, digits):
+    for n in (digits - 1, digits, digits + 1):
+        number, answers = "3" * n, dict(ANSWERS["eg"], vat_registered=True)
+        assert number_fits(key, number) is (n == digits)
+        if n == digits:
+            instantiate(TEMPLATE, {**answers, key: number})
+        else:
+            with pytest.raises(InstantiationError, match=f"{digits} digits"):
+                instantiate(TEMPLATE, {**answers, key: number})

@@ -18,6 +18,14 @@ The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19,
 - `services/datasets/plan_month.py`: the payment method of a sample payment comes from the plan's own choices (F3).
 - `services/studio/tests/test_online_countries.py`: every country and sector of the demo, told with the least said and "usual settings", ends in an approved plan.
 
+## After the security review (PASS at 3ad106a37, five Low, all done here)
+- Words about the VAT number leave a finished plan, its approval and its practice company as they are; the reply says what is missing. Only a yes to the number itself makes another plan. A question left open stays open when the owner takes back a later answer (`services/discovery/interview/agent.py`).
+- The approval page and the plan page say "Off until the plan has your VAT number" beside the e-invoicing mode (`ownerApproval.ui.mode.waits`, `blueprint.einv.waits`).
+- The test of a refused plan stops the clock of the test phone: its code changes every half minute, and the test compared two of them.
+- A registration number of a length that the contract does not hold is answered with "I can't store this number yet", and never offered for a yes. The question names the 15 digits as what we can store for now. The format itself is unchanged.
+- A rejection binds the content it was given on (`services/discovery/owner_approval/README.md`: one decision per owner per version, a rejection of a digest beats every approval of it). A test now says so for newer code that makes another plan of the same answers: a new decision is needed, and the rejection stays on record for the old content. No code changed.
+- Runs: `services/discovery` and `services/studio/tests` 7,606 passed, 5 expected failures; after a last small change of `apphost.py` the five test files that use it again, 797 passed. Web: lint and types clean, script tests 275 passed; in the whole vitest run 62 of 3,321 failed in 7 files, each file from a test that ran over its 5 seconds on a busy machine; those 7 files and the two changed ones alone, with 60 seconds: 641 passed. Each new rule broken once in a copy: a named test went red.
+
 ## Decisions
 - None. The validator's rule BP-EINV-002 and the contracts are unchanged.
 
@@ -31,4 +39,4 @@ The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19,
 Unknown.
 
 ## Next step
-WEB-062: the page changes that go with this (see the PR), then the security review.
+WEB-062: a look at the changes after 3ad106a37 by a different model, and the page changes that go with this (see the PR).

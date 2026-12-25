@@ -37,6 +37,13 @@ Stacked on PR #1004 (which stays as it is). The follow-ups of its two reviews in
 - Added to what is left: a sign for the user when a line count was left out, before the `redact` step is wired.
 - Checks: 13 new cases failed on the old code, 327 passed on the new code, 8 of 8 guards taken out turned a test red.
 
+## The contract words for PR 988 (PLT-011, on the coordinator's request)
+- `contracts/model-call.md`: section 1 rule 4, section 5 (three cases of an unfinished charge), section 6 item 3 and section 8 say that the usage event is stored together with the cost and may be sent after the reply. Words only, inside 0.7.0; no schema change. Answer of Eldon's side on Eldon's general word, partner pending (in the 0.7.0 changes).
+- Each sentence was compared with the code of PR 988 at 2b5efeacc8cc4a20a3ccbd200c44fe9037d3d67f, read only: the settle step of the router, the meter, migrations 0003 and 0004, both stores and their tests.
+- Difference 1: the agreed text refuses a call whose event "cannot be confirmed as stored". The code answers a call when the event could not be stored and the meter then writes it directly. The contract says "neither stored nor written".
+- Difference 2: the partner's comment says the code now has the event and alert of a charge made after the TTL without a reply. At that commit it does not (slice C1b), so that sentence of section 6 item 3 stays.
+- `docs/open-questions.md`, Q-922 (owner: both): one sentence each for Low 2 and Low 7 of the review of PR 988.
+
 ## Tokens or cost
 Unknown.
 

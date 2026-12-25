@@ -58,6 +58,13 @@ describe('what the plan does not cover', () => {
     expect(el.textContent).toContain(listed.note[locale]);
     expect(el.textContent).toContain(extra);
   });
+  it.each([listed, { kind: 'person', words: 'A clinic' }, { kind: 'person' }, { kind: 'unknown' }] as const)('says that what is missing has no price, as the quote behind the page does (%#)', async (data) => {
+    for (const locale of ['en', 'ar'] as const) {
+      expect((await mount(<NotCovered data={data} />, locale)).textContent).toContain(messages[locale].notCovered.notPriced);
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  });
   it('shows the own words of another business as plain text and lists no need', async () => {
     const el = await mount(<NotCovered data={{ kind: 'person', words: 'A <b>dental</b> clinic, call …' }} />);
     expect(el.textContent).toContain('in your own words: “A <b>dental</b> clinic, call …”');

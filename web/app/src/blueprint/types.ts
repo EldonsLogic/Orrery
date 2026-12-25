@@ -13,7 +13,8 @@ export type BpEntity = {
   workflow?: string;
   numbering?: { prefix?: string; padding?: number; resetPerFiscalYear?: boolean };
 };
-export type BpGuard = { field: string; op: string; value?: unknown };
+/** `money`: the contract's typed amount (ADR-0084), in place of `value`; a decimal as text, with its own currency. */
+export type BpGuard = { field: string; op: string; value?: unknown; money?: { amount: string; currency: string } };
 export type BpState = { id: string; kind?: string; locksEditing?: boolean; labels: Loc };
 export type BpTransition = { id: string; from: string; to: string; actionLabels: Loc; allowedRoles: ReadonlyArray<string>; guards?: ReadonlyArray<BpGuard>; approval?: string; notify?: ReadonlyArray<string> };
 export type BpWorkflow = { id: string; entity: string; labels: Loc; states: ReadonlyArray<BpState>; transitions: ReadonlyArray<BpTransition> };

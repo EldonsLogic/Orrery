@@ -3367,7 +3367,7 @@
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
     "notApproved": {
-      "text": "Approve your plan first, and your practice company will appear here.",
+      "text": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
       "link": "Go to approval"
     },
     "refused": {

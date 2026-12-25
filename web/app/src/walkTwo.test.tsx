@@ -21,6 +21,9 @@ import { AuditViewer } from './components/console/AuditViewer';
 import { ConsoleProvider } from './components/console/ConsoleProvider';
 import { GrantBanner } from './components/console/GrantBanner';
 import { GrantsScreen } from './components/console/GrantsScreen';
+import marketingCss from './components/marketing/Marketing.module.css';
+import { campaigns } from './components/marketing/fixture';
+import { CampaignList } from './components/marketing/MarketingViews';
 import { AskPanel } from './components/practice/AskPanel';
 import { sendQuestion } from './components/practice/AskPort';
 import askFixture from './components/practice/Ask.fixture.json';
@@ -227,7 +230,9 @@ describe('W23: two marks beside each other', () => {
   it('stand apart in the list of campaigns', () => {
     const css = readFileSync(join(process.cwd(), 'app/src/components/marketing/Marketing.module.css'), 'utf8');
     expect(css).toMatch(/\n\.marks\s*\{[^}]*display:\s*flex;[^}]*gap:\s*var\(--space-1\)/);
-    expect(readFileSync(join(process.cwd(), 'app/src/components/marketing/MarketingViews.tsx'), 'utf8')).toMatch(/className=\{styles\.marks\}>\{on\.map/);
+    // The class of this very file: the page takes most of its look from another one, where the name means nothing.
+    const both = html(<CampaignList allowed rows={campaigns} />, 'en').querySelectorAll(`.${marketingCss.marks}`);
+    expect([...both].map((x) => x.children.length)).toContain(2);
   });
 });
 

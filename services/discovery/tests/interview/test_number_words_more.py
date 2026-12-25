@@ -109,6 +109,6 @@ def test_a_second_figure_a_date_and_a_real_word_leave_the_limit_alone(text, valu
 
 @pytest.mark.parametrize("text", ["a million or two may need me", "a million or 2 may need me", "50 thousand till 60", "50 ألف حتى 60", "a million a year deduct a quarter", "a million riyals a year deduct a quarter",
                                   "a million deduct 50 thousand", "a million a year subtract 50,000", "a million plus 50 thousand", "a million minus 100 units", "fort thousand",
-                                  "20 thousand to 30 may need me", "20 thousand till 40 june", "a million or two december", "above 50,000 and we take away a quarter", "above 50,000 for the Cairo branch deduct a quarter", "above 50,000 for the Cairo branch deduct half"])
+                                  "20 thousand to 30 may need me", "20 thousand till 40 june", "20 thousand to 30 separate orders", "a million or two december", "above 50,000 and we take away a quarter", "above 50,000 for the Cairo branch deduct a quarter", "above 50,000 for the Cairo branch deduct half"])
 def test_the_rules_around_them_still_ask(text):
     assert number_values(text) == set()

@@ -385,8 +385,7 @@ class _Reader:
                 own = not self.percent(last) or m["more"] or _OWN_RULE.match(self.copy, self.tokens[last][3])
                 money = _MONEY.match(self.copy, self.tokens[last][3])
                 other = m["more"] and _FOR.match(self.copy, money.end() if money else self.tokens[last][3])  # "plus 20,000 for purchases"
-                # "above 50,000 need me and we deduct 500 from commission", but "deduct a quarter" says no second figure
-                other = other or m["deduct"] and far and self.kind(j, False) not in ("a", "part", "fraction")
+                other = other or m["deduct"] and far  # "above 50,000 need me and we deduct 500 from commission"
                 apart = other or self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
                 return (value, to) if apart else (None, taken[1])
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j

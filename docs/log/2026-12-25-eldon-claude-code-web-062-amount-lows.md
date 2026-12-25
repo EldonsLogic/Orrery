@@ -15,7 +15,16 @@ The low points that the partner-side read of #983 (at 0bc21671, RULES 42 PASS) l
 - **The time tests** compare the time for a text with the time for a quarter of it, in place of a limit in seconds. Today's code takes at most 4.8 times as long, the slow code before #983's fix 9.8 to 16.7 times; the limit is 8.
 
 ## Correction of an earlier sentence
-The log and the PR text of #983 say that an AI figure waits for the owner's yes. That holds for a figure in a free message. A figure typed as the answer to the question just asked counts at once (`Interviewer.answer`, also when a model read it and is sure), and only the approval page shows it to the owner again. Both READMEs and the docstrings say so now.
+The log and the PR text of #983 say that an AI figure waits for the owner's yes. That holds for a figure in a free message. A figure typed as the answer to the question just asked counts at once (`Interviewer.answer`, also when a model read it and is sure), and the owner sees it again on the plan page ("Where each line came from") and the approval page, and "Try your plan" shows it too. Both READMEs and the docstrings say so now.
+
+## The read of fe155f5f by Claude Sonnet 5.6
+RULES 42 PASS, 0 Blocker, High or Medium, 4 Low, all four taken here:
+- **A second figure:** "above 50,000 need me, plus 20,000 for purchase orders" and "... need me and we deduct 500 from commission" give both figures again. A "for" right behind the second number makes two amounts. "Deduct" and "subtract" count only within two words of the amount.
+- **A date or a unit:** "above 50 thousand until 31 December", "till 30 June", "or 100 units", «حتى 31 ديسمبر» and «او 100 قطعة» keep the limit. "A million or two" and "20 thousand to 30 may need me" are still asked again.
+- **Where the owner sees a typed figure again:** corrected in the docstrings, both READMEs, this log and the PR text.
+- **Ordinary words:** "bullion", "pillion", "fort" and «مليان» no longer make an amount unread.
+
+A first version also read "we take off a quarter" as two figures; "Orders above 50,000 and we take away a quarter" would then have counted as 50,000. The comparison showed it before the push, and it is asked again. Still asked again, where 0bc21671 gave the limit: "above 50 thousand until 31/12" (only the 12 is read there, as on fe155f5f), "till 5 pm", and "above 50,000 and we deduct 500".
 
 ## Files touched
 - `services/discovery/interview/number_vocabulary.py`: new. The word tables (moved from `number_words.py`), the words beside a number, and the check for a misspelt number word.
@@ -27,6 +36,7 @@ The log and the PR text of #983 say that an AI figure waits for the owner's yes.
 
 ## Checks
 - Tests first: the new test file has 188 cases. 109 fail on 0bc21671 and pass here, 78 pass on both because they must read as before, and one tests a function that is new.
+- After the read of fe155f5f: 41 more cases (229 now), 22 of them fail on fe155f5f; the interview suite passes (1,992). 20 new conditions taken out one at a time, all noticed. 144,857 texts against 0bc21671 and fe155f5f: no figure that fe155f5f gave is lost, and the 177 limit answers that count at once now and were asked before are all the right 50,000. 8,000 random amounts with the new endings: no part.
 - 100 rules taken out one at a time: every one is noticed (99 turn a test red, without one the reader never ends). Most of them ran on earlier commits of this branch, those that the last changes touch ran again on the final code. Two conditions that added nothing are gone.
 - The table of the last rounds and more: old and new code on 45,301 texts (everyday sentences with amounts, all strings of the existing number tests, texts of this repo). 1,427 differ: the cases above, "50,000 plus 5,000" and "50 thousand or two" (asked now), commands such as "python3 -m", and "10 ب المية", which is a percent now and no limit. This table found two mistakes of this round before the push: the "m" of "I'm the owner" counted as an unread million, and a date beside a limit.
 - 23,378 random amounts written out and then added to, written together, followed by a count or reduced: the whole amount or a question, never a part. On the old code 12,693 of them gave a part or the amount without the change.

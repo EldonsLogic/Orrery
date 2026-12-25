@@ -27,8 +27,9 @@ import test_plt_028_audit_spool_slice2b6d as d  # noqa: E402
 import test_plt_028_audit_spool_slice2b6g as g  # noqa: E402
 from test_plt_028_audit_spool_checks import _sqlite_error  # noqa: E402
 
-from gateway.spool import SpoolCorrupt, SpoolFile, StartInterrupted  # noqa: E402
+from gateway.spool import EpochFenced, SpoolCorrupt, SpoolFile, StartInterrupted  # noqa: E402
 from gateway.spool import reconcile  # noqa: E402
+from gateway.spool import spool as spool_module  # noqa: E402
 
 FIELDS, TS = d.FIELDS, d.TS
 PREAUTH = "spool-preauth.db"
@@ -316,7 +317,10 @@ class PassingErrorTests(Case):
         for step in ("step4", "step7"):
             for name, state in (("SQLITE_CORRUPT", "corrupt"), ("SQLITE_NOTADB", "corrupt"),
                                 ("SQLITE_IOERR_SHORT_READ", "failed_closed"), ("SQLITE_IOERR_DATA", "failed_closed"),
-                                ("SQLITE_IOERR_CORRUPTFS", "failed_closed"), ("SQLITE_ERROR", "failed_closed")):
+                                ("SQLITE_IOERR_CORRUPTFS", "failed_closed"), ("SQLITE_ERROR", "failed_closed"),
+                                # #1063 L1: a hot journal, a file moved while open, a link at the path
+                                ("SQLITE_READONLY_ROLLBACK", "failed_closed"), ("SQLITE_READONLY_DBMOVED", "failed_closed"),
+                                ("SQLITE_CANTOPEN_SYMLINK", "failed_closed")):
                 with self.subTest(step=step, code=name):
                     self.clear()
                     self.old_file()
@@ -381,6 +385,52 @@ class PassingErrorTests(Case):
             s = self.start()
         self.assertEqual((s.state, s.reason), ("failed_closed", "step4_usage_rewrite:SpoolError"))
         self.assertTrue(os.path.exists(self.db + ".failed"))
+
+
+
+class Fix1Tests(Case):
+    """#1063 fix round 1: look 1's own reason (L6) and the read's second compare with a plain copy (#1044 L4/N5)."""
+
+    def test_look_1_refuses_before_the_wal_is_opened(self) -> None:
+        """Closing a descriptor of another log's file would drop this process's locks on it, so the linked `-wal` is
+        never opened: look 1 refuses before the pin (look 2 alone would refuse too, after the pin)."""
+        self.old_file()
+        self.serves().close()
+        other = os.path.join(self.dir, "backup-wal")
+        os.link(self.db + "-wal", other)
+        real_pin, pinned = spool_module._pin, []
+
+        def pin(path):
+            pinned.append(os.path.basename(path))
+            return real_pin(path)
+
+        with mock.patch.object(spool_module, "_pin", pin):
+            self.refused_once("wal_hard_link")
+        self.assertNotIn("spool-tenant.db-wal", pinned)
+        os.unlink(other)
+        self.serves().close()
+
+    def test_a_copy_put_in_place_just_before_a_read_connects(self) -> None:
+        """`reads.py`: the compare after the read's `connect` fences a plain copy (same owner row) swapped in between
+        the first look and `connect`; without it the copy would be read."""
+        s = self.start()
+        s.write_intent("a1", "t1", FIELDS)
+        real, seen = sqlite3.connect, {}
+
+        def connect(*a, **kw):
+            if "mode=ro" in str(a[0]) and not seen:
+                seen["copy"] = self.db + ".copy"
+                Path(seen["copy"]).write_bytes(Path(self.db).read_bytes())
+                os.rename(self.db, self.db + ".away")
+                os.rename(seen["copy"], self.db)
+            return real(*a, **kw)
+
+        with mock.patch.object(sqlite3, "connect", connect):
+            with self.assertRaises(EpochFenced):
+                s.local_snapshot()
+        self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+        self.assertEqual([event for event, _ in s.pages].count("fenced"), 1)
+        self.no_marker()
 
 
 if __name__ == "__main__":

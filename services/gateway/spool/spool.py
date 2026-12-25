@@ -373,7 +373,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._create(active_key_id)
                 self._created = True
             (self._page_bytes,) = conn.execute("PRAGMA page_size").fetchone()
-            try:  # one look that never follows a link (#1034 L3, L4)
+            try:  # one look that never follows a link (#1044 L3, L4)
                 found = os.stat(self.path, follow_symlinks=False)
             except FileNotFoundError:
                 self._main_file_lost("gone")

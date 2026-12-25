@@ -113,7 +113,7 @@ class Server:
             (root / d).mkdir()
         self.calls.write_text("")
         (root / "etc/settings").write_text("DEMO_ORIGIN=https://demo.example.com\nDEMO_END_DAY=9999-12-31\nDEMO_IP_HEADER=X-Forwarded-For\n")
-        for name in ("docker", "iptables", "demo-firewall", "mountpoint", "chmod"):
+        for name in ("docker", "iptables", "demo-firewall", "mountpoint"):
             self.program(name)
         self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
 
@@ -156,7 +156,6 @@ def test_a_start_writes_all_settings_for_the_administrator_alone(server):
     assert server.env.stat().st_mode & 0o777 == 0o600 and server.env.parent.stat().st_mode & 0o777 == 0o700
     order = [x.split()[0] for x in server.calls.read_text().splitlines()]
     assert order[:2] == ["mountpoint", "demo-firewall"] and server.called("docker") == ["docker rm -f demo"]
-    assert server.called("chmod") == ["chmod 700 /var/lib/containerd"]  # the settings lie in there while the container runs
     assert not any("value of" in x for x in server.calls.read_text().splitlines())
 
 

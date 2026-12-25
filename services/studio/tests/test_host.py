@@ -115,6 +115,8 @@ def test_one_visitor_cannot_fill_the_memory():
     streams = int(re.search(r"http2_max_concurrent_streams (\d+);", FRONT)[1])
     assert 10 * streams < at_once["at_once"] > check_proxy.VISITORS  # ten judges behind one address, and check_proxy.py's slow visitors
     assert at_once["at_once_in_all"] * 300 / 1024 + 2048 < 3000  # MB, beside the container's 2 GB, on a server with 4 GB
+    places = {name: int(most) for name, most in re.findall(r"(worker_\w+) (\d+);", FRONT)}
+    assert places["worker_processes"] == 1 and 2 * at_once["at_once_in_all"] < places["worker_connections"] <= 8000 < places["worker_rlimit_nofile"]  # one to the visitor, one to the service
 
 
 def test_the_container_gets_out_to_two_names_only():
@@ -179,7 +181,7 @@ def server(tmp_path):
 
 
 def test_every_script_is_read_without_an_error():
-    for name in ("install.sh", "demo-firewall", "demo-prepare", "demo-watch"):
+    for name in ("install.sh", "demo-firewall", "demo-prepare", "demo-watch", "end.sh"):
         assert subprocess.run(["sh", "-n", str(HOST / name)], capture_output=True).returncode == 0, name
         assert os.access(HOST / name, os.X_OK) and re.search(r"^set -eu$", read(name), re.M), name
     assert subprocess.run(["bash", "-n", str(HOST / "try_on_linux.sh")], capture_output=True).returncode == 0
@@ -224,10 +226,10 @@ def test_the_firewall_adds_each_rule_once_and_closes_the_metadata_address(server
     for _ in range(2):
         assert server.run("demo-firewall").returncode == 0
     added = [x for x in server.called("iptables") if " -I " in x]
-    assert len(added) == len(set(added)) == 4
+    assert len(added) == len(set(added)) == 3
     shut = [x for x in added if "-I DOCKER-USER " in x or "--uid-owner www-data" in x]
     assert len(shut) == 2 and all("-d 169.254." in x and x.endswith("-j REJECT --reject-with tcp-reset") for x in shut)
-    assert sorted(re.findall(r"--connlimit-above (\d+) --connlimit-mask (\d+)", "\n".join(added))) == [("240", "32"), ("4000", "0")]
+    assert sorted(re.findall(r"--connlimit-above (\d+) --connlimit-mask (\d+)", "\n".join(added))) == [("240", "32")]  # no total here: forged addresses would fill it (nginx.conf)
 
 
 def watched(server) -> None:
@@ -279,7 +281,7 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop; }', rules, re.S)
     out = [x.strip() for x in re.search(r"chain leaving \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
     assert out == ["type filter hook output priority 0; policy accept;", 'oifname { "lo", "demo0" } accept',  # what stays on the server
-                   'tcp sport { 80, 443 } add @visitors { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
+                   'tcp sport { 80, 443 } ct status assured add @visitors { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
                    "tcp sport { 80, 443 } goto monthly", 'meta skuid "www-data" goto monthly']  # all visitors, and what nginx sends for the container
     assert "set visitors { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }" in rules
     assert server.called("tc")[0] == "tc qdisc replace dev ens4 root tbf rate 100mbit burst 256kb latency 400ms"
@@ -321,6 +323,16 @@ def test_the_watch_asks_the_service_every_minute_so_that_it_deletes_what_is_old(
     server.program("curl", 'case "$*" in *healthz*) exit 7 ;; esac')  # the demo is stopped: that is no fault of the watch
     assert server.run("demo-watch").returncode == 0
     assert [x.split()[-1] for x in server.called("curl")] == ["http://127.0.0.1:8080/healthz"]
+
+
+def test_a_message_that_cannot_be_sent_does_not_keep_old_words(server):
+    watched(server)
+    server.program("date", "echo 2027-01")
+    (server.root / "lib/sent").write_text("2027-01 0\n")
+    (server.root / "count").write_text(str(200_000 * 1024 ** 2))  # used up: the site closes, and the phone does not answer
+    server.program("curl", 'case "$*" in *healthz*) ;; *) exit 7 ;; esac')
+    assert server.run("demo-watch").returncode != 0 and (server.root / "lib/closed").exists()
+    assert "healthz" in server.called("curl")[0] and len(sent(server)) == 1
 
 
 def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
@@ -379,6 +391,19 @@ def test_no_other_page_stands_open_before_the_certificate_is_there():
     assert "location /.well-known/acme-challenge/" in first[0] and "ssl_reject_handshake on;" in first[0] and not re.search(r"ssl_certificate|http://127", first[0])
 
 
+@pytest.mark.parametrize("same, runs, starts, done", [(True, True, True, True), (True, False, True, True), (True, False, False, False), (False, True, True, True), (False, True, False, False)])
+def test_install_says_done_only_with_a_front_door_that_stands(server, same, runs, starts, done):
+    """Also when an earlier run ended between the new settings and the start of nginx."""
+    end = re.search(r"^if cmp -s .*", read("install.sh"), re.M | re.S)[0].replace("/etc/nginx", str(server.root))
+    (server.root / "demo.conf.new").write_text("new")
+    (server.root / "nginx.conf").write_text("new" if same else "old")
+    server.program("systemctl", f'case "$1" in is-active) {"true" if runs else "false"} ;; restart) {"true" if starts else "false"} ;; esac')
+    ran = subprocess.run(["sh", "-eu", "-c", "sure=yes\n" + end], env={"PATH": f"{server.bin}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+    assert (ran.returncode == 0, ran.stdout.startswith("DONE")) == (done, done)
+    began = [x.split()[1] for x in server.called("systemctl") if "is-active" not in x]
+    assert began == ([] if same and runs else ["unmask", "enable", "restart"]) and (server.root / "nginx.conf").read_text() == "new"
+
+
 def test_install_formats_only_an_empty_disk():
     text = code("install.sh")
     assert len(re.findall(r"mkfs", text)) == 1 and re.search(r"^  2\) mkfs\.ext4 -q -m 0 ", text, re.M)  # 2: blkid found nothing at all
@@ -398,6 +423,98 @@ def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
     pinned = re.search(r"^gunicorn==(\S+)", (STUDIO / "requirements-online.txt").read_text(encoding="utf-8"), re.M)[1]
     assert f"`gunicorn {pinned}`" in text
     assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text)
+
+
+def test_no_command_of_the_runbook_works_in_another_project_or_waits_for_an_answer():
+    text = read("RUNBOOK.md")
+    env = re.search(r"cat > ~/demo\.env <<'END'\n(.*?)\nEND\n", text, re.S)[1]
+    assert env.splitlines()[-1] == 'export CLOUDSDK_CORE_PROJECT="${PROJECT:?}"'
+    lines = [x for x in re.sub(r"\\\n\s*", " ", text).splitlines() if "gcloud " in x]
+    deleting = [x for x in lines if re.search(r"gcloud [\w -]* delete ", x)]
+    assert len(deleting) == 3 and all('delete ' in x and '--project="${PROJECT:?}"' in x for x in deleting)
+    way = [x for x in lines if re.search(r"gcloud compute (ssh|scp) ", x)]
+    assert len(way) == 5 and all(" --quiet" in x for x in way)
+    now = [x for x in way if "demo-watch" in x]
+    assert [x.split('"')[1] for x in now] == ["sudo demo-watch close", "sudo demo-watch open"] and all(" --project=PROJECT_ID " in x for x in now)
+    assert not re.search(r"iptables [^\n]*(ADDRESS|\d\.\d)", text) and text.count('read -rp "address: " A; iptables ') == 2
+
+
+# ----- the end, in Cloud Shell ----------------------------------------------------------------------------------------
+class Cloud(Server):
+    """A Google project as `end.sh` sees it: what is in it lies in files, and the program gcloud takes it away."""
+
+    def __init__(self, root, project="demo-4711", ours="demo-4711"):
+        super().__init__(root)
+        self.has = {"instances": "demo-vm", "disks": "demo-data demo-data-2", "snapshots": "demo-data-europe-west3-a-1", "recoverable-snapshots": "old-1 old-2", "addresses": "demo-ip", "secrets": "A B"}
+        for kind, names in self.has.items():
+            (root / kind).write_text(names + "\n")
+        self.program("gcloud", f'''cd "{root}"
+case "$*" in
+  "iam service-accounts describe demo-vm@{ours}.iam.gserviceaccount.com --project={ours} --quiet") exit 0 ;;
+  *" describe demo-vm@"*) echo "NOT_FOUND" >&2; exit 1 ;;
+  "projects describe "*) echo demo; exit 0 ;;
+  "projects delete "*) echo gone > project; exit 0 ;;
+esac
+[ "$1" != beta ] || shift
+[ "$1" = secrets ] || shift
+kind=$1
+[ ! -e "$kind.fails" ] || exit 1
+case "$2" in
+  list) tr " " "\\n" < "$kind" | grep . || true ;;
+  delete) [ ! -e "$kind.stays" ] || exit 0; tr " " "\\n" < "$kind" | grep -vxF "$3" > new || true; mv new "$kind" ;;
+esac''')
+        (root / "demo.env").write_text(f'PROJECT={project}\n# SPEED="x"\nREGION=europe-west3\nZONE=europe-west3-a\nexport CLOUDSDK_CORE_PROJECT="${{PROJECT:?}}"\n')
+
+    def end(self, *words, typed="demo-4711\n"):
+        return subprocess.run(["sh", str(HOST / "end.sh"), *words], env={"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.root), "CLOUDSDK_CORE_PROJECT": "another"}, input=typed,
+                              capture_output=True, text=True, timeout=60)
+
+    def left(self) -> dict:
+        return {kind: (self.root / kind).read_text().split() for kind in self.has}
+
+    def deleted(self) -> list:
+        return [x for x in self.called("gcloud") if " delete " in x or " update " in x]
+
+
+def test_the_end_deletes_the_demos_project_in_three_steps(tmp_path):
+    cloud = Cloud(tmp_path)
+    ran = cloud.end("rest")
+    assert ran.returncode == 1 and "first the server and the backups; still there: demo-vm demo-data demo-data-2" in ran.stderr and not cloud.deleted()
+    ran = cloud.end("server")
+    assert ran.returncode == 0 and "Project demo, ID demo-4711. Servers: demo-vm. Disks, backups, recycle bin: demo-data demo-data-2 " in ran.stdout and ran.stdout.endswith("DONE: server\n")
+    assert cloud.left() == {**{k: v.split() for k, v in cloud.has.items()}, "instances": [], "disks": []}
+    assert cloud.end("rest").returncode == 1 and not (tmp_path / "project").exists()  # backups hold judges' words, and a deleted project can be brought back
+    assert cloud.end("server").returncode == cloud.end("backups").returncode == cloud.end("rest").returncode == 0  # once more does no harm
+    assert not any(cloud.left().values()) and (tmp_path / "project").exists()
+    assert all(x.endswith(" --project=demo-4711 --quiet") or x == "gcloud projects delete demo-4711 --quiet" for x in cloud.deleted())
+    assert cloud.deleted()[0] == "gcloud compute instances update demo-vm --zone=europe-west3-a --no-deletion-protection --project=demo-4711 --quiet"
+
+
+@pytest.mark.parametrize("project, typed, words", [("another", "another\n", ["server"]), ("another", "demo-4711\n", ["backups"]), ("", "\n", ["server"]), ("", "\n", ["rest"]), ("PROJECT_ID", "PROJECT_ID\n", ["server"]),
+                                                   ("demo-4711", "\n", ["server"]), ("demo-4711", "", ["server"]), ("demo-4711", "yes\n", ["backups"]), ("demo-4711", "demo\n", ["server"]),
+                                                   ("demo-4711", "demo-4711\n", []), ("demo-4711", "demo-4711\n", ["all"])])
+def test_the_end_refuses_another_project_an_empty_name_and_a_wrong_answer(tmp_path, project, typed, words):
+    cloud = Cloud(tmp_path, project)
+    ran = cloud.end(*words, typed=typed)
+    assert ran.returncode == 1 and "STOP: " in ran.stderr and ran.stderr.endswith("Nothing was deleted.\n") and not cloud.deleted()
+
+
+def test_the_end_does_not_guess(tmp_path):
+    cloud = Cloud(tmp_path)
+    for kind in ("instances", "disks", "snapshots", "recoverable-snapshots"):  # Google gives no list: that is no empty list
+        (tmp_path / f"{kind}.fails").touch()
+        for step in ("server", "backups", "rest"):
+            assert cloud.end(step).returncode != 0 and not cloud.deleted(), (kind, step)
+        (tmp_path / f"{kind}.fails").unlink()
+    (tmp_path / "disks.stays").touch()
+    ran = cloud.end("server")
+    assert ran.returncode == 1 and "NOT DONE. Still there: demo-data demo-data-2" in ran.stderr and "DONE: " not in ran.stdout
+    before = len(cloud.called("gcloud"))
+    for text in ("PROJECT=\nREGION=r\nZONE=z\n", "REGION=r\nZONE=z\n", "PROJECT=demo-4711\nREGION=r\n", 'PROJECT=\nREGION=r\nZONE=z\nexport CLOUDSDK_CORE_PROJECT="${PROJECT:?}"\n'):
+        (tmp_path / "demo.env").write_text(text)  # also one of before the last line was in it
+        assert "STOP: demo.env names no project" in cloud.end("server").stderr
+    (tmp_path / "demo.env").unlink()
+    assert "demo.env is not there" in cloud.end("server").stderr and len(cloud.called("gcloud")) == before  # Google was not even asked
 
 
 # ----- the check of the front door ------------------------------------------------------------------------------------

@@ -276,6 +276,15 @@ ulimit -n 20000
 proof "a crowd (try_parts.py)" visitor python3 "$HERE/try_parts.py" crowd
 proof "a crowd over HTTP/2 (try_parts.py)" visitor python3 "$HERE/try_parts.py" streams
 
+proof "4,800 silent connections (try_parts.py)" visitor python3 "$HERE/try_parts.py" places 8000
+fewer_places() {  # the same crowd at a front door with fewer places
+  cp /etc/nginx/nginx.conf "$WORK/nginx.conf"
+  sed -i 's/worker_connections 8000/worker_connections 3000/' /etc/nginx/nginx.conf; ! cmp -s /etc/nginx/nginx.conf "$WORK/nginx.conf" && systemctl reload nginx; sleep 2
+  visitor python3 "$HERE/try_parts.py" places 3000; local said=$?
+  cp "$WORK/nginx.conf" /etc/nginx/nginx.conf; systemctl reload nginx; sleep 2; return $said
+}
+proof "  when the places run out nginx ends silent connections, and a new visitor is served" fewer_places
+
 systemctl stop demo
 systemd-run -q --unit=try-large python3 "$HERE/try_parts.py" large; sleep 2
 head -c 299000 /dev/zero | tr '\0' x > "$WORK/large"
@@ -362,6 +371,14 @@ proof "the service is killed and comes back by itself" wait_new "$old"
 proof "  the judge is still signed in, the plan approved, the company as it was" visitor python3 "$HERE/try_parts.py" again "$WORK/visit"
 door_back() { local old; old=$(cat /run/nginx.pid); kill -9 "$old"; sleep 8; wait_up && [ "$(cat /run/nginx.pid)" != "$old" ]; }
 proof "the front door is killed and comes back by itself" door_back
+lies_still() { systemctl disable -q --now nginx; systemctl mask -q nginx; setup_says DONE && systemctl is-enabled nginx && wait_up; }
+proof "the front door lies still and its settings are the right ones: install.sh starts it again" lies_still
+taken() {  # another program has its place
+  systemctl stop nginx; systemd-run -q --unit=try-taken python3 -m http.server 443; sleep 2
+  setup "$IMAGE" && return 1; grep "^DONE" "$WORK/setup" && return 1
+  systemctl stop try-taken; systemctl restart nginx; wait_up
+}
+proof "  the front door cannot start: install.sh fails and does not say DONE" taken
 second() {
   timeout -k 5 120 docker run --rm --name demo-second --network demo-net --env-file /run/demo/env --mount type=bind,src=/data,dst=/data --read-only --tmpfs /tmp \
     --cap-drop ALL --security-opt no-new-privileges --memory 2g "$IMAGE" > "$WORK/second" 2>&1
@@ -456,11 +473,13 @@ spaces() { setpriv --reuid 10001 --regid 10001 --clear-groups python3 -c 'import
 deleted() {  # one judge was last here 31 days ago; nobody asks for a page, only the watch runs
   local id n; systemctl stop demo
   id=$(spaces "SELECT id FROM spaces ORDER BY created DESC LIMIT 1" | cut -d"'" -f2); spaces "UPDATE spaces SET seen = seen - 31 * 86400 WHERE id = '$id' RETURNING 'last seen 31 days ago'"
-  systemctl start demo; for n in $(seq 12); do systemctl start demo-watch; sleep 5; done
+  rm /run/demo/told-traffic; iptables -I OUTPUT -d 198.51.100.2 -p tcp --dport 443 -j REJECT; systemctl start demo-watch 2> /dev/null && return 1  # the phone cannot be reached
+  systemctl start demo; for n in $(seq 12); do systemctl start demo-watch 2> /dev/null; sleep 5; done
+  iptables -D OUTPUT -d 198.51.100.2 -p tcp --dport 443 -j REJECT
   systemctl stop demo; spaces "SELECT COUNT(*), 'left of this judge' FROM spaces WHERE id = '$id'" | tee "$WORK/deleted"; spaces "SELECT COUNT(*), 'other judges' FROM spaces"; systemctl start demo
   grep -q '^(0, ' "$WORK/deleted" && [ -n "$id" ]
 }
-proof "  while it is closed, words that are 30 days old are still deleted" deleted
+proof "  while it is closed and no message gets out, words that are 30 days old are still deleted" deleted
 opens() { echo "2000-01 204472320000" > /var/lib/demo/sent; systemctl start demo-watch; ls /var/lib/demo; cat /var/lib/demo/sent; wait_up; }
 proof "a new month opens it again by itself" opens
 systemctl stop demo-watch.timer
@@ -489,8 +508,33 @@ who() {  # the two lists of the runbook (D, "One visitor")
 proof "  the runbook's lines show which address had how much, and who is connected" who
 given_back() { nft flush set inet demo visitors && page_for 20; }
 proof "  given back as in the runbook: it gets pages again" given_back
-shut_out() { iptables -I INPUT -s 203.0.113.20 -j DROP; ! page_for 20 && page_for 21 && iptables -D INPUT -s 203.0.113.20 -j DROP && page_for 20; }
-proof "  shut out as in the runbook, and let in again" shut_out
+typed() {  # the runbook's line with "$1", in the shell of a person who types the address $2 when it asks; that shell keeps the line and not the address
+  { grep -m1 -F "$1" "$HERE/RUNBOOK.md"; echo "$2"; } > "$WORK/line"; rm -f "$WORK/history"
+  HISTFILE="$WORK/history" bash --norc -i < "$WORK/line" > /dev/null 2>&1
+  cat "$WORK/history"; grep -qF "$1" "$WORK/history" && ! grep -qF "$2" "$WORK/history"
+}
+shut_out() { typed "iptables -I INPUT -s" 203.0.113.20 && ! page_for 20 && page_for 21 && typed "iptables -D INPUT -s" 203.0.113.20 && page_for 20; }
+proof "  shut out as in the runbook, and let in again; the address stays out of the list of past commands" shut_out
+new_table
+
+say "Forged addresses"
+listed() { nft list set inet demo visitors | grep -c "$1"; }
+flood() {
+  ip -n visitors route replace blackhole 198.18.0.0/15; ip route replace 198.18.0.0/15 via 203.0.113.7 dev to-visitors
+  sysctl -qw net.netfilter.nf_conntrack_max=65536  # as on a server with 4 GB
+  visitor python3 "$HERE/try_parts.py" forged 70000; echo "$(cat /proc/sys/net/netfilter/nf_conntrack_count) connections in the kernel's table"
+}
+forged_addresses() { flood; page_for 24 && echo "a new visitor is served; on the list: $(listed used), forged: $(listed '198\.1[89]\.')" && [ "$(listed '198\.1[89]\.')" = 0 ] && [ "$(listed '203\.0\.113\.24 ')" = 1 ]; }
+proof "70,000 connection requests from forged addresses: a new visitor is served and gets a share" forged_addresses
+as_it_was() {  # the two rules of the first version
+  local said=0 total=(INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 4000 --connlimit-mask 0 -j REJECT --reject-with tcp-reset)
+  nft delete table inet demo; sed 's/ct status assured //' /usr/local/sbin/demo-firewall | sh -s to-visitors; iptables -I "${total[@]}"
+  flood; page_for 25 && said=1; iptables -D "${total[@]}"
+  page_for 25 || said=1; echo "without the total they are served; on the list: $(listed used), the new visitor: $(listed '203\.0\.113\.25 ')"; [ "$(listed '203\.0\.113\.25 ')" = 0 ] || said=1
+  return $said
+}
+proof "  this test can fail: with the rules as they were a new visitor is refused, and the list is full" as_it_was
+sysctl -qw net.netfilter.nf_conntrack_max=262144
 new_table
 set_count 209714200000
 proof "400 files with 1 MB of the month left: the kernel lets through that and no more" sent_is 900000 1300000 20 21 22 23

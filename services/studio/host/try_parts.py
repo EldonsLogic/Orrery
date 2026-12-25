@@ -7,6 +7,8 @@
     try_parts.py networks            check_proxy.py whole; the change to a second network and back, which it asks a person for, is made here
     try_parts.py crowd               one address asks and connects without end while another one is served; then the cap of all addresses
     try_parts.py streams             the same with many requests on each connection, as HTTP/2 allows, and what nginx needs for them
+    try_parts.py places NUMBER       20 addresses hold 4,800 silent connections, and nginx has places for NUMBER: is another address served?
+    try_parts.py forged NUMBER       asks for a connection from each of NUMBER addresses that nobody has, as somebody would who forges them
     try_parts.py large               stands in the place of the service and answers with 3 MB, for a visitor who reads slowly
 
 Made-up data only. Standard library only."""
@@ -15,7 +17,9 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -33,7 +37,6 @@ from check_front import MOST_AT_ONCE, Front, tell  # noqa: E402
 
 URL = f"https://{os.environ.get('TRY_HOST', 'demo.example.test')}"
 NOISY, QUIET, OTHERS = "203.0.113.7", "203.0.113.8", [f"203.0.113.{n}" for n in range(20, 40)]
-MOST_LINES = 4000  # of all addresses together (demo-firewall)
 STREAMS, ALL_AT_ONCE, BODY = 16, 3000, 299_000  # requests on one connection, those of all addresses together (nginx.conf), and how large each one is
 WORDS = "a word of a judge that belongs in no log"  # also in try_on_linux.sh, which looks for it
 
@@ -146,9 +149,6 @@ def crowd() -> bool:
         yield "3,000 requests of one address in one go: some are refused, another address is served", counts.get(429, 0) > 0 and all(fine), f"{counts}, {fine}"
         held = noisy.hold(300)
         yield "one address holds all the connections it may, another one is served", 180 <= len(held) <= 240 and served(), len(held)
-        for address in OTHERS:
-            held += Front(URL, address).hold(240)
-        yield f"20 more addresses, 240 connections each: {MOST_LINES} in all and no more", MOST_LINES - 100 <= len(held) <= MOST_LINES, len(held)
         for s in held:
             s.close()
         time.sleep(3)
@@ -198,11 +198,64 @@ class Http2:
             self.refused += (kind == 1 and b"429" in body) or (kind == 3 and int.from_bytes(body, "big") == 7)
 
 
-def streams() -> bool:
-    def memory() -> int:
-        """What all of nginx holds, in MB."""
-        return sum(map(int, subprocess.run(["ps", "-C", "nginx", "-o", "rss="], capture_output=True, text=True).stdout.split())) // 1024
+def memory() -> int:
+    """What all of nginx holds, in MB."""
+    return sum(map(int, subprocess.run(["ps", "-C", "nginx", "-o", "rss="], capture_output=True, text=True).stdout.split())) // 1024
 
+
+def places(most: int) -> bool:
+    trust, quiet = ssl.create_default_context(), Front(URL, QUIET)
+
+    def silent(address: str):
+        """A connection that is set up in full and then says nothing."""
+        try:
+            return trust.wrap_socket(Front(URL, address).line(443, 10), server_hostname=quiet.host)
+        except OSError:
+            return None
+
+    def still_open(line) -> bool:
+        line.setblocking(False)
+        try:
+            return line.recv(1) != b""
+        except ssl.SSLWantReadError:
+            return True
+        except OSError:
+            return False
+
+    def checks():
+        time.sleep(5)  # until the connections of the part before are gone
+        before, start = memory(), time.monotonic()
+        with ThreadPoolExecutor(40) as pool:
+            held = [s for s in pool.map(silent, OTHERS * 240) if s]
+        fine = [quiet.ask()[0] for _ in range(5)]
+        kept = sum(map(still_open, held))
+        yield f"4,800 silent connections of 20 addresses, places for {most:,}: another address is served", fine == [200] * 5 and len(held) > 4700, f"{fine}, {len(held)} were set up in {time.monotonic() - start:.0f} seconds; nginx waits 20 for the first request"
+        yield "  nginx keeps as many of them as it has places for", kept > 4700 if most > 5000 else 1000 < kept < most, f"{kept} still open; nginx held {before} MB before, {memory()} MB now"
+        for s in held:
+            s.close()
+    return tell(checks())
+
+
+def forged(count: int) -> bool:
+    """The addresses are of 198.18.0.0/15, which is kept for tests (RFC 2544). The server's answers go nowhere."""
+    def checksum(data: bytes) -> bytes:
+        total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+        total = (total >> 16) + (total & 0xFFFF)
+        return (~(total + (total >> 16)) & 0xFFFF).to_bytes(2, "big")
+
+    host = Front(URL).host
+    server = socket.inet_aton(socket.gethostbyname(host))
+    with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW) as line:
+        for n in range(count):
+            source = (0xC6120001 + n).to_bytes(4, "big")
+            asks = struct.pack("!HHLLBBHHH", 1024 + n % 60000, 443, n, 0, 5 << 4, 2, 64240, 0, 0)  # 2: SYN, the first of the three steps
+            asks = asks[:16] + checksum(source + server + struct.pack("!HH", 6, len(asks)) + asks) + asks[18:]
+            line.sendto(struct.pack("!BBHHHBBH4s4s", 0x45, 0, 40, 0, 0, 64, 6, 0, source, server) + asks, (host, 0))
+    print(f"{count} requests for a connection, each from another forged address")
+    return True
+
+
+def streams() -> bool:
     def under_way(addresses: list, lines: int) -> tuple:
         """(the connections, how many requests are under way on them, how many were refused)"""
         held = [Http2(Front(URL, address)) for address in addresses for _ in range(lines)]
@@ -256,6 +309,7 @@ if __name__ == "__main__":
         large()
     else:
         try:
-            sys.exit(0 if {"visit": lambda: visit(file), "again": lambda: again(file), "networks": networks, "crowd": crowd, "streams": streams}[what]() else 1)
+            sys.exit(0 if {"visit": lambda: visit(file), "again": lambda: again(file), "networks": networks, "crowd": crowd, "streams": streams,
+                         "places": lambda: places(int(file)), "forged": lambda: forged(int(file))}[what]() else 1)
         except Stopped as exc:
             sys.exit(f"STOPPED  {exc}")

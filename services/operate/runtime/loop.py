@@ -336,7 +336,7 @@ class AgentLoop:
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
         told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
         if "said" in err:  # the person reads the reason itself, and the model gets it, so it need not guess one
-            told["said"] = resp.said if both_languages(resp.said) else err["said"]  # with names, for the person only
+            told["said"] = resp.said if "domain" in err and both_languages(resp.said) else err["said"]  # a report's own: with names
         yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"], **told})
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")

@@ -13,6 +13,7 @@ import pytest
 from services.studio import online, online_answers, online_practice, pace
 from services.studio.online_store import DAY, Limits
 from services.studio.practice import PracticeError
+from owner_approval import REASONS  # noqa: E402  (services.studio put the package on the path)
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
 from studio_testlib import at_once
 from test_online_limits import still
@@ -348,6 +349,67 @@ def test_ten_judges_in_one_room_who_approve_in_the_same_instant_are_all_heard(ma
 
 
 @pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_ten_judges_at_one_address_and_one_elsewhere_in_the_same_instant_are_all_heard(make, small, monkeypatch, what):
+    monkeypatch.setattr(pace, "TURN_SECONDS", 600.0)
+    app = make(Provider())
+    judges = [before(app, what) for _ in range(10)] + [before(app, what, ip="203.0.113.10")]
+    assert [r.status for r in at_once(*(press for _, press in judges))] == [200] * 11
+    assert not any(nothing_approved(b, what) for b, _ in judges)
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_one_address_leaves_places_in_the_line_to_judges_elsewhere(make, small, monkeypatch, turn, what):
+    monkeypatch.setattr(pace, "TURNS", 4)
+    monkeypatch.setattr(pace, "TURNS_ADDRESS", 2)
+    app = make(Provider())
+    room = [before(app, what) for _ in range(3)]
+    other, press = before(app, what, ip="203.0.113.10")
+    go, said = turn(app), []
+    waits = [threading.Thread(target=lambda p=p: said.append(p().status)) for p in (room[0][1], room[1][1], press)]
+    for n, t in enumerate(waits[:2], 2):
+        t.start()
+        until(lambda n=n: app._approvals.waiting() == n)
+    assert refused(room[2][1](), 429, "busy") and nothing_approved(room[2][0], what)  # their address has its share
+    waits[2].start()
+    until(lambda: app._approvals.waiting() == 4)
+    go.set()
+    for t in waits:
+        t.join(60)
+    assert said == [200] * 3 and not nothing_approved(other, what)
+
+
+@pytest.mark.parametrize("wrong,code", [({}, "OA-001"), ({"decision": "approve", "reason": "agree", "note": 5}, "OA-001"),
+                                       ({"decision": "approve", "reason": "agree"}, "OA-014"), ({"decision": "reject", "reason": "other"}, "OA-006")])
+def test_a_decision_that_is_wrong_in_itself_takes_no_place_in_the_line(make, turn, wrong, code):
+    app = make(Provider())
+    b = Browser(app).sign_in()
+    b.to_plan()
+    turn(app)
+    if code == "OA-006":
+        wrong = {**wrong, "reason": "other" if "other" in REASONS["reject"] else REASONS["reject"][0]}
+    began = time.monotonic()
+    r = b.call("POST", DECISION, wrong)
+    assert (r.status, r.json) == (409, {"error": {"code": code}})
+    assert time.monotonic() - began < 5 and app._approvals.waiting() == 1 and not app.spaces.get(sid(b)).busy.locked()
+
+
+def test_decisions_on_the_plan_are_paced_like_approvals_in_the_company(make):
+    app = make(Provider())
+    app.pace = pace.Pace(lambda: 0.0)  # no request is given back
+    b = Browser(app).sign_in()
+    said = [b.call("POST", DECISION, {}).status for _ in range(pace.WORK_SPACE[0] + 1)]
+    assert said == [409] * pace.WORK_SPACE[0] + [429]
+
+
+def test_the_same_decision_sent_twice_says_that_it_was_already_made(make, small):
+    app = make(Provider())
+    b, press = before(app, "plan")
+    assert press().status == 200
+    again = press()
+    assert (again.status, again.json) == (409, {"error": {"code": "OA-007"}}) and not nothing_approved(b, "plan")
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
 def test_who_waits_too_long_is_told_to_press_again_and_nothing_is_approved(make, small, monkeypatch, turn, what):
     monkeypatch.setattr(pace, "TURN_SECONDS", 0.3)
     app = make(Provider())
@@ -496,7 +558,7 @@ def test_the_plan_may_change_while_its_approval_waits_and_then_nothing_is_approv
 @pytest.mark.parametrize("what", ["plan", "invoice"])
 def test_judges_who_wait_to_approve_keep_no_place_of_the_pages(make, small, turn, what):
     app = make(Provider())
-    judges = [before(app, what) for _ in range(pace.TURNS - 1)]
+    judges = [before(app, what, ip=f"203.0.113.{9 + n // pace.TURNS_ADDRESS}") for n in range(pace.TURNS - 1)]  # one address has a share
     go = turn(app)
     waits = [threading.Thread(target=press) for _, press in judges]
     for t in waits:

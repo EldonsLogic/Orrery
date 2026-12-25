@@ -282,7 +282,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | GTM-003 | Interview synthesis: ICP, pains, who vetoes, willingness to pay | GTM | G1 | GTM-002 | eldon | todo |
 | GTM-004 | Dubai Create AI Agents Championship: choose the narrow agent and plan (dates UNVERIFIED) | GTM | G1 | - | eldon | done |
 | GTM-005 | Pilot A: sign a paid pilot with the anonymised-reuse clause | GTM | G2 | LEG-013,GTM-003 | eldon | todo |
-| GTM-006 | Pilot A: run discovery to live | GTM | G2 | GTM-005,QA-009 | eldon | todo |
+| GTM-006 | Pilot A: run discovery to live. Before anyone at the pilot uses the chat: the shared chat limits are on at the host, with the alert on their two log lines and the load test (SEC-009, moved to OPR-047) | GTM | G2 | GTM-005,QA-009 | eldon | todo |
 | GTM-007 | Pricing tests (Van Westendorp and anchor tests) | GTM | G2 | GTM-003 | eldon | todo |
 | GTM-008 | Pricing and packaging v1 | GTM | G3 | GTM-007,PLT-006 | eldon | todo |
 | GTM-009 | Sales deck and demo script; closed 2026-12-09 by Eldon's word (GOV-020): the work is not done in the repo, remaining work is tracked by the founder outside the plan | GTM | G2 | GTM-003 | eldon | done |

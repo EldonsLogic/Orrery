@@ -10,7 +10,7 @@ from packpublish.errors import PublishError
 from packpublish.workflow import Actor, PackPublisher
 from packupgrade.approval import emergency_statement
 from packupgrade.emergency import EmergencyRollback
-from pu_support import ACC, D3, FDR, FDR2, OTHER
+from pu_support import ACC, D2, D3, FDR, FDR2, OTHER
 from test_emergency_rollback import CALL, Emergency
 from test_live_checks import nothing_written, world
 from test_pinregistry import PID, SCHED, idx, refused
@@ -96,11 +96,16 @@ def test_not_a_withdrawn_version_nor_beside_an_open_schedule(r):
 
 
 @pytest.mark.parametrize("damage, why", [("the store does not answer", "registry_unavailable"),
-                                         ("the record is missing", "pack_content_mismatch")])
+                                         ("the record is missing", "pack_content_mismatch"),
+                                         ("the older files are damaged", "pack_content_mismatch"),
+                                         ("the current files are damaged", "pack_content_mismatch")])
 def test_a_person_who_meets_an_unreadable_record_is_told_what_to_do(r, damage, why):
     """The answer stays a code. The screen takes the sentence from `labels.json`, in both languages."""
     if damage == "the record is missing":
         r.packs.records[PID["0.2.0"]] = None
+    elif damage.endswith("damaged"):
+        content = D3 if "current" in damage else D2
+        r.packs.packs[content] = {**r.packs.packs[content], "pack.json": b"{}"}
     else:
         r.packs.get_record = lambda publish_id: 1 / 0
     assert r.pin_back() == {"status": "refused", "code": why, "permanent": False}
@@ -108,6 +113,9 @@ def test_a_person_who_meets_an_unreadable_record_is_told_what_to_do(r, damage, w
     assert set(labels) == {"en", "ar"} and set(labels["en"]) == set(labels["ar"])
     en, ar = (labels[lang]["emergency_rollback." + why] for lang in ("en", "ar"))
     assert "stays on its current version" in en and "again" in en and "technical team" in en
+    if why == "pack_content_mismatch":  # the code does not say which of the two versions it is
+        assert "the current or the older version" in en and "both versions" in en and "choose" not in en
+        assert "الإصدار الحالي أو الإصدار الأقدم" in ar and "الإصدارين" in ar and "فاختر" not in ar
     assert ar.isprintable() and not any("a" <= c.lower() <= "z" for c in ar)
     assert "stepup:em-1" not in r.reg.stepups.used
 

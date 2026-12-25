@@ -554,7 +554,8 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
                          refused)  # the books lack the number
         engine_set_up = self._invoice(taxes=[self._typed("VAT 5% - SC")])
         self.assertEqual(self._refusals(engine_set_up, self._engine(lacks_number=True)), refused)
-        self.assertEqual(self._refusals(engine_set_up), refused)  # another tax account
+        # Another tax account, no row on the VAT account: its own reason (Eldon's item 1 on #1049).
+        self.assertEqual(self._refusals(engine_set_up), [account.ROW_MISSING])
         beside = self._invoice(taxes=[_vat_row(), self._typed("VAT 5% - SC")])
         # Also beside a correct 5 % row, since rows "3, 5" of the read of #1027 with words of their own.
         self.assertEqual(self._refusals(beside), [account.TYPED_BESIDE_VAT])
@@ -595,7 +596,7 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Unknown - SC")])), refused)
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Unknown - SC")]), _Engine()), refused)
         blank_kind = self._invoice(taxes=[self._typed("VAT 5% - SC", charge_type=None)])
-        self.assertEqual(self._refusals(blank_kind), ["uae_vat_row_not_percentage"])  # a blank kind is typed
+        self.assertEqual(self._refusals(blank_kind), [account.ROW_MISSING])  # a blank kind is typed (item 1, #1049)
 
     def test_freight_and_fees_still_post_and_unsigned_files_change_nothing(self):
         zero = [_item(custom_vat_category="Z")]
@@ -621,12 +622,12 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
                                                 self._engine(blank_type)), [account.UNTYPED])
         with self.assertRaises(ValueError) as caught:  # posting itself refuses, in the label's words
             facts.check_before_posting(typed_other, frappe_module=_Engine())
-        self.assertIn(DOCUMENT_LABELS["uae_vat_row_not_percentage"][1], str(caught.exception))
+        self.assertIn(DOCUMENT_LABELS[account.ROW_MISSING][1], str(caught.exception))  # item 1 on #1049
 
     def test_the_amount_fields_and_unreadable_values(self):
         # Eldon's items 8 and 17 on #1027: only tax_amount set; an amount or a rate that cannot be read.
         vat_file = use_signed_vat_copy(self)
-        refused = ["uae_vat_row_not_percentage"]
+        refused = [account.ROW_MISSING]  # no row on the VAT account (Eldon's item 1 on #1049)
         only_tax_amount = self._typed("VAT 5% - SC", tax_amount_after_discount_amount=None)
         self.assertEqual(self._refusals(self._invoice(taxes=[only_tax_amount])), refused)
         unreadable = self._typed("VAT 5% - SC", tax_amount="thirty", tax_amount_after_discount_amount=None)

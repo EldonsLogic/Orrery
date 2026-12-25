@@ -31,9 +31,9 @@ from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, RATE_UNCHECKED, TYPED_BESIDE_VAT, UNTYPED, carries_rate,
-                              item_tax_map, line_rates, named_number, rate_unchecked, right_vat_row,
-                              typed_on_tax_account, typed_on_untyped_account, typed_row_names)
+from .uae_vat_account import (NUMBERED, TYPED_BESIDE_VAT, UNTYPED, carries_rate, draft_rate_warning, item_tax_map,
+                              line_rates, named_number, typed_code, typed_on_tax_account, typed_on_untyped_account,
+                              typed_row_names)
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -294,20 +294,21 @@ def print_blockers(doc: Any) -> list[str]:
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting); and, in the
-    same message, while the VAT rate pin is unsigned, that the rate is not checked ("EE: A")."""
+    same message, while the VAT rate pin is unsigned, at most one sentence about the VAT rate ("EE: A";
+    review M1 on #1059: VAT typed by hand without a rate)."""
     try:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
     try:
-        unchecked = rate_unchecked(doc)
+        rate_code = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
-        unchecked = False
+        rate_code = None
     from .document_labels import DOCUMENT_LABELS
 
     words = [] if codes == [] else [DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
                                     *(DOCUMENT_LABELS[code][1] for code in codes or [])]
-    words += [DOCUMENT_LABELS[RATE_UNCHECKED][1]] if unchecked else []
+    words += [DOCUMENT_LABELS[rate_code][1]] if rate_code else []
     if words and hasattr(fm, "msgprint"):
         fm.msgprint(" ".join(words))  # one message per save
 
@@ -431,9 +432,10 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     * With a rate, an invoice that carries a VAT rate is refused when the account file is not signed
       (out of the order of the partner's "R. A", fail closed), when the company's books lack the
       account, no row is on it, two are, or the row is not a percentage of the net amount; and any
-      invoice with a tax amount typed on an account of type Tax
-      (``uae_vat_row_not_percentage``, item 3); beside a right VAT row, with its own words that name
-      the row (``uae_tax_row_typed_beside_vat``, rows "3, 5" of the read of #1027).
+      invoice with a tax amount typed on an account of type Tax (``typed_code``: beside a right VAT
+      row its own words that name the row, rows "3, 5" of the read of #1027; with no row on the found
+      VAT account ``uae_vat_row_missing``, Eldon's item 1 on #1049; else ``uae_vat_row_not_percentage``,
+      item 3), next to a wrong rate when there is one.
     * Once the pin says signed, in both cases, a tax amount typed on an account whose type is blank
       or cannot be read is refused with its own code (``UNTYPED``, the partner's "OO: A").
 
@@ -456,12 +458,9 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
         codes = [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or typed_on_tax_account(doc, fm) else []
     else:
         rates, code, _ = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
-        if code:
-            codes = [code]
-        elif typed_on_tax_account(doc, fm):  # the VAT row is right: the typed row is another one
-            codes = [TYPED_BESIDE_VAT if right_vat_row(doc, fm) else NOT_PERCENTAGE]
-        else:
-            codes = ["uae_vat_rate_not_standard"] if {r for r in rates or [] if r != 0} - {standard} else []
+        wrong = ["uae_vat_rate_not_standard"] if {r for r in rates or [] if r != 0} - {standard} else []
+        # A wrong rate and a typed row: both reasons at once (Eldon's item 1 on #1049).
+        codes = [code] if code else wrong + ([typed_code(doc, fm)] if typed_on_tax_account(doc, fm) else [])
     return codes + ([UNTYPED] if typed_on_untyped_account(doc, fm) else [])
 
 

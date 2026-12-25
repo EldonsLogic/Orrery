@@ -12,7 +12,7 @@ Contract 4. What happened in a tenant, in a form that agents, the audit trail an
 
 0.4.0 changes (additive, follows the 0.3.0 messaging types, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), PLT-036): `chat.message_*` and `chat.rate_limited`, the memory audit types, the tenant `component_request.*` audit types and the `amended_from_id` relationship (section 3 below).
 
-0.7.0 changes (additive, [ADR-0166](../docs/decisions/ADR-0166-pin-change-event-and-one-way-back.md), CMP-047): the audit type `country_pack.pin_changed`. One exact type and no reserved domain, so an entity named `country_pack` keeps its record types, and no existing type or field changed. (0.6.0 is the number of the open PR #1006.)
+0.7.0 changes (additive, [ADR-0166](../docs/decisions/ADR-0166-pin-change-event-and-one-way-back.md), CMP-047): the audit type `country_pack.pin_changed`. One exact type and no reserved domain, so an entity named `country_pack` keeps its record types, and no existing type or field changed. (0.6.0 belongs to PR #1006.)
 
 ## 1. Envelope
 Every event is one JSON object:

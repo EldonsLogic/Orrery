@@ -31,7 +31,7 @@ class Desk(Emergency):
 
     def pin_back(self, rid="req:em-1", **change):
         call = {"tenant_id": "tenant-c1", "country": "SA", "target_version": "0.2.0", "expected_version": "0.3.0",
-                "actor": Actor(FDR, "tok:founder-a"), "step_up_ref": "stepup:em-1", "reason_ref": "reason:em-01",
+                "actor": Actor(FDR, "tok-founder-a"), "step_up_ref": "stepup:em-1", "reason_ref": "reason:em-01",
                 "approval_ref": "appr:em-01", **change}
         return self.pub.rollback_pin(rid, **call)
 
@@ -53,7 +53,7 @@ def test_the_registry_moves_the_pin_and_writes_everything_a_roll_back_writes(r):
     assert (out["status"], out["toVersion"], pin["version"], pin["pinSeq"]) == ("moved", "0.2.0", "0.2.0", 3)
     assert pin["approval"] == {"kind": "founder_rollback", "ref": "appr:em-01", "approvedBy": FDR,
                                "stepUpRef": "stepup:em-1", "reasonRef": "reason:em-01"}
-    assert pin["changedBy"] == {"actorKind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}
+    assert pin["changedBy"] == {"actorKind": "staff", "subject": FDR, "tokenId": "tok-founder-a"}
     assert r.reg.stepups.spent_on("stepup:em-1", FDR) == emergency_statement(**CALL)
     assert r.audit.entries[out["auditId"]]["action"] == "country_pack.pin.rollback"
     assert [e["data"]["emergency"] for e in r.store.events] == [True]
@@ -67,7 +67,7 @@ def test_it_counts_once(r):
 
 
 @pytest.mark.parametrize("change, why", [
-    ({"actor": Actor(ACC, "tok:a")}, "actor_not_allowed"), ({"actor": Actor(OTHER, "tok:o")}, "actor_not_allowed"),
+    ({"actor": Actor(ACC, "tok-a")}, "actor_not_allowed"), ({"actor": Actor(OTHER, "tok-o")}, "actor_not_allowed"),
     ({"step_up_ref": "stepup:unknown"}, "step_up_invalid"), ({"approval_ref": "appr:other"}, "step_up_invalid"),
     ({"reason_ref": ""}, "input_invalid"), ({"target_version": "0.3.0"}, "input_invalid"),
     ({"target_version": "0.1.0"}, "version_never_live"), ({"expected_version": "0.4.0"}, "pin_changed")])
@@ -110,7 +110,7 @@ def test_without_the_registrys_path_it_refuses(r):
     assert r.reg.stepups.used == {}
 
 
-@pytest.mark.parametrize("bad", [None, {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}, Actor("", "tok:a"),
+@pytest.mark.parametrize("bad", [None, {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}, Actor("", "tok-a"),
                                  Actor(FDR, "")])
 def test_only_a_signed_in_person_asks(r, bad):
     assert code(r.pin_back, actor=bad) == "PP-001" and r.store.commits == 0

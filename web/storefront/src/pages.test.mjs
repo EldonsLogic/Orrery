@@ -215,8 +215,11 @@ test('a price the pages cannot read is never printed: the item is not available 
   const items = (change) => ({ items: { 'ITEM-A': { ...A, ...change }, 'ITEM-B': stores['demo-trading'].items['ITEM-B'] } });
   const damaged = [99.5, -5, undefined, null, '25000', 1e21, Number.NaN].map((unitPriceMinor) => items({ unitPriceMinor }));
   for (const change of [...damaged, items({ unit: 'furlong' }), items({ unit: undefined }), items({ unit: '__proto__' })]) {
-    const { browser, log } = setup({ table: with1(change) });
+    const table = with1({ items: { ...stores['demo-trading'].items } });
+    const { browser, log } = setup({ table });
     const shopper = browser();
+    await add(shopper);
+    Object.assign(table['demo-trading'].items, change.items);
     for (const path of ['/', '/product/ITEM-A']) {
       const { status, html } = await shopper.open(`${path}?lang=en`);
       assert.equal(status, 200);
@@ -225,7 +228,6 @@ test('a price the pages cannot read is never printed: the item is not available 
       if (path !== '/') assert.doesNotMatch(html, /<form/);
     }
     assert.deepEqual(log[0], { event: 'storefront_page', store: 'demo-trading', code: 'price_unreadable', count: 1, items: ['ITEM-A'] });
-    await add(shopper); // from a page that was open before
     const cart = await shopper.open('/cart?lang=en');
     assert.match(words(cart.html), /Not available for now/);
     assert.deepEqual([cart.html.match(/<form/g).length, /name="quantity" value="0"/.test(cart.html)], [1, true]); // it can only be removed
@@ -266,6 +268,32 @@ test('a change from an old tab, for an item that left the cart, says so and what
   }
 });
 
+test('a page that was open before cannot add or raise an item whose price cannot be read, and says why', async () => {
+  const table = with1({ items: { ...stores['demo-trading'].items } });
+  const shopper = setup({ table }).browser();
+  const other = setup({ table }).browser();
+  await add(shopper, 'ITEM-A', 2);
+  table['demo-trading'].items['ITEM-A'] = { ...table['demo-trading'].items['ITEM-A'], unitPriceMinor: 99.5 };
+  const reason = { en: /role="alert"[\s\S]*This item is not available for now, so your cart was not changed\. Look again later/, ar: /role="alert"[\s\S]*هذا الصنف غير متاح حاليا، فلم تتغير سلتك\. عد إليه لاحقا/ };
+  for (const lang of ['en', 'ar']) {
+    for (const who of [shopper, other]) { // with a cart, and without one
+      for (const quantity of [3, 'abc', 50, '', ...(who === other ? [0] : [])]) { // 0 takes it out of a cart that has it
+        const { status, html } = await add(who, 'ITEM-A', quantity, lang);
+        assert.equal(status, 409, `${lang} ${quantity}`);
+        assert.match(html, reason[lang]);
+        assert.doesNotMatch(html, /<form|whole number|Lower the quantity|عددا صحيحا|قلّل الكمية/); // no field, so no word about one
+      }
+    }
+    for (const quantity of [9, 'abc', 50]) {
+      const { status, html } = await shopper.post(`/cart/line?lang=${lang}`, { itemRef: 'ITEM-A', quantity });
+      assert.equal(status, 409);
+      assert.match(html, lang === 'en' ? /role="alert"[\s\S]*so nothing was changed\. You can remove it/ : /role="alert"[\s\S]*فلم يتغير شيء\. يمكنك حذفه/);
+    }
+  }
+  assert.equal(other.cookie, '');
+  assert.deepEqual(JSON.parse((await shopper.open('/v1/cart')).html).lines, [{ itemRef: 'ITEM-A', quantity: 2 }]);
+});
+
 test('a refused change is named on the page also when the line has no field, or there is no cart at all', async () => {
   const none = await setup().browser().post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' }); // the cookie is gone
   assert.ok([400, 404].includes(none.status), String(none.status));
@@ -275,10 +303,9 @@ test('a refused change is named on the page also when the line has no field, or 
   await add(shopper);
   table['demo-trading'].items['ITEM-A'] = { ...table['demo-trading'].items['ITEM-A'], unitPriceMinor: 99.5 };
   const unread = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' });
-  assert.equal(unread.status, 400);
+  assert.equal(unread.status, 409);
   const why = /role="alert"[\s\S]*not available for now, so nothing was changed\. You can remove it from your cart/;
   assert.match(unread.html, why);
-  assert.match((await shopper.post('/cart?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' })).html, /role="alert"/); // from its own page
   delete table['demo-trading'].items['ITEM-A'];
   const gone = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 'abc' });
   assert.ok(gone.status >= 400);

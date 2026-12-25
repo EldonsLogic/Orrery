@@ -18,7 +18,8 @@ ${lines.map(({ itemRef, quantity }) => {
 export function deliveryView(page, { items, lines, couriers, chosen }, refusal) {
   const title = say(page, 'pages.checkout');
   // Nothing chosen: the surface can only say that "this" option is gone, so the page says what is missing.
-  const code = refusal?.code === 'delivery_unavailable' && !refusal.typed?.connectionRef ? 'delivery_not_chosen' : refusal?.code;
+  const code = refusal?.code === 'delivery_unavailable' && !refusal.typed?.connectionRef ? 'delivery_not_chosen'
+    : refusal?.code === 'order_not_placed' ? 'pages.noOrder' : refusal?.code;
   const atField = code === 'delivery_unavailable' || code === 'delivery_not_chosen';
   const picked = couriers.length === 1 ? couriers[0].connectionRef : chosen;
   const options = couriers.map(({ connectionRef, courier }, n) => `<label class="option"><input type="radio" name="connectionRef" value="${esc(connectionRef)}"${connectionRef === picked ? ' checked' : ''}${atField && n === 0 ? ' autofocus' : ''}> ${esc(courier)}</label>`);
@@ -49,11 +50,14 @@ const STATES = {
   payment_unknown: ['payment_unknown'],
 };
 
+// A button of a page that was open before, where the surface's own sentence would mislead: what is true by the state now.
+const LATE = { order_not_placed: {}, cart_locked: { held: 'pages.choiceKept', cash_confirmed: 'cod_confirmed' } };
+
 /** An order by its state. quote: { quoteId, amountDue } when the total was just asked for. */
 export function orderView(page, { items, lines, state, order, courier, minutes, quote }, refusal) {
   const done = state === 'cash_confirmed';
   const [why, step, key] = STATES[state] ?? [];
-  const code = refusal?.code ?? why;
+  const code = (refusal && Object.hasOwn(LATE, refusal.code) ? LATE[refusal.code][state] : refusal?.code) ?? why;
   const title = say(page, done ? 'pages.confirmed' : quote ? 'pages.confirmTitle' : 'pages.orderOpen');
   const amount = quote?.amountDue ?? order.amountDue;
   const facts = [
@@ -67,7 +71,7 @@ ${quote ? button(page, 'confirm', 'pages.confirm', { main: true, fields: `<input
 ${button(page, 'cancel', 'pages.cancel')}
 </div>` : step ? button(page, step, key, { main: true }) : '';
   return shell(page, title, `<h1>${title}</h1>
-${done ? `<p role="status">${say(page, 'pages.confirmedText')}</p>` : code ? notice(say(page, code)) : ''}
+${code ? notice(say(page, code)) : done ? `<p role="status">${say(page, 'pages.confirmedText')}</p>` : ''}
 ${itemList(page, items, lines)}
 ${facts.length ? `<dl>${facts.join('\n')}</dl>` : ''}
 ${actions}

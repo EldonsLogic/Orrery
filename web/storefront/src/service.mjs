@@ -11,6 +11,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { URL } from 'node:url';
+import { priced } from './price.mjs';
 
 const HOLD_MS = 30 * 60 * 1000;
 const MARGIN_S = 60; // the payment session must end before the stock hold does
@@ -146,9 +147,13 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return locked(cart) ? refuse('cart_locked') : putLine(store, cart, itemRef, quantity);
   }
 
+  // An item is sold only at a price that can be read: what a page cannot show is not ordered either.
+  const onSale = ({ items, currency }, itemRef) => priced({ unitPrice: { minor: items[itemRef].unitPriceMinor, currency }, unit: items[itemRef].unit });
+
   function putLine(store, cart, itemRef, quantity) {
     const leaving = quantity === 0 && cart.lines.has(itemRef); // an item the store stopped selling can still be taken out
     if (typeof itemRef !== 'string' || !(leaving || Object.hasOwn(store.items, itemRef))) return refuse('item_not_found');
+    if (!leaving && !onSale(store, itemRef)) return refuse('item_off_sale');
     if (!Number.isInteger(quantity) || quantity < 0) return refuse('invalid_quantity');
     if (quantity > MAX_QUANTITY) return refuse('cart_limit');
     const others = [...cart.lines].reduce((sum, [ref, qty]) => (ref === itemRef ? sum : sum + qty), 0);
@@ -211,6 +216,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
 
   // The amount due is the books side's figure; null means we cannot trust what came back.
   async function amountDue(store, cart, order, paymentMethod) {
+    // A price damaged after the hold: no total is asked for. An item the store stopped selling keeps its order.
+    if ([...cart.lines.keys()].some((itemRef) => Object.hasOwn(store.items, itemRef) && !onSale(store, itemRef))) return null;
     const amount = await within(portMs, figures.forOrder({
       tenantId: store.tenantId, orderId: order.id, lines: order.input.lines, paymentMethod,
       delivery: cart.delivery && { connectionRef: cart.delivery.connectionRef },
@@ -342,6 +349,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     if (!cart.order) {
       if (cart.lines.size === 0) return refuse('cart_empty');
       if ([...cart.lines.keys()].some((itemRef) => !Object.hasOwn(store.items, itemRef))) return refuse('item_not_found');
+      if (![...cart.lines.keys()].every((itemRef) => onSale(store, itemRef))) return refuse('item_off_sale');
       if (!cart.delivery && needsDelivery(store)) return refuse('delivery_not_chosen');
       const full = noRoom(slug, store, 'maxOpenHolds', cart.visitor, (c) => holdLive(c.order));
       if (full) return full;

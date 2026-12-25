@@ -8,13 +8,13 @@ import { cartView, orderable } from './views.mjs';
 
 // Refusals the checkout page itself can explain and lead on from; any other gets a page of its own.
 const ON_PAGE = new Set([
-  'delivery_unavailable', 'delivery_not_chosen', 'check_needed', 'order_pending', 'cancel_pending', 'hold_expired', 'hold_ending',
+  'delivery_unavailable', 'delivery_not_chosen', 'check_needed', 'cart_locked', 'order_not_placed', 'order_pending', 'cancel_pending', 'hold_expired', 'hold_ending',
   'total_unavailable', 'total_changed', 'quote_needed', 'shipping_unavailable', 'cod_unavailable', 'cod_limit', 'cod_full', 'cod_confirmed', 'payment_started', 'payment_unknown',
 ]);
 const MINUTE_MS = 60 * 1000;
 
 /** The tools are those of one request (pages.mjs). The result gives the methods of a step, or null for no such step. */
-export function checkoutRoutes({ page, now, ask, load, html, refused, go, form }) {
+export function checkoutRoutes({ page, now, ask, load, html, refused, refuse, go, form }) {
   page.self = '/checkout';
 
   /** The page for the cart as it is now. `refusal` is what just went wrong, `quote` a total just asked for. */
@@ -26,12 +26,14 @@ export function checkoutRoutes({ page, now, ask, load, html, refused, go, form }
     if (!cart?.lines.length) return html(200, cartView(page, items, null));
     const status = refusal?.status ?? 200;
     const { state, order, delivery } = cart;
+    // The same form again: the order is there already, with this delivery.
+    if (refusal?.code === 'cart_locked' && (state === 'open' || refusal.typed.connectionRef === delivery?.connectionRef)) return go('/checkout');
     if (state === 'open') {
       if (!orderable(items, cart.lines)) return go('/cart'); // it says which item, and what to do
       const offer = await ask('GET', '/v1/delivery-options', null, { country: SHIPPING.country });
       if (!offer.ok) return refused(offer);
       const couriers = offer.options.filter((option) => option.cashOnDelivery);
-      if (!couriers.length) return refused({ code: 'cod_unavailable', status: 409 });
+      if (!couriers.length) return refuse(409, 'cod_unavailable');
       return html(status, deliveryView(page, { items, lines: cart.lines, couriers, chosen: delivery?.connectionRef }, refusal));
     }
     const minutes = Math.max(0, Math.floor((Date.parse(order.holdExpiresAt) - now()) / MINUTE_MS));
@@ -52,7 +54,6 @@ export function checkoutRoutes({ page, now, ask, load, html, refused, go, form }
     if (cart?.state === 'open' && !orderable(items, cart.lines)) return go('/cart');
     const sent = form((typed) => ({ ...typed, check: undefined, country: SHIPPING.country }));
     const choice = await ask('PUT', '/v1/cart/delivery', sent);
-    if (choice.code === 'cart_locked') return go('/checkout'); // the same form again: the order is there already
     if (!choice.ok) return settle({ ...choice, typed: sent.typed });
     return place({ check: sent.typed.check });
   }

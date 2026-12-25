@@ -9,7 +9,8 @@ import { pickLocale } from '../../public/src/i18n.mjs';
 import { createAssets, themeCss } from './brand.mjs';
 import { checkoutRoutes } from './checkout.mjs';
 import { COOKIE, FINISHED, MAX_BODY, hostTable } from './http.mjs';
-import { AT_FIELD, cartView, catalogueView, errorView, nameOf, priced, productPath, productView, to } from './views.mjs';
+import { priced } from './price.mjs';
+import { AT_FIELD, cartView, catalogueView, errorView, nameOf, productPath, productView, to } from './views.mjs';
 
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -21,7 +22,8 @@ const HEADERS = {
   'x-robots-tag': 'noindex, nofollow',
 };
 // The refusals that keep the person on the product page; the others get a page of their own.
-const ON_PRODUCT = [...AT_FIELD, 'cart_full', 'cart_locked'];
+const ON_LINE = [...AT_FIELD, 'item_off_sale'];
+const ON_PRODUCT = [...ON_LINE, 'cart_full', 'cart_locked'];
 
 const withNumber = ({ quantity, ...typed }) => ({ ...typed, ...(quantity !== undefined && { quantity: numberIn(quantity) }) });
 
@@ -152,7 +154,7 @@ export function createPages({ handle, stores, now = Date.now, log = () => {} }) 
     const add = () => change('POST', '/v1/cart', (refusal) => product(refusal.typed.itemRef, refusal), ON_PRODUCT);
     const line = () => {
       page.self = '/cart';
-      return change('PUT', '/v1/cart/lines', cart, AT_FIELD);
+      return change('PUT', '/v1/cart/lines', cart, ON_LINE);
     };
 
     function routes() {
@@ -160,7 +162,7 @@ export function createPages({ handle, stores, now = Date.now, log = () => {} }) 
       if (url.pathname === '/cart') return { GET: () => cart(), POST: add };
       if (url.pathname === '/cart/line') return { GET: () => cart(), POST: line };
       const step = /^\/checkout(?:\/([a-z]+))?$/.exec(url.pathname);
-      if (step) return checkoutRoutes({ page, now, ask, load, html, refused, go, form: (shape) => formOf(request, shape) })(step[1]);
+      if (step) return checkoutRoutes({ page, now, ask, load, html, refused, refuse, go, form: (shape) => formOf(request, shape) })(step[1]);
       const [, itemRef] = /^\/product\/([^/]+)$/.exec(url.pathname) ?? [];
       return itemRef ? { GET: () => product(decodeURIComponent(itemRef)) } : null;
     }

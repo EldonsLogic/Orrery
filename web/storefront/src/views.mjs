@@ -4,6 +4,7 @@ import { directionOf, translator } from '../../public/src/i18n.mjs';
 import { esc } from '../../public/src/render.mjs';
 import { STYLES } from './brand.mjs';
 import { texts } from './http.mjs';
+import { priced } from './price.mjs';
 
 const t = translator(texts);
 /** A text for HTML. `values` are already HTML. */
@@ -50,11 +51,6 @@ ${body}
 `;
 }
 
-const known = (list, key) => typeof key === 'string' && Object.hasOwn(texts.ar.pages[list], key);
-/** Whether a page can write the item's price: whole minor units of a known currency with two decimals, for a known unit. */
-export const priced = ({ unitPrice, unit }) => Number.isSafeInteger(unitPrice?.minor) && unitPrice.minor >= 0
-  && known('currency', unitPrice.currency) && known('per', unit);
-
 // Whole units and two decimals, from the minor units as text: no rounding, no sum.
 export function money(page, { minor, currency }) {
   const digits = String(minor).padStart(3, '0');
@@ -90,7 +86,7 @@ ${price(page, item)}
 /** inCart: how many are in the cart now. refusal: { code, typed } after a form that was not taken. */
 export function productView(page, item, inCart, refusal) {
   const forSale = priced(item);
-  const atField = refusal && forSale && AT_FIELD.includes(refusal.code);
+  const atField = refusal && AT_FIELD.includes(refusal.code);
   const wrong = atField && say(page, refusal.code === 'invalid_quantity' && !inCart ? 'pages.quantityWrong' : refusal.code);
   const body = `<p><a href="${to(page, '/')}">${say(page, 'pages.items')}</a></p>
 <h1 id="item-0">${esc(item.name)}</h1>
@@ -155,10 +151,10 @@ const TITLES = {
   store_not_found: 'noStore', cart_not_found: 'cartExpired', item_not_found: 'noItem', page_not_found: 'noPage',
   too_many_requests: 'tooMany', visitor_limit: 'tooMany', store_busy: 'busy',
   out_of_stock: 'soldOut', store_closed: 'closed', cod_unavailable: 'noCash',
-  delivery_not_offered: 'noDelivery', shipping_unavailable: 'noDelivery', region_unsupported: 'noDelivery',
+  item_off_sale: 'offSale', delivery_not_offered: 'noDelivery', shipping_unavailable: 'noDelivery', region_unsupported: 'noDelivery',
 };
 // Where the surface's own sentence speaks of a list the page does not show.
-const TEXTS = { cart_not_found: 'pages.cartExpiredText', item_not_found: 'pages.noItemText' };
+const TEXTS = { cart_not_found: 'pages.cartExpiredText', item_not_found: 'pages.noItemText', item_off_sale: 'pages.removeFirst' };
 
 /** What happened, and one way on: the same page again when waiting helps, else the cart while buying, else the store. */
 export function errorView(page, { code, status }) {

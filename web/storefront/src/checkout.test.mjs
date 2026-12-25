@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { LIMITS } from './limits.mjs';
-import { GIFTS, add, heading, setup, stores, with1, words } from './test-browser.mjs';
+import { GIFTS, TRADING, add, heading, setup, stores, with1, words } from './test-browser.mjs';
 
 const capabilities = JSON.parse(readFileSync(new URL('../fixtures/shipping.json', import.meta.url), 'utf8')).t_demo_trading;
 const couriers = (list) => ({ shipping: { capabilities: async () => list } });
@@ -159,6 +159,40 @@ test('an item that goes while the order is on its way gets a page of its own, an
   assert.deepEqual([left.status, heading(left.html), calls.stock.length], [404, 'This item is not sold here', 0]);
   assert.match(words(left.html), /Remove it and choose another/);
   assert.match(left.html, /<main[\s\S]*href="\/cart\?lang=en"/);
+});
+
+test('a price damaged on the way from the cart to the order, or after it: nothing is placed, nothing is summed', async () => {
+  const A = stores['demo-trading'].items['ITEM-A'];
+  const items = { ...stores['demo-trading'].items };
+  let late = false;
+  const shipping = { capabilities: async () => {
+    if (late) items['ITEM-A'] = { ...A, unitPriceMinor: 99.5 };
+    return capabilities;
+  } };
+  const { browser, calls } = setup({ table: with1({ items }), ports: { shipping } });
+  const shopper = browser();
+  await add(shopper);
+  await shopper.open('/checkout?lang=en');
+  late = true; // after the page looked at the cart, before the service places the order
+  const refused = await choose(shopper);
+  assert.deepEqual([refused.status, heading(refused.html)], [409, 'An item is not available for now']);
+  assert.match(refused.html, /role="alert"[\s\S]*Remove what is not available, then go to checkout[\s\S]*href="\/cart\?lang=en"/);
+  assert.deepEqual([calls.stock.length, calls.figures.length, await state(shopper)], [0, 0, 'open']);
+
+  late = false;
+  items['ITEM-A'] = A;
+  const quoteId = quoteIn((await choose(shopper, { check: 'person-2' })).html);
+  assert.equal(calls.figures.length, 1);
+  items['ITEM-A'] = { ...A, unitPriceMinor: 99.5 };
+  for (const [step, fields] of [['total', {}], ['confirm', { quoteId }]]) {
+    const { status, html } = await press(shopper, step, fields);
+    assert.equal(status, 503);
+    assert.match(words(html), /could not work out your order total/);
+    assert.doesNotMatch(html, /class="money"|quoteId/);
+    assert.deepEqual(forms(html), ['/checkout/total', '/checkout/cancel']);
+  }
+  assert.equal(calls.figures.length, 1, 'the books side is not asked again');
+  assert.match(words((await press(shopper, 'cancel')).html), /Remove what is not available/);
 });
 
 test('an order is not placed when the pages cannot see what is in the cart', async () => {
@@ -318,6 +352,111 @@ test('names are text on the checkout pages, never markup', async () => {
     assert.ok(html.includes('&lt;img src=x&gt;'));
     assert.doesNotMatch(html, /<img/);
   }
+});
+
+test('a checkout form without an origin, or with two, is refused in every state: the pages never make one up', async () => {
+  const { browser, page, calls } = setup();
+  const shopper = browser();
+  await add(shopper);
+  const site = `http://${TRADING}`;
+  const everyStep = async (body) => {
+    for (const origin of [undefined, '', `${site}, ${site}`]) {
+      for (const step of ['order', 'again', 'total', 'confirm', 'cancel']) {
+        const headers = { cookie: shopper.cookie, 'content-type': 'application/x-www-form-urlencoded', ...(origin !== undefined && { origin }) };
+        const { status } = await page(new Request(`${site}/checkout/${step}`, { method: 'POST', body, headers }), { address: '203.0.113.7' });
+        assert.equal(status, 403, `${step} ${origin}`);
+      }
+    }
+  };
+  await everyStep('connectionRef=con_bosta1&check=person-1');
+  assert.deepEqual([await state(shopper), calls.stock.length, calls.figures.length], ['open', 0, 0]);
+  const quoteId = quoteIn((await choose(shopper)).html);
+  await everyStep(`quoteId=${quoteId}`);
+  assert.equal(await state(shopper), 'held');
+});
+
+test('a button on a page that was open before says what is true now, and changes nothing', async () => {
+  const two = { ...couriers([capabilities[0], { ...capabilities[1], codSupported: true }]) };
+  // The order was cancelled in another tab.
+  const cancelled = setup().browser();
+  await add(cancelled);
+  await choose(cancelled);
+  await press(cancelled, 'cancel');
+  for (const step of ['total', 'confirm']) {
+    const { status, html } = await press(cancelled, step, step === 'confirm' ? { quoteId: 'old' } : {});
+    assert.deepEqual([status, heading(html)], [409, 'Checkout']);
+    assert.match(html, /role="alert"[\s\S]*There is no open order any more, so nothing was ordered\. Choose the delivery to order again/);
+    assert.deepEqual(forms(html), ['/checkout/order']);
+  }
+  // The order was placed in another tab with another courier.
+  const { browser, calls } = setup({ ports: two });
+  const placed = browser();
+  await add(placed);
+  await choose(placed);
+  const other = await choose(placed, { connectionRef: capabilities[1].connectionRef });
+  assert.equal(other.status, 409);
+  assert.match(other.html, /role="alert"[\s\S]*already placed with the delivery shown here, so your new choice was not taken\. To choose again, cancel it first/);
+  assert.match(words(other.html), /Courier Bosta/);
+  assert.deepEqual(forms(other.html), ['/checkout/total', '/checkout/cancel']);
+  // The order was confirmed in another tab.
+  await press(placed, 'confirm', { quoteId: quoteIn((await press(placed, 'total')).html) });
+  for (const act of [() => press(placed, 'cancel'), () => press(placed, 'total'), () => choose(placed, { connectionRef: capabilities[1].connectionRef })]) {
+    const { status, html } = await act();
+    assert.deepEqual([status, heading(html)], [409, 'Your order is confirmed']);
+    assert.match(html, /role="alert"[\s\S]*already confirmed[\s\S]*To change it, contact the store/);
+    assert.deepEqual(forms(html), []);
+  }
+  assert.equal(calls.stock.filter((c) => c.operation === 'reserve_stock').length, 1);
+});
+
+test('an old button while the order is still on its way says that it is on its way', async () => {
+  const { browser, ports } = setup();
+  const shopper = browser();
+  await add(shopper);
+  const call = ports.stock.call;
+  ports.stock.call = async () => { throw new Error('no answer'); };
+  await choose(shopper);
+  ports.stock.call = call;
+  assert.equal(await state(shopper), 'placing');
+  for (const step of ['total', 'confirm']) {
+    const { html } = await press(shopper, step, step === 'confirm' ? { quoteId: 'old' } : {});
+    assert.match(html, /role="alert"/);
+    assert.doesNotMatch(words(html), /before paying|nothing was ordered/);
+    assert.deepEqual(forms(html), ['/checkout/again']);
+  }
+});
+
+test('a damaged total is never printed and cannot be confirmed', async () => {
+  for (const amount of [{ minor: 571.5 }, { minor: -5 }, { minor: 0 }, { minor: '57123' }, { minor: Number.NaN }, {}, { minor: 57123, currency: 'KWD' }, { minor: 57123, currency: undefined }]) {
+    const shopper = setup({ ports: { figures: { forOrder: async () => ({ currency: 'EGP', ...amount }) } } }).browser();
+    await add(shopper);
+    const { status, html } = await choose(shopper);
+    assert.equal(status, 503, JSON.stringify(amount));
+    assert.match(words(html), /could not work out your order total/);
+    assert.doesNotMatch(html, /class="money"|quoteId|57|NaN|undefined|KWD/);
+    assert.deepEqual(forms(html), ['/checkout/total', '/checkout/cancel']);
+  }
+});
+
+test('the checkout writes its own refusals and failures to the log, without a word of the shopper', async () => {
+  const none = setup({ ports: couriers([{ ...capabilities[0], codSupported: false }]) });
+  const shopper = none.browser();
+  await add(shopper);
+  assert.equal((await shopper.open('/checkout?lang=en&note=secret-word')).status, 409);
+  assert.deepEqual(none.log, [{ event: 'storefront_page', store: 'demo-trading', status: 409, code: 'cod_unavailable' }]);
+  const lines = [];
+  const { browser, log, clock } = setup({ log: (entry) => lines.push(entry) });
+  const buyer = browser();
+  await add(buyer);
+  await choose(buyer, { check: 'person-secret', note: 'secret-word' });
+  await choose(buyer);
+  await press(buyer, 'confirm', { quoteId: 'secret-word' });
+  await press(buyer, 'cancel');
+  clock.t += 1000;
+  await buyer.open('/checkout/secret-word');
+  assert.ok(lines.length > 5);
+  assert.deepEqual(log.map(({ code }) => code), ['page_not_found']);
+  assert.doesNotMatch(JSON.stringify([lines, log]), new RegExp(`secret|person-|203\\.0|${buyer.cookie.split('=')[1]}`));
 });
 
 test('an address of a step opens the checkout when it is typed or reloaded', async () => {

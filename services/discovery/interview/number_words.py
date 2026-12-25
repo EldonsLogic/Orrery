@@ -111,7 +111,7 @@ _KINDS = {**{w: ("one", n) for w, n in _ONES.items()}, **{w: ("teen", n) for w, 
           "oh": ("typo", 0), "a": ("a", 0), "an": ("a", 0), "of": ("of", 0)}
 
 
-_COUNTING = {w for w, (kind, _) in _KINDS.items() if kind not in ("and", "to")}
+_COUNTING = {w for w, (kind, _) in _KINDS.items() if kind not in ("and", "to", "a")}
 
 
 class Phrase(NamedTuple):
@@ -302,7 +302,7 @@ class _Reader:
         m = _WORD_BEFORE.search(self.copy[max(0, a - 24):a])
         word = (m[1] or "0").replace("ة", "ه").replace("ى", "ي") if m else ""
         bare = word[1:] if word[:1] == "و" else word
-        if behind and word.isascii() and word not in BEFORE_ONE or word == "0" or {word, bare} & (COUNTS | _COUNTING) or _ORDINAL.fullmatch(word):
+        if behind and word.isascii() and word not in BEFORE_ONE or {word, bare} & (COUNTS | _COUNTING) or _ORDINAL.fullmatch(word):
             return True
         return len(bare) > 3 and bare not in BEFORE_ONE and not _NEAR_COUNT.isdisjoint(cuts((bare,)))
 
@@ -381,7 +381,7 @@ class _Reader:
             if not scale:
                 break
         more = self.part(to + 1) if self.kind(to) in ("to", "point") and self.kind(to + 1) else None
-        if more and not more.scale and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and self._counted(more.to - 1)):
+        if more and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and self._counted(more.to - 1)):
             return None, more.to  # "a million or two", "fifty thousand point five", but not "fifty thousand or 2 managers"
         return value, to
 

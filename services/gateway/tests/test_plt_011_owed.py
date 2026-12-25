@@ -488,6 +488,29 @@ class OwedRoundOneTests(StoreHooks, unittest.TestCase):
         event_down[0] = False
         self.assertEqual(router.execute(_ctx("t_b"), _req(5, 5)).output, "ok:t_b")  # another tenant goes on
 
+    def test_a_meter_record_failing_after_the_commit_is_refused_counted_and_owed_without_a_latch(self) -> None:
+        # Fix round 2 of #988 (Medium): the cost and the event are already stored in one commit, so the call is
+        # refused, its cost counts, its event stays owed, and the tenant's next call still runs (no latch).
+        store, router, events, _, calls = self.setup(self.store())
+        real = router._meter.record_call
+        router._meter.record_call = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("meter record failed"))
+        tenant = ("tenant", "t_a", "t_a")
+        with self.assertRaises(BudgetRefusedError) as err:
+            router.execute(_ctx(), _req(5, 5))
+        self.assertEqual(err.exception.reason, "meter_unavailable")
+        one = list(self.totals(store, tenant)[0])  # a copy: the in-process store hands its own list
+        self.assertGreater(one[0], 0)  # the cost is counted
+        self.assertEqual((self.events_owed(store), router.unsettled_charges(store, "t_a"), events), (1, (), []))
+        with self.assertRaises(BudgetRefusedError):
+            router.execute(_ctx(), _req(5, 5))  # not latched: it reaches the provider and is charged again
+        self.assertEqual((len(calls), self.events_owed(store)), (2, 2))
+        self.assertEqual(self.totals(store, tenant)[0], [2 * v for v in one])
+        owed_ids = sorted(i.event["event_id"] for i in store.owed("t_a") if i.kind == "event")
+        router._meter.record_call = real
+        self.assertEqual(router.execute(_ctx(), _req(5, 5)).output, "ok:t_a")
+        self.assertEqual(sorted(e["event_id"] for e in events[1:]), owed_ids)  # each owed event once, its own id
+        self.assertEqual((len(events), self.events_owed(store)), (3, 0))
+
     def test_a_late_reply_owes_the_event_of_its_excess_charge_and_stays_refused(self) -> None:
         # Eldon's Low 8: the event of a late excess charge (the hold ended and was pruned) is owed with it.
         from gateway import HoldNotFound

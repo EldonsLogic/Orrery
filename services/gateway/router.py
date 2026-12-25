@@ -471,16 +471,20 @@ class MeteredGatewayRouter:
                 layers: tuple[BudgetLayer, ...] = ()) -> tuple[CommitOutcome, MeteredCallRecord]:
         """Commit the cost once dispatch began, deliver its alerts, then meter it once (contract 6.3, section 8).
 
-        A failed commit or a failed meter write is written down in the store as an `UnsettledCharge` with the original
-        operation id, and the tenant is refused (`meter_unavailable`, content withheld) in every process until it is
-        settled. The usage event of a failed commit is written at once: the cost is real either way.
+        Three cases refuse the call (`meter_unavailable`, content withheld), each written down in the store as an
+        `UnsettledCharge` with the original operation id. A failed commit latches the tenant in every process until
+        its replay lands (`stage == "commit"`); its usage event is written at once, the cost is real either way. A
+        usage event that could not be built, when the meter's own record then fails too, latches the tenant until a
+        person writes the event (`stage == "meter"`). A meter record that fails after the commit, with the event
+        built, latches nobody: cost and event are already stored in one commit, so the cost counts and the event
+        stays owed and is sent later; the tenant's next calls run and are charged up to its caps (fix round 2 of
+        #988). If the store cannot take that record, this process refuses the tenant until it is written.
 
         The commit keeps its usage event and alerts owed in the store in the same step, held by this call's operation
         id, and this call acknowledges what it delivered; a process killed in between leaves them owed, and any
         process sends them once the claim ends (`deliver_owed`). When the event sink fails, the event is stored with
         its cost, so the answer is returned and the event stays owed, freed at once for a later call or `deliver_owed`
-        (fix round 1 of #988, Eldon: option A); this call then sends no backlog. An event that could not be built, or
-        a failed meter record, stops the tenant as before (`UnsettledCharge`). A commit that landed but lost its
+        (fix round 1 of #988, Eldon: option A); this call then sends no backlog. A commit that landed but lost its
         answer: the event is written at once and its owed copy acknowledged.
         """
         attribution = Attribution(ctx.agent_id, ctx.grant_id)
@@ -538,8 +542,9 @@ class MeteredGatewayRouter:
         try:
             record = meter(emit=not stored)
         except Exception as exc:
-            # Written down: a usage event that could not be built latches the tenant (a person decides); one that was
-            # built stays owed and is sent later (migration 0004).
+            # Refused and written down: a usage event that could not be built latches the tenant (a person decides);
+            # one that was built is already stored with the cost, stays owed and is sent later, and latches nobody
+            # (migration 0004, fix round 2 of #988).
             store.record_unsettled(owed(charge_due=False, event_due=True))
             self._acknowledge(store, ctx, op_id, sent, False)
             raise _meter_unavailable(ctx, False) from exc

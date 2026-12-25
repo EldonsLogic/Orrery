@@ -230,6 +230,20 @@ class OwedSqlTests(base.PgCase):
         with pg.LayerLock(db(), "hold", sql), self.assertRaisesRegex(asyncpg.RaiseError, "charge id already used"):
             asyncio.run(charge())
 
+    def test_a_release_by_another_tenant_with_the_same_claim_frees_nothing(self) -> None:
+        # Low 1 of the fix-check of #988: the claim token alone does not fence release_owed; its tenant check does.
+        store = self.open()
+        hold = self.hold(store, B_LAYERS, cost=40, tenant="t_b")
+        store.mark_sent(hold.hold_id, tenant_id="t_b")
+        store.commit(hold.hold_id, tenant_id="t_b", cost_micro_usd=40, tokens=1, owed_by="c_1",
+                     event={"event_id": "e_b", "tenant_id": "t_b", "type": "meter.ai_usage"})
+        held = "SELECT claim, leased_until FROM gateway_budget.owed WHERE owed_id = $1 AND kind = 'event'"
+        before = [tuple(r) for r in db().admin(held, hold.hold_id)]
+        self.assertEqual(before[0][0], "c_1")
+        self.assertEqual(store.release_owed("t_a", "c_1", ((hold.hold_id, "event"),)), 0)
+        self.assertEqual([tuple(r) for r in db().admin(held, hold.hold_id)], before)  # still held, lease unchanged
+        self.assertEqual(store.release_owed("t_b", "c_1", ((hold.hold_id, "event"),)), 1)
+
     def test_the_readme_query_lists_what_is_owed(self) -> None:
         store = self.open()
         hold = self.hold(store, cost=40)

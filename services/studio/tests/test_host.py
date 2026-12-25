@@ -501,7 +501,7 @@ def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
         assert ran.returncode == 0 and not ran.stderr, block
     pinned = re.search(r"^gunicorn==(\S+)", (STUDIO / "requirements-online.txt").read_text(encoding="utf-8"), re.M)[1]
     assert f"`gunicorn {pinned}`" in text
-    assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text)
+    assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text.replace("hello@seshna.com", ""))  # the public address
 
 
 def test_no_command_of_the_runbook_works_in_another_project_or_waits_for_an_answer():

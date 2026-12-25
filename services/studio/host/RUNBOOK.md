@@ -53,7 +53,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 | `nginx.conf` | the front door: https, whole requests, limits, no list of visitors; and the container's way out |
 | `demo-firewall` | lets the container out to two names and nowhere else; caps connections, one visitor's traffic of a day and all traffic of a month |
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
-| `demo-watch` | every minute: messages to Eldon's phone; closes the site when the month's traffic is used up; closes and opens it by hand. When it goes wrong itself, `demo-watch-failed.service` says so |
+| `demo-watch` | every minute: messages to the founders' channel (A5); closes the site when the month's traffic is used up; closes and opens it by hand. When it goes wrong itself, `demo-watch-failed.service` says so |
 | `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies and starts only while the traffic is counted |
 | `end.sh` | part E, in Cloud Shell: deletes the server, the backups and the rest, in the demo's own project only |
 | `check_front.py`, `check_way_out.py` | check the front door from outside, and from inside the container what it can reach |
@@ -105,14 +105,14 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 *Now part B, steps B1 to B5. B3 prints the server's IP number.*
 
-**A3. The address.** Where your domain is managed, add a record: type `A`, name = the part before your domain (for example `demo`), value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
+**A3. The address.** Where your domain is managed, add a record: type `A`, name = `demo`, because the address is `demo.seshna.com`, value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
 
 **A4. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
 - **Scope:** this one workspace. A key for the whole organisation does not work here.
-- **Expiration:** a custom date, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
+- **Expiration:** 17 May 2027, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
 - Keep the page open until A6, then close it.
 
-**A5. The alert.** You need an address that takes a message and shows it on your phone, for example Slack: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose a channel only you read > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+**A5. The alert.** The alarms go to a Slack channel that both founders read (Eldon's answer in chat, 2026-12-25). Make the channel, both of you in it, with notifications on the phone. Then its address: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose that channel > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
 
 **A6. Put in the two secrets.** In the Google console, search for **Secret Manager**. Four names are there, made by B5. For `ANTHROPIC_API_KEY`: three dots at the right > **Add new version** > paste the key > **Add new version**. The same for `DEMO_ALERT_URL` with the address from A5. Leave the other two: B5 has filled them, `DEMO_PASSCODE` with one for testing only.
 
@@ -295,18 +295,18 @@ gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap --quiet
 On the server:
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD IMAGE_WITH_SHA256_FROM_B6
+sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 IMAGE_WITH_SHA256_FROM_B6
 ```
 
-The day is the first one on which the demo is closed (UTC). It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
+The day is the first one on which the demo is closed (UTC): 10 May 2027, Eldon's answer in chat on 2026-12-25. It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
 
 **B8. The certificate and the front door [the front door: tried; the certificate: first time]**
 
-Needs the record of A3. Until here the server answers nobody, except Let's Encrypt who look at it for the certificate. The first line asks for an e-mail and for a yes to the terms of Let's Encrypt, who make the certificate: Eldon decides that.
+Needs the record of A3. Until here the server answers nobody, except Let's Encrypt who look at it for the certificate. The first line says yes to the terms of Let's Encrypt, who make the certificate, and names hello@seshna.com as the contact. Eldon accepted both in chat on 2026-12-25, for `demo.seshna.com` and no other address.
 
 ```bash
-sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --deploy-hook "systemctl reload nginx"
-sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD IMAGE_WITH_SHA256_FROM_B6
+sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --agree-tos -m hello@seshna.com --no-eff-email --deploy-hook "systemctl reload nginx"
+sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 IMAGE_WITH_SHA256_FROM_B6
 sudo certbot renew --dry-run
 ```
 
@@ -328,7 +328,7 @@ Wait up to two minutes for the line with `"event": "started"`, then press Ctrl a
 Every line needs its tick. On the server after `sudo -i`, unless it says otherwise. **Never run `docker inspect demo` without `--format`, and never show `/run/demo/env`: both print the secrets.**
 
 **C1. The start.** `journalctl -u demo -o cat | grep -E '"(rehearsed|started)"' | tail -2`
-Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and the right end day.
+Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and `"end_day": "2027-05-10"`.
 
 **C2. The right image, without root, on the lasting disk.**
 
@@ -380,14 +380,14 @@ What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an 
 | Code, and what the server had of the EPYC 7763 | First look at the company, worst (20 allowed, C4 wants 15) | Approve the plan, worst (10 allowed, C4 wants 7) | Judges at the end |
 |---|---|---|---|
 | without #1093, 4 cores, two runs | 31.2 and 31.5 s | 13.8 and 14.0 s | 0 of 10 |
-| with #1093, 4 cores, 30 runs on five machines | 11.8 to 17.4 s | 3.4 to 6.4 s | 10 of 10 each time |
-| with #1093, one core, 30 runs on the same five | 9.6 to 13.8 s | 2.9 to 4.7 s | 10 of 10 each time |
+| with #1093, 4 cores, 42 runs on seven machines | 11.8 to 17.4 s | 3.4 to 6.4 s | 10 of 10 each time |
+| with #1093, one core, 42 runs on the same seven | 9.6 to 14.4 s | 2.8 to 4.9 s | 10 of 10 each time |
 
-#1093 is the change that makes ten judges at once possible. **Without it no judge gets the address.** With it `t2d-standard-1` looks fast enough, with little room: 1.2 seconds in the slowest run on one core. With one core for the server, the judges' own work was done by three other cores, as it will be on the judges' computers. With 4 cores both shared them, and five of those 30 runs took longer than the 15 seconds that C4 wants. Half of the runs came from one address, half from ten. The test machine is a virtual one inside another, and its kernel could use the other cores too, so these numbers do not replace the three runs above. Runs: https://github.com/EldonsLogic/Orrery/actions/runs/51809959676, https://github.com/EldonsLogic/Orrery/actions/runs/51813538064 and https://github.com/EldonsLogic/Orrery/actions/runs/51815696598.
+#1093 is the change that makes ten judges at once possible. **Without it no judge gets the address.** With it `t2d-standard-1` looks fast enough, with little room: 0.6 seconds in the slowest run on one core. With one core for the server, the judges' own work was done by three other cores, as it will be on the judges' computers. With 4 cores both shared them, and 14 of those 42 runs took longer than the 15 seconds that C4 wants. Half of the runs came from one address, half from ten. The test machine is a virtual one inside another, and its kernel could use the other cores too, so these numbers do not replace the three runs above. Runs: https://github.com/EldonsLogic/Orrery/actions/runs/51809959676, https://github.com/EldonsLogic/Orrery/actions/runs/51813538064, https://github.com/EldonsLogic/Orrery/actions/runs/51815696598 and https://github.com/EldonsLogic/Orrery/actions/runs/51819620783.
 
 `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
 
-`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. An hour after its start the demo stops asking the stand-in by itself and tells Eldon's phone; `systemctl restart demo` gives another hour. The mail of A7, if it is set up already, comes during the load run, and that is right. Then on the server, always:
+`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. An hour after its start the demo stops asking the stand-in by itself and says so in the channel; `systemctl restart demo` gives another hour. The mail of A7, if it is set up already, comes during the load run, and that is right. Then on the server, always:
 
 ```bash
 rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
@@ -423,7 +423,7 @@ ip -6 addr show scope global
 
 The checks of C5 and C6 type wrong passcodes on purpose. For 15 minutes afterwards the demo takes only the right passcode from your network and answers a mistyped one with "wait". That is why C4 comes first. On the server, `systemctl restart demo` clears the count.
 
-**C7. The messages to the phone, "Stop now", and the cap on traffic.** Eldon's phone shows two test messages, one from the server and one from inside the demo:
+**C7. The messages, "Stop now", and the cap on traffic.** The channel of A5 shows two test messages to both founders, one from the server and one from inside the demo:
 
 ```bash
 demo-watch test
@@ -443,7 +443,7 @@ echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent
 nft delete table inet demo; systemctl restart demo-firewall
 ```
 
-Within about a minute the page says that the demo is closed, and the phone shows a message. `demo-watch open`: the page is back.
+Within about a minute the page says that the demo is closed, and the channel shows a message. `demo-watch open`: the page is back.
 
 **C8. It comes back by itself.** Sign in, send one message (this one uses the real AI), approve the plan. Then `reboot`. After three minutes: the page opens, you are still signed in, the plan is still approved, and `started` says `"spaces": 1` or more. Repeat C3, and look at `cat /var/lib/demo/sent`: the number went on.
 
@@ -500,7 +500,7 @@ Do planned work when no judge is there. **Any restart** means up to three minute
 
 ```bash
 sudo cp /etc/demo/image /etc/demo/image.before
-sudo sh host/install.sh DEMO_HOSTNAME YYYY-MM-DD NEW_IMAGE_WITH_SHA256
+sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256
 sudo nft delete table inet demo; sudo systemctl restart demo-firewall
 sudo systemctl restart demo
 ```
@@ -511,10 +511,10 @@ The third line brings in new rules of `demo-firewall`: those that stand already 
 
 **What limits the cost.** The budget of P3 only writes mails. These do limit it:
 - **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.
-- **Traffic: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends to visitors and what it passes on for the container, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier; Google's own number may be a little higher. At half of it Eldon's phone gets a message. Shortly before the end the site closes, and the phone gets another. Judges then see "This demo is closed for now" in English and Arabic, with the address to write to, on every page that they open or load again; in a page that is open already, the next thing they do fails with an error. What they wrote and approved stays. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
+- **Traffic: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends to visitors and what it passes on for the container, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier; Google's own number may be a little higher. At half of it the channel gets a message. Shortly before the end the site closes, and the phone gets another. Judges then see "This demo is closed for now" in English and Arabic, with the address to write to, on every page that they open or load again; in a page that is open already, the next thing they do fails with an error. What they wrote and approved stays. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
   - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
   - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again. From then on traffic can cost money, about 17 USD for the next 200 GiB (0.085 USD a GiB: https://cloud.google.com/vpc/network-pricing), and the count stops it there once more.
-  - One visitor's address gets 400 MB in 24 hours, so nobody uses up the month alone. Ten judges in one office fit into it on a very busy day: each comes four times with an empty browser, opens 100 pages with the data of the whole practice company, loads 20 of them anew and leaves the test phone open day and night. The try measures that day: about DAYMB MB. Ten normal visits take 4 MB, and the files of the sign-in page for ten empty browsers 12 MB.
+  - One visitor's address gets 400 MB in 24 hours, so nobody uses up the month alone. Ten judges in one office fit into it on a very busy day: each comes four times with an empty browser, opens 100 pages with the data of the whole practice company, loads 20 of them anew and leaves the test phone open day and night. The try measured that day: 294 MB. Ten normal visits take 4 MB, and the files of the sign-in page for ten empty browsers 12 MB.
   - **What is left:** strangers with very many addresses can use up the month together, because the sign-in page needs no passcode. It costs nothing, the site closes, and Eldon decides whether it opens again.
   - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
 - **A program of somebody else inside the container** changes none of this. It has no way out but the two names, all it sends counts into the same 200,000 MB, and it cannot reach the server's rights at Google.
@@ -524,7 +524,7 @@ The third line brings in new rules of `demo-firewall`: those that stand already 
 - **What none of this stops** is somebody with the sign-in of an owner. That is why A1 asks for 2-Step Verification.
 - **The last stop** is the partner's: taking the project off the billing account stops everything at once, and what is on the server may be lost.
 
-**One visitor** loads too much or does harm. When an address has had its 400 MB, Eldon's phone gets a message and that address gets no page until a day has gone by since its first visit: the browser says that the site does not answer. On the server, after `sudo -i`:
+**One visitor** loads too much or does harm. When an address has had its 400 MB, the channel gets a message and that address gets no page until a day has gone by since its first visit: the browser says that the site does not answer. On the server, after `sudo -i`:
 
 ```bash
 nft list set inet demo visitors | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
@@ -563,7 +563,7 @@ These addresses are in memory only, for a day. Write them down nowhere.
 
 **A room of judges is locked out** after 100 wrong passcodes from their address: `systemctl restart demo` clears the count.
 
-**A disk is full.** The service then keeps running but saves nothing new and stops asking the AI; the phone gets "the demo's database failed". `/healthz` only reads, so it can stay green and the mail may not come. The warning at 80 % comes first. Data disk: in Cloud Shell `gcloud compute disks resize demo-data --size=20GB --zone="$ZONE"`, then on the server `resize2fs /dev/disk/by-id/google-demo-data`, no restart. System disk: `docker image prune -a`, which keeps the running image.
+**A disk is full.** The service then keeps running but saves nothing new and stops asking the AI; the channel gets "the demo's database failed". `/healthz` only reads, so it can stay green and the mail may not come. The warning at 80 % comes first. Data disk: in Cloud Shell `gcloud compute disks resize demo-data --size=20GB --zone="$ZONE"`, then on the server `resize2fs /dev/disk/by-id/google-demo-data`, no restart. System disk: `docker image prune -a`, which keeps the running image.
 
 **Restore from a backup.** Only when the database is broken, and only on Eldon's word, because a restore brings back words that a judge has deleted since, and sets the counted AI spending back. The limit of 50 USD in the Claude Console still holds. If no judge's work is worth it, start with an empty disk instead: the same steps without `--source-snapshot`, and on the server `install.sh` in the place of `mount /data`; it formats an empty disk.
 
@@ -634,4 +634,4 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
-**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.
+**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the messages in the channel (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

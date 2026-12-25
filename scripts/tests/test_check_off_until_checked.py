@@ -4,7 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -196,6 +196,16 @@ def test_an_import_over_a_switch_in_its_own_file(root, path, line):
     with (root / path).open("a", encoding="utf-8") as f:
         f.write(f"\n{line}\n")
     says(root, path, "is used for more than a question")
+
+
+def test_a_switch_file_that_is_a_link_named_like_the_switch(root):
+    """git keeps a link's target as its text, so a target called "NAME = False" would read as off while Python runs it."""
+    target = root / OPENING
+    real = target.with_name("LIVE_POSTING_ALLOWED = False")
+    real.write_text("LIVE_POSTING_ALLOWED = True\n", encoding="utf-8")
+    target.unlink()
+    target.symlink_to(real.name)
+    says(root, OPENING, "is a link")
 
 
 def test_a_star_import_over_a_switch(root):
@@ -447,6 +457,27 @@ def test_every_run_ignores_modules_that_lie_beside_the_check():
         runs = [ln.strip() for ln in (REPO / path).read_text(encoding="utf-8").splitlines()
                 if ln.strip().startswith("python3 ") and ("off_until" in ln or "$GUARD" in ln)]
         assert runs and all(ln.startswith("python3 -I ") for ln in runs)
+
+
+def owners(path):
+    """Who owns `path` in .github/CODEOWNERS: the last line that fits counts."""
+    found = []
+    for ln in (REPO / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines():
+        rule, *who = ln.split("#")[0].split() or [""]
+        folder = rule.startswith("/") and rule.endswith("/") and path.startswith(rule[1:])
+        file = rule.startswith("/") and PurePosixPath(f"/{path}").match(rule) and rule.count("/") == path.count("/") + 1
+        if rule == "*" or folder or file:
+            found = who
+    return sorted(found)
+
+
+def test_both_founders_own_the_guarded_files_and_no_ordinary_document():
+    """With code-owner review on, a guarded file waits for the other founder and a Tier 1 document does not (ADR-0035)."""
+    guarded_files = [*c.guarded(c.Tree(REPO, "HEAD")), f"{c.RECORDS}/outside-check-tax-1.md",
+                     ".github/CODEOWNERS", ".github/workflows/look-alike.yml"]
+    assert {c.LIST, c.SCRIPT, c.TEST, c.CI, FLOW, MAIN_GUARD} <= set(guarded_files)
+    assert [p for p in guarded_files if owners(p) != ["@EldonsLogic", "@sayegh9"]] == []
+    assert [p for p in ("docs/PLAN.md", "docs/log/README.md", "docs/security/access-policy.md") if owners(p)] == []
 
 
 # --- a change needs a founder's own read ------------------------------------------------------------------------------

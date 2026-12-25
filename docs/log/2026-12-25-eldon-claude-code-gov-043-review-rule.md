@@ -18,10 +18,17 @@ Reviewer: Claude Sonnet 5.6, two High, four Medium, four Low, security review FA
 - M1 to M4 and the Lows: all checks green; two reads by two reviewers; the ways to switch a part on found by the reviewer are closed, each with a test; the page says the worst case and how the test can be got round; the record is Proposed until both founders have read the page and answered.
 - Earlier answer taken back: on 2026-12-25 the coordinators had agreed that a section inside one review counts as the security review. It does not.
 
+## Third round
+Brief by Eldon's coordinator, same author model.
+- Checks: the record keeps the accepted words "all checks green".
+- Added: a test for a switch file that is a link. The check refused it already; no test had proved it.
+- `.github/CODEOWNERS` names `.github/` and the guarded files only, with a test. It blocks nothing until code-owner review is switched on. GitHub no longer asks for a review by itself on PRs that change other files.
+
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102
 - docs/security/off-until-checked.md: the list
 - scripts/check_off_until_checked.py, scripts/tests/test_check_off_until_checked.py: the check and its tests
+- .github/CODEOWNERS: the guard's files only
 - .github/workflows/off-until-checked.yml (new), ci.yml (two last steps of `pr-log-gate`), main-guard.yml (the list, and the founder's read after a merge)
 - AGENTS.md, docs/RULES.md (10, 54), agents/tier3-review-protocol.md, docs/runbooks (release checklist, sub-agent delivery, labels), docs/compliance/market-pack-release-checklist.md: the old rule's wording, each with "from the merge of ADR-0164"
 

@@ -42,7 +42,7 @@ Each is looser than the words above or not settled by them. Until both founders 
 ### Ours: stricter than the accepted words, or an exact meaning for them
 The two coordinators and the author wrote these, not the founders.
 - **Two reads.** The review and the security review are two separate reads by two different reviewers, neither of them with the author's model (ADR-0102, "Different model" and the model rule). One of them may be the other side's. A section of the same single review does not count as the second read.
-- **Checks.** A skipped check is not red. A check that is red for a reason outside the PR is named on the founders' card, and they decide; only the founders can make that exception, one PR at a time.
+- **Checks.** A skipped check is not red.
 - **Approval.** A formal GitHub approval at the final head (ADR-0032). A comment is not one.
 - **A Blocker or High** is never settled by a fix in another PR: its fix goes into the PR itself.
 - **Cards.** Several cards may be answered in one message, but each PR is named.
@@ -60,8 +60,10 @@ The two coordinators and the author wrote these, not the founders.
 ### GitHub settings
 Read on 2026-12-25: an Actions policy allows `pull_request_target` for `merge-bookkeeping.yml` only; `off-until-checked` is not a required check; no approval by a code owner is needed; administrators may skip every rule of `main`. Until these change, `off-until-checked.yml` does not start or does not block, and the check rests on `pr-log-gate` and on the run after the merge. Needed, for Eldon to decide:
 1. Allow `pull_request_target` for `.github/workflows/off-until-checked.yml`, and make `off-until-checked` a required check. A PR that is already open gets the check at its next push or edit.
-2. The other founder's approval as code owner for `.github/` and the guarded files, and for nothing else. `.github/CODEOWNERS` names both founders for every file today, so a small PR has to narrow it first; otherwise every PR would need an approval, and Tier 1 needs none (ADR-0035).
+2. The other founder's approval as code owner ("Require review from Code Owners") for `.github/` and the guarded files, and for nothing else: Tier 1 needs no approval (ADR-0035). `.github/CODEOWNERS` names exactly these files from the merge of this record.
 3. Administrators no longer skip the rules of `main`.
+
+Without setting 2, `.github/CODEOWNERS` blocks nothing. GitHub only asks the other founder for a review when a PR that is no draft changes one of the named files. Until now the file named every path, so GitHub asked on every such PR; for the other files the author asks by hand. That approval by a code owner is needed while the number of required approvals stays 0 is UNVERIFIED: ADR-0102 item 0 names the trial (test 1) that comes before relying on it. That item wanted the file narrowed in a PR of its own, for more paths; here only these files are named, and the wider list stays open.
 
 What gets slower: a change to the workflows or the guarded files waits for the other founder, and an urgent fix on `main` waits for all required checks.
 
@@ -102,4 +104,4 @@ The search is not complete, and a founder can correct it by naming a read. These
 Those records are not edited. From the start of this one it replaces:
 - ADR-0031: condition 2, and "It never merges on a model's say-so" where that asks for a founder's read. Conditions 1, 3 and 4 stay.
 - ADR-0035: in Decision 1, the words "ADR-0031 line-by-line human review" for Tier 3. The security review stays.
-- ADR-0102: the founder's line-by-line record as a merge condition for Tier 3 (items 0, 6 and 7, and the Consequences); and, for Tier 3 only, the severity map where it says that Medium does not block. Tier 3 still never merges automatically.
+- ADR-0102: the founder's line-by-line record as a merge condition for Tier 3 (items 0, 6 and 7, and the Consequences); and, for Tier 3 only, the severity map where it says that Medium does not block. Tier 3 still never merges automatically. Of item 0 also the order that `.github/CODEOWNERS` is narrowed in a PR of its own.

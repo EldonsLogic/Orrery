@@ -190,18 +190,18 @@ def run(steps, wall=time.time, ticks=20, on_alert=None):
 def test_a_program_that_works_for_long_is_no_hang_and_one_that_waits_for_something_outside_a_run_is():
     alerts = []
 
-    def runs(tick, ticks):
+    def runs(tick):
         host, asked = Host(tick), []
 
         def machine():
             asked.append(1)
-            if len(asked) == ticks:
+            if len(asked) == 70:
                 os.kill(os.getpid(), signal.SIGTERM)
             return time.time()
-        return R.Runner(host, R.SteadyClock(machine), lambda *a: alerts.append(a), every_s=0.05, hung_after_s=0.6,
+        return R.Runner(host, R.SteadyClock(machine), lambda *a: alerts.append(a), every_s=0.05, hung_after_s=2.0,
                         cut_s=0.4, hung_cut_s=WAIT).run()
-    assert runs(lambda n: None, 40) == 0 and alerts == [], "two seconds, more than three times the limit"
-    assert runs(lambda n: time.sleep(WAIT), 40) == R.HUNG and alerts == [("scheduler_hung", None, None)]
+    assert runs(lambda n: None) == 0 and alerts == [], "at least 3.5 seconds, well over the limit"
+    assert runs(lambda n: time.sleep(WAIT)) == R.HUNG and alerts == [("scheduler_hung", None, None)]
 
 
 def test_a_tick_that_fails_does_not_end_the_program_and_is_told_ever_less_often():

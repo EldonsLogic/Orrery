@@ -83,7 +83,7 @@ def misspelt(word: str) -> bool:
     """`word` is nearly "thousand" or "fifty" ("thousnd", "fivty five thousand"): a letter too many, missing, wrong or in the wrong place."""
     if word in _ODD_SCALES or word.startswith(("thousand", "million", "hundred")):  # "thousandish"
         return True
-    if not (4 if word.isascii() else 3) < len(word) < 12:
+    if len(word) > 12:  # no number word is as long, and a long one would take long
         return False
     near = cuts((word,))
     if word not in _NO_SCALES and not _NEAR_SCALES.isdisjoint(near):

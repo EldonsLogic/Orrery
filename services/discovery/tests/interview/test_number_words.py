@@ -11,6 +11,7 @@ from interview import Interviewer
 from interview.catalog import load_catalog
 from interview.extract import grounded, number_spans, parse_deterministic, stated
 from interview.free_text import _places, _word_spans, supported, tell
+from interview.number_vocabulary import misspelt
 from interview.number_words import day_values, number_values, read
 
 CATALOG = load_catalog()
@@ -32,7 +33,7 @@ def times_longer(run, text):
     best = [float("inf")] * 2
     for _ in range(4):
         for i, size in enumerate((1, 4)):
-            for known in (read, number_spans, _word_spans):
+            for known in (read, number_spans, _word_spans, misspelt):
                 known.cache_clear()
             start = time.process_time()
             run(text(size))

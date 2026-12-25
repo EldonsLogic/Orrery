@@ -43,7 +43,7 @@ def test_a_part_of_an_odd_wording_is_never_the_amount(typed, value, never):
     ("above 50 thousand 2 managers approve", 50000, 2), ("above 50 thousand and 2 managers approve", 50000, 2), ("over 50k 2 signatures", 50000, 2), ("over 20 thousand 2 times", 20000, 2), ("20 thousand 15 per day", 20000, 15),
     ("10 thousand 15 employees", 10000, 15), ("fifty thousand and ten employees", 50000, 10), ("خمسين الف وعشر موظفين", 50000, 10), ("فوق خمسين ألف و 3 مدراء", 50000, 3), ("فوق 50 ألف توقيعين", 50000, None),
     ("above fifty thousand two managers sign", 50000, 2), ("5 thousand 3 employees sign", 5000, 3), ("over fifty thousand two of us sign", 50000, 2), ("above a million three directors sign", 1000000, 3), ("above five hundred 2 managers sign", 500, 2), ("فوق خمسمية 2 مدراء", 500, 2), ("above 50 thousand 12 approvers", 50000, 12), ("above 50 thousand or 2 managers", 50000, 2),
-    ("فوق 50 ألف 2 توقيع", 50000, 2), ("50 thousand plus 2 signatures", 50000, 2), ("50,000 plus 5% VAT", 50000, 5), ("50,000 plus 5%", 50000, 5), ("above 50,000 riyals for my Cairo branch less 5% discount", 50000, None), ("50,000 + VAT", 50000, None), ("a million plus 15% tax", 1000000, 15)])
+    ("فوق 50 ألف 2 توقيع", 50000, 2), ("50 thousand plus 2 signatures", 50000, 2), ("50,000 plus 5% VAT", 50000, 5), ("50,000 plus 5%", 50000, 5), ("above 50,000 riyals for my Cairo branch less 5% discount", 50000, None), ("50,000 + VAT", 50000, None), ("a million plus 15% tax", 1000000, 15), ("a million without 15% VAT", 1000000, 15)])
 def test_a_count_behind_the_amount_leaves_the_limit_alone(text, limit, count):
     assert number_values(text) == {limit, *([count] if count else [])}
     for q in (LIMIT, CATALOG.get("q_po_threshold")):
@@ -77,6 +77,7 @@ def test_a_typed_answer_with_one_number_in_digits_is_still_the_answer():
         assert parse_deterministic(q, "in one run above 50,000") == {q.id: 50000}
     assert parse_deterministic(PERCENT, "خصم 10 ب المية") == {PERCENT.id: 10} and not stated(LIMIT, "خصم 10 ب المية")
     assert parse_deterministic(PERCENT, "10% for orders above 50k") == {PERCENT.id: 10} and parse_deterministic(PERCENT, "over 50k 2 managers") is None
+    assert parse_deterministic(LIMIT, "fifty thousnd riyals, 2 managers sign") is None
     assert parse_deterministic(BRANCHES, "3 branches, 50k each") == {"branches": 3}  # only a limit is an amount
 
 

@@ -56,8 +56,8 @@ from .letters import name_for  # noqa: E402
 from .naming import name_in  # noqa: E402
 from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import (NAMES, SHORT, Talk, _plain_words, _sentence, _show, about_vat, again, names_vat_number, no_number, not_registered,  # noqa: E402
-                   propose_not_registered, split_own)
+from .talk import (NAMES, SHORT, Talk, _plain_words, _sentence, _show, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
+                   not_registered, propose_not_registered, split_own)
 from .try_plan import read_amount, try_order  # noqa: E402
 
 _VAT_NUMBER = re.compile(r"(?<!\d)\d{15}(?!\d)")
@@ -164,7 +164,7 @@ class DiscoveryRuntime:
                 session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
-            asked, unread, offered = session.current, False, session.id in self._offered
+            asked, unread, offered, beside = session.current, False, session.id in self._offered, False
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             fresh = self.talk and not session.answers
@@ -190,7 +190,7 @@ class DiscoveryRuntime:
                 self.interviewer.advance(session)
                 if "q_vat_registered" not in self.lists.open(session):
                     parts.append(words["vat_no"])
-            elif not waiting and self._means_number(session, asked, ctx.user_text):
+            elif not waiting and self._means_number(session, asked, ctx.user_text) and not (beside := self._says_more(ctx.user_text)):
                 parts += self._about_number(session, asked, ctx.user_text, words, lang)
             elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
                 parts += own
@@ -211,6 +211,9 @@ class DiscoveryRuntime:
                 else:  # nothing read these words: the question they are about comes back
                     self.interviewer.ask_again(session, q.id)
                     self.interviewer.advance(session)
+            if beside and asked:  # the rest was read; the number that it names is asked for as well
+                self.interviewer.ask_again(session, VAT_NUMBER)
+                self.interviewer.advance(session)
             if vat in ("confirmed", "default") and "q_vat_registered" not in session.answers:
                 parts.append(words["vat_again"])
             if self._took_registered(session) and not took:
@@ -285,6 +288,10 @@ class DiscoveryRuntime:
         if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text):
             return False
         return bool(alone) or names_vat_number(text) or bool(_VAT_NUMBER.search(_plain_words(text)))
+
+    def _says_more(self, text: str) -> bool:
+        """The message names the number, gives none and says something else too: it is read like any other message."""
+        return self.talk is not None and not any(map(str.isdigit, text)) and more_than_number(text)
 
     def _about_number(self, session, asked, text: str, words: dict, lang: str) -> list:
         """While the interview runs, the question is on the screen again. A plan that is made stays as it is, with its approval and its practice

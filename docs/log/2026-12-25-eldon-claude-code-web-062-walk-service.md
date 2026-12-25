@@ -26,6 +26,11 @@ The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19,
 - A rejection binds the content it was given on (`services/discovery/owner_approval/README.md`: one decision per owner per version, a rejection of a digest beats every approval of it). A test now says so for newer code that makes another plan of the same answers: a new decision is needed, and the rejection stays on record for the old content. No code changed.
 - Runs: `services/discovery` and `services/studio/tests` 7,606 passed, 5 expected failures; after a last small change of `apphost.py` the five test files that use it again, 797 passed. Web: lint and types clean, script tests 275 passed; in the whole vitest run 62 of 3,321 failed in 7 files, each file from a test that ran over its 5 seconds on a busy machine; those 7 files and the two changed ones alone, with 60 seconds: 641 passed. Each new rule broken once in a copy: a named test went red.
 
+## After the second review (PASS at 71c90637c, one Low)
+- `web-062-demo-service` at bf54b6a3b is merged in. One conflict, the import block of `services/studio/online.py`: both sides are kept. The share of one address and the pacing are as they are there.
+- A short message that names the VAT number and says something else too ("tax number later, we have three branches") is read like any other message; before the plan is made the number is asked for after it (`services/studio/apphost.py`). What the AI finds waits for a yes; where it finds nothing or is down, the chat says so. The same holds for what stands beside a number that cannot be stored; that number stays hidden from the AI (`services/studio/talk.py`).
+- Words about the number alone do not go to the AI. Code knows them by a list of words in both languages; any other word sends the message on.
+
 ## Decisions
 - None. The validator's rule BP-EINV-002 and the contracts are unchanged.
 

@@ -22,13 +22,14 @@ W = online.WORDS
 USUAL, NONE = W["en"]["usual_reply"], {lang: W[lang]["no_number_reply"] for lang in ("en", "ar")}
 NUMBER = "q_vat_number"
 VAT = "300000000000003"
+THREE = {"en": "three branches", "ar": "ثلاثة فروع"}
 
 
 def heard(country: str, sector: str, vat: str):
     """An AI that reads exactly what the least story says."""
     words, registered = SAID[vat]
     facts = [("q_company_name", "Al Noor Trading", "Al Noor Trading"), ("q_country", country, COUNTRY[country]), ("q_sector", sector, KIND[sector]),
-             *([("q_vat_registered", registered, words.strip(" ."))] if registered else [])]
+             *([("q_vat_registered", registered, words.strip(" ."))] if registered else []), *(("q_branches", "3", w) for w in THREE.values())]
 
     def send(route, request, ctx):
         said = json.loads(request.payload["user"])["message"]
@@ -164,13 +165,71 @@ def test_the_number_given_later_makes_another_plan_only_with_a_yes(approved, lan
         assert approved.plan() == plan and approved.next() == PRACTICE
 
 
-def test_before_the_plan_is_made_words_about_the_number_bring_its_question_back(judge):
+@pytest.fixture()
+def at_branches(judge):
+    """This judge has no number at hand and is asked for the branches."""
     one = judge()
     one.say(NONE["en"])
     s = one.session()
     s.answers.pop("q_branches"), s.retries.pop("q_branches", None)
     s.current, s.state = "q_branches", "asking"
-    assert CATALOG.get(NUMBER).text["en"] in one.say("I have the VAT number now") and one.session().current == NUMBER
+    return one
+
+
+def test_before_the_plan_is_made_words_about_the_number_bring_its_question_back(at_branches):
+    assert CATALOG.get(NUMBER).text["en"] in at_branches.say("I have the VAT number now") and at_branches.session().current == NUMBER
+
+
+# ---- a message that names the number and says something else too
+BESIDE = {"en": f"tax number later, we have {THREE['en']}", "ar": f"الرقم الضريبي لاحقًا، عندنا {THREE['ar']}"}
+YES, NO = {"en": "yes", "ar": "نعم"}, {"en": "no", "ar": "لا"}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("known", ["confirmed", "default"])
+def test_what_else_the_message_says_is_read_and_changes_an_approved_plan_only_with_a_yes(approved, lang, known):
+    plan, answer = approved.plan(), approved.session().answers["q_branches"]
+    answer["status"] = known
+    reply = said(approved, BESIDE[lang], lang)
+    assert THREE[lang] in reply and approved.next() == ["confirm"] and approved.session().answers.get(NUMBER) is None
+    said(approved, NO[lang], lang)
+    if known == "default":  # a usual setting is no answer of the owner: after the no its question is asked
+        assert approved.session().current == "q_branches"
+        approved.say("I don't know")
+    assert approved.plan()["blueprint"] == plan["blueprint"] and approved.next() == PRACTICE
+    said(approved, BESIDE[lang], lang)
+    assert W[lang]["done"] in said(approved, YES[lang], lang) and approved.next() == ["plan", "approval"]
+    assert approved.session().answers["q_branches"]["values"] == {"branches": 3} and approved.plan()["blueprint"] != plan["blueprint"]
+
+
+@pytest.mark.parametrize("lang,text", [("en", "tax number later, we love the sea"), ("ar", "الرقم الضريبي لاحقًا، ونحن نحب البحر")])
+def test_where_nothing_else_is_understood_the_chat_says_so(approved, lang, text):
+    plan, reply = approved.plan(), said(approved, text, lang)
+    assert W[lang]["nothing"] in reply and W[lang]["number_missing_einvoicing"] in reply
+    assert approved.plan() == plan and approved.next() == PRACTICE
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_when_the_ai_cannot_read_it_the_chat_says_so(approved, monkeypatch, lang):
+    plan = approved.plan()
+    monkeypatch.setattr(apphost.Interviewer, "call_port", lambda *_: None)
+    assert W[lang]["ai_down"] in said(approved, BESIDE[lang], lang)
+    assert approved.plan() == plan and approved.next() == PRACTICE
+
+
+@pytest.mark.parametrize("lang,text", [("en", x) for x in ("why do you need my VAT number?", "VAT number", "I have the VAT number now", "I'll send the tax number later", "where do I write the TRN?")]
+                         + [("ar", x) for x in ("لماذا تحتاج إلى الرقم الضريبي؟", "الرقم الضريبي", "معي الرقم الضريبي الآن", "سأرسل الرقم الضريبي لاحقًا", "أين أكتب الرقم الضريبي؟")])
+def test_a_message_about_the_number_alone_does_not_go_to_the_ai(approved, monkeypatch, lang, text):
+    monkeypatch.setattr(apphost.Interviewer, "call_port", lambda *_: pytest.fail("it went to the AI"))
+    reply = said(approved, text, lang)
+    assert W[lang]["number_missing_einvoicing"] in reply and W[lang]["ai_down"] not in reply
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_before_the_plan_is_made_the_rest_is_read_too_and_the_number_is_asked_for_after_it(at_branches, lang):
+    assert THREE[lang] in said(at_branches, BESIDE[lang], lang) and at_branches.next() == ["confirm"]
+    assert CATALOG.get(NUMBER).text[lang] in said(at_branches, YES[lang], lang)
+    assert at_branches.session().answers["q_branches"]["values"] == {"branches": 3} and at_branches.session().current == NUMBER
 
 
 # ---- a number that the plan cannot hold yet
@@ -208,14 +267,36 @@ def test_such_a_number_leaves_an_approved_plan_as_it_is(judge, country, text):
     assert one.next() == PRACTICE
 
 
+@pytest.mark.parametrize("lang,text", [("en", f"VAT number 123456789, we have {THREE['en']}"), ("ar", f"رقمنا الضريبي 123456789 وعندنا {THREE['ar']}")])
+def test_what_stands_beside_such_a_number_is_read(approved, monkeypatch, lang, text):
+    sent, call = [], apphost.Interviewer.call_port
+    monkeypatch.setattr(apphost.Interviewer, "call_port", lambda self, s, port, request: sent.append(request["untrusted_text"]) or call(self, s, port, request))
+    plan, reply = approved.plan(), said(approved, text, lang)
+    assert len(sent) == 1 and "123456789" not in sent[0] and THREE[lang] in sent[0]
+    assert UNFIT[lang] in reply and THREE[lang] in reply and approved.next() == ["confirm"]
+    assert W[lang]["hidden_number"] not in reply  # the first line said what became of the number
+    assert W[lang]["done"] in said(approved, YES[lang], lang) and NUMBER not in approved.session().answers
+    assert approved.session().answers["q_branches"]["values"] == {"branches": 3} and approved.plan()["blueprint"] != plan["blueprint"]
+
+
+@pytest.mark.parametrize("lang,text", [("en", "VAT number 123456789, we love the sea"), ("ar", "رقمنا الضريبي 123456789 ونحن نحب البحر")])
+def test_where_nothing_is_understood_beside_such_a_number_the_chat_says_so(approved, monkeypatch, lang, text):
+    reply = said(approved, text, lang)
+    assert UNFIT[lang] in reply and W[lang]["nothing"] in reply and approved.next() == PRACTICE
+    monkeypatch.setattr(apphost.Interviewer, "call_port", lambda *_: None)
+    reply = said(approved, text, lang)
+    assert UNFIT[lang] in reply and W[lang]["ai_down"] in reply and approved.next() == PRACTICE
+
+
 def test_a_commercial_registration_number_of_another_length_is_not_called_saved_either(judge):
     one = judge("eg")
     s = one.session()
     s.retries.pop("q_cr_number", None)
     s.current, s.state = "q_cr_number", "asking"
-    reply = one.say("123456")
-    assert W["en"]["number_unfit"].format(digits=10) in reply and "Saved" not in reply and one.next() != ["confirm"]
-    assert W["en"]["number_go_on"].format(reply=NONE["en"]) in reply
+    for number in ("123456", "1234-CD-56"):
+        reply = one.say(number)
+        assert W["en"]["number_unfit"].format(digits=10) in reply and "Saved" not in reply and one.next() != ["confirm"]
+        assert W["en"]["number_go_on"].format(reply=NONE["en"]) in reply
     assert W["en"]["done"] in one.say(NONE["en"]) and one.approve().status == 200
     s.retries.pop("q_cr_number", None)
     s.current, s.state = "q_cr_number", "asking"

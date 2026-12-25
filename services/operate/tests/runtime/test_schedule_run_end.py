@@ -10,7 +10,7 @@ import types
 import pytest
 
 from runtime import schedule as S
-from test_schedule import OWNER, call, digest_agent
+from test_schedule import OWNER, call, digest_agent, refused
 from test_schedule_edges import DONE, NOTE, OTHER, tick_on, told
 from test_schedule_kill import RICH, at_day, make, of, runs
 
@@ -284,7 +284,41 @@ def test_ctrl_c_stops_the_program_and_counts_against_no_agent(then, ctrl_c, capl
     assert how_it_failed(events) == [("run_failed", "interrupted")]
     assert s._fails == {} and s.period_held(OWNER, first.id) == 0 and s.period_spent(OWNER, first.id) > 0
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
-    assert at_day(s, clock, 1) == [], "the program is stopping: no further run starts"
+    refused("platform_unavailable", at_day, s, clock, 1)              # the program is stopping: no further run starts
+
+
+@pytest.mark.parametrize("when", ["in a later run", "while notices are sent", "in the last looks"])
+def test_the_drafts_of_finished_runs_that_a_stop_loses_are_in_the_audit(when):
+    s, clock, events, _, ks = make()
+    first, second = s.create(OWNER, **RICH), s.create(OTHER, **RICH)
+
+    def stop(*_):
+        s.announce_stop()
+        raise SystemExit
+
+    def agent(ctx):
+        digest_agent(ctx)
+        if when == "in a later run" and second.id in ctx.run_id:
+            stop()
+    if when == "while notices are sent":
+        s._send_notices = stop
+    if when == "in the last looks":
+        s._send_notices = lambda now: setattr(s, "_last_look", stop)
+    with pytest.raises(SystemExit):
+        at_day(s, clock, 0, agent)
+    lost = {e["subject"]: (e["data"]["code"], e["data"]["detail"], e["data"].get("withheld")) for e in of(events, "agent.run_failed")}
+    gone = ("run_failed", "interrupted", 1)
+    assert lost == {first.id: gone, second.id: gone[:2] + (None,) if when == "in a later run" else gone}
+    assert s._fails == {}
+
+
+def test_a_tick_after_a_stop_says_that_nothing_runs_any_more():
+    s, clock, events, _, _ = make()
+    s.create(OWNER, **RICH)
+    s.announce_stop()
+    with pytest.raises(S.ScheduleRefused) as no:
+        at_day(s, clock, 0)
+    assert (no.value.code, no.value.detail) == ("platform_unavailable", "stopping") and runs(events) == []
 
 
 INTERRUPTS = {"raise_signal": lambda: signal.raise_signal(signal.SIGINT),

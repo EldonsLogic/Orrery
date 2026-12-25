@@ -78,7 +78,9 @@ class PilotHost:
             start_at=int(self._clock()), run_cap=1, period_cap=MAX_SCHEDULES_PER_OWNER)     # no model: nothing is spent
 
     def stop(self, who: Principal, schedule_id: str) -> Schedule:
-        return self._scheduler.disable(who, schedule_id)
+        sch = self._scheduler.disable(who, schedule_id)
+        self._turns.pop(gateway_agent_id(sch.id), None)           # started again, it reads the list from the top
+        return sch
 
     def resume(self, who: Principal, schedule_id: str) -> Schedule:
         return self._scheduler.resume(who, schedule_id)
@@ -125,6 +127,9 @@ class PilotHost:
         except ScheduleRefused as exc:
             self._trouble = exc.code
             return []
+        except BaseException:                                     # a stop signal: none of its runs is handed over
+            self._sessions.clear()
+            raise
         self._trouble = None
         return [self._hand_over(rec) for rec in done]
 
@@ -230,8 +235,9 @@ class PilotHost:
             code = "platform_unavailable"
         try:
             self._emit({"type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
-                        "data": {"run_id": rec.run_id, "owner_id": session.owner, "on_behalf_of": session.owner,
-                                 "code": code, "detail": detail, "withheld": len(rec.drafts)},
+                        "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
+                                 "on_behalf_of": session.owner, "code": code, "detail": detail,
+                                 "withheld": len(rec.drafts)},    # its cost is in the scheduler's own record
                         "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
         except Exception:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)

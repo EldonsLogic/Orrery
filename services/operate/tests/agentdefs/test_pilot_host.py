@@ -7,11 +7,13 @@ from datetime import timedelta
 
 import pytest
 
+from agentdefs import load_definition
 from agentdefs.host import KIND, HostRefused
 from pilot_world import A, B, BOOKS_B, DAY, NOW, WHO, WHO_B, World, customer, invoice
 from runtime.schedule import Principal, ScheduleRefused
 
 WAIT = 10
+DAYS = load_definition()["rules"]["cooldown_days"]
 
 
 @pytest.fixture
@@ -430,6 +432,20 @@ def test_a_switch_that_cannot_be_read_counts_as_a_stop(world):
     assert said(last(world, sch)) == ("refused", "kill_switch_engaged", "unreachable", 0) and world.engine.asked == []
 
 
+@pytest.mark.parametrize("odd", [None, "no", 0, 1])
+def test_a_switch_that_turns_odd_mid_run_stops_the_run_at_its_next_step(world, odd):
+    """The scheduler's own look, on every step. The gate of the definition asks when a run opens and at each draft only,
+    so without this look the reads would go on until the first draft."""
+    sch = world.pilot()
+
+    def before(tenant, tool, args):
+        world.flags[("agent", f"ag_{sch.id}")] = odd
+    world.engine.before = before
+    world.host.tick()
+    assert said(last(world, sch)) == ("failed", "kill_switch_engaged", "unreachable", 0)
+    assert len(world.engine.asked) == 1 and items(world, sch) == []
+
+
 def test_a_permission_taken_back_mid_run_leaves_no_draft(world):
     sch = world.pilot()
     grant = world.grants[(A, f"ag_{sch.id}")]
@@ -525,6 +541,23 @@ def test_the_owner_stops_it_and_starts_it_again(world):
     assert last(world, sch)["drafts"] == 4
 
 
+def test_what_a_run_remembers_goes_when_its_agent_is_stopped_or_the_round_is_cut_off(world):
+    sch, other = world.pilot(), world.pilot(WHO_B)
+    world.host.tick()
+    assert len(world.host._turns) == 2
+    world.host.stop(WHO, sch.id)
+    assert set(world.host._turns) == {f"agent_{other.id}"}
+    world.later()
+
+    def stop_signal(ctx):
+        world.host._scheduler.announce_stop()
+        raise KeyboardInterrupt
+    world.host._work = stop_signal
+    with pytest.raises(KeyboardInterrupt):
+        world.host.tick()
+    assert world.host._sessions == {}
+
+
 # -- the person's right ----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("nth", [1, 2, 3])
 def test_a_right_taken_away_mid_run_ends_the_run_without_a_draft(world, nth):
@@ -554,6 +587,20 @@ def test_a_right_taken_away_after_the_last_read_leaves_no_draft(world, tool, whe
     assert "right" in last(world, sch)["text"] and last(world, b, WHO_B)["drafts"] == 1
     told = [e["data"] for e in world.events if (e["type"], e["tenant_id"]) == ("agent.run_failed", A)]
     assert [(t["code"], t["detail"], t["withheld"]) for t in told] == [("port_refused", "permission_denied", 4)]
+    assert told[0]["at"] == world.t and f"_{told[0]['slot']}" in told[0]["run_id"]
+
+
+def test_a_record_that_goes_away_before_the_drafts_are_kept_is_told_as_that(world):
+    sch, _ = world.pilot(), world.pilot(WHO_B)
+
+    def before(tenant, tool, args):
+        if tenant == B and tool == "customer.get":                         # A's run is over, its drafts still wait
+            world.engine.books[A][1][:] = [c for c in world.engine.books[A][1] if c["id"] != "c_102"]
+    world.engine.before = before
+    world.host.tick()
+    run = last(world, sch)
+    assert said(run) == ("failed", "port_refused", "record_gone", 0) and items(world, sch) == []
+    assert "deleted, or closed to you" in run["text"]
 
 
 def test_a_role_lost_after_the_last_read_leaves_no_draft_and_pauses_the_agent(world):
@@ -612,6 +659,17 @@ def test_two_agents_of_one_company_never_draft_one_invoice_twice(world):
     [t.join(WAIT) for t in threads]
     names = [d["invoice"] for d in world.host.drafts(WHO, first.id) + twin.drafts(colleague, second.id)]
     assert sorted(names) == ["INV/2026/00001", "INV/2026/00002", "INV/2026/00007", "INV/2026/00008"]
+
+
+@pytest.mark.parametrize("days, new", [(DAYS - 1, 0), (DAYS, 4)])
+def test_a_second_agent_of_the_company_waits_for_the_whole_cooldown(world, days, new):
+    colleague = Principal(A, "u_two", ("accountant",))
+    world.roles[(A, "u_two")] = ("accountant",)
+    world.pilot()
+    world.host.tick()
+    drafts = [dict(i) for i in world.inbox._items]
+    day = (NOW + timedelta(days=days)).date()                              # the agent's own look at the dates is left out
+    assert world.inbox.put(A, colleague.user_id, "sch_two", "srun_two", drafts, day, DAYS) == new
 
 
 # -- another company ---------------------------------------------------------------------------------------------------------

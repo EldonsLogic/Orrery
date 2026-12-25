@@ -14,6 +14,7 @@ _BY_TEXT = {
                      "grant_tool_outside_definition grant_tool_not_r0_read "
                      "grant_cap_above_definition grant_expiry grant_expiry_over_max tool_not_in_grant",
     "right_lost": "permission_denied",
+    "record_gone": "record_gone",
     "role_lost": "owner_permission_lost",
     "limit_day": "daily_cap_reached",
     "limit_run": "run_cap_reached run_cap_exceeded",

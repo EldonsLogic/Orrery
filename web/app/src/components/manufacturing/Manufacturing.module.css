@@ -60,6 +60,7 @@
   color: var(--color-text-muted);
   font-size: var(--text-small-size);
   line-height: var(--text-small-line);
+  overflow-wrap: anywhere;
 }
 
 :lang(ar) .muted {
@@ -133,6 +134,7 @@
   .phoneOnly {
     display: block;
     max-inline-size: var(--space-12);
+    overflow-wrap: break-word;
     white-space: normal;
     color: var(--color-text-muted);
     font-size: var(--text-caption-size);

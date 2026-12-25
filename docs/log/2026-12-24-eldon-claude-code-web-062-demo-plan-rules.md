@@ -136,3 +136,53 @@ RULES 42 PASS, nothing holds the merge. Two medium and six low points, and one l
 
 ### Next step
 Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Seventh round, amounts in words, after the second read by Claude Sonnet 5.6 at 73f76db7
+RULES 42 PASS, two low points. One case that was only named so far can be typed by anyone in the demo, so it is closed here.
+
+- **An amount is one number, in digits, in words or in both** (new `services/discovery/interview/number_words.py`). "One hundred and fifty thousand", "2.5 million", "two and a half million", «مية وخمسين ألف» and «مليون ونصف» are read whole. The AI's value counts only when it is the whole amount: 50,000 out of 150,000 is refused, also when the AI quotes the whole sentence. A wording with two readings ("one million five hundred", "50 to 60 thousand", "a few thousand") has no value, and the question comes back.
+- One reading for every check of a number against the text: the free text, the answer to one question (`grounded()`, which has the same mistake on `main`), the payment terms in days, the staff band and the place of a currency. The word lists of `free_text.py` are gone from there.
+- A product of more than 15 digits ("123456789012345 thousand") is asked again and not rounded.
+- A long run "100 000 000 ..." grew with the square: three turns of 60 facts on 4,000 characters took 27.07 s of processor time before and 0.08 s now.
+- Found on the way: "two and half a million" left "a million" to be read as 1,000,000. It is asked again now.
+
+### Checks of this round
+- Tests first: 115 of the 161 cases of the new test file (without the time tests) fail on 73f76db7, all pass here. 63 amounts in English and Arabic, each with its parts; 800 random amounts written out by a second piece of code, with every part of each as a quote.
+- Old and new code on 184,572 checks of the right value in everyday sentences: 6,971 newly accepted, 1 no longer (the old code found 1,000,000 there by multiplying "ten%، hundred thousand").
+- 48 rules taken out one at a time: each turns a test red. Seven had no test that noticed at first and got one; one condition added nothing and is gone.
+- The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Eighth round, something taken away, after the read by Claude Sonnet 5.6 at 72d0c31e
+RULES 42 PASS, one low point that an owner can say every day.
+
+- **An amount with something taken away is never the full amount** (`number_words.py`). «مليون إلا ربع» and "a million less a quarter" were read as 1,000,000; they are 750,000 now, also with the currency between («مليون ريال إلا ربع»). Everything else is asked again: "a million less 50 thousand", «مليون ناقص خمسين ألف», «2 مليون إلا ربع», "just under a million", "50,000 less discount".
+- A rule and an exception read as before: "less than 50,000", «أقل من 50000», "50,000 or less", «لا أحد يوافق على أكثر من 50000 إلا أنا», «إلا بموافقتي».
+- **A short word that the code does not know right behind a limit is asked again**: "1.5 mil", "1.5 MM", «1.5 م», "50 thou". "2 mln" and "3 mn" are millions. The known words and the codes of other currencies stand in one list each; `currency.py` uses the same codes.
+- Left as it is: "above 500 م. سالم" (a title after a number under a thousand) is asked again, because «م» may be a million there. After 50,000 it is a title.
+
+### Checks of this round
+- Tests first: 52 of the 96 new cases fail on 72d0c31e, all pass here. Among the other 44 are the wordings that must read as before.
+- 28 rules taken out one at a time: each turns a test red. Six had no test that noticed at first: five got one, one condition was replaced.
+- Old and new code on 16,265 texts, 8,686 of them everyday sentences about a limit: one everyday sentence is newly asked, the one named above.
+- The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Ninth round, a comma or "but" before what is taken away, after the read by Claude Sonnet 5.6 at 51640c43
+RULES 42 PASS, two low points.
+
+- "A million, less a quarter", "a million but a quarter" and «مليون، إلا ربع» were still read as 1,000,000. A word of taking away counts now also after a comma, a dash, a bracket, "and" or "but": 750,000 where that is sure, else the question comes back ("a million, less 50,000", "a million except a third", «مليون إلا الربع»).
+- An ordinary sentence behind the amount changes nothing: "but we also sell online", ", less goes to Sara", "but 3 branches ask me first", "but one manager can sign", "but 10% discounts go to Sara", "but a million goes to Sara", "less than 50,000".
+- "50,000 inc VAT" and "50,000 ex VAT" (also "inc.", "ex.", "exc") are understood again; an unknown short word still leads to a question.
+
+### Checks of this round
+- Tests first: 38 new cases fail on 51640c43, all pass here. 19 rules taken out one at a time: each turns a test red; four had no test that noticed at first and got one, and one condition that added nothing is gone.
+- The whole table of amounts and sentences of the last rounds, old and new code on 33,535 texts: what differs are the cases above, and "above 50,000, but a half day later", which is asked now because a fraction stands behind "but".
+- The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.

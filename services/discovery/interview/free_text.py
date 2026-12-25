@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
-from decimal import Decimal
 from functools import lru_cache
 from itertools import islice
 from typing import Any, Iterator, Optional
@@ -18,35 +17,13 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import (MAX_OWNER_TEXT, NO, RUN, _norm, clean_untrusted, detect_language, no_limit, number, number_copy, number_spans, over,
-                      parse_deterministic)
+from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated
+from .number_words import number_values, read
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
 MAX_PLACES = 20  # different spellings of one quote that are tried, however often the owner repeats the words
 
-_UNITS = {w: n for n, words in {
-    1: "one single واحد واحده", 2: "two اثنان اثنين اتنين", 3: "three ثلاثه ثلاث تلاته تلات",
-    4: "four اربعه اربع", 5: "five خمسه خمس", 6: "six سته ست", 7: "seven سبعه سبع", 8: "eight ثمانيه ثماني تمانيه تمن",
-    9: "nine تسعه تسع", 10: "ten عشره عشر", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen",
-    16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen"}.items() for w in words.split()}
-_TENS = {w: n for n, words in {
-    20: "twenty عشرين عشرون", 30: "thirty ثلاثين ثلاثون تلاتين", 40: "forty اربعين اربعون", 50: "fifty خمسين خمسون",
-    60: "sixty ستين ستون", 70: "seventy سبعين سبعون", 80: "eighty ثمانين ثمانون تمانين",
-    90: "ninety تسعين تسعون"}.items() for w in words.split()}
-MULTIPLIERS = {w: n for n, words in {
-    100: "hundred hundreds", 1000: "k thousand thousands الف الفا الاف تلاف", 10 ** 5: "lakh lakhs lac lacs", 10 ** 7: "crore crores",
-    10 ** 6: "m mn million millions مليون مليونا ملايين", 10 ** 9: "bn billion billions مليار مليارا"}.items() for w in words.split()}
-# A whole number in one word: the Arabic dual ("فرعين" is two branches) and the round hundreds and thousands.
-_WHOLE = {w: n for n, words in {
-    2: "فرعين فرعان مخزنين مخزنان مستودعين مستودعان يومين يومان", 100: "ميه مئه مائه", 200: "ميتين مئتين مئتان مائتين",
-    2000: "الفين الفان"}.items() for w in words.split()}
-# Payment terms are kept in days: a month is 30 and a week is 7.
-_PERIODS = {w: n for n, words in {30: "month months شهر شهور اشهر", 7: "week weeks اسبوع اسابيع"}.items() for w in words.split()}
-_ONE_PERIOD = {"month", "week", "شهر", "اسبوع"}
-_TWO_PERIODS = {"شهرين": 60, "شهران": 60, "اسبوعين": 14, "اسبوعان": 14}
-_TERMS = ("q_customer_terms", "q_supplier_terms")
-_TOKEN = re.compile(rf"{RUN}|[^\W\d_]+")
 _ASCII_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
 # A code on its own: every part holds a digit, but for one to three capitals in front ("CN 1234567", never "Call 055...").
 # Its letters may be of any alphabet: "1234-أب-56" is one too.
@@ -95,57 +72,6 @@ class TellResult:
     failed: bool = False                                # no usable reply: ask one question at a time
 
 
-def _words(text: str) -> list:
-    # "ة" and "ه" are typed interchangeably, and so are "ى" and "ي"
-    return _TOKEN.findall(number_copy(text).replace("ة", "ه").replace("ى", "ي"))
-
-
-def number_values(text: str) -> set:
-    """Every number the text states, in digits or words, but for one that can be read in two ways (`number`). A number followed
-    by "thousand" is only the product, so a value that lost its multiplier is never found. The product is exact ("1.1 million")."""
-    toks, out, i = _words(text), set(), 0
-    while i < len(toks):
-        t, bare = toks[i], toks[i][1:] if toks[i][:1] == "و" else ""
-        n, i = number(t), i + 1
-        if n is None:
-            n = _WHOLE.get(t, _WHOLE.get(bare))
-        if n is None and t in _TENS:
-            n = _TENS[t]
-            if i < len(toks) and t.isascii() and _UNITS.get(toks[i], 99) < 10:  # "twenty five"
-                n, i = n + _UNITS[toks[i]], i + 1
-        if n is None and (t in _UNITS or bare in _UNITS):
-            n = _UNITS.get(t, _UNITS.get(bare))
-            if i < len(toks) and toks[i][:1] == "و" and toks[i][1:] in _TENS:  # "خمسه واربعين"
-                n, i = n + _TENS[toks[i][1:]], i + 1
-        if n is None and bare in _TENS:
-            n = _TENS[bare]
-        if n is None:
-            continue
-        exact = Decimal(repr(n))
-        while i < len(toks) and toks[i] in MULTIPLIERS:
-            exact, i = exact * MULTIPLIERS[toks[i]], i + 1
-        out.add(float(exact))
-    return out
-
-
-def day_values(text: str) -> set:
-    """Every period the text states, in days. "2 months" is 60 and never 2."""
-    toks, out, rest = _words(text), set(), []
-    for t in toks:
-        if t in _TWO_PERIODS:
-            out.add(_TWO_PERIODS[t])
-        elif t in _PERIODS:
-            before = number_values(rest[-1]) if rest else set()
-            if before:
-                rest.pop()
-                out |= {n * _PERIODS[t] for n in before}
-            elif t in _ONE_PERIOD and not (rest and rest[-1][0].isdigit()):  # not "7,5 شهر"
-                out.add(_PERIODS[t])
-        else:
-            rest.append(t)
-    return out | number_values(", ".join(rest))
-
-
 def _within(part: str, whole: str) -> bool:
     """`part` is in `whole` on word boundaries, whatever the case, digits or punctuation. The Arabic "and" is written
     joined to the next word, so a part may start just after it."""
@@ -177,22 +103,21 @@ def _word_spans(text: str) -> tuple:
 
 def _places(quote: str, text: str) -> Iterator[tuple]:
     """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5",
-    and "50" is not in "50 thousand"."""
+    and neither "50" nor "fifty thousand" is in "one hundred and fifty thousand"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
-    have, typed, amount = [w for w, _, _ in spans], number_spans(text), bool(want and number_values(want[-1]))
+    have, whole = [w for w, _, _ in spans], read(text)[1]
 
     def cuts(at: int) -> bool:
-        """`at` is inside a typed number: after the start and before the end of the last one that starts before it."""
-        k = bisect_left(typed, (at,)) - 1
-        return k >= 0 and at < typed[k][1]
+        """`at` is inside a number: after the start and before the end of the last one that starts before it."""
+        k = bisect_left(whole, (at,)) - 1
+        return k >= 0 and at < whole[k].end
 
     for i in range(len(have) - len(want) + 1 if want else 0):
         if have[i] in (want[0], "و" + want[0]) and have[i + 1:i + len(want)] == want[1:]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
             start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            short = amount and i + len(want) < len(have) and have[i + len(want)] in MULTIPLIERS
-            if not (short or cuts(start) or cuts(end)):
+            if not (cuts(start) or cuts(end)):
                 yield start, end
 
 
@@ -277,10 +202,8 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     if q.type == "text":
         return all(_within(str(v), quote) and _within(str(v), text) for v in values.values())
     if q.type in ("integer", "number"):
-        have = day_values(quote) if q.id in _TERMS else number_values(quote)
-        if q.type == "number":  # a limit: "-5" is not 5. Before a count a dash may open a line ("-3 branches")
-            have -= no_limit(q, text)
-        return all(float(v) in have for v in values.values())
+        # in the quote and in the message: "fifty thousand and ten" of "fifty thousand and ten percent" is not one number
+        return {float(v) for v in values.values()} <= stated(q, quote) & stated(q, text)
     if q.id == "q_size_band":
         return _in_band(next(iter(values.values())), quote)
     read = parse_deterministic(q, quote)

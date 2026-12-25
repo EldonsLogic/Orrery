@@ -5,8 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from interview.extract import number_copy, number_spans
-from interview.free_text import MULTIPLIERS, number_values
+from interview.number_words import CURRENCY_CODES, number_copy, read
 from quote.pricebook import MARKET_CURRENCY
 
 # The usual spellings of a currency: names, then codes and signs. A name may belong to two ("riyal").
@@ -19,9 +18,7 @@ _NATIONS = {"SAR": "saudi ksa سعودي", "QAR": "qatari قطري", "AED": "emi
             "moroccan مغربي canadian كندي australian استرالي singapore turkish تركي"}
 # Names of more currencies, and codes. Beside the amount a code is also seen by its shape; elsewhere in the sentence only this list counts.
 _OTHER = set("""dinar دينار دنانير rupee روبيه lira ليره yuan يوان yen franc فرنك shekel شيكل rupiah baht ringgit peso krona krone rand
-    shilling birr naira cedi taka ruble rouble روبل forint فورنت zloty koruna hryvnia tenge manat buck quid دك usdt
-    kwd bhd omr jod iqd syp lbp yer ils irr sdg lyd tnd dzd mad djf etb kes ugx tzs ngn ghs zar inr pkr bdt lkr npr afn
-    cad cny jpy hkd sgd myr thb php idr vnd krw twd aud nzd chf sek nok dkk isk pln czk huf uah rub kzt azn brl mxn""".split())
+    shilling birr naira cedi taka ruble rouble روبل forint فورنت zloty koruna hryvnia tenge manat buck quid دك usdt""".split()) | CURRENCY_CODES
 # Short words that are no currency: titles, papers and forms of company, places and airports, units, time, then plain words in capitals.
 _ORDINARY = set("""ceo cfo coo cto cio cmo cso gm agm dgm md vp svp evp avp fm bm bdm pm am hod hr hrm it hq ho mr mrs ms dr vip pa
     vat cr crm trn wht hs po lpo lc pr rfq rfp boq sop kpi nda mou dn grn pos erp sku sms pdf csv tv pc ac cctv cif fob exw eta b2b b2c
@@ -86,17 +83,8 @@ def another(said: dict, own, value) -> bool:
 
 
 def _amounts(text: str, value) -> list:
-    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand". The K of "K.S.A." is none."""
-    tokens = sorted([*number_spans(text), *(m.span() for m in re.finditer(r"(?![^\W\d_]\.[^\W\d_])[^\W\d_]+", text))])
-    runs = []
-    for a, b in tokens:
-        if not (number_values(text[a:b]) or _forms(text[a:b]) & MULTIPLIERS.keys()):
-            continue
-        if runs and not text[runs[-1][1]:a].strip(" -"):
-            runs[-1][1] = b
-        else:
-            runs.append([a, b])
-    return [(a, b) for a, b in runs if float(value) in number_values(text[a:b])]
+    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand"."""
+    return [(p.start, p.end) for p in read(text)[1] if p.value == float(value)]
 
 
 def of_company(answers: dict):

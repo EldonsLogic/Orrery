@@ -2,7 +2,6 @@
 it and while it is down, in both languages. A limit with a fraction never leaves a looser one in the plan."""
 from __future__ import annotations
 
-import json
 import threading
 
 import pytest
@@ -328,6 +327,37 @@ def test_an_amount_said_before_the_country_is_checked_when_the_country_is_known(
     assert s.answers[LIMIT]["values"] == {LIMIT: 1000}  # nothing says yet that it is another one
     ai.on("We are in Dubai", [("q_country", {"country": "ae"}, "in Dubai")])
     assert apphost.LABELS["en"]["other_currency"].format(currency="AED") in say(talking, "We are in Dubai") and LIMIT not in s.answers
+
+
+# ---- an amount in words
+@pytest.mark.parametrize("country,text,quote,value,part,shown,other", [
+    ("ae", "Any order above one hundred and fifty thousand dirhams needs me", "above one hundred and fifty thousand", 150000, "fifty thousand", "150,000", "dollars"),
+    ("sa", "Any order above two and a half million riyals needs me", "two and a half million", 2500000, "half million", "2,500,000", "euros"),
+    ("qa", "Any order above 1.5 million riyals needs me", "1.5 million", 1500000, "1.5", "1,500,000", "dollars"),
+    ("eg", "أي طلب فوق مية وخمسين ألف جنيه يحتاج موافقتي", "فوق مية وخمسين ألف", 150000, "خمسين ألف", "150,000", "دولار"),
+    ("ae", "أي طلب فوق مئة وخمسون ألف درهم يحتاج موافقتي", "مئة وخمسون ألف", 150000, "وخمسون ألف", "150,000", "ريال")])
+def test_an_amount_in_words_is_listed_whole_or_asked_again(talking, ai, country, text, quote, value, part, shown, other):
+    lang = "ar" if "طلب" in text else "en"
+    own = next(w for w in ("dirhams", "riyals", "جنيه", "درهم") if w in text)
+    s, wrong = at(talking, LIMIT, country), {"fifty thousand": 50000, "half million": 500000, "1.5": 1.5, "خمسين ألف": 50000, "وخمسون ألف": 50000}[part]
+    for claimed, words in ((wrong, part), (wrong, quote), (wrong, text)):
+        ai.on(text, [(LIMIT, {LIMIT: claimed}, words)])
+        reply = say(talking, text, locale=lang)
+        assert LIMIT not in s.answers and s.current == LIMIT and shown not in reply, words
+        assert apphost.LABELS[lang]["left_out"] in reply and s.current == LIMIT  # the chat says so, and the question stands
+    ai.on(text.replace(own, other), [(LIMIT, {LIMIT: value}, quote)])
+    code = currency.MARKET_CURRENCY[country.upper()]
+    assert apphost.LABELS[lang]["other_currency"].format(currency=code) in say(talking, text.replace(own, other), locale=lang) and LIMIT not in s.answers
+    ai.on(text, [(LIMIT, {LIMIT: value}, quote)])
+    assert shown in say(talking, text, locale=lang) and s.answers[LIMIT]["values"] == {LIMIT: value} and s.answers[LIMIT]["status"] == "proposed"
+    say(talking, {"en": "yes", "ar": "نعم"}[lang], locale=lang)
+    assert s.answers[LIMIT]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("typed", ["one hundred and fifty thousand", "150 thousand", "مية وخمسين ألف", "12 ألفًا", "2 and a half million", "one hundred 5"])
+def test_without_the_ai_an_amount_in_words_is_asked_again(plain, typed):
+    s = at(plain, LIMIT)
+    assert apphost.LABELS["en"]["retry"] in say(plain, typed) and s.current == LIMIT and LIMIT not in s.answers
 
 
 # ---- a limit with a fraction

@@ -7,6 +7,8 @@ report in plain words, says yes to exactly that report, and the change path chec
 from __future__ import annotations
 
 from metrics import Principal
+from metrics.rights import with_rights
+from metrics.words import METRIC_NAMES
 
 from change import ChangeRefused, ChangeService
 from change.preview import esc_text
@@ -17,28 +19,27 @@ from toolapi.errors import load_catalog, render_message
 from .errors import ReportError
 from .filters import branch_of
 
-# Names of the platform's metrics in the preview; a metric without one is shown by its id. Arabic is UNREVIEWED.
-METRIC_NAMES = {
-    "sales.revenue": {"en": "Sales revenue", "ar": "إيرادات المبيعات"},
-    "sales.revenue_net": {"en": "Sales revenue before VAT", "ar": "إيرادات المبيعات قبل ضريبة القيمة المضافة"},
-    "sales.order_count": {"en": "Number of sales invoices issued", "ar": "عدد فواتير المبيعات الصادرة"},
-    "finance.receivables_outstanding": {"en": "Receivables outstanding", "ar": "المستحقات غير المحصّلة"},
-}
+# Words of the preview. Arabic is UNREVIEWED.
 _DISPLAYS = {"table": ("table", "جدول"), "kpi": ("key figure", "رقم رئيسي"), "line": ("line chart", "رسم خطي"),
              "bar": ("bar chart", "رسم أعمدة"), "pie": ("pie chart", "رسم دائري")}
 _KINDS = {"report": ("report", "تقرير"), "dashboard": ("dashboard", "لوحة متابعة")}
 _LINES = {
-    "en": ("Kind: {kind}", "Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}",
-           "The figures are for the whole company: the report has no filter and is not sent out by itself."),
-    "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}",
-           "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه."),
+    "en": ("Kind: {kind}", "Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}"),
+    "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}"),
 }
-
-
+_WHOLE = {
+    "en": "The figures are for the whole company: the report has no filter and is not sent out by itself.",
+    "ar": "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه.",
+}
 _ONE_BRANCH = {
     "en": "The figures are for the branch {branch} only. Records without a branch, or of a branch that is no longer in the setup, "
           "count only in the figure for the whole company. The report is not sent out by itself.",
     "ar": "الأرقام تخص فرع {branch} فقط. أما السجلات من دون فرع، أو لفرع لم يعد ضمن إعداد الشركة، فلا تُحتسب إلا في رقم الشركة كلها. ولا يُرسل التقرير من تلقاء نفسه.",
+}
+# The last line answers for an order that the router did not see as one: nothing is dropped in silence.
+_ONLY_THIS = {
+    "en": "Only this report is saved. Anything else in your message is not done.",
+    "ar": "يُحفظ هذا التقرير فقط. أي شيء آخر في رسالتك لا يُنفَّذ.",
 }
 
 
@@ -64,19 +65,23 @@ def _coded(fn, *args):
         raise ReportRefused(e.code, e.said) from None
 
 
-def _reader(principal) -> Principal:
-    """The verified chat caller as the metric layer knows a person: same tenant, user and roles, nothing added."""
-    return Principal(tenant_id=principal.tenant_id, user_id=principal.subject, role_ids=frozenset(principal.role_ids))
+def _reader(principal, blueprints) -> Principal:
+    """The verified chat caller with the rights the live setup gives them at this moment (`metrics/rights.py`)."""
+    person = Principal(tenant_id=principal.tenant_id, user_id=principal.subject, role_ids=frozenset(principal.role_ids))
+    try:
+        return with_rights(person, blueprints.current(person.tenant_id), chat=True)[0]
+    except Exception:  # noqa: BLE001  a setup that cannot be read gives nobody a right
+        raise ChangeRefused("change_unavailable") from None
 
 
 class ReportChecks:
     """`change.models.ReportPort` over the report builder."""
 
-    def __init__(self, builder):
-        self._builder = builder
+    def __init__(self, builder, blueprints):
+        self._builder, self._blueprints = builder, blueprints
 
     def check(self, principal, report: dict) -> None:
-        _coded(self._builder.check_save, _reader(principal), report)
+        _coded(self._builder.check_save, _reader(principal, self._blueprints), report)
 
     def describe(self, report: dict, names: dict, locale: str) -> tuple:
         lang, other, i = ("ar", "en", 1) if str(locale).lower().startswith("ar") else ("en", "ar", 0)
@@ -86,23 +91,23 @@ class ReportChecks:
         readers = [(names["roles"].get(r) or {}).get(lang) or r for r in report["visibleToRoles"]]
         parts = {"name": report["labels"][lang], "other": report["labels"][other], "metrics": sep.join(metrics),
                  "readers": sep.join(readers), "kind": _KINDS[report["kind"]][i]}
-        lines = _LINES[lang]
+        scope = _WHOLE[lang]
         if "filters" in report:  # a branch without a name is not described, so it is not put up for a yes
-            parts["branch"], lines = names["branches"][branch_of(report)][lang], (*lines[:-1], _ONE_BRANCH[lang])
-        return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in lines)
+            parts["branch"], scope = names["branches"][branch_of(report)][lang], _ONE_BRANCH[lang]
+        return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in (*_LINES[lang], scope, _ONLY_THIS[lang]))
 
 
 class ReportSavePort:
     """The chat's `ChangePort`: report requests go through the builder, the rest straight to the change service."""
 
-    def __init__(self, changes: ChangeService, builder):
-        self._changes, self._builder = changes, builder
+    def __init__(self, changes: ChangeService, builder, blueprints):
+        self._changes, self._builder, self._blueprints = changes, builder, blueprints
 
     def propose(self, principal, session_id: str, turn: str, decision, locale: str = "en", data: tuple = ()):
         if REPORT_REQUEST not in getattr(decision, "reasons", ()):
             return self._changes.propose(principal, session_id, turn, decision, locale, data)
         self._changes.check_report_turn(principal, decision)  # before a model call is paid for
-        report = _coded(self._builder.draft, _reader(principal), turn)
+        report = _coded(self._builder.draft, _reader(principal, self._blueprints), turn)
         return self._changes.propose_report(principal, session_id, report, decision, locale)
 
     def confirm(self, principal, session_id: str, decision, locale: str = "en"):
@@ -112,7 +117,8 @@ class ReportSavePort:
         self._changes.cancel(principal, session_id)
 
 
-def wire_report_save(builder, **change_service) -> ReportSavePort:
+def wire_report_save(builder, *, blueprints, **change_service) -> ReportSavePort:
     """`ChatService(change=wire_report_save(builder, blueprints=..., drafter=..., clock=..., allowed_roles=...))`.
     Saving stays off until the host adds `save_reports=True`, once the engine adapter takes such a report."""
-    return ReportSavePort(ChangeService(reports=ReportChecks(builder), **change_service), builder)
+    changes = ChangeService(blueprints=blueprints, reports=ReportChecks(builder, blueprints), **change_service)
+    return ReportSavePort(changes, builder, blueprints)

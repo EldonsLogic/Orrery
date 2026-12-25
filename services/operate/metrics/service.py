@@ -23,7 +23,8 @@ class Principal:
     tenant_id: str
     user_id: str
     role_ids: frozenset
-    reads: frozenset | None = None  # (role, record type) pairs from the live setup; only `rights.with_rights` sets it
+    # (role, record type) pairs from the live setup; only `rights.with_rights` sets it. None: no figure for this person.
+    reads: frozenset | None = None
 
 
 @dataclass(frozen=True)

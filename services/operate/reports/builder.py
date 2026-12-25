@@ -13,7 +13,6 @@ import re
 
 from metrics import MetricError, Principal
 from metrics.registry import MINOR_UNITS
-from metrics.rights import with_rights
 
 from .errors import ReportError
 from .filters import FIELD, branch_of, branches, narrowed
@@ -50,7 +49,7 @@ _SYMBOL_CURRENCIES = {
 
 class ReportBuilder:
     def __init__(self, metric_service, drafter, blueprint=None):
-        """`blueprint(tenant_id)`: the live setup, read for a report with a filter: its branches and who may know them.
+        """`blueprint(tenant_id)`: the live setup, read for the branches of a report with a filter.
         Without it no report is filtered: a draft, a save and a run with a filter are refused (RPT-009)."""
         self._svc = metric_service
         self._drafter = drafter
@@ -82,7 +81,7 @@ class ReportBuilder:
         self._permitted(p, report, allowed)
         if asked is not None:
             self._per_branch(p, report)
-            report = narrowed(report, asked, self._known_branches(p, report))
+            report = narrowed(report, asked, self._known_branches(p))
         report["provenance"] = dict(PROVENANCE)
         return report
 
@@ -213,20 +212,13 @@ class ReportBuilder:
         except Exception:  # one broken metric entry refuses every id alike, coded
             raise ReportError("RPT-007") from None
 
-    def _known_branches(self, p, report) -> dict:
-        """The branches of the live setup, only for a person with the right to every figure of the report: nobody else
-        learns a name, or that a branch exists (RPT-011). A run brings a person whose rights were asked
-        (`metrics/rights.py`); for a draft and a save they are asked here, so that no host can forget it."""
+    def _known_branches(self, p) -> dict:
+        """The branches of the live setup. Asked only after the right to every figure of the report (`_permitted`, `_branch`),
+        with a person whose setup was asked (`metrics/rights.py`): nobody else learns a name, or that a branch exists."""
         try:
-            setup = self._blueprint(p.tenant_id)
-            person = with_rights(p, setup, chat=True)[0] if p.reads is None else p
-            entitled = {m["ref"] for m in report["metrics"]} <= self._readable(person)
-            known = branches(setup) if entitled else {}
+            return branches(self._blueprint(p.tenant_id))
         except Exception:
             raise ReportError("RPT-007") from None
-        if not entitled:
-            raise ReportError("RPT-011")
-        return known
 
     def _branch(self, p, report, readable) -> str | None:
         """The branch a report of checked shape is limited to, or None. A figure `p` may not read refuses first, so a
@@ -238,7 +230,7 @@ class ReportBuilder:
             raise ReportError("RPT-004")
         self._per_branch(p, report)
         branch = branch_of(report)
-        if branch not in self._known_branches(p, report):
+        if branch not in self._known_branches(p):
             raise ReportError("RPT-012")
         return branch
 

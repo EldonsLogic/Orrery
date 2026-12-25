@@ -10,10 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "services/blueprint
 
 from evstream import Context, MemoryStore, build_event  # noqa: E402
 
-from metrics import MetricError, MetricService, Principal, default_registry  # noqa: E402
+from metric_people import reads_all  # noqa: E402
+from metrics import MetricError, MetricService, default_registry  # noqa: E402
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
 SAR = {"currency": "SAR"}
 C1 = {"customer_id": "C1"}
 REGISTERED = {"einvoice_status": "cleared", "document_id": "INV-1"}  # data.record.schema.json, document_issued

@@ -6,13 +6,14 @@ from dataclasses import replace
 
 import pytest
 
-from metrics import EventSnapshot, MetricError, MetricService, Principal, default_registry, registry
+from metric_people import reads_all
+from metrics import EventSnapshot, MetricError, MetricService, default_registry, registry
 from reports import ReportBuilder
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
-CLERK = Principal(tenant_id=T, user_id="u2", role_ids=frozenset({"warehouse"}))
-OTHER = Principal(tenant_id="t_two", user_id="u9", role_ids=frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
+CLERK = reads_all(T, "u2", "warehouse")
+OTHER = reads_all("t_two", "u9", "owner")
 METRICS = tuple(default_registry())
 PARAMS = {"period": "2026-11", "as_of": "2026-11-30", "currency": "SAR"}
 NOV = {"period": "2026-11", "currency": "SAR"}

@@ -33,3 +33,11 @@ Unknown.
 
 ## Next step
 Filters in a saved report, on a branch on top of this one.
+
+## After the review from the partner's side (4 Medium, 8 Low)
+- A person whose setup nobody asked gets no figure from the metric layer, and drafting or saving a report asks the live setup like every other way. Hidden fields are looked for in rows inside rows, to any depth.
+- Code writes a line with every computed figure on the person's screen, for a report and for `metric.query`. A line from code was chosen over a check of the model's text: the model has no part in it, and such a check misses a wrong month or name beside a right number.
+- The model is shown only the reports and metrics the caller's roles may ask for.
+- A shared report with a figure the person may not read answers as on the routes; a record of another company has no sentence; the tool tells the model to ask for a period that was not named.
+- Moved to the switch-on row (OPR-047): an audit event for the two chat tools, and the lines from code in the stored answer.
+- `main` came in through #1012; the OPR-047 row holds the changes of both sides.

@@ -13,11 +13,12 @@ sys.path.insert(0, str(ROOT / "services/blueprint/events"))
 
 from evstream import Context, EventError, MemoryStore, build_event  # noqa: E402
 
-from metrics import MetricError, MetricService, Principal, default_registry  # noqa: E402
+from metric_people import reads_all  # noqa: E402
+from metrics import MetricError, MetricService, default_registry  # noqa: E402
 from metrics.registry import parse_window  # noqa: E402
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
 CONTRACT = json.loads((ROOT / "services/blueprint/events/schemas/data.record.schema.json").read_text(encoding="utf-8"))[
     "$defs"]["document_issued"]["properties"]
 DATA = {"einvoice_status": "cleared", "document_id": "INV-1", "document_type": "invoice", "currency": "SAR",

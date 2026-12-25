@@ -352,9 +352,9 @@ class AgentLoop:
         err = map_tool_error(resp.error)
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
         told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
-        # The person reads the reason itself (of the port where it holds names, which are for the person only), and the
+        # The person reads the reason itself (of the report code where it holds names, which are for the person only), and the
         # model gets the catalog's sentence, so it need not guess one.
-        said = resp.said if "said" in err and both_languages(resp.said) else err.get("said")
+        said = resp.said if {"said", "domain"} <= set(err) and both_languages(resp.said) else err.get("said")
         yield self._tool_end(cid, name, args, "error", said, code=err["code"], **told)
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")

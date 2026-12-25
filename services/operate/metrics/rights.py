@@ -1,6 +1,6 @@
 """Which roles of a person give a right to a figure. One check for every way that shows figures: a report run from the
-chat (`reports/run.py`), the report and department routes (`readroutes/core.py`) and `metric.query`
-(`runtime/metric_tool.py`).
+chat (`reports/run.py`), a report drafted and saved there (`reports/save.py`), the report and department routes
+(`readroutes/core.py`) and `metric.query` (`runtime/metric_tool.py`).
 
 A role gives a right to a figure only if it covers the whole company, is named by the metric and may read every record
 type the figure counts (`MetricDef.records`). One role has to hold all of it: rights are never added up. Every figure
@@ -33,12 +33,10 @@ def with_rights(person, setup: dict, *, chat: bool = False) -> tuple:
 
 def giving_roles(metric, person) -> frozenset:
     """The roles of the person that give the right to this figure. A metric that names no record types gives none.
-    `reads` is None for a person whose setup was not asked: `MetricService` then goes by the roles of the metric alone,
-    so whoever shows a figure asks `with_rights` first."""
-    named = metric.roles & person.role_ids
-    if person.reads is None:
-        return named
-    return frozenset(r for r in named if metric.records and all((r, t) in person.reads for t in metric.records))
+    `reads` is None for a person whose setup nobody asked (`with_rights`): that person has no right to any figure."""
+    if person.reads is None or not metric.records:
+        return frozenset()
+    return frozenset(r for r in metric.roles & person.role_ids if all((r, t) in person.reads for t in metric.records))
 
 
 def opens(held: dict, readers) -> bool:
@@ -49,10 +47,17 @@ def opens(held: dict, readers) -> bool:
 
 
 def _hides(role: str, permission: dict, entities: dict) -> bool:
-    """A field of this record type, or of the rows inside it, is kept from the role (as `field_access` of the tool
-    generator reads the setup)."""
-    entity = entities[permission["entity"]]
-    rows = [entities[r["target"]] for r in entity.get("relations") or [] if r.get("kind") == "child_table"]
-    fields = [f for e in (entity, *rows) for f in e.get("fields") or []]
-    return bool(permission.get("hiddenFields")) or any(
-        f.get("visibleToRoles") and role not in f["visibleToRoles"] for f in fields)
+    """A field of this record type, of the rows inside it, or of rows inside those to any depth, is kept from the role."""
+    if permission.get("hiddenFields"):
+        return True
+    seen, ahead = set(), [permission["entity"]]
+    while ahead:
+        name = ahead.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        entity = entities[name]
+        if any(f.get("visibleToRoles") and role not in f["visibleToRoles"] for f in entity.get("fields") or []):
+            return True
+        ahead += [r["target"] for r in entity.get("relations") or [] if r.get("kind") == "child_table"]
+    return False

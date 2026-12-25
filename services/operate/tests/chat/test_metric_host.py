@@ -26,7 +26,7 @@ class Inner:
 
 
 class Model:
-    model_id, prompt_version = "fake-model", "p1"
+    model_id, prompt_version, answer = "fake-model", "p1", "October revenue was 999.99 EUR."
 
     def __init__(self):
         self.requests = []
@@ -35,7 +35,7 @@ class Model:
         self.requests.append(request)
         if len(self.requests) == 1:
             return ModelReply("", (ToolCall("c1", "metric.query", ARGS),), Usage(10, 5, 0, 1, "fake-model", "mid"))
-        return ModelReply("done", (), Usage(10, 5, 0, 1, "fake-model", "mid"))
+        return ModelReply(self.answer, (), Usage(10, 5, 0, 1, "fake-model", "mid"))
 
 
 def run(roles, live=None):
@@ -48,7 +48,7 @@ def run(roles, live=None):
     svc = ChatService(store=MemoryChatStore(), runtime_factory=factory, ids=ids, clock=clock)
     p = Principal(T, "u_1", roles, "tok1")
     s = svc.open_session(p)
-    list(svc.send(p, s.session_id, "msg-0000001", "revenue for November?"))
+    model.stream = list(svc.send(p, s.session_id, "msg-0000001", "revenue for November?"))
     spans = [x for run in traces._by_key.values() for x in run if x.kind == "tool"]
     model.trace = [(x.tool, x.outcome, x.error_code) for x in spans]
     return model
@@ -64,9 +64,21 @@ def test_permitted_role_gets_the_computed_value():
     assert [t[:2] for t in model.trace] == [("metric.query", "ok")]
 
 
+def told(model):
+    """What code put on the person's screen."""
+    return [json.loads(e["content"]).get("said") for e in model.stream if e["type"] == "TOOL_CALL_RESULT"]
+
+
+def test_the_person_reads_the_computed_figure_from_code_whatever_the_model_writes():
+    model = run(("accountant",))
+    assert "999.99" in json.dumps(model.stream)  # the model's words stay its own
+    assert told(model) == [{"en": "Sales revenue in 2026-11: SAR 115.01\nThe figures cover the whole company.",
+                            "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nتشمل الأرقام الشركة كلها."}]
+
+
 def test_non_permitted_role_never_gets_a_value():
     model = run(("warehouse_keeper",))
-    assert "115.01" not in seen(model)
+    assert "115.01" not in seen(model) and "115.01" not in json.dumps(model.stream)
 
 
 def test_sales_rep_gets_no_company_wide_value():

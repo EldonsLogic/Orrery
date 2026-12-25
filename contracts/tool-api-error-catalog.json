@@ -491,8 +491,8 @@
       "params": {},
       "message_key": "errors.domain.report_branch_not_clear",
       "messages": {
-        "en": "More than one branch fits that name. Say which one you mean.",
-        "ar": "أكثر من فرع يطابق هذا الاسم. حدد الفرع الذي تقصده."
+        "en": "It is not clear which branch is meant. Write the full name of the branch.",
+        "ar": "ليس واضحًا أي فرع تقصد. اكتب الاسم الكامل للفرع."
       },
       "review": "unreviewed",
       "owner_action": "fix_input"

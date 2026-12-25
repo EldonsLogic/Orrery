@@ -1,0 +1,24 @@
+# Only what the image needs, and never a secret, a database or a local build
+**
+!contracts/**
+!services/**
+!components/compliance/**
+!docs/brand/**
+!web/**
+**/.env
+**/.env.*
+**/*.sqlite*
+**/*.pem
+**/*.key
+**/__pycache__
+**/node_modules
+**/.next
+**/.vercel
+**/tests
+# The test phone seals its secret with this one helper (demo_identity.py).
+!services/control-plane/tests/identity/mfa_helpers.py
+**/*.test.*
+# The list of screens that axe.test.tsx checks; it needs that test.
+web/app/src/ui/axe.screens.tsx
+web/app/out
+web/marketing/out

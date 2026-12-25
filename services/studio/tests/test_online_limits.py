@@ -317,7 +317,7 @@ def test_an_outage_of_the_provider_does_not_take_the_demo_down(host, capsys, err
     host.says = getattr(host, error)
     assert online.create_app()
     said = events(capsys)
-    assert {"event": "ai_unchecked", "type": error}.items() <= said[0].items() and [x["event"] for x in said[1:]] == ["started"] and said[1]["ai"] is True
+    assert {"event": "ai_unchecked", "type": error}.items() <= said[0].items() and [x["event"] for x in said[1:]] == ["rehearsed", "started"] and said[2]["ai"] is True
     assert "sk-" not in json.dumps(said)
 
 

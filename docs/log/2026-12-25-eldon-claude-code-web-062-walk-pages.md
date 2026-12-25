@@ -45,3 +45,9 @@ WEB-062: F1, F3, F8, F9, F18, F19 and F23 are not page changes of this branch.
 - A staff sample's role and test paths are its own; its made-up need code is not shown. The component's own identifiers stay.
 - Older lines above that this replaces: "24 actions" and the note that `tool_list.py` was outside this branch.
 - While a judge's own company is being made, a reading is asked again for up to 180 seconds and the line above the page says the company is being prepared (`demo/patient.ts`; needs the service branch `web-062-ten-judges` to send `error.making`).
+
+## The second review of #1083, and #1067 taken in at `3db4a737`
+- `patientFetch`: #1067's ceiling and one-minute cap with the wait for a company, two clocks, the spread only lengthens a wait.
+- Home stops reading when it is left; a reading through the question port has its whole limit for each try.
+- A busy answer after a lost one no longer says nothing was deleted (`demo.restart.busyAfterLost`).
+- `main` came in with #1067. The export page follows `main`: the "coming later" and "files are for Qatar and Egypt" words are gone, with their two test lines.

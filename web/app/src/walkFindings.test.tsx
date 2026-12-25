@@ -38,6 +38,9 @@ import { Providers } from './components/Providers';
 import { DemoSignIn } from './demo/DemoSignIn';
 import { DemoNotice } from './demo/DemoArea';
 import { patientFetch } from './demo/patient';
+import { HomeView } from './components/shell/HomeView';
+import { SessionProvider } from './components/shell/SessionProvider';
+import { askDemo } from './components/practice/AskPort';
 import { PracticeState } from './home/PracticeState';
 import { ToolList } from './practice-tools/ToolList';
 
@@ -69,6 +72,8 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = '';
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -382,5 +387,37 @@ describe('a company that is still being made', () => {
     expect(host.querySelector('[role="status"]')!.textContent).toContain(messages[l].demo.making);
     await act(async () => { left.abort(); await read; });
     expect(host.querySelector('[role="status"]')!.textContent).not.toContain(messages[l].demo.making);
+  });
+});
+
+describe('waiting for a company, page by page', () => {
+  const making = () => new Response(JSON.stringify({ error: { code: 'busy', making: true } }), { status: 429, headers: { 'Retry-After': '10' } });
+  const session = { status: 'ready' as const, displayName: '', claims: { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 }, memberships: [] };
+
+  it('Home stops asking when it is left', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked = vi.fn(async () => making());
+    vi.stubGlobal('fetch', asked);
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(inIntl(<SessionProvider initial={session}><HomeView /></SessionProvider>, 'en')));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(asked).toHaveBeenCalledTimes(1);
+    await act(async () => root!.render(inIntl(<p />, 'en')));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(asked).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+  it('a reading through the question port, as the reminders are, waits past its limit of one try', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let asked = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => (asked++ < 9 ? making() : new Response('{}'))));
+    const read = askDemo('/v1/demo/reminders', (v): v is object => typeof v === 'object');
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect((await read).kind).toBe('ready');
+    vi.useRealTimers();
   });
 });

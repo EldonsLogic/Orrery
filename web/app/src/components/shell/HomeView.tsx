@@ -21,12 +21,10 @@ export function HomeView({ port = fixtureHomePort }: { port?: HomePort }) {
 
   useEffect(() => {
     if (!claims) return;
-    let live = true;
+    const left = new AbortController();
     setData(undefined);
-    port.overview(claims).then((o) => live && setData(o), () => live && setData(null));
-    return () => {
-      live = false;
-    };
+    port.overview(claims, left.signal).then((o) => !left.signal.aborted && setData(o), () => !left.signal.aborted && setData(null));
+    return () => left.abort();
   }, [claims, port]);
 
   if (session.status !== 'ready') return null;

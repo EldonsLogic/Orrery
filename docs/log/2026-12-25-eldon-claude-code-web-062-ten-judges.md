@@ -46,3 +46,6 @@ The real host. Typed questions to the real AI.
 
 ## Next step
 WEB-062: the review at 629973544 passed (RULES 42 PASS; its one Low, a test that failed when run alone, is fixed). #1091 is merged into this branch at 55a82db4: the check of a plan has one name, `plan_errors`, and reads the whole plan in a decision. The page's own line for `"making": true` is part of #1083, so both go to the host together.
+
+## The demo branch, later the same day
+WEB-062: `web-062-online-service` took in #1093 joined with #1091, #1067, #1068, #1069 and #1083 (49b68547e). The recorded answer of "Ask your practice company" in the web tests is written again from the service: an invoice paid in part now says so there too. Next: the second walk through the whole demo as a judge, in both languages; first the list of faults, then the fixes.

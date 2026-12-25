@@ -20,6 +20,8 @@ Two heads in one GitHub job, one after the other, twice, on three machines (run 
 
 ## Numbers
 Ten judges, last company there after, before and after, same machine, same job (runs 51781980242 and 51784855454): Intel 8573C 18.6 to 21.0 s, now 10.1 to 13.3; EPYC 9V74 16.1 to 18.4, now 6.7 to 10.0; EPYC 9V45 9.5 to 14.9, now 5.0 to 5.2. Slowest approval of the plan: 4.0 to 13.1 s, now 1.1 to 4.2. The table in `services/studio/README.md` has fifteen and twenty.
+The image job of 715a0af5d (run 51787533910) got an EPYC 7763, the slowest processor GitHub gave, one run each: ten in one room, last company after 11.5 s, slowest approval 2.8; ten at ten addresses, 14.6 and 3.4.
+The merge of #1081 at e6a1e76b: 527 of 528 touched tests passed. The red one compared real time with a limit and failed on a busy machine (a company that takes 2 s turns it red every time); the rule now has a test with its own clock.
 
 ## Decisions
 - Nothing is shared between judges. What is remembered across spaces is a digest that a contract schema accepted, never a plan or a word of it. A memory by the content of the plan was left out: all judges of the load run tell the same story, so it would only have made the test look fast.
@@ -39,7 +41,7 @@ Cross-lane: approved by partner (chat, 2026-12-25 09:41Z, posted on PR #950), fo
 Unknown. No AI call; the load runs talk to a stand-in.
 
 ## Not checked
-The new code on an EPYC 7763, the slowest processor GitHub gave before (22 to 29 s then). The real host. Typed questions to the real AI.
+The real host. Typed questions to the real AI.
 
 ## Next step
 WEB-062: the review of the whole difference of #1093 since 7a97d13c7, then the demo branch takes it. The page's own line for `"making": true` is part of #1083.

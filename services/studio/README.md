@@ -210,7 +210,7 @@ Ten judges behind one address, all at the same time, on the real host and before
 | 15 at three addresses | 8 | 10.3 to 20.1 s | 2.4 to 5.9 s |
 | 20 at four addresses | 8 | 14.2 to 25.4 s | 3.5 to 11.3 s |
 
-The slowest processor seen there, an AMD EPYC 7763, was not among them: with the version before, the last look took up to 31 seconds on it and one judge was turned away as busy. More than 14 chat messages at one moment from one address are too many: six are read, eight wait, and the next judge is asked one question at a time (`LINE_ADDRESS` in `pace.py`). With ten judges nobody meets that. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
+The slowest processor seen there, an AMD EPYC 7763, had one run of each: the last of ten had their company after 11.5 seconds behind one address and after 14.6 at ten addresses. With the version before, that look took up to 31 seconds on it and one judge was turned away as busy. More than 14 chat messages at one moment from one address are too many: six are read, eight wait, and the next judge is asked one question at a time (`LINE_ADDRESS` in `pace.py`). With ten judges nobody meets that. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
 
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the judge and the step at which they could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 

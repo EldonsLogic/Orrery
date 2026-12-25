@@ -539,7 +539,19 @@ def test_companies_made_ahead_let_the_approvals_of_the_room_go_first(jobs, built
         assert b.say("hello")
     all_done(making)
     assert len(built) == 1
-    assert b.app._making._takes < 1.9  # what was waited for others is not taken for the time a company needs
+
+
+def test_what_was_waited_for_approvals_is_not_taken_for_the_time_a_company_needs():
+    now, asked = [100.0], []
+    line = online_practice.Ahead(clock=lambda: now[0])
+    line._takes = 3.0
+
+    def quiet(seconds):
+        asked.append(seconds)
+        now[0] += 7
+    with line.mine("a", quiet):
+        now[0] += 1
+    assert asked == [online_practice.YIELDS] and line._takes == 2.0  # half of what it was, half of the one second
 
 
 def test_companies_made_ahead_do_not_wait_for_approvals_without_end(jobs, built, monkeypatch):

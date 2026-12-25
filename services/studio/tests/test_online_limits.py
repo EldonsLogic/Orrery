@@ -487,6 +487,7 @@ def test_what_the_provider_refused_unread_costs_nothing_and_a_founder_hears_of_i
     b = Browser(app).sign_in()
     b.say(LONG)
     assert ai.calls and (app.store.spent() > 0) == charged and heard == told
+    assert app.store._db.execute("SELECT COUNT(*) FROM spend WHERE settled = 0").fetchone() == (0,)  # nobody waits for money that is gone
     assert set(told) <= set(json.loads((online.Path(online.__file__).parent / "online_labels.json").read_text(encoding="utf-8"))["alert"])
     assert "did not take" not in capsys.readouterr().err
 
@@ -585,7 +586,9 @@ def test_after_the_longest_wait_the_interview_goes_on_one_question_at_a_time(mak
     b = Browser(app).sign_in()
     for _ in range(4):
         app.store.hold(app.store.open_space("before")[0], 240_000, app._today("203.0.113.9"))
+    began = time.monotonic()
     assert one_by_one(b.send(STORY)) and not ai.calls and heard == []  # a crowd is no used-up share
+    assert time.monotonic() - began < 5
 
 
 def test_a_judge_who_leaves_while_waiting_gives_the_place_free_and_can_send_again(make):
@@ -624,6 +627,8 @@ def test_a_judge_who_waits_can_still_sign_out(make):
     until = time.monotonic() + 10
     while not any(w.waits for w in app.spaces._line._line) and time.monotonic() < until:
         time.sleep(0.02)
+    began = time.monotonic()
+    assert busy(b.call("GET", "/v1/discovery/draft")) and time.monotonic() - began < 2  # a page of theirs keeps no place while it can't answer
     began = time.monotonic()
     assert b.call("POST", "/v1/demo/sign-out", {}).status == 200 and time.monotonic() - began < 2
     t.join(5)
@@ -763,13 +768,14 @@ def test_a_message_that_is_still_arriving_holds_no_place_of_the_ai(make, monkeyp
 def test_the_bodies_of_one_address_that_are_still_arriving_never_take_every_thread(make):
     app = make()
     waiting, threads = [], []
+    judge = Browser(app).sign_in()
     for _ in range(pace.ARRIVING):
-        body = Slow()
-        threads.append(threading.Thread(target=Browser(app).call, args=("POST", "/v1/demo/sign-in", b""), kwargs={"CONTENT_LENGTH": "2", "wsgi.input": body}))
+        b, body = Browser(app).sign_in(), Slow()
+        threads.append(threading.Thread(target=b.call, args=("POST", "/v1/discovery/try", b""), kwargs={"CONTENT_LENGTH": "2", "wsgi.input": body}))
         threads[-1].start()
         assert body.reading.wait(10)
         waiting.append(body)
-    assert busy(Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}))
+    assert busy(judge.call("POST", "/v1/discovery/try", {}))
     assert Browser(app, "203.0.113.10").sign_in()
     for body in waiting:
         body.go.set()
@@ -777,6 +783,42 @@ def test_the_bodies_of_one_address_that_are_still_arriving_never_take_every_thre
         t.join(10)
     assert Browser(app).sign_in() and not app.pace._inside
     assert 16 <= pace.ARRIVING <= 24  # a room of judges sends at one moment; the other threads stay free
+
+
+def test_somebody_without_the_passcode_holds_up_only_the_sign_in_of_their_network(make):
+    app = make(Provider())
+    judge, go, threads = Browser(app).sign_in(), [], []
+    for _ in range(pace.SIGNING_IN):
+        body = Slow()
+        threads.append(threading.Thread(target=Browser(app).call, args=("POST", "/v1/demo/sign-in", b""), kwargs={"CONTENT_LENGTH": "2", "wsgi.input": body}))
+        threads[-1].start()
+        assert body.reading.wait(10)
+        go.append(body)
+    assert busy(Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}))
+    assert "Al Noor" in judge.say(STORY)
+    for body in go:
+        body.go.set()
+    for t in threads:
+        t.join(10)
+    assert Browser(app).sign_in() and not app.pace._inside
+
+
+def test_slow_bodies_of_two_addresses_leave_the_pages_of_the_others_open(make):
+    """R2 of the second look: 12 slow short requests held all the places of the pages."""
+    app = make(Provider())
+    judge, go, threads = Browser(app, "203.0.113.30").sign_in(), [], []
+    for i in range(12):
+        b, body = Browser(app, f"203.0.113.{10 + i % 2}").sign_in(), Slow()
+        threads.append(threading.Thread(target=b.call, args=("POST", "/v1/discovery/try", b""), kwargs={"CONTENT_LENGTH": "2", "wsgi.input": body}))
+        threads[-1].start()
+        assert body.reading.wait(10)
+        go.append(body)
+    assert judge.call("GET", "/v1/demo/conversation").status == 200
+    for body in go:
+        body.go.set()
+    for t in threads:
+        t.join(10)
+    assert not app.pace._inside
 
 
 def test_a_message_that_is_too_long_is_refused_before_it_is_read(make):

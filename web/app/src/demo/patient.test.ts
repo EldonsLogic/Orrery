@@ -70,10 +70,16 @@ describe('a busy service', () => {
     await vi.advanceTimersByTimeAsync(300);
     expect((await read).status).toBe(200);
   });
-  it('the next steps: within the time that a call of the chat may take', async () => {
-    answers = [busy];
+  it('the next steps: also for the whole half minute, and a service that hangs is given up after its own time', async () => {
+    answers = [...BUSY_GAPS.map(() => busy), () => new Response('{"steps":["plan"]}')];
+    expect(BUSY_GAPS.reduce((a, b) => a + b)).toBeGreaterThan(WAIT_MS);
     await after(demoNext());
-    expect(fetch).toHaveBeenCalledTimes(1 + BUSY_GAPS.filter((_, i) => BUSY_GAPS.slice(0, i + 1).reduce((a, b) => a + b) < WAIT_MS).length);
+    expect(fetch).toHaveBeenCalledTimes(BUSY_GAPS.length + 1);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal('fetch', vi.fn((_: string, init: RequestInit) => new Promise((_done, stop) => init.signal!.addEventListener('abort', () => stop(new Error('aborted'))))));
+    const hangs = demoNext();
+    await vi.advanceTimersByTimeAsync(WAIT_MS + 1);
+    expect(await hangs).toEqual([]);
   });
   it('gives the first answer that is no such refusal', async () => {
     for (const refusals of [1, 2, 3]) {

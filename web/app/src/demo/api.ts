@@ -2,17 +2,20 @@
 // session cookie and no script can read it. Every failure is an answer the screen can show.
 import { patientFetch } from './patient';
 
-/** A service that hangs is given up after this long, so that the page can say so. Here the repeats of a busy one are included;
- * `company.ts` starts the time again for each. */
+/** A service that hangs is given up after this long, so that the page can say so. Each try and each wait of a busy one has this time. */
 export const WAIT_MS = 20_000;
 
 const call = async (path: string, { signal, ...init }: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
   const limit = new AbortController();
   const stop = () => limit.abort();
   signal?.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, WAIT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const startAgain = () => {
+    clearTimeout(timer);
+    timer = setTimeout(stop, WAIT_MS);
+  };
   try {
-    const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal });
+    const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal }, startAgain);
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
   } finally {
     clearTimeout(timer);
@@ -81,13 +84,13 @@ export async function demoSignIn(passcode: string): Promise<SignInError | null> 
 }
 
 /** `restart` deletes this visitor's answers; `sign-out` also ends the session, so that nobody opens them again.
- * A 401 on `sign-out` means that the session is already gone, so it counts as done. */
-export async function demoLeave(how: 'restart' | 'sign-out'): Promise<boolean> {
+ * A 401 means that the session is already gone or the demo has ended: nothing is left to do, and the next page is the sign-in. */
+export async function demoLeave(how: 'restart' | 'sign-out'): Promise<'done' | 'signed_out' | 'failed'> {
   try {
     const { status } = await post(how, {});
-    return status === 200 || (how === 'sign-out' && status === 401);
+    return status === 200 ? 'done' : status === 401 ? 'signed_out' : 'failed';
   } catch {
-    return false;
+    return 'failed';
   }
 }
 

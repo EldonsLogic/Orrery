@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // WEB-062: a page keeps its own title after a full load, and has its main heading before there is anything to show.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -15,11 +15,13 @@ vi.mock('next/navigation', () => ({ usePathname: () => path.now }));
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
+beforeEach(() => vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1'));
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   document.head.innerHTML = '';
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 async function mount(ui: React.ReactNode, locale: 'ar' | 'en') {
   host = document.createElement('div');
@@ -31,6 +33,16 @@ async function mount(ui: React.ReactNode, locale: 'ar' | 'en') {
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
 
 describe('page title', () => {
+  it('names no page of the demo in any other build, where these addresses are not found', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    for (const [url, title] of [...['/practice/', '/approvals/', '/reminders/', '/ask/', '/accountant/', '/tools/', '/search/', '/notifications/', '/documents/', '/files/', '/connections/', '/memory/'].map((u) => [u, null] as const), ['/console/controls/', messages.en.pwa.pageTitle.console], ['/settings/users/', messages.en.settingsUsers.title], ['/home/', messages.en.pwa.pageTitle.home]] as const) {
+      path.now = url;
+      await mount(<RouteTitle />, 'en');
+      expect(document.title, url).toBe(composeTitle(title, messages.en.pwa.name));
+      act(() => root!.unmount());
+      root = null;
+    }
+  });
   it.each([['/approval/', 'approval'], ['/blueprint/', 'blueprint']] as const)('stays on %s when the document puts the default one back', async (url, route) => {
     for (const locale of ['en', 'ar'] as const) {
       path.now = url;

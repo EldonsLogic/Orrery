@@ -700,8 +700,8 @@ class App(Answers):
         sid = self._sid(env)
         if sid is None:
             raise Refused(401, "signed_out")
-        if path in WAIT_FOR_AI:  # its place is rare, so it is taken when the whole message is here
-            env["wsgi.input"] = BytesIO(self._body(env, WAIT_FOR_AI[path]))
+        if method == "POST":  # places are few, so one is taken when the whole request is here
+            env["wsgi.input"] = BytesIO(self._body(env, WAIT_FOR_AI.get(path, OBJECT_BYTES)))
         try:
             with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI), \
                     _asked_from(self._today(self._source(env)), _left(env) if path == "/v1/agent/stream" else None):
@@ -734,7 +734,7 @@ class App(Answers):
             cut.daemon = True
             cut.start()
         try:
-            with self.pace.arriving(self._source(env)):
+            with self.pace.arriving(self._source(env), env.get("PATH_INFO") != "/v1/demo/sign-in"):
                 raw = env["wsgi.input"].read(int(length))
         except Busy:
             raise Refused(429, "busy", 2) from None

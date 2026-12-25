@@ -54,21 +54,25 @@ export function DemoNotice() {
   const t = useTranslations('demo');
   const [step, setStep] = useState<'closed' | 'ask' | 'busy' | 'error'>('closed');
   const [what, setWhat] = useState<'restart' | 'signOut'>('restart');
-  const keep = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null), restart = useRef<HTMLButtonElement>(null), signOut = useRef<HTMLButtonElement>(null);
+  const kept = useRef(false); // the question was closed with "Keep them": the focus goes back to the button that opened it
   useEffect(() => {
     if (step === 'ask') keep.current?.focus();
-  }, [step]);
+    if (step === 'closed' && kept.current) (what === 'restart' ? restart : signOut).current?.focus();
+    kept.current = false;
+  }, [step, what]);
   const ask = (next: typeof what) => {
     setWhat(next);
     setStep('ask');
   };
   const leave = async () => {
     setStep('busy');
-    if (!(await demoLeave(what === 'restart' ? 'restart' : 'sign-out'))) setStep('error');
+    const left = await demoLeave(what === 'restart' ? 'restart' : 'sign-out');
+    if (left === 'failed') setStep('error');
     else {
       forgetVisit();
       tellOtherTabs();
-      window.location.assign(what === 'restart' ? '/chat/' : '/demo/');
+      window.location.assign(what === 'restart' && left === 'done' ? '/chat/' : '/demo/');
     }
   };
   return (
@@ -86,10 +90,10 @@ export function DemoNotice() {
         </details>
         {step === 'closed' ? (
           <div className={styles.actions}>
-            <Button variant="secondary" size="sm" onClick={() => ask('restart')}>
+            <Button ref={restart} variant="secondary" size="sm" onClick={() => ask('restart')}>
               {t('restart.open')}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => ask('signOut')}>
+            <Button ref={signOut} variant="ghost" size="sm" onClick={() => ask('signOut')}>
               {t('signOut.open')}
             </Button>
           </div>
@@ -101,7 +105,10 @@ export function DemoNotice() {
             <Button variant="danger" size="sm" loading={step === 'busy'} onClick={() => void leave()}>
               {t(`${what}.yes`)}
             </Button>
-            <Button ref={keep} variant="secondary" size="sm" disabled={step === 'busy'} onClick={() => setStep('closed')}>
+            <Button ref={keep} variant="secondary" size="sm" disabled={step === 'busy'} onClick={() => {
+              kept.current = true;
+              setStep('closed');
+            }}>
               {t('restart.no')}
             </Button>
           </div>

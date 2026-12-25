@@ -16,6 +16,7 @@ import { Icon } from '../../ui';
 import select from '../../ui/Select.module.css';
 import { Providers } from '../Providers';
 import { RequestDetail } from './RequestDetail';
+import { useRequestName } from './requestName';
 import { ReviewActions } from './ReviewActions';
 import { FactoryScreen } from './FactoryScreen';
 
@@ -52,6 +53,23 @@ describe('component factory screens', () => {
     expect(ready).toContain('Customers with evidence: 3, needed: 2');
   });
 
+  it('cuts the name in a draft and shows its direction signs as text', () => {
+    const own: FactoryReviewPort = { ...fixturePort, sample: undefined as never }, r = rec('CR-0a1b2c3d4e5f6071');
+    const named = { ...r, draft: { ...r.draft, manifest: { ...r.draft!.manifest, name: { en: `a\u202eb${'c'.repeat(200)}`, ar: 'اسم' } } } } as unknown as ComponentRequestRecord;
+    const Name = () => <i>{useRequestName(own)(named)}</i>;
+    const said = wrap(<Name />).match(/<i>(.*?)<\/i>/)![1]!;
+    expect(said).toMatch(/^a&lt;U\+202E&gt;bc+/);
+    expect(said).not.toContain('c'.repeat(81));
+    expect(wrap(<Name />, 'ar')).toContain('<i>اسم</i>');
+  });
+  it('calls a tenant a customer in the history, in both languages', () => {
+    const r = { ...rec('CR-0a1b2c3d4e5f6071'), history: [{ seq: 1, at: 'x', actor: 'a', actor_kind: 'human', event: 'e', from: null, to: 'x', code: null, detail: { tenant: 'a1f3', tenants: 2, reason: 'r' } }] } as unknown as ComponentRequestRecord;
+    for (const l of ['en', 'ar'] as const) {
+      const lines = [...detail(r, l).matchAll(/class="[^"]*detailLine[^"]*">(.*?)<\/div>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''));
+      const said = messages[l].console.factory.history.detail;
+      expect(lines).toEqual([`${said.tenant}: a1f3`, `${said.tenants}: 2`, 'reason: r']);
+    }
+  });
   it('renders hostile text as plain text: no live markup, no raw bidi controls', () => {
     const out = detail(rec('CR-1b2c3d4e5f607182'));
     expect(out).not.toContain('<script');

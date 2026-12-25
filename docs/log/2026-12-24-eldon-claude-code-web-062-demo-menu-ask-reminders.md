@@ -180,3 +180,10 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - Money that is spent is no reason to wait: the interview goes on at once, one question at a time. What a stopped service had set aside counts as spent.
 - A judge who closes the page, presses stop or signs out leaves the line; the space is made again from what was stored before the message.
 - Each rule of the review and of the line was broken once in a copy of the repo, and a named test went red for each. The share by who opened the space and a passcode with few different characters had no test of their own before and have one now.
+- From the second look of the security review: a slow body of any request holds no place of the pages, and slow sign-ins of somebody without the passcode hold up only the sign-in of their own network.
+
+## 2026-12-25, the first review of the three draft pull requests (#1061, #1067, #1068)
+- "No real system has been built." stands above every page of the practice company, once.
+- The demo's pages have names in the tab only in the build of the demo.
+- Start again on a session that is gone leads to the sign-in page; "Keep them" gives the focus back; a busy service is asked for the whole half minute.
+- The staff history says customer; the test email's sentence is whole without a name.

@@ -312,7 +312,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
                 </>
               ) : null}
               {e.code ? <> {reasonText(e.code)}</> : null}
-              {detailLines(e.detail).map((l, i) => (
+              {detailLines(e.detail, (k) => (t.has(`history.detail.${k}`) ? t(`history.detail.${k}`) : undefined)).map((l, i) => (
                 <div key={i} data-code className={styles.detailLine}>
                   <P v={l} max={260} />
                 </div>

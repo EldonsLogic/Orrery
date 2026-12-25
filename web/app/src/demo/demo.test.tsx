@@ -85,7 +85,7 @@ describe('answers of the service', () => {
     vi.stubGlobal('fetch', hung());
     const asked = Promise.all([demoSession(), demoConversation(), demoSignIn('x'), demoLeave('restart')]);
     await vi.advanceTimersByTimeAsync(WAIT_MS);
-    await expect(asked).resolves.toEqual([null, null, 'generic', false]);
+    await expect(asked).resolves.toEqual([null, null, 'generic', 'failed']);
     const left = new AbortController();
     const reading = demoConversation(left.signal);
     left.abort();
@@ -105,15 +105,16 @@ describe('answers of the service', () => {
     await expect(demoSession()).resolves.toEqual({ signedIn: false, ended: true });
     vi.stubGlobal('fetch', reply(401, { error: { code: 'signed_out' } }));
     await expect(demoSession()).resolves.toBeNull();
-    await expect(demoLeave('restart')).resolves.toBe(false);
+    await expect(demoLeave('restart')).resolves.toBe('signed_out');
   });
   it.each([
-    ['sign-out', 200, true],
-    ['sign-out', 401, true], // the session is already gone
-    ['sign-out', 500, false],
-    ['restart', 200, true],
-    ['restart', 401, false],
-  ] as const)('%s answered with %i: done is %s', async (how, status, done) => {
+    ['sign-out', 200, 'done'],
+    ['sign-out', 401, 'signed_out'], // the session is already gone
+    ['sign-out', 500, 'failed'],
+    ['restart', 200, 'done'],
+    ['restart', 401, 'signed_out'],
+    ['restart', 429, 'failed'],
+  ] as const)('%s answered with %i: %s', async (how, status, done) => {
     vi.stubGlobal('fetch', reply(status, {}));
     await expect(demoLeave(how)).resolves.toBe(done);
   });
@@ -563,6 +564,25 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(host.querySelector('[role=alert]')?.textContent).toBe(d.restart.error);
     await act(async () => button(d.restart.no).click());
     expect(button(d.restart.open)).toBeTruthy();
+  });
+  it.each(['restart', 'signOut'] as const)('gives the focus back to the button that asked, when nothing is deleted (%s)', async (what) => {
+    await mount(<DemoNotice />, locale);
+    expect(document.activeElement).toBe(document.body); // a page that opens keeps its own focus
+    await act(async () => button(d[what].open).click());
+    expect(document.activeElement).toBe(button(d.restart.no));
+    await act(async () => button(d.restart.no).click());
+    expect(document.activeElement).toBe(button(d[what].open));
+  });
+  it.each(['restart', 'signOut'] as const)('leads to the sign-in page when the session is already gone, and leaves nothing in the tab (%s)', async (what) => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'signed_out' } }));
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d[what].open).click());
+    await act(async () => button(d[what].yes).click());
+    expect(assign).toHaveBeenCalledWith('/demo/');
+    expect(sessionStorage.length).toBe(0);
   });
 
   it('signs out beside Start again, in view on every page, after asking once more, and leads to the sign-in page', async () => {

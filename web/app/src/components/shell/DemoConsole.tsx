@@ -5,8 +5,9 @@ import { StaffFrame } from '../console/ConsoleShell';
 import { BrandLockup } from './BrandLockup';
 
 /**
- * The staff console in the online judge demo (WEB-062): inside the demo's own frame, so it keeps the whole menu, with the strip
- * that marks our team's own area. Its data is made up.
+ * The staff console in the online judge demo (WEB-062, ADR-0141): inside the demo's own frame, so it stands behind the same
+ * sign-in check, shows the same notice and keeps the whole menu, with the strip that marks our team's own area. Its data is
+ * made up.
  */
 export function DemoConsole({ children }: { children: ReactNode }) {
   return (

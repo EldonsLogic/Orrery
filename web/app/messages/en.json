@@ -2287,6 +2287,7 @@
       "OA-011": "This is not your company.",
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
+      "busy": "The demo is busy at this moment. Nothing was recorded. Wait a few seconds, then try again.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
       "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
@@ -3179,6 +3180,7 @@
     "signIn": {
       "title": "Try Seshna",
       "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
+      "toPasscode": "To the passcode",
       "passcode": "Passcode",
       "passcodeHint": "It came with the link.",
       "agree": "If you open the demo, you agree to this.",
@@ -3191,8 +3193,13 @@
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "busy": "The demo is busy at this moment. Wait a few seconds, then try again.",
         "ended": "This demo has ended. Write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
+      },
+      "ended": {
+        "title": "This demo has ended.",
+        "text": "Write to <mail>hello@seshna.com</mail>."
       }
     },
     "notice": {
@@ -3202,24 +3209,26 @@
       },
       "keep": {
         "label": "We keep",
-        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days."
+        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or at once with Start again or Sign out. Backups keep them for 7 more days. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. The company that hosts the demo may log the address itself."
       },
       "ai": {
         "label": "AI copy",
-        "text": "The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
+        "text": "The AI provider may keep a copy of what it receives, abroad, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
       },
       "yes": {
         "label": "Your yes"
       }
     },
-    "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
+    "help": "A question about your data, or something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
-      "ask": "Delete your answers and everything made from them, and start again?",
+      "ask": "Delete your answers and everything made from them, and start again? Some things are deleted later: see “More”.",
       "yes": "Delete and start again",
       "no": "Keep them",
-      "error": "That did not work. Wait a few seconds, then try again."
+      "error": "The demo gave no clear answer, so we cannot tell whether everything was deleted. Wait a few seconds, then try again.",
+      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again."
     },
+    "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
     "loading": "Opening the demo",
     "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
     "chat": {
@@ -3258,7 +3267,7 @@
     "signOut": {
       "open": "Sign out",
       "why": "On a shared computer, sign out when you finish.",
-      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them in the demo after that. Some things are deleted later: see “More”.",
       "yes": "Delete and sign out"
     }
   },

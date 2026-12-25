@@ -105,6 +105,8 @@ const count = (main: Element, words: string) => {
   const plain = (e: Element) => e.textContent!.replace(/[\u2066-\u2069]/g, '').trim();
   return [...main.querySelectorAll('*')].filter((e) => like.test(plain(e)) && ![...e.children].some((c) => like.test(plain(c)))).length;
 };
+/** The line that says whose data it is: the last one of the block above the page, under the bar and the words of a busy service. */
+const lineOf = (main: Element) => main.firstElementChild!.lastElementChild!;
 const LANGUAGES = ['en', 'ar'] as const;
 
 describe('that the data is made up', () => {
@@ -141,7 +143,7 @@ describe('that the data is made up', () => {
     document.body.innerHTML = '';
     refused = true;
     for (const p of [home, shown.find((x) => x.at === 'approvals')!]) {
-      const line = (await open(p, locale)).firstElementChild!;
+      const line = lineOf(await open(p, locale));
       expect(line.textContent, p.at).toBe(m.shell.group.notice.short.practice);
       act(() => root!.unmount());
       document.body.innerHTML = '';
@@ -149,7 +151,7 @@ describe('that the data is made up', () => {
     refused = false;
     failed = true; // nobody knows whether there is a plan: the careful line
     const before = await open(home, locale);
-    expect(before.firstElementChild!.textContent).toBe(m.shell.group.notice.practice);
+    expect(lineOf(before).textContent).toBe(m.shell.group.notice.practice);
     expect(count(before, m.practiceHome.line)).toBe(0);
   });
 });

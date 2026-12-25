@@ -31,13 +31,14 @@ import answers from './practiceParts.fixture.json';
 type Answer = (typeof answers)['after'];
 // The answers differ in which names they carry; the pages read each as one shape.
 const data = answers as unknown as Record<keyof typeof answers, Answer>;
-const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], samples: [] as string[] }));
+const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], missing: [] as string[], samples: [] as string[] }));
 vi.mock('../lib/demoPages', async (original) => {
   const real = await original<typeof import('../lib/demoPages')>();
   const mine = /^\/(home|reports|departments)\//;
   return {
     ...real,
     demoPageOf: (path: string) =>
+      pages.missing.includes(path) ? undefined :
       pages.samples.includes(path) ? { path, group: 'more', ready: true } :
       mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
   };
@@ -98,6 +99,7 @@ const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], [
 beforeEach(() => {
   pages.group = 'practice';
   pages.extra = [];
+  pages.missing = [];
   pages.samples = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
@@ -379,10 +381,11 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('the departments lead to their lists, and to reminders only when the build has that page', async () => {
+    pages.missing = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect(links()).toEqual(expect.arrayContaining(['/records/customer/', '/records/sales_invoice/']));
     expect(links()).not.toContain('/reminders/');
-    pages.extra = ['/reminders/'];
+    pages.missing = [];
     await mount(dept('sales'), locale);
     expect(links()).toContain('/reminders/');
     await mount(dept('purchasing'), locale);
@@ -541,9 +544,25 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
   );
 
   it('the link to the reminders carries the name of that page', async () => {
-    pages.extra = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
+  });
+
+  it('the report of what customers owe leads to the reminders, with its tables and without, and no other report does', async () => {
+    const way = () => [...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'));
+    for (const from of [data.before, data.after, data.late]) {
+      serve(from);
+      await mount(<ReportsPage />, locale);
+      await report('receivables_aging', from, locale);
+      expect(way()!.textContent).toBe(messages[locale].practiceReminders.title);
+      expect(way()!.className).toContain('inlineLink');
+      await report('payables_aging', from, locale);
+      expect(way()).toBeUndefined();
+    }
+    pages.missing = ['/reminders/'];
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.late, locale);
+    expect(way()).toBeUndefined();
   });
 
   it('"Go to" leads only to pages of the practice company', async () => {
@@ -755,6 +774,7 @@ describe.each(['en', 'ar'] as const)('one value that cannot be read breaks its o
     expect(failed()).toBe(1);
     expect(tile.textContent).toContain(p.partFailed);
     expect(tile.textContent).toContain(p.kpis.receivablesVat);
+    expect(tile.textContent).not.toMatch(/NaN|overdue|متأخرة/); // and no number of late invoices is named
     expect(tile.querySelector('bdi')!.textContent).toMatch(/^[\d,]+\.\d\d$/); // the amount itself stays
     expect(await axeClean()).toEqual([]);
     for (const page of [<ReportsPage key="r" />, dept('sales')]) {

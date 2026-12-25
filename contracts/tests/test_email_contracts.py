@@ -384,3 +384,13 @@ def test_section_5_says_what_sns_signs_and_when_a_check_could_not_be_made():
     ses = next(r for r in SCHEMA["$defs"]["capability"]["allOf"] if "email.ses" in json.dumps(r))
     assert ses["then"]["properties"]["webhook"]["properties"]["signedTimestamp"] == {"const": False}
     assert "replayWindowSeconds" in SCHEMA["$defs"]["capability"]["properties"]["webhook"]["properties"]["signedTimestamp"]["description"]
+
+
+def test_a_sender_domain_is_proved_at_the_registered_domain_and_the_list_decides_which_that_is():
+    """ADR-0163: a pinned list, a code of the tenant's own, and EML-019 only after that proof."""
+    text = section(4)
+    for needle in ("`_seshna-check.<registered domain>`", "own code", "`isAdmin`", "pinned", "only after", "`xn--`", "IP address"):
+        assert needle in text, needle
+    assert "refuses every name" in rule("public suffix list", "missing or changed")
+    assert "own code" in rule("_seshna-check", "becomes verified")
+    assert "own code was found" in rule("another tenant", "verified")

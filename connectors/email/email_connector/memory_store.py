@@ -21,7 +21,7 @@ class MemoryStore:
               "documents", "link_allowlists", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
               "recipient_claims", "send_budgets", "send_counts",
               "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
-              "platform_counters", "sns_subscriptions", "unsubscribe_tokens", "recent", "optout_key_alerts")
+              "platform_counters", "sns_subscriptions", "unsubscribe_tokens", "recent", "optout_key_alerts", "domain_codes")
 
     def __init__(self):
         self.fail = False
@@ -79,6 +79,27 @@ class MemoryStore:
             if key in rows and not (may_take and may_take(rows[key])):
                 return False
             rows[key] = value
+            return True
+
+    def settle_domain(self, key, record, gone, row):
+        """Write a checked sender domain and its audit ``row`` in one atomic step; at most one company has a name.
+
+        Another company that has the name ``verified`` keeps it: nothing is written but an alert (EML-019), and the
+        answer is False. If that company is in ``gone``, its record fails in this same step instead.
+        """
+        with self._lock:
+            self._check("domains")
+            self._check("audit")
+            holders = [k for k, other in self.domains.items() if k[0] != key[0] and record["state"] == "verified"
+                       and other["domain"] == record["domain"] and other["state"] == "verified"]
+            if any(tenant not in gone for tenant, _ in holders):
+                self.audit.append(dict(row, code="EML-019", alert=True))
+                return False
+            for tenant, ref in holders:
+                self.domains[(tenant, ref)] = dict(self.domains[(tenant, ref)], state="failed")
+                self.audit.append(dict(row, tenantId=tenant, domainRef=ref, code="domain_moved", alert=True))
+            self.domains[key] = record
+            self.audit.append(row)
             return True
 
     def claim_counted(self, key, claim, limits, clock):

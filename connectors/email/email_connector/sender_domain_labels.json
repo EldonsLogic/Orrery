@@ -1,0 +1,38 @@
+{
+ "en": {
+  "publish": "Add this TXT record to your domain. It lets your company send email from this domain and from every name below it. Only the owner of the domain can add it.",
+  "verified": "Done. You can send from this domain.",
+  "no_code": "We cannot find the record yet. Add it at the company where you bought the domain, then check again. It can take some hours until it is visible.",
+  "mail_checks": "The domain is yours, but its email setup is not complete. Finish the SPF, DKIM and DMARC records from your email provider, then check again.",
+  "taken": "Another company on Seshna already sends from this domain. If the domain is yours, write to us.",
+  "not_a_domain": "This is not a domain name. Write it like news.example.com, with the letters a to z, digits, hyphens and dots only.",
+  "whole_address": "Write only the domain, without https://, without @ and without anything after it. Example: news.example.com",
+  "too_long": "This name is too long. A domain name has at most 253 characters.",
+  "ip_address": "This is an IP address. Write a domain name, for example news.example.com",
+  "other_letters": "Write the domain in the form that starts with xn--. The company where you bought the domain shows you this form.",
+  "look_alike": "We take names in the letters a to z or in Arabic letters. This name has other letters, so it can be mistaken for another name. Use another domain, or write to us.",
+  "unknown_ending": "We do not know the ending of this domain. Check the spelling after the last dot. If it is right, write to us and we will look at it.",
+  "ending_only": "Many companies share this ending, for example com.sa. Write your own name in front of it, for example example.com.sa",
+  "not_allowed": "Only an administrator of your company can change the sender domain. Ask one of them to do it.",
+  "unknown_domain": "We cannot find this sender domain. Go back to the list and choose it again.",
+  "try_again": "We could not check this now, and nothing was changed. Try again in a few minutes."
+ },
+ "ar": {
+  "publish": "أضف سجل TXT هذا إلى نطاقك. يسمح السجل لشركتك بإرسال البريد من هذا النطاق ومن كل اسم تحته. لا يستطيع إضافته إلا مالك النطاق.",
+  "verified": "تم. يمكنك الإرسال من هذا النطاق.",
+  "no_code": "لم نجد السجل بعد. أضفه عند الشركة التي اشتريت منها النطاق، ثم أعد الفحص. قد يحتاج ظهوره إلى بضع ساعات.",
+  "mail_checks": "النطاق لك، لكن إعداد البريد فيه لم يكتمل. أكمل سجلات SPF وDKIM وDMARC من مزود البريد لديك، ثم أعد الفحص.",
+  "taken": "شركة أخرى على Seshna ترسل من هذا النطاق. إذا كان النطاق لك فاكتب إلينا.",
+  "not_a_domain": "هذا ليس اسم نطاق. اكتبه مثل news.example.com، بالأحرف من a إلى z والأرقام والشرطات والنقاط فقط.",
+  "whole_address": "اكتب النطاق وحده، من دون https:// ومن دون @ ومن دون أي شيء بعده. مثال: news.example.com",
+  "too_long": "هذا الاسم طويل جدًا. لا يزيد اسم النطاق على 253 حرفًا.",
+  "ip_address": "هذا عنوان IP. اكتب اسم نطاق، مثل news.example.com",
+  "other_letters": "اكتب النطاق بالصيغة التي تبدأ بـ xn--. تجد هذه الصيغة عند الشركة التي اشتريت منها النطاق.",
+  "look_alike": "نقبل الأسماء المكتوبة بالأحرف من a إلى z أو بالأحرف العربية. في هذا الاسم أحرف أخرى، وقد يشبه بها اسمًا آخر. استخدم نطاقًا آخر أو اكتب إلينا.",
+  "unknown_ending": "لا نعرف نهاية هذا النطاق. راجع ما بعد النقطة الأخيرة. إذا كان صحيحًا فاكتب إلينا لنراجعه.",
+  "ending_only": "تشترك شركات كثيرة في هذه النهاية، مثل com.sa. اكتب اسمك قبلها، مثل example.com.sa",
+  "not_allowed": "تغيير نطاق الإرسال متاح لمسؤولي شركتك فقط. اطلب ذلك من أحدهم.",
+  "unknown_domain": "لم نجد نطاق الإرسال هذا. ارجع إلى القائمة واختره مرة أخرى.",
+  "try_again": "تعذر الفحص الآن، ولم يتغير شيء. حاول مرة أخرى بعد دقائق."
+ }
+}

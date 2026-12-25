@@ -39,3 +39,11 @@ Reviews of the three PRs of this row (#1096, #1101 and this one).
 - The Event stream is 0.10.0, not 0.8.0 as written above: 0.8.0 is #1097 and 0.9.0 is #1098.
 - A cancelled document needs the writer and the metric layer. Both sides are now in ADR-0172, Q-670 and the OPR-047 row. The metric side was not built here: it touches four metrics and payments, the engine's event for a cancelled invoice carries neither an amount nor a date, and what a cancelled document does to the number of invoices is not decided.
 - A refused try is settled only by the same question, at most with the month or the day that was left out. A new filter settles nothing, so a refused figure of the whole company stays named (ADR-0168 item 7).
+
+## After the review of #1102 from the partner's side (same day)
+- The filter branch came in with its second round, and `main` (50e821d5) with it. In the chat a report with a figure the person may not read is answered with `RPT-016`, like one that does not exist.
+- M1: `posting_date` is required on `document.issued` and has to be a real day of 2000 to 2099 in every data class and schema version (`evstream/validate.py`). This replaces "optional" above: nothing repairs an undated document later.
+- M2: "A cancelled document is not taken off yet." stands beside every figure of `report.run` and `metric.query` (`metrics/words.py`, `NOT_OFF`), with a test that a `*.cancelled` event changes no figure.
+- M3: stays in the OPR-047 row; the row now asks for a text that names the kind of document and what it lacks.
+- L1: a test for the first day after a period. L2: the exception of the guard is for `document.issued` only. L3: an example of the event and a paragraph in `events.md`. L5: Q-670 says that receivables are too high, not refused, without `payment.created`.
+- The answers of the partner's side on Q-670 stand in the question as facts of their review.

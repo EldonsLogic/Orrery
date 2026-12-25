@@ -22,7 +22,7 @@ from build_state.canon import plain  # type: ignore  # noqa: E402
 from build_state.errors import BuildStateError  # type: ignore  # noqa: E402
 from registry import Registry  # type: ignore  # noqa: E402
 from simulator.plan import AUTO_RUN  # type: ignore  # noqa: E402
-from validator import ValidationContext, validate  # type: ignore  # noqa: E402
+from validator import ValidationContext, accepted, validate  # type: ignore  # noqa: E402
 from services.operate.toolapi.generate import generate_tool_api  # noqa: E402  (services/operate stays off the import path)
 
 MAPPING = Path(__file__).with_name("mapping.json")

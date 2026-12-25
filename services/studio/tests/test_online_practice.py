@@ -441,7 +441,7 @@ def test_a_visitor_waits_behind_one_company_that_is_made_ahead_at_most(make, mon
     assert slow.inside.acquire(timeout=10)
     threads, got = ask_together(judges[3:])
     until(lambda: app.spaces.get(sid(judges[3])).busy.locked())
-    assert app._line.turn.locked() and app._ahead_one.locked() and sum(app.spaces.get(sid(j)).busy.locked() for j in judges[:3]) == 1
+    assert app._line.turn.locked() and app._making._work and sum(app.spaces.get(sid(j)).busy.locked() for j in judges[:3]) == 1
     slow.go.set()
     for t in (*ahead, *threads):
         t.join(20)

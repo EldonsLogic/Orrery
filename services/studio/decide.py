@@ -25,6 +25,7 @@ from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
 from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
 from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
+from validator import accepted  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
 from .digests import content_digest  # noqa: E402
@@ -125,7 +126,9 @@ class _Late:
 
 
 def _valid(content) -> list:
-    return [i.code for i in validate(content).errors]
+    """A decision reads the whole plan itself. That the schema accepted it is noted for the build that follows."""
+    with accepted.remembered(read=False):
+        return [i.code for i in validate(content).errors]
 
 
 class Approvals:

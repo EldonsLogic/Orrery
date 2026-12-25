@@ -8,8 +8,10 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from .. import datasets
 from ..datasets.plan_month import sample_month
@@ -58,6 +60,60 @@ class Line:
             yield self.turn
         finally:
             self._places.release()
+
+
+class Ahead:
+    """The companies that are made while their judges read that the plan is approved: one at a time, first for those who already asked for
+    theirs, each group in the order of the approvals. So a room that opens its companies at one moment is served in turn: who is far back
+    hears when to ask again and keeps the place. It knows the ids of the spaces and how long the last ones took, and nothing else."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._moved, self._waits, self._here = clock, threading.Condition(), [], set()
+        self._work, self._began, self._takes = None, 0.0, 2.0
+
+    def _in_turn(self) -> list:
+        return sorted(self._waits, key=lambda p: not p.asked)
+
+    @contextmanager
+    def mine(self, sid: str):
+        """Around the making of one company, when its turn has come."""
+        me = SimpleNamespace(sid=sid, asked=False)
+        with self._moved:
+            self._waits.append(me)
+            self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
+            self._waits.remove(me)
+            self._work, self._began = me, self._clock()
+        try:
+            yield
+        finally:
+            with self._moved:
+                self._takes = (self._takes + self._clock() - self._began) / 2
+                self._work = None
+                self._moved.notify_all()
+
+    def _left(self, sid: str) -> float:
+        now = max(0.1, self._takes - (self._clock() - self._began)) if self._work else 0.0
+        if self._work and self._work.sid == sid:
+            return now
+        place = next((n for n, p in enumerate(self._in_turn(), 1) if p.sid == sid), 0)
+        return now + place * self._takes if place else 0.0
+
+    def ready(self, sid: str, soon: float) -> float:
+        """0 when no company of this space is on its way, also after waiting for it. Otherwise about how many seconds it still takes: at once
+        when that is more than `soon`, or when another request of this space waits here."""
+        with self._moved:
+            for p in (self._work, *self._waits):
+                if p and p.sid == sid:
+                    p.asked = True
+            left = self._left(sid)
+            if not left or left > soon or sid in self._here:
+                return left
+            self._here.add(sid)
+            try:
+                self._moved.wait_for(lambda: not self._left(sid), 2 * soon)  # what it takes is a guess
+            finally:
+                self._here.discard(sid)
+            return self._left(sid)
 
 
 def _company(plan: dict, month: dict, digest: str, approved, before) -> dict:

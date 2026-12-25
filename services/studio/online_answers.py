@@ -41,7 +41,7 @@ class Answers:
 
     def _worked_out(self, space, make) -> tuple:
         """(200, what `make(plan, month, approved, digest, made)` says of the practice company as it is now) or (409, why not)."""
-        with self._turn(space, self._line if space.kept_practice(self._approved_plan(space)) is None else self._reads):
+        with self._turn(space, self._line if self._kept(space) is None else self._reads):
             plan = self._approved_plan(space)  # read here: this request may have waited behind a decision
             made = space.kept_practice(plan) or self._build(space, plan)
             if made.get("ok") is False:

@@ -33,7 +33,9 @@ STORY = json.loads((Path(__file__).resolve().parents[2] / "web/app/messages/en.j
 # Seconds, the slowest that is good: a page; an approval, longer because ten who press together are heard one after the other (pace.Turns)
 # and still half of the 20 seconds after which a page gives up; a look at a company; a reply in the chat.
 PAGE, APPROVAL, COMPANY, MESSAGE = 2.0, 10.0, 20.0, 45.0
-GAPS = (2, 3, 5, 8, 12)  # a page asks a busy service again after these waits, web/app/src/demo/patient.ts; then the judge reads "busy", and the run fails
+# A page asks a busy service again after these waits, or later when the answer says so (Retry-After), as web/app/src/demo/patient.ts does; then the
+# judge reads "busy", and the run fails.
+GAPS = (2, 3, 5, 8, 12)
 
 
 class Stopped(Exception):
@@ -50,7 +52,7 @@ class Judge:
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         self.line = kind(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=120)
         self.origin, self.cookie, self.thread = f"{u.scheme}://{u.netloc}", "", "t-1"
-        self.passcode, self.seen, self.gaps, self.at = passcode, seen, gaps, "before the first step"
+        self.passcode, self.seen, self.gaps, self.at, self.later = passcode, seen, gaps, "before the first step", 0
 
     def _once(self, method: str, path: str, body) -> tuple:
         head = {"Cookie": self.cookie, "User-Agent": "demo-load-check"}
@@ -65,6 +67,7 @@ class Judge:
             return 0, type(exc).__name__.encode()
         if r.getheader("Set-Cookie"):
             self.cookie = r.getheader("Set-Cookie").split(";")[0]
+        self.later = int(r.getheader("Retry-After") or 0)
         return r.status, raw
 
     def ask(self, step: str, method: str, path: str, body=None, good=PAGE) -> bytes:
@@ -75,7 +78,7 @@ class Judge:
             status, raw = self._once(method, path, body)
             if status != 429 or b'"busy"' not in raw or tries == len(self.gaps):
                 break
-            time.sleep(self.gaps[tries])
+            time.sleep(max(self.gaps[tries], self.later))
             tries += 1
         self.seen.append((step, status, tries, time.monotonic() - start, good))
         if status != 200:

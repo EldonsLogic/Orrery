@@ -22,6 +22,7 @@ proof() {  # proof "what it shows" command...
   tail -40 "$WORK/last" | sed 's/^/        /'
 }
 refused() { ! "$@"; }
+processor() { sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -1; }
 visitor() { ip netns exec visitors "$@"; }
 healthy() { visitor curl -fsS -m 3 -o /dev/null "https://$TRY_HOST/healthz" 2>/dev/null; }
 wait_up() {  # until the demo answers through the front door; says how long that took
@@ -76,7 +77,7 @@ clean_logs() {  # the words of file $1 stand in no log, in no file of the front 
   journalctl --no-pager -o export > "$WORK/journal"
   local places=(/var/log /var/lib/nginx /var/lib/logrotate /var/cache/nginx /var/tmp /tmp "$WORK/journal") found
   found=$(grep -rlaF -f "$1" "${places[@]}" 2>/dev/null)
-  [ -z "$found" ] || { echo "found in: $found"; return 1; }
+  [ -z "$found" ] || { echo "found in: $found"; echo "written by: $(journalctl --no-pager -o json | grep -aF -f "$1" | grep -oE '"SYSLOG_IDENTIFIER":"[^"]*"' | sort | uniq -c | tr '\n' ' ')"; return 1; }
   echo "looked through $(wc -l < "$WORK/journal") lines of the journal and $(find "${places[@]}" -type f 2>/dev/null | wc -l) files"
 }
 search_works() {  # the same search does find a word that was put there
@@ -128,7 +129,7 @@ chmod 644 /etc/docker/registry/config.yml; systemctl restart docker-registry
 docker build -q -f "$REPO/services/studio/Dockerfile" -t localhost:5000/demo/judges:try "$REPO" > "$WORK/build" 2>&1 || { tail -60 "$WORK/build"; die "the image does not build"; }
 for _ in 1 2 3 4 5; do docker push -q localhost:5000/demo/judges:try > "$WORK/push" 2>&1 && break; sleep 2; done
 IMAGE=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:5000/demo/judges:try) || { cat "$WORK/push"; die "the image has no fingerprint"; }
-echo "$IMAGE"; docker version -f 'Docker {{.Server.Version}}'; dpkg-query -W -f '${Package} ${Version}\n' containerd
+echo "$IMAGE"; processor; docker version -f 'Docker {{.Server.Version}}'; dpkg-query -W -f '${Package} ${Version}\n' containerd
 
 say "What stands outside the server"
 openssl rand -hex 16 | tr -d '\n' > "$WORK/secrets/DEMO_PASSCODE"
@@ -313,7 +314,7 @@ same_moment() {
   local limit took good=0
   for limit in 50 100 200 none; do
     if [ $limit = none ]; then tc qdisc del dev to-visitors root; else tc qdisc replace dev to-visitors root tbf rate ${limit}mbit burst 256kb latency 400ms; fi
-    took=$(ten_first_visits); echo "limit $limit Mbit/s: $took ms for ten times ${#files[@]} files, $(cat "$WORK"/got-* | wc -c) bytes in all"
+    took=$(ten_first_visits); echo "$(processor): limit $limit Mbit/s: $took ms for ten times ${#files[@]} files, $(cat "$WORK"/got-* | wc -c) bytes in all"
     [ $limit != 100 ] || [ "$took" -lt 4000 ] || good=1
   done
   return $good
@@ -323,9 +324,13 @@ ten_judges() {  # the load run from another address each time: one address may o
   from_address "$1"; visitor python3 "$REPO/services/studio/load_check.py" "https://$TRY_HOST" --slow-is-fine --passcode-file "$WORK/secrets/DEMO_PASSCODE"
   local said=$?; from_address 203.0.113.7; return $said
 }
-proof "ten judges at once without the speed limit" ten_judges 203.0.113.30
+times() {  # for comparing, no proof: the host is another machine
+  "${@:2}" > "$WORK/last" 2>&1; local code=$?
+  echo "TIMES $1 on $(nproc) cores of $(processor); load_check.py ended with $code"; sed 's/^/        /' "$WORK/last"
+}
+times "ten judges at once without the speed limit" ten_judges 203.0.113.30
 /usr/local/sbin/demo-firewall to-visitors
-proof "ten judges at once with it" ten_judges 203.0.113.31
+times "ten judges at once with it" ten_judges 203.0.113.31
 
 say "The cap on what the front door sends in one month"
 counted() { nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'; }
@@ -368,7 +373,7 @@ stopped() { ! visitor curl -s -m 5 -o /dev/null "https://$TRY_HOST/healthz" && !
 proof "  the page stops" stopped
 restarted() { systemctl start demo-watch; nft delete table inet demo; systemctl restart demo-firewall nginx; sleep 2; stopped; }
 proof "  a restart keeps it stopped" restarted
-administration() { visitor ssh-keyscan -T 5 203.0.113.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
+administration() { ip netns exec google ssh-keyscan -T 5 198.51.100.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
 proof "  administration works all the time" administration
 by_hand() { /usr/local/sbin/demo-watch open && wait_up; }
 proof "  demo-watch open: the page loads again" by_hand

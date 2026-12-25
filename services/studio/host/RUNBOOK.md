@@ -291,7 +291,7 @@ runuser -u www-data -- curl -sS -m 5 -H 'Metadata-Flavor: Google' http://169.254
 
 Then `systemctl restart docker`, wait two minutes, and both again. After the restart of the whole server (C8), both once more.
 
-**C4. Ten judges at once, without cost. This decides the machine.** On the server:
+**C4. Ten judges at once, three times in a row, without cost. Only this, on the real server, decides whether the machine is fast enough.** On the server:
 
 ```bash
 . /etc/demo/image
@@ -310,7 +310,13 @@ python3 services/studio/load_check.py https://DEMO_HOSTNAME
 
 Where nobody can type, add `--passcode-file FILE`: a file with the passcode that only you can open (`chmod 600 FILE`), deleted right afterwards.
 
-`PASS` means that every judge came to the end and nobody waited too long: keep the machine. `FAIL` with `SLOW`: run it once more; if it fails again, take the faster machine (part D, last point). `does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. Three runs a day from one network at most. Then on the server, always:
+Run it **three times, one right after the other**. The machine is fast enough when all three end with `PASS` and leave room: the worst **company, first look** is 15 seconds or less and the worst **approve the plan** 7 or less. The page itself gives up after 30 and 20. One network may do three such runs a day, because an address may open 40 spaces.
+
+**When one of the three fails or leaves less room, no judge gets the address.** The way out is the faster machine (part D, last point). It costs more than the partner was asked for, so Eldon asks the partner again first. Then all three runs once more, on the new machine.
+
+What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). On an EPYC 7763 at GitHub ten judges at once failed that day: the first look took 26 to 30 seconds at worst. So with the code of that day, expect no more from `t2d-standard-1`. `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either.
+
+`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. Then on the server, always:
 
 ```bash
 rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
@@ -453,7 +459,7 @@ mount /data && systemctl start demo
 
 Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
 
-**A faster machine (before judges come).** In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again.
+**A faster machine (before judges come).** Only after the partner has agreed its price. In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8, then `reboot`.
 
 ---
 
@@ -503,4 +509,4 @@ gcloud projects delete "$PROJECT"
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections; the closed address inside, also after a restart of Docker, of the firewall and of the machine; where the container can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the cap on a month's traffic; the search for secrets, addresses and words in logs and command lines.
 
-**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; how fast the machine is with ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.
+**Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

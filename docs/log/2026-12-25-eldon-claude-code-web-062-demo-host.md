@@ -30,6 +30,15 @@ Draft #1084 (tests only, never merged) carries the workflow. A second image in a
 - The partner's question what really limits the cost: a cap on what the front door sends in a month, 200,000 MB, counted in the kernel (`demo-firewall`) and kept across a restart (`demo-watch`), and a limit on the speed. The try covers both. The other limits stand in part D of the runbook.
 - From the price sheet of the same day (outside the repo): the Standard network tier, lower quotas for the project (A2 of the runbook), the speed of the disks of the faster machine.
 
+## Measured on GitHub's test machine (run 51769842134, 4 cores, the processor was not written down; not the host)
+- The sign-in page is 19 files, 1.2 MB. Ten browsers that ask for all of it at the same moment have it after 2.0 seconds at 50 Mbit/s, 1.0 at 100, 0.6 at 200 and 0.4 without a limit. So the limit is 100 Mbit/s and not the 50 of the price sheet.
+- Ten judges at once (`load_check.py`), without and with that limit: approve the plan, worst 5.9 and 5.8 seconds; first look at the company, worst 11.7 and 11.9. All ten came to the end both times.
+- The same files half an hour later on another test machine (run 51772568393): worst first look 17.7 seconds without and 18.4 with the limit, all ten at the end. The ten browsers took the same time as before.
+- This says nothing about the host. The coordinator reports a failed run of the same day on a slower test machine (AMD EPYC 7763). So the try now prints the processor beside each time and passes no judgement on it, and part C of the runbook asks for three runs in a row on the real server.
+
+## The cap on traffic, tried
+Run 51772568393: half used, one message; nearly used up, the site closes by itself after a minute with its sentence and one message; with 1 MB left the kernel lets 0.98 MB through and then nothing; it stays shut after a restart of the firewall and of nginx; ssh and a restart of the demo work meanwhile; `demo-watch open` and a new month open it; nginx does not start while nobody counts. One other proof of that run failed: a visitor's address in the log. The try itself had asked for ssh from a visitor's address. At Google the firewall lets nobody but Google's tunnel reach that port, so the try now asks from there.
+
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.
 

@@ -9,6 +9,7 @@ import { BrandLockup } from '../../components/shell/BrandLockup';
 // the session is client-side, so the real sign-in check also lives in the browser and the gateway,
 // never in this file.
 export default function AppLayout({ children }: { children: ReactNode }) {
+  // The demo has no session check until PR 1067 (DemoArea.tsx): a demo build without it must not go online.
   if (onlineDemo()) {
     return <DemoArea brand={<BrandLockup />}>{children}</DemoArea>;
   }

@@ -8,12 +8,13 @@ import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
 import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { fixtureSession } from '../../lib/session';
+import AppLayout from '../../app/(app)/layout';
 import ConsoleLayout from '../../app/(staff)/console/layout';
 import { DemoArea } from '../../demo/DemoArea';
 import { BUSY_GAPS, patientFetch } from '../../demo/patient';
 import { Providers } from '../Providers';
 import { GroupNotice } from './GroupNotice';
-import { SessionProvider } from './SessionProvider';
+import { SessionProvider, useSession } from './SessionProvider';
 import { SideNav } from './SideNav';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
@@ -106,6 +107,13 @@ describe('menu', () => {
     expect(await axeClean()).toEqual([]);
     await moved(500);
     expect(more()).toBeUndefined(); // the end
+    // Worked with the keyboard, the button that goes hands the focus to the last page of the menu; otherwise the focus stays.
+    expect(document.activeElement).toBe(document.body);
+    await moved(0);
+    more()!.focus();
+    await moved(500);
+    expect(more()).toBeUndefined();
+    expect(document.activeElement).toBe([...box.querySelectorAll('a')].at(-1));
   });
   it.each([[500, false], [630, true], [660, true], [900, true]])('brings the open page to the middle when it is below, or where the button may come (%i of 700)', async (top, moves) => {
     path.now = '/inbox/';
@@ -115,6 +123,18 @@ describe('menu', () => {
     });
     await mount(<SessionProvider initial={session}><div id="app-nav"><SideNav claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
     expect(host.querySelector('#app-nav')!.scrollTop).toBe(moves ? top - 350 : 0);
+    vi.restoreAllMocks();
+  });
+  it('does not move the menu of the product itself', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    path.now = '/inbox/';
+    const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.getAttribute('aria-current') === 'page' ? rect(1000, 36) : rect(100, 700);
+    });
+    await mount(<SessionProvider><div id="app-nav"><SideNav claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
+    expect(host.querySelector('[aria-current=page]')).not.toBeNull();
+    expect(host.querySelector('#app-nav')!.scrollTop).toBe(0);
     vi.restoreAllMocks();
   });
   it('is unchanged without the switch', async () => {
@@ -129,6 +149,29 @@ describe('menu', () => {
   });
 });
 
+describe('the frame of the pages', () => {
+  const heads = () => [...host.querySelectorAll('#app-nav nav h2')].map((h) => h.textContent);
+  const inside = <Providers initialLocale="en"><AppLayout><Who /></AppLayout></Providers>;
+  function Who() {
+    return <pre>{JSON.stringify(useSession().session)}</pre>;
+  }
+  it('is the demo with the switch: the pages see an owner without a second factor, and nobody else', async () => {
+    path.now = '/crm/';
+    await mount(inside);
+    expect(heads()).toEqual(DEMO_GROUPS.map((g) => messages.en.shell.group.heading[g]));
+    expect(host.querySelector('main')!.textContent).toContain(messages.en.shell.group.notice.short.more);
+    expect(JSON.parse(host.querySelector('pre')!.textContent!)).toEqual(session);
+  });
+  it('is the product without it, with its own session', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    path.now = '/crm/';
+    await mount(inside);
+    expect(heads()).toEqual(['Workspace', 'Records']);
+    expect(host.querySelector('main')!.textContent).not.toContain(messages.en.shell.group.notice.short.more);
+    expect(JSON.parse(host.querySelector('pre')!.textContent!)).toEqual(fixtureSession);
+  });
+});
+
 describe('the line that says whose data this is', () => {
   it('says of every page with samples that nothing there is saved or sent', () => {
     const says = { en: 'Nothing here is saved or sent.', ar: 'لا يُحفظ أي شيء هنا ولا يُرسل.' };
@@ -136,13 +179,13 @@ describe('the line that says whose data this is', () => {
   });
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
-    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team]] as const) {
+    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team], ['/nobody-listed-this/', n.more]] as const) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toContain(words);
       expect(await axeClean()).toEqual([]);
     }
-    for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/', '/login/']) {
+    for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/']) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toBe('');
@@ -197,6 +240,16 @@ describe('staff console', () => {
       await mount(line);
       expect(host.textContent).toBe(messages[locale].shell.group.notice.team);
     }
+  });
+  it('says of its strip that customers do not see it in real use, for the visitor does see it', async () => {
+    const { note, demoNote } = messages.en.console.realm;
+    await mount(layout);
+    expect(host.textContent).toContain(demoNote);
+    expect(host.textContent).not.toContain(note);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    await mount(layout);
+    expect(host.textContent).toContain(note);
+    expect(host.textContent).not.toContain(demoNote);
   });
   it('says nothing of a build or of a live system in the menu: this company runs nowhere', async () => {
     await mount(layout);

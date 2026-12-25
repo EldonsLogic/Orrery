@@ -89,7 +89,7 @@ type Words = (typeof messages)['en'];
 /** The line of each page that says it, by the address in SAYS_ITSELF. */
 const OWN: Record<string, (m: Words) => string> = {
   practice: (m) => m.practice.intro, home: (m) => m.practiceHome.line, reports: (m) => m.practiceHome.line, 'departments/*': (m) => m.practiceHome.line, records: (m) => m.records.plan.intro,
-  notifications: (m) => m.shell.group.notice.practice,
+
   documents: (m) => m.demoDocuments.intro, files: (m) => m.demoFiles.intro, inbox: (m) => m.inbox.sampleNotice, connections: (m) => m.demoConnections.intro,
   crm: (m) => m.crm.sampleNotice, 'crm/leads': (m) => m.crm.sampleNotice, marketing: (m) => m.marketing.sampleNotice, 'marketing/consent': (m) => m.marketing.sampleNotice, 'marketing/segments': (m) => m.marketing.sampleNotice,
   'marketing/email': (m) => m.emailBuilder.sampleNotice, 'marketing/email/*': (m) => m.emailBuilder.sampleNotice, projects: (m) => m.projects.sampleNotice,
@@ -120,6 +120,7 @@ describe('that the data is made up', () => {
     expect(saysItself(at)).toBe(own !== undefined);
     expect([frame.textContent!.includes(full) ? 1 : 0, own ? count(page, own(m)) : 0], at).toEqual(own ? [0, 1] : [1, 0]);
     expect(frame.textContent).toContain(group === 'practice' ? NAME[locale] : m.shell.group.notice.short[group]); // whose data it is stands above every page
+    if (group === 'practice') expect(main.textContent!.split(m.shell.group.notice.short.practice), 'no real system').toHaveLength(2); // once
     if (!own) for (const line of new Set(Object.values(OWN).map((o) => o(m)))) expect(count(page, line), line).toBe(0);
   });
   it.each(LANGUAGES)('is said by the line above while no plan is approved, and in the list of one kind of record (%s)', async (locale) => {

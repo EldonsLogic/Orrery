@@ -11,7 +11,8 @@ import styles from './Shell.module.css';
 /**
  * The online judge demo (WEB-062): one line under the demo notice that says whose data the page shows. A page of the
  * judge's own plan has none. A page of the practice company begins it with the name on the approved plan. Where the page
- * says itself that its data is made up, the line only names whose it is, so that each page says it exactly once.
+ * says itself that its data is made up, the line is short, so that each page says it exactly once. That no real system has been
+ * built stands above every page of the practice company (ADR-0141 item 7).
  */
 export function GroupNotice() {
   return <Suspense><Line /></Suspense>; // the address after `?` is known in the browser only
@@ -39,10 +40,10 @@ function Line() {
       <span>
         {group === 'practice' && name ? (
           <>
-            <strong><bdi>{name[locale]}</bdi></strong>{short ? null : ' · '}
+            <strong><bdi>{name[locale]}</bdi></strong>{' · '}
           </>
         ) : null}
-        {short ? (group === 'practice' && name ? null : t(`short.${group}`)) : t(group)}
+        {t(short ? `short.${group}` : group)}
       </span>
     </p>
   );

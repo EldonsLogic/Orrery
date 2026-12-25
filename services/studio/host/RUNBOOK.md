@@ -15,7 +15,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 | `demo-firewall` | keeps the container away from the address where Google hands out the server's rights; caps connections and the traffic of a month |
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
 | `demo-watch` | every minute: one message to Eldon's phone when a disk is more than 80 % full; closes the site when the month's traffic is used up |
-| `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies |
+| `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies and starts only while the traffic is counted |
 | `check_front.py` | checks the front door from outside |
 
 ---
@@ -50,7 +50,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 **A1. Your sign-in.** Open https://myaccount.google.com/security and turn on 2-Step Verification. Then https://console.cloud.google.com, sign in, read and accept Google's terms yourself, and choose the project `demo` at the top. You open no account of your own and type no card.
 
-**A2. Lower the quotas.** After P2, because an account on the trial can't change them here. They are Google's own upper limits for the project, so nobody can start more or bigger machines by mistake or with a stolen sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
+**A2. Lower the quotas.** After P2, because an account on the trial can't change them here. They are Google's own upper limits for the project, so a mistake can't start more or bigger machines. An owner can raise them again, so they don't stop somebody who has an owner's sign-in. **IAM & Admin** > **Quotas & System Limits**: find the name with **Filter**, tick its box, **Edit**, type the lower number, **Done**, **Submit request** (https://docs.cloud.google.com/docs/quotas/view-manage). **[first time]**: which of them Google lets you lower shows on the page; leave out the others and say which.
 
 | Quota | New value |
 |---|---|
@@ -314,7 +314,7 @@ Run it **three times, one right after the other**. The machine is fast enough wh
 
 **When one of the three fails or leaves less room, no judge gets the address.** The way out is the faster machine (part D, last point). It costs more than the partner was asked for, so Eldon asks the partner again first. Then all three runs once more, on the new machine.
 
-What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). On an EPYC 7763 at GitHub ten judges at once failed that day: the first look took 26 to 30 seconds at worst. So with the code of that day, expect no more from `t2d-standard-1`. `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either.
+What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). On an EPYC 7763 at GitHub ten judges at once failed that day: the first look took 26 to 30 seconds at worst. So with the code of that day, expect no more from `t2d-standard-1`. `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
 
 `does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. Then on the server, always:
 
@@ -418,7 +418,7 @@ Then C1, C2 and one walk through the pages.
   - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
   - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again, so from then on traffic can cost money.
   - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
-- **More or bigger machines:** the quotas of A2.
+- **More or bigger machines by mistake:** the quotas of A2.
 - **The AI:** the monthly limit of A4 at the provider, and the service's own limits before it.
 - **Backups:** 3 days of one small disk.
 - **What none of this stops** is somebody with the sign-in of an owner. That is why A1 asks for 2-Step Verification.

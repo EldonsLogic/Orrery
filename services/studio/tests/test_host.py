@@ -367,10 +367,15 @@ def test_install_refuses_wrong_words_before_it_changes_anything(server, words):
 
 def test_no_other_page_stands_open_before_the_certificate_is_there():
     text, front = read("install.sh"), read("nginx.conf")
-    steps = ["|| systemctl mask nginx", "apt-get install ", "/^  # From here on/,$d; $a }", "nginx -t -c ", "mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf", "systemctl unmask nginx", "systemctl restart nginx"]
+    steps = ["|| systemctl mask nginx", "apt-get install ", "/^  # From here on/,$d", "nginx -t -c ", "mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf", "systemctl unmask nginx", "systemctl restart nginx"]
     assert [text.count(x) for x in steps] == [1] * len(steps) and sorted(steps, key=text.index) == steps
     first = re.split(r"^  # From here on", front, flags=re.M)
-    assert len(first) == 2 and first[0].count("{") == first[0].count("}") + 1  # and one } more from install.sh
+    assert len(first) == 2
+    lines = re.search(r"^sure=yes;.*\n\{ .* > /etc/nginx/demo\.conf\.new$", text, re.M)[0]
+    made = lambda there: subprocess.run(["bash", "-eu"], cwd=HOST, capture_output=True, text=True, check=True, input="HOST=demo.example.com DNS=192.0.2.53\n" + lines.replace("-s ", f"{there} = ").replace("> /etc/nginx/demo.conf.new", "")).stdout
+    filled = lambda x: x.replace("__HOST__", "demo.example.com").replace("__DNS__", "192.0.2.53")
+    assert made("/etc/letsencrypt/live/demo.example.com/fullchain.pem") == filled(front) and made("none") == filled(first[0]) + "}\n"
+    assert re.sub(r"#.*", "", first[0]).count("{") == re.sub(r"#.*", "", first[0]).count("}") + 1  # the one that install.sh adds
     assert "location /.well-known/acme-challenge/" in first[0] and "ssl_reject_handshake on;" in first[0] and not re.search(r"ssl_certificate|http://127", first[0])
 
 

@@ -46,10 +46,10 @@ def test_every_package_has_one_exact_version_and_the_hashes_of_its_files():
     assert next(x for x in lines if x.startswith("anthropic==")).split()[0] in ai
 
 
-def test_the_list_of_packages_is_made_from_a_list_of_what_we_need():
+def test_the_list_of_packages_names_what_it_is_made_from():
     """L6: who renews the one with the hashes needs to know what it was made from, and gets the versions the rest of the repo has."""
     pinned = (HERE / "requirements-online.txt").read_text(encoding="utf-8")
-    wanted = [x for x in (HERE / "requirements-online.in").read_text(encoding="utf-8").splitlines() if x and x[0] != "#"]
+    wanted = re.search(r"made from; .*\n# +(.*)", pinned)[1].split()
     versions = dict(re.findall(r"^([\w.-]+)==([\w.]+) ", pinned, re.M))
     assert len(wanted) == 6 and all(x.partition("==")[2] in ("", versions[re.split("[=>]", x)[0]]) for x in wanted)
     elsewhere = "".join((P.REPO / f).read_text(encoding="utf-8") for f in (

@@ -43,7 +43,7 @@ from interview.catalog import without_personal  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
-from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number, vat_number_in  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -208,6 +208,8 @@ class DiscoveryRuntime:
                 parts += own
             elif not self.talk and asked and no_number(self.interviewer.catalog.get(asked), text):
                 parts += self.lists.without_number(session, self.interviewer.catalog.get(asked), text, words)
+            elif not self.talk and asked in REGISTRATION and any(map(str.isdigit, text)):
+                parts += self._numbers(session, text, words, lang)
             elif self.talk:
                 parts += self.talk.reply(session, text, words, lang)
                 parts += self._number_form(session, asked, text, words, by_code=self.talk.unheard and not waiting)
@@ -304,7 +306,7 @@ class DiscoveryRuntime:
         alone = number_alone(text) if asked is None else ""
         if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text):
             return False
-        return bool(alone) or names_vat_number(text) or bool(_VAT_NUMBER.search(_plain_words(text)))
+        return bool(alone) or names_vat_number(text) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
 
     def _says_more(self, text: str) -> bool:
         """The message names the number, gives none and says something else too: it is read like any other message."""
@@ -316,11 +318,16 @@ class DiscoveryRuntime:
         if asked:
             self.interviewer.ask_again(session, VAT_NUMBER)
         session.current, session.state = VAT_NUMBER, "asking"  # so that a number in the message is read as its answer
-        parts = self.lists.reply(session, text, words, lang) if any(map(str.isdigit, text)) else []
-        if not self.talk:  # code reads the number here too; there is no AI to be down, and `_turn` says how to say no
-            parts = [x for x in parts if x != words["say_no"] and (x != words["ai_down"] or more_than_number(text))]
+        parts = self._numbers(session, text, words, lang) if any(map(str.isdigit, text)) else []
         if not asked:
             self.interviewer.advance(session)  # the plan is finished again, unless a number waits for a yes
+        return parts
+
+    def _numbers(self, session, text: str, words: dict, lang: str) -> list:
+        """Reads the number that answers the question for a registration number, with an AI or without."""
+        parts = self.lists.reply(session, text, words, lang)
+        if not self.talk:  # code reads the number here too; there is no AI to be down, and `_turn` says how to say no
+            parts = [x for x in parts if x != words["say_no"] and (x != words["ai_down"] or more_than_number(text))]
         return parts
 
     def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:

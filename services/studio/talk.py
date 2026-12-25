@@ -12,7 +12,7 @@ from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
-from interview.free_text import REGISTRATION, hide_registration, number_alone, read_by_code, tell, unfit_number, without_marks
+from interview.free_text import REGISTRATION, hide_registration, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -122,6 +122,9 @@ def _direct(q, text: str) -> bool:
 _NUMBER_NAMED = re.compile(r"\b(?:vat|tax|trn)(?: registration)? (?:number|no|id)\b|\btrn\b|(?:الرقم|رقم(?:ي|نا)?(?: التسجيل)?) (?:ال)?ضريبي|رقم الضريبه")
 
 
+_VAT_BESIDE = re.compile(r"\b(?:vat|tax|trn)\b", re.I)  # "VAT: 3000…"
+
+
 def names_vat_number(text: str) -> bool:
     """A short message about the VAT number itself, also as a question ("why do you need my VAT number?")."""
     said = _plain_words(text)
@@ -142,6 +145,8 @@ _ABOUT_NUMBER = frozenset(_plain_words(
 
 def more_than_number(text: str) -> bool:
     """The message says something besides the VAT number, its name and what people say about it alone."""
+    if typed := vat_number_in(text, True)[0]:
+        text = _VAT_BESIDE.sub(" ", text.replace(typed, " "))
     rest = _NUMBER_NAMED.sub(" ", _plain_words(without_marks(hide_registration(text, VAT_NUMBER))))
     return not number_alone(text) and any(w not in _ABOUT_NUMBER for w in rest.split())
 
@@ -270,7 +275,8 @@ class Talk:
         """What the AI reads in the message, and code in the numbers. `q`: the question that it may answer when the AI is down. `hidden`: say that
         a number was left out."""
         waiting = self.open(s)
-        r = tell(self.iv, s, text, self.port)
+        only = q is not None and q.id == VAT_NUMBER and not waiting and bool(vat_number_in(text, True)[0]) and not more_than_number(text)
+        r = tell(self.iv, s, text, self.port, rest=not only)
         for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)

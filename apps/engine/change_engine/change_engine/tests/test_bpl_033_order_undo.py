@@ -20,7 +20,8 @@ from change_engine.guarded_apply.schema_reconciler import DurableEvidenceError
 from change_engine.guarded_apply.report_engine import execute_report_deployment
 from change_engine.tests.test_bpl_012_engine_adapter import _seal
 from change_engine.tests.test_bpl_033_slice5b_field_order import (  # noqa: F401 - engine_env is an autouse fixture
-    LIST, V1, _compiled, _engine, _forward_add, _h2_chain_1, _hand_field, _new, _reorder, _revise, _run, _site, engine_env)
+    LIST, V1, _compiled, _engine, _forward_add, _h2_chain_1, _hand_field, _hand_order, _new, _reorder, _revise, _run, _site,
+    engine_env)
 from change_engine.tests.test_erp_046_component_binding import bound, call, snapshot
 
 V2 = ["customer_name", "vat_number", "zone", "phone", "credit_limit"]  # V1 after the first add
@@ -80,7 +81,7 @@ def test_28_a_swap_of_two_of_ours_with_a_person_s_field_after_one_applies_and_go
     swapped = ["customer_name", "vat_number", "phone", "zone", "credit_limit"]
     art = _move(V2, swapped, 2)
     plan, out = _run(a, art)
-    assert out["result"]["status"] == "applied", out
+    assert out["result"]["status"] == "applied", (out["result"].get("error"), out["result"]["steps"], plan["steps"])
     assert _after(_engine(a)[0], "custom_phone") == "custom_note"
     back = _run(a, art, "rollback")
     assert back["ok"] and back["result"]["status"] == "applied", back
@@ -350,3 +351,83 @@ def test_27_an_undo_that_names_a_field_nobody_adds_is_a_conflict_of_the_change()
     a = _site()
     inv = [_reorder(V1 + ["ghost"], V1 + ["ghost"], "phone", seq=1)]
     assert a.frappe_backend.field_order_refusals("t_alpha", [{"kind": "field.set_property"}], inv) == {0: "definition_conflict"}
+
+
+# ------------------------------------------------------------------ #1055 fix round 1: the step the plan blames
+def _other_type_reorder(seq):
+    """A reorder of Supplier that names a field neither the engine holds nor a step adds: refused `subject_missing`."""
+    ptr = "/entities/supplier/fields"
+    return {"seq": seq, "phase": 6, "kind": "field.reorder", "pointer": ptr, "impact": "data_shape", "ddlImpact": "none",
+            "subject": {"kind": "entity", "id": "supplier", "parents": []}, "reversible": True,
+            "params": {"order": ["supplier_name", "ghost"], "previousOrder": ["ghost", "supplier_name"]}, "sourceOps": [],
+            "derivedFrom": [f"{ptr}/ghost"]}
+
+
+def test_1055_m1_a_refused_reorder_after_an_add_marks_its_own_step_with_its_own_reason():
+    """Review M1: the forward reorder is itself refused (a Customer field gone from the engine). Its undo used to mark
+    step 0, the innocent add, `definition_conflict`; the apply answer names the first blocked step."""
+    a = _site()
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        rows = f.current_site_db().rows["tabCustom Field"]
+        rows.pop(next(k for k, r in rows.items() if r.get("dt") == "Customer" and r.get("fieldname") == "custom_phone"))
+        f.db.commit()
+    plan = call(a, "plan", _forward_add(V1, "zone", 2, 1)[0])["result"]
+    assert [(s["disposition"], s.get("reasonCode")) for s in plan["steps"]] == [
+        ("ok", None), ("blocked", "subject_missing")], plan
+
+
+
+def test_1055_eldon_a_field_added_after_a_person_saved_the_layout_answers_the_reorder_s_step():
+    """Eldon's first Low on #1055: a person's layout save refuses the reorder; its undo then also marked step 1, so the
+    plan blocked the innocent add and the apply answered step 1. Now only the reorder (seq 2) is named."""
+    a = _site()
+    fwd, _ = _forward_add(V1, "zone", 2, 1)
+    token = call(a, "plan", fwd)["result"]["planToken"]
+    names = _engine(a)[0]
+    _hand_order(a, [names[1], names[0], *names[2:]])
+    plan = call(a, "plan", fwd)["result"]
+    assert [(s["disposition"], s.get("reasonCode")) for s in plan["steps"]] == [
+        ("ok", None), ("blocked", "definition_conflict")], plan
+    out = call(a, "apply", fwd, token=token)["result"]
+    assert out["status"] == "rejected" and out["error"]["details"] == {"stepSeq": 2, "reasonCode": "definition_conflict"}, out
+
+def test_1055_m1_two_types_only_the_second_reorder_refused_marks_only_it():
+    a = _site()
+    fwd = [_reorder(["credit_limit", "phone", "vat_number", "customer_name"], V1, "phone", seq=1), _other_type_reorder(2)]
+    inv = [_other_type_reorder(1), _reorder(V1, fwd[0]["params"]["order"], "phone", seq=2)]
+    assert a.frappe_backend.field_order_refusals("t_alpha", fwd, inv) == {1: "subject_missing"}
+
+
+def test_1055_m1_a_refused_forward_never_hides_an_undo_refused_on_another_type():
+    """The first type's undo cannot go back (test 27's case), the second type's forward is refused, and the inverse
+    holds the second type's undo first: each step carries its own reason."""
+    a = _site()
+    _hand_field(a, "custom_note", "custom_vat_number")
+    fwd = [_reorder(["credit_limit", "phone", "vat_number", "customer_name"], V1, "phone", seq=1), _other_type_reorder(2)]
+    inv = [_other_type_reorder(1), _reorder(V1, fwd[0]["params"]["order"], "phone", seq=2)]
+    assert a.frappe_backend.field_order_refusals("t_alpha", fwd, inv) == {0: "definition_conflict", 1: "subject_missing"}
+
+
+def _set_required_with_inverse_reorder():
+    """A change with one step (phone required) whose stored inverse also reorders the Customer list: only the inverse
+    reorders, so the plan's forecast must still read it (engine.py, the `*inv_list` in its guard)."""
+    art = copy.deepcopy(_move(V1, V1, 1, fail_later=True))
+    req, back = art["steps"][1], art["inverse"]["steps"][0]
+    art["steps"] = [dict(req, seq=1)]
+    art["inverse"]["steps"] = [back, art["inverse"]["steps"][1]]
+    return _seal(art)
+
+
+@pytest.mark.parametrize("note", [False, True], ids=["no_person_s_field", "a_person_s_field_after_vat_number"])
+def test_1055_l2_an_artifact_where_only_the_inverse_reorders_is_still_forecast_through_the_engine(note):
+    a = _site()
+    if note:
+        _hand_field(a, "custom_note", "custom_vat_number")
+    art = _set_required_with_inverse_reorder()
+    assert [s["kind"] for s in art["steps"]] == ["field.set_property"]
+    assert [s["kind"] for s in art["inverse"]["steps"]] == ["field.set_property", "field.reorder"]
+    step = call(a, "plan", art)["result"]["steps"][0]
+    if note:
+        assert (step["disposition"], step["reasonCode"]) == ("blocked", "definition_conflict"), step
+    else:  # the control: the step plans (gated, as a required field always is), so the block above is the forecast's
+        assert step["disposition"] == "gated", step

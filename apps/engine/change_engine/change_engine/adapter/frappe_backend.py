@@ -2054,9 +2054,9 @@ class FrappeRuntimeBackend:
         fields earlier steps of the list add, on the field order the earlier reorders leave. #985 item 27: then each
         reorder of the stored inverse (`inverse_steps`), judged the same way on the order the whole forward leaves, so a
         change whose undo (a rollback, or a compensation after a later step fails) could not place the fields is refused
-        before any write; it marks the forward reorder of that list, or step 0 when the forward has none. A field an
-        earlier step adds is projected at the top of the type, where the engine sorts a custom field with no
-        `insert_after`. Read-only."""
+        before any write; it marks the forward reorder of that list, or step 0 when the forward has none (#1055 M1: the
+        undo of a refused forward reorder is not judged, so a step never gets a second reason). A field an earlier step
+        adds is projected at the top of the type, where the engine sorts a custom field with no `insert_after`. Read-only."""
         refused: dict[int, str] = {}
         with self._site_session(tenant_id) as (f, _):
             made: dict[tuple[str, str], None] = {}  # in step order
@@ -2070,14 +2070,17 @@ class FrappeRuntimeBackend:
                         made[self._step_field(step)] = None
                     if step.get("kind") != "field.reorder":
                         continue
+                    pointer = str(step.get("pointer"))
+                    if not side:
+                        where.setdefault(pointer, i)  # #1055 M1: a refused forward reorder is still the step its undo marks
+                    elif where.get(pointer) in refused:
+                        continue  # the forward reorder is refused already, with its own reason: its undo never runs
                     try:
                         self._field_order_project(f, tenant_id, step, made, state)
-                        if not side:
-                            where.setdefault(str(step.get("pointer")), i)
                     except FrappeBackendError as exc:
                         code = exc.details.get("reasonCode")
                         code = code if code in ("subject_missing", "protected_subject") and not side else "definition_conflict"
-                        refused.setdefault(i if not side else where.get(str(step.get("pointer")), 0), code)
+                        refused.setdefault(i if not side else where.get(pointer, 0), code)
                         if side:
                             break  # the undo cannot run past it
         return refused

@@ -198,10 +198,11 @@ them goes back. The step is refused only when the engine's own fields, hand-made
 that carry a hand-made field stand in another order among themselves than the Blueprint asks; a hand-made field is never
 torn off. The plan also places the stored inverse's reorder on the order the forward would leave (#985 item 27; a field
 the change adds is projected at the top of the type, where the engine sorts a custom field with no `insert_after`), and
-refuses the change (`definition_conflict`, on its reorder step) when that undo could not be placed, so neither the
-rollback nor a compensation after a later step fails meets it after a write. Not covered: a person who adds a field after
-the apply, after a second field of ours, can still make the undo impossible; it is then refused, nothing written. After
-the write the engine order is read again, uncached.
+refuses the change (`definition_conflict`, on its reorder step) when that undo could not be placed. The forecast is read
+before the writer's locks: a field a person adds during the run can still end a compensation `recovery_required`. On a
+rollback it judges the inverse only, not the forward steps a failing rollback's compensation runs again (#1055 L4). Not
+covered either: a person who adds a field after the apply, after a second field of ours, can still make the undo
+impossible; it is then refused, nothing written. After the write the engine order is read again, uncached.
 A person's order is kept; the plan refuses the step (`definition_conflict`) at plan, at readiness and in the writer under its
 locks (again just before the write as a locking read, one `get_values ... for_update` that sees the latest committed rows
 even when the type has no setter yet): a field order setter that is not the order our LAST `APPLIED` field order deployment
@@ -265,6 +266,8 @@ English and Arabic; this slice does not build it.
   take the fix out of the change.
 - A change that only swaps two of the engine's own fields answers "applied", and the form keeps the engine's order for
   them (#985 item 29): to show them the other way round needs a layout change on the engine, which this adapter never makes.
+- A change refused because its undo could not place the fields reads `definition_conflict`, like any other conflict: the
+  operator cannot yet see that the way back is the reason. It waits for the contract change of the rest of item 15.
 
 **A clean no from the engine puts the steps back** (slice 4, Eldon's list on #938, the family of item 18). When the
 engine refuses a property setter or a report at the write and the guarded writer reads the target back as it was

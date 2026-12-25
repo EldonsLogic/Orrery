@@ -1921,6 +1921,45 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                 f.db.commit()
         self.assertEqual(self._engine_order()[1], ours)
 
+    def test_18e_a_swap_of_two_of_ours_with_a_person_s_field_behind_one_applies_and_goes_back(self) -> None:
+        """#985 item 28 on the engine (Eldon's Low on #1055). A person adds `custom_hand_note` after `custom_phone`; the
+        owner then swaps phone and email in the Blueprint (a compiled reorder only). The phone, which carries the note,
+        stays and the email moves around it: the swap applies, its undo applies, both clean, and the note stays right
+        after the phone throughout. The hand field is then deleted (the engine's own call)."""
+        self.need("applied")
+        with site_db() as f:
+            f.get_doc({"doctype": "Custom Field", "dt": "Customer", "fieldname": "custom_hand_note", "label": "Hand note",
+                       "fieldtype": "Data", "insert_after": "custom_phone"}).insert(ignore_permissions=True)
+            f.db.commit()
+        try:
+            from change_engine.adapter.engine import ARTIFACT_SCHEMA_VERSIONS
+
+            keys = self._customer(self.bp)
+            v2 = next_revision(self.bp)
+            cust = next(e for e in v2["entities"] if e["id"] == "customer")
+            i, j = keys.index("phone"), keys.index("email")
+            cust["fields"][i], cust["fields"][j] = cust["fields"][j], cust["fields"][i]
+            fwd = compile_revision(v2, self.bp, list(ARTIFACT_SCHEMA_VERSIONS))
+            self.assertEqual(([s["kind"] for s in fwd["steps"]], [s["kind"] for s in fwd["inverse"]["steps"]]),
+                             (["field.reorder"], ["field.reorder"]), fwd["steps"])
+            out = self._apply3(fwd, "idemp_bpl033_c273_swap_hand")
+            self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+            names = self._engine_order()[0]
+            self._assert_blueprint_order(self._customer(v2))
+            self.assertEqual(names[names.index("custom_phone") + 1], "custom_hand_note", names)
+            back = self._back3(fwd, "idemp_bpl033_c273_swap_hand_back")
+            self.assertEqual((back["site"]["state"], back["exportHash"]), ("ready", self.state["applied"]["exportHash"]), back)
+            names = self._engine_order()[0]
+            self._assert_blueprint_order(keys)
+            self.assertEqual(names[names.index("custom_phone") + 1], "custom_hand_note", names)
+        finally:
+            with site_db() as f:
+                f.delete_doc("Custom Field", "Customer-custom_hand_note", ignore_permissions=True, force=True)
+                f.db.commit()
+                f.clear_cache(doctype="Customer")
+        with site_db() as f:
+            self.assertFalse(f.db.exists("Custom Field", "Customer-custom_hand_note"))
+
     def test_19_a_field_order_a_person_set_is_refused_and_left_as_it_was(self) -> None:
         """A person moves two of our fields in the form layout tool, which writes the type's field order the way the engine
         does it (frappe v15.131.0 custom/doctype/customize_form/customize_form.py:299-307: a type-level setter, not system

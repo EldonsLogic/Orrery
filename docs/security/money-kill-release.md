@@ -1,8 +1,8 @@
 # Lifting a safety stop: a proposer and a different approver (GOV-089, SEC-026)
 
-Status: draft
+Status: accepted
 Owner: eldon
-Approved by: pending (Tier 3: different-model security review, then Eldon's line-by-line)
+Approved by: merged as #498 and #935, each approved on GitHub by the partner's account (`8b250889`, `06efbd5a`); the security reviews by other models are on those PRs
 
 Plan ID: GOV-089. Source rule: [ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md) item 12 (pausing money uses a kill, never a global OFF; releasing a money kill needs two people), widened to agent-authority and compliance flags by both founders on 2026-12-24 (SEC-026, PR #935: [Eldon](https://github.com/EldonsLogic/Orrery/pull/935#issuecomment-8027393759), [the partner](https://github.com/EldonsLogic/Orrery/pull/935#issuecomment-8031114751); recorded in [ADR-0047](../decisions/ADR-0047-mfa-design.md) F2). A safety stop is a kill on the platform, on a tenant or on a restricted flag (`RESTRICTED_CATEGORIES` in `featureflags/model.py`: `agent_authority`, `money`, `compliance`). Code: `services/control-plane/featureflags/admin.py` (`engage_kill`, `release_kill`, `propose`, `approve`, `withdraw_release`). Tests: `test_flags_kill.py` and `test_flags_sec026_two_people.py` in `services/control-plane/tests/featureflags/`.
 

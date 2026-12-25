@@ -1,6 +1,7 @@
 """OPR-013 (ADR-0064 item 5, Proposed; Q-599): an agent with an AI model does not run while the cost of a run cannot be read.
 The port's feed of `meter.ai_usage` events is the only way to read it; a contract method does not exist yet."""
 import copy
+import threading
 
 import pytest
 
@@ -13,7 +14,7 @@ from test_schedule import DAY, OWNER, REQ, Clock, call, digest_agent, fake_port,
 from test_schedule_kill import RICH
 from test_schedule_tell import OTHER
 
-CAP = RICH["run_cap"]
+CAP, WAIT = RICH["run_cap"], 10
 UNREADABLE = ("failed", "platform_unavailable", "cost_unreadable")
 
 
@@ -316,6 +317,148 @@ def twice(ctx):
     for n in range(2):
         ask(ctx, f"c{n}")
     ctx.draft("customer_note.create", {"text": "follow up"})
+
+
+# -- one model call of a run at a time ------------------------------------------------------------------------------------
+class Slow:
+    """The first call of the run waits in the port (`out`) until `go`. `left` is a thread of the agent that made it."""
+
+    def __init__(self, monkeypatch):
+        self.out, self.go, self.left, self.said = threading.Event(), threading.Event(), None, []
+        real, first = FakeModelCallPort.complete, []
+
+        def complete(port, request):
+            if not first:
+                first.append(1)
+                self.out.set()
+                self.go.wait(WAIT)
+            return real(port, request)
+        monkeypatch.setattr(FakeModelCallPort, "complete", complete)
+
+    def start(self, ctx):
+        def step():
+            try:
+                ask(ctx, "slow")
+                self.said.append("answered")
+            except S.ScheduleRefused as exc:
+                self.said.append((exc.code, exc.detail))
+        self.left = threading.Thread(target=step, daemon=True)
+        self.left.start()
+        assert self.out.wait(WAIT)
+
+    def end(self):
+        self.go.set()
+        self.left.join(WAIT)
+        assert not self.left.is_alive()
+
+
+@pytest.mark.parametrize("cost", ["known", "hidden"])
+def test_a_second_model_call_is_refused_while_one_is_out_so_no_cost_passes_for_that_of_another(cost, monkeypatch):
+    """The feed shows the cost of the second one only: with two calls out it would pass for that of the first."""
+    w, slow, second = Feed(), Slow(monkeypatch), []
+    w.hidden = {0} if cost == "hidden" else set()
+
+    def overlapping(ctx):
+        slow.start(ctx)
+        for _ in range(2):
+            with pytest.raises(S.ScheduleRefused) as no:
+                ask(ctx, "second")
+            second.append((no.value.code, no.value.detail))
+        slow.end()
+        if cost == "known":
+            ask(ctx, "second")
+        ctx.draft("customer_note.create", {"text": "follow up"})
+    assert w.day(0, overlapping) == (OK if cost == "known" else UNREADABLE)
+    assert second == [("run_failed", "model_call_open")] * 2 and w.sent == (2 if cost == "known" else 1)
+    assert slow.said == (["answered"] if cost == "known" else [UNREADABLE[1:]])
+    assert w.s.period_spent(OWNER, w.sch.id) == (sum(e["data"]["cost_micro_usd"] for e in w.all) if cost == "known" else CAP)
+    assert w.day(1) == (OK if cost == "known" else UNREADABLE) and w.sent == (3 if cost == "known" else 1)
+
+
+def test_an_agent_that_lets_that_refusal_end_its_run_has_failed_by_itself(monkeypatch):
+    w, slow = Feed(), Slow(monkeypatch)
+
+    def overlapping(ctx):
+        slow.start(ctx)
+        try:
+            ask(ctx, "second")
+        finally:
+            slow.end()
+    assert w.day(0, overlapping) == ("failed", "run_failed", "model_call_open") and fails(w.s) == {w.sch.id: 1}
+
+
+def test_a_model_call_from_inside_a_model_call_is_refused_and_blocks_nothing(monkeypatch):
+    """Python may drop an object of the agent while the port runs, and its `__del__` may ask the model."""
+    w, real, said, ctxs = Feed(), FakeModelCallPort.complete, [], []
+
+    def complete(port, request):
+        try:
+            ask(ctxs[0], "inner")
+        except S.ScheduleRefused as exc:
+            said.append(exc.detail)
+        return real(port, request)
+    monkeypatch.setattr(FakeModelCallPort, "complete", complete)
+    assert w.day(0, lambda ctx: (ctxs.append(ctx), digest_agent(ctx))) == OK
+    assert said == ["model_call_open"] and w.sent == 1
+
+
+def test_a_call_still_out_when_the_agent_ends_pauses_it_until_its_cost_is_there(monkeypatch):
+    w, slow = Feed(), Slow(monkeypatch)
+
+    def leaves(ctx):
+        slow.start(ctx)
+        ctx.draft("customer_note.create", {"text": "without an answer"})
+    assert w.day(0, leaves) == UNREADABLE and w.s.period_spent(OWNER, w.sch.id) == CAP
+    assert w.alerts == [("cost_unreadable", "t_acme", w.sch.id)] and fails(w.s) == {}
+    assert w.day(1) == UNREADABLE and w.sent == 1, "nothing new goes out while the first call may still cost something"
+    slow.end()
+    assert slow.said == [("run_timeout", "")] and w.day(2) == OK and w.sent == 2, "nobody has to start it: the cost is there"
+
+
+@pytest.mark.parametrize("cost", ["known", "hidden"])
+def test_a_call_that_ends_between_the_agent_and_the_settling_pauses_only_when_its_cost_is_not_there(cost, monkeypatch):
+    w, slow = Feed(), Slow(monkeypatch)
+    w.hidden = {0} if cost == "hidden" else set()
+    check = w.s._check_tools                                          # the first thing asked after the agent has returned
+
+    def late(sch):
+        if slow.left is not None and not slow.go.is_set():
+            slow.end()
+        return check(sch)
+    w.s._check_tools = late
+    assert w.day(0, slow.start) == UNREADABLE and w.s.period_spent(OWNER, w.sch.id) == CAP
+    assert w.day(1) == (OK if cost == "known" else UNREADABLE) and len(w.alerts) == (0 if cost == "known" else 1)
+    w.hidden = set()
+    assert w.day(2) == OK, "one cost is missing at most, and it is not asked for twice"
+
+
+def test_a_step_that_only_looks_at_the_feed_when_the_agent_ends_owes_nothing():
+    w, looks, go = Feed(), threading.Event(), threading.Event()
+    port, left = w.port, []
+
+    def slow_feed(principal, budgets):
+        inner = port(principal, budgets)
+
+        class Looks:
+            layers, principal, complete = inner.layers, inner.principal, staticmethod(inner.complete)
+
+            @property
+            def events(self):
+                looks.set()
+                go.wait(WAIT)
+                return inner.events
+        return Looks()
+
+    def leaves(ctx):
+        left.append(threading.Thread(target=lambda: pytest.raises(S.ScheduleRefused, ask, ctx, "c0"), daemon=True))
+        left[0].start()
+        assert looks.wait(WAIT)
+    w.s._factory = slow_feed
+    assert w.day(0, leaves) == OK
+    go.set()
+    left[0].join(WAIT)
+    w.s._factory = port
+    assert w.sent == 0 and w.alerts == [] and w.day(1) == OK
 
 
 def test_the_cost_of_the_first_call_does_not_pass_for_that_of_the_second():

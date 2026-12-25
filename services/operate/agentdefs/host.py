@@ -20,6 +20,7 @@ from runtime.schedule import (MAX_SCHEDULES_PER_OWNER, Principal, ReadRefused, S
 
 from .definition import load_definition
 from .desk import CALL_TIMEOUT_S, CUSTOMER, INVOICE, LIST, Bounded, Desk, NoModel, PilotKillSource
+from .inbox import DraftInbox
 from .messages import explain
 from .reminders import clean_name, pick
 from .turns import Turns
@@ -40,12 +41,16 @@ class PilotHost:
     `roles_of(tenant, user)`; `tool_defs(tenant)`; `service_of(tenant)`, its `ToolCallService`; `grants.current(tenant,
     agent)`, the grant record or None; `flags.get(level, key)`; `usage`, a `UsageStore`; `inbox`, a `DraftInbox`;
     `time_zone_of(tenant)`, an IANA name; `admins_of(tenant)`, the user ids of its admins. The others are the scheduler's;
-    `store` is its `ScheduleStore`. The ports asked about one company get a time limit here: no answer counts as a no, for
-    that company only. The owner is told how each run ended, and owner and admins of a pause, in the app (ADR-0169)."""
+    `store` is its `ScheduleStore`, required so that a host cannot forget what was spent without saying so. Drafts are put
+    in while that store is held, so no other inbox than the `DraftInbox`, which waits for nothing, is taken (ADR-0167
+    item 3). The ports asked about one company get a time limit here: no answer counts as a no, for that company only. The
+    owner is told how each run ended, and owner and admins of a pause, in the app (ADR-0169)."""
 
     def __init__(self, *, enabled=False, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, inbox,
-                 time_zone_of, clock, emit, market_for, person_class, admins_of, store=None, on_alert=None,
+                 time_zone_of, clock, emit, market_for, person_class, admins_of, store, on_alert=None,
                  call_timeout_s=CALL_TIMEOUT_S):
+        if not isinstance(inbox, DraftInbox):
+            raise TypeError("inbox must be a DraftInbox: one that can wait needs two steps, outside the schedule store")
         self.definition = load_definition()
         self._ask = Bounded(call_timeout_s)
         self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
@@ -83,7 +88,9 @@ class PilotHost:
             start_at=int(self._clock()), run_cap=1, period_cap=MAX_SCHEDULES_PER_OWNER)     # no model: nothing is spent
 
     def stop(self, who: Principal, schedule_id: str) -> Schedule:
-        return self._scheduler.disable(who, schedule_id)
+        sch = self._scheduler.disable(who, schedule_id)
+        self._turns.pop(gateway_agent_id(sch.id), None)           # started again, it reads the list from the top
+        return sch
 
     def resume(self, who: Principal, schedule_id: str) -> Schedule:
         return self._scheduler.resume(who, schedule_id)
@@ -135,6 +142,9 @@ class PilotHost:
         except ScheduleRefused as exc:
             self._trouble = exc.code
             return []
+        except BaseException:                                     # a stop signal: what is not handed over is lost
+            self._sessions.clear()
+            raise
         self._trouble = None
         return runs
 
@@ -257,8 +267,9 @@ class PilotHost:
             code = "platform_unavailable"
         try:
             self._emit({"type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
-                        "data": {"run_id": rec.run_id, "owner_id": session.owner, "on_behalf_of": session.owner,
-                                 "code": code, "detail": detail, "withheld": len(rec.drafts)},
+                        "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
+                                 "on_behalf_of": session.owner, "code": code, "detail": detail,
+                                 "withheld": len(rec.drafts)},    # its cost is in the scheduler's own record
                         "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
         except Exception:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)

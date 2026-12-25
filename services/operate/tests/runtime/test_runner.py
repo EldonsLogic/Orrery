@@ -227,8 +227,9 @@ def test_a_scheduler_that_cannot_start_a_tick_is_told():
 
 @pytest.mark.parametrize("lasting", [False, None, "no answer"])
 def test_a_host_without_a_lasting_store_is_refused_at_the_start(lasting):
-    """It would run none of the saved schedules, spend every budget anew after each start, and say nothing."""
-    host, alerts = Host(lambda n: None), []
+    """It would run none of the saved schedules, spend every budget anew after each start, and say nothing. A program that
+    takes it all the same ends at its first tick, so that this test ends too."""
+    host, alerts = Host(lambda n: os.kill(os.getpid(), signal.SIGTERM)), []
     if lasting != "no answer":
         host.lasting = lasting
     assert R.main(lambda clock, on_alert: host, lambda *a: alerts.append(a)) == R.NO_STORE
@@ -242,6 +243,18 @@ def test_nothing_runs_while_the_machines_clock_was_set():
     host, alerts = run(lambda n: None, wall=lambda: float("nan"), ticks=9)
     stands = ("scheduler_stands_still_clock_differs", None, None)
     assert host.ticks == 0 and alerts == [("clock_was_set", None, None), stands, stands]
+
+
+def test_a_time_that_moves_away_little_by_little_is_told_and_holds_nothing_back():
+    looks, start = iter(range(1000)), time.time()
+    host, alerts = run(lambda n: None, wall=lambda: time.time() + 1.5 * next(looks), ticks=45)
+    assert time.time() - start < 30 and host.ticks == 45 and alerts == [("clock_drifts", None, None)]
+
+
+def test_a_tick_that_is_refused_because_the_program_stops_is_no_trouble():
+    """The signal comes after the third tick in trouble, between the look at the clock and the fourth tick."""
+    host, alerts = run(lambda n: "platform_unavailable", ticks=R.TROUBLE_AFTER)
+    assert host.ticks == R.TROUBLE_AFTER and alerts == []
 
 
 def test_an_alert_hook_that_fails_stops_nothing():

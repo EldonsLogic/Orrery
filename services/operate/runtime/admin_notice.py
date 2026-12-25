@@ -111,10 +111,13 @@ class AppNotifier:
             raise NoTenantAdmins(owner_told=bool(people))
 
     def _tell(self, notice: AgentNotice, people: list) -> None:
+        people = list(dict.fromkeys(people))
+        if len(people) > MAX_RECIPIENTS:                          # what one event may name; the owner is the first
+            log.error("notice %s: %d of %d people are not told", notice.notice_id, len(people) - MAX_RECIPIENTS, len(people))
         self._emit({"type": "agent.notice_sent", "tenant_id": notice.tenant_id, "subject": notice.schedule_id, "data": {
             "notice_id": notice.notice_id, "schedule_id": notice.schedule_id, "owner_id": notice.owner_id,
             "kind": notice.kind, "drafts": notice.drafts, "at": notice.at,
-            "recipients": list(dict.fromkeys(people))[:MAX_RECIPIENTS]}})
+            "recipients": people[:MAX_RECIPIENTS]}})
 
 
 def _ids(answer) -> tuple:

@@ -175,12 +175,14 @@ class Session:
 
     def still_allowed(self, go_on) -> None:
         """Right before the drafts are kept: one more read with each tool they came from. Its answer is not used.
-        `go_on` raises when the agent was stopped, so no read goes out after that."""
+        `go_on` raises when the agent was stopped, so no read goes out after that. The engine does not say whether a
+        record it read a moment ago was deleted or closed to this person, so either way no draft is kept."""
         for tool, args in self._again.items():
             go_on()
             answer = self._ask.call(self.tenant, self._call, tool, args)
             if answer.get("status") != "ok":
-                raise ReadRefused(answer["error"]["code"])
+                code = answer["error"]["code"]
+                raise ReadRefused("record_gone" if code == "engine_error" else code)
 
     def _take(self, tool: str, args) -> tuple:
         """Counts the call and its rows before it goes out. A list may bring as many rows as the run has left."""

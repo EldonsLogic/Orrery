@@ -230,8 +230,9 @@ def test_a_worker_that_dies_inside_a_transaction_leaves_nothing_half_done(path, 
 def test_a_worker_that_comes_back_after_its_run_was_given_up_counts_nothing_twice(path, cost, told_already, monkeypatch):
     a, clock, _ = worker(path)
     b, other, told = worker(path)
-    a.create(OWNER, **ROOM)
-    clock.t = 1000
+    sch, clock.t = a.create(OWNER, **ROOM), 1000
+    with a._store.tx() as db:
+        db.set_fails(sch, 2)
 
     def agent(ctx):
         digest_agent(ctx)
@@ -248,7 +249,8 @@ def test_a_worker_that_comes_back_after_its_run_was_given_up_counts_nothing_twic
     assert [c for _, c in ledger(a, KEY)] == [cost or 2_000], "one row, never lowered"
     other.t += S.LOST_AFTER_S + 1
     b.tick(digest_agent)
-    assert len(of(told, "agent.run_failed")) == 1 and in_flight(a) == set() and fails(a) == {}
+    assert len(of(told, "agent.run_failed")) == 1 and in_flight(a) == set()
+    assert fails(a) == {sch.id: 2}, "a run that came too late is no good one"
 
 
 def test_a_lost_run_whose_end_cannot_be_audited_keeps_its_schedule_shut(path):
@@ -675,6 +677,46 @@ def test_a_missing_file_is_refused_and_never_starts_empty(path, tmp_path):
         ScheduleStore(path)
 
 
+@pytest.mark.parametrize("step", ["not sql", "stop"])
+def test_a_set_up_that_stops_in_the_middle_leaves_the_place_free(tmp_path, monkeypatch, step):
+    path, seen, migrate = tmp_path / "new.db", [], ScheduleStore._migrate
+
+    def stopped(self, new):
+        seen.append(path.exists())
+        if step == "stop":
+            raise KeyboardInterrupt
+        migrate(self, new)
+    monkeypatch.setattr(ScheduleStore, "_migrate", stopped)
+    monkeypatch.setattr(B, "MIGRATIONS", ((*B.MIGRATIONS[0], step),))
+    with pytest.raises(KeyboardInterrupt if step == "stop" else StoreUnavailable):
+        ScheduleStore.create(path)
+    assert seen == [False] and list(tmp_path.iterdir()) == [], "it has its name only when it is complete"
+    monkeypatch.undo()
+    assert ScheduleStore.create(path) and [f.name for f in tmp_path.iterdir()] == ["new.db"]
+
+
+@pytest.mark.parametrize("version", [0, 1])
+def test_a_file_of_another_program_is_refused_and_not_touched(tmp_path, version):
+    path = tmp_path / "other.db"
+    c = sqlite3.connect(path)
+    c.executescript(f"CREATE TABLE theirs (a); PRAGMA user_version = {version};")
+    c.close()
+    before = path.read_bytes()
+    with pytest.raises(StoreUnavailable):
+        ScheduleStore(path)
+    assert path.read_bytes() == before
+
+
+def test_a_file_that_another_program_swapped_in_runs_nothing(path):
+    s, clock, _ = worker(path)
+    s.create(OWNER, **SPEC)
+    c = sqlite3.connect(path)
+    c.execute("PRAGMA application_id = 1")
+    c.close()
+    clock.t = 1000
+    refused("platform_unavailable", s.tick, digest_agent)
+
+
 def test_the_format_only_moves_forward(path, monkeypatch):
     s, clock, _ = worker(path)
     sch = s.create(OWNER, **SPEC)
@@ -756,6 +798,32 @@ def test_nothing_outside_is_asked_while_the_store_is_held(path):
     s.reset_window("session", *KEY)
     assert asked == {"_defs", "_market_for", "_agent_classes", "_person_class", "_factory", "_emit", "_roles_of", "flag",
                      "notify", "operator"}
+
+
+def test_keeping_a_runs_drafts_holds_the_store_so_a_slow_one_is_reported(path, monkeypatch, caplog):
+    """The one thing of a host that runs inside a transaction (ADR-0167 item 3)."""
+    monkeypatch.setattr(B, "WAIT_S", 0.2)
+    monkeypatch.setattr(S, "ACT_S", 0.1)
+    (a, clock, _), (b, _, _) = worker(path), worker(path)
+    sch, clock.t = a.create(OWNER, **ROOM), 1000
+    other, rec = a.create(OTHER, **ROOM), a.tick(digest_agent)[0]
+    assert a.unless_changed(rec, lambda: "kept") == "kept" and "held the schedule store" not in caplog.text
+
+    def slow():
+        refused("platform_unavailable", b.disable, OTHER, other.id)   # nobody waits longer than the store's limit
+        return "kept"
+    assert a.unless_changed(rec, slow) == "kept" and f"run {rec.run_id}: keeping its drafts held the schedule store" in caplog.text
+    b.disable(OTHER, other.id)
+    b.disable(OWNER, sch.id)
+    refused("schedule_changed", a.unless_changed, rec, slow)
+
+
+@pytest.mark.parametrize("store", [{}, {"store": None}, {"store": object()}])
+def test_a_scheduler_without_a_store_is_refused(store):
+    given = scheduler(ScheduleStore.in_memory(), Clock(0), [])
+    ports = {n: getattr(given, f"_{n}") for n in ("roles_of", "clock", "emit", "market_for", "agent_classes", "person_class")}
+    with pytest.raises(TypeError, match="store"):
+        S.Scheduler(tool_defs=given._defs, port_factory=given._factory, kill_switch=given._kill, **ports, **store)
 
 
 def test_a_company_whose_lookup_hangs_does_not_stop_the_other_worker(path):
@@ -868,7 +936,7 @@ def test_spend_is_forgotten_a_year_after_the_longest_window_and_nothing_else(pat
     with s._store.tx() as db:
         for owner, run, at in (("u_1", "r1", 0), ("u_1", "r2", 1), ("u_2", "r3", 0)):
             db.settle("t_acme", owner, run, at, 5)
-        db.settle("t_acme", "u_1", "r4", B.KEEP_S, 5)
+        db.settle("t_acme", "u_1", "r4", 63_244_800, 5)               # two years of 366 days (ADR-0167)
     assert rows(s, "SELECT run_id FROM spend ORDER BY run_id") == [("r2",), ("r3",), ("r4",)]
 
 
@@ -917,6 +985,28 @@ def test_a_resume_after_a_reset_counts_over_the_window_that_it_brings_back(path)
     assert s.tick(digest_agent)[0].outcome == "completed"
 
 
+def test_a_reset_reads_the_clock_itself_and_waits_for_one_that_agrees_with_the_ticks(path):
+    s, clock, events = worker(path, operator=operator)
+    sch = s.create(OWNER, **ROOM)
+    clock.t = 1000 + 20 * DAY                                         # far ahead for one tick
+    s.tick(digest_agent)
+    count = len(events)
+    for wrong in (1000 + DAY, float("nan"), None, -1):
+        clock.t = wrong
+        refused("clock_fault", s.reset_window, "good", *KEY)
+    s._clock = lambda: 1 / 0
+    refused("clock_fault", s.reset_window, "good", *KEY)
+    assert len(events) == count, "nothing was reset, and nothing says so"
+    s._clock = clock
+    for n in range(S.REBASE_AFTER):                                   # the ticks follow the clock back
+        clock.t = 1000 + DAY + n
+        (s.tick(digest_agent) if n == S.REBASE_AFTER - 1 else refused("clock_fault", s.tick, digest_agent))
+    clock.t = 2000 + DAY                                              # no tick has seen this time yet
+    s.reset_window("good", *KEY)
+    assert events[-1]["data"]["at"] == 2000 + DAY and [at for at, _ in ledger(s, KEY)] == [2000 + DAY]
+    assert s.period_spent(OWNER, sch.id) > 0, "what the wrong clock dated ahead counts from now on"
+
+
 def test_a_reset_that_fails_after_its_record_says_so_under_the_same_reference(path, monkeypatch):
     monkeypatch.setattr(B, "WAIT_S", 0.2)
     s, _, events = worker(path, operator=operator)
@@ -932,7 +1022,7 @@ def test_a_reset_that_fails_after_its_record_says_so_under_the_same_reference(pa
     refused("platform_unavailable", s.reset_window, "good", *KEY)
     busy[0].close()
     assert events[-1] == {"type": "agent.schedule_change_refused", "tenant_id": "t_acme", "subject": None, "data": {
-        "owner_id": "u_1", "audit_ref": "aud_7", "code": "platform_unavailable", "at": None}}
+        "owner_id": "u_1", "audit_ref": "aud_7", "code": "platform_unavailable", "at": 0.0}}
     match_the_registry(events)
     assert rows(s, "SELECT window_s FROM owner_window") == [(S.MAX_PERIOD_S,)]
 

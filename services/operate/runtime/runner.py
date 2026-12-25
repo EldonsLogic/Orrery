@@ -73,6 +73,8 @@ class Runner:
             if not self._failed:
                 self._alert("clock_was_set")
             return self._trouble("clock_differs")
+        if self._clock.drifted:
+            self._alert("clock_drifts")
         try:
             self._host.tick()
             self._trouble(self._host.trouble)
@@ -81,6 +83,8 @@ class Runner:
             self._trouble("tick_failed")
 
     def _trouble(self, code) -> None:
+        if self._stop_at is not None:       # the tick was refused, or cut off, because the program is stopping
+            return
         self._failed = self._failed + 1 if code else 0
         if self._failed and self._failed % TROUBLE_AFTER == 0 and (self._failed // TROUBLE_AFTER).bit_count() == 1:
             self._alert(f"scheduler_stands_still_{code}")         # after 1, 2, 4, 8 ... minutes

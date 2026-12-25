@@ -4,7 +4,7 @@ import math
 import pytest
 
 from runtime import schedule as S
-from runtime.steady_clock import AGREE_S, FOLLOW_AFTER, SteadyClock
+from runtime.steady_clock import AGREE_S, DRIFT_S, FOLLOW_AFTER, SteadyClock
 from schedule_worker import scheduler
 from runtime.schedule_store import ScheduleStore
 from test_schedule import OWNER, SPEC, digest_agent
@@ -50,6 +50,29 @@ def test_a_new_time_is_followed_only_when_it_stays(jump):
     assert not m.pass_(15).clock.agree()
     m.offset += jump
     assert m.pass_(15).clock.agree()
+
+
+@pytest.mark.parametrize("step", [1.5, -1.5])
+def test_a_time_that_moves_away_little_by_little_is_followed_and_told_once_for_each_minute(step):
+    m, told = Machine(), []
+    m.clock.agree()
+    for look in range(1, 90):
+        m.offset += step
+        assert m.pass_(15).clock.agree() and m.clock() == 1_000_000 + 15 * look + step * look
+        told += [look] * m.clock.drifted
+    assert told == [41, 82] and DRIFT_S == 60, "more than a minute since the start, and since it was told"
+
+
+def test_corrections_to_and_fro_and_a_jump_that_was_told_are_no_drift():
+    m = Machine()
+    m.clock.agree()
+    for look in range(200):
+        m.offset += 1.5 if look % 2 else -1.5
+        assert m.pass_(15).clock.agree() and not m.clock.drifted
+    m.offset += 86400
+    for look in range(FOLLOW_AFTER + 5):
+        m.pass_(15).clock.agree()
+        assert not m.clock.drifted
 
 
 def test_a_clock_that_keeps_jumping_or_cannot_be_read_is_never_followed():

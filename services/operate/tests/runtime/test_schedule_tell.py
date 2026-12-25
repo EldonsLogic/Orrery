@@ -380,6 +380,16 @@ def test_an_unknown_answer_is_not_nobody(roles, admins):
     assert sent == []
 
 
+def test_one_event_names_a_hundred_people_at_most_and_the_log_says_how_many_are_left_out(caplog):
+    sent, admins = [], tuple(f"u_{i}" for i in range(2, 122))
+    n = AppNotifier(lambda t: admins + admins[:5], lambda t, u: ("sales",), sent.append)
+    n.notify(notice_for("t_acme", "sch_1", "u_1", "repeated_failures", 1, 1000))
+    assert sent[0]["data"]["recipients"] == ["u_1", *admins[:99]] and "21 of 121 people are not told" in caplog.text
+    AppNotifier(lambda t: admins[:99], lambda t, u: ("sales",), sent.append).notify(
+        notice_for("t_acme", "sch_1", "u_1", "repeated_failures", 1, 1000))
+    assert len(sent[1]["data"]["recipients"]) == 100 and caplog.text.count("are not told") == 1
+
+
 def test_in_a_company_without_an_admin_the_owner_is_told_of_the_pause_once_and_the_admins_when_there_is_one():
     w = World()
     sch = w.s.create(OWNER, **ROOM)
@@ -612,7 +622,7 @@ def test_a_worker_whose_round_takes_long_is_not_taken_for_gone(tmp_path):
     a, b = World(ScheduleStore(tmp_path / "s.db")), World(ScheduleStore(tmp_path / "s.db"))
     for who in (OWNER, OTHER, OTHER):
         a.s.create(who, **ROOM)
-    b.s.announce_stop()                                               # it starts no run, and sends what is due
+    b.s._run = lambda *_: None                                        # it starts no run, and sends what is due
 
     def slow(ctx):
         a.clock.t += 500

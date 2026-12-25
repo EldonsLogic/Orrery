@@ -90,7 +90,7 @@ def test_a_host_that_cannot_start_a_tick_is_told(world):
     world.pilot()
     world.host._scheduler._clock = lambda: float("nan")
     code, alerts = run(world.host, 6)
-    assert world.host.trouble == "clock_fault"
+    assert world.host.trouble == "platform_unavailable", "the last tick came after the stop, which is no trouble"
     assert (code, alerts) == (0, [("scheduler_stands_still_clock_fault", None, None)])
 
 

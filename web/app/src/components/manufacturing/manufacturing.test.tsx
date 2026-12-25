@@ -205,6 +205,10 @@ describe.each(['en', 'ar'] as const)('manufacturing design pass (%s)', (locale) 
     expect(sheet).toMatch(/\n\.phoneOnly \{\s*display: none;/);
     expect(sheet).toMatch(/@container \(width < 36rem\) \{\s*\.wide \{\s*display: none;\s*\}\s*\.phoneOnly \{\s*display: block;/);
   });
+  it('breaks a long name without spaces inside its place, under the number and in the page header', () => {
+    const sheet = readFileSync(join(__dirname, 'Manufacturing.module.css'), 'utf8');
+    for (const rule of [/\n\.muted \{[^}]*\}/, /\n  \.phoneOnly \{[^}]*\}/]) expect(sheet.match(rule)![0]).toContain('overflow-wrap: anywhere;');
+  });
   it('pads each empty sentence inside its table', () => {
     for (const [el, sentence] of [
       [<WorkOrderList key="w" allowed rows={[]} />, t.workOrders.empty],

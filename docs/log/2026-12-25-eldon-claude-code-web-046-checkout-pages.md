@@ -32,6 +32,18 @@ A shopper can go from the cart to a placed cash on delivery order in the store's
 - New tests for the points of the first review on the checkout pages: a form without an `Origin` or with two, damaged totals, the pages' own log without a word of the shopper.
 - Looked at in Chromium in both languages at 375 and 1280 px, 320 px, 400 % zoom and the dark theme: no sideways scrolling, no axe-core finding.
 
+## After the first review of #1078 (at 360a9827c: 2 Medium, 3 Low)
+Every point was a failing test first.
+- **Minutes left.** The page counted to the end of the 30-minute hold, but the service takes a confirmation for 20. The service now says until when (`confirmBy`, the same value it refuses by) and the page counts to that. In the last minute it offers only to cancel, and the sentence before the order says 20 minutes.
+- **Old pages.** "Nothing was ordered" could be read after that very order was confirmed. Every button now names the order its page is about. If this browser confirmed that order, the button leads to it (`/checkout/earlier`); if it was closed without a confirmation, the page says so; otherwise it says that the page is out of date and that a confirmed order still stands. This also closes a worse case found on the way: an old "Cancel" could cancel the next order, or lead to the cart as if the confirmed order were cancelled.
+- **"Try again"** on an old page goes on with its own order only, so it no longer holds stock anew after a cancel.
+- **A store that cannot deliver** says so in the cart and shows no way to the checkout.
+- **Outside local mode** delivery and cash orders are refused (`receiver_closed`) until the pages ask for the receiver's name, phone and address.
+- All other sentences with a number or a "nothing changed" were read again. Four were changed: the cart that is gone (a confirmed order still stands), the item that is not in the cart, the cart with an open order, the length of the hold.
+- 182 storefront tests pass. 133 rules of this slice, taken out one at a time in a copy, each turn a test red; seven had no test at first and got one.
+- Chromium: 13 changed states in both languages at 375 and 1280 px, 320 px, 400 % zoom and the dark theme: no sideways scrolling, no axe-core finding.
+- Known limit: the page has no script, so the minutes are those of the moment it was opened. A late "Confirm" is refused with the reason.
+
 ## Tokens or cost
 Unknown.
 

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 import { URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
-import { createStorefront } from './service.mjs';
+import { CONFIRM_MS, createStorefront } from './service.mjs';
 
 // Words in http.mjs that look like a refusal code and are none.
 const STATES = new Set(['cash_confirmed', 'payment_unknown', 'place_order', 'storefront_request']);
@@ -484,6 +484,23 @@ test('cash on delivery takes the total from the books side, never from the cart'
   assert.deepEqual((await cash(shop, cartId)).amountDue, TOTAL);
   assert.equal(queries.length, 2); // the total shown, and checked again at the confirmation
   assert.equal(fakes.calls.payments.length, 0);
+});
+
+test('the cart says until when a cash order can be confirmed: the moment the service itself uses', async () => {
+  for (const end of ['2026-01-01T10:30:00Z', '2026-01-01T10:15:00Z']) { // as asked for, and a shorter hold of the books side
+    for (const late of [0, 1]) {
+      const { shop, clock, cartId } = altered({ expiresAt: end });
+      await shop.chooseDelivery(SLUG, cartId, BOSTA);
+      await shop.placeOrder(SLUG, cartId);
+      const { confirmBy, holdExpiresAt } = shop.view(SLUG, cartId).order;
+      assert.equal(Date.parse(holdExpiresAt) - Date.parse(confirmBy), 10 * 60 * 1000);
+      const { quoteId } = await shop.quoteCash(SLUG, cartId);
+      clock.t = Date.parse(confirmBy) + late;
+      const done = await shop.confirmCashOnDelivery(SLUG, cartId, quoteId);
+      assert.deepEqual([done.ok, done.code], late ? [false, 'hold_ending'] : [true, undefined], end);
+    }
+  }
+  assert.equal(CONFIRM_MS, 20 * 60 * 1000);
 });
 
 test('cash on delivery is refused when the order or the choice does not allow it', async () => {

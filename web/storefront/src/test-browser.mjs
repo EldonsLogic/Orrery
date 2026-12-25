@@ -47,3 +47,21 @@ export const add = (shopper, itemRef = 'ITEM-A', quantity = 1, lang = 'en') => s
 /** What a person reads: no markup, no hidden parts of the head. */
 export const words = (html) => html.replace(/<head>[\s\S]*<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 export const heading = (html) => /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, '');
+
+// The checkout, as a person uses it.
+export const capabilities = JSON.parse(readFileSync(new URL('../fixtures/shipping.json', import.meta.url), 'utf8')).t_demo_trading;
+export const couriers = (list) => ({ shipping: { capabilities: async () => list } });
+export const TOTAL = 57123; // not the sum of the items: the books side decides
+export const total = (minor) => ({ figures: { forOrder: async () => ({ minor: minor(), currency: 'EGP' }) } });
+export const choose = (shopper, fields = {}, lang = 'en') => shopper.post(`/checkout/order?lang=${lang}`, { connectionRef: 'con_bosta1', check: 'person-1', ...fields });
+export const orderIn = (html) => /name="orderId" value="([^"]+)"/.exec(html)?.[1];
+export const quoteIn = (html) => /name="quoteId" value="([^"]+)"/.exec(html)?.[1];
+/** Presses a button of the page `html`; without one, of the checkout as it is now. */
+export async function press(shopper, step, fields = {}, html = undefined, lang = 'en') {
+  const from = html ?? (await shopper.open(`/checkout?lang=${lang}`)).html;
+  const named = { orderId: orderIn(from), ...(step === 'confirm' && { quoteId: quoteIn(from) }), ...fields };
+  return shopper.post(`/checkout/${step}?lang=${lang}`, Object.fromEntries(Object.entries(named).filter(([, value]) => value !== undefined)));
+}
+export const forms = (html) => [...html.matchAll(/action="([^"?]+)/g)].map((m) => m[1]);
+export const cartOf = async (shopper) => JSON.parse((await shopper.open('/v1/cart')).html);
+export const state = async (shopper) => (await cartOf(shopper)).state;

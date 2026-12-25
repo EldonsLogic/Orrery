@@ -1,19 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { LIMITS } from './limits.mjs';
-import { GIFTS, TRADING, add, heading, setup, stores, with1, words } from './test-browser.mjs';
-
-const capabilities = JSON.parse(readFileSync(new URL('../fixtures/shipping.json', import.meta.url), 'utf8')).t_demo_trading;
-const couriers = (list) => ({ shipping: { capabilities: async () => list } });
-const TOTAL = 57123; // not the sum of the items: the books side decides
-const total = (minor) => ({ figures: { forOrder: async () => ({ minor: minor(), currency: 'EGP' }) } });
-
-const choose = (shopper, fields = {}, lang = 'en') => shopper.post(`/checkout/order?lang=${lang}`, { connectionRef: 'con_bosta1', check: 'person-1', ...fields });
-const press = (shopper, step, fields = {}) => shopper.post(`/checkout/${step}?lang=en`, fields);
-const quoteIn = (html) => /name="quoteId" value="([^"]+)"/.exec(html)?.[1];
-const forms = (html) => [...html.matchAll(/action="([^"?]+)/g)].map((m) => m[1]);
-const state = async (shopper) => JSON.parse((await shopper.open('/v1/cart')).html).state;
+import { createPages } from './pages.mjs';
+import {
+  GIFTS, TOTAL, TRADING, add, capabilities, choose, couriers, forms, heading, press, quoteIn, setup, state, stores, total, with1, words,
+} from './test-browser.mjs';
 
 test('a visitor without scripts goes from the cart to a placed cash on delivery order, in either language', async () => {
   for (const [lang, money, placed] of [['ar', '571.23 ج.م', 'طلبك مؤكد'], ['en', 'EGP 571.23', 'Your order is confirmed']]) {
@@ -29,7 +20,7 @@ test('a visitor without scripts goes from the cart to a placed cash on delivery 
     assert.equal(confirm.status, 200);
     assert.ok(words(confirm.html).includes(money), words(confirm.html));
     assert.equal(await state(shopper), 'held'); // seen, not confirmed
-    const done = await shopper.post(`/checkout/confirm${q}`, { quoteId: quoteIn(confirm.html) });
+    const done = await press(shopper, 'confirm', {}, confirm.html, lang);
     assert.equal(done.from.headers.get('location'), `/checkout${q}`);
     assert.equal(heading(done.html), placed);
     assert.ok(words(done.html).includes(money));
@@ -109,11 +100,33 @@ test('sold out meanwhile, store closed: a page of its own, and the cart is still
   assert.match(out.html, /<main[\s\S]*href="\/cart\?lang=en"/);
   assert.match((await shopper.open('/cart?lang=en')).html, /value="20"/); // still open to change
 
-  const closed = setup({ real: true }).browser(); // an Egyptian store without a named e-receipt issuer (ADR-0076 item 10)
-  await add(closed);
-  const shut = await choose(closed);
-  assert.deepEqual([shut.status, heading(shut.html)], [409, 'The store is closed']);
+  const answer = Response.json({ ok: false, code: 'store_closed' }, { status: 409 });
+  const closed = createPages({ stores, handle: async () => answer });
+  const shut = await (await closed(new Request(`http://${TRADING}/?lang=en`))).text();
+  assert.equal(heading(shut), 'The store is closed');
+});
 
+test('a store that cannot deliver says so in the cart, and never speaks of a delivery to come', async () => {
+  for (const [options, host, texts] of [
+    [{}, GIFTS, { en: /This store does not offer delivery yet\. Contact the store/, ar: /هذا المتجر لا يوفر التوصيل حالياً\. تواصل مع المتجر/ }],
+    [{ real: true }, TRADING, { en: /cannot take your name, phone and address on these pages yet, so it cannot deliver an order\. Contact the store/, ar: /لا يمكن لهذا المتجر تسجيل اسمك وهاتفك وعنوانك في هذه الصفحات بعد، لذا لا يمكنه توصيل أي طلب\. تواصل مع المتجر/ }],
+  ]) {
+    const { browser, calls } = setup(options);
+    for (const lang of ['en', 'ar']) {
+      const shopper = browser(host);
+      await add(shopper, 'ITEM-A', 1, lang);
+      const cart = await shopper.open(`/cart?lang=${lang}`);
+      assert.match(words(cart.html), texts[lang]);
+      assert.doesNotMatch(words(cart.html), /delivery next|Go to checkout|التوصيل في الخطوة التالية|أكمل الطلب/);
+      assert.doesNotMatch(cart.html, /href="\/checkout/);
+      for (const answer of [await shopper.open(`/checkout?lang=${lang}`), await choose(shopper, {}, lang)]) {
+        assert.deepEqual([answer.status, heading(answer.html)], [409, lang === 'en' ? 'Delivery is not available' : 'التوصيل غير متاح']);
+        assert.match(words(answer.html), texts[lang]);
+        assert.match(answer.html, /<main[\s\S]*href="\/cart/);
+      }
+    }
+    assert.deepEqual([calls.stock.length, calls.shipping.length], [0, 0], 'nothing is held for an order nobody can deliver');
+  }
 });
 
 test('an item that is gone, or whose price cannot be read, is not ordered: the cart says which one and what to do', async () => {
@@ -286,22 +299,48 @@ test('when cash cannot be taken the page says why and lets the shopper cancel', 
   assert.match(words(limit.html), /limit for cash on delivery/);
   assert.deepEqual(forms(limit.html), ['/checkout/total', '/checkout/cancel']);
   assert.doesNotMatch(limit.html, /quoteId/);
-
-  const { browser, clock } = setup();
-  const late = browser();
-  await add(late);
-  await choose(late);
-  clock.t += 21 * 60 * 1000;
-  assert.match(words((await press(late, 'total')).html), /nearly over/);
 });
 
-test('the page says how long the items are held, from the end the service gave', async () => {
-  const { browser, clock } = setup();
-  const shopper = browser();
-  await add(shopper);
-  assert.match(words((await choose(shopper)).html), /Minutes left to confirm: 30/);
-  clock.t += 10 * 60 * 1000 + 1000;
-  assert.match(words((await press(shopper, 'total')).html), /Minutes left to confirm: 19/);
+test('the minutes on the page are the minutes the service takes a confirmation for, never the longer hold', async () => {
+  const MINUTE = 60 * 1000;
+  for (const [lang, minutes, upTo, over] of [['en', /Minutes left to confirm: (\d+)/, /you have up to 20 minutes to confirm/, /nearly over\. Cancel this order and place it again/], ['ar', /الدقائق المتبقية للتأكيد: (\d+)/, /لديك 20 دقيقة على الأكثر للتأكيد/, /أوشكت مدة حجز الأصناف على الانتهاء/]]) {
+    for (const wait of [0, 1, 7.5, 18, 19]) {
+      const { browser, clock } = setup();
+      const shopper = browser();
+      await add(shopper);
+      assert.match(words((await shopper.open(`/checkout?lang=${lang}`)).html), upTo);
+      const placed = await choose(shopper, {}, lang);
+      assert.equal(minutes.exec(words(placed.html))[1], '20');
+      assert.doesNotMatch(words(placed.html), /30/);
+      clock.t += wait * MINUTE;
+      const { html } = await press(shopper, 'total', {}, placed.html, lang);
+      const left = Number(minutes.exec(words(html))[1]);
+      assert.equal(left, Math.floor(20 - wait));
+      clock.t += left * MINUTE; // the last moment the page promises
+      assert.equal((await press(shopper, 'confirm', {}, html, lang)).status, 200);
+      assert.equal(await state(shopper), 'cash_confirmed', `after ${wait}, ${left} left`);
+    }
+    // Under a minute, or past the end: only the cancel button, and why. No number and no way to a refusal.
+    for (const wait of [19.5, 20.5, 29]) {
+      let minor = TOTAL;
+      const { browser, clock } = setup({ ports: total(() => minor) });
+      const shopper = browser();
+      await add(shopper);
+      const placed = await choose(shopper, {}, lang);
+      clock.t += wait * MINUTE;
+      minor += 1; // a changed total is not offered either: there is no time left to look at it
+      for (const { html } of [await shopper.open(`/checkout?lang=${lang}`), await press(shopper, 'total', {}, placed.html, lang), await press(shopper, 'confirm', {}, placed.html, lang)]) {
+        assert.match(html, /role="alert"/);
+        assert.equal(heading(html), lang === 'en' ? 'Your order is not finished' : 'طلبك لم يكتمل');
+        assert.doesNotMatch(words(html), /new total|الإجمالي الجديد/);
+        assert.match(words(html), over, String(wait));
+        assert.doesNotMatch(words(html), minutes);
+        assert.deepEqual(forms(html), ['/checkout/cancel']);
+      }
+      await press(shopper, 'cancel', {}, undefined, lang);
+      assert.equal(await state(shopper), 'open');
+    }
+  }
 });
 
 test('an order keeps its page, courier included, when the couriers do not answer; and only the choice asks them', async () => {
@@ -375,57 +414,6 @@ test('a checkout form without an origin, or with two, is refused in every state:
   assert.equal(await state(shopper), 'held');
 });
 
-test('a button on a page that was open before says what is true now, and changes nothing', async () => {
-  const two = { ...couriers([capabilities[0], { ...capabilities[1], codSupported: true }]) };
-  // The order was cancelled in another tab.
-  const cancelled = setup().browser();
-  await add(cancelled);
-  await choose(cancelled);
-  await press(cancelled, 'cancel');
-  for (const step of ['total', 'confirm']) {
-    const { status, html } = await press(cancelled, step, step === 'confirm' ? { quoteId: 'old' } : {});
-    assert.deepEqual([status, heading(html)], [409, 'Checkout']);
-    assert.match(html, /role="alert"[\s\S]*There is no open order any more, so nothing was ordered\. Choose the delivery to order again/);
-    assert.deepEqual(forms(html), ['/checkout/order']);
-  }
-  // The order was placed in another tab with another courier.
-  const { browser, calls } = setup({ ports: two });
-  const placed = browser();
-  await add(placed);
-  await choose(placed);
-  const other = await choose(placed, { connectionRef: capabilities[1].connectionRef });
-  assert.equal(other.status, 409);
-  assert.match(other.html, /role="alert"[\s\S]*already placed with the delivery shown here, so your new choice was not taken\. To choose again, cancel it first/);
-  assert.match(words(other.html), /Courier Bosta/);
-  assert.deepEqual(forms(other.html), ['/checkout/total', '/checkout/cancel']);
-  // The order was confirmed in another tab.
-  await press(placed, 'confirm', { quoteId: quoteIn((await press(placed, 'total')).html) });
-  for (const act of [() => press(placed, 'cancel'), () => press(placed, 'total'), () => choose(placed, { connectionRef: capabilities[1].connectionRef })]) {
-    const { status, html } = await act();
-    assert.deepEqual([status, heading(html)], [409, 'Your order is confirmed']);
-    assert.match(html, /role="alert"[\s\S]*already confirmed[\s\S]*To change it, contact the store/);
-    assert.deepEqual(forms(html), []);
-  }
-  assert.equal(calls.stock.filter((c) => c.operation === 'reserve_stock').length, 1);
-});
-
-test('an old button while the order is still on its way says that it is on its way', async () => {
-  const { browser, ports } = setup();
-  const shopper = browser();
-  await add(shopper);
-  const call = ports.stock.call;
-  ports.stock.call = async () => { throw new Error('no answer'); };
-  await choose(shopper);
-  ports.stock.call = call;
-  assert.equal(await state(shopper), 'placing');
-  for (const step of ['total', 'confirm']) {
-    const { html } = await press(shopper, step, step === 'confirm' ? { quoteId: 'old' } : {});
-    assert.match(html, /role="alert"/);
-    assert.doesNotMatch(words(html), /before paying|nothing was ordered/);
-    assert.deepEqual(forms(html), ['/checkout/again']);
-  }
-});
-
 test('a damaged total is never printed and cannot be confirmed', async () => {
   for (const amount of [{ minor: 571.5 }, { minor: -5 }, { minor: 0 }, { minor: '57123' }, { minor: Number.NaN }, {}, { minor: 57123, currency: 'KWD' }, { minor: 57123, currency: undefined }]) {
     const shopper = setup({ ports: { figures: { forOrder: async () => ({ currency: 'EGP', ...amount }) } } }).browser();
@@ -433,7 +421,8 @@ test('a damaged total is never printed and cannot be confirmed', async () => {
     const { status, html } = await choose(shopper);
     assert.equal(status, 503, JSON.stringify(amount));
     assert.match(words(html), /could not work out your order total/);
-    assert.doesNotMatch(html, /class="money"|quoteId|57|NaN|undefined|KWD/);
+    assert.doesNotMatch(html, /class="money"|quoteId|NaN|undefined|KWD/);
+    assert.doesNotMatch(words(html), /57/);
     assert.deepEqual(forms(html), ['/checkout/total', '/checkout/cancel']);
   }
 });

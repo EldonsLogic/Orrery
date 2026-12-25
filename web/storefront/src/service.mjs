@@ -17,6 +17,8 @@ const HOLD_MS = 30 * 60 * 1000;
 const MARGIN_S = 60; // the payment session must end before the stock hold does
 // No operation extends a hold yet, so a cash order needs some of it left to be handled.
 const COD_MIN_HOLD_MS = 10 * 60 * 1000;
+/** The longest a shopper can have to confirm a cash order. */
+export const CONFIRM_MS = HOLD_MS - COD_MIN_HOLD_MS;
 const MAX_LINES = 50;
 const MAX_QUANTITY = 999;
 const PORT_MS = 10000;
@@ -57,6 +59,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   // The books side's end time once it has answered, and never later than the one we asked for.
   const holdEnd = (order) => Date.parse(order.expiresAt ?? order.input.expiresAt);
   const holdLive = (order) => Boolean(order) && now() < holdEnd(order);
+  // The last moment a cash order can be confirmed: what a page tells the shopper, and what cashTotal refuses by.
+  const confirmEnd = (order) => holdEnd(order) - COD_MIN_HOLD_MS;
   // A live hold keeps its cart, and so does an order being placed; a checkout and a confirmed cash order
   // keep it for good (see closed).
   const stale = (cart) => now() - cart.createdAt >= CART_MS
@@ -106,11 +110,12 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   }
 
   // A cart starts with its first item, so a visit alone takes no place. `visitor` is an opaque key for
-  // whoever asks; callers without one share a single visitor's part.
-  function createCart(slug, itemRef, quantity, visitor = 'unknown') {
+  // whoever asks; callers without one share a single visitor's part. `earlier` is the browser's cart before this
+  // one, when its order is final, so the shopper can still find that order.
+  function createCart(slug, itemRef, quantity, visitor = 'unknown', earlier = null) {
     const store = storeFor(slug);
     if (!store) return refuse('store_not_found');
-    const cart = { visitor, lines: new Map(), delivery: null, order: null, placing: 0, createdAt: now() };
+    const cart = { visitor, lines: new Map(), delivery: null, order: null, placing: 0, createdAt: now(), earlier };
     const first = putLine(store, cart, itemRef, quantity);
     if (!first.ok) return first;
     if (cart.lines.size === 0) return refuse('invalid_quantity');
@@ -125,19 +130,26 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
 
   const linesOf = (cart) => [...cart.lines].map(([itemRef, quantity]) => ({ itemRef, quantity }));
 
-  // What the shopper may see of a cart. Reads only.
-  function view(slug, cartId) {
-    const { cart, error } = find(slug, cartId);
-    if (error) return error;
-    const { order } = cart;
+  function seen({ lines, delivery, order }) {
     let state = 'open';
     if (order?.cod) state = 'cash_confirmed';
     else if (order && !holdLive(order)) state = order.checkout ? 'payment_unknown' : 'hold_ended';
     else if (order) state = order.release ? 'cancelling' : order.checkout ? 'payment_started' : order.reservationId ? 'held' : 'placing';
     return {
-      ok: true, state, lines: linesOf(cart), delivery: cart.delivery && { ...cart.delivery },
-      order: order && { orderId: order.id, holdExpiresAt: order.expiresAt ?? null, amountDue: order.cod ? { ...order.cod.amountDue } : null },
+      state, lines: linesOf({ lines }), delivery: delivery && { ...delivery },
+      order: order && {
+        orderId: order.id, holdExpiresAt: order.expiresAt ?? null, confirmBy: order.expiresAt ? new Date(confirmEnd(order)).toISOString() : null,
+        amountDue: order.cod ? { ...order.cod.amountDue } : null,
+      },
     };
+  }
+
+  // What the shopper may see of a cart, and of the cart before it. Reads only. `noDelivery`: why nothing can be delivered.
+  function view(slug, cartId) {
+    const { store, cart, error } = find(slug, cartId);
+    if (error) return error;
+    const { cart: earlier } = find(slug, cart.earlier);
+    return { ok: true, ...seen(cart), noDelivery: noDelivery(store)?.code ?? null, earlier: earlier ? seen(earlier) : null };
   }
 
   // A cart never reaches the books side: no hold until a real order is placed (record-ownership E4a).
@@ -175,8 +187,11 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   // Cash on delivery is off until the store sets the most it will collect.
   const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
 
+  const noDelivery = (store) => (store.currency === SHIPPING.currency ? null : refuse('delivery_not_offered'));
+
   async function couriers(store, country) {
-    if (store.currency !== SHIPPING.currency) return { error: refuse('delivery_not_offered') };
+    const none = noDelivery(store);
+    if (none) return { error: none };
     if (country !== SHIPPING.country) return { error: refuse('region_unsupported') };
     try {
       const options = (await within(portMs, shipping.capabilities(store.tenantId))).filter(usable(store))
@@ -265,6 +280,20 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return { result: done ? result : null, refusal: direct?.ok === false ? direct.error?.code : null };
   }
 
+  // An order that ends without having been confirmed or paid. The cart is open again and remembers which one it was.
+  function drop(cart) {
+    cart.dropped = cart.order.id;
+    cart.order = null;
+  }
+
+  // A page that was open before may be about another order than the cart's own. Its buttons name theirs, which is only
+  // compared here, never looked up. Null means: go on.
+  function otherOrder(slug, cartId, orderId) {
+    const { cart } = find(slug, cartId);
+    if (!cart || orderId === undefined || orderId === cart.order?.id) return null;
+    return refuse(orderId === cart.dropped ? 'order_closed' : 'order_changed');
+  }
+
   async function reserve(store, cart, order) {
     const { result, refusal } = await once(store, 'reserve_stock', order);
     if (cart.order !== order) return refuse('hold_expired'); // a late reply never touches a newer order
@@ -275,7 +304,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
       return closed(cart) ?? { ok: true, orderId: order.id, holdExpiresAt: order.expiresAt };
     }
     if (NOTHING_RESERVED.has(refusal)) {
-      cart.order = null;
+      drop(cart);
       return refuse(refusal === 'insufficient_stock' ? 'out_of_stock' : 'order_failed');
     }
     return refuse('order_pending');
@@ -284,7 +313,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   async function release(store, cart, order) {
     const { result, refusal } = await once(store, 'release_stock', order.release);
     if (!result && !ALREADY_RELEASED.has(refusal)) return refuse('cancel_pending');
-    if (cart.order === order) cart.order = null;
+    if (cart.order === order) drop(cart);
     return { ok: true };
   }
 
@@ -317,7 +346,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     if (!cart.order) return null;
     if (holdLive(cart.order)) return cart.order.release ? refuse('cancel_pending') : null;
     if (cart.order.checkout) return refuse('payment_unknown');
-    cart.order = null;
+    drop(cart);
     return refuse('hold_expired');
   }
 
@@ -428,7 +457,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     const ended = closed(cart);
     if (ended) return ended;
     if (order.checkout) return refuse('payment_started');
-    if (holdEnd(order) - now() < COD_MIN_HOLD_MS) return refuse('hold_ending');
+    if (now() > confirmEnd(order)) return refuse('hold_ending');
     if (!amount) return refuse('total_unavailable');
     if (amount.minor > store.codMaxMinor) return refuse('cod_limit');
     return use(amount);
@@ -473,7 +502,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   }
 
   return {
-    catalogue, createCart, view, setLine, deliveryOptions, chooseDelivery,
+    catalogue, createCart, view, setLine, deliveryOptions, chooseDelivery, otherOrder,
     placeOrder, cancelOrder, startPayment, quoteCash, confirmCashOnDelivery,
   };
 }

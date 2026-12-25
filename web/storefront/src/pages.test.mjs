@@ -262,7 +262,7 @@ test('a change from an old tab, for an item that left the cart, says so and what
     for (const [quantity, status] of [['abc', 400], ['25', 409]]) {
       const { status: got, html } = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity });
       assert.equal(got, status);
-      assert.match(html, /role="alert"[\s\S]*no longer in your cart, so nothing was changed\. To add it again, choose it from the store/);
+      assert.match(html, /role="alert"[\s\S]*not in your cart now, so nothing was changed\. To add it, choose it from the store/);
       assert.equal((html.match(/<input id="quantity-/g) ?? []).length, left);
     }
   }
@@ -402,10 +402,10 @@ test('a cart with an order cannot be changed from the page', async () => {
   assert.equal((await handle(order, { address: '203.0.113.7' })).status, 200);
   const { html } = await shopper.open('/cart?lang=en');
   assert.doesNotMatch(html, /<form/);
-  assert.match(words(html), /order is already being placed/);
+  assert.match(words(html), /There is an open order for this cart, so the cart cannot change now/);
   const refused = await add(shopper, 'ITEM-A', 2);
   assert.equal(refused.status, 409);
-  assert.match(words(refused.html), /order is already being placed/);
+  assert.match(words(refused.html), /There is an open order for this cart, so the cart cannot change now/);
 });
 
 test('the pages show the service\'s figures only: no sum of their own, no way to pay online', async () => {

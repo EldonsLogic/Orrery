@@ -2,7 +2,9 @@
 import { esc } from '../../public/src/render.mjs';
 import { ICON, money, notice, say, shell, to } from './views.mjs';
 
-const button = (page, step, key, { main = false, fields = '' } = {}) => `<form method="post" action="${to(page, `/checkout/${step}`)}">${fields}
+const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
+/** Each button names the order its page is about: the page may still be open when the browser has another one. */
+const button = (page, step, key, orderId, { main = false, fields = '' } = {}) => `<form method="post" action="${to(page, `/checkout/${step}`)}">${hidden('orderId', orderId)}${fields}
 <button${main ? ' class="primary"' : ''}>${say(page, key)}</button></form>`;
 
 /** What is in the order. No price here: the total stands for all of it. */
@@ -14,12 +16,11 @@ ${lines.map(({ itemRef, quantity }) => {
   }).join('\n')}
 </ul>`;
 
-/** couriers: the ones that take cash. chosen: the connection chosen before, or on the form that was refused. */
-export function deliveryView(page, { items, lines, couriers, chosen }, refusal) {
+/** couriers: the ones that take cash. chosen: the connection chosen before, or on the form that was refused. minutes: to confirm. */
+export function deliveryView(page, { items, lines, couriers, chosen, minutes }, refusal) {
   const title = say(page, 'pages.checkout');
   // Nothing chosen: the surface can only say that "this" option is gone, so the page says what is missing.
-  const code = refusal?.code === 'delivery_unavailable' && !refusal.typed?.connectionRef ? 'delivery_not_chosen'
-    : refusal?.code === 'order_not_placed' ? 'pages.noOrder' : refusal?.code;
+  const code = refusal?.code === 'delivery_unavailable' && !refusal.typed?.connectionRef ? 'delivery_not_chosen' : refusal?.code;
   const atField = code === 'delivery_unavailable' || code === 'delivery_not_chosen';
   const picked = couriers.length === 1 ? couriers[0].connectionRef : chosen;
   const options = couriers.map(({ connectionRef, courier }, n) => `<label class="option"><input type="radio" name="connectionRef" value="${esc(connectionRef)}"${connectionRef === picked ? ' checked' : ''}${atField && n === 0 ? ' autofocus' : ''}> ${esc(courier)}</label>`);
@@ -34,7 +35,7 @@ ${atField ? `<p id="wrong-delivery" class="wrong">${ICON} ${say(page, code)}</p>
 </fieldset>
 <h2>${say(page, 'pages.payment')}</h2>
 <p>${say(page, 'pages.cash')}</p>
-<p>${say(page, 'pages.holdText')}</p>
+<p>${say(page, 'pages.holdText', { count: minutes })}</p>
 <button class="primary">${say(page, 'pages.continue')}</button>
 </form>`, Boolean(refusal));
 }
@@ -51,25 +52,30 @@ const STATES = {
 };
 
 // A button of a page that was open before, where the surface's own sentence would mislead: what is true by the state now.
-const LATE = { order_not_placed: {}, cart_locked: { held: 'pages.choiceKept', cash_confirmed: 'cod_confirmed' } };
+// An order that is on its way, or has to be started again, says that.
+const OTHER = { held: 'order_changed', cash_confirmed: 'order_changed' };
+const LATE = { order_not_placed: {}, order_changed: OTHER, order_closed: OTHER, cart_locked: { held: 'pages.choiceKept', cash_confirmed: 'cod_confirmed' } };
 
-/** An order by its state. quote: { quoteId, amountDue } when the total was just asked for. */
+/** An order by its state. quote: { quoteId, amountDue } when the total was just asked for. minutes: left to confirm it. */
 export function orderView(page, { items, lines, state, order, courier, minutes, quote }, refusal) {
   const done = state === 'cash_confirmed';
-  const [why, step, key] = STATES[state] ?? [];
-  const code = (refusal && Object.hasOwn(LATE, refusal.code) ? LATE[refusal.code][state] : refusal?.code) ?? why;
-  const title = say(page, done ? 'pages.confirmed' : quote ? 'pages.confirmTitle' : 'pages.orderOpen');
+  const ending = state === 'held' && !(minutes >= 1); // the service still takes the last seconds; the page promises none
+  const [why, step, key] = ending ? ['hold_ending', 'cancel', 'pages.cancel'] : STATES[state] ?? [];
+  const late = refusal && Object.hasOwn(LATE, refusal.code) ? LATE[refusal.code][state] : refusal?.code;
+  const code = ending ? why : late ?? why;
+  const title = say(page, done ? 'pages.confirmed' : quote && !ending ? 'pages.confirmTitle' : 'pages.orderOpen');
   const amount = quote?.amountDue ?? order.amountDue;
   const facts = [
     done && fact(page, 'pages.orderNumber', `<bdi>${esc(order.orderId)}</bdi>`),
     courier && fact(page, 'pages.courier', esc(courier)),
     amount && fact(page, 'pages.total', money(page, amount)),
   ].filter(Boolean);
-  const actions = state === 'held' ? `<p>${say(page, 'pages.minutes', { count: minutes })}</p>
+  const { orderId } = order;
+  const actions = state === 'held' && !ending ? `<p>${say(page, 'pages.minutes', { count: minutes })}</p>
 <div class="actions">
-${quote ? button(page, 'confirm', 'pages.confirm', { main: true, fields: `<input type="hidden" name="quoteId" value="${esc(quote.quoteId)}">` }) : button(page, 'total', 'pages.continue', { main: true })}
-${button(page, 'cancel', 'pages.cancel')}
-</div>` : step ? button(page, step, key, { main: true }) : '';
+${quote ? button(page, 'confirm', 'pages.confirm', orderId, { main: true, fields: hidden('quoteId', quote.quoteId) }) : button(page, 'total', 'pages.continue', orderId, { main: true })}
+${button(page, 'cancel', 'pages.cancel', orderId)}
+</div>` : step ? button(page, step, key, orderId, { main: true }) : '';
   return shell(page, title, `<h1>${title}</h1>
 ${code ? notice(say(page, code)) : done ? `<p role="status">${say(page, 'pages.confirmedText')}</p>` : ''}
 ${itemList(page, items, lines)}

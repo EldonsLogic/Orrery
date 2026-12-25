@@ -107,6 +107,8 @@ export const AT_FIELD = ['invalid_quantity', 'cart_limit'];
 // Why a cart with an order cannot change, by its state; any other state says the order is being placed.
 const LOCKED = { cash_confirmed: 'cod_confirmed', payment_unknown: 'payment_unknown', hold_ended: 'hold_expired' };
 
+const OLD_BUTTON = ['order_changed', 'order_closed'];
+
 const changeable = (item) => Boolean(item) && priced(item);
 /** Whether every line of a cart can be ordered: the store has the item, and its price can be read. */
 export const orderable = (items, lines) => lines.every(({ itemRef }) => changeable(items.find((item) => item.itemRef === itemRef)));
@@ -118,9 +120,11 @@ export function cartView(page, items, cart, refusal) {
   const itemOf = (itemRef) => items.find((item) => item.itemRef === itemRef);
   // A change from a tab that was open before: the line, or only its field, may be gone from the page.
   const line = refusal && cart?.lines.find(({ itemRef }) => itemRef === refusal.typed.itemRef);
-  const noField = line ? !changeable(itemOf(line.itemRef)) && 'pages.lineOff' : refusal && 'pages.leftCart';
-  const gone = noField ? notice(say(page, noField)) : '';
-  if (!cart?.lines.length) return shell(page, title, `<h1>${title}</h1>\n${gone}\n<p>${say(page, 'pages.emptyCart')}</p>\n${link}`, Boolean(refusal));
+  const noField = line ? !changeable(itemOf(line.itemRef)) && 'pages.lineOff' : refusal?.typed?.itemRef && 'pages.leftCart';
+  const oldButton = OLD_BUTTON.includes(refusal?.code) && 'order_changed'; // of the checkout, and the cart is empty now
+  const gone = oldButton || noField ? notice(say(page, oldButton || noField)) : '';
+  const earlier = cart?.earlier ? `<p><a href="${to(page, '/checkout/earlier')}">${say(page, 'pages.toEarlier')}</a></p>\n` : '';
+  if (!cart?.lines.length) return shell(page, title, `<h1>${title}</h1>\n${gone}\n<p>${say(page, 'pages.emptyCart')}</p>\n${earlier}${link}`, Boolean(refusal));
   const open = cart.state === 'open';
   const lines = cart.lines.map(({ itemRef, quantity: count }, n) => {
     const item = itemOf(itemRef);
@@ -142,16 +146,17 @@ ${changeable(item) ? change : ''}
   });
   const why = open ? '' : notice(say(page, LOCKED[cart.state] ?? 'cart_locked'));
   const onward = !open ? next('pages.toOrder')
+    : cart.noDelivery ? `<p>${say(page, cart.noDelivery)}</p>`
     : orderable(items, cart.lines) ? `<p>${say(page, 'pages.totalNext')}</p>\n${next('pages.toCheckout')}`
     : `<p>${say(page, 'pages.removeFirst')}</p>`;
-  return shell(page, title, `<h1>${title}</h1>\n${why}${gone}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${onward}\n${link}`, Boolean(refusal));
+  return shell(page, title, `<h1>${title}</h1>\n${why}${gone}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${onward}\n${earlier}${link}`, Boolean(refusal));
 }
 
 const TITLES = {
   store_not_found: 'noStore', cart_not_found: 'cartExpired', item_not_found: 'noItem', page_not_found: 'noPage',
   too_many_requests: 'tooMany', visitor_limit: 'tooMany', store_busy: 'busy',
   out_of_stock: 'soldOut', store_closed: 'closed', cod_unavailable: 'noCash',
-  item_off_sale: 'offSale', delivery_not_offered: 'noDelivery', shipping_unavailable: 'noDelivery', region_unsupported: 'noDelivery',
+  item_off_sale: 'offSale', delivery_not_offered: 'noDelivery', receiver_closed: 'noDelivery', shipping_unavailable: 'noDelivery', region_unsupported: 'noDelivery',
 };
 // Where the surface's own sentence speaks of a list the page does not show.
 const TEXTS = { cart_not_found: 'pages.cartExpiredText', item_not_found: 'pages.noItemText', item_off_sale: 'pages.removeFirst' };

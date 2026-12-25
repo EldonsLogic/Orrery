@@ -36,16 +36,22 @@ MAX_BRANCHES = 50
 # and the numbers below are NOT tax logic: they only fill schema-required fields until the pack
 # exists. UNVERIFIED for ae, eg and qa (the e-invoicing modes are contract placeholders too). For qa the VAT
 # status and any e-invoicing regime are UNVERIFIED: no rate is assumed and VAT is modelled as not applicable.
+# `vat_digits` is the form of the VAT number in the Blueprint contract, with its official sources in ADR-0170.
 COUNTRIES: dict[str, dict[str, Any]] = {
-    "sa": {"code": "SA", "einvoicing": "zatca_phase2", "component": "compliance.zatca_sa",
+    "sa": {"code": "SA", "vat_digits": 15, "einvoicing": "zatca_phase2", "component": "compliance.zatca_sa",
            "vat_rate": 15, "filing": "monthly", "hijri": True},
-    "ae": {"code": "AE", "einvoicing": "uae_e_invoicing", "component": None,
+    "ae": {"code": "AE", "vat_digits": 15, "einvoicing": "uae_e_invoicing", "component": None,
            "vat_rate": 5, "filing": "quarterly", "hijri": False},
-    "eg": {"code": "EG", "einvoicing": "eg_e_invoice", "component": None,
+    "eg": {"code": "EG", "vat_digits": 9, "einvoicing": "eg_e_invoice", "component": None,
            "vat_rate": 14, "filing": "monthly", "hijri": False},
-    "qa": {"code": "QA", "einvoicing": "none", "component": None,
+    "qa": {"code": "QA", "vat_digits": None, "einvoicing": "none", "component": None,
            "vat_rate": None, "filing": None, "hijri": True, "vat_applicable": False},  # UNVERIFIED
 }
+
+
+def vat_number_digits(country: Any) -> int | None:
+    """How many digits a VAT number has in this country. None: a country without VAT, or one we do not know."""
+    return COUNTRIES.get(str(country).lower(), {}).get("vat_digits")
 
 
 def vat_applies(country: Any) -> bool:
@@ -124,11 +130,13 @@ def check_answers(answers: Any) -> dict[str, Any]:
             or any(x not in LOCALES for x in langs) or "ar" not in langs):
         raise InstantiationError("answer 'languages': a list of ar and/or en, without duplicates, containing ar")
     out["languages"] = list(langs)
-    for key, pattern, label in (("vat_number", r"[0-9]{15}", "15 digits"), ("cr_number", r"[0-9]{10}", "10 digits")):
+    for key, digits in (("vat_number", vat_number_digits(out["country"])), ("cr_number", 10)):
         if key in answers:
             v = answers[key]
-            if not isinstance(v, str) or not re.fullmatch(pattern, v.strip()):
-                raise InstantiationError(f"answer '{key}': {label}")
+            if digits is None:
+                raise InstantiationError(f"answer '{key}': a country without VAT has no VAT number")
+            if not isinstance(v, str) or not re.fullmatch(rf"[0-9]{{{digits}}}", v.strip()):
+                raise InstantiationError(f"answer '{key}': {digits} digits")
             out[key] = v.strip()
     if "vat_number" in out and not out["vat_registered"]:
         raise InstantiationError("answers contradict: vat_number given but vat_registered is false")

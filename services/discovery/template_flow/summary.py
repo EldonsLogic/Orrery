@@ -22,6 +22,14 @@ def load_registry(path: Path | None = None) -> list[dict]:
     return reg
 
 
+def for_draft(spec: dict, bp: dict) -> dict | None:
+    """The rules of one field for the company of this draft. None: its country has no such number."""
+    if "lengthByCountry" not in spec:
+        return spec
+    length = spec["lengthByCountry"].get(bp["company"].get("country"))
+    return {**spec, "length": length} if length else None
+
+
 def load_questions(path: Path | None = None) -> list[dict]:
     q = json.loads((path or DEFAULT_QUESTIONS).read_text(encoding="utf-8"))
     return [{"id": x["id"], "section": s["id"], "text": x["text"]}
@@ -56,7 +64,7 @@ def _item(bp: dict, spec: dict, segs: tuple[str, ...]) -> dict:
 
 def build_summary(bp: dict, registry: list[dict], questions: list[dict], *, draft_hash: str) -> dict:
     sections: dict[str, list] = {s: [] for s in SECTION_ORDER}
-    for spec in registry:
+    for spec in filter(None, (for_draft(s, bp) for s in registry)):
         for segs in pathing.expand(spec["segs"], bp):
             sections[spec["section"]].append(_item(bp, spec, segs))
         if spec.get("create"):  # optional field the draft does not have yet: offer it empty

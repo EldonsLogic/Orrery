@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterable
 from . import pathing, values
 from .errors import (BATCH_LIMIT, EDIT_NOOP, EDIT_SHAPE, HISTORY_CHAIN, HISTORY_LIMIT, PATH_NOT_EDITABLE, REPLAY,
                      SCHEMA, SEMANTIC, STALE, STATE, FlowError)
-from .summary import build_summary, load_questions, load_registry
+from .summary import build_summary, for_draft, load_questions, load_registry
 
 REPO = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = REPO / "contracts" / "blueprint.schema.json"
@@ -140,7 +140,7 @@ class TemplateFlow:
             if "baseHash" in ed and ed["baseHash"] != base_hash:
                 raise FlowError(STALE, "correction was written against another version of the draft")
             segs = pathing.parse_pointer(ed["pointer"])
-            spec = next((f for f in self._registry if pathing.match(f["segs"], segs)), None)
+            spec = next((for_draft(f, work) for f in self._registry if pathing.match(f["segs"], segs)), None)
             if spec is None:
                 raise FlowError(PATH_NOT_EDITABLE, "this item cannot be corrected here", ed["pointer"])
             parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")))

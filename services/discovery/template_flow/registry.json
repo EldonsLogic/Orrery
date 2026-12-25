@@ -4,7 +4,7 @@
   "fields": [
     {"key": "company.legal_name", "section": "company", "pattern": "/company/legalName/@lang", "kind": "text", "minLength": 1, "maxLength": 200},
     {"key": "company.cr_number", "section": "company", "pattern": "/company/crNumber", "kind": "digits", "length": 10, "create": true},
-    {"key": "company.vat_number", "section": "company", "pattern": "/company/vatNumber", "kind": "digits", "length": 15, "create": true},
+    {"key": "company.vat_number", "section": "company", "pattern": "/company/vatNumber", "kind": "digits", "lengthByCountry": {"SA": 15, "AE": 15, "EG": 9}, "create": true},
     {"key": "location.name", "section": "locations", "pattern": "/locations/*/labels/@lang", "kind": "text", "minLength": 1, "maxLength": 80},
     {"key": "role.name", "section": "roles", "pattern": "/roles/*/labels/@lang", "kind": "text", "minLength": 1, "maxLength": 80},
     {"key": "entity.name", "section": "entities", "pattern": "/entities/*/labels/@lang", "kind": "text", "minLength": 1, "maxLength": 80},

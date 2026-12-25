@@ -28,7 +28,7 @@ From the repo root (needs `jsonschema` and `pytest`, see `services/blueprint/req
 ```
 python3 -m pytest services/discovery/tests -q
 python3 services/discovery/templates/instantiate.py --country sa --name-ar "NAME" --name-en "NAME" \
-    --vat-registered yes --vat-number 15DIGITS --branches 2 --out /path/outside/the/repo/bp.json
+    --vat-registered yes --vat-number DIGITS --branches 2 --out /path/outside/the/repo/bp.json
 PYTHONPATH=services/blueprint python3 -m validator /path/outside/the/repo/bp.json --registry services/blueprint/fixtures/registry
 ```
 
@@ -42,7 +42,7 @@ Without `--out` the Blueprint goes to stdout; the CLI never writes into the repo
 | `branches` | whole number 1-50 (default 1) | no | Adds `branch_N` and `wh_N` locations; location selects and the warehouse keeper scope follow. |
 | `currency` | ISO 4217 code | no | `company.locale.currency`; else the pack default. |
 | `vat_registered` | boolean (default false until confirmed) | no | true: VAT block and the country's e-invoicing mode; false: mode `none`. |
-| `vat_number`, `cr_number` | 15 and 10 digit strings | no | `company.vatNumber`, `company.crNumber`. Saudi e-invoicing needs the VAT number (rule 13): without it the validator reports `BP-EINV-002`, deliberately not hidden. |
+| `vat_number`, `cr_number` | digit strings: the VAT number has 15 digits in Saudi Arabia and the UAE and 9 in Egypt, and Qatar has none (ADR-0170); `cr_number` has 10 | no | `company.vatNumber`, `company.crNumber`. Saudi e-invoicing needs the VAT number (rule 13): without it the validator reports `BP-EINV-002`, deliberately not hidden. |
 | `languages` | list of `ar` and/or `en`, containing `ar` | no | Default and document languages. `meta.locales` always stays `ar` and `en` because the contract requires both in every text. |
 
 Unknown keys, values that are not strings, numbers, booleans or lists of those, and contradictions raise `InstantiationError`. The function never evals, never formats with answers, never mutates the template or the answers, and fails if a placeholder is left over.

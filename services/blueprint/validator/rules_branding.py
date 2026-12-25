@@ -93,9 +93,12 @@ def rule_white_label(bp: dict, ctx: ValidationContext | None, rep: Report) -> No
 
 
 def rule_einvoicing(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
-    """Rule 13. For country SA with e-invoicing on: 'ar' in documentLanguages and a VAT number."""
+    """Rule 13. For country SA with e-invoicing on: 'ar' in documentLanguages and a VAT number. The Saudi modes need country
+    SA, so they never run on another country's number."""
     comp = as_dict(bp.get("compliance"))
     mode = as_dict(comp.get("eInvoicing")).get("mode")
+    if isinstance(mode, str) and mode.startswith("zatca_") and comp.get("country") != "SA":
+        rep.error("BP-EINV-003", ptr("compliance", "eInvoicing", "mode"), "the Saudi e-invoicing modes need country SA")
     if comp.get("country") != "SA" or not isinstance(mode, str) or mode == "none":
         return
     if "ar" not in as_list(comp.get("documentLanguages")):

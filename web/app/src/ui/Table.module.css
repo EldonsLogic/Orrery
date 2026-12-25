@@ -231,9 +231,10 @@ tbody tr:has(.emptyCell):hover {
   }
 }
 
-/* Phones: a wrapping first column is narrow enough to be held (half of the width at most). */
+/* Phones: a wrapping first column is narrow enough to be held (half of the width at most). It weighs one class, like
+   `.wrapText` above, so a screen that takes the floor off (CRM's fitted tables) still wins. */
 @media screen and (width < 37.5rem) {
-  .wrapText:first-child {
+  .wrapText:where(:first-child) {
     min-inline-size: calc(var(--space-8) * 2);
   }
 }

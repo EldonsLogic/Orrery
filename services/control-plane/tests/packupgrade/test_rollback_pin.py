@@ -95,9 +95,29 @@ def test_not_a_withdrawn_version_nor_beside_an_open_schedule(r):
     refused(r.pin_back(), "target_not_allowed", True)
 
 
+@pytest.mark.parametrize("damage, why", [("the store does not answer", "registry_unavailable"),
+                                         ("the record is missing", "pack_content_mismatch")])
+def test_a_person_who_meets_an_unreadable_record_is_told_what_to_do(r, damage, why):
+    """The answer stays a code. The screen takes the sentence from `labels.json`, in both languages."""
+    if damage == "the record is missing":
+        r.packs.records[PID["0.2.0"]] = None
+    else:
+        r.packs.get_record = lambda publish_id: 1 / 0
+    assert r.pin_back() == {"status": "refused", "code": why, "permanent": False}
+    labels = json.loads((CODE / "packupgrade" / "labels.json").read_text(encoding="utf-8"))
+    assert set(labels) == {"en", "ar"} and set(labels["en"]) == set(labels["ar"])
+    en, ar = (labels[lang]["emergency_rollback." + why] for lang in ("en", "ar"))
+    assert "stays on its current version" in en and "again" in en and "technical team" in en
+    assert ar.isprintable() and not any("a" <= c.lower() <= "z" for c in ar)
+    assert "stepup:em-1" not in r.reg.stepups.used
+
+
 def test_an_unknown_outcome_is_never_called_a_refusal(r):
     r.store.fail_commit = True
-    assert code(r.pin_back) == "PP-041"
+    with pytest.raises(PublishError) as lost:
+        r.pin_back()
+    assert lost.value.code == "PP-041"
+    assert "publish" not in str(lost.value) and "same request can be sent again" in str(lost.value)
     r.store.fail_commit = False
     assert r.pin_back()["status"] == "moved" and len(r.store.events) == 1
 

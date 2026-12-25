@@ -226,7 +226,7 @@ def test_each_pin_change_writes_one_event_for_the_company_without_a_staff_id(r):
     assert first["data"] == {
         "country": "SA", "pack_id": "sa", "from_version": "0.2.0", "to_version": "0.3.0", "source": "store",
         "change_kind": "upgrade", "pin_seq": 2, "site_class": "production", "content_digest": D3,
-        "publish_id": PID["0.3.0"], "index_seq": 3, "urgent": False, "follow_up_open": False}
+        "publish_id": PID["0.3.0"], "index_seq": 3, "kid": "kid-sa-1", "urgent": False, "follow_up_open": False}
     assert (second["data"]["change_kind"], second["data"]["approval_ref"]) == ("rollback", "appr:rb-01")
     assert second["event_id"] != first["event_id"]
     text = json.dumps(r.store.events)

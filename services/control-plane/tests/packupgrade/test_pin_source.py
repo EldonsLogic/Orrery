@@ -1,5 +1,6 @@
 """CMP-047: what the pack loader reads of the pin side (`PinSource`, contract country-pack-store.md assumption 14). It is
 read live, from the registry's own records, and raises when one of them cannot be trusted. All data is fictional."""
+import copy
 import sys
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 from packupgrade.pinsource import PinSource
 from pu_support import D2, D3
-from test_first_pins import New
+from test_first_pins import New, schema_errors
 from test_live_checks import nothing_written, world
 from test_pinregistry import FOUNDER, SVC
 
@@ -72,6 +73,17 @@ def test_a_draft_loads_also_in_a_market_without_any_signed_index(r):
     r.store.floors.clear()
     out = read(r, "tenant-s")
     assert (out["pin"]["version"], out["minIndexSeq"], out["indexDigest"]) == ("0.1.0", None, None)
+    assert shape_errors(out) == [] and shape_errors({**out, "pin": None}) == []
+    assert shape_errors({**out, "pin": r.pin()}) != []  # never beside a signed pin
+
+
+@pytest.mark.parametrize("floor", [{"minIndexSeq": 0}, {"indexDigest": None}, {"countryCode": "AE"}])
+def test_a_floor_that_is_there_but_wrong_gives_a_draft_nothing_either(r, floor):
+    """Empty means that the market has no floor yet, never that its floor is damaged."""
+    r.pin_repo()
+    r.store.floors[("SA", "production")].update(floor)
+    with pytest.raises(Exception, match="registry_unavailable"):
+        read(r, "tenant-s")
 
 
 @pytest.mark.parametrize("record, change", [
@@ -82,6 +94,53 @@ def test_a_row_and_a_pin_that_do_not_belong_together_give_nothing(r, record, cha
     getattr(r.store, record)[("tenant-c1", "SA")].update(change)
     with pytest.raises(Exception, match="registry_unavailable"):
         read(r)
+
+
+def upgraded(r):
+    r.up("req:up-1")
+    return "tenant-c1"
+
+
+def rolled_back(r):
+    r.back("req:back-1", tenant=upgraded(r))
+    return "tenant-c1"
+
+
+def drafted(r):
+    r.pin_repo()
+    return "tenant-s"
+
+
+GONE = object()
+DAMAGED = [(k, v) for k in ("v", "typ", "tenantId", "source", "countryCode", "packId", "version", "contentDigest",
+                            "publishId", "indexSeqAtPin", "pinSeq", "changeKind", "changedBy", "approval", "changedAt",
+                            "auditId")
+           for v in (GONE, None, "", "x y", 0, True, {})]
+DAMAGED += [((k, f), v) for k, fields in (
+    ("approval", ("kind", "ref", "scheduleRef", "approvedBy", "stepUpRef", "reasonRef")),
+    ("changedBy", ("actorKind", "subject", "tokenId")))
+            for f in fields for v in (GONE, "", "x y", None)]
+DAMAGED += [("more", 1), (("approval", "more"), 1), (("changedBy", "more"), 1), ("changeKind", "removed"),
+            ("changeKind", "rollback"), ("changeKind", "initial"), (("approval", "kind"), "repo_draft"),
+            (("approval", "kind"), "founder_rollback"), ("contentDigest", D2)]
+
+
+@pytest.mark.parametrize("change", [upgraded, rolled_back, drafted], ids=lambda f: f.__name__)
+def test_the_loader_never_gets_a_pin_that_the_contract_refuses(r, change):
+    """Every field of the pin, left out or damaged: what `country-pack-pin.schema.json` refuses, the read refuses."""
+    tenant = change(r)
+    pins, whole, refused = r.store.pins, r.store.pins[(tenant, "SA")], 0
+    assert read(r, tenant)["pin"] == whole and schema_errors(r, tenant) == []
+    for where, value in DAMAGED:
+        pin = copy.deepcopy(whole)
+        owner, key = (pin[where[0]], where[1]) if isinstance(where, tuple) else (pin, where)
+        owner.pop(key, None) if value is GONE else owner.update({key: value})
+        pins[(tenant, "SA")] = pin
+        if schema_errors(r, tenant):
+            refused += 1
+            with pytest.raises(Exception, match="registry_unavailable"):
+                read(r, tenant)
+    assert refused > 100
 
 
 def test_a_draft_never_reaches_a_production_company(r):

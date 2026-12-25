@@ -73,7 +73,7 @@ DATA = {
     "country_pack.pin_changed": {"country": "SA", "pack_id": "sa", "from_version": "0.3.0", "to_version": "0.2.0",
                                  "source": "store", "change_kind": "rollback", "pin_seq": 3, "site_class": "production",
                                  "content_digest": "sha256:" + "a" * 64, "publish_id": "01JD000000000000000000000B",
-                                 "index_seq": 3, "urgent": True, "follow_up_open": True, "approval_ref": "approval:sa:01",
+                                 "index_seq": 3, "kid": "kid-sa-1", "urgent": True, "follow_up_open": True, "approval_ref": "approval:sa:01",
                                  "emergency": True},
     "component_request.created": {"request_id": "cr_1", "record_digest": "d1"},
     "component_request.approved": {"request_id": "cr_1", "record_digest": "d1"},

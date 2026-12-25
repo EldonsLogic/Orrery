@@ -231,7 +231,7 @@ class FakePackFiles:
         if hit is None:
             return None
         pack = json.loads(self.packs[hit[1]["contentDigest"]]["pack.json"])
-        return {**{k: pack[k] for k in ("packId", "countryCode", "version")}, **hit[1],
+        return {**{k: pack[k] for k in ("packId", "countryCode", "version")}, **hit[1], "kid": hit[0]["kid"],
                 "changeKind": "urgent" if publish_id in hit[0]["followUpOpen"] else "scheduled"}
 
 

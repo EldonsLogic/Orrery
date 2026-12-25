@@ -16,7 +16,7 @@ CODES = {
     "PP-030": "audit write failed, nothing was published",
     "PP-031": "store error, nothing was published",
     "PP-040": "request id was already used for a different request",
-    "PP-041": "the outcome is not known yet; trying again never publishes twice",
+    "PP-041": "the outcome is not known yet; the same request can be sent again and never acts twice",
     "PP-060": "change target is not allowed",
     "PP-061": "the index moved since this change was proposed",
     "PP-062": "change record is not valid",

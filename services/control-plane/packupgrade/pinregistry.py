@@ -38,6 +38,7 @@ RANGE_RE = re.compile(rf">=({SEMVER_RE.pattern}) <({SEMVER_RE.pattern})")  # the
 PACK_ID_RE = re.compile(r"[a-z]{2}(_[a-z0-9]+)?")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 PUBLISH_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+KID_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 COUNTRIES = ("SA", "AE", "EG", "QA")
 SITE_CLASSES = ("sandbox", "test", "production")
 COHORTS = ("canary", "general")
@@ -237,17 +238,19 @@ class PinRegistry:
         _need(ok, "pack_content_mismatch")
         return pack
 
-    def _urgent(self, pack, content_digest, publish_id, idx) -> bool:
-        """Was this version published as an urgent change (ADR-0071 section 4)? Only its publish record says so. It must
-        be the record of exactly this pack, version, content and publish, and only an urgent one has a follow-up."""
+    def _published(self, pack, content_digest, publish_id, idx) -> dict:
+        """What the company's event says about the publish of this version (ADR-0071 sections 4 and 5): `kid`, the key
+        that signed it, and `urgent`, published as an urgent change. Only its publish record says so. It must be the
+        record of exactly this pack, version, content and publish, and only an urgent one has a follow-up."""
         record = _read(self.packs.get_record, publish_id)
         want = {**{k: pack[k] for k in ("countryCode", "packId", "version")}, "contentDigest": content_digest,
                 "publishId": publish_id}
         _need(isinstance(record, dict) and {k: record.get(k) for k in want} == want
-              and record.get("changeKind") in ("scheduled", "urgent"), "pack_content_mismatch")
+              and record.get("changeKind") in ("scheduled", "urgent") and _full(KID_RE, record.get("kid")),
+              "pack_content_mismatch")
         urgent = record["changeKind"] == "urgent"
         _need(urgent or publish_id not in idx["followUpOpen"], "pack_content_mismatch")
-        return urgent
+        return {"kid": record["kid"], "urgent": urgent}
 
     def _accepts(self, tenant_id, country, pack) -> None:
         """The company's own settings of today must still be allowed by the pack (the loader's override rules)."""
@@ -300,12 +303,12 @@ class PinRegistry:
         return back.get("origin") if isinstance(back, dict) and back.get("pinSeq") == pin["pinSeq"] else pin["pinSeq"]
 
     def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
-                urgent=None, schedule_ref=None, approval_use=None, schedule_move=None, recheck=None,
+                published=None, schedule_ref=None, approval_use=None, schedule_move=None, recheck=None,
                 leaves=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
         fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs
         between the two: what it refuses is not written, and the intent gets its `aborted` entry; for a signed pin it
-        returns the newest index, read again. `urgent` (`_urgent`) is for a signed pin. `leaves`: see
+        returns the newest index, read again. `published` (`_published`) is for a signed pin. `leaves`: see
         `PinStore.commit_pin`."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         last = pin or _read(self.store.get_pin, tenant_id, country)
@@ -329,10 +332,10 @@ class PinRegistry:
             newest, follow_ups = recheck() if recheck is not None else None, []
             if newest is not None:
                 new_pin["indexSeqAtPin"], follow_ups = newest["indexSeq"], newest["followUpOpen"]
-                _need(urgent or new_pin["publishId"] not in follow_ups, "pack_content_mismatch")
+                _need(published["urgent"] or new_pin["publishId"] not in follow_ups, "pack_content_mismatch")
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
                                   approval_use, schedule_move,
-                                  self._event(row, new_pin, from_version, follow_ups, urgent, schedule_ref is None),
+                                  self._event(row, new_pin, from_version, follow_ups, published, schedule_ref is None),
                                   leaves)
         except Exception as e:
             # the stored request decides: a racing try of this same request may have moved the pin, a cancel may have
@@ -352,7 +355,7 @@ class PinRegistry:
         return result
 
     @staticmethod
-    def _event(row, pin, from_version, follow_ups=(), urgent=None, emergency=False) -> dict:
+    def _event(row, pin, from_version, follow_ups=(), published=None, emergency=False) -> dict:
         """The company's own record of its pin change, `country_pack.pin_changed` (contracts/events.md, ADR-0166),
         written with the pin or not at all; when a draft is removed, with the row that loses it. It carries the change's
         one audit id and never a staff id, a reason or an approver. `emergency`: a roll-back without a schedule. The
@@ -362,7 +365,7 @@ class PinRegistry:
                 "pin_seq": pin["pinSeq"], "site_class": row["siteClass"]}
         if pin["source"] == "store":
             data.update(content_digest=pin["contentDigest"], publish_id=pin["publishId"],
-                        index_seq=pin["indexSeqAtPin"], urgent=urgent, follow_up_open=pin["publishId"] in follow_ups)
+                        index_seq=pin["indexSeqAtPin"], **published, follow_up_open=pin["publishId"] in follow_ups)
         if pin["changeKind"] == "rollback":
             data.update(approval_ref=pin["approval"]["ref"], emergency=emergency)
         return {"event_id": derive_id(pin["auditId"], "pin_changed"), "type": "country_pack.pin_changed",
@@ -440,7 +443,7 @@ class PinRegistry:
             kind = "republish" if cur == target_version else "upgrade"
             return self._commit(request_id, fp, row, pin, kind, changed_by,
                                 self._signed(pack, content_digest, publish_id, idx), approval, "upgrade",
-                                urgent=self._urgent(pack, content_digest, publish_id, idx),
+                                published=self._published(pack, content_digest, publish_id, idx),
                                 schedule_ref=schedule_ref, recheck=lambda: checked(row),
                                 schedule_move=(schedule_move_key(schedule_ref, tenant_id, country),
                                                {"fromVersion": cur, "toVersion": target_version,
@@ -577,7 +580,8 @@ class PinRegistry:
             pack = self._older_pack(pin, to_version, entry)
             return self._commit(request_id, fp, row, pin, "rollback", changed_by,
                                 self._signed(pack, entry["contentDigest"], entry["publishId"], idx), approval,
-                                "rollback", urgent=self._urgent(pack, entry["contentDigest"], entry["publishId"], idx),
+                                "rollback",
+                                published=self._published(pack, entry["contentDigest"], entry["publishId"], idx),
                                 schedule_ref=schedule_ref, approval_use=use, recheck=again,
                                 schedule_move=(pin_origin_key(tenant_id, country),
                                                {"pinSeq": pin["pinSeq"] + 1, "origin": made["fromSeq"]}))

@@ -574,7 +574,7 @@ def test_payment_link_id_uuid_is_lowercase():
 # --- country_pack.pin_changed (CMP-047, ADR-0166) -----------------------------------------------------------------------
 
 PIN = DATA["country_pack.pin_changed"]
-SIGNED = ("content_digest", "publish_id", "index_seq", "urgent", "follow_up_open")
+SIGNED = ("content_digest", "publish_id", "index_seq", "kid", "urgent", "follow_up_open")
 OF_A_ROLLBACK = ("approval_ref", "emergency")
 
 
@@ -601,7 +601,7 @@ def test_pin_changed_accepts_every_change_of_a_pin(ok):
     *({"drop": (k,)} for k in PIN), {"changed_by": "staff:a"}, {"reason_ref": "reason:1"}, {"step_up_ref": "stepup:1"},
     {"country": "XX"}, {"pack_id": "SA"}, {"to_version": "1.0"}, {"from_version": "0.3.0\n"}, {"to_version": None},
     {"from_version": None}, {"source": "cache"}, {"change_kind": "emergency"}, {"pin_seq": 0}, {"pin_seq": True},
-    {"site_class": "live"}, {"content_digest": "a" * 64}, {"publish_id": "x"}, {"index_seq": 0}, {"urgent": None},
+    {"site_class": "live"}, {"content_digest": "a" * 64}, {"publish_id": "x"}, {"index_seq": 0}, {"kid": ""}, {"kid": "a b"}, {"kid": "kid-sa-1\n"}, {"urgent": None},
     {"urgent": False}, {"follow_up_open": "yes"}, {"approval_ref": "a person@example.test"}, {"emergency": None},
     {"change_kind": "upgrade"}, {"change_kind": "upgrade", "drop": ("emergency",)},
     {"change_kind": "upgrade", "from_version": None, "drop": OF_A_ROLLBACK},

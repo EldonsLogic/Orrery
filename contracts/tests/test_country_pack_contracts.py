@@ -285,10 +285,15 @@ PIN_SOURCE_KEYS = {"siteClass", "pin", "minIndexSeq", "indexDigest", "cohort"}
 def pin_source_result_errors(result):
     """PinSource result shape (ADR-0071 1.10, 3.1 as amended by Q-755): exactly {siteClass, pin, minIndexSeq,
     indexDigest, cohort}. A store-pinned load with a missing or malformed floor value refuses registry_unavailable
-    (fail closed; the loader never defaults minIndexSeq or indexDigest)."""
+    (fail closed; the loader never defaults minIndexSeq or indexDigest). Both are null together only for a repo pin or
+    no pin, in a market that has no floor row yet."""
     errs = []
     if not isinstance(result, dict) or set(result) != PIN_SOURCE_KEYS:
         return ["registry_unavailable"]
+    pin = result["pin"]
+    if result["minIndexSeq"] is None and result["indexDigest"] is None and (
+            pin is None or isinstance(pin, dict) and pin.get("source") == "repo"):
+        return []
     if not isinstance(result["minIndexSeq"], int) or isinstance(result["minIndexSeq"], bool) or result["minIndexSeq"] < 1:
         errs.append("registry_unavailable")
     d = result["indexDigest"]
@@ -306,7 +311,7 @@ def loader_floor_errors(result, verified_index_digests, high_water=0):
     Below high_water its own compare-and-set chain is the anchor and the compare runs only if it holds the index.
     A different digest at minIndexSeq is index_equivocation. A missing PinSource value fails closed first."""
     errs = pin_source_result_errors(result)
-    if errs:
+    if errs or result["minIndexSeq"] is None:  # null: no signed pin, so no index to compare
         return errs
     seen = verified_index_digests.get(result["minIndexSeq"])
     if seen is None:
@@ -434,6 +439,22 @@ def test_pin_source_missing_or_bad_floor_values_fail_closed():
                 dict(res, extra=1), None, {}):
         assert loader_floor_errors(bad, {}) == ["registry_unavailable"] or \
             loader_floor_errors(bad, {}) == ["registry_unavailable"] * 2
+
+
+def test_pin_source_empty_floor_only_without_a_store_pin():
+    """0.5.2, assumption 14: a draft also loads in a market that has no signed index yet, so no floor. Both values are
+    null together, and never beside a store pin. With no pin the loader refuses `pin_missing`."""
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    draft, signed = (load(C / "examples" / f"country-pack-pin-{n}.json") for n in ("repo-sandbox", "store-upgrade"))
+    empty = dict(_pin_source(floor), siteClass="sandbox", minIndexSeq=None, indexDigest=None)
+    for pin in (draft, None):
+        assert loader_floor_errors(dict(empty, pin=pin), {}) == []
+        assert loader_floor_errors(dict(empty, pin=pin, minIndexSeq=floor["minIndexSeq"]), {}) != []
+        assert loader_floor_errors(dict(empty, pin=pin, indexDigest=floor["indexDigest"]), {}) != []
+    for pin in (signed, {}, "repo"):
+        assert loader_floor_errors(dict(empty, pin=pin), {}) != []
+    doc = (C / "country-pack-store.md").read_text(encoding="utf-8")
+    assert "without a store pin in a market without a floor row, `PinSource` returns both values as null" in doc
 
 
 def test_floor_documents_say_pin_source_returns_index_digest():

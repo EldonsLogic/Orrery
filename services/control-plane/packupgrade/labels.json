@@ -1,0 +1,10 @@
+{
+ "en": {
+  "emergency_rollback.registry_unavailable": "We could not read the records for this roll-back. The company stays on its current version. Send the same request again in a minute. If it fails again, ask the technical team to check the pin registry and the pack store.",
+  "emergency_rollback.pack_content_mismatch": "What is stored for the older version is missing or does not match that version. The company stays on its current version. Ask the technical team to check that version's record before you try again. If it cannot wait, choose another version that the company has had."
+ },
+ "ar": {
+  "emergency_rollback.registry_unavailable": "تعذّرت قراءة السجلات اللازمة للرجوع إلى الإصدار الأقدم. بقيت الشركة على إصدارها الحالي. أرسل الطلب نفسه مرة أخرى بعد دقيقة. وإن تعذّر ذلك مجددًا، فاطلب من الفريق التقني فحص سجل إصدارات الشركات ومخزن الحزم.",
+  "emergency_rollback.pack_content_mismatch": "المحفوظ للإصدار الأقدم ناقص أو لا يطابق ذلك الإصدار. بقيت الشركة على إصدارها الحالي. اطلب من الفريق التقني فحص سجل ذلك الإصدار قبل أن تعيد المحاولة. وإن كان الأمر لا يحتمل الانتظار، فاختر إصدارًا آخر سبق أن كانت الشركة عليه."
+ }
+}

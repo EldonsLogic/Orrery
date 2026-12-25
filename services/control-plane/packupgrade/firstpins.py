@@ -38,7 +38,7 @@ class FirstPins:
             row = self.reg._row(tenant_id, country)
             pin = self.reg._pin(row)
             _need(pin is None or pin["source"] == "repo", "already_pinned")
-            idx, s, (pack, urgent) = self._first_version(
+            idx, s, (pack, published) = self._first_version(
                 row, lambda code, ref: self._record(request_id, changed_by, row, code, ref))
 
             def again():
@@ -48,7 +48,7 @@ class FirstPins:
 
             content = self.reg._signed(pack, s["contentDigest"], s["publishId"], idx)
             return self.reg._commit(request_id, fp, row, pin, "initial", changed_by, content, accountant_boundary(s),
-                                    "first_pin", urgent=urgent, schedule_ref=s["id"], recheck=again)
+                                    "first_pin", published=published, schedule_ref=s["id"], recheck=again)
         except _Refused as e:
             return {**_refusal(e.code), "permanent": e.code in FINAL}
 
@@ -78,7 +78,7 @@ class FirstPins:
             yield _read(schedules.get_schedule, open_id)
 
     def _checked(self, idx, row, s) -> tuple:
-        """The pack of schedule `s` and whether it was published as urgent, when `s` may give this company its first
+        """The pack of schedule `s` and what its publish record says, when `s` may give this company its first
         version (`gives_first_version`): the version is still allowed, its accountant's approval is still the stored one,
         nobody stopped the same content later, and the company's settings fit."""
         tenant_id, country = row["tenantId"], row["countryCode"]
@@ -90,7 +90,7 @@ class FirstPins:
         self.reg._target(idx, row, s["targetVersion"], s["contentDigest"], s["publishId"])
         pack = self.reg._pack(country, s["targetVersion"], s["contentDigest"])
         self.reg._accepts(tenant_id, country, pack)
-        return pack, self.reg._urgent(pack, s["contentDigest"], s["publishId"], idx)
+        return pack, self.reg._published(pack, s["contentDigest"], s["publishId"], idx)
 
     def _record(self, request_id, changed_by, row, code, schedule_ref=None):
         """One audit entry for a refusal in `RECORDED`; the same request again keeps the same id. Best effort: the

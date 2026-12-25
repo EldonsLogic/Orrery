@@ -130,10 +130,22 @@ def test_every_way_to_a_signed_version_reads_the_mark(r, change, version):
     assert (r.last()["data"]["to_version"], r.last()["data"]["urgent"]) == (version, True)
 
 
+def test_the_event_names_the_key_that_signed_the_version(r):
+    """ADR-0071 section 5. It is the key of the record, not of today's index: a key can change in between."""
+    r.packs.records[PID["0.3.0"]] = {**r.packs.get_record(PID["0.3.0"]), "kid": "kid-sa-0"}
+    upgraded(r)
+    assert r.last()["data"]["kid"] == "kid-sa-0"
+    r.back("req:back-1", tenant=COMPANY)
+    assert r.last()["data"]["kid"] == "kid-sa-1"
+    draft(r)
+    assert "kid" not in r.last()["data"]
+
+
 WRONG = [("missing", None), ("another publish", {"publishId": PID["0.2.0"]}), ("another market", {"countryCode": "AE"}),
          ("another pack", {"packId": "sa_other"}), ("another version", {"version": "0.2.0"}),
          ("another content", {"contentDigest": CD["0.2.0"]}), ("no kind", {"changeKind": None}),
-         ("an unknown kind", {"changeKind": "Urgent"}), ("no record", ["changeKind", "urgent"])]
+         ("an unknown kind", {"changeKind": "Urgent"}), ("no record", ["changeKind", "urgent"]),
+         ("no key", {"kid": None}), ("a key that is no key id", {"kid": "a b"})]
 
 
 @pytest.mark.parametrize("wrong", [w for _, w in WRONG], ids=[n for n, _ in WRONG])

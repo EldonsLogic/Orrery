@@ -172,9 +172,14 @@ def _key_ring(single: Any, ring: Any, active: Any) -> tuple[dict, str | None]:
     return keys, active or (list(keys)[-1] if keys else None)
 
 
+def _moves(rec: dict) -> int:
+    """How often the status of the record changed."""
+    return sum(h["from"] is not None for h in rec["history"])
+
+
 def _sealed(fn: Callable) -> Callable:
-    """One change at a time, so that two approvals at once cannot both pass the rules. Reseal every record a mutating call
-    touched, even when it raised half way."""
+    """One change at a time, so that two approvals at once cannot both pass the rules; `draft` lets go while the model is
+    asked. Reseal every record a mutating call touched, even when it raised half way."""
     @functools.wraps(fn)
     def wrapper(self, *a, **kw):
         with self._lock:
@@ -447,7 +452,8 @@ class ComponentRequests:
     # drafting
     @_sealed
     def draft(self, request_id: str, now: str, actor: Actor) -> dict:
-        """Ask the drafting port for a spec. Only a `requested` record can be drafted. The result is validated, not trusted."""
+        """Ask the drafting port for a spec. Only a `requested` record can be drafted. The result is validated, not trusted.
+        Nothing waits for the model: other changes go through meanwhile, and when this request went on, the answer is dropped."""
         rec = self._load(request_id)
         self._tick(now, rec)
         by = _check_actor(actor)
@@ -457,8 +463,21 @@ class ComponentRequests:
             return self._out(rec)
         brief = {"instructions": INSTRUCTIONS, "request_id": rec["id"], "data": {"kind": rec["need"]["kind"], "ref": rec["need"]["ref"]},
                  "shape": copy.deepcopy(SHAPE), "fixed_fields": ["owner", "licence", "origin", "certification"]}
+        moves, raw, failed = _moves(rec), None, None
+        self._lock.release()                                  # nothing is changed yet; a withdrawal never waits for a model
         try:
             raw = self._drafter.draft(brief)
+        except Exception as e:                                # judged below, once the record is known to be the same one
+            failed = e
+        finally:
+            self._lock.acquire()
+        rec = self._load(request_id)
+        if _moves(rec) != moves:                              # also when it was reopened: it is `requested` again, but anew
+            raise RequestError(codes.BAD_TRANSITION, "the request went on while the model was asked, so its answer is not kept")
+        now = self._tick(max(now, rec["history"][-1]["at"]), rec)            # evidence may have come in meanwhile
+        try:
+            if failed is not None:
+                raise failed
             if raw is None:
                 raise RequestError(codes.DRAFTER_FAILED, "the drafting port returned nothing")
             clean_draft = validate_draft(raw, rec["id"], self._fixed | self._engine_part(), self._library)

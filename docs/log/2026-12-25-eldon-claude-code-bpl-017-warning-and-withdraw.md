@@ -30,6 +30,9 @@ See the pull request for the commands and results.
 - A new component with no valid `origin.source` counts as drafted by an AI. Recommended option on Eldon's general word of 2026-12-24; partner pending (ADR-0065).
 - The review page says its records are samples, and the note under a request's id can be read again.
 
+## After the second review (claude-sonnet-5-6, head a5c73d4c1)
+- The store lets go of its lock while the model is asked, so a withdrawal never waits for a model. An answer for a request that went on meanwhile (another draft, a withdrawal, a reopen) is thrown away; evidence that came in is kept.
+
 ## Tokens or cost
 Unknown.
 

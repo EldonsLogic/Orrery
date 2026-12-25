@@ -1,6 +1,7 @@
 """BPL-017: before a person approves a request they are told everything the factory would refuse (Eldon on PR 921, item 56).
 The real store and the real drafter; the list and the drafter must agree, because they run the same checks."""
 import json
+import threading
 
 import pytest
 
@@ -154,6 +155,33 @@ def test_an_approval_taken_back_during_the_model_call_keeps_no_draft(env, tmp_pa
         return reply
     out = T.go(env(source=s, wrap=wrap)[0])
     assert (out.status, out.reason) == ("refused", "status_withdrawn") and T.empty(tmp_path)
+
+
+def test_a_withdrawal_reaches_the_factory_while_another_request_waits_for_the_model(env, tmp_path):
+    s = T.store()
+    T.approve(s)
+    note = CR.gap(ref="visit_note")
+    CR.ask(s, note, CR.T3)
+    asked, answer = threading.Event(), threading.Event()
+
+    class Slow:
+        def draft(self, brief):
+            asked.set()
+            answer.wait(10)
+    s._drafter = Slow()
+    other = threading.Thread(target=s.draft, args=("CR-" + note["request_key"], CR.T3, CR.AGENT), daemon=True)
+    other.start()
+    stop = threading.Thread(target=s.withdraw, args=(RID, CR.REVIEWER, CR.LATE, "mistake"), daemon=True)
+    try:
+        assert asked.wait(2)
+        stop.start()
+        stop.join(2)
+        assert not stop.is_alive() and other.is_alive()
+        out = env(source=s)[0].draft(RID, NOW)
+        assert (out.code, out.reason) == (D.NOT_APPROVED, "status_withdrawn") and T.empty(tmp_path)
+    finally:
+        answer.set()
+        other.join(2)
 
 
 def test_the_approved_copy_put_back_after_a_withdrawal_is_not_drafted(env, tmp_path):

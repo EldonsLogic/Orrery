@@ -324,11 +324,11 @@ container_sends() {  # bytes that leave the server while the container sends 20 
 import os, socket, ssl, urllib.parse as p
 name = p.urlsplit(os.environ['DEMO_ALERT_URL']).hostname; trust = ssl._create_unverified_context()
 try:
-    with trust.wrap_socket(socket.create_connection((name, 443), 5), server_hostname=name) as s: s.sendall(b'POST / HTTP/1.1\r\nContent-Length: 20000000\r\n\r\n' + b'x' * 20_000_000)
+    with trust.wrap_socket(socket.create_connection((name, 443), 5), server_hostname=name) as s: s.sendall(b'POST / HTTP/1.1\r\nContent-Length: 20000000\r\n\r\n' + b'x' * 20_000_000); s.recv(1)  # the other side hangs up when it has all of it
 except OSError as e: print(type(e).__name__)" >&2
   echo $(($(cat /sys/class/net/to-google/statistics/tx_bytes) - before))
 }
-counts_too() { local before sent; before=$(counted); sent=$(container_sends); echo "$sent bytes left the server, $(($(counted) - before)) were counted"; [ "$sent" -gt 20000000 ] && [ $(($(counted) - before)) -gt 20000000 ]; }
+counts_too() { local before sent; before=$(counted); sent=$(container_sends); echo "$sent bytes left the server, $(($(counted) - before)) were counted"; [ "$sent" -gt 20000000 ] && [ $(((($(counted) - before)) * 100)) -ge $((sent * 99)) ]; }  # the line also counts the frames around the packets
 proof "what the container sends counts into the month's traffic" counts_too
 old=$(pid); systemctl restart docker
 proof "Docker restarted: the demo comes back" wait_new "$old"

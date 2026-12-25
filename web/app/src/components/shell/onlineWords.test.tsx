@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // WEB-062: the sample pages of the online judge demo that read differently there: what they say after a button, and which
 // countries and channels they name. The service is a fake; no request leaves the test.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';

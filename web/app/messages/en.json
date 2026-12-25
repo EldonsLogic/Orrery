@@ -107,7 +107,7 @@
     },
     "exports": {
       "title": "Salary files and forms",
-      "subtitle": "Built from approved payroll runs.",
+      "subtitle": "Previews from approved payroll runs. No file is made yet.",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",

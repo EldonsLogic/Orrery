@@ -210,3 +210,11 @@ def test_republish_of_urgent_version_with_open_follow_up_is_refused():
     again = w.draft(change_kind="scheduled")  # same version 0.2.0 again, based on 0.1.0
     assert code(w.pub.publish, "r-again", again, w.signed(again), Actor(FDR, "tok:1")) == "PP-063"
     assert json.loads(w.store.indexes["SA"])["indexSeq"] == 1  # nothing was committed
+
+
+@pytest.mark.parametrize("version", ["0.1\u0660.0", "0.1\uff10.0"])
+def test_a_version_in_other_digits_is_never_published(version):
+    """Read as a number it is 0.10.0, and one version has one spelling."""
+    w = World()
+    assert code(lambda: w.draft(version=version)) == "PP-001"
+    assert w.draft(version="0.10.0").version == "0.10.0"

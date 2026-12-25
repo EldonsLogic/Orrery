@@ -11,7 +11,7 @@ from packupgrade import action_statement, approval_statement, schedule_id
 from packupgrade.fakes import (FakeCompanySettings, FakeIndexHistory, FakePackFiles, FakePinStore, FakeStepUps,
                                FakeUpgradeStore)
 from packupgrade.pinregistry import PinRegistry, schedule_move_key
-from pu_support import ACC, D1, D2, D3, FDR, OTHER, PACKS, T0, HOUR, index, stamp
+from pu_support import ACC, D1, D2, D3, FDR, OTHER, PACKS, T0, HOUR, index, pack, stamp
 
 SVC = {"kind": "service", "subject": "svc:pack-scheduler", "tokenId": "tok:svc-01"}
 FOUNDER = {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}
@@ -459,3 +459,33 @@ def test_unpinned_row_cannot_move_into_production(r):
     assert r.reg.set_row("req:row-t2", tenant_id="tenant-t", country="SA", site_class="production", cohort="general",
                          actor=FOUNDER) == {"status": "refused", "code": "unsigned_repo_pack", "permanent": False,
                                             "countryCodes": ["SA"], "ways": ["first_pin"]}
+
+
+# --- one version has one spelling ------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("digit", ["\u0660", "\uff10"])
+def test_a_version_in_other_digits_is_refused_wherever_it_is_read(r, digit):
+    """0.10.0 with another zero is the same number and another text: it would count as a second version."""
+    other = f"0.1{digit}.0"
+    cd = pack(other, high="0.11.0")
+    refused(r.up("req:up-other", to=other, content=cd, publish=PID["0.3.0"]), "input_invalid", True)
+    refused(r.up("req:up-from", expected=other), "input_invalid", True)
+    open_range = pack("0.3.0", high=other)
+    i = idx(4)
+    i["published"][2]["contentDigest"] = open_range
+    r.index.put(i)
+    refused(r.up("req:up-range", content=open_range), "outside_compatibility_range", True)
+    for seq, change in enumerate(({"published": i["published"] + [{"version": other, "contentDigest": cd,
+                                                                   "publishId": "01JD000000000000000000000D"}]},
+                                  {"withdrawn": [{"version": other}]}, {"floor": f"0.0.1{digit}"}), 5):
+        r.index.put({**idx(seq), **change})
+        refused(r.up(f"req:up-{seq}"), "registry_unavailable", False)
+    assert r.pin()["version"] == "0.2.0"
+
+
+def test_no_schedule_for_a_version_in_other_digits():
+    from pu_support import World, refused as pu
+    w = World()
+    w.index.indexes["SA"]["published"].append({"version": "0.1\u0660.0", "contentDigest": D3,
+                                               "publishId": "01JD000000000000000000000D"})
+    assert pu(w.create, "0.1\u0660.0") == "PU-001"

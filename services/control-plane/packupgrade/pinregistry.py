@@ -33,7 +33,7 @@ from .ports import StoreConflict
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
 TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")  # release only, as canon.semver
+SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")  # release only, as canon.semver
 RANGE_RE = re.compile(rf">=({SEMVER_RE.pattern}) <({SEMVER_RE.pattern})")  # the one form a pack may use
 PACK_ID_RE = re.compile(r"[a-z]{2}(_[a-z0-9]+)?")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")

@@ -26,6 +26,8 @@ Three stricter readings, in ADR-0152 question A: the 72 hours start at the later
 ## After the review
 Two Lows from the re-check (Claude Sonnet 5.6, RULES 42 passed) are closed: times are read as real dates in the digits 0 to 9 and compared as times, also the windows of a new schedule (`approval.py` `moment`); ADR-0152 and Q-971 say whose the stricter readings are and what is still open.
 
+One version has one spelling: `packpublish/canon.py` and `pinregistry.py` take the digits 0 to 9 only.
+
 ## Tokens or cost
 Unknown.
 

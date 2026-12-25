@@ -24,6 +24,23 @@ def sms(w, text, mid="sms.1", sender=SMS_NUMBER):
     return w.post_sms({"accountId": "SMSTEST0001", "events": [{"type": "message", "id": mid, "from": sender, "text": text}]})
 
 
+# --- M3: no real account while the kept hash can be guessed ----------------------------------------------------------
+def test_v030_no_real_instagram_account_before_its_open_points_are_closed(w, monkeypatch):
+    token = os.urandom(16)
+    ref = "secret://tenant/t_demo_trading/msg/ig-live"
+    w.conn.secrets.put(ref, "v1", token, "token")
+    w.conn.provider.accounts[token] = {"providerAccountId": "100200300888", "accountClass": "live"}
+    w.conn.registry.bind_account(T, "ca_ig_live", "100200300888")
+    draft = {k: v for k, v in CAP_IG.items() if k != "credentialCheck"}
+    draft.update(channelAccountRef="ca_ig_live", tokenRef=ref, sandbox=False, siteClass="production",
+                 legalClearanceRef="lgc_t_demo_ig_1")
+    monkeypatch.setattr(registry, "OPEN_LEGAL", ())       # as if counsel had answered
+    assert refused(w.conn.connect, draft) == "production_hold"
+    assert registry.OPEN_BEFORE_LIVE["instagram"] == ("Q-MT-17", "Q-MT-18")
+    monkeypatch.setitem(registry.OPEN_BEFORE_LIVE, "instagram", ())
+    assert w.conn.connect(draft)["siteClass"] == "production"
+
+
 @pytest.mark.parametrize("mark", ["is_deleted", "is_echo", "is_self"])
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
 def test_v030_a_mark_that_is_no_boolean_is_unknown_and_erases_nothing(w, mark, value):

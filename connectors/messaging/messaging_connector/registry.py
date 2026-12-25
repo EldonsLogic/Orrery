@@ -15,6 +15,8 @@ from .contract import Refused, instant, iso, require_schema
 
 TENANT_SEGMENT = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/msg/[a-z0-9_-]+")
 OPEN_LEGAL = ("LEG-003", "LEG-012")  # production hold (section 11) until both are answered and a later version lifts it
+# and, for one channel, until its own points are closed (ADR-0149): lost events compared after an outage; a keyed hash
+OPEN_BEFORE_LIVE = {"instagram": ("Q-MT-17", "Q-MT-18")}
 
 
 class Registry:
@@ -149,7 +151,7 @@ class Registry:
             raise Refused("MSG-011")
         if bound[1] != cap["credentialCheck"]["providerAccountId"]:
             raise Refused("MSG-016")
-        if cap["siteClass"] == "production" and OPEN_LEGAL:
+        if cap["siteClass"] == "production" and (OPEN_LEGAL or OPEN_BEFORE_LIVE.get(cap["channel"])):
             raise Refused("production_hold")
         wh = cap["webhook"]
         if wh["maxEventAgeHours"] is not None and wh["dedupRetentionHours"] < wh["maxEventAgeHours"] + 1:

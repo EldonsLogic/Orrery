@@ -1615,7 +1615,7 @@ def test_the_record_lines_must_sit_before_any_heading_after_the_title(tmp_path, 
 
 
 def test_adr_0165_covers_its_tags_only_once_accepted(tmp_path):
-    """GOV-088 (c), the passing half: the text of ADR-0165 with `Status: Accepted` lets its eight tag changes through
+    """GOV-088 (c), the passing half: the text of ADR-0165 with `Status: Accepted` lets its tag changes through
     the guard, and the same text as `Proposed` does not. Made-up rows in a temporary repo; the real record is only read."""
     real = next(p.DECISIONS.glob("ADR-0165-*.md")).read_text(encoding="utf-8")
     root = tmp_path / "repo"
@@ -1623,10 +1623,13 @@ def test_adr_0165_covers_its_tags_only_once_accepted(tmp_path):
     (root / "docs" / "decisions").mkdir()
     plan, adr = root / "docs" / "PLAN.md", root / "docs" / "decisions" / "ADR-0165-x.md"
     sa, ae = ["LEG-026", "CMP-065", "CMP-066", "CMP-067", "CMP-068"], ["DSC-029", "CMP-046"]
+    grown = {"CMP-016": "SA", "CMP-012": "AE", "CMP-014": "AE"}  # already tagged, work moved in
     row = "| %s | made-up work%s | Legal | G2 | - | eldon | todo |\n"
-    old = {**{i: "" for i in sa + ae}, "LEG-011": "; Market release: SA"}
+    old = {**{i: "" for i in sa + ae}, "LEG-011": "; Market release: SA",
+           **{i: f"; Market release: {m}" for i, m in grown.items()}}
     new = {**{i: "; Market release: SA" for i in sa}, **{i: "; Market release: AE" for i in ae},
-           "LEG-011": "; Market release: SA, AE"}
+           "LEG-011": "; Market release: SA, AE",
+           **{i: f" and moved work; Market release: {m}" for i, m in grown.items()}}
     plan.write_text(PLAN_HEAD + "".join(row % kv for kv in old.items()))
     _git(root, "init", "-q")
     _git(root, "add", "-A")
@@ -1640,3 +1643,32 @@ def test_adr_0165_covers_its_tags_only_once_accepted(tmp_path):
         _git(root, "add", "-A")
         _git(root, "commit", "-q", "-m", status)
         assert len(p.tag_guard("base", root)) == refused, status
+
+
+# GOV-088 (ADR-0165): work moved between rows. Deleting one of these phrases drops a duty without any tag changing.
+MOVED_DUTIES = {
+    "ERP-041": ["booked to customer advances", "to supplier advances", "go-live blocked unless it is zero",
+                "stays Q-514 (a)", "price differences adjust stock", "approval limit for stock adjustments",
+                "higher precision"],
+    "CMP-066": ["advance tax invoice", "supplier advances to 1170", "into 2230"],
+    "CMP-012": ["VAT on a prepayment at the UAE date of supply"],
+    "CMP-048": ["unconfirmed Egypt and Qatar holiday rules"],
+    "CMP-014": ["official UAE announced holiday dates"],
+    "CMP-016": ["Saudi compensation day", "unconfirmed Saudi holiday rules"],
+    "LEG-022": ["marketing consent in Egypt and Qatar", "what a valid revoke (STOP) is", "count as consent"],
+    "LEG-011": ["marketing consent in KSA and in the UAE"],
+    "DSC-026": ["a marketing message to a recipient in Saudi Arabia or the UAE", "until LEG-011 holds the consent answer"],
+    "DSC-034": ["a marketing message to a recipient in Saudi Arabia or the UAE", "until LEG-011 holds the consent answer"],
+}
+
+
+def test_the_duties_moved_by_adr_0165_stay_in_their_rows():
+    items = {r["ID"]: r for r in p.parse_plan()[0]}
+    for row_id, phrases in MOVED_DUTIES.items():
+        for phrase in phrases:
+            assert phrase in items[row_id]["Item"], (row_id, phrase)
+    for row_id in ("ERP-041", "CMP-048", "LEG-022", "DSC-026", "DSC-034"):  # they keep holding every market's gate
+        assert p.release_markets(items[row_id]) == set(), row_id
+    checklists = (p.ROOT / "docs" / "compliance" / "real-data-and-live-posting-checklists.md").read_text(encoding="utf-8")
+    for row_id in ("SA-RD0", "AE-RD0"):  # a pilot with real data waits for the market release
+        assert f"| {row_id} |" in checklists, row_id

@@ -30,7 +30,7 @@ class Desk(Emergency):
         self.pub = publisher(self, EmergencyRollback(self.reg))
 
     def pin_back(self, rid="req:em-1", **change):
-        call = {"tenant_id": "tenant-c1", "country": "SA", "target_version": "0.2.0", "expected_version": "0.3.0",
+        call = {"tenant_id": "t_co_c1", "country": "SA", "target_version": "0.2.0", "expected_version": "0.3.0",
                 "actor": Actor(FDR, "tok-founder-a"), "step_up_ref": "stepup:em-1", "reason_ref": "reason:em-01",
                 "approval_ref": "appr:em-01", **change}
         return self.pub.rollback_pin(rid, **call)
@@ -62,7 +62,7 @@ def test_the_registry_moves_the_pin_and_writes_everything_a_roll_back_writes(r):
 def test_it_counts_once(r):
     out = r.pin_back()
     assert r.pin_back() == out and r.store.commits == 1
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
     refused(r.pin_back("req:em-2"), "approval_used", True)
 
 

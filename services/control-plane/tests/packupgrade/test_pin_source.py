@@ -18,7 +18,7 @@ def r():
     return New()
 
 
-def read(r, tenant="tenant-c1", country="SA"):
+def read(r, tenant="t_co_c1", country="SA"):
     return PinSource(r.reg).read(tenant, country)
 
 
@@ -46,15 +46,15 @@ def test_it_writes_nothing(r):
 
 
 def test_a_company_without_a_pin_has_none(r):
-    assert read(r, "tenant-n")["pin"] is None
+    assert read(r, "t_co_n")["pin"] is None
 
 
 def test_a_removed_draft_is_no_pin_although_the_store_still_holds_it(r):
     r.pin_repo()
-    assert (read(r, "tenant-s")["pin"]["source"], read(r, "tenant-s")["siteClass"]) == ("repo", "sandbox")
-    r.first.remove_draft("req:off-1", tenant_id="tenant-s", country="SA", version="0.1.0", reason_ref="reason:off",
+    assert (read(r, "t_co_s")["pin"]["source"], read(r, "t_co_s")["siteClass"]) == ("repo", "sandbox")
+    r.first.remove_draft("req:off-1", tenant_id="t_co_s", country="SA", version="0.1.0", reason_ref="reason:off",
                          actor=FOUNDER)
-    assert r.store.get_pin("tenant-s", "SA") is not None and read(r, "tenant-s")["pin"] is None
+    assert r.store.get_pin("t_co_s", "SA") is not None and read(r, "t_co_s")["pin"] is None
 
 
 @pytest.mark.parametrize("floor", [None, {"minIndexSeq": 0}, {"indexDigest": "sha256:short"}, {"countryCode": "AE"},
@@ -71,7 +71,7 @@ def test_a_draft_loads_also_in_a_market_without_any_signed_index(r):
     """No index, so no floor. The loader needs one only for a signed pin."""
     r.pin_repo()
     r.store.floors.clear()
-    out = read(r, "tenant-s")
+    out = read(r, "t_co_s")
     assert (out["pin"]["version"], out["minIndexSeq"], out["indexDigest"]) == ("0.1.0", None, None)
     assert shape_errors(out) == [] and shape_errors({**out, "pin": None}) == []
     assert shape_errors({**out, "pin": r.pin()}) != []  # never beside a signed pin
@@ -83,32 +83,32 @@ def test_a_floor_that_is_there_but_wrong_gives_a_draft_nothing_either(r, floor):
     r.pin_repo()
     r.store.floors[("SA", "production")].update(floor)
     with pytest.raises(Exception, match="registry_unavailable"):
-        read(r, "tenant-s")
+        read(r, "t_co_s")
 
 
 @pytest.mark.parametrize("record, change", [
-    ("rows", {"siteClass": "live"}), ("rows", {"cohort": None}), ("rows", {"tenantId": "tenant-g1"}),
-    ("rows", {"pinSeq": 7}), ("pins", {"pinSeq": 7}), ("pins", {"tenantId": "tenant-g1"}), ("pins", {"countryCode": "AE"}),
+    ("rows", {"siteClass": "live"}), ("rows", {"cohort": None}), ("rows", {"tenantId": "t_co_g1"}),
+    ("rows", {"pinSeq": 7}), ("pins", {"pinSeq": 7}), ("pins", {"tenantId": "t_co_g1"}), ("pins", {"countryCode": "AE"}),
     ("pins", {"source": "other"})])
 def test_a_row_and_a_pin_that_do_not_belong_together_give_nothing(r, record, change):
-    getattr(r.store, record)[("tenant-c1", "SA")].update(change)
+    getattr(r.store, record)[("t_co_c1", "SA")].update(change)
     with pytest.raises(Exception, match="registry_unavailable"):
         read(r)
 
 
 def upgraded(r):
     r.up("req:up-1")
-    return "tenant-c1"
+    return "t_co_c1"
 
 
 def rolled_back(r):
     r.back("req:back-1", tenant=upgraded(r))
-    return "tenant-c1"
+    return "t_co_c1"
 
 
 def drafted(r):
     r.pin_repo()
-    return "tenant-s"
+    return "t_co_s"
 
 
 GONE = object()
@@ -145,9 +145,9 @@ def test_the_loader_never_gets_a_pin_that_the_contract_refuses(r, change):
 
 def test_a_draft_never_reaches_a_production_company(r):
     r.pin_repo()
-    r.store.rows[("tenant-s", "SA")]["siteClass"] = "production"
+    r.store.rows[("t_co_s", "SA")]["siteClass"] = "production"
     with pytest.raises(Exception, match="unsigned_repo_pack"):
-        read(r, "tenant-s")
+        read(r, "t_co_s")
 
 
 @pytest.mark.parametrize("name", ["get_row", "get_pin", "get_floor"])
@@ -158,7 +158,7 @@ def test_a_store_that_does_not_answer_gives_nothing(r, name):
 
 
 def test_a_company_without_a_row_gives_nothing(r):
-    for tenant, country in (("tenant-x", "SA"), ("tenant-c1", "AE")):
+    for tenant, country in (("t_co_x", "SA"), ("t_co_c1", "AE")):
         with pytest.raises(Exception, match="row_missing"):
             read(r, tenant, country)
 

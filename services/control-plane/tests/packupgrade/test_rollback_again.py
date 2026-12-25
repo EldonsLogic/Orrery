@@ -13,13 +13,13 @@ LEFT = "approver is no longer a founder"
 
 
 class Again(Case):
-    """tenant-c1 and tenant-c2 were moved by the schedule; its roll-back runs, one company in each step."""
+    """t_co_c1 and t_co_c2 were moved by the schedule; its roll-back runs, one company in each step."""
 
     def __init__(self):
         self.w, self.r = _wired()
-        assert self.r.reg.set_row("req:row-c2", tenant_id="tenant-c2", country="SA", site_class="production",
+        assert self.r.reg.set_row("req:row-c2", tenant_id="t_co_c2", country="SA", site_class="production",
                                   cohort="canary", schedule_ref=SCHED, actor=FOUNDER)["status"] == "written"
-        self.r.store.seed_pin("tenant-c2", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
+        self.r.store.seed_pin("t_co_c2", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
         self.sid = self.w.create()["schedule"]["id"]
         self.w.at(1.5)
         self.w.advance(self.sid)
@@ -57,13 +57,13 @@ def unchanged(c, call, code):
 
 def test_the_other_founder_approves_the_rest_and_the_market_is_free(c):
     c.w.advance(c.sid)
-    assert c.approver("tenant-c1") == ("0.2.0", FDR)
+    assert c.approver("t_co_c1") == ("0.2.0", FDR)
     c.leave()
     assert refused(c.w.advance, c.sid) == "PU-013"
     assert c.again()["schedule"]["state"] == "rolling_back"
     s = c.w.advance(c.sid)["schedule"]
     assert s["state"] == "rolled_back" and c.w.store.open_schedule("SA") is None
-    assert (c.approver("tenant-c1"), c.approver("tenant-c2")) == (("0.2.0", FDR), ("0.2.0", FDR2))
+    assert (c.approver("t_co_c1"), c.approver("t_co_c2")) == (("0.2.0", FDR), ("0.2.0", FDR2))
 
 
 def test_the_new_approval_and_its_audit_entry_say_who_why_and_what_they_replace(c):
@@ -133,7 +133,7 @@ def test_a_hold_stays_until_a_founder_releases_it(c):
     assert refused(c.w.advance, c.sid) == "PU-020"
     c.w.release(c.sid, actor=staff(FDR2))
     c.w.advance(c.sid)
-    assert c.approver("tenant-c1") == ("0.2.0", FDR2)
+    assert c.approver("t_co_c1") == ("0.2.0", FDR2)
 
 
 @pytest.mark.parametrize("landed", [True, False])
@@ -147,7 +147,7 @@ def test_a_call_under_the_old_approval_whose_answer_was_lost_is_settled(c, lande
         raise TimeoutError("no answer")
 
     c.r.reg.rollback = lost
-    assert c.w.advance(c.sid)["schedule"]["moves"]["tenant-c1"]["status"] == "rollback_unknown"
+    assert c.w.advance(c.sid)["schedule"]["moves"]["t_co_c1"]["status"] == "rollback_unknown"
     c.r.reg.rollback = real
     c.leave()
     c.again()
@@ -157,15 +157,15 @@ def test_a_call_under_the_old_approval_whose_answer_was_lost_is_settled(c, lande
         assert (late["status"], late["code"], c.pin()) == ("refused", "approval_invalid", "0.3.0")
     c.w.advance(c.sid)
     s = c.w.advance(c.sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "rolled_back")
-    assert c.approver("tenant-c1") == ("0.2.0", FDR if landed else FDR2)
+    assert (s["state"], s["moves"]["t_co_c1"]["status"]) == ("rolled_back", "rolled_back")
+    assert c.approver("t_co_c1") == ("0.2.0", FDR if landed else FDR2)
 
 
 def test_a_move_that_landed_before_the_step_was_saved_is_settled_too(c):
     c.w.store.fail_request_puts = True
     assert refused(c.w.advance, c.sid) == "PU-031"
     c.w.store.fail_request_puts = False
-    assert c.approver("tenant-c1") == ("0.2.0", FDR) and c.s["moves"]["tenant-c1"]["status"] == "moved"
+    assert c.approver("t_co_c1") == ("0.2.0", FDR) and c.s["moves"]["t_co_c1"]["status"] == "moved"
     c.leave()
     c.again()
     c.w.advance(c.sid)

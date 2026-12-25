@@ -30,8 +30,9 @@ from typing import Callable
 
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
-from .approval import (ROLL_BACK, accountant_boundary, action_statement, approval_refusal, approval_statement,
-                       derive_id as _derive_id, founder_rollback, moment, schedule_id as _schedule_id)
+from .approval import (ROLL_BACK, TENANT_RE, accountant_boundary, action_statement, approval_refusal,
+                       approval_statement, derive_id as _derive_id, founder_rollback, moment, mover_id,
+                       schedule_id as _schedule_id)
 from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
@@ -43,7 +44,6 @@ MARKETS = ("SA", "AE", "EG", "QA")
 MIN_CANARY_SECONDS = 86400
 MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
-TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # Mover refusal codes that may end a roll-back tenant `rollback_blocked` (final) when marked permanent: target causes
 # only (ADR-0093 section 6: target not allowed, or the version the tenant is on does not allow going back to it). Every
@@ -463,7 +463,7 @@ class UpgradeScheduler:
 
     @staticmethod
     def _mover_id(s, tenant, direction, attempt):
-        return "pinmove:" + _derive_id(f"{s['id']}\n{tenant}\n{attempt}", direction)
+        return mover_id(s["id"], tenant, attempt, direction)
 
     def _forward_step(self, s, request_id, actor, ids, moved):
         country = s["countryCode"]
@@ -610,7 +610,7 @@ class UpgradeScheduler:
     def _rows_ok(rows, country, cohort) -> bool:
         if not isinstance(rows, list):
             return False
-        ok = all(isinstance(r, dict) and isinstance(r.get("tenantId"), str) and TENANT_RE.match(r["tenantId"])
+        ok = all(isinstance(r, dict) and isinstance(r.get("tenantId"), str) and TENANT_RE.fullmatch(r["tenantId"])
                  and r.get("countryCode") == country and r.get("cohort") == cohort for r in rows)
         return ok and len({r["tenantId"] for r in rows}) == len(rows)
 
@@ -858,7 +858,7 @@ class UpgradeScheduler:
         its own audit entry: a company that got its first pin from this pack, or that another schedule moved. One that
         ended `rollback_blocked` has its entry already. Without a clear answer nothing ends (`PU-031`)."""
         on = _port("PU-031", self.registry.companies_on, s["countryCode"], s["targetVersion"], s["contentDigest"])
-        _check(isinstance(on, list) and all(isinstance(t, str) and TENANT_RE.match(t) for t in on), "PU-031")
+        _check(isinstance(on, list) and all(isinstance(t, str) and TENANT_RE.fullmatch(t) for t in on), "PU-031")
         s["leftOnTarget"] = {}
         for tenant in sorted(on):
             if s["moves"].get(tenant, {}).get("status") != "rollback_blocked":

@@ -26,13 +26,12 @@ from datetime import datetime, timezone
 
 from packpublish.canon import canonical, content_digest as digest_of, digest, parse_files, semver
 
-from .approval import (FOUNDER_ROLLBACK, approval_refusal, boundary_refusal, derive_id, forward_refusal,
-                       move_refusal)
+from .approval import (FOUNDER_ROLLBACK, TENANT_RE, approval_refusal, boundary_refusal, cancel_refusal, derive_id,
+                       forward_refusal, move_refusal)
 from .ports import StoreConflict
 
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
-TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")  # release only, as canon.semver
 RANGE_RE = re.compile(rf">=({SEMVER_RE.pattern}) <({SEMVER_RE.pattern})")  # the one form a pack may use
 PACK_ID_RE = re.compile(r"[a-z]{2}(_[a-z0-9]+)?")
@@ -44,7 +43,7 @@ SITE_CLASSES = ("sandbox", "test", "production")
 COHORTS = ("canary", "general")
 # refusals that the same call can pass later: a store, audit or race problem, or something a person can still change
 TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed", "rollback_held",
-             "schedule_held", "pack_content_mismatch", "overrides_not_allowed", "follow_up_open", "row_missing",
+             "schedule_held", "window_not_open", "pack_content_mismatch", "overrides_not_allowed", "follow_up_open", "row_missing",
              "pin_missing", "index_missing", "no_approved_version", "repo_pack_missing", "in_open_schedule",
              "content_stopped"}
 
@@ -438,8 +437,8 @@ class PinRegistry:
                       schedule_ref, actor, approval, expected_version) -> dict:
         """Forward move to a published, allowed version, only from `expected_version` (compare-and-set in the same
         write). Approval: the pin's `accountantBoundary`, and it must be the one stored for `schedule_ref`, given for
-        exactly this market, version and content, with the schedule running and naming this move (`approval.py`); read
-        here and, with the index, again just before the write. The target's `compatibilityRange` must hold the
+        exactly this market, version and content, with the schedule running and naming this move, and the window of the
+        company's cohort open now (`approval.py`); read here and, with the index, again just before the write. The target's `compatibilityRange` must hold the
         version the pin is on, it must need no migration, and the company's settings must be allowed by it. The move is
         recorded for that schedule in the pin's own write (from the pin's real version, never the caller's, with the
         `pinSeq` it writes): `rollback` undoes only what is recorded there, and only while the tenant stands on that
@@ -456,7 +455,8 @@ class PinRegistry:
                 code = _read(lambda: boundary_refusal(s, schedule_ref, stepups=self.stepups, trusted=self.trusted)
                              or forward_refusal(s, approval, tenant_id=tenant_id, country=country,
                                                 target_version=target_version, content_digest=content_digest,
-                                                publish_id=publish_id, expected_version=expected_version))
+                                                publish_id=publish_id, expected_version=expected_version,
+                                                cohort=row["cohort"], now=self._now()))
                 _need(code is None, code)
                 idx = self._index(country)
                 self._target(idx, row, target_version, content_digest, publish_id)
@@ -504,13 +504,21 @@ class PinRegistry:
                        schedule_ref, actor, approval, expected_version) -> dict:
         """The final answer for one forward request, named by its id and exactly the arguments of its `check_upgrade`
         call: `landed`, with what it moved, or `cancelled`, and then that id never moves a pin. The store keeps one
-        result per request id, so when the call and its cancel race, exactly one of them is stored. A refusal here
-        decides nothing. When the answer cannot be known this raises, and the same call can be made again."""
+        result per request id, so when the call and its cancel race, exactly one of them is stored. Before anything is
+        stored, the stored schedule must have recorded exactly this request for this company (`cancel_refusal`,
+        `move_not_recorded`). A refusal here decides nothing. When the answer cannot be known this raises, and the same
+        call can be made again."""
         try:
             changed_by, fp = self._forward_request(request_id, tenant_id, country, target_version, content_digest,
                                                    publish_id, schedule_ref, actor, approval, expected_version)
             prior = _read(self.store.get_request, request_id)
             if prior is None:
+                s = _read(self.schedules.get_schedule, schedule_ref)
+                code = _read(lambda: cancel_refusal(
+                    s, approval, request_id=request_id, schedule_ref=schedule_ref, tenant_id=tenant_id, country=country,
+                    target_version=target_version, content_digest=content_digest, publish_id=publish_id,
+                    expected_version=expected_version))
+                _need(code is None, code)
                 audit_id = self._audit_id("cancel", request_id, tenant_id, country, secrets.token_hex(16))
                 body = {"action": "country_pack.pin.cancel", "tenantId": tenant_id, "countryCode": country,
                         "toVersion": target_version, "requestId": request_id, "scheduleRef": schedule_ref,

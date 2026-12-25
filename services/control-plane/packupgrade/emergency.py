@@ -5,7 +5,10 @@ founder approves it with a fresh step-up that was spent on exactly this company,
 request (`emergency_statement`), and it counts once. Everything else is as in `PinRegistry.rollback`: the older version
 must still be allowed, the version the company leaves must let it go back, its settings must fit, and all writes go
 through the registry's one audited pin write. The approval is stored in the pin. The company goes back only to a
-version that it has had, by the store's own history of its pins."""
+version that it has had, by the store's own history of its pins.
+
+The host builds `actor` from the verified session, never from a field of the request. `reason_ref` and `approval_ref` are
+checked for their form only; whether they exist is checked with the real stores (CMP-054)."""
 from __future__ import annotations
 
 from packpublish.canon import canonical, digest, semver

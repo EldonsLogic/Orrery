@@ -80,7 +80,7 @@ class StepUpVerifier(Protocol):
 
     def consume(self, ref: str, subject: str, statement: str) -> bool:
         """Bind the step-up `ref` to `statement` (a digest of the exact schedule it approves, or of one release or roll-back) and spend it: True the
-        first time, and again for the same `statement` (a retry); False when `ref` was already spent on a different
+        first time, and again for the same `statement` (a retry after a lost write); False when `ref` was already spent on a different
         statement, is unknown or belongs to someone else. Atomic.
 
         The statement must be bound when the step-up is issued: the real verifier puts the statement digest into
@@ -90,7 +90,8 @@ class StepUpVerifier(Protocol):
 
     def spent_on(self, ref: str, subject: str) -> Optional[str]:
         """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
-        only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
+        only: it never spends. It also answers for a person who is no longer a founder or an accountant: another
+        founder can approve a running roll-back again only then (Q-947). The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
         readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
         refused `PU-013` for good and its market stays blocked. The accountant's step-up of a completed schedule
         must stay readable longer, until a newer schedule of the market has completed: a company's first version
@@ -208,6 +209,9 @@ class PinStore(Protocol):
         `expected_row_seq` and the request id and the approval use are new.
         The caller's last look at other records comes just before this write, and `rowSeq` does not cover them. So a real
         store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
+        for every signed pin, that the newest index and the floor still allow its version and content (a withdrawal or a
+        raised floor of the same moment); for a forward move and a scheduled roll-back, that the schedule is still in the
+        state the caller read (a hold or a stop of the same moment);
         for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
         False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
         list. `leaves` is given for a roll-back without a schedule: the version the company leaves. The store then asks

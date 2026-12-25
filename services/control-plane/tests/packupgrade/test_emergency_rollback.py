@@ -15,22 +15,22 @@ from test_live_checks import nothing_written, world
 from test_pinregistry import CD, FOUNDER, PID, SCHED, SVC, Reg, _wired, idx, refused
 from test_rollback_moved_pin import _moved_by_a_schedule, _rolled_back
 
-CALL = {"tenant_id": "tenant-c1", "country": "SA", "from_version": "0.3.0", "to_version": "0.2.0",
+CALL = {"tenant_id": "t_co_c1", "country": "SA", "from_version": "0.3.0", "to_version": "0.2.0",
         "reason_ref": "reason:em-01", "approval_ref": "appr:em-01", "request_id": "req:em-1"}
 
 
 class Emergency(Reg):
-    """tenant-c1 is on 0.3.0 and has a problem there."""
+    """t_co_c1 is on 0.3.0 and has a problem there."""
 
     def __init__(self):
         super().__init__()
-        self.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+        self.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
         self.sign()
 
     def sign(self, ref="stepup:em-1", subject=FDR, age=10, statement=None):
         self.reg.stepups.add(ref, subject, stamp(self.reg.clock() - age), statement)
 
-    def go(self, rid="req:em-1", tenant="tenant-c1", country="SA", to="0.2.0", expected="0.3.0", step_up="stepup:em-1",
+    def go(self, rid="req:em-1", tenant="t_co_c1", country="SA", to="0.2.0", expected="0.3.0", step_up="stepup:em-1",
            reason="reason:em-01", approval="appr:em-01", actor=FOUNDER):
         return EmergencyRollback(self.reg).roll_back(
             rid, tenant_id=tenant, country=country, to_version=to, expected_version=expected, step_up_ref=step_up,
@@ -52,11 +52,11 @@ def signed_again(index):
     return index
 
 
-def version(r, tenant="tenant-c1"):
+def version(r, tenant="t_co_c1"):
     return r.store.get_pin(tenant, "SA")["version"]
 
 
-def content(r, digest, tenant="tenant-c1"):
+def content(r, digest, tenant="t_co_c1"):
     """The company's current pin has this content, in the store's history too."""
     r.store.pins[(tenant, "SA")]["contentDigest"] = r.store.history[(tenant, "SA")][-1]["contentDigest"] = digest
 
@@ -70,7 +70,7 @@ def stopped(r, out, code, permanent):
 def test_a_founder_takes_one_company_back_without_a_schedule(r):
     out = r.go()
     assert (out["status"], out["fromVersion"], out["toVersion"], version(r)) == ("moved", "0.3.0", "0.2.0", "0.2.0")
-    pin, entry = r.store.get_pin("tenant-c1", "SA"), r.audit.entries[out["auditId"]]
+    pin, entry = r.store.get_pin("t_co_c1", "SA"), r.audit.entries[out["auditId"]]
     assert pin["changeKind"] == "rollback" and pin["approval"] == {
         "kind": "founder_rollback", "ref": "appr:em-01", "approvedBy": FDR, "stepUpRef": "stepup:em-1",
         "reasonRef": "reason:em-01"}
@@ -78,7 +78,7 @@ def test_a_founder_takes_one_company_back_without_a_schedule(r):
         "country_pack.pin.rollback", FDR, pin["approval"], None)
     assert r.reg.stepups.spent_on("stepup:em-1", FDR) == emergency_statement(**CALL)
     assert r.store.events[-1]["data"]["change_kind"] == "rollback" and FDR not in json.dumps(r.store.events)
-    assert schema_errors(r, "tenant-c1") == [] and version(r, "tenant-g1") == "0.2.0"
+    assert schema_errors(r, "t_co_c1") == [] and version(r, "t_co_g1") == "0.2.0"
 
 
 @pytest.mark.parametrize("change, code", [
@@ -115,7 +115,7 @@ def test_without_an_answer_of_the_identity_service_nothing_moves(r):
     assert r.go()["status"] == "moved"
 
 
-@pytest.mark.parametrize("other", [{"tenant_id": "tenant-g1"}, {"country": "AE"}, {"from_version": "0.4.0"},
+@pytest.mark.parametrize("other", [{"tenant_id": "t_co_g1"}, {"country": "AE"}, {"from_version": "0.4.0"},
                                    {"to_version": "0.1.0"}, {"reason_ref": "reason:other"},
                                    {"approval_ref": "appr:other"}, {"request_id": "req:other"}])
 def test_an_approval_for_anything_else_does_not_count(r, other):
@@ -129,7 +129,7 @@ def test_an_approval_for_anything_else_does_not_count(r, other):
 def test_the_approval_counts_once(r):
     out = r.go()
     assert r.go() == out and r.store.commits == 1  # the same request again: the same answer
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])  # later the company moves forward again
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])  # later the company moves forward again
     refused(r.go(), "approval_used", True)
     refused(r.go(rid="req:em-2"), "approval_used", True)  # a new request with the same sign-in
     assert version(r) == "0.3.0" and r.store.commits == 1
@@ -140,7 +140,7 @@ def test_the_approval_counts_once(r):
 def test_the_store_itself_remembers_the_use(r):
     r.go()
     r.store.requests.clear()
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
     refused(r.go(), "approval_used", True)
     assert version(r) == "0.3.0"
 
@@ -164,23 +164,23 @@ def test_the_version_that_the_company_leaves_must_let_it_go_back(r, policy, code
 
 
 def test_the_companys_own_settings_must_fit(r):
-    r.settings.answers["tenant-c1"] = False
+    r.settings.answers["t_co_c1"] = False
     stopped(r, r.go(), "overrides_not_allowed", False)
 
 
 def test_a_company_that_is_elsewhere_stays_there(r):
-    stopped(r, r.go(tenant="tenant-g1", expected="0.3.0", to="0.1.0"), "pin_changed", False)
-    assert r.go(tenant="tenant-g1")["status"] == "current"
-    stopped(r, r.go(tenant="tenant-g1", actor=SVC), "actor_not_allowed", True)  # a service gets no answer at all
+    stopped(r, r.go(tenant="t_co_g1", expected="0.3.0", to="0.1.0"), "pin_changed", False)
+    assert r.go(tenant="t_co_g1")["status"] == "current"
+    stopped(r, r.go(tenant="t_co_g1", actor=SVC), "actor_not_allowed", True)  # a service gets no answer at all
     assert r.reg.stepups.used == {}  # nothing to do, so the approval is not spent
 
 
 def test_a_draft_is_not_rolled_back(r):
-    r.reg.set_row("req:row-s", tenant_id="tenant-s", country="SA", site_class="sandbox", cohort="general", actor=SVC)
+    r.reg.set_row("req:row-s", tenant_id="t_co_s", country="SA", site_class="sandbox", cohort="general", actor=SVC)
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa", "countryCode": "SA", "version": "0.3.0"}))
-    first.repo_pin("req:repo-1", tenant_id="tenant-s", country="SA", version="0.3.0", actor=SVC,
+    first.repo_pin("req:repo-1", tenant_id="t_co_s", country="SA", version="0.3.0", actor=SVC,
                    approval={"kind": "repo_draft", "ref": "review:pr-0001"})
-    stopped(r, r.go(tenant="tenant-s"), "pin_not_store", True)
+    stopped(r, r.go(tenant="t_co_s"), "pin_not_store", True)
 
 
 # --- beside a schedule -----------------------------------------------------------------------------------------------
@@ -198,6 +198,12 @@ def test_not_while_a_schedule_still_moves_companies_to_that_version(r, state, mo
 def test_a_schedule_for_a_newer_version_is_no_obstacle(r):
     r.schedule("scheduled", target="0.4.0")
     assert r.go()["status"] == "moved"
+
+
+def test_a_version_that_a_person_took_back_elsewhere_is_the_founders_decision(r):
+    """ADR-0093 section 6: it is still published and allowed, so nothing but the founder's own approval decides."""
+    r.schedule("rolled_back", target="0.2.0", contentDigest=D2, stoppedAt=stamp(T0))
+    assert r.go()["status"] == "moved" and version(r) == "0.2.0"
 
 
 def test_a_hold_that_a_person_put_on_the_roll_back_counts_here_too(r):
@@ -221,19 +227,19 @@ def test_it_ends_a_roll_back_that_is_held_because_someone_else_moved_the_company
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     w.advance(sid)
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])  # not the pin that the schedule wrote
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])  # not the pin that the schedule wrote
     w.rollback(sid)
     assert w.advance(sid)["schedule"]["holdReason"] == "rollback_failed"
     su = w.step_up(subject=FDR2)
     out = EmergencyRollback(r.reg).roll_back(
-        "req:em-1", tenant_id="tenant-c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
+        "req:em-1", tenant_id="t_co_c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
         step_up_ref=su["ref"], reason_ref="reason:em-01", approval_ref="appr:em-01",
         actor={**FOUNDER, "subject": FDR2})
     assert out["status"] == "moved"
     w.release(sid)
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "rolled_back")
-    assert r.store.get_pin("tenant-c1", "SA")["approval"]["approvedBy"] == FDR2 and w.store.open_schedule("SA") is None
+    assert (s["state"], s["moves"]["t_co_c1"]["status"]) == ("rolled_back", "rolled_back")
+    assert r.store.get_pin("t_co_c1", "SA")["approval"]["approvedBy"] == FDR2 and w.store.open_schedule("SA") is None
 
 
 def test_a_later_roll_back_of_the_finished_schedule_finds_the_company_already_back():
@@ -244,19 +250,19 @@ def test_a_later_roll_back_of_the_finished_schedule_finds_the_company_already_ba
     w.store.schedules[sid]["state"] = "completed"
     su = w.step_up(subject=FDR)
     assert EmergencyRollback(r.reg).roll_back(
-        "req:em-1", tenant_id="tenant-c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
+        "req:em-1", tenant_id="t_co_c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
         step_up_ref=su["ref"], reason_ref="reason:em-01", approval_ref="appr:em-01", actor=FOUNDER)["status"] == "moved"
     w.rollback(sid, actor=staff(FDR2))
-    assert w.advance(sid)["schedule"]["state"] == "rolled_back" and r.store.get_pin("tenant-c1", "SA")["pinSeq"] == 3
+    assert w.advance(sid)["schedule"]["state"] == "rolled_back" and r.store.get_pin("t_co_c1", "SA")["pinSeq"] == 3
 
 
 # --- only a version that the company has had (review of #1050, Medium) -------------------------------------------------
 
 def new_company(r, version="0.3.0", site="production"):
-    """tenant-n, whose first version was `version`."""
-    r.reg.set_row("req:row-n", tenant_id="tenant-n", country="SA", site_class=site, cohort="general", actor=SVC)
+    """t_co_n, whose first version was `version`."""
+    r.reg.set_row("req:row-n", tenant_id="t_co_n", country="SA", site_class=site, cohort="general", actor=SVC)
     if version:
-        r.store.seed_pin("tenant-n", "SA", "sa", version, CD[version], PID[version])
+        r.store.seed_pin("t_co_n", "SA", "sa", version, CD[version], PID[version])
 
 
 def never_live(had):
@@ -268,19 +274,19 @@ def test_a_company_never_goes_back_to_a_version_it_was_never_on(r):
     """The case of the review: the company's first version is 0.3.0, and 0.2.0 is published and allowed."""
     new_company(r)
     before = world(r)
-    assert r.go(tenant="tenant-n") == never_live([])
+    assert r.go(tenant="t_co_n") == never_live([])
     nothing_written(r, before)
     assert r.reg.stepups.used == {}
 
 
 def test_the_refusal_names_the_versions_it_had_with_their_dates(r):
     new_company(r, "0.1.0")
-    r.store.seed_pin("tenant-n", "SA", "sa", "0.1.0", CD["0.1.0"], PID["0.1.0"])  # had twice: the first date counts
-    r.store.history[("tenant-n", "SA")][1]["changedAt"] = "2030-02-02T00:00:00Z"
-    r.store.seed_pin("tenant-n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
-    assert r.go(tenant="tenant-n") == never_live([{"version": "0.1.0", "liveFrom": "2030-01-01T00:00:00Z"}])
-    content(r, pack("0.3.0", note="from 0.1.0"), "tenant-n")
-    assert r.go(tenant="tenant-n", to="0.1.0")["status"] == "moved"
+    r.store.seed_pin("t_co_n", "SA", "sa", "0.1.0", CD["0.1.0"], PID["0.1.0"])  # had twice: the first date counts
+    r.store.history[("t_co_n", "SA")][1]["changedAt"] = "2030-02-02T00:00:00Z"
+    r.store.seed_pin("t_co_n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    assert r.go(tenant="t_co_n") == never_live([{"version": "0.1.0", "liveFrom": "2030-01-01T00:00:00Z"}])
+    content(r, pack("0.3.0", note="from 0.1.0"), "t_co_n")
+    assert r.go(tenant="t_co_n", to="0.1.0")["status"] == "moved"
 
 
 def test_the_same_version_number_with_other_content_does_not_count(r):
@@ -293,10 +299,10 @@ def test_the_same_version_number_with_other_content_does_not_count(r):
 def test_a_draft_of_that_version_does_not_count(r):
     new_company(r, None, site="sandbox")
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa", "countryCode": "SA", "version": "0.2.0"}))
-    assert first.repo_pin("req:repo-1", tenant_id="tenant-n", country="SA", version="0.2.0", actor=SVC,
+    assert first.repo_pin("req:repo-1", tenant_id="t_co_n", country="SA", version="0.2.0", actor=SVC,
                           approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
-    r.store.seed_pin("tenant-n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
-    assert r.go(tenant="tenant-n") == never_live([])
+    r.store.seed_pin("t_co_n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    assert r.go(tenant="t_co_n") == never_live([])
 
 
 @pytest.mark.parametrize("history", ["down", None, [], ["no pin"], "the last is missing", "the first is missing"])
@@ -314,12 +320,12 @@ def test_without_a_clear_history_nothing_moves(r, history):
 
 
 @pytest.mark.parametrize("at, wrong", [
-    (0, {"tenantId": "tenant-g1"}), (0, {"countryCode": "AE"}), (0, {"packId": "ae"}), (0, {"packId": None}),
+    (0, {"tenantId": "t_co_g1"}), (0, {"countryCode": "AE"}), (0, {"packId": "ae"}), (0, {"packId": None}),
     (0, {"pinSeq": 2}), (-1, {"auditId": "audit:another"}), (-1, {"contentDigest": D2}), (-1, {"version": "0.2.9"})])
 def test_a_history_that_is_not_this_companys_up_to_now_moves_nothing(r, at, wrong):
     """Second review of #1050: a pin of another company, market or pack in it, a number twice, or an end that is not
     the current pin."""
-    r.store.history[("tenant-c1", "SA")][at].update(wrong)
+    r.store.history[("t_co_c1", "SA")][at].update(wrong)
     before = world(r)
     stopped(r, r.go(), "registry_unavailable", False)
     nothing_written(r, before)
@@ -329,11 +335,11 @@ def test_a_draft_of_another_pack_in_the_history_is_no_obstacle(r):
     """A sandbox company may have tried a draft of another pack before its first signed version."""
     new_company(r, None, site="sandbox")
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa_trial", "countryCode": "SA", "version": "0.1.0"}))
-    assert first.repo_pin("req:repo-1", tenant_id="tenant-n", country="SA", version="0.1.0", actor=SVC,
+    assert first.repo_pin("req:repo-1", tenant_id="t_co_n", country="SA", version="0.1.0", actor=SVC,
                           approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
     for v in ("0.2.0", "0.3.0"):
-        r.store.seed_pin("tenant-n", "SA", "sa", v, CD[v], PID[v])
-    assert r.go(tenant="tenant-n")["status"] == "moved"
+        r.store.seed_pin("t_co_n", "SA", "sa", v, CD[v], PID[v])
+    assert r.go(tenant="t_co_n")["status"] == "moved"
 
 
 @pytest.mark.parametrize("read", ["approval_used", "schedule_move", "pin_history"])
@@ -349,7 +355,7 @@ def test_a_read_that_fails_costs_no_sign_in(r, read):
 
 def back(w, r, to, expected, rid="req:em-1"):
     out = EmergencyRollback(r.reg).roll_back(
-        rid, tenant_id="tenant-c1", country="SA", to_version=to, expected_version=expected,
+        rid, tenant_id="t_co_c1", country="SA", to_version=to, expected_version=expected,
         step_up_ref=w.step_up(subject=FDR)["ref"], reason_ref="reason:em-01", approval_ref="appr:em-01", actor=FOUNDER)
     assert (out["status"], out["toVersion"]) == ("moved", to)
 
@@ -379,7 +385,7 @@ def test_a_move_that_was_undone_does_not_count_again():
     back(w, r, "0.3.0", "0.4.0", "req:em-2")
     w.rollback(first)
     s = w.advance(first)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["refusalCode"], version(r)) == ("held", "approval_not_bound", "0.3.0")
+    assert (s["state"], s["moves"]["t_co_c1"]["refusalCode"], version(r)) == ("held", "approval_not_bound", "0.3.0")
     back(w, r, "0.2.0", "0.3.0", "req:em-3")
     w.release(first)
     assert w.advance(first)["schedule"]["state"] == "rolled_back"
@@ -389,15 +395,15 @@ def test_an_earlier_schedule_also_rolls_back_after_a_schedules_and_an_emergency_
     """0.1.0 to 0.2.0 to 0.3.0 to 0.4.0 by three schedules. The last is rolled back, an emergency undoes the second, and
     the first still finds its own move."""
     w, r = _wired()
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.1.0", CD["0.1.0"], PID["0.1.0"])
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.1.0", CD["0.1.0"], PID["0.1.0"])
     first = _moved_by_a_schedule(w, r, "0.2.0", 1)
     _moved_by_a_schedule(w, r, "0.3.0", 200)
     _rolled_back(w, _moved_by_a_schedule(w, r, "0.4.0", 400))
     back(w, r, "0.2.0", "0.3.0")
     w.rollback(first)
     s = w.advance(first)["schedule"]
-    assert (s["moves"]["tenant-c1"]["status"], version(r)) == ("rolled_back", "0.1.0")
-    assert (s["state"], list(s["leftOnTarget"])) == ("rollback_blocked", ["tenant-g1"])  # it was always on 0.2.0
+    assert (s["moves"]["t_co_c1"]["status"], version(r)) == ("rolled_back", "0.1.0")
+    assert (s["state"], list(s["leftOnTarget"])) == ("rollback_blocked", ["t_co_g1"])  # it was always on 0.2.0
 
 
 @pytest.mark.parametrize("damage", [None, {"fromSeq": 3}, {"fromSeq": "2"}, {"fromSeq": None}, {"pinSeq": 9},
@@ -406,11 +412,11 @@ def test_a_damaged_record_of_a_move_gives_no_origin(damage):
     w, r = _wired()
     _moved_by_a_schedule(w, r, "0.3.0", 1)
     second = _moved_by_a_schedule(w, r, "0.4.0", 200)
-    key = schedule_move_key(second, "tenant-c1", "SA")
+    key = schedule_move_key(second, "t_co_c1", "SA")
     assert r.store.schedule_moves[key]["fromSeq"] == 2 and r.store.schedule_moves[key]["pinSeq"] == 3
     r.store.schedule_moves[key] = damage and {**r.store.schedule_moves[key], **damage}
     back(w, r, "0.3.0", "0.4.0")
-    assert pin_origin_key("tenant-c1", "SA") not in r.store.schedule_moves
+    assert pin_origin_key("t_co_c1", "SA") not in r.store.schedule_moves
 
 
 # --- just before the write -------------------------------------------------------------------------------------------
@@ -440,7 +446,7 @@ def test_a_schedule_that_is_created_at_the_same_moment_wins_or_comes_after():
     w, r = _wired()
     _moved_by_a_schedule(w, r, "0.3.0", 1)
     su = w.step_up(subject=FDR)
-    call = dict(tenant_id="tenant-c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
+    call = dict(tenant_id="t_co_c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
                 step_up_ref=su["ref"], reason_ref="reason:em-01", approval_ref="appr:em-01", actor=FOUNDER)
     windows, made = w.cohorts(canary=(200, 230), general=(302, 326)), []
     r.store.on_commit = lambda: made.append(w.create("0.3.0", cohorts=windows)["schedule"]["id"])
@@ -462,12 +468,12 @@ def test_two_founders_at_the_same_moment_move_the_company_once(r):
                                                    actor={**FOUNDER, "subject": FDR2}))
     refused(r.go(), "pin_changed", False)
     assert second[0]["status"] == "moved" and r.store.commits == 1
-    assert r.store.get_pin("tenant-c1", "SA")["approval"]["approvedBy"] == FDR2
+    assert r.store.get_pin("t_co_c1", "SA")["approval"]["approvedBy"] == FDR2
     assert r.go()["status"] == "current"
 
 
 def test_another_change_of_the_company_wins_the_race(r):
-    r.store.on_commit = lambda: r.store.rows[("tenant-c1", "SA")].update(rowSeq=9)
+    r.store.on_commit = lambda: r.store.rows[("t_co_c1", "SA")].update(rowSeq=9)
     refused(r.go(), "pin_changed", False)
     assert version(r) == "0.3.0" and r.store.uses == set()
 

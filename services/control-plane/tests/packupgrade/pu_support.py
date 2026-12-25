@@ -57,13 +57,13 @@ class World:
         self.store = FakeUpgradeStore()
         self.index = FakeIndexSource({"SA": index()})
         self.registry = FakeRegistry([
-            {"tenantId": "tenant-c1", "countryCode": "SA", "cohort": "canary", "siteClass": "production"},
-            {"tenantId": "tenant-c2", "countryCode": "SA", "cohort": "canary", "siteClass": "production"},
-            {"tenantId": "tenant-g1", "countryCode": "SA", "cohort": "general", "siteClass": "production"},
-            {"tenantId": "tenant-g2", "countryCode": "SA", "cohort": "general", "siteClass": "production"},
-            {"tenantId": "tenant-ae", "countryCode": "AE", "cohort": "canary", "siteClass": "production"},
+            {"tenantId": "t_co_c1", "countryCode": "SA", "cohort": "canary", "siteClass": "production"},
+            {"tenantId": "t_co_c2", "countryCode": "SA", "cohort": "canary", "siteClass": "production"},
+            {"tenantId": "t_co_g1", "countryCode": "SA", "cohort": "general", "siteClass": "production"},
+            {"tenantId": "t_co_g2", "countryCode": "SA", "cohort": "general", "siteClass": "production"},
+            {"tenantId": "t_co_ae", "countryCode": "AE", "cohort": "canary", "siteClass": "production"},
         ])
-        self.mover = FakePinMover({t: "0.2.0" for t in ("tenant-c1", "tenant-c2", "tenant-g1", "tenant-g2")})
+        self.mover = FakePinMover({t: "0.2.0" for t in ("t_co_c1", "t_co_c2", "t_co_g1", "t_co_g2")})
         self.registry.mover = self.mover
         self.trusted = FakeUpgradeSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic", FDR2: "sayegh9"})
         self.stepups = FakeStepUps()

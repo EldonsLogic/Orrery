@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 from packpublish.canon import canonical, digest
 
+TENANT_RE = re.compile(r"t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]")  # ADR-0099 section 1.1, always the whole string
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # `\d` would take other digits too
 FOUNDER_ROLLBACK = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")  # the pin contract's `founderRollback`
@@ -88,24 +89,59 @@ def boundary_refusal(s, schedule_ref, *, stepups, trusted):
     return None if same and stepups.spent_on(a["stepUpRef"], a["approvedBy"]) == statement else "approval_not_bound"
 
 
-def forward_refusal(s, approval, *, tenant_id, country, target_version, content_digest, publish_id, expected_version):
-    """None when schedule `s` (its approval already checked by `boundary_refusal`) is running and asks for exactly this
-    pin move, else a code. The scheduler stores that it is about to move the tenant before it calls the registry, and
-    only the scheduler judges the windows, the canary test and the soak: a call without that record is refused."""
+def _window(s, cohort):
+    """The approved window of `cohort` in schedule `s`, or None."""
+    return next((c for c in s["cohorts"] if c["cohort"] == cohort), None)
+
+
+def forward_refusal(s, approval, *, tenant_id, country, target_version, content_digest, publish_id, expected_version,
+                    cohort, now):
+    """None when schedule `s` (its approval already checked by `boundary_refusal`) is running, asks for exactly this
+    pin move, and the window of `cohort`, the one in the company's registry row, is open at `now`; else a code. The
+    windows are a part of what the accountant approved. The scheduler stores that it is about to move the tenant before
+    it calls the registry: a call without that record is refused. The canary test and the soak are judged by the
+    scheduler alone."""
     moves = s.get("moves")
     m = moves.get(tenant_id) if isinstance(moves, dict) else None
     if approval != accountant_boundary(s) or not isinstance(m, dict) or m.get("status") != "moving" \
             or m.get("fromVersion") != expected_version or (country, target_version, content_digest, publish_id) != (
                 s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"), s.get("publishId")):
         return "approval_not_bound"
-    return {"scheduled": None, "held": "schedule_held"}.get(s.get("state"), "schedule_ended")
+    window = _window(s, cohort)
+    if window is None:
+        return "approval_not_bound"
+    if s.get("state") != "scheduled":
+        return "schedule_held" if s.get("state") == "held" else "schedule_ended"
+    start, end, at = moment(window["start"]), moment(window["end"]), moment(now)
+    if None in (start, end, at):
+        return "approval_not_bound"
+    return "window_not_open" if at < start else "window_ended" if at >= end else None
+
+
+def mover_id(schedule_ref, tenant_id, attempt, direction) -> str:
+    """The id of the one request the scheduler makes for this company and attempt: `up` moves it, `back` rolls it back."""
+    return "pinmove:" + derive_id(f"{schedule_ref}\n{tenant_id}\n{attempt}", direction)
+
+
+def cancel_refusal(s, approval, *, request_id, schedule_ref, tenant_id, country, target_version, content_digest,
+                   publish_id, expected_version):
+    """None when the stored schedule `s` has recorded exactly this forward request for this company, else a code. It
+    judges nothing again: not the approval, the schedule's state, the cohort or its window. Any of them may have changed
+    since the request, and a roll-back needs its answer then too."""
+    moves = s.get("moves") if isinstance(s, dict) else None
+    m = moves.get(tenant_id) if isinstance(moves, dict) else None
+    same = isinstance(m, dict) and s.get("id") == schedule_ref and approval == accountant_boundary(s) \
+        and request_id == mover_id(schedule_ref, tenant_id, m.get("attempt"), "up") \
+        and (country, target_version, content_digest, publish_id, expected_version) == (
+            s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"), s.get("publishId"), m.get("fromVersion"))
+    return None if same else "move_not_recorded"
 
 
 def gives_first_version(s, *, tenant_id, country, cohort, now) -> bool:
     """Whether schedule `s` may give this company its first version (ADR-0152): it names the company's market and
     cohort, and either it is completed, or it waits for exactly this: the scheduler reached this cohort, found a company
     without a pin and held (`tenant_unpinned`), this company is on the cohort's list and its window is still open."""
-    window = next((c for c in s["cohorts"] if c["cohort"] == cohort), None)
+    window = _window(s, cohort)
     if s["countryCode"] != country or window is None:
         return False
     listed = tenant_id in s["rosters"].get(cohort, {}).get("tenants", ())

@@ -217,3 +217,9 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - For the host: the passcode may be four words chosen by a program; the health check needs a start time of more than 120 seconds.
 - The image job now measures one judge alone, three, and ten. The load run gives an approval 10 seconds of its own, because ten who press at one moment are heard one after the other, and it finds an address such as `http://[::1]` without a port.
 - The two compiles behind a new practice company are of two different plans: the one that the owner approved, and the copy for the practice system without the kinds of field that it can't hold. So one can't stand for the other, and both stay.
+
+## 2026-12-25: after the reviews, with main at ba5e6b072 (claude-opus-5-6)
+- The branch is #1081 at c520ffcf1cb0 (with #1076 at 4225b40bf and #1073 at ffbbd542) and #1072 at 743126572, plus main. Checked with `git diff` before main came in: only the image job, its line in the README, `test_online_example.py`, the list of slowest tests in the workflow and the logs of this branch are more here.
+- Main brought the Saudi and the UAE salary files (#1031). The demo shows all four now, so its sentence "for Qatar and Egypt" is gone, and "Coming later" with it. The pages of a payroll run and of a salary file say themselves that their data is made up, so the line above them says only whose data it is.
+- `builderLive.test.tsx`: both sides kept, the language of the test and the words of the frame.
+- New for a judge: Start again in a second tab leaves no old answer in the first one.

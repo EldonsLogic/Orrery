@@ -122,8 +122,9 @@ def test_a_role_the_setup_does_not_have(make_deps, world, roles, in_chat):
 
 def test_a_role_that_left_the_setup_or_is_in_it_twice(make_deps, world):
     owner, setup = Ways(make_deps, world, {"owner"}), world.setup["t_acme"]
-    setup["roles"] = [role("owner"), role("owner", permissions=HIDES)]
-    owner.no_figure()
+    for first in (role("owner", permissions=HIDES), role("owner", {"type": "own_records"}), role("owner")):
+        setup["roles"] = [first, role("owner")]
+        owner.no_figure()
     setup["roles"] = [role("accountant")]
     owner.no_figure("RPT-005")
 
@@ -140,8 +141,29 @@ def test_a_setup_that_cannot_be_read(make_deps, world, setup):
     assert answer.result is None and answer.error["code"] == "internal_error" and world.loads == 0
 
 
-PORTS = {"enabled", "verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics", "limiter", "audit",
-         "counter", "slots", "watermark_secret", "now", "time_limit_s", "origin_scheme"}
+def test_without_the_live_setup_or_a_person_nothing_is_asked(make_deps, world):
+    """A host that forgot the port is refused before the session is looked at; a tool call without a company or a user
+    before any setup is."""
+    assert call(make_deps(), path="/v1/reports", who="nobody").status == 401
+    assert call(make_deps(blueprint=None), path="/v1/reports", who="nobody").status == 500
+    asked = []
+    port = MetricToolPort(make_deps().metrics, blueprint=lambda t: asked.append(t) or SETUP)
+    for tenant, user in (("", "u_1"), (None, "u_1"), ("t_acme", ""), ("t_acme", None)):
+        answer = port.call(ToolRequest("metric.query", REVENUE, "", tenant, user, ("owner",), "s9", "r1"))
+        assert answer.result is None and answer.error["domain"]["code"] == "metric_no_principal"
+    assert asked == [] and world.loads == 0
+
+
+@pytest.mark.parametrize("readers", ["owner", None, {"owner": True}, []])
+def test_a_report_whose_readers_are_not_a_list_opens_for_nobody(make_deps, world, readers):
+    world.reports["t_acme"] = [{**REPORT, "visibleToRoles": readers}]
+    ways = Ways(make_deps, world, {"owner"})
+    assert ways.get("/v1/reports") == (200, {"reports": []}) and ways.run() == (403, {"code": "RPT-005"})
+    assert ways.chat_run() == "RPT-005" and world.loads == 0
+
+
+PORTS = {"enabled", "verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics", "limiter",
+         "audit", "counter", "slots", "watermark_secret", "now", "time_limit_s", "origin_scheme"}
 
 
 def test_a_report_limited_to_a_branch_asks_for_the_same_right(make_deps, world):

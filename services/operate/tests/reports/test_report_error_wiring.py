@@ -148,8 +148,9 @@ def test_loop_tells_the_model_and_the_stream_class_flag_and_message_key(code, ra
     result, ends = _run(Tools(outcome), model)
     assert result.status == "completed"
     assert ends[0]["code"] == entry["class"] and ends[0]["message_key"] == entry["message_key"]
+    assert ends[0]["said"] == entry["messages"]  # what the person reads, in both languages
     seen = model.requests[-1].steps[0].calls[0][1]
-    assert seen == f"error: {entry['class']} retryable={str(entry['retryable']).lower()}"
+    assert seen == f"error: {entry['class']} retryable={str(entry['retryable']).lower()} {entry['messages']['en']}"
 
 
 def test_repeated_permission_refusals_from_reports_stop_the_run():
@@ -162,7 +163,7 @@ def test_loop_fails_closed_on_a_report_error_with_an_unknown_code():
     exc.code = "RPT-999"
     model = Model()
     _, ends = _run(Tools(exc), model)
-    assert ends[0]["code"] == "internal_error" and "message_key" not in ends[0]
+    assert ends[0]["code"] == "internal_error" and "message_key" not in ends[0] and "said" not in ends[0]
     assert model.requests[-1].steps[0].calls[0][1] == "error: internal_error retryable=false"
 
 
@@ -174,5 +175,33 @@ def test_chat_stream_carries_the_message_key():
     ctx = SimpleNamespace(principal=principal, run_id="r1", user_text="report", locale="ar", run_approvals=[])
     body = next(json.loads(e["content"]) for e in adapter.run(ctx)
                 if isinstance(e, dict) and e["type"] == "TOOL_CALL_RESULT")
-    assert body == {"status": "error", "code": "engine_error",
-                    "message_key": "errors.domain.report_draft_failed"}
+    assert body == {"status": "error", "code": "engine_error", "message_key": "errors.domain.report_draft_failed",
+                    "said": ENTRIES["report_draft_failed"]["messages"]}
+
+
+def test_a_record_of_another_company_is_told_to_nobody():
+    """It is logged for operations. The person and the model learn only that the call was refused."""
+    model = Model()
+    _, ends = _run(Tools(build_error("metric_tenant_mismatch", {}, CATALOG)), model)
+    assert ends == [{"call_id": ends[0]["call_id"], "status": "error", "code": "permission_denied"}]
+    assert model.requests[-1].steps[0].calls[0][1] == "error: permission_denied retryable=false"
+
+
+def test_a_refused_metric_also_brings_its_sentence_and_a_record_value_never_does():
+    said = ENTRIES["metric_permission_denied"]["messages"]
+    assert rterrors.map_tool_error(build_error("metric_permission_denied", {}, CATALOG))["said"] == said
+    with_value = next(e for e in CATALOG["entries"] if e["params"])
+    for error in ({"code": with_value["class"], "domain": {"code": with_value["id"], "params": {}}},
+                  {"code": with_value["class"], "domain": {"code": with_value["id"], "params": {"x": "1"}}},
+                  {"code": "conflict", "domain": {"code": "metric_permission_denied", "params": {}}},
+                  {"code": "permission_denied", "domain": {"code": "made_up", "params": {}}},
+                  {"code": "permission_denied", "domain": "x", "said": {"ar": "x", "en": "x"}}, {"code": "permission_denied"}):
+        assert "said" not in rterrors.map_tool_error(error)
+
+
+@pytest.mark.parametrize("said", [None, "text", {"en": "x"}, {"ar": "", "en": "x"}, {"ar": 1, "en": "x"}, {"ar": "x", "en": "x" * 2001}])
+def test_only_a_text_in_both_languages_goes_on_the_stream(said):
+    tools = Tools(None)
+    tools.call = lambda request: ToolResponse(status="ok", result={}, said=said)
+    end = _run(tools, Model())[1][0]
+    assert end == {"call_id": end["call_id"], "status": "ok"}

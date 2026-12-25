@@ -2,7 +2,9 @@
 
 CODES = {
     "MET-001": "unknown_metric",
-    "MET-002": "permission_denied",  # reserved: get() and definition() answer MET-001 instead (OPR-038, no oracle)
+    # the role gives no right to any figure, said before a metric is looked up (`runtime/metric_tool.py`); get() and
+    # definition() answer MET-001 instead (OPR-038, no oracle)
+    "MET-002": "permission_denied",
     "MET-003": "invalid_params",
     "MET-004": "tenant_mismatch",
     "MET-005": "currency_mismatch",

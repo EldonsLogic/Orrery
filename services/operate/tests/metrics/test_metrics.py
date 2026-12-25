@@ -1,10 +1,11 @@
 import pytest
 
+from metric_people import reads_all
 from metrics import MetricError, MetricService, Principal, default_registry
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
-CLERK = Principal(tenant_id=T, user_id="u2", role_ids=frozenset({"warehouse"}))
+OWNER = reads_all(T, "u1", "owner")
+CLERK = reads_all(T, "u2", "warehouse")
 
 
 def ev(seq, typ, when, **data):
@@ -133,7 +134,7 @@ def test_cache_invalidated_by_new_events_and_permission_rechecked():
 
 def test_cache_does_not_cross_tenants():
     s = MetricService(default_registry(), lambda t: [dict(e, tenant_id=t) for e in EVENTS])
-    other = Principal(tenant_id="t_two", user_id="u9", role_ids=frozenset({"owner"}))
+    other = reads_all("t_two", "u9", "owner")
     s.get(OWNER, "sales.order_count", {"period": "2026-11"})
     assert s.get(other, "sales.order_count", {"period": "2026-11"})["cached"] is False
 
@@ -337,3 +338,22 @@ def test_definition_refusals(who, mid, code):
     with pytest.raises(MetricError) as e:
         svc().definition(who, mid)
     assert e.value.code == code
+
+
+def test_a_person_whose_rights_nobody_asked_gets_no_figure():
+    """A new way to a figure that forgets `with_rights` finds nothing: no list, no figure, no definition."""
+    bare, s = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner", "accountant"})), svc()
+    assert s.catalog(bare) == []
+    for ask in (lambda m: s.get(bare, m, {"period": "2026-11"}), lambda m: s.definition(bare, m)):
+        for metric in default_registry():
+            with pytest.raises(MetricError) as e:
+                ask(metric)
+            assert e.value.code == "MET-001"
+
+
+def test_the_definition_goes_only_to_a_role_that_may_read_every_record_the_figure_counts():
+    invoices = Principal(T, "u1", frozenset({"owner"}), frozenset({("owner", "sales_invoice")}))
+    assert svc().definition(invoices, "sales.order_count")["id"] == "sales.order_count"
+    with pytest.raises(MetricError) as e:
+        svc().definition(invoices, "sales.revenue")
+    assert e.value.code == "MET-001"

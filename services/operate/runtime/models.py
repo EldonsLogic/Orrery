@@ -134,6 +134,7 @@ class ToolResponse:
     approval: dict | None = None
     error: dict | None = None
     audit_id: str | None = None
+    said: dict | None = None  # {"ar", "en"}: what code tells the person beside the answer, never a word of a model
 
 
 @dataclass(frozen=True)

@@ -59,6 +59,40 @@ describe('screen in both languages', () => {
   });
 });
 
+describe('what the service says about a figure or a refusal', () => {
+  const said = { ar: 'يشمل الشهر كل ما سُجّل من 2026-11-01 03:00 إلى 2026-12-01 03:00. <b>x</b>\u202e', en: 'The month covers 2026-11-01 03:00 to 2026-12-01 03:00. <b>x</b>' };
+  const events: ChatEvent[] = [
+    { type: 'tool_call', callId: 'c1', tool: 'report.run', risk: 'R0' },
+    { type: 'tool_result', callId: 'c1', outcome: 'ok', said },
+    { type: 'text_delta', messageId: 'm1', delta: 'Sales were 100.' },
+  ];
+  it('stands in the conversation beside the answer, in the reader\u2019s language, and stays there', () => {
+    const s = fold(events);
+    expect(s.messages.map((m) => m.role)).toEqual(['system', 'assistant']);
+    const later = chatReducer({ ...s, run: 'idle' }, { kind: 'user_send', id: 'u2', text: 'and October?' });
+    expect(later.messages[0].said?.en).toBe(said.en);
+    const en = render('en', <MessageList messages={later.messages} />);
+    const ar = render('ar', <MessageList messages={later.messages} />);
+    expect(en).toContain('The month covers ');
+    expect(en).not.toContain('يشمل');
+    expect(ar).toContain('يشمل الشهر');
+    expect(ar).not.toContain('The month');
+    for (const out of [en, ar]) {
+      expect(out).toContain('<bdi dir="ltr">2026-11-01 03:00</bdi>'); // Arabic around it would turn the date round
+      expect(out).toContain('&lt;b&gt;');
+      expect(out).not.toContain('\u202e');
+    }
+  });
+  it('adds no line when nothing is said', () => {
+    expect(fold([events[0], { type: 'tool_result', callId: 'c1', outcome: 'ok' }]).messages).toEqual([]);
+    expect(fold([{ type: 'tool_result', callId: 'never', outcome: 'ok', said }]).messages).toEqual([]);
+  });
+  it('is checked like every other event', () => {
+    expect(parseChatEvent(events[1])).toEqual(events[1]);
+    expect(parseChatEvent({ type: 'tool_result', callId: 'c1', outcome: 'ok', said: { en: 'x' } })).toEqual({ type: 'tool_result', callId: 'c1', outcome: 'ok' });
+  });
+});
+
 describe('language of text (A-11)', () => {
   it('detects by script and leaves mixed text to inherit', () => {
     expect(textLang('مرحبا')).toBe('ar');

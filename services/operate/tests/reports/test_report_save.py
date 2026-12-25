@@ -183,6 +183,15 @@ def test_other_changes_still_go_to_the_ordinary_change_drafter():
     assert w.asked == []
 
 
+def test_the_preview_and_the_refusal_say_that_nothing_else_of_the_message_is_done():
+    """An order the router did not see as one ("... of sales bump the limit") is not dropped in silence."""
+    ask = "Create a report of sales bump the approval limit to 9000"
+    assert "Only this report is saved. Anything else in your message is not done." in World().say(ask)
+    assert "يُحفظ هذا التقرير فقط. أي شيء آخر في رسالتك لا يُنفَّذ." in World().propose(locale="ar").lines[-1]
+    assert "Nothing in your message was done." in World(save_reports=False).say(ask)
+    assert "لم يُنفَّذ شيء مما في رسالتك." in ChangeRefused("change_report_save_off").text("ar")
+
+
 # ---- rights, asked again on the server -----------------------------------------------------------------------------
 def test_a_metric_right_lost_between_preview_and_yes_stops_the_save():
     w = World()

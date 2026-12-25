@@ -26,11 +26,14 @@ METRIC_NAMES = {
 _DISPLAYS = {"table": ("table", "جدول"), "kpi": ("key figure", "رقم رئيسي"), "line": ("line chart", "رسم خطي"),
              "bar": ("bar chart", "رسم أعمدة"), "pie": ("pie chart", "رسم دائري")}
 _KINDS = {"report": ("report", "تقرير"), "dashboard": ("dashboard", "لوحة متابعة")}
+# The last line answers for an order that the router did not see as one: nothing is dropped in silence.
 _LINES = {
     "en": ("Kind: {kind}", "Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}",
-           "The figures are for the whole company: the report has no filter and is not sent out by itself."),
+           "The figures are for the whole company: the report has no filter and is not sent out by itself.",
+           "Only this report is saved. Anything else in your message is not done."),
     "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}",
-           "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه."),
+           "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه.",
+           "يُحفظ هذا التقرير فقط. أي شيء آخر في رسالتك لا يُنفَّذ."),
 }
 
 

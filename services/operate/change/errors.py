@@ -9,9 +9,9 @@ TABLE = {
         "حفظ التقارير متاح فقط لمن يحق له تغيير الإعدادات. ما زال بإمكانك أن تسألني عن الأرقام المسموح لك برؤيتها."),
     "change_report_save_off": (
         "Reports cannot be saved from the chat yet; that comes later. You can read the figures now: ask me to show them, "
-        "for example \"Show me the sales of this month\".",
+        "for example \"Show me the sales of this month\". Nothing in your message was done.",
         "لا يمكن حفظ التقارير من المحادثة بعد، وستتاح هذه الإمكانية لاحقًا. يمكنك قراءة الأرقام الآن: اطلب مني عرضها، مثل "
-        "\"اعرض مبيعات هذا الشهر\"."),
+        "\"اعرض مبيعات هذا الشهر\". لم يُنفَّذ شيء مما في رسالتك."),
     "change_report_exists": (
         "There is already a report with this name. Open that one, or choose another name.",
         "يوجد تقرير بهذا الاسم بالفعل. افتح ذلك التقرير، أو اختر اسمًا آخر."),

@@ -7,7 +7,8 @@ What an event cannot say comes from `resolve(tenant_id, event) -> Target | None`
 resource id (engine record ids never go on the wire), the audience and the display params. None, or an error, skips
 the event; an error, or an event too badly shaped to read, is also counted and passed to `on_alert(name, own tenant
 id)`, since that notification is lost for good. Only the error's type is logged. Entities outside the closed
-`ENTITIES` table and every other event type are skipped.
+`ENTITIES` table and every other event type are skipped. `agent.notice_sent` (ADR-0169) says all of it by itself: the
+people it names were looked up when it was sent.
 
 With no cursor the newest `window` events are looked at. The stream's own audit events share the store (they stay
 there; this is a read) and do not count against the window, so reconnecting does not push other users' notifications
@@ -36,6 +37,8 @@ VERBS = {"created": ("item_created", "created"), "updated": ("item_updated", "up
          "submitted": ("item_updated", "updated"), "cancelled": ("item_updated", "updated"),
          "transitioned": ("item_updated", "updated"), "deleted": ("item_removed", "removed")}
 APPROVAL_REQUESTED = "approval.requested"
+NOTICE_SENT = "agent.notice_sent"
+NEEDS_SOMEBODY = frozenset({"run_drafts", "paused_permission", "paused_budget", "paused_failures"})
 AUDIT_SERVICE = "operate.agui"  # the `source.service` that `audit.Auditor` stamps on the stream's own events
 
 
@@ -147,6 +150,8 @@ class OutboxNotificationFeed:
                                 kind="item_updated", ref_type="thread", ref_id="thr_0", seq=event.get("sequence"))
         if type(event.get("sequence")) is not int:
             raise TypeError("event without a usable sequence")
+        if event.get("type") == NOTICE_SENT:
+            return self._agent_notice(event) if "agents" in wanted else None
         subject = event.get("subject") or {}
         entity = subject.get("entity")
         mapped = ENTITIES.get(entity) if isinstance(entity, str) else None
@@ -168,6 +173,16 @@ class OutboxNotificationFeed:
                             ref_type=ref_type, ref_id=target.ref_id, seq=event["sequence"], change=change,
                             severity=severity, params=dict(target.params),
                             audience_subjects=target.audience_subjects, audience_roles=target.audience_roles)
+
+    @staticmethod
+    def _agent_notice(event: dict) -> Notification:
+        """Its id is the notice's: one that was sent twice, or replaced by what really happened, stays one item."""
+        d = event["data"]
+        return Notification(id=d["notice_id"], tenant_id=event["tenant_id"], surface="agents", kind=d["kind"],
+                            ref_type="agent", ref_id=d["schedule_id"], seq=event["sequence"],
+                            severity="attention" if d["kind"] in NEEDS_SOMEBODY else "info",
+                            params={"count": str(d["drafts"])} if d["drafts"] else {},
+                            audience_subjects=tuple(d["recipients"]))
 
     def _resolve_failed(self, tenant: str, error: Exception) -> None:
         with self._lock:

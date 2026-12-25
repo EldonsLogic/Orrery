@@ -6,6 +6,7 @@ import pytest
 
 from runtime import schedule as S
 from runtime.schedule import ReadRefused, ScheduleRefused, gateway_agent_id
+from schedule_state import before_the_last_look
 from test_schedule import OWNER, refused
 from test_schedule_kill import RICH, at_day, make, of
 from test_schedule_run_end import REFUSED, WAIT, Left, Slow
@@ -180,7 +181,7 @@ def test_a_role_lost_after_the_last_step_withholds_the_drafts(roles, code):
             raise now[0]
         return now[0]
     s._roles_of = roles_of
-    s._send_notices = lambda at: now.__setitem__(0, roles)            # after the run, before the last look
+    before_the_last_look(s, lambda: now.__setitem__(0, roles))
 
     def agent(ctx):
         ctx.draft("customer_note.create", {"text": "x"})

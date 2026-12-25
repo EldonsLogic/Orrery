@@ -7,7 +7,7 @@ import pytest
 from runtime import schedule as S
 from runtime.model_call_fake import ModelCallRefused
 from runtime.schedule import CODES, Principal, ScheduleRefused, gateway_agent_id
-from schedule_state import fails
+from schedule_state import before_the_last_look, fails
 from test_schedule import DAY, OWNER, call, digest_agent
 from test_schedule_kill import RICH, STOPS, at_day, make, of, regrant, runs
 
@@ -266,7 +266,7 @@ def test_a_stop_after_a_run_finished_withholds_its_drafts(how, during):
     first = s.create(OWNER, **RICH)
     stop, (code, detail) = STOPS[how]
     if during == "the notices":
-        s._send_notices = lambda now: stop(ks, gateway_agent_id(first.id))
+        before_the_last_look(s, lambda: stop(ks, gateway_agent_id(first.id)))
     else:
         s.create(OWNER, **RICH)
 
@@ -317,13 +317,14 @@ def test_a_clock_that_jumps_back_does_not_revive_a_grant_that_ran_out(later):
         if later == "is settled" and record["type"] == "agent.run_completed" and record["subject"] == second.id:
             clock.t = 1200                                            # only the settlement reads it
 
-    def notices(now):
+    def meanwhile():
         clock.t = 1001
         if later == "gets its last look":
             readings.append(1200)
     readings = []
     s._clock = lambda: readings.pop() if readings else clock.t
-    s._emit, s._send_notices = emit, notices
+    s._emit = emit
+    before_the_last_look(s, meanwhile)
     rec = next(r for r in at_day(s, clock, 0, agent) if r.schedule_id == first.id)
     assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "clock_fault", "", ())
 
@@ -333,7 +334,7 @@ def test_a_clock_that_jumps_back_does_not_revive_a_grant_that_ran_out(later):
 def test_a_schedule_changed_after_its_run_finished_hands_over_no_drafts(change):
     s, clock, events, _, _ = make()
     first, second = s.create(OWNER, **RICH), s.create(OWNER, **RICH)
-    s._send_notices = lambda now: change(s, first.id)
+    before_the_last_look(s, lambda: change(s, first.id))
     recs = at_day(s, clock, 0)
     assert [(r.code, len(r.drafts)) for r in recs] == [("schedule_changed", 0), ("", 1)] and recs[0].outcome == "failed"
     data = of(events, "agent.run_failed")[0]["data"]
@@ -349,11 +350,11 @@ def test_drafts_are_withheld_when_the_time_of_the_last_look_is_unknown(reading, 
     reads(s, clock)
     s.create(OWNER, **RICH)
 
-    def later(now):
+    def later():
         if stopped:
             ks.engage("platform")
         clock.t = reading
-    s._send_notices = later
+    before_the_last_look(s, later)
     rec = at_day(s, clock, 0)[0]
     assert (rec.outcome, rec.code, rec.drafts) == ("failed", "kill_switch_engaged" if stopped else "clock_fault", ())
 
@@ -361,7 +362,7 @@ def test_drafts_are_withheld_when_the_time_of_the_last_look_is_unknown(reading, 
 def test_drafts_are_withheld_also_when_that_cannot_be_audited():
     s, clock, events, _, ks = make()
     s.create(OWNER, **RICH)
-    s._send_notices = lambda now: ks.engage("platform")
+    before_the_last_look(s, lambda: ks.engage("platform"))
 
     def emit(record):
         if record["type"] == "agent.run_failed":
@@ -375,7 +376,7 @@ def test_drafts_are_withheld_also_when_that_cannot_be_audited():
 def test_a_finished_run_of_a_released_agent_keeps_its_drafts_while_another_is_stopped():
     s, clock, _, _, ks = make()
     first, second = s.create(OWNER, **RICH), s.create(OWNER, **RICH)
-    s._send_notices = lambda now: ks.engage("agent", OWNER.tenant_id, gateway_agent_id(second.id))
+    before_the_last_look(s, lambda: ks.engage("agent", OWNER.tenant_id, gateway_agent_id(second.id)))
     recs = at_day(s, clock, 0)
     assert [(r.schedule_id, r.outcome, len(r.drafts)) for r in recs] == [(first.id, "completed", 1),
                                                                          (second.id, "failed", 0)]

@@ -13,6 +13,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from runtime.admin_notice import AppNotifier
 from runtime.kill_switch import RunGate, SourceKillSwitch
 from runtime.schedule import (MAX_SCHEDULES_PER_OWNER, Principal, ReadRefused, Schedule, Scheduler, ScheduleRefused,
                               gateway_agent_id)
@@ -38,11 +39,13 @@ class PilotHost:
     """Ports, each a trusted store or service of the platform: `is_practice(tenant)`, only `True` is a made-up company;
     `roles_of(tenant, user)`; `tool_defs(tenant)`; `service_of(tenant)`, its `ToolCallService`; `grants.current(tenant,
     agent)`, the grant record or None; `flags.get(level, key)`; `usage`, a `UsageStore`; `inbox`, a `DraftInbox`;
-    `time_zone_of(tenant)`, an IANA name. The others are the scheduler's; `store` is its `ScheduleStore`. The four that the
-    scheduler asks about one company get a time limit here: no answer counts as a no, for that company only."""
+    `time_zone_of(tenant)`, an IANA name; `admins_of(tenant)`, the user ids of its admins. The others are the scheduler's;
+    `store` is its `ScheduleStore`. The ports asked about one company get a time limit here: no answer counts as a no, for
+    that company only. The owner is told how each run ended, and owner and admins of a pause, in the app (ADR-0169)."""
 
     def __init__(self, *, enabled=False, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, inbox,
-                 time_zone_of, clock, emit, market_for, person_class, notifier=None, store=None, call_timeout_s=CALL_TIMEOUT_S):
+                 time_zone_of, clock, emit, market_for, person_class, admins_of, store=None, on_alert=None,
+                 call_timeout_s=CALL_TIMEOUT_S):
         self.definition = load_definition()
         self._ask = Bounded(call_timeout_s)
         self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
@@ -56,7 +59,8 @@ class PilotHost:
             self._ask.lookup(tool_defs), self._roles_of, NoModel, clock, emit,
             market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
             agent_classes=lambda tenant, role: self.definition["data_classes"], kill_switch=self._kill,
-            notifier=notifier, tool_port=self._open, own_drafts=frozenset({KIND}), store=store)
+            notifier=AppNotifier(self._ask.lookup(admins_of), self._roles_of, emit), tool_port=self._open,
+            own_drafts=frozenset({KIND}), store=store, on_alert=on_alert)
         self._sessions: dict = {}             # run id -> its session, until the run is handed over
         self._turns: dict = {}                # agent id -> what it remembers from run to run
         self._runs: dict = {}                 # schedule id -> its last runs
@@ -120,13 +124,18 @@ class PilotHost:
     def tick(self) -> list:
         if self._enabled is not True:
             return []
+        runs: list = []
+
+        def hand_over(rec) -> tuple:
+            runs.append(self._hand_over(rec))
+            return tuple(runs[-1][k] for k in ("drafts", "code", "detail"))
         try:
-            done = self._scheduler.tick(lambda ctx: self._work(ctx))
+            self._scheduler.tick(lambda ctx: self._work(ctx), hand_over)
         except ScheduleRefused as exc:
             self._trouble = exc.code
             return []
         self._trouble = None
-        return [self._hand_over(rec) for rec in done]
+        return runs
 
     def _open(self, principal: dict):
         session = self._desk.open(principal)

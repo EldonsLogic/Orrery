@@ -1,6 +1,17 @@
 """What a scheduler's store holds, for the tests: read with plain SQL, on the store's own connection or file."""
 
 
+def before_the_last_look(s, act):
+    """`act()` once, when every run of the tick is over and before the first of their drafts is looked at again."""
+    look = s._last_look
+
+    def first(*args):
+        s._last_look = look
+        act()
+        return look(*args)
+    s._last_look = first
+
+
 def rows(s, sql, *args):
     with s._store.tx(write=False) as db:
         return db.c.execute(sql, args).fetchall()

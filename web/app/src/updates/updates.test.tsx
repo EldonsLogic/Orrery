@@ -6,7 +6,7 @@ import { messages } from '../i18n';
 import { createUpdatesClient, HEALTHY_MS, MAX_ITEMS, type EndReason } from './client';
 import { createFakeFeed, fixtureFrames, live, note, ping, started } from './fake';
 import { UpdatesView } from './UpdatesView';
-import { KINDS, parseFrame, SURFACES, type Surface } from './wire';
+import { KINDS_OF, parseFrame, SURFACES, type Surface } from './wire';
 
 const open = (surfaces: Surface[] = ['board', 'inbox', 'hr']) => {
   const feed = createFakeFeed();
@@ -53,8 +53,16 @@ describe('wire parser', () => {
     ['unknown param', { params: { href: 'x' } }],
     ['non-text param', { params: { name: { __html: 'x' } } }],
     ['long param', { params: { name: 'x'.repeat(201) } }],
+    ['kind for its surface', { kind: 'run_done' }],
+    ['kind for agents', { surface: 'agents', refType: 'agent', refId: 'sch_1' }],
+    ['refType for its surface', { refType: 'agent' }],
+    ['refType for agents', { surface: 'agents', kind: 'run_done' }],
   ])('drops a notification with a bad %s', (_what, over) => {
     expect(parseFrame(bad(over))).toBeNull();
+  });
+  it('reads what is told about a scheduled agent', () => {
+    const told = { surface: 'agents', kind: 'run_drafts', refType: 'agent', refId: 'sch_1a2b', params: { count: '4' } };
+    expect(parseFrame(bad(told))).toMatchObject({ type: 'notification', item: told });
   });
   it('drops other event types, other custom names and non-objects', () => {
     for (const f of [null, 'x', [], { type: 'RAW' }, { type: 'CUSTOM', name: 'approval.pending', value: {} }, { type: 'TEXT_MESSAGE_CONTENT', delta: 'x' }]) {
@@ -84,7 +92,7 @@ describe('client', () => {
   it('counts live updates per surface so a view knows to reload', () => {
     const { feed, client } = open();
     [started(), live('c1.a'), live('c1.b', 'hr')].forEach(feed.emit);
-    expect(client.getState().revisions).toEqual({ board: 1, inbox: 0, hr: 1 });
+    expect(client.getState().revisions).toEqual({ board: 1, inbox: 0, hr: 1, agents: 0 });
   });
   it('drops surfaces it did not ask for', () => {
     const { feed, client } = open(['board']);
@@ -121,7 +129,7 @@ describe('client', () => {
     feed.end('finished');
     client.connect();
     feed.end('cursor_refused'); // for example: the HR role was withdrawn while disconnected
-    expect(client.getState()).toMatchObject({ status: 'connecting', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null });
+    expect(client.getState()).toMatchObject({ status: 'connecting', items: [], revisions: { board: 0, inbox: 0, hr: 0, agents: 0 }, cursor: null });
   });
   it('treats an error frame as the end and ignores what follows', () => {
     const { feed, client } = open();
@@ -200,7 +208,7 @@ describe('screen', () => {
   for (const l of ['en', 'ar'] as const) {
     const m = messages[l].notifications;
     it(`has a title for every surface and kind, with no placeholder (${l})`, () => {
-      for (const s of SURFACES) for (const k of KINDS) expect(m.titles[s][k]).toMatch(/^[^{}<]+$/);
+      for (const s of SURFACES) for (const k of KINDS_OF[s]) expect((m.titles[s] as Record<string, string>)[k]).toMatch(/^[^{}<]+$/);
     });
     it(`renders items from the catalog, not from the wire (${l})`, () => {
       const out = render(l, fixtureFrames);

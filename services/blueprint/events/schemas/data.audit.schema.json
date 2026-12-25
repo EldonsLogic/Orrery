@@ -470,6 +470,73 @@
       ],
       "additionalProperties": false
     },
+    "agent_notice_sent": {
+      "type": "object",
+      "properties": {
+        "notice_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "schedule_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "kind": {
+          "enum": [
+            "run_done",
+            "run_drafts",
+            "run_failed",
+            "run_capped",
+            "paused_permission",
+            "paused_budget",
+            "paused_failures"
+          ]
+        },
+        "drafts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recipients": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "notice_id",
+        "schedule_id",
+        "owner_id",
+        "kind",
+        "drafts",
+        "recipients",
+        "at"
+      ],
+      "additionalProperties": false
+    },
     "report_read": {
       "type": "object",
       "properties": {

@@ -14,7 +14,14 @@
   "notifications.hr.item_updated": "HR record updated: {name}",
   "notifications.hr.item_removed": "HR record removed: {name}",
   "notifications.hr.mention": "You were mentioned in an HR record: {name}",
-  "notifications.hr.approval_needed": "HR record needs your approval: {name}"
+  "notifications.hr.approval_needed": "HR record needs your approval: {name}",
+  "notifications.agents.run_done": "Your agent finished its run. There is nothing for you to decide.",
+  "notifications.agents.run_drafts": "Your agent prepared drafts for you to check: {count}. Nothing was sent.",
+  "notifications.agents.run_failed": "Your agent's last run did not finish. It tries again on its next run; if this happens again, contact support.",
+  "notifications.agents.run_capped": "Your agent reached the limit of what it may use, so its last run stopped. It goes on with its next run; if this happens again, contact support.",
+  "notifications.agents.paused_permission": "An agent is paused because its owner no longer has the role it works with. To use it again, the owner needs that role back and then switches the agent on.",
+  "notifications.agents.paused_budget": "An agent is paused because it has used its budget. Its owner can switch it on again when the budget period is over.",
+  "notifications.agents.paused_failures": "An agent is paused after three failed runs in a row. Contact support, then its owner can switch it on again."
  },
  "ar": {
   "notifications.board.item_created": "جديد: عنصر في اللوحة ({name})",
@@ -31,6 +38,13 @@
   "notifications.hr.item_updated": "تحديث: سجل في الموارد البشرية ({name})",
   "notifications.hr.item_removed": "إزالة: سجل في الموارد البشرية ({name})",
   "notifications.hr.mention": "تمت الإشارة إليك في سجل في الموارد البشرية ({name})",
-  "notifications.hr.approval_needed": "بانتظار موافقتك: سجل في الموارد البشرية ({name})"
+  "notifications.hr.approval_needed": "بانتظار موافقتك: سجل في الموارد البشرية ({name})",
+  "notifications.agents.run_done": "أنهى وكيلك تشغيله. لا يوجد ما يحتاج إلى قرارك.",
+  "notifications.agents.run_drafts": "عدد المسودات التي أعدّها وكيلك لتراجعها: {count}. لم يُرسل أي شيء.",
+  "notifications.agents.run_failed": "لم يكتمل آخر تشغيل لوكيلك. سيحاول مجددًا في تشغيله القادم؛ وإن تكرر ذلك فتواصل مع الدعم.",
+  "notifications.agents.run_capped": "بلغ وكيلك حد الاستخدام المسموح له، فتوقف آخر تشغيل له. سيكمل في تشغيله القادم؛ وإن تكرر ذلك فتواصل مع الدعم.",
+  "notifications.agents.paused_permission": "أُوقف وكيل مؤقتًا لأن صاحبه لم يعد لديه الدور الذي يعمل به. لاستخدامه من جديد يحتاج صاحبه إلى استعادة هذا الدور ثم تشغيل الوكيل.",
+  "notifications.agents.paused_budget": "أُوقف وكيل مؤقتًا لأنه استهلك ميزانيته. يمكن لصاحبه تشغيله من جديد عند انتهاء فترة الميزانية.",
+  "notifications.agents.paused_failures": "أُوقف وكيل مؤقتًا بعد ثلاث مرات تشغيل فاشلة متتالية. تواصل مع الدعم، ثم يمكن لصاحبه تشغيله من جديد."
  }
 }

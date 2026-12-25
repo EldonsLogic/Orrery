@@ -1,21 +1,26 @@
-"""Tenant-admin notice when a scheduled agent is suspended (OPR-013, ALP-026; ADR-0064 Proposed). Port plus fake.
+"""What people are told about a scheduled agent (OPR-013, ALP-026; ADR-0064 item 9 and ADR-0169, both Proposed).
 
-The scheduler builds a `SuspensionNotice` from the stored schedule (never from a request) and hands it to an
-`AdminNotifier`. The notice carries ids and codes only: no text, tool arguments or model output. What the admin reads
-comes from the i18n catalogue through `message_key`, rendered by the delivery channel. The real notifier (a later
-slice) resolves the admins of `notice.tenant_id` from the identity service (PLT-005) and delivers to them only; it
-raises on any failure, and the scheduler keeps the notice pending and retries it with back-off. It must be idempotent
-per (`tenant_id`, `notice_id`) and per recipient, because a retry can follow a delivery whose answer was lost or that
-reached some admins only. The channel must escape every field it renders; ids are opaque, never markup.
-A notice can arrive after the owner resumed the schedule: it reports a past event ("was suspended at `at`")."""
+The scheduler builds an `AgentNotice` from its own store, never from a request, and hands it to a notifier. A notice holds
+ids and codes only: no text, amount, name, tool argument or model output. What a person reads comes from the i18n
+catalogue through `message_key`. A notifier raises on any failure; the scheduler keeps the notice and tries again, so the
+same notice can arrive twice with the same `notice_id`, and late: it tells what happened at `at`.
+
+`AppNotifier` is the real one for the list inside the app: it asks at that moment who may know, and writes one event into
+the company's own stream. That event is the delivery (`agui/outbox.py` shows it to the people it names) and its audit."""
 from __future__ import annotations
 
+import logging
 import math
+import re
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
-REASONS = frozenset({"owner_permission_lost", "budget_exhausted", "repeated_failures"})
-MESSAGE_KEY = "operate.schedule.suspended.{reason}"
+log = logging.getLogger("schedule")
+PAUSES = {"owner_permission_lost": "paused_permission", "budget_exhausted": "paused_budget",
+          "repeated_failures": "paused_failures"}                 # a pause: the owner and the admins are told
+RUN_ENDS = frozenset({"run_done", "run_drafts", "run_failed", "run_capped"})   # the end of a run: only the owner
+MESSAGE_KEY = "notifications.agents.{kind}"
+MAX_RECIPIENTS = 100
 
 
 class NoTenantAdmins(Exception):
@@ -23,7 +28,7 @@ class NoTenantAdmins(Exception):
 
 
 @dataclass(frozen=True)
-class SuspensionNotice:
+class AgentNotice:
     notice_id: str
     tenant_id: str
     schedule_id: str
@@ -31,47 +36,98 @@ class SuspensionNotice:
     reason: str
     version: int
     at: float | None
+    agent_role: str = ""                                          # the owner needs it to see a run
+    drafts: int = 0
 
     def __post_init__(self):
-        if self.reason not in REASONS:
-            raise ValueError("unknown suspension reason")
+        if self.reason not in PAUSES and self.reason not in RUN_ENDS:
+            raise ValueError("unknown reason")
         if not (all(isinstance(v, str) and v for v in (self.tenant_id, self.schedule_id, self.owner_id))
-                and type(self.version) is int
+                and type(self.version) is int and isinstance(self.agent_role, str)
                 and (self.at is None or (type(self.at) in (int, float) and math.isfinite(self.at)))
-                and self.notice_id == f"{self.schedule_id}_v{self.version}_suspended"):
+                and type(self.drafts) is int and (self.drafts > 0) == (self.reason == "run_drafts")
+                and self._names_itself()):
             raise ValueError("malformed notice")
+
+    def _names_itself(self) -> bool:
+        if self.reason in PAUSES:
+            return self.notice_id == f"{self.schedule_id}_v{self.version}_suspended"
+        return bool(re.fullmatch(rf"srun_{re.escape(self.schedule_id)}_v\d+_\d+_end", str(self.notice_id)))
+
+    @property
+    def kind(self) -> str:
+        return PAUSES.get(self.reason, self.reason)
 
     @property
     def message_key(self) -> str:
-        return MESSAGE_KEY.format(reason=self.reason)            # derived from the checked reason, never supplied
+        return MESSAGE_KEY.format(kind=self.kind)                 # derived from the checked reason, never supplied
 
     def as_dict(self) -> dict:
         return asdict(self) | {"message_key": self.message_key}
 
 
-def notice_for(tenant_id, schedule_id, owner_id, reason, version, at) -> SuspensionNotice:
-    return SuspensionNotice(f"{schedule_id}_v{version}_suspended", tenant_id, schedule_id, owner_id, reason, version, at)
+def notice_for(tenant_id, schedule_id, owner_id, reason, version, at) -> AgentNotice:
+    """The notice of a pause."""
+    return AgentNotice(f"{schedule_id}_v{version}_suspended", tenant_id, schedule_id, owner_id, reason, version, at)
 
 
-class AdminNotifier(Protocol):
-    def notify(self, notice: SuspensionNotice) -> None:
-        """Deliver to the admins of `notice.tenant_id` only, idempotent per (`tenant_id`, `notice_id`) and per
-        recipient. Raise on any failure; never deliver across tenants."""
+class Notifier(Protocol):
+    def notify(self, notice: AgentNotice) -> None:
+        """Deliver to the people of `notice.tenant_id` who may know, idempotent per (`tenant_id`, `notice_id`) and per
+        person. Raise on any failure; never deliver across tenants."""
+
+
+class AppNotifier:
+    """`admins_of(tenant)` and `roles_of(tenant, user)` answer for this moment, as tuples of ids; `emit` is the audit sink
+    of the scheduler. A person who lost the role, or left the company, since the run is not told."""
+
+    def __init__(self, admins_of, roles_of, emit):
+        if not (callable(admins_of) and callable(roles_of) and callable(emit)):
+            raise TypeError("admins_of, roles_of and emit are required")
+        self._admins_of, self._roles_of, self._emit = admins_of, roles_of, emit
+
+    def notify(self, notice: AgentNotice) -> None:
+        roles = _ids(self._roles_of(notice.tenant_id, notice.owner_id))
+        if notice.reason in PAUSES:
+            admins = _ids(self._admins_of(notice.tenant_id))
+            if not admins:
+                raise NoTenantAdmins(notice.tenant_id)
+            people = [notice.owner_id, *admins] if roles else list(admins)
+        else:
+            people = [notice.owner_id] if notice.agent_role in roles else []
+        if not people:
+            log.info("notice %s: nobody may see it any more", notice.notice_id)
+            return
+        self._emit({"type": "agent.notice_sent", "tenant_id": notice.tenant_id, "subject": notice.schedule_id, "data": {
+            "notice_id": notice.notice_id, "schedule_id": notice.schedule_id, "owner_id": notice.owner_id,
+            "kind": notice.kind, "drafts": notice.drafts, "at": notice.at,
+            "recipients": list(dict.fromkeys(people))[:MAX_RECIPIENTS]}})
+
+
+def _ids(answer) -> tuple:
+    if not (isinstance(answer, tuple) and all(isinstance(v, str) and v for v in answer)):
+        raise ValueError("not a tuple of ids")                    # unknown is not "nobody": the notice is tried again
+    return answer
 
 
 class FakeAdminNotifier:
-    """In-memory notifier for tests: `admins` maps tenant id to that tenant's admin user ids."""
+    """In-memory notifier for tests: `admins` maps tenant id to that tenant's admin user ids. `sent` holds the pauses,
+    `ends` the ends of runs."""
 
     def __init__(self, admins: dict):
         self._admins = {t: tuple(a) for t, a in admins.items()}
         self.sent: list = []
+        self.ends: list = []
         self.inbox: dict = {}
 
-    def notify(self, notice: SuspensionNotice) -> None:
-        if not isinstance(notice, SuspensionNotice):
-            raise TypeError("not a suspension notice")
-        if any((n.tenant_id, n.notice_id) == (notice.tenant_id, notice.notice_id) for n in self.sent):
+    def notify(self, notice: AgentNotice) -> None:
+        if not isinstance(notice, AgentNotice):
+            raise TypeError("not a notice")
+        if any((n.tenant_id, n.notice_id) == (notice.tenant_id, notice.notice_id) for n in self.sent + self.ends):
             return                                                # idempotent per tenant and notice id
+        if notice.reason in RUN_ENDS:
+            self.ends.append(notice)
+            return
         admins = self._admins.get(notice.tenant_id, ())
         if not admins:
             raise NoTenantAdmins(notice.tenant_id)

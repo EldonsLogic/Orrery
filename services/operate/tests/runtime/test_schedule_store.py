@@ -544,9 +544,9 @@ def test_every_statement_names_the_tenant_or_belongs_to_the_shared_clock():
     said = ["".join(re.findall(r'f?"([^"]*)"', part)) for part in re.findall(r"\.execute\((.*?)\)(?:\.|\n|\])", body, re.S)]
     assert len(said) >= 25 and all(re.match(r"(SELECT|INSERT|UPDATE|DELETE)", sql) for sql in said), said
     shared = [sql for sql in said if "ALL_TENANTS" in sql]
-    # the clock (2), what is due (2), a gap (3), a clock set back (2), lost runs (1)
-    assert len(shared) == 10, "a new one needs a reason: it reads or changes every tenant"
-    assert not [sql for sql in said if sql not in shared and not re.search(r"WHERE tenant_id=\?|INSERT INTO", sql)]
+    # the clock (2), what is due (2), a gap (3), a clock set back (3), lost runs (1)
+    assert len(shared) == 11, "a new one needs a reason: it reads or changes every tenant"
+    assert not [sql for sql in said if sql not in shared and not re.search(r"WHERE (n\.)?tenant_id=\?|INSERT INTO", sql)]
     for sql in B.MIGRATIONS[0]:
         if sql.startswith("CREATE TABLE") and " clock " not in sql:
             assert "PRIMARY KEY (tenant_id, " in sql and "tenant_id TEXT NOT NULL" in sql, sql

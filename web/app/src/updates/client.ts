@@ -29,7 +29,7 @@ export const MAX_ITEMS = 100;
 /** A stream that still delivers this long after its start has stayed up: several server polls (2 s each). */
 export const HEALTHY_MS = 10_000;
 
-const initial: UpdatesState = { status: 'idle', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null, failures: 0 };
+const initial: UpdatesState = { status: 'idle', items: [], revisions: { board: 0, inbox: 0, hr: 0, agents: 0 }, cursor: null, failures: 0 };
 /** Access ended: keep nothing on screen. */
 const revoked: UpdatesState = { ...initial, status: 'denied' };
 

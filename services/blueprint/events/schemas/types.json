@@ -690,6 +690,15 @@
    "data_schema": "data.audit.schema.json#/$defs/schedule_change_refused",
    "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
   },
+  "agent.notice_sent": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/agent_notice_sent",
+   "assumed": "events.md 0.9.0 (ADR-0169, OPR-013); trace not required is an assumption"
+  },
   "agent.spend_window_reset": {
    "schema_version": 1,
    "data_class": "operational",

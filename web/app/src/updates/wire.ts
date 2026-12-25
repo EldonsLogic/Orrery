@@ -3,11 +3,15 @@
  * untrusted: closed sets, id patterns and the param allow-list are checked again here, and anything else yields
  * null. The wire's `titleKey` and `message` are ignored: titles come from our own catalog. Params are plain text.
  */
-export const SURFACES = ['board', 'inbox', 'hr'] as const;
-export const KINDS = ['item_created', 'item_updated', 'item_removed', 'mention', 'approval_needed'] as const;
+export const SURFACES = ['board', 'inbox', 'hr', 'agents'] as const;
+const ITEM_KINDS = ['item_created', 'item_updated', 'item_removed', 'mention', 'approval_needed'] as const;
+const AGENT_KINDS = ['run_done', 'run_drafts', 'run_failed', 'run_capped', 'paused_permission', 'paused_budget', 'paused_failures'] as const;
+type Kind = (typeof ITEM_KINDS)[number] | (typeof AGENT_KINDS)[number];
+/** Each surface has its own kinds. */
+export const KINDS_OF: Record<Surface, readonly Kind[]> = { board: ITEM_KINDS, inbox: ITEM_KINDS, hr: ITEM_KINDS, agents: AGENT_KINDS };
 export const SEVERITIES = ['info', 'attention', 'urgent'] as const;
 const CHANGES = ['created', 'updated', 'removed'] as const;
-const REF_TYPES = ['card', 'thread', 'task', 'leave_request', 'employee', 'expense'] as const;
+const REF_TYPES = ['card', 'thread', 'task', 'leave_request', 'employee', 'expense', 'agent'] as const;
 export const PARAMS = ['name', 'label', 'count'] as const;
 const MAX_PARAM_CHARS = 200;
 const ID = /^[A-Za-z0-9_\-:.]{1,128}$/;
@@ -20,7 +24,7 @@ export type Params = Partial<Record<(typeof PARAMS)[number], string>>;
 export type Notification = {
   id: string;
   surface: Surface;
-  kind: (typeof KINDS)[number];
+  kind: Kind;
   severity: (typeof SEVERITIES)[number];
   change: (typeof CHANGES)[number];
   refType: (typeof REF_TYPES)[number];
@@ -61,10 +65,11 @@ export function parseFrame(raw: unknown): Frame | null {
   if (raw.name === 'live.ping') return { type: 'ping', cursor };
   const { surface, change, refType, refId } = v;
   if (!oneOf(SURFACES, surface) || !oneOf(CHANGES, change) || !oneOf(REF_TYPES, refType) || !matches(REF_ID, refId)) return null;
+  if ((surface === 'agents') !== (refType === 'agent')) return null;
   if (raw.name === 'live.update') return { type: 'live', surface, cursor };
   if (raw.name !== 'notification.new') return null;
   const { id, kind, severity } = v;
   const params = parseParams(v.params);
-  if (!matches(ID, id) || !oneOf(KINDS, kind) || !oneOf(SEVERITIES, severity) || !params) return null;
+  if (!matches(ID, id) || !oneOf(KINDS_OF[surface], kind) || !oneOf(SEVERITIES, severity) || !params) return null;
   return { type: 'notification', item: { id, surface, kind, severity, change, refType, refId, params }, cursor };
 }

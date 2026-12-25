@@ -87,7 +87,12 @@ MIGRATIONS = (                                                    # forward only
      "attempts INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0, PRIMARY KEY (tenant_id, notice_id))",
      "CREATE TABLE clock (one INTEGER PRIMARY KEY CHECK (one = 1), last REAL, backward TEXT NOT NULL)",
      "INSERT INTO clock VALUES (1, NULL, '[]')"),
+    ("ALTER TABLE notice ADD COLUMN drafts INTEGER NOT NULL DEFAULT 0",
+     # when the owner was last told of each way a run can end: {reason: time}
+     "ALTER TABLE schedule ADD COLUMN told TEXT NOT NULL DEFAULT '{}'"),
 )
+_NOTICE = ("n.notice_id, n.tenant_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, s.agent_role, n.drafts, "
+           "n.attempts FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
 
 
 class ScheduleStore:
@@ -254,28 +259,49 @@ class Tx:
         self.c.execute("DELETE FROM open_run WHERE tenant_id=? AND run_id=? AND held=0", (tenant_id, run_id))
 
     # -- notices ------------------------------------------------------------------------------------------------------
-    def add_notice(self, n) -> None:
-        self.c.execute("INSERT INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at) "
-                       "VALUES (?,?,?,?,?,?,?) ON CONFLICT (tenant_id, notice_id) DO NOTHING",
-                       (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at))
+    def add_notice(self, n, due: float = 0) -> None:
+        """To be sent from `due` on. The same id again replaces what it says."""
+        self.c.execute("INSERT INTO notice (tenant_id, notice_id, schedule_id, owner_id, reason, version, at, drafts, due) "
+                       "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (tenant_id, notice_id) DO UPDATE SET reason=excluded.reason, "
+                       "drafts=excluded.drafts, due=excluded.due, attempts=0",
+                       (n.tenant_id, n.notice_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, n.drafts, due))
 
     def notices(self, tenant_id: str) -> list:
-        return self.c.execute("SELECT tenant_id, schedule_id, owner_id, reason, version, at FROM notice WHERE tenant_id=? "
-                              "ORDER BY rowid", (tenant_id,)).fetchall()
+        return [r[:-1] for r in self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? ORDER BY n.rowid", (tenant_id,))]
 
     def take_notice(self, tenant_id: str, notice_id: str, now: float, wait) -> tuple | None:
         """Its fields and the attempts before this one, for the one worker that sends it now. The next attempt is due
         after `wait(attempts)` seconds, also when this worker stops in the middle."""
-        row = self.c.execute("SELECT tenant_id, schedule_id, owner_id, reason, version, at, attempts FROM notice "
-                             "WHERE tenant_id=? AND notice_id=? AND due<=?", (tenant_id, notice_id, now)).fetchone()
+        row = self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? AND n.notice_id=? AND n.due<=?",
+                             (tenant_id, notice_id, now)).fetchone()
         if row is None:
             return None
         self.c.execute("UPDATE notice SET attempts=attempts+1, due=? WHERE tenant_id=? AND notice_id=?",
                        (now + wait(row[-1]), tenant_id, notice_id))
         return row[:-1], row[-1]
 
-    def drop_notice(self, tenant_id: str, notice_id: str) -> None:
-        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?", (tenant_id, notice_id))
+    def drop_notice(self, tenant_id: str, notice_id: str, reason: str) -> None:
+        """Only while it still says `reason`: another worker may have put the true end of the run there meanwhile."""
+        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=? AND reason=?", (tenant_id, notice_id, reason))
+
+    def hold_back(self, tenant_id: str, until: float) -> None:
+        self.c.execute("UPDATE notice SET due=MAX(due, ?) WHERE tenant_id=?", (until, tenant_id))
+
+    def end_of_run(self, sch: Schedule, notice, again_s: float, started: bool) -> None:
+        """Queues how a run ended, in place of the notice `_settle` left for it and of an older one of the same kind that
+        still waits. The same news as in the last `again_s` seconds is left out, unless there are drafts to decide on, or
+        the notice of `_settle` was already sent: then this one corrects it."""
+        early = self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=?",
+                               (sch.tenant_id, notice.notice_id)).rowcount == 0
+        told = json.loads(self.c.execute("SELECT told FROM schedule WHERE tenant_id=? AND id=?",
+                                         (sch.tenant_id, sch.id)).fetchone()[0])
+        if not notice.drafts and not (started and early) and 0 <= notice.at - told.get(notice.reason, -again_s) < again_s:
+            return
+        self.c.execute("DELETE FROM notice WHERE tenant_id=? AND schedule_id=? AND reason=?",
+                       (sch.tenant_id, sch.id, notice.reason))
+        self.c.execute("UPDATE schedule SET told=? WHERE tenant_id=? AND id=?",
+                       (json.dumps(told | {notice.reason: notice.at}), sch.tenant_id, sch.id))
+        self.add_notice(notice)
 
     # -- the platform's clock: one for all tenants --------------------------------------------------------------------
     def clock(self) -> tuple:
@@ -290,7 +316,9 @@ class Tx:
         return [_kept(r) for r in self.c.execute(f"SELECT {_ROW} FROM schedule WHERE active=1 ORDER BY rowid /* ALL_TENANTS */")]
 
     def due_notices(self, now: float) -> list:
-        return self.c.execute("SELECT tenant_id, notice_id FROM notice WHERE due<=? ORDER BY rowid /* ALL_TENANTS */",
+        """One of each tenant first, then their second ones; a notice that failed before comes after a new one."""
+        return self.c.execute("SELECT tenant_id, notice_id FROM notice WHERE due<=? ORDER BY ROW_NUMBER() OVER "
+                              "(PARTITION BY tenant_id ORDER BY attempts, rowid), attempts, rowid /* ALL_TENANTS */",
                               (now,)).fetchall()
 
     def a_window_is_shorter_than(self, gap: float) -> bool:
@@ -302,11 +330,12 @@ class Tx:
         self.c.execute("UPDATE open_run SET until=until+? /* ALL_TENANTS */", (delta,))
 
     def follow_back(self, now: float, until: float) -> None:
-        """The clock is consistently earlier: slot marks only ever rise to `now`, and no open run is waited for longer
-        than `until`. Spend rows stay as they are, so one ahead of now keeps counting."""
+        """The clock is consistently earlier: slot marks only ever rise to `now`, and no open run and no notice waits
+        longer than `until`. Spend rows stay as they are, so one ahead of now keeps counting."""
         self.c.execute("UPDATE schedule SET last_slot=MAX(last_slot, CAST(? - start_at AS INTEGER) / cadence_s) "
                        "WHERE ? >= start_at /* ALL_TENANTS */", (now, now))
         self.c.execute("UPDATE open_run SET until=? WHERE until>? /* ALL_TENANTS */", (until, until))
+        self.c.execute("UPDATE notice SET due=? WHERE due>? /* ALL_TENANTS */", (until, until))
 
     def take_lost(self, now: float, grace: float, mine) -> list:
         """Runs whose worker is gone: nobody settled them by `until`. Each costs its whole hold, dated at its deadline,

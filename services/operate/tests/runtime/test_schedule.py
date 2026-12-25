@@ -148,12 +148,13 @@ def test_cap_boundary_is_allowed():
     assert first_run(s, clock, lambda ctx: None).outcome == "completed"   # 0 + 2500 == cap
 
 
-@pytest.mark.parametrize("port_kw,spec", [({"meter_up": False}, {}), ({}, {"run_cap": 10})])
-def test_reservation_failing_at_the_port_fails_closed_and_discards_drafts(port_kw, spec):
+@pytest.mark.parametrize("port_kw,spec,detail", [({"meter_up": False}, {}, "budget_unavailable"),
+                                                 ({}, {"run_cap": 10}, "budget_refused")])
+def test_reservation_failing_at_the_port_fails_closed_and_discards_drafts(port_kw, spec, detail):
     s, clock, events, _ = make(port_kw=port_kw)
     sch = s.create(OWNER, **(SPEC | spec))
     rec = first_run(s, clock)
-    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "port_refused", "budget_refused", ())
+    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "port_refused", detail, ())
     assert s.period_spent(OWNER, sch.id) == 0 and s.period_held(OWNER, sch.id) == 0
     assert events[-1]["type"] == "agent.run_failed" and not any(e["type"] == "agent.tool_proposed" for e in events)
 

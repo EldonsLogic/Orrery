@@ -1,0 +1,40 @@
+# ADR-0169: What people are told about a scheduled agent, and how it reaches them in the app (OPR-013)
+
+Status: Proposed
+Owner: eldon
+Approved by: pending. The partner's line-by-line read and the security review (RULES 42) on the PR of this record.
+
+Plan ID: OPR-013. Tier 3 (who may see what an agent did, and two contracts).
+
+## Context
+- [ADR-0064](ADR-0064-scheduled-agent-authority-and-budgets.md) item 9 queues a notice for the company's admins when an agent is paused. No real notifier exists, the texts are missing, the owner is told nothing, and nobody hears how a run ended.
+- The app has a place for this: the notification list, fed by the company's event stream through `POST /v1/agent/updates` ([updates-stream.md](../../contracts/updates-stream.md), [ADR-0097](ADR-0097-notifications-endpoint-authorization-and-tenancy.md)). Its real feed belongs to OPR-027 and is off. Push and WhatsApp belong to OPR-015.
+
+## Decision
+1. **Who is told what.** The owner alone is told how each run ended: finished with nothing to decide, drafts wait, did not finish, stopped at a limit. The owner and the company's admins are told of a pause and its reason. Drafts are counted as the host kept them, after its own last checks, not as the agent wrote them.
+2. **Who may know is asked when it is sent, not when it happened.** For the end of a run the owner must still have the role the agent works with. For a pause the owner must still have a role in the company, and the admins are those of that moment. No answer is not "nobody": the notice waits and is tried again. When nobody may see it any more, it is dropped and logged without a name. The stream then checks the person again when it shows an item.
+3. **One event is the delivery and its audit.** `agent.notice_sent` in the company's own stream names the people it went to, the agent, the kind and the number of drafts. No amount, name or text. There is one event for all recipients of a notice, so a notice is never half delivered. An event that is not written is not a delivery.
+4. **A surface of its own, `agents`**, with seven kinds and the `refType` `agent`. The inbox surface is for customer conversations, and many owners of an agent do not work there. The host's map of roles must allow `agents` to every role that can own an agent, and to admins.
+5. **The words are in the catalogue**, in English and Arabic, on the server and in the web client. A test needs a text for each kind. The Arabic is not reviewed yet (ADR-0033).
+6. **A notice cannot get lost between the run and the message.** With the cost of a run, in the same transaction, the store keeps "did not finish", to be sent 15 minutes later. The host hands the run over and says what became of it, and that takes its place. So if the worker dies in between, the owner still hears of it. If a slow worker's run was told as failed too early, the true end follows under the same id and replaces it in the list.
+7. **Not more often than it helps.** The same news about one agent comes once in 20 hours. Drafts are always told. An owner who switched the agent off, or is told of a pause, hears nothing more about that run. When a channel is down, only the newest end of each kind waits for an agent.
+8. **No company holds back another.** Every company's first notice goes before anybody's second. After one failure that company waits 5 minutes with all of its notices. One tick spends at most about 2 seconds on notices, plus the one call that is under way. The host gives the two lookups its time limit and its share per company.
+9. **Earlier.** Notices go out after each run and again after the hand-over, no longer only at the end of the tick.
+10. **A stuck notice alerts us.** At the longest interval, after about two days of failures, each failure calls `on_alert("notice_stuck", company, schedule)` and is logged, so about once a day. The notice is never dropped. This is no event: our own stream may not name a company.
+11. **A budget that could not be read is not called used up.** The detail of a refused model call is `budget_refused` only when the budget is exceeded, otherwise `budget_unavailable`. Without this the owner would read that a limit was reached when our meter was down.
+
+## Alternatives rejected
+- Use the `inbox` surface: an owner without an inbox role would never see the notices.
+- One event for each recipient: a failure in the middle would tell some people twice and others never.
+- Decide the recipients when the run ends: a person who left the company meanwhile would still be told.
+- Send each notice straight from the run: a slow channel would hold up the agents of every company.
+- Put the text or the agent's words in the event: the audit of a company would hold content, and the text could not change language.
+
+## Consequences
+- **Nothing reaches a person yet.** The list reads these events when OPR-027 connects its feed and maps the roles. Until then they are only the audit record.
+- An agent has no name in the list. An owner with several agents sees that one of them finished, not which one; the frame carries its id for a later link.
+- The admins of a company are a required port of the host. A company without an admin keeps its notice and alerts us.
+- [events.md](../../contracts/events.md) goes to 0.9.0 and [updates-stream.md](../../contracts/updates-stream.md) to 0.2.0, both additive. A web client from before 0.2.0 ignores the new frames. A server from before 0.2.0 refuses a request that asks for `agents`, so the server goes first.
+
+## Supersedes
+None. It fills in ADR-0064 item 9.

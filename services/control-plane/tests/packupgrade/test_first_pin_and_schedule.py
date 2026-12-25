@@ -214,14 +214,18 @@ def test_a_schedule_approved_while_the_clock_is_behind_an_earlier_stop_gives_no_
     old = m.completed("0.3.0")
     m.w.rollback(old)
     assert m.w.advance(old)["schedule"]["state"] == "rolled_back"
-    m.company("t_co_n")
     m.w.at(-20)
     m.completed("0.3.0", start=-20)
+    m.company("t_co_n")
     refused(m.pin_first("t_co_n"), "content_stopped", False)
     m.company("t_co_c9", cohort="canary")
     m.r.store.seed_pin("t_co_c9", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
     m.w.at(20)
-    m.completed("0.3.0", start=20)
+    sid = m.w.create("0.3.0", cohorts=m.w.cohorts((21, 23), (24, 28)))["schedule"]["id"]
+    for hour in (21.5, 24.5):
+        m.w.at(hour)
+        s = m.w.advance(sid)["schedule"]
+    assert (s["state"], s["holdReason"]) == ("held", "tenant_unpinned")  # it waits for this company
     assert m.pin_first("t_co_n", rid="req:first-2")["status"] == "moved"
 
 

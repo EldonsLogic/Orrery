@@ -29,6 +29,8 @@ const TRAP = `<!doctype html><html lang="en"><head><title>trap</title></head><bo
 const page = (main, script = '') => `<!doctype html><html lang="en"><head><title>x</title></head><body>${main}<script>${script}</script></body></html>`;
 const PAGES = {
   '/empty': page('<main></main>'),
+  // Drawn late, as on a slow runner: not empty.
+  '/late': page('<main></main>', 'setTimeout(() => (document.querySelector("main").textContent = "text"), 1500)'),
   '/crashed': page('<main><p>text</p></main>', 'throw new TypeError("control")'),
   '/gone': page('<main><span hidden data-page-state="not-found"></span><p>Page not found</p></main>'),
   '/sheet': page('<main><iframe sandbox="" title="sheet" srcdoc="<p>a document</p>"></iframe><button>after</button></main>'),
@@ -86,6 +88,13 @@ export async function control(browser, axeSource) {
       } finally {
         await page.close();
       }
+    }
+    const late = await openPage(browser, { width: 1280, height: 800, scheme: 'light' });
+    try {
+      await late.goto(`${server.origin}/late`);
+      loud.push(...(await screen(late)).map((f) => `/late: ${f}`));
+    } finally {
+      await late.close();
     }
   } finally {
     await server.close();

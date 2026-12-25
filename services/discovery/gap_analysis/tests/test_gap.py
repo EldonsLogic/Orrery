@@ -415,6 +415,7 @@ def test_q340_roles_and_approvals_are_platform_capabilities():
 def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipped():
     b = area_bp(integrations=[{"id": "x"}])  # no connector id: cannot be mapped
     b["compliance"] = {"vat": {"registered": True}}  # no country: cannot be mapped
+    b["company"] = {**b.get("company", {}), "vatNumber": "300000000000003"}
     rep = analyse(b, [], "production")
     na = [r for r in rep["requirements"] if r["status"] == "not_analysed"]
     assert {r["kind"] for r in na} == {"integration", "vat"}
@@ -425,6 +426,20 @@ def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipp
     assert vat["labels"]["en"].startswith("Area VAT ")
     assert rep["summary"]["total"] == sum(rep["summary"][s] for s in ("covered", "partial", "uncovered", "not_analysed"))
     assert all(q["requirement_id"] not in {r["id"] for r in na} for q in rep["component_requests"])
+
+
+@pytest.mark.parametrize("country", ["SA", "AE", "EG"])
+def test_a_registered_company_without_its_vat_number_is_closed_for_production(country):
+    """WEB-062: the owner gives the number, so it is a row for a person and never a component request."""
+    b = area_bp()
+    b["compliance"] = {"country": country, "vat": {"registered": True}}
+    rep = analyse(b, [], "production")
+    [row] = [r for r in rep["requirements"] if r["ref"] == "vat.number"]
+    assert (row["id"], row["status"], row["evidence"]) == ("vat:vat.number", "not_analysed", [{"kind": "blueprint", "id": "/company/vatNumber"}])
+    assert row["reasons"][0]["code"] == "vat_number_missing" and rep["summary"]["blocks_production"] is True
+    assert "vat:vat.number" not in {q["requirement_id"] for q in rep["component_requests"]}
+    for change in ({"company": {**b.get("company", {}), "vatNumber": "300000000000003"}}, {"compliance": {"country": country, "vat": {"registered": False}}}):
+        assert "vat.number" not in [r["ref"] for r in analyse({**b, **change}, [])["requirements"]]
 
 
 def test_q340_blocks_production_false_when_all_covered():

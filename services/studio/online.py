@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 
 from . import _paths as P
 from . import online_practice, pace, stand_in_ai
-from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
+from .apphost import LABELS, OWNER, SUBJECT, VAT_NUMBER, DiscoveryRuntime, SessionExpired, _Approvals
 from .decide import refused_on_face
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
@@ -362,7 +362,8 @@ class Space(DiscoveryRuntime):
             if self.talk.open(session):
                 return ["confirm"]
             if self.talk.can_finish(session):
-                return ["usual"]
+                asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
+                return [*(["no_number"] if asks_number else []), "usual"]
         draft = self.draft(self.principal)
         if draft["status"] != "draft":
             return []
@@ -511,7 +512,8 @@ class Space(DiscoveryRuntime):
 
     def _decision(self, p, body: dict) -> tuple:
         draft = self.draft(p)
-        if draft["status"] == "draft" and self.decided(draft):  # now or before a restart, so the same press sent twice reads this too
+        # Now or before a restart, so the same press sent twice reads this too. A page that shows another plan hears that the plan changed.
+        if draft["status"] == "draft" and body.get("seenBlueprintDigest") == content_digest(draft["blueprint"]) and self.decided(draft):
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
         if status == 200 and draft["status"] == "draft":

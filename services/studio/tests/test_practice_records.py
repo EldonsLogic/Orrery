@@ -26,9 +26,9 @@ def company_records(bp, month, released=()):
     return records.company_records(bp, month, released, approved_digest=digest_of(bp))
 
 
-def changed(answers, country="ae", currency="AED", inside=False, **company):
+def changed(answers, country="ae", currency="AED", inside=False, number=True, **company):
     """A plan of the interview with these answers. Unlike `plan`, any answer may be given."""
-    if country == "sa" and company.get("vat_registered"):
+    if country == "sa" and company.get("vat_registered") and number:
         company["vat_number"] = "300000000000003"
     base = instantiate(TEMPLATE, {"name_en": "Al Noor Trading", "name_ar": "النور للتجارة", "country": country, "currency": currency, **company},
                        now="2026-12-24T00:00:00Z")
@@ -46,6 +46,7 @@ def many():
     yield "all parts off", changed({q: False for q in (*PARTS_OFF, "q_credit_limits", "q_reorder_levels")})
     yield "low limits", changed({"q_sales_order_threshold": "500", "q_po_threshold": "900", "q_discount_threshold": "0", "q_sales_approver": "owner"})
     yield "other terms", changed({"q_customer_terms": 0, "q_supplier_terms": 90, "q_default_unit": "kg"}, languages=["en", "ar"])
+    yield "no VAT number", changed({}, "sa", "SAR", number=False, vat_registered=True)
     yield "three decimals", changed({}, "ae", "KWD")
 
 

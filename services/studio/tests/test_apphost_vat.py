@@ -313,7 +313,7 @@ def test_not_registered_at_the_question_about_e_invoicing_waits_for_a_yes(host, 
     rest(host, locale)
     plan = draft(host)[1]["blueprint"]
     assert says_tax_invoice(host) is plan["compliance"]["vat"]["registered"] is (answer == "no")
-    assert (plan["compliance"]["eInvoicing"]["mode"] == "none") is (answer == "yes")
+    assert plan["compliance"]["eInvoicing"]["mode"] == "none"  # with the Yes too: no number was given
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -353,9 +353,8 @@ def test_at_no_other_question_is_a_confirmed_yes_replaced_at_once(plain_host):  
 def test_not_registered_elsewhere_after_an_open_answer_asks_the_vat_question(plain_host):  # noqa: F811
     """It is an answer at the VAT question and at the one for the number only. Nothing was confirmed, so the question comes back."""
     up_to_vat(plain_host)
-    for text in ("I don't know",) * 5:
-        say(plain_host, text)
-    assert session(plain_host).current == "q_einvoice_environment"
+    while session(plain_host).current != "q_einvoice_environment":
+        say(plain_host, "I don't know")
     reply = say(plain_host, "we are not registered")
     assert W["en"]["vat_again"] in reply and "31/35" in reply and W["en"]["vat_no"] not in reply
     assert W["en"]["vat_no"] in say(plain_host, "we are not registered")

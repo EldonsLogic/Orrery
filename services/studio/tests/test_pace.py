@@ -335,6 +335,10 @@ def test_the_wait_for_a_turn_ends_before_the_page_gives_up():
     assert pace.TURNS >= 10 and pace.TURNS + 10 < pace.MESSAGES_AT_ONCE  # ten judges who approve and ten who wait for the AI
 
 
+def test_the_share_of_one_address_holds_a_room_of_ten_and_leaves_places_for_judges_elsewhere():
+    assert 10 <= pace.TURNS_ADDRESS < pace.TURNS
+
+
 def test_one_address_has_its_share_of_the_line_and_no_more(monkeypatch):
     monkeypatch.setattr(pace, "TURNS", 3)
     monkeypatch.setattr(pace, "TURNS_ADDRESS", 2)

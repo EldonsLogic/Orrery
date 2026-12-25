@@ -45,4 +45,4 @@ Unknown. No AI call; the load runs talk to a stand-in.
 The real host. Typed questions to the real AI.
 
 ## Next step
-WEB-062: the review of the whole difference of #1093 since 7a97d13c7, then the demo branch takes it. The page's own line for `"making": true` is part of #1083.
+WEB-062: the review at 629973544 passed (RULES 42 PASS; its one Low, a test that failed when run alone, is fixed). #1091 is merged into this branch at 55a82db4: the check of a plan has one name, `plan_errors`, and reads the whole plan in a decision. The page's own line for `"making": true` is part of #1083, so both go to the host together.

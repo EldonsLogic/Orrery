@@ -135,8 +135,11 @@ def _passed_over(text: str) -> bool:
 
 
 def _other_amount(text: str, value: float) -> bool:
-    """The text has an amount in words, or one that is not read, beside the only `value` in digits: "over 50k 2 signatures"."""
-    return any(not p.typed and (p.value is None or p.value >= 100) and p.value != value for p in read(text)[1])
+    """The text has an amount in words, or one that is not read, beside the only `value` in digits: "over 50k 2 signatures".
+    A percent says itself what it is: "10% for orders above 50k"."""
+    copy, found = read(text)
+    return (any(not p.typed and (p.value is None or p.value >= 100) and p.value != value for p in found)
+            and not any(p.value == value and PERCENT_AFTER.match(copy, p.to) for p in found))
 
 
 def below_zero(text: str) -> set:

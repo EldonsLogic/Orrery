@@ -76,7 +76,8 @@ def test_a_typed_answer_with_one_number_in_digits_is_still_the_answer():
         assert parse_deterministic(q, "Any order above 75,000 needs my approval, I'm the owner.") == {q.id: 75000}
         assert parse_deterministic(q, "in one run above 50,000") == {q.id: 50000}
     assert parse_deterministic(PERCENT, "خصم 10 ب المية") == {PERCENT.id: 10} and not stated(LIMIT, "خصم 10 ب المية")
-    assert parse_deterministic(BRANCHES, "50k a month from 3 branches") == {"branches": 3}  # only a limit is an amount
+    assert parse_deterministic(PERCENT, "10% for orders above 50k") == {PERCENT.id: 10} and parse_deterministic(PERCENT, "over 50k 2 managers") is None
+    assert parse_deterministic(BRANCHES, "3 branches, 50k each") == {"branches": 3}  # only a limit is an amount
 
 
 def test_the_other_questions_do_not_take_a_part_either():

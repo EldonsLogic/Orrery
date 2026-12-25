@@ -47,12 +47,13 @@ def _iso(v: str) -> str:
 
 def _parse(row, customers):
     """Return (id, customer, due date, amount, currency, state) or None when any field is not exactly as expected.
-    Reads the generated Tool API row: `id`, `customer`, `due_date`, `outstanding_amount` {currency, value}, `state`."""
+    Reads the generated Tool API row: `id`, `customer`, `due_date`, `outstanding_amount` {currency, value}, `state`.
+    `customers` None means they were not fetched yet."""
     try:
         name, cust, due, out, state = row["id"], row["customer"], row["due_date"], row["outstanding_amount"], row["state"]
         amt, cur = out["value"], out["currency"]
         ok = (isinstance(name, str) and _ID.fullmatch(name) and isinstance(cust, str) and _ID.fullmatch(cust)
-              and cust in customers
+              and (customers is None or cust in customers)
               and isinstance(due, str) and _DATE.fullmatch(due) and isinstance(amt, str) and _AMOUNT.fullmatch(amt)
               and isinstance(cur, str) and _CURRENCY.fullmatch(cur) and isinstance(state, str))
         return (name, cust, date.fromisoformat(due), Decimal(amt), cur, state) if ok else None
@@ -74,6 +75,29 @@ def _record(meter, grant, delta):
 
 def _safe_name(row) -> str:
     return sanitise_text(str(row.get("id", "")), 64)[0] if isinstance(row, dict) else ""
+
+
+def pick(rows, rules: dict, today: date, last_reminded: dict, customers=None) -> tuple:
+    """(what is due for a reminder, oldest first; what is not, each with its reason)."""
+    picked, skipped = [], []
+    for row in rows:
+        p = _parse(row, customers) if isinstance(row, dict) else None
+        if p is None:
+            skipped.append((_safe_name(row), "malformed"))
+            continue
+        name, cust, due, amount, cur, state = p
+        days = (today - due).days
+        last = last_reminded.get(name)
+        if state != "submitted" or amount <= 0:
+            skipped.append((name, "not_open"))
+        elif days < rules["min_days_overdue"]:
+            skipped.append((name, "not_overdue_enough"))
+        elif isinstance(last, date) and (today - last).days < rules["cooldown_days"]:
+            skipped.append((name, "cooldown"))
+        else:
+            picked.append((due, name, cust, amount, cur, days))
+    picked.sort(key=lambda x: (x[0], x[1]))
+    return picked, skipped
 
 
 def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_defs: dict, current_version, now,
@@ -98,24 +122,7 @@ def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_def
     rows = list(invoices)
     capped = len(rows) > row_limit
     rows = rows[:row_limit]
-    picked, skipped = [], []
-    for row in rows:
-        p = _parse(row, customers) if isinstance(row, dict) else None
-        if p is None:
-            skipped.append((_safe_name(row), "malformed"))
-            continue
-        name, cust, due, amount, cur, state = p
-        days = (today - due).days
-        last = last_reminded.get(name)
-        if state != "submitted" or amount <= 0:
-            skipped.append((name, "not_open"))
-        elif days < rules["min_days_overdue"]:
-            skipped.append((name, "not_overdue_enough"))
-        elif isinstance(last, date) and (today - last).days < rules["cooldown_days"]:
-            skipped.append((name, "cooldown"))
-        else:
-            picked.append((due, name, cust, amount, cur, days))
-    picked.sort(key=lambda x: (x[0], x[1]))
+    picked, skipped = pick(rows, rules, today, last_reminded, customers)
     if len(picked) > limit:
         capped, picked = True, picked[:limit]
     drafts, cat, stopped = [], load_catalog(), None

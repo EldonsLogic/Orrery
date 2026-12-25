@@ -88,4 +88,4 @@ def misspelt(word: str) -> bool:
     near = cuts((word,))
     if word not in _NO_SCALES and not _NEAR_SCALES.isdisjoint(near):
         return True
-    return len(word) > 4 and word not in ORDINARY and not ORDINAL.fullmatch(word) and not _NEAR_TENS.isdisjoint(near)
+    return word not in ORDINARY and not ORDINAL.fullmatch(word) and not _NEAR_TENS.isdisjoint(near)

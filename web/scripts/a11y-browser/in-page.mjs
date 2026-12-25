@@ -91,10 +91,15 @@ export function install() {
     /** What screen this is: is there a main area with text, and is it the not-found or the error screen. */
     screen() {
       const main = document.querySelector('main');
+      const marked = [...document.querySelectorAll('[data-page-state]')].map((el) => el.dataset.pageState);
+      // The app's loading mark and its skeletons count as loading without a mark of their own.
+      // Inside [data-specimen] (the component preview) a spinner is what the page shows, not a sign that it is loading.
+      if ([...(main?.querySelectorAll('[data-loading="true"], [aria-busy="true"]') ?? [])].some((el) => !el.closest('[data-specimen]'))) marked.push('loading');
       return {
         main: Boolean(main),
         text: main?.innerText.trim().length ?? 0,
-        screen: document.querySelector('[data-page-state]')?.dataset.pageState ?? null,
+        screen: ['error', 'signed-out', 'not-found', 'loading'].find((state) => marked.includes(state)) ?? null,
+        path: location.pathname,
       };
     },
     /** True when something in the main area takes focus. */

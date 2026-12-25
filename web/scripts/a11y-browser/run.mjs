@@ -3,7 +3,7 @@
 // --jobs N splits the visits into N parts that run at the same time (the Web check uses 4).
 // --all visits every marketing page; without it one article of each kind stands for the rest.
 // Needs a build first (`pnpm -C web build`, `node web/scripts/a11y-browser/build-demo.mjs` and `node web/public/scripts/copy-tokens.mjs`) and Chrome (or CHROME_PATH).
-// One page is open at a time. It first proves on a broken page that each check can fail. Exit code 1 on any finding.
+// One page is open at a time. It first proves on broken pages that its checks can fail. Exit code 1 on any finding.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative, sep } from 'node:path';
@@ -12,9 +12,9 @@ import { launch, openPage, serve, staticHandler } from './cdp.mjs';
 import { axe, keyboard, openers, reflow, screen } from './checks.mjs';
 import { control } from './control.mjs';
 import { dialog, FLOWS } from './flows.mjs';
-import { OPEN } from './open.mjs';
+import { NOT_CHECKED, OPEN } from './open.mjs';
 import { part, runParts } from './parts.mjs';
-import { languageFindings, missingPages, staleEntries } from './verdict.mjs';
+import { languageFindings, missingPages, notCheckedFindings, staleEntries } from './verdict.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
 const axeSource = readFileSync(createRequire(join(web, 'package.json')).resolve('axe-core/axe.min.js'), 'utf8');
@@ -47,7 +47,8 @@ function appRoutes() {
     .map((f) => {
       const segments = relative(root, join(root, f, '..')).split(sep).filter((s) => s && !s.startsWith('('));
       // These pages are "not found", or blank, unless the build has the demo and preview switches on.
-      return { segments, route: `/${segments.join('/')}`, demo: /onlineDemo\(\)|LoginPreview/.test(readFileSync(join(root, f), 'utf8')) };
+      const source = readFileSync(join(root, f), 'utf8');
+      return { segments, route: `/${segments.join('/')}`, demo: /if \(!onlineDemo\(\)\) notFound\(\)|LoginPreview/.test(source) };
     })
     .sort((a, b) => a.segments.filter((s) => s.startsWith('[')).length - b.segments.filter((s) => s.startsWith('[')).length);
   const routeOf = (path) => {
@@ -63,10 +64,13 @@ const TARGETS = {
     const { routes, routeOf } = appRoutes();
     const built = exportedPages('app', routeOf);
     const demo = exportedPages('app', routeOf, 'out-demo');
-    const pages = routes.filter((r) => !r.demo).flatMap((r) => built.get(r.route) ?? []);
-    const demoPages = routes.filter((r) => r.demo).flatMap((r) => demo.get(r.route) ?? []);
-    if (built.has('/404')) pages.push(built.get('/404'));
-    missingPages('app', pages, routes.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route));
+    // The root only sends the visitor to /preview/, which is visited as itself.
+    const own = routes.filter((r) => r.route !== '/');
+    const pages = own.filter((r) => !r.demo).flatMap((r) => built.get(r.route) ?? []);
+    const demoPages = own.filter((r) => r.demo).flatMap((r) => demo.get(r.route) ?? []);
+    if (built.has('/404/')) pages.push(built.get('/404/'));
+    const missing = own.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route);
+    missingPages('app', pages, built.has('/404/') ? missing : [...missing, '/404/']);
     const server = await serve(staticHandler(join(web, 'app/out')));
     const demoServer = await serve(staticHandler(join(web, 'app/out-demo')));
     const visits = LOCALES.flatMap((locale) => {
@@ -124,7 +128,8 @@ const TARGETS = {
 
 async function visit(browser, origin, v, undecided) {
   const found = [];
-  const expectNotFound = /\/404\/$/.test(v.path);
+  let shown = true; // false once any load was not the page asked for, with its real content
+  const expect = { expectNotFound: /\/404\/$/.test(v.path), expectPath: v.submit ? undefined : new URL(v.path, origin).pathname };
   const on = async (viewport, scheme, label, checks) => {
     const page = await openPage(browser, { ...viewport, scheme, storage: v.storage });
     try {
@@ -137,7 +142,9 @@ async function visit(browser, origin, v, undecided) {
       const direction = await page.evaluate('({ lang: document.documentElement.lang, dir: document.documentElement.dir })');
       found.push(...languageFindings(direction, v.locale));
       // Before anything else: is this the page that was asked for?
-      found.push(...(await screen(page, { expectNotFound })).map((f) => `[${label}] ${f}`));
+      const wrong = await screen(page, expect);
+      shown &&= wrong.length === 0;
+      found.push(...wrong.map((f) => `[${label}] ${f}`));
       for (const check of checks) found.push(...(await check(page)).map((f) => `[${label}] ${f}`));
       found.push(...page.thrown.map((error) => `[${label}] crashed: ${error}`));
     } finally {
@@ -146,13 +153,24 @@ async function visit(browser, origin, v, undecided) {
   };
   if (v.flow) {
     await on(DESKTOP, 'light', 'dialog', [(p) => axe(p, axeSource).then(() => dialog(p, v.flow))]);
-    return found;
+    return { found, shown };
   }
   await on(DESKTOP, 'light', 'light', [(p) => axe(p, axeSource, undecided), (p) => keyboard(p, v), openers]);
   await on(DESKTOP, 'dark', 'dark', [(p) => axe(p, axeSource, undecided)]);
   await on(ZOOMED, 'light', '320px', [reflow, (p) => keyboard(p, v), openers]);
   if (v.rail) await on(RAIL, 'light', 'rail', [(p) => keyboard(p, v)]);
-  return [...new Set(found)];
+  return { found: [...new Set(found)], shown };
+}
+
+/** What the screen check alone says of a page that is listed as not checked. */
+async function look(browser, origin, v) {
+  const page = await openPage(browser, { ...DESKTOP, scheme: 'light', storage: v.storage });
+  try {
+    await page.goto(origin + v.path);
+    return await screen(page, { expectPath: new URL(v.path, origin).pathname });
+  } finally {
+    await page.close();
+  }
 }
 
 const args = process.argv.slice(2);
@@ -174,22 +192,38 @@ const browser = await launch();
 let failures = 0;
 let known = 0;
 let pages = 0;
+let skipped = 0; // listed as not checked
+let unshown = 0;
 let unsure = 0;
 try {
   console.log(`Accessibility browser pass (QA-014), ${browser.version}`);
   await control(browser, axeSource);
-  console.log('Control: every check fails on the broken page.');
+  console.log('Control: the broken pages were reported, the sound ones were not.');
   for (const name of names) {
     const { server, visits } = await TARGETS[name]();
     try {
       for (const v of part(visits, k, n)) {
         const address = `${name} ${v.locale} ${v.path.replace(/\/(pay|unsubscribe|accept)\/[\w.-]{20,}/, '/$1/<link>')}${v.submit ? ' (sent)' : ''}${v.flow ? ` (${v.flow.name})` : ''}${v.demo ? ' (demo build)' : ''}`;
         if (only && !only.test(address)) continue;
-        pages += 1;
-        const found = await visit(browser, v.origin ?? server.origin, v, (count) => (unsure += count)).catch((error) => [`the check itself failed: ${error.message}`]);
-        const mine = found.filter((f) => !OPEN.some((o) => o.address.test(address) && o.finding.test(f)));
-        known += found.length - mine.length;
-        mine.push(...staleEntries(OPEN, address, found));
+        const target = v.origin ?? server.origin;
+        const failed = (error) => [`the check itself failed: ${error.message}`];
+        const entry = NOT_CHECKED.find((o) => o.address.test(address));
+        let mine;
+        if (entry) {
+          mine = notCheckedFindings(await look(browser, target, v).catch(failed));
+          if (!mine.length) {
+            skipped += 1;
+            console.log(`NOT checked: ${address}: ${entry.why}`);
+          } else unshown += 1;
+        } else {
+          const { found, shown } = await visit(browser, target, v, (count) => (unsure += count)).catch((error) => ({ found: failed(error), shown: false }));
+          if (shown) pages += 1;
+          else unshown += 1;
+          const listed = found.filter((f) => OPEN.some((o) => o.address.test(address) && o.finding.test(f)));
+          if (listed.length) console.log(`\nlisted as open: ${address}\n  ${listed.join('\n  ')}`);
+          known += listed.length;
+          mine = [...found.filter((f) => !listed.includes(f)), ...staleEntries(OPEN, address, found)];
+        }
         failures += mine.length;
         if (mine.length) console.log(`\n${address}\n  ${mine.join('\n  ')}`);
       }
@@ -200,6 +234,7 @@ try {
 } finally {
   await browser.close();
 }
-console.log(`\n${pages} pages checked, ${failures} findings, ${known} listed as open in open.mjs.`);
+console.log(`\n${pages} pages showed their content and were checked, ${failures} findings, ${known} lines listed as open in open.mjs.`);
+console.log(`${skipped} pages listed as NOT checked, ${unshown} did not show their content.`);
 console.log(`axe could not decide ${unsure} elements (text over pictures or gradients, mostly); a person looks at those.`);
-process.exitCode = failures || !pages ? 1 : 0;
+process.exitCode = failures || unshown || !(pages + skipped) ? 1 : 0;

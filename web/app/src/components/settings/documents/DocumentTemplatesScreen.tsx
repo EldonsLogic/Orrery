@@ -166,7 +166,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
           ) : null}
           <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
           {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
-          {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
+          {loaded === 'failed' ? <Alert tone="danger"><span hidden data-page-state="error" />{t('loadFailed')}</Alert> : null}
           <div className={styles.actions}>
             <Button onClick={() => void ctrl.save()} loading={status === 'saving'} disabled={!editable || !ctrl.valid()}>
               {status === 'saving' ? t('saving') : t('save')}

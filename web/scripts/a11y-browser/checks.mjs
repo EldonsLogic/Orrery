@@ -97,9 +97,10 @@ export async function openers(page) {
 
 export async function screen(page, expect) {
   await page.evaluate(INSTALL);
-  // A slow machine can be quiet before the client has drawn the page: "empty" is judged only after five more seconds.
+  // A slow machine can be quiet before the client has drawn the page: "empty" and "loading" are judged only after five more seconds.
   let seen = await page.evaluate('qa014.screen()');
-  for (let waited = 0; waited < 5000 && !seen.screen && !(seen.main && seen.text) && !page.thrown.length; waited += 200) {
+  const unsettled = () => seen.screen === 'loading' || (!seen.screen && !(seen.main && seen.text));
+  for (let waited = 0; waited < 5000 && unsettled() && !page.thrown.length; waited += 200) {
     await sleep(200);
     seen = await page.evaluate('qa014.screen()');
   }

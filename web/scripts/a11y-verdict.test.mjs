@@ -1,7 +1,7 @@
 // QA-014: the ways the browser pass must not be green. One test for each.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { languageFindings, missingPages, screenFindings, staleEntries } from './a11y-browser/verdict.mjs';
+import { languageFindings, missingPages, notCheckedFindings, screenFindings, staleEntries } from './a11y-browser/verdict.mjs';
 
 const good = { main: true, text: 40, screen: null, thrown: [] };
 
@@ -12,7 +12,7 @@ test('an empty page is a finding', () => {
 });
 test('a page that threw, or shows the error screen, is a finding', () => {
   assert.match(screenFindings({ ...good, thrown: ['TypeError: x is undefined'] })[0], /crashed: TypeError/);
-  assert.match(screenFindings({ ...good, screen: 'error' })[0], /crashed: it shows the error screen/);
+  assert.match(screenFindings({ ...good, screen: 'error' })[0], /^error screen:/);
 });
 test('a "not found" page is a finding, except where it is the page asked for', () => {
   assert.match(screenFindings({ ...good, screen: 'not-found' })[0], /not found/);
@@ -33,4 +33,16 @@ test('a page in another language or direction than asked for is a finding', () =
   assert.deepEqual(languageFindings({ lang: 'ar', dir: 'rtl' }, 'ar'), []);
   assert.match(languageFindings({ lang: 'ar', dir: 'ltr' }, 'ar')[0], /language/);
   assert.match(languageFindings({ lang: '', dir: '' }, 'en')[0], /language/);
+});
+test('a page that is loading, signed out, or sent elsewhere is a finding', () => {
+  assert.match(screenFindings({ ...good, screen: 'loading' })[0], /^loading:/);
+  assert.match(screenFindings({ ...good, screen: 'signed-out' })[0], /^signed out:/);
+  assert.match(screenFindings({ ...good, path: '/demo/' }, { expectPath: '/practice/' })[0], /^redirected: asked for \/practice\//);
+  assert.deepEqual(screenFindings({ ...good, path: '/practice/' }, { expectPath: '/practice/' }), []);
+});
+test('a page listed as not checked must still just show its error screen', () => {
+  assert.deepEqual(notCheckedFindings(screenFindings({ ...good, screen: 'error' })), []);
+  assert.match(notCheckedFindings([])[0], /shows content.*remove the entry/);
+  assert.match(notCheckedFindings(screenFindings({ ...good, screen: 'not-found' }))[0], /remove the entry/);
+  assert.match(notCheckedFindings(screenFindings({ ...good, screen: 'error', thrown: ['TypeError'] }))[0], /remove the entry/);
 });

@@ -12,7 +12,14 @@ import styles from './Practice.module.css';
 export function PracticeStates({ answer, retry }: { answer: Exclude<PracticeAnswer, { kind: 'ready' }> | null; retry: () => void }) {
   const t = useTranslations('practice');
   const locale = useLocale();
-  if (!answer || answer.kind === 'signedOut') return <LoadingMark label={t('loading')} />;
+  if (!answer || answer.kind === 'signedOut') {
+    return (
+      <>
+        <span hidden data-page-state={answer ? 'signed-out' : 'loading'} />
+        <LoadingMark label={t('loading')} />
+      </>
+    );
+  }
   if (answer.kind === 'notApproved') {
     return (
       <Alert tone="info" title={t('notApproved.text')}>
@@ -30,6 +37,7 @@ export function PracticeStates({ answer, retry }: { answer: Exclude<PracticeAnsw
   if (answer.kind === 'refused') {
     return (
       <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}>
+        <span hidden data-page-state="error" />
         <p>{inLocale(answer.message, locale)}</p>
         {answer.again ? again : (
           <Link href="/chat/" className={styles.link}>
@@ -41,6 +49,7 @@ export function PracticeStates({ answer, retry }: { answer: Exclude<PracticeAnsw
   }
   return (
     <Alert tone="danger" title={t('error.title')}>
+      <span hidden data-page-state="error" />
       <p>{t('error.text')}</p>
       {again}
     </Alert>

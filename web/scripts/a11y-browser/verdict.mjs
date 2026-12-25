@@ -1,13 +1,26 @@
 // QA-014: the judgements of the pass that need no browser.
 
-/** A screen that was not the page asked for must never count as "0 findings". `state` is what qa014.screen() saw. */
-export function screenFindings({ main, text, screen, thrown }, { expectNotFound = false } = {}) {
+/**
+ * A screen that was not the page asked for, with its real content, must never count as "0 findings": blank, not found,
+ * crashed, loading, did not load, signed out, or somewhere else. `screen` is the state the page marked itself with.
+ */
+export function screenFindings({ main, text, screen, path, thrown }, { expectNotFound = false, expectPath } = {}) {
   const found = thrown.map((error) => `crashed: ${error}`);
-  if (screen === 'error') found.push('crashed: it shows the error screen');
+  if (screen === 'error') found.push('error screen: it crashed or did not load, so the page was not checked');
+  if (screen === 'loading') found.push('loading: it is still loading, so the page was not checked');
+  if (screen === 'signed-out') found.push('signed out: it shows the signed-out screen, so the page was not checked');
   if (screen === 'not-found' && !expectNotFound) found.push('not found: it shows the "page not found" screen, so the page was not checked');
+  if (expectPath && path && path !== expectPath) found.push(`redirected: asked for ${expectPath}, ended on ${path}`);
   if (!main) found.push('empty page: there is no main area');
   else if (!text) found.push('empty page: the main area has no text');
   return found;
+}
+
+/** A page listed as not checked must still show exactly the error screen it was listed for. */
+export function notCheckedFindings(found) {
+  return found.length === 1 && found[0].startsWith('error screen:')
+    ? []
+    : [`listed as not checked in open.mjs, but it no longer just shows its error screen (${found.join('; ') || 'it shows content'}): remove the entry`];
 }
 
 /** A target that lost its pages must not pass by having nothing to look at. */

@@ -27,12 +27,24 @@ const TRAP = `<!doctype html><html lang="en"><head><title>trap</title></head><bo
 
 // Pages that are not the page asked for, and pages that must stay quiet.
 const page = (main, script = '') => `<!doctype html><html lang="en"><head><title>x</title></head><body>${main}<script>${script}</script></body></html>`;
+/** One page for each kind that must NOT count as checked, with what the screen check has to say about it. */
+const marked = (state) => page(`<main><h1>Title</h1><span hidden data-page-state="${state}"></span><p>text</p></main>`);
+export const NOT_A_PAGE = [
+  ['blank', page('<main></main>'), /^empty page: the main area has no text/],
+  ['no main area', page('<p>text</p>'), /^empty page: there is no main area/],
+  ['not found', marked('not-found'), /^not found:/],
+  ['crashed, uncaught', page('<main><p>text</p></main>', 'throw new TypeError("control")'), /^crashed: TypeError/],
+  ['crashed, caught by the app', marked('error'), /^error screen:/],
+  ['loading', page('<main><h1>Title</h1><span role="status" data-loading="true">Loading</span></main>'), /^loading:/],
+  ['did not load', page('<main><h1>Title</h1><div role="alert"><span hidden data-page-state="error"></span>It did not load.</div></main>'), /^error screen:/],
+  ['signed out', marked('signed-out'), /^signed out:/],
+  ['sent elsewhere', page('<main><p>another page</p></main>', 'history.replaceState(null, "", "/elsewhere")'), /^redirected:/],
+];
+
 const PAGES = {
-  '/empty': page('<main></main>'),
+  ...Object.fromEntries(NOT_A_PAGE.map(([, html], i) => [`/not-a-page-${i}`, html])),
   // Drawn late, as on a slow runner: not empty.
   '/late': page('<main></main>', 'setTimeout(() => (document.querySelector("main").textContent = "text"), 1500)'),
-  '/crashed': page('<main><p>text</p></main>', 'throw new TypeError("control")'),
-  '/gone': page('<main><span hidden data-page-state="not-found"></span><p>Page not found</p></main>'),
   '/sheet': page('<main><iframe sandbox="" title="sheet" srcdoc="<p>a document</p>"></iframe><button>after</button></main>'),
   '/date': page('<main><label>Date <input type="date"></label><button>after</button></main>'),
   '/nothing-in-main': page('<header><a href="#main">skip</a><a href="#x">menu</a></header><main id="main" tabindex="-1"><p>No access.</p></main><a href="#y">footer</a>'),
@@ -43,9 +55,6 @@ const WANTED = [
   [/positive tabindex/, 'tab order'],
   [/Tab goes back up/, 'going back up'],
   [/Enter does not open/, 'opener that does nothing'],
-  [/empty page/, 'empty page'],
-  [/crashed: TypeError/, 'crashed page'],
-  [/not found/, '"not found" page'],
   [/dialog: control: it does not open/, 'confirm dialog'],
   [/focus not visible/, 'visible focus'],
   [/focus obscured/, 'obscured focus'],
@@ -67,15 +76,22 @@ export async function control(browser, axeSource) {
   try {
     for (const [path, checks] of [
       ['/', [(p) => axe(p, axeSource), (p) => keyboard(p, { skipLink: true }), openers, reflow, (p) => dialog(p, NO_DIALOG)]],
-      ['/empty', [screen]],
-      ['/crashed', [screen]],
-      ['/gone', [screen]],
       ['/trap', [(p) => keyboard(p, { skipLink: false })]],
     ]) {
       const page = await openPage(browser, { width: 320, height: 640, scheme: 'light' });
       try {
         await page.goto(server.origin + path);
         for (const check of checks) found.push(...(await check(page)));
+      } finally {
+        await page.close();
+      }
+    }
+    for (const [i, [name, , says]] of NOT_A_PAGE.entries()) {
+      const page = await openPage(browser, { width: 1280, height: 800, scheme: 'light' });
+      try {
+        await page.goto(`${server.origin}/not-a-page-${i}`);
+        const said = await screen(page, { expectPath: `/not-a-page-${i}` });
+        if (!said.some((f) => says.test(f))) throw new Error(`Control failed: a page that is "${name}" counted as checked (${said.join('; ') || 'no finding'}).`);
       } finally {
         await page.close();
       }

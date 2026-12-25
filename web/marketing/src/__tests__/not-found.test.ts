@@ -28,12 +28,16 @@ describe('page not found (QA-014)', () => {
     expect(ROUTED_PAGES.map((p) => p.path)).not.toContain('404');
   });
 
-  it('the host answers status 404 after looking for the file: Arabic under /ar/, English elsewhere', () => {
-    expect(vercel.routes).toEqual([
-      { handle: 'filesystem' },
-      { src: '/ar(/.*)?', dest: '/ar/404/index.html', status: 404 },
-      { src: '/.*', dest: '/en/404/index.html', status: 404 },
-    ]);
+  it('vercel.json has no routes beside headers: the host would send the pages without the security policy', () => {
+    expect(vercel.headers[0].headers[0].key).toBe('Content-Security-Policy');
+    expect(vercel).not.toHaveProperty('routes');
+  });
+
+  it('the English page, which the host serves for every unknown address, leads to the Arabic one', async () => {
+    const en = renderToString(createElement('div', null, await Page({ params: Promise.resolve({ locale: 'en' }) })));
+    expect(en).toMatch(/<p lang="ar" dir="rtl"><a href="\/ar\/404\/">/);
+    const ar = renderToString(createElement('div', null, await Page({ params: Promise.resolve({ locale: 'ar' }) })));
+    expect(ar).not.toContain('href="/ar/404/"');
   });
 
   it('the build puts the English one at 404.html before the export is checked', () => {

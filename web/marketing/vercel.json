@@ -7,11 +7,6 @@
   "git": {
     "deploymentEnabled": true
   },
-  "routes": [
-    { "handle": "filesystem" },
-    { "src": "/ar(/.*)?", "dest": "/ar/404/index.html", "status": 404 },
-    { "src": "/.*", "dest": "/en/404/index.html", "status": 404 }
-  ],
   "headers": [
     {
       "source": "/(.*)",

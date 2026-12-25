@@ -12,7 +12,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `${getT(locale, 'notFound')('title')} | Seshna`, robots: { index: false } };
 }
 
-// Served with status 404 for an address that does not exist (vercel.json), and copied to 404.html (scripts/copy-404.mjs).
+// The English one is copied to 404.html (scripts/copy-404.mjs), which the host serves with status 404 by itself.
 export default async function Page({ params }: Props) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
@@ -26,6 +26,8 @@ export default async function Page({ params }: Props) {
             <h1 className="s-h1">{t('title')}</h1>
             <p className="s-lede">{t('body')}</p>
             <p><a href={pathFor(locale)}>{t('home')}</a></p>
+            {/* The host serves the English page for every unknown address: this is the way to the Arabic one. */}
+            {locale === 'en' && <p lang="ar" dir="rtl"><a href="/ar/404/">{getT('ar', 'notFound')('title')}</a></p>}
           </div>
         </div>
       </section>

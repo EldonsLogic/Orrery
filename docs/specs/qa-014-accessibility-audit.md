@@ -35,28 +35,29 @@ Only what a person must do:
 3. A native reader looks at the Arabic on screen (shaping, line height, clipping of glyphs) and reads the Arabic flow diagram name (A-10).
 
 ## Real-browser pass (2026-12-25)
-`web/scripts/a11y-browser/run.mjs` drives an installed Chrome over the DevTools protocol (no new dependency) over the exported `web/app` and `web/marketing` and the rendered `web/public` pages. Run by hand on Google Chrome 159.0.8154.113 (macOS, headless); the Web check runs it on every pull request with the hosted runner's Chrome. Before the pages, it proves on broken pages that these can turn red: colour contrast, positive tabindex, going back up the page, missing focus style, covered focus, mouse-only control, trap, skip link, Escape, a button that opens nothing, sideways scrolling, cut-off text, the import dialog, an empty page, a crashed page and a "not found" page; and that a date field and a page with nothing to focus in its main area stay quiet. The language check, a site or route without pages and a stale entry of `open.mjs` have unit tests (`web/scripts/a11y-verdict.test.mjs`).
+`web/scripts/a11y-browser/run.mjs` drives an installed Chrome over the DevTools protocol (no new dependency) over the exported `web/app` and `web/marketing` and the rendered `web/public` pages. Run by hand on Google Chrome 159.0.8154.113 (macOS, headless); the Web check runs it on every pull request with the hosted runner's Chrome. Before the pages, it proves on broken pages that these can turn red: colour contrast, positive tabindex, going back up the page, missing focus style, covered focus, mouse-only control, trap, skip link, Escape, a button that opens nothing, sideways scrolling, cut-off text and the import dialog; one page for each kind that must not count as checked (blank, no main area, not found, crashed, crashed and caught by the app, still loading, did not load, signed out, sent elsewhere); and that a date field and a page with nothing to focus in its main area stay quiet. The language check, a site or route without pages and a stale entry of `open.mjs` have unit tests (`web/scripts/a11y-verdict.test.mjs`).
 
 | Check | How |
 |---|---|
 | Keyboard reach, order, traps | Real Tab keys through every page: every control reached, no trap, no positive tabindex, Tab never goes back up the page, nothing that only a mouse can use |
 | Visible focus, not obscured | The control looks different with focus; part of it is on top (2.4.7, 2.4.11), at 1280 x 800 and 320 x 256 |
-| The page itself | It has a main area with text, throws no error, and shows neither the error nor the "page not found" screen (the 404 pages excepted) |
+| The page itself | It has a main area with text, throws no error, is the address asked for, and does not show an error, "page not found" (the 404 pages excepted), signed-out or loading screen. The app's screens say which they are (`data-page-state`); spinners count as loading, except on the component preview, which shows them as examples |
 | Skip link | Where a header or navigation comes before the content: first Tab stop, and using it moves into `#main` |
 | Dialogs, menus, drawer | Every button with `aria-expanded` opens with Enter, closes, and keeps or returns focus; the import confirm dialog keeps Tab inside, closes with Escape and gives focus back |
 | 320 px and 400 % zoom | Viewport 320 x 256 (1280 x 1024 at 400 %): no sideways page scrolling, nothing cut off, only tables scroll sideways |
 | axe in the browser | WCAG 2.0 to 2.2 A and AA rules, colour contrast and target size included, light and dark |
 
-Pages: one for each route of `web/app` (new routes are picked up from the page files). The demo pages and `/login/preview/` are "not found" or blank in a normal build, so they are taken from a second build with `NEXT_PUBLIC_DEMO_ONLINE=1` and `NEXT_PUBLIC_LOGIN_PREVIEW=1` (`build-demo.mjs`). The tablet rail is walked at 853 x 533 on home, the customer list and the accounting department. Every marketing page with `--all` (the run in the Web check takes one article of each kind), the addresses of both sitemaps confirmed as exported; `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). The hosted Linux runner draws a 15 px scrollbar inside the 320 px, which found A-30 and A-31.
+Pages: one for each route of `web/app` (new routes are picked up from the page files). The pages that are "not found" or blank in a normal build (the demo pages and `/login/preview/`) are taken from a second build with `NEXT_PUBLIC_DEMO_ONLINE=1` and `NEXT_PUBLIC_LOGIN_PREVIEW=1` (`build-demo.mjs`). The tablet rail is walked at 853 x 533 on home, the customer list and the accounting department. Every marketing page with `--all` (the run in the Web check takes one article of each kind), the addresses of both sitemaps confirmed as exported; The app's `/` only redirects to `/preview/` and is not visited by itself. `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). The hosted Linux runner draws a 15 px scrollbar inside the 320 px, which found A-30 and A-31.
 
-An earlier version of this pass reported "311 page visits, no finding" for all of these. That was wrong for 11 app pages (22 visits), which showed "page not found" or nothing and were not checked.
+Earlier versions of this pass counted pages it had not seen: first 11 app pages that showed "page not found" or nothing, then 6 that showed a "did not load" screen (the product's `/reports/` among them, visited in the wrong build). The count in the run's summary is now only of pages that showed their content.
 
 Not checked:
+- **`/demo/`, `/approvals/`, `/notifications/`, `/practice/` and `/records/` of the demo build, in both languages (10 pages).** They need the demo's server, which the pass does not have, and show only "did not load". The run names them; if one shows anything else, the run is red.
 - One record of each route: other record types, most new-record forms, orders with lines and Qatar payroll are not visited.
 - Pages are checked in the state they load in (fixture data); empty, error and denied states are covered by the jsdom axe run below, not by keyboard or reflow.
 - What axe cannot decide (mostly contrast of text over pictures or gradients, seen on home, chat, Blueprint and the marketing home): the run prints the number; a person looks at those.
 - The demo pages of pull requests that are not on main.
-- The Arabic 404 and the status 404 on the host (see Open).
+- The status 404 on the host (see Open).
 - `/design-system` (a static viewer of the design files).
 
 ### Findings of the pass
@@ -77,7 +78,7 @@ The first full run listed 1,952 lines (the same fault counted on each page, lang
 | A-32 | 2.2.2 | marketing home, approval pipeline | The animation looped with no pause | Fixed: plays once; still with reduced motion |
 | A-31 | 1.4.10 | inbox list | The message preview line was cut off at 320 px (seen on Linux) | Fixed: it wraps |
 | A-33 | 2.4.7, 2.4.11 | `shell/Shell.module.css`, tablet rail | At 853 x 533 focused and pointed-at links of the side navigation were below the screen | Fixed: the rail scrolls under 60rem high; its hover tooltips are off there |
-| A-34 | 3.1.1 | marketing 404 | The framework's own page: English only, no `lang`, no site around it | Fixed: `/en/404/` and `/ar/404/`, the English one also at `404.html`; status 404 on the host is to be proven (below) |
+| A-34 | 3.1.1 | marketing 404 | The framework's own page: English only, no `lang`, no site around it | Fixed: `/en/404/` and `/ar/404/`; the English one is also `404.html` and links to the Arabic one; status 404 on the host is to be proven (below) |
 
 Open:
 
@@ -86,10 +87,10 @@ Open:
 | Email builder at 320 px: the preview line of a block row is cut off | The style file is being changed by #1039; listed in `open.mjs` |
 | Demo "Files" at 400 % zoom: the sticky box that says why a row is marked covers focused row buttons (2.4.11) | `Samples.module.css` is being changed by #1068; listed in `open.mjs` |
 | Demo "Documents" at 320 px: the example invoice scrolls sideways in its own region | A document of fixed layout (the 1.4.10 exception); a person decides whether that stands; listed in `open.mjs` |
-| The `routes` of `web/marketing/vercel.json` (status 404, Arabic under `/ar/`) | Cannot be run here. Before merge, `curl -i` on a preview deploy: `/`, `/en/` and `/en/platform/` answer 200; `/ar/nothing` answers 404 with the Arabic page; `/nothing` answers 404 with the English one; both carry the `Content-Security-Policy` header |
+| Marketing: an unknown address under `/ar/` is answered with the English page (which links to the Arabic one) | The host serves `404.html` by itself. A `routes` rule would answer in Arabic, but the host applies it before `headers`, so pages would go out without the `Content-Security-Policy`. Not proven here: on a preview deploy, `curl -i /nothing` answers 404 with that header |
 
 ### Two answers
-**The marketing 404 page:** one 404 page for each language, with its own `lang` (built; the host's part is in the open table).
+**The marketing 404 page:** one 404 page for each language, with its own `lang` (built; which of the two the host serves for an unknown address is in the open table).
 > Eldon's side, 2026-12-24, on his general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
 > Partner: pending.
 

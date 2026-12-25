@@ -256,7 +256,8 @@ export function Preview() {
   );
 
   return (
-    <main className={styles.page}>
+    // data-specimen: the spinners and busy buttons here are examples of themselves, not the page still loading (QA-014).
+    <main className={styles.page} data-specimen>
       <h1 className={styles.display}>{t('title')}</h1>
       <p>{t('intro')}</p>
 

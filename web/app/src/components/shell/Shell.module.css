@@ -845,6 +845,7 @@
 @media (min-width: 48rem) and (max-width: 63.9375rem) and (max-height: 60rem) {
   .root .navInner {
     overflow-y: auto;
+    scrollbar-width: none; /* the rail is 64px of content: a bar would take it, and a second, level one would follow */
   }
 
   .navWrap[data-rail='collapsed']:not(:has(.navLink:focus-visible)) .navLink::after {

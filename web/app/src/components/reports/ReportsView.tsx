@@ -166,11 +166,12 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
 
   const body = () => {
     if (periods.length === 0) return <Alert tone="info" title={t('state.noPeriods')} />;
-    if (state.kind === 'loading') return <p role="status" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
+    if (state.kind === 'loading') return <p role="status" data-page-state="loading" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
     if (state.kind === 'error') {
       const known = t.has(`errors.${state.code}`);
       return (
         <Alert tone="danger" title={t('errors.title')}>
+          <span hidden data-page-state="error" />
           <p>{t(known ? `errors.${state.code}` : 'errors.other')}</p>
           <RetryButton wait={state.retryAfter} onClick={() => setAttempt((n) => n + 1)} />
         </Alert>
@@ -190,6 +191,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
       </div>
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
+          <span hidden data-page-state="error" />
           <p>{t(listFailed.code === 'rate_limited' || listFailed.code === 'bad_request' ? `errors.${listFailed.code}` : 'list.error')}</p>
           <RetryButton wait={listFailed.retryAfter} onClick={() => setListAttempt((n) => n + 1)} />
         </Alert>

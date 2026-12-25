@@ -8,7 +8,7 @@ Approved by: pending (Eldon and the partner, sayegh9)
 [ADR-0076](ADR-0076-phase-1-module-scope.md) item 3 says the Saudi and UAE rows must be done before that market is sold and do not block G1, G2 or G3 for Egypt and Qatar, that GOV-088 carries this out, and that re-pointing the partner's rows needs the partner's written agreement (RULES 48). [ADR-0127](ADR-0127-excluded-markets-record-sa-ae.md) records that both markets are excluded from the sold scope until their release passes. The gate check still holds Saudi or UAE work in G1 to G4: rows added after the first split, two open Saudi and UAE rows with no tag, Saudi and UAE parts inside two Egypt and Qatar rows, and one dependency on a Saudi row.
 
 ## Decision
-The rows below change. No row changes owner, gate or status. The partner's rows (CMP-012, CMP-014, CMP-016, CMP-020, CMP-046, CMP-048, CMP-065 to CMP-068, ERP-041) change only with the partner's written yes.
+The rows below change. No row changes owner, gate or status. The partner's rows (CMP-012, CMP-014, CMP-016, CMP-020, CMP-046, CMP-048, CMP-065 to CMP-068, ERP-041, DAT-007) change only with the partner's written yes.
 
 | Row | Owner | Market, in the row's own words | Change | Release that still needs it | Why nothing Egypt or Qatar need leaves a gate |
 |---|---|---|---|---|---|
@@ -19,6 +19,8 @@ The rows below change. No row changes owner, gate or status. The partner's rows 
 | CMP-012 | partner | "UAE VAT return report" | receives the UAE VAT on a prepayment; tag AE unchanged | AE | The booking of the advance for every market is in ERP-041. |
 | CMP-014 | partner | "UAE corporate tax report", with UAE payroll | receives the UAE holiday dates; tag AE unchanged | AE | UAE calendar data only. |
 | CMP-016 | partner | "GOSI contribution calculation", with Saudi payroll | receives the Saudi holiday rules; tag SA unchanged | SA | Saudi law only. |
+| PLT-006 | eldon | names no market (excluded markets) | also refuses a Saudi or UAE company inside any tenant; no tag | every gate exit (G2) | It keeps holding G2. |
+| DAT-007 | partner | names no market (tenant deletion) | receives "the invoice archive is never auto-deleted"; no tag | every gate exit (G3) | It holds G3. |
 | CMP-065 | partner | "KSA starting chart revision 2" | tag SA | SA | It adds accounts to the Saudi chart only; Egypt and Qatar have no chart built from it. |
 | CMP-066 | partner | "KSA posting model gaps" | split: the shared booking, stock, opening-balance and approval controls move to ERP-041, the UAE prepayment tax point to CMP-012; the rest tagged SA | SA | What stays is the Saudi VAT, document and accounts on an advance and the Saudi VAT clearing; the booking of advances and every control other markets need is in ERP-041, and the Egypt and Qatar tax question is Q-978. |
 | ERP-041 | partner | names no market | receives those controls, the booking of advances included; no tag | every gate exit (G2) | It keeps holding G2, so the accounting controls are still required; returned goods keep Q-514 (a). |
@@ -32,7 +34,7 @@ The rows below change. No row changes owner, gate or status. The partner's rows 
 
 LEG-011 tagged for both markets couples the two releases: the AE release also waits for its Saudi counsel review, and the SA release also waits for the UAE consent answer. No open row could take the UAE consent answer alone, and no row is added.
 
-A pilot with a real company's data counts as release in that market, free or paid: no company in Saudi Arabia or the UAE enters real data before the release of that market is recorded ([checklist 1](../compliance/real-data-and-live-posting-checklists.md)). Under that checklist the market rows apply as soon as real names or figures enter discovery, so a first interview in which a company in Saudi Arabia or the UAE gives its real figures waits too. PLT-006 is the guard in code and is not built yet; it sees a customer being set up, not an interview, and not a UAE company under an Egyptian customer.
+A pilot with a real company's data counts as release in that market, free or paid: no company in Saudi Arabia or the UAE enters real data before the release of that market is recorded ([checklist 1](../compliance/real-data-and-live-posting-checklists.md)). Under that checklist the market rows apply as soon as real names or figures enter discovery, so a first interview in which a company in Saudi Arabia or the UAE gives its real figures waits too. Today no code stops real data: only this rule and checklist 1 (SA-RD0, AE-RD0). PLT-006 builds the stop for a Saudi or UAE tenant, and for a Saudi or UAE company inside any tenant; it is not built yet and it does not see an interview. How an interview with real figures is stopped is Q-979.
 
 Marketing consent follows the recipient. The refusal in DSC-026 and DSC-034 also binds any later row that connects a real sending account. Until it is built nothing real is sent: the email and messaging connectors run in a sandbox with synthetic data.
 
@@ -43,6 +45,12 @@ Already settled and unchanged: CMP-025 (fiscal year for every market, zakat in C
 Market tag: LEG-026, CMP-016, CMP-065, CMP-066, CMP-067, CMP-068 -> SA
 Market tag: DSC-029, CMP-012, CMP-014, CMP-046 -> AE
 Market tag: LEG-011 -> SA, AE
+
+CMP-066 and CMP-012 now depend on ERP-041. The release check reads tags and statuses, not Depends, so this orders the work and does not make the check fail.
+
+The invoice archive and "never auto-delete" duty of CMP-068 also binds Egypt and Qatar through DAT-007, which covers tenant deletion. No open row builds the archive itself for those two markets; checklist RD6, EG-LP3 and QA-LP1 check it before real data and live posting.
+
+After this pull request merges, any text edit to CMP-046 (in progress), like any tagged row, needs a session log line "Market tag change" that cites ADR-0165.
 
 ## Alternatives rejected
 - Tag CMP-066 whole: returns, price differences, opening balances and approval limits would leave the G2 exit for Egypt and Qatar.

@@ -13,8 +13,8 @@ Market tag change: LEG-026, DSC-029, CMP-012, CMP-014, CMP-016, CMP-046, CMP-065
 ## Files touched
 - docs/decisions/ADR-0165-market-release-rows-saudi-uae.md: new, Proposed, approval open (renamed from the two-row draft before any merge)
 - docs/decisions/INDEX.md: its row
-- docs/PLAN.md: LEG-026, DSC-029, CMP-046, CMP-048, CMP-012, CMP-014, CMP-016, CMP-065 to CMP-068, LEG-011, LEG-022, ERP-041, CMP-020, DSC-026, DSC-034, the LEG-024 fold note
-- docs/open-questions.md: Q-810 note, Q-978
+- docs/PLAN.md: LEG-026, DSC-029, CMP-046, CMP-048, CMP-012, CMP-014, CMP-016, CMP-065 to CMP-068, LEG-011, LEG-022, ERP-041, CMP-020, DSC-026, DSC-034, PLT-006, DAT-007, the LEG-024 fold note
+- docs/open-questions.md: Q-810 note, Q-813, Q-978, Q-979
 - docs/compliance/real-data-and-live-posting-checklists.md: SA-RD0, AE-RD0, pointers to ERP-041
 - scripts/tests/test_phase_exit_check.py: pinned tag set, one new test
 
@@ -27,6 +27,8 @@ Market tag change: LEG-026, DSC-029, CMP-012, CMP-014, CMP-016, CMP-046, CMP-065
 
 ## Review
 - Independent review at ed536f48 (claude-opus-5-6): 5 Medium, 5 Low; answered in one push after merging main. It found a duty lost in two places (marketing consent by recipient, UAE VAT on a prepayment), both now held.
+
+- Partner-side review at d87dab13 (claude-opus-5-5): 3 Medium, 8 Low, no Blocker or High; answered in one push.
 
 ## Tokens or cost
 Unknown.

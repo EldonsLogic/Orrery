@@ -1654,9 +1654,13 @@ MOVED_DUTIES = {
     "ERP-041": ["booked to customer advances", "to supplier advances", "go-live blocked unless it is zero",
                 "stays Q-514 (a)", "price differences adjust stock", "approval limit for stock adjustments",
                 "higher precision", "the final invoice deducts it", "not done before Q-978 is answered",
-                "a test for an already-sold receipt is required", "apply only after the founders adopt each change"],
-    "CMP-066": ["advance tax invoice", "supplier advances to 1170", "into 2230"],
-    "CMP-012": ["VAT on a prepayment at the UAE date of supply", "the final invoice deducts it"],
+                "a test for an already-sold receipt is required", "the parts from CMP-066 apply only after the founders adopt",
+                "if Q-978 says yes for a market", "are built in this row"],
+    "CMP-066": ["advance tax invoice", "the Saudi account for supplier advances is 1170", "into 2230"],
+    "CMP-012": ["VAT on a prepayment at the UAE date of supply", "the final invoice deducts it",
+                "deterministic code, Tier 3", "applies only after the founders adopt it"],
+    "PLT-006": ["a company in Saudi Arabia or the UAE inside any tenant", "until that market is released"],
+    "DAT-007": ["is never auto-deleted"],
     "CMP-048": ["unconfirmed Egypt and Qatar holiday rules"],
     "CMP-014": ["official UAE announced holiday dates"],
     "CMP-016": ["Saudi compensation day", "unconfirmed Saudi holiday rules"],
@@ -1672,8 +1676,10 @@ def test_the_duties_moved_by_adr_0165_stay_in_their_rows():
     for row_id, phrases in MOVED_DUTIES.items():
         for phrase in phrases:
             assert phrase in items[row_id]["Item"], (row_id, phrase)
-    for row_id in ("ERP-041", "CMP-048", "LEG-022", "DSC-026", "DSC-034"):  # they keep holding every market's gate
+    for row_id in ("ERP-041", "CMP-048", "LEG-022", "DSC-026", "DSC-034", "PLT-006", "DAT-007"):  # they keep holding every market's gate
         assert p.release_markets(items[row_id]) == set(), row_id
+    for row_id in ("CMP-066", "CMP-012"):
+        assert "ERP-041" in items[row_id]["Depends"].split(","), row_id
     checklists = (p.ROOT / "docs" / "compliance" / "real-data-and-live-posting-checklists.md").read_text(encoding="utf-8")
     for row_id in ("SA-RD0", "AE-RD0"):  # a pilot with real data waits for the market release
         assert f"| {row_id} |" in checklists, row_id

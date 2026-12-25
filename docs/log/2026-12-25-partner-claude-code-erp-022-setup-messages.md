@@ -24,3 +24,7 @@ Unknown.
 
 ## Next step
 ERP-022: a real-bench CI test of ADR-0157; the copied or linked settings file outside provisioning (ADR-0073 1.6); a half-built database still reads as "not found".
+
+## Fix round 1 (round 1 review: seven Lows and nits)
+- Script: the safe text also names `--no-backup`, `new-site --force` and `reinstall`; the two repair texts end with it and the run book case; new-site advice says generated passwords were not kept; a decode error or Ctrl-C during new-site gets the safe text (exit 1, was 2 or none); the engine text is shown from both streams.
+- Run book: setup-run case words made true (which messages name what, the other dropping commands, the only allowed next step); README re-run tip marked test project only. Tests pin the safe texts whole; open founder question on removing a half-made site is in the coordinator's result file.

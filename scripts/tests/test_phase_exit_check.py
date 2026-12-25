@@ -200,8 +200,8 @@ def test_an_unreadable_adr_or_criteria_file_is_refused_not_a_crash(tmp_path):
 
 TAGGED_ROWS = {
     "SA": {"LEG-007", "LEG-011", "CMP-004", "CMP-007", "CMP-008", "CMP-010", "CMP-013", "CMP-016", "CMP-018",
-           "CMP-049"},
-    "AE": {"CMP-011", "CMP-012", "CMP-014"},
+           "CMP-049", "LEG-026"},
+    "AE": {"CMP-011", "CMP-012", "CMP-014", "DSC-029"},
 }
 
 
@@ -1612,3 +1612,26 @@ def test_the_record_lines_must_sit_before_any_heading_after_the_title(tmp_path, 
     h = "Excluded markets hash: sha256:" + p.excluded_markets_hash(REC_CRIT)
     adr.write_text(adr.read_text().replace("## Context\n", head + a + "\n" + h + "\n\n## Context\n"))
     assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_adr_0165_covers_its_two_tags_only_once_accepted(tmp_path):
+    """GOV-088 (c), the passing half: the text of ADR-0165 with `Status: Accepted` lets the two tags through the
+    guard, and the same text as `Proposed` does not. Made-up rows in a temporary repo; the real record is only read."""
+    real = next(p.DECISIONS.glob("ADR-0165-*.md")).read_text(encoding="utf-8")
+    root = tmp_path / "repo"
+    (root / "docs" / "log").mkdir(parents=True)
+    (root / "docs" / "decisions").mkdir()
+    plan, adr = root / "docs" / "PLAN.md", root / "docs" / "decisions" / "ADR-0165-x.md"
+    row = "| %s | live test%s | Legal | G2 | - | eldon | todo |\n"
+    plan.write_text(PLAN_HEAD + row % ("LEG-026", "") + row % ("DSC-029", ""))
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "tag", "base")
+    plan.write_text(PLAN_HEAD + row % ("LEG-026", "; Market release: SA") + row % ("DSC-029", "; Market release: AE"))
+    (root / "docs" / "log" / "2026-12-25-eldon-x.md").write_text("Market tag change: LEG-026, DSC-029 (ADR-0165)\n")
+    for status, refused in (("Proposed", 2), ("Accepted", 0)):
+        adr.write_text(re.sub(r"(?m)^Status:.*$", "Status: " + status, real), encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", status)
+        assert len(p.tag_guard("base", root)) == refused, status

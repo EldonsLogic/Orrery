@@ -551,7 +551,7 @@ def find(text: str, month: dict) -> Found:
     for concept, shape in SHAPES:
         c |= {concept} if re.search(shape, line) else set()
     c |= {concept for w in set(line.split()) if w != "document" and (concept := _concept(w))}
-    if vat and not c and not (papers or missing):   # nothing but VAT was asked about
+    if vat and not c:   # nothing but VAT was asked about
         c, vat = {"vat"}, ""
     if _other_month(words, month):
         c.add("other_time")

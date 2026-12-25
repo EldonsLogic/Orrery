@@ -608,20 +608,27 @@ def execute_report_deployment(
         # from the deployment records) under exactly the requested name, and on exactly the requested record type. Fixed
         # codes and texts, nothing of the report's content; a missing or failed ownership read refuses too
         # (`engine_unavailable`).
-        # ADR-0161 (#1042 review, question 2): an existing report the adapter made or changed is changed only through a plan and
-        # its approval: refused when any applied deployment with an adapter id names it, before the ownership check.
-        # Only an answer of exactly False lets the call go on; a missing or failed lookup refuses.
-        if kwargs.get("refuse_unowned_report") is True and prev_report:
+        # ADR-0161 (#1042 review, question 2; #1064 round 1, Medium 1): a report the adapter made or changed is changed
+        # only through a plan and its approval, also when a person deleted or renamed it since: refused when an adapter
+        # deployment names it (`report_named_by_adapter`), for a new name too, before the ownership check. Asked with the
+        # stored name when the report exists (Low 6). Exactly True refuses, exactly False goes on; anything else, a
+        # missing or a failed lookup refuses as unreadable (`engine_unavailable`).
+        if kwargs.get("refuse_unowned_report") is True:
             by_adapter = getattr(db, "report_named_by_adapter", None)
             try:
                 if not callable(by_adapter):
                     raise LookupError("the adapter has no adapter-deployment lookup")
-                adapter_report = by_adapter(site_id, rd.report_name)
+                asked = prev_report.get("name") if isinstance(prev_report, dict) and prev_report else rd.report_name
+                if prev_report and not isinstance(asked, str):
+                    raise LookupError("the stored report has no name")
+                adapter_report = by_adapter(site_id, asked)
+                if adapter_report is not True and adapter_report is not False:
+                    raise LookupError("the adapter-deployment lookup gave no clear answer")
             except Exception:
                 logger.exception("the adapter-deployment lookup failed for %s", deployment_id)
                 return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
                                       start_time, doctype=doctype)
-            if adapter_report is not False:
+            if adapter_report is True:
                 logger.warning("report deployment %s refused before any write: report_plan_only (%s)", deployment_id,
                                doctype)
                 return {

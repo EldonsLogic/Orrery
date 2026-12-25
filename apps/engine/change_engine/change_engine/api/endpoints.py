@@ -2303,30 +2303,41 @@ class FrappeDeploymentAdapter:
         return later
 
     def report_named_by_adapter(self, site_id: str, report_name: str) -> bool:
-        """ADR-0161 (#1042 review, question 2): does an ``APPLIED`` report deployment of this site whose id has the
+        """ADR-0161 (#1042 review, question 2; #1064 round 1): does a report deployment of this site whose id has the
         adapter's shape (`adapter_made` with the `dep_rep_` prefix, read from the id column, never from the outcome)
-        name exactly ``report_name``? Any such row counts, not only the newest. A failed read, a row of another shape,
-        or such a row whose outcome cannot be read raises (the direct endpoint then refuses); other rows are never
-        parsed."""
+        name ``report_name``, compared with letter case and outer spaces folded (refusing more, never less)? Any such
+        row counts, not only the first: ``APPLIED``, and ``PREPARED`` or ``RECOVERY_REQUIRED`` when its stored outcome
+        names the report (an intent row stores none; a held row whose outcome cannot be read is passed over, so one
+        hold does not block every report of the site). A failed read, a row of another shape, or an ``APPLIED`` such
+        row whose outcome cannot be read raises (the direct endpoint then refuses); other rows are never parsed."""
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        held = ("PREPARED", "RECOVERY_REQUIRED")
         if self.in_memory:
-            rows = [(dep, rec.get("outcome") if isinstance(rec.get("outcome"), dict) else None)
+            rows = [(dep, rec.get("outcome") if isinstance(rec.get("outcome"), dict) else None, rec.get("status"))
                     for dep, rec in self.audit_journal.items()
-                    if rec.get("status") == "APPLIED" and rec.get("site_id") in read_ids]
+                    if rec.get("status") in ("APPLIED", *held) and rec.get("site_id") in read_ids]
         else:
             self._ensure_audit_table()
             rows = self._frappe.db.sql(f"""
-                SELECT deployment_id, outcome_json FROM `{self.audit_table}`
-                WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status = 'APPLIED'
+                SELECT deployment_id, outcome_json, status FROM `{self.audit_table}`
+                WHERE site_id IN ({", ".join(["%s"] * len(read_ids))})
+                AND status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED')
                 AND COALESCE(fieldname, '') = '' AND deployment_id LIKE %s AND {_MAIN_ROWS_ONLY}
             """, (*read_ids, "dep_rep_%")) or ()
+        wanted = report_name.strip().casefold()
         for row in rows:
-            if not isinstance(row, (tuple, list)) or len(row) < 2:
+            if not isinstance(row, (tuple, list)) or len(row) < 3:
                 raise DurableEvidenceError("an audit row has an unexpected shape")
             if not (adapter_made(row[0]) and row[0].strip().lower().startswith("dep_rep_")):
                 continue
-            outcome = row[1] if isinstance(row[1], dict) else self._parse_outcome(row[1])
-            if outcome.get("report_name") == report_name:
+            try:
+                outcome = row[1] if isinstance(row[1], dict) else self._parse_outcome(row[1])
+            except DurableEvidenceError:
+                if row[2] in held:
+                    continue
+                raise
+            named = outcome.get("report_name")
+            if isinstance(named, str) and named.strip().casefold() == wanted:
                 return True
         return False
 

@@ -3,8 +3,9 @@
 A (#979 M2, #1042 review, item 4): a definition on another record type than the call's `doctype` is refused before any lock or
 intent (`report_other_record_type`), also for a new report; the undo of a report a deployment wrote on another type, or
 whose earlier version goes back to one, is refused before its hold.
-B (#1042 review, question 2): the direct endpoint refuses an existing report that an applied deployment with an adapter id names
-(`report_plan_only`); the direct undo of an adapter's change stays refused (`adapter_rollback_only`).
+B (#1042 review, question 2; #1064 round 1): the direct endpoint refuses a report, new name or existing, that a deployment with an
+adapter id names (applied, or held with a stored outcome naming it: `report_plan_only`); the direct undo of an adapter's
+change stays refused (`adapter_rollback_only`).
 E (fix-check of #1042, New Low): the outcome status check and the Custom Role readers of `report_differs_from_last_write`.
 
 Offline, in-memory adapter plus one fake of the audit table's SQL. Synthetic data.
@@ -119,7 +120,7 @@ class TestBAReportTheAdapterMadeOrChanged(_Memory):
         self.unguarded(ADAPTER_ID, roles=("Auditor",))
         self.assert_refused(self.direct("dep_rep_b3", roles=("Sales User",)), "report_plan_only", self.state())
 
-    def test_an_eight_digit_adapter_id_counts_and_only_an_applied_row(self) -> None:
+    def test_an_eight_digit_adapter_id_counts_and_a_rolled_back_row_does_not(self) -> None:
         self.unguarded("dep_rep_00000042")
         self.assert_refused(self.direct("dep_rep_b4", roles=("Auditor",)), "report_plan_only", self.state())
         self.adapter.audit_journal["dep_rep_00000042"]["status"] = "ROLLED_BACK"
@@ -134,7 +135,8 @@ class TestBAReportTheAdapterMadeOrChanged(_Memory):
             raise ConnectionError("lost")
 
         for lookup, code in ((broken, "engine_unavailable"), (None, "engine_unavailable"),
-                             (lambda *_a: None, "report_plan_only"), (lambda *_a: 0, "report_plan_only")):
+                             (lambda *_a: None, "engine_unavailable"), (lambda *_a: 0, "engine_unavailable"),
+                             (lambda *_a: 1, "engine_unavailable")):
             with self.subTest(code=code, lookup=lookup):
                 self.adapter.report_named_by_adapter = lookup
                 self.assert_refused(self.direct("dep_rep_b7", roles=("Auditor",)), code, self.state())
@@ -142,6 +144,53 @@ class TestBAReportTheAdapterMadeOrChanged(_Memory):
     def test_our_own_report_with_no_adapter_row_still_changes(self) -> None:
         self.assertEqual(self.direct("dep_rep_b8")["status"], "APPLIED")
         self.assertEqual(self.direct("dep_rep_b9", roles=("Auditor",))["status"], "APPLIED")
+
+
+class TestBANameThePlanUsedIsNotMadeAgainDirectly(_Memory):
+    """#1064 round 1, Medium 1: the adapter lookup runs for a new name too (deleted or renamed away by a person)."""
+
+    def test_a_plan_report_deleted_or_renamed_away_is_not_made_again(self) -> None:
+        for gone in ("deleted", "renamed"):
+            with self.subTest(gone=gone):
+                self.setUp()
+                self.unguarded(ADAPTER_ID)
+                row = self.adapter.reports.pop(NAME)
+                if gone == "renamed":
+                    self.adapter.reports["aging_old"] = {**row, "name": "aging_old"}
+                before = self.state()
+                self.assert_refused(self.direct("dep_rep_m1", roles=("Auditor",)), "report_plan_only", before)
+
+    def test_an_honest_new_name_still_applies_and_a_failed_lookup_is_retryable(self) -> None:
+        real = self.adapter.report_named_by_adapter
+
+        def broken(*_a, **_k):
+            raise ConnectionError("lost")
+
+        self.adapter.report_named_by_adapter = broken
+        self.assert_refused(self.direct("dep_rep_m2"), "engine_unavailable", self.state())
+        self.adapter.report_named_by_adapter = real
+        self.assertEqual(self.direct("dep_rep_m2")["status"], "APPLIED")
+
+    def test_a_held_adapter_row_on_another_type_counts_when_its_outcome_names_the_report(self) -> None:
+        """Low 2 (hand-set state): a failed adapter apply stores its outcome, name included, as RECOVERY_REQUIRED; the
+        hold covers its own type only. An intent row (PREPARED, no outcome) or a held row with no name is passed over."""
+        self.assertEqual(self.direct("dep_rep_h1")["status"], "APPLIED")
+        journal = self.adapter.audit_journal
+        journal["dep_rep_00000077"] = {"status": "PREPARED", "site_id": "site_a", "doctype": "Item", "outcome": None}
+        journal["dep_rep_00000078"] = {"status": "RECOVERY_REQUIRED", "site_id": "site_a", "doctype": "Item",
+                                       "outcome": {"status": "RECOVERY_REQUIRED", "reason": "finalize"}}
+        self.assertEqual(self.direct("dep_rep_h2", roles=("Auditor",))["status"], "APPLIED")
+        journal["dep_rep_00000079"] = {"status": "RECOVERY_REQUIRED", "site_id": "site_a", "doctype": "Item",
+                                       "outcome": {"status": "RECOVERY_REQUIRED", "report_name": NAME}}
+        self.assert_refused(self.direct("dep_rep_h3", roles=("Sales User",)), "report_plan_only", self.state())
+
+    def test_the_lookup_is_asked_with_the_stored_name(self) -> None:
+        self.assertEqual(self.direct("dep_rep_m3")["status"], "APPLIED")
+        self.adapter.reports[NAME]["name"] = "Receivables_Aging"
+        asked = []
+        self.adapter.report_named_by_adapter = lambda _site, name: asked.append(name) or False
+        self.direct("dep_rep_m4", roles=("Auditor",))
+        self.assertEqual(asked, ["Receivables_Aging"])
 
 
 class TestBTheDirectUndoOfAnAdapterChange(_Memory):
@@ -190,27 +239,42 @@ class _Live(unittest.TestCase):
 class TestBTheLiveLookup(_Live):
     def test_an_applied_adapter_row_naming_the_report_counts(self) -> None:
         named = json.dumps({"status": "APPLIED", "report_name": NAME})
-        adapter, sent = self.adapter([("dep_rep_0123456789ab", "{not json"), (ADAPTER_ID, named)])
+        adapter, sent = self.adapter([("dep_rep_0123456789ab", "{not json", "APPLIED"), (ADAPTER_ID, named, "APPLIED")])
         self.assertIs(adapter.report_named_by_adapter("site_a", NAME), True)
         query, params = sent[-1]
-        self.assertIn("status = 'APPLIED'", query)
+        self.assertIn("status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED')", query)
         self.assertIn("COALESCE(fieldname, '') = ''", query)
         self.assertEqual(params, ("site_a", "dep_rep_%"))
 
     def test_a_direct_row_another_kind_another_name_or_another_spelling_does_not(self) -> None:
-        for rows in ([("dep_rep_0123456789ab", json.dumps({"status": "APPLIED", "report_name": NAME}))],
-                     [("dep_wf_0123456789abcdef0123456789abcdef", "{not json")],
-                     [(ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": NAME.upper()}))], []):
+        for rows in ([("dep_rep_0123456789ab", json.dumps({"status": "APPLIED", "report_name": NAME}), "APPLIED")],
+                     [("dep_wf_0123456789abcdef0123456789abcdef", "{not json", "APPLIED")],
+                     [(ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": "other"}), "APPLIED")],
+                     [(ADAPTER_ID, None, "PREPARED"), (ADAPTER_ID, "{not json", "RECOVERY_REQUIRED")], []):
             with self.subTest(rows=rows):
                 adapter, _ = self.adapter(rows)
                 self.assertIs(adapter.report_named_by_adapter("site_a", NAME), False)
 
     def test_an_unreadable_adapter_row_or_a_row_of_another_shape_raises(self) -> None:
-        for rows in ([(ADAPTER_ID, "{not json")], [(ADAPTER_ID, None)], [(ADAPTER_ID,)], [None]):
+        for rows in ([(ADAPTER_ID, "{not json", "APPLIED")], [(ADAPTER_ID, None, "APPLIED")],
+                     [(ADAPTER_ID,)], [None]):
             with self.subTest(rows=rows):
                 adapter, _ = self.adapter(rows)
                 with self.assertRaises(Exception):
                     adapter.report_named_by_adapter("site_a", NAME)
+
+
+    def test_any_adapter_row_counts_a_held_one_and_another_spelling_too(self) -> None:
+        """#1064 round 1: Low 4 (only the second of two adapter rows names it), Low 2 (a held row that names it), and
+        letter case and outer spaces folded."""
+        other = json.dumps({"status": "APPLIED", "report_name": "other"})
+        for second in ((ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": NAME}), "APPLIED"),
+                       (ADAPTER_ID, json.dumps({"status": "RECOVERY_REQUIRED", "report_name": NAME}),
+                        "RECOVERY_REQUIRED"),
+                       (ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": f" {NAME.upper()} "}), "APPLIED")):
+            with self.subTest(second=second):
+                adapter, _ = self.adapter([("dep_rep_00000042", other, "APPLIED"), second])
+                self.assertIs(adapter.report_named_by_adapter("site_a", NAME), True)
 
 
 class TestEOurLastWriteCompare(_Live):

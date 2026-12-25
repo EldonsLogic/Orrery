@@ -503,7 +503,8 @@ class Space(DiscoveryRuntime):
 
     def _decision(self, p, body: dict) -> tuple:
         draft = self.draft(p)
-        if draft["status"] == "draft" and self.decided(draft):  # now or before a restart, so the same press sent twice reads this too
+        # Now or before a restart, so the same press sent twice reads this too. A page that shows another plan hears that the plan changed.
+        if draft["status"] == "draft" and body.get("seenBlueprintDigest") == content_digest(draft["blueprint"]) and self.decided(draft):
             return 409, {"error": {"code": "OA-007"}}  # the flow's own answer to a second decision
         status, payload = super()._decision(p, body)
         if status == 200 and draft["status"] == "draft":

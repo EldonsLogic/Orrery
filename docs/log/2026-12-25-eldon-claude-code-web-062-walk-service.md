@@ -31,6 +31,14 @@ The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19,
 - A short message that names the VAT number and says something else too ("tax number later, we have three branches") is read like any other message; before the plan is made the number is asked for after it (`services/studio/apphost.py`). What the AI finds waits for a yes; where it finds nothing or is down, the chat says so. The same holds for what stands beside a number that cannot be stored; that number stays hidden from the AI (`services/studio/talk.py`).
 - Words about the number alone do not go to the AI. Code knows them by a list of words in both languages; any other word sends the message on.
 
+## Left over from #1076 (PASS at bf54b6a3b by our independent read and by the partner's side, Lows only), done here
+- Approve pressed on an old plan, after another one was decided on in a second tab, answers OA-006 (the plan changed); the same press sent twice still answers OA-007 (`services/studio/online.py`).
+- `services/studio/README.md` says that two addresses together can still fill the twelve places for approvals for a while, that a decision that the flow refuses still takes its turn, and the sentence about the count of approvals stands after the load run of the questions.
+- A test holds the share of one address at ten or more and below the whole line (`services/studio/tests/test_pace.py`).
+- ADR-0141: the partner said yes to the points marked "partner: pending" (items 5, 6, 7 and 8), an answer to a card, with the partner's words and the link in the header. The ten of twelve places for one address are named as not asked.
+- Correction to `2026-12-25-eldon-claude-code-web-062-approval-line-share.md`, line 19: the sentence that calls the address digest pseudonymous stands in item 8 of ADR-0141.
+- Runs after the merge, in three parts: 441, 315 and 3,023 passed. One test of `test_apphost_sector.py` timed out on a local connection while the machine was overloaded; that file alone, twice: 118 passed. The new share test came after that; `test_pace.py`: 27 passed. Each new rule broken once in a copy: a named test went red.
+
 ## Decisions
 - None. The validator's rule BP-EINV-002 and the contracts are unchanged.
 
@@ -44,4 +52,4 @@ The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19,
 Unknown.
 
 ## Next step
-WEB-062: a look at the changes after 3ad106a37 by a different model, and the page changes that go with this (see the PR).
+WEB-062: a look at the changes after 71c90637c by a different model, and the page changes that go with this (see the PR).

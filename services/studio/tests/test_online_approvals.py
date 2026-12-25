@@ -409,6 +409,21 @@ def test_the_same_decision_sent_twice_says_that_it_was_already_made(make, small)
     assert (again.status, again.json) == (409, {"error": {"code": "OA-007"}}) and not nothing_approved(b, "plan")
 
 
+@pytest.mark.parametrize("decision,state", [("approve", "approved"), ("reject", "rejected")])
+@pytest.mark.parametrize("restart", [False, True], ids=["at once", "after a restart"])
+def test_a_press_on_the_old_plan_hears_that_the_plan_changed_when_another_one_was_decided_on(make, small, decision, state, restart):
+    """Two tabs: this one still shows the plan from before, and the judge changed an answer and decided in the other."""
+    b, press = before(make(Provider()), "plan")
+    b.answers()["q_branches"]["values"] = {"branches": 9}
+    assert b.approve(decision=decision).status == 200
+    if restart:
+        b.app = make(Provider())  # the same database, a new process
+    old = press()
+    assert (old.status, old.json) == (409, {"error": {"code": "OA-006"}})
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == state
+    assert b.approve(decision=decision).json == {"error": {"code": "OA-007"}}  # the plan that was decided on
+
+
 @pytest.mark.parametrize("what", ["plan", "invoice"])
 def test_who_waits_too_long_is_told_to_press_again_and_nothing_is_approved(make, small, monkeypatch, turn, what):
     monkeypatch.setattr(pace, "TURN_SECONDS", 0.3)

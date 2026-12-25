@@ -16,7 +16,7 @@ The five Low findings of the APPROVED review of #1039, in one small PR (Tier 2, 
 - docs/PLAN.md: new row WEB-063; WEB-037 set to done; WEB-047 names WEB-063.
 
 ## Decisions
-- Eldon asked in chat on 2026-12-25 for one new plan row, WEB-063, that connects the finished payroll and email screens to their services (RULES 53; relayed by the coordinator session).
+- New plan row WEB-063, approved by Eldon (RULES 53; relayed by the coordinator session): question to Eldon in chat on 2026-12-25, "May I add one plan row for connecting the payroll and email screens to their services?", answer "Yes, add it".
 
 ## Tokens or cost
 Unknown.

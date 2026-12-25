@@ -333,7 +333,7 @@ TOWARDS = re.compile(r"\b(?:owes?|owed|owing|outstanding|debts?|due) (?:\w+ )?to
                      r"\b(?:who|whom) (?:is|are) owed\b|\bلمن (?:\w+ )?(?:يدين|تدين|مدين|مدينه|يدفع|تدفع) (?:\w+ )?customer\b")
 NAMELESS = frozenset("document they them he she تم يتم".split())   # stand beside a document and name nobody
 IT = frozenset("it its عليه عليها له لها منه منها هو هي".split())
-MARKS = re.compile(r"[?!؟;؛,،&+\n\r\x0b\x0c\x85\u2028\u2029]+|\.\s")   # between two questions; no full stop inside a word: "L.L.C.", an address
+MARKS = re.compile(r"[?!؟;؛,،&+\n\r\x0b\x0c\x85\u2028\u2029]+|(?<!cl)(?<!inc)(?<!ex)\.\s", re.I)   # between two questions; no full stop inside a word ("L.L.C.", an address) or after "incl"
 
 
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split

@@ -150,7 +150,7 @@ def test_two_questions_are_both_offered_whatever_stands_between_them(text, both)
 
 @pytest.mark.parametrize("text,question", [
     ("Who owes us? And how much?", "receivables"), ("Hello? What are our sales?", "sales_month"), ("Who approves an order of 80,000?", "who_approves"),
-    ("Sales, please", "sales_month"), ("why is SO-0012 waiting and who approves it", "record_state"), ("how much is left on INV-0003 and when must it be paid", "record_state"), ("What is waiting? And why?", "waiting")])
+    ("Sales, please", "sales_month"), ("Sales excl. VAT", "sales_month"), ("sales ex. VAT", "sales_month"), ("why is SO-0012 waiting and who approves it", "record_state"), ("how much is left on INV-0003 and when must it be paid", "record_state"), ("What is waiting? And why?", "waiting")])
 def test_one_question_with_a_sign_in_it_is_still_answered(text, question):
     out = ask(text, PLAN, MONTH, HELD, "en")
     assert (out["kind"], out["question"]) == ("answer", question)

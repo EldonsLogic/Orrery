@@ -32,3 +32,6 @@ WEB-062: the menu entries and titles of the pages in #981 and #1038, then the on
 
 ## One rule more
 - A step that the visitor made by approving another document names that document (`approved`: an invoice or a payment), so the page can say "You approved the invoice". The words are in #1068. With the name on every such step the new test is red.
+
+## After the first review (claude-sonnet-5-6)
+- The line on the plan page before the approval says what will be done and promises no result: "we build it and test it once you approve this plan", in both languages.

@@ -9,7 +9,7 @@ import pytest
 
 from interview import Interviewer
 from interview.catalog import load_catalog
-from interview.extract import grounded, parse_deterministic
+from interview.extract import grounded, parse_deterministic, stated
 from interview.free_text import _places, supported, tell
 from interview.number_words import day_values, number_values
 
@@ -195,6 +195,53 @@ def test_a_quote_never_starts_or_ends_inside_a_number():
 def test_a_code_is_no_amount_and_a_part_is_none_without_the_ai():
     assert not grounded(LIMIT, {LIMIT.id: 2031}, "see INV2031") and grounded(LIMIT, {LIMIT.id: 2031}, "above 2031")
     assert parse_deterministic(LIMIT, "one hundred 5") is None and parse_deterministic(LIMIT, "105") == {LIMIT.id: 105}
+
+
+# ---- something taken away
+@pytest.mark.parametrize("typed,value,whole", [
+    ("مليون إلا ربع", 750000, 1000000), ("مليون الا ربع", 750000, 1000000), ("مليون ريال إلا ربع", 750000, 1000000), ("ألف إلا ربع", 750, 1000), ("a million less a quarter", 750000, 1000000),
+    ("one million riyals less a quarter", 750000, 1000000), ("مليون إلا ثلث", None, 1000000), ("2 مليون إلا ربع", None, 2000000), ("مليون إلا ربع مليون", None, 1000000),
+    ("مليون إلا خمسين ألف", None, 1000000), ("مليون ريال سعودي إلا خمسين ألف", None, 1000000), ("مليون إلا شوية", None, 1000000), ("مليون ناقص خمسين ألف", None, 1000000),
+    ("مليون تقريبا إلا ربع", None, 1000000), ("1,000,000 ناقص 50,000", None, 1000000), ("مية ألف إلا خمسة آلاف", None, 100000), ("one million less 50 thousand", None, 1000000),
+    ("one million minus 50,000", None, 1000000), ("a million Saudi riyals less 50,000", None, 1000000), ("a million less 10%", None, 1000000), ("a million less a quarter of that", None, 1000000),
+    ("50,000 short of a million", None, 1000000), ("just short of a million", None, 1000000), ("just under a million", None, 1000000), ("50,000 less discount", None, 50000), ("50,000 AED minus VAT", None, 50000), ("less a million", None, 1000000), ("50,000 less 3 orders", None, 50000), ("مليون ر.س إلا ربع", 750000, 1000000), ("مليون د.إ إلا ربع", 750000, 1000000), ("a million less a quarter percent", None, 1000000)])
+def test_an_amount_with_something_taken_away_is_never_the_full_amount(typed, value, whole):
+    for text in (typed, f"orders above {typed}", f"الطلبات فوق {typed}، والباقي للمدير"):
+        assert number_values(text) == ({value} if value else set()), text
+        for wrong in {whole, 50000, 250000, 5000, 10} - {value}:
+            assert told(text, LIMIT, wrong, typed) is None and told(text, LIMIT, wrong, text) is None and not grounded(LIMIT, {LIMIT.id: wrong}, text), (text, wrong)
+        assert parse_deterministic(LIMIT, text) is None and (not value or told(text, LIMIT, value, typed) == value)
+
+
+@pytest.mark.parametrize("text", [
+    "less than 50,000", "أقل من 50000", "less than fifty thousand", "أقل من خمسين ألف", "no less than 50,000", "under 50,000", "50,000 or less", "50000 فأقل", "above 50,000 it takes less time",
+    "لا أحد يوافق على أكثر من 50000 إلا أنا", "فوق 50000 ريال لا يمر إلا بموافقتي", "كل ما فوق 50000 ريال إلا الخصومات", "nothing above 50,000 passes unless I agree", "orders above 50,000 less than 100,000 go to Sara", "فوق 50000 ريال توصلني إلا 3 عملاء"])
+def test_a_rule_or_an_exception_takes_nothing_away(text):
+    assert 50000 in stated(LIMIT, text) and grounded(LIMIT, {LIMIT.id: 50000}, text)
+    assert "عملاء" in text or "Sara" in text or "fifty" in text or "خمسين" in text or parse_deterministic(LIMIT, text) == {LIMIT.id: 50000}
+
+
+# ---- a short word behind the number
+@pytest.mark.parametrize("typed", ["1.5 mil", "1.5mil", "1.5 Mil", "1.5 MIL", "1.5 mill", "1.5 م", "1.5م", "1.5 مل", "50 ك", "50 thou", "50 tho", "50 thous", "50 xo", "50,000 xo", "50 هع", "50 thousand xo", "fifty mil", "1.5 mm", "1.5 MM", "1.5 ml", "50 th"])
+def test_a_short_word_nobody_knows_behind_a_number_is_asked_again(typed):
+    n = {"50 thousand xo": 50000, "fifty mil": 50}.get(typed) or float(typed.split()[0].rstrip("milMILم").replace(",", ""))
+    for text in (typed, f"orders above {typed} need me", f"الطلبات فوق {typed}"):
+        assert told(text, LIMIT, n, typed) is None and not grounded(LIMIT, {LIMIT.id: n}, text) and parse_deterministic(LIMIT, text) is None, text
+
+
+@pytest.mark.parametrize("text,value", [
+    ("2 mln", 2000000), ("3 mn", 3000000), ("2mln", 2000000), ("500 AED", 500), ("500 aed", 500), ("500 dhs", 500), ("500 or more", 500), ("500 to me", 500), ("500 is my limit", 500), ("500 per order", 500),
+    ("500 max", 500), ("50,000 the CEO signs", 50000), ("500 ج", 500), ("500 ر.س", 500), ("500 د.إ", 500), ("500 في الشهر", 500), ("500 من غيري", 500), ("500 بس", 500), ("500 او اكثر", 500),
+    ("50,000 م. سالم يوافق", 50000), ("500 LE", 500), ("1,000.50 مو من صلاحيته", 1000.5), ("50,000 cad", 50000), ("500 GEL", 500), ("50,000 pkr", 50000), ("500, I sign", 500), ("500. ok", 500), ("500 ريال", 500)])
+def test_a_known_word_behind_a_number_is_no_question(text, value):
+    assert told(f"above {text}", LIMIT, value, text) == value and grounded(LIMIT, {LIMIT.id: value}, text)
+
+
+def test_a_percent_written_apart_and_a_word_with_vowel_marks_are_read():
+    for text in ("خصم 10 ب المية", "خصم 10 ف المية", "خصم 10 بُالمية"):
+        assert grounded(PERCENT, {PERCENT.id: 10}, text), text
+    assert grounded(LIMIT, {LIMIT.id: 500}, "فوق 500 مُوافقتي لازمة") and parse_deterministic(LIMIT, "Above 50,000 B2B only") == {LIMIT.id: 50000}
+    assert parse_deterministic(LIMIT, "in one run above 50,000") == {LIMIT.id: 50000}
 
 
 # ---- random amounts, written out by a second piece of code

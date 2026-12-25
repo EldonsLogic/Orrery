@@ -76,6 +76,11 @@ _MANY = set("employee employees staff people person persons worker workers custo
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
 _NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثنان", "اتنين", "ثلث", "ربع", *_WHOLE}
+# Something is taken away from the amount: "a million riyals less ...", "مليون ريال إلا ...". "إلا" may also begin an exception ("إلا أنا").
+_LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+)?)??)\s+(?:(?P<sure>less(?! than)|minus|ناقص|short of|shy of)|الا)(?![^\W_])\s*")
+_LESS_BEFORE = re.compile(r"(?<![^\W_])(?:(?:less|short of|shy of|الا)(?: an?)?|under an?) $")
+_MONEY = re.compile(r"\s*(?:riyals?|rials?|dirhams?|pounds?|dollars?|euros?|sar|aed|egp|qar|usd|eur|sr|qr|dhs?|le|ريالا?|درهما?|جنيها?|دولارا?|[$€£]|(?:ر|د|ج)\.? ?[سقام])\.?")
+_BIT = re.compile(r"(?:a (?:bit|little|few|couple|touch)|شوي[هة]?|شويا|قليلا?|بسيط|كام|كم|حاج[هة]|شي)(?![^\W_])")
 _LIST_NUMBER = re.compile(r"1?\d[.)]\s+\S")
 _WORD = re.compile(rf"(?P<run>{RUN})|[^\W\d_]+|[&¼½¾]")
 _NEXT = re.compile(r"[\s\-]*([^\W\d_]+)")
@@ -311,6 +316,29 @@ class _Reader:
         """`more` numbers the next line of a list: "1. 10K 2. 15%"."""
         return not joined and bool(_LIST_NUMBER.match(self.copy, self.tokens[more.to - 1][2]))
 
+    def less(self, i: int, value: Optional[Decimal], to: int) -> tuple:
+        """The number of the tokens `i` to `to` with what is taken away from it: "مليون إلا ربع" is 750,000, the rest is not read."""
+        at = self.tokens[i + (self.kind(i, False) == "a")][2]
+        if _LESS_BEFORE.search(self.copy[max(0, at - 24):at]):
+            value = None
+        m = _LESS.match(self.copy, self.tokens[to - 1][3])
+        if not m:
+            return value, to
+        near, j = not m["between"] or bool(_MONEY.fullmatch(m["between"])), to
+        while j < len(self.tokens) and self.tokens[j][2] < m.end():
+            j += 1
+        if j < len(self.tokens) and self.tokens[j][2] == m.end():
+            taken = self.phrase(j)
+            if taken:
+                counted = not m["sure"] and self.after(taken[1] - 1) in _COUNTED | _MANY  # "إلا 3 عملاء" is an exception
+                return (value, to) if counted else (None, taken[1])
+            j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j
+            if self.kind(j, False) in ("part", "fraction"):
+                sure = near and self.kind(j, False) == "part" and self.kind(to - 1, False) == "scale" and value == self.value(to - 1)
+                sure = sure and not self.percent(j) and self.after(j) != "of"
+                return value * (1 - self.value(j)) if sure else None, j + 1
+        return None if near and (m["sure"] or _BIT.match(self.copy, m.end())) else value, to
+
     def _apart(self, more: _Part, joined: bool, comma: bool) -> bool:
         """`more`, a number under a thousand after "fifty thousand", is a number of its own: "and ten percent", "and 3 branches"."""
         if self.percent(more.to - 1) or self.after(more.to - 1) in _COUNTED:
@@ -360,11 +388,36 @@ def read(text: str) -> tuple:
         if found is None:
             i += 1
             continue
-        kind, value, to = reader.tokens[i][0], *found
+        kind, value, to = reader.tokens[i][0], *reader.less(i, *found)
         at, end = reader.tokens[i + (kind == "a")][2], reader.tokens[to - 1][3]  # a quote may leave out the "a"
         out.append(Phrase(places[at], places[end - 1] + 1, at, end, _kept(value), kind == "digits" and to == i + 1))
         i = to
     return copy, tuple(out)
+
+
+# The short words that may stand right behind a number. Another one may be a "million" nobody can be sure of ("1.5 mil", "1.5 م").
+# Codes of other currencies are known too: `services/studio/currency.py` asks about them in its own words.
+CURRENCY_CODES = set("""    kwd bhd omr jod iqd syp lbp yer ils irr sdg lyd tnd dzd mad djf etb kes ugx tzs ngn ghs zar inr pkr bdt lkr npr afn
+    cad cny jpy hkd sgd myr thb php idr vnd krw twd aud nzd chf sek nok dkk isk pln czk huf uah rub kzt azn brl mxn""".split())
+_SHORT = re.compile(r"\s{0,3}([^\W\d_]+)(?!\.?[^\W_])")
+_SHORT_KNOWN = set("""a i an am as at be by do go he if in is it me mr ms my no of ok on or so to up us vs we act add ads all and any are art ask
+    asap bag big box but buy can ceo cfo coo cto cio cmo cso gm vp md evp svp avp hod hr hrm hq dr vip pa vat cut day did due each eg etc fee fix for get goes
+    got had has her him his hod how its ie let lot low man max may men min mom mrs must net new nor not now odd off old one our out own pay per plz pls put
+    say see set she sir six tax ten the thx too top two up use via was way who why yes yet you your
+    pc pct pcs kg kgs gm gms ton lb lbs km cm sqm cbm ltr ctn pkt pkg qty nos hrs min sec yr yrs mth wk wks qtr ytd po lpo lc pr rfq
+    sar sr aed dh dhs egp le qar qr usd eur gbp ر د ج و ب ف او في من عن مع هو هي ما لا لم لن كل اي ان اه اذ له لي لك لو مو هم كي بس ثم حد دا ده دي ذا قد يا بل اب ام
+    سم كم طن رس رق جم""".split()) | CURRENCY_CODES
+_SHORT_MORE = {"mil", "mill", "mills", "mm", "thou", "thous", "ملي", "مليو"}  # these too, longer or in capitals
+
+
+def unknown_unit(text: str, copy: str, p: Phrase) -> bool:
+    """A short word that nobody knows stands right behind the number `p`. A lone letter after thousands is a title ("50,000 م. سالم")."""
+    m = _SHORT.match(copy, p.to) if p.value is not None and not copy[max(0, p.at - 1):p.at].isalpha() else None  # "B2B" is a code
+    word = m[1] if m else ""
+    if word in _SHORT_MORE:
+        return True
+    short = len(word) <= (3 if word.isascii() else 2) and not (len(word) > 1 and text[p.end:p.end + 9].lstrip()[:len(word)].isupper())  # capitals may be a currency
+    return bool(word) and short and (p.typed or p.value >= 1000) and word not in _SHORT_KNOWN and not (len(word) == 1 and p.value >= 1000)
 
 
 def number_values(text: str) -> set:

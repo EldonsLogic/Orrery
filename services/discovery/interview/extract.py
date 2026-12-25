@@ -9,7 +9,7 @@ from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy, strip_controls
 
 from .catalog import Question
-from .number_words import _GROUP, MAX_DIGITS, PERCENT_AFTER, RUN, day_values, number, number_copy, number_values, read
+from .number_words import _GROUP, MAX_DIGITS, PERCENT_AFTER, RUN, day_values, number, number_copy, number_values, read, unknown_unit
 
 MAX_OWNER_TEXT = 4000
 MAX_DOC_TEXT = 20000
@@ -144,7 +144,7 @@ def below_zero(text: str) -> set:
 def no_limit(q: Question, text: str) -> set:
     """The numbers of the text that cannot be the limit `q` asks for: one below zero, and for an amount also a percent."""
     copy, found = read(text)
-    return below_zero(text) | {p.value for p in found if q.id != "q_discount_threshold" and PERCENT_AFTER.match(copy, p.to)}
+    return below_zero(text) | {p.value for p in found if q.id != "q_discount_threshold" and PERCENT_AFTER.match(copy, p.to) or unknown_unit(text, copy, p)}
 
 
 TERMS = ("q_customer_terms", "q_supplier_terms")

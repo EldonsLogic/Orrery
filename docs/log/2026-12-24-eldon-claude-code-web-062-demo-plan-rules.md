@@ -154,3 +154,20 @@ RULES 42 PASS, two low points. One case that was only named so far can be typed 
 
 ### Next step
 Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Eighth round, something taken away, after the read by Claude Sonnet 5.6 at 72d0c31e
+RULES 42 PASS, one low point that an owner can say every day.
+
+- **An amount with something taken away is never the full amount** (`number_words.py`). «مليون إلا ربع» and "a million less a quarter" were read as 1,000,000; they are 750,000 now, also with the currency between («مليون ريال إلا ربع»). Everything else is asked again: "a million less 50 thousand", «مليون ناقص خمسين ألف», «2 مليون إلا ربع», "just under a million", "50,000 less discount".
+- A rule and an exception read as before: "less than 50,000", «أقل من 50000», "50,000 or less", «لا أحد يوافق على أكثر من 50000 إلا أنا», «إلا بموافقتي».
+- **A short word that the code does not know right behind a limit is asked again**: "1.5 mil", "1.5 MM", «1.5 م», "50 thou". "2 mln" and "3 mn" are millions. The known words and the codes of other currencies stand in one list each; `currency.py` uses the same codes.
+- Left as it is: "above 500 م. سالم" (a title after a number under a thousand) is asked again, because «م» may be a million there. After 50,000 it is a title.
+
+### Checks of this round
+- Tests first: 52 of the 96 new cases fail on 72d0c31e, all pass here. Among the other 44 are the wordings that must read as before.
+- 28 rules taken out one at a time: each turns a test red. Six had no test that noticed at first: five got one, one condition was replaced.
+- Old and new code on 16,265 texts, 8,686 of them everyday sentences about a limit: one everyday sentence is newly asked, the one named above.
+- The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.

@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Card, Table, type BadgeTone } from '../../ui';
+import { cx } from '../../ui/cx';
 import { StatusBadge } from '../records/StatusBadge';
 import { dayText, figureText } from '../../reports/format';
 import {
@@ -64,31 +65,41 @@ function Status({ status }: { status: WorkOrderStatus | JobCard['status'] }) {
 const bomHref = (id: string) => `/manufacturing/boms/${id}/`;
 const orderHref = (id: string) => `/manufacturing/work-orders/${id}/`;
 
-/** Denied and not-found keep a page heading; it never names a record. */
-function Blocked({ title, message }: { title: string; message: 'denied' | 'notFound' }) {
+/** Denied and not-found keep a page heading; it never names a record. A missing record leads back to its list. */
+function Blocked({ title, message, section }: { title: string; message: 'denied' | 'notFound'; section?: Section }) {
   const { t } = useText();
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>{title}</h1>
       <Alert tone="warning">{t(message)}</Alert>
+      {message === 'notFound' && section && <Link href={SECTIONS[section]} className={cx(styles.link, styles.back)}>{t(`nav.${section}`)}</Link>}
     </div>
   );
 }
 
-function Frame({ section, title, subtitle, record, children }: { section: Section; title: ReactNode; subtitle: string; record?: boolean; children: ReactNode }) {
+const SECTIONS: Record<Section, string> = { workOrders: '/manufacturing/', boms: '/manufacturing/boms/' };
+
+type FrameProps = { section: Section; title: ReactNode; subtitle: ReactNode; record?: boolean; status?: ReactNode; children: ReactNode };
+
+/** `record` pages repeat the sample notice; a list gives it as its subtitle. */
+function Frame({ section, title, subtitle, record, status, children }: FrameProps) {
   const { t } = useText();
   return (
     <div className={styles.page}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
-        {([['workOrders', '/manufacturing/'], ['boms', '/manufacturing/boms/']] as const).map(([id, href]) => (
-          <Link key={id} href={href} className={styles.tab} aria-current={id === section ? (record ? 'true' : 'page') : undefined}>
+        {(Object.keys(SECTIONS) as Section[]).map((id) => (
+          <Link key={id} href={SECTIONS[id]} className={styles.tab} aria-current={id === section ? (record ? 'true' : 'page') : undefined}>
             {t(`nav.${id}`)}
           </Link>
         ))}
       </nav>
       <header className={styles.head}>
-        <h1 className={styles.title}>{title}</h1>
+        <div className={styles.headLine}>
+          <h1 className={styles.title}>{title}</h1>
+          {status}
+        </div>
         <p className={styles.muted}>{subtitle}</p>
+        {record && <p className={styles.muted}>{t('sampleNotice')}</p>}
       </header>
       {children}
     </div>
@@ -111,6 +122,9 @@ function Fields({ label, items: fields }: { label: string; items: ReadonlyArray<
   );
 }
 
+/** The shared table gives an empty sentence no room of its own. */
+const Empty = ({ children }: { children: ReactNode }) => <p className={styles.emptyLine}>{children}</p>;
+
 export function WorkOrderList({ allowed, rows }: { allowed: boolean; rows: readonly WorkOrder[] }) {
   const { t, locale, itemName } = useText();
   if (!allowed) return <Blocked title={t('workOrders.title')} message="denied" />;
@@ -121,8 +135,13 @@ export function WorkOrderList({ allowed, rows }: { allowed: boolean; rows: reado
         caption={t('workOrders.title')}
         captionHidden
         columns={[
-          { key: 'code', header: t('fields.workOrder'), rowHeader: true, render: (o: WorkOrder) => <Link href={orderHref(o.id)} className={styles.link}><Code>{o.code}</Code></Link> },
-          { key: 'item', header: t('fields.item'), wrap: true, render: (o: WorkOrder) => <Data>{itemName(itemOf(o))}</Data> },
+          { key: 'code', header: t('fields.workOrder'), rowHeader: true, render: (o: WorkOrder) => (
+            <>
+              <Link href={orderHref(o.id)} className={styles.link}><Code>{o.code}</Code></Link>
+              <span className={styles.phoneOnly}><Data>{itemName(itemOf(o))}</Data></span>
+            </>
+          ) },
+          { key: 'item', header: t('fields.item'), wrap: true, className: styles.wide, render: (o: WorkOrder) => <Data>{itemName(itemOf(o))}</Data> },
           { key: 'status', header: t('fields.status'), render: (o: WorkOrder) => <Status status={o.status} /> },
           { key: 'quantity', header: t('fields.planned'), numeric: true, render: (o: WorkOrder) => <Quantity value={o.quantity} itemId={itemOf(o)} /> },
           { key: 'produced', header: t('fields.produced'), numeric: true, render: (o: WorkOrder) => <Quantity value={o.produced} itemId={itemOf(o)} /> },
@@ -130,7 +149,7 @@ export function WorkOrderList({ allowed, rows }: { allowed: boolean; rows: reado
         ]}
         rows={rows}
         rowKey={(o) => o.id}
-        empty={t('workOrders.empty')}
+        empty={<Empty>{t('workOrders.empty')}</Empty>}
       />
     </Frame>
   );
@@ -143,16 +162,15 @@ export function WorkOrderRecord({ allowed, id, settings = manufacturing }: Recor
   const { t, locale, itemName, label } = useText();
   const order = workOrders.find((o) => o.id === id);
   const bom = boms.find((b) => b.id === order?.bomId);
-  if (!allowed || !order || !bom) return <Blocked title={t('workOrders.record')} message={allowed ? 'notFound' : 'denied'} />;
+  if (!allowed || !order || !bom) return <Blocked title={t('workOrders.record')} message={allowed ? 'notFound' : 'denied'} section="workOrders" />;
   return (
-    <Frame section="workOrders" record title={<Code>{order.code}</Code>} subtitle={t('workOrders.record')}>
+    <Frame section="workOrders" record title={<Code>{order.code}</Code>} status={<Status status={order.status} />}
+      subtitle={<>{t('workOrders.record')} · <Data>{itemName(bom.itemId)}</Data></>}>
       <Fields
         label={t('workOrders.record')}
         items={[
-          ['item', <Data key="i">{itemName(bom.itemId)}</Data>],
-          ['status', <Status key="s" status={order.status} />],
-          ['planned', <Quantity key="q" value={order.quantity} itemId={bom.itemId} />],
-          ['produced', <Quantity key="p" value={order.produced} itemId={bom.itemId} />],
+          ['planned', <span key="q" className={styles.figure}><Quantity value={order.quantity} itemId={bom.itemId} /></span>],
+          ['produced', <span key="p" className={styles.figure}><Quantity value={order.produced} itemId={bom.itemId} /></span>],
           ['start', <time key="d" dateTime={order.start}>{dayText(order.start, locale)}</time>],
           ['bom', <Link key="b" href={bomHref(bom.id)} className={styles.link}><Code>{bom.code}</Code></Link>],
         ]}
@@ -166,22 +184,22 @@ export function WorkOrderRecord({ allowed, id, settings = manufacturing }: Recor
         ]}
         rows={order.materials}
         rowKey={(_, i) => String(i)}
-        empty={t('materials.empty')}
+        empty={<Empty>{t('materials.empty')}</Empty>}
       />
       {settings.operations.jobCards && (
         <Table
           caption={t('jobCards.title')}
           columns={[
             { key: 'code', header: t('fields.jobCard'), rowHeader: true, render: (c: JobCard) => <Code>{c.code}</Code> },
+            { key: 'status', header: t('fields.status'), render: (c: JobCard) => <Status status={c.status} /> },
             { key: 'operation', header: t('fields.operation'), render: (c: JobCard) => <Data>{label(operations, c.operationId)}</Data> },
             { key: 'workstation', header: t('fields.workstation'), wrap: true, render: (c: JobCard) => <Data>{label(workstations, c.workstationId)}</Data> },
-            { key: 'status', header: t('fields.status'), render: (c: JobCard) => <Status status={c.status} /> },
             { key: 'quantity', header: t('fields.planned'), numeric: true, render: (c: JobCard) => <Quantity value={c.quantity} itemId={bom.itemId} /> },
             { key: 'completed', header: t('fields.completed'), numeric: true, render: (c: JobCard) => <Quantity value={c.completed} itemId={bom.itemId} /> },
           ]}
           rows={order.jobCards}
           rowKey={(c) => c.id}
-          empty={t('jobCards.empty')}
+          empty={<Empty>{t('jobCards.empty')}</Empty>}
         />
       )}
     </Frame>
@@ -203,7 +221,7 @@ export function BomList({ allowed, rows }: { allowed: boolean; rows: readonly Bo
         ]}
         rows={rows}
         rowKey={(b) => b.id}
-        empty={t('boms.empty')}
+        empty={<Empty>{t('boms.empty')}</Empty>}
       />
     </Frame>
   );
@@ -212,16 +230,15 @@ export function BomList({ allowed, rows }: { allowed: boolean; rows: readonly Bo
 export function BomRecord({ allowed, id, settings = manufacturing }: RecordProps) {
   const { t, locale, item, itemName, label } = useText();
   const bom = boms.find((b) => b.id === id);
-  if (!allowed || !bom) return <Blocked title={t('boms.record')} message={allowed ? 'notFound' : 'denied'} />;
+  if (!allowed || !bom) return <Blocked title={t('boms.record')} message={allowed ? 'notFound' : 'denied'} section="boms" />;
   const sub = (line: BomLine) => boms.find((b) => b.id === line.bomId);
   return (
-    <Frame section="boms" record title={<Data>{itemName(bom.itemId)}</Data>} subtitle={t('boms.record')}>
+    <Frame section="boms" record title={<Code>{bom.code}</Code>} subtitle={<>{t('boms.record')} · <Data>{itemName(bom.itemId)}</Data></>}>
       <Fields
         label={t('boms.record')}
         items={[
-          ['bom', <Code key="b">{bom.code}</Code>],
+          ['makes', <span key="q" className={styles.figure}><Quantity value={bom.quantity} itemId={bom.itemId} /></span>],
           ['itemCode', <Code key="c">{item(bom.itemId)?.code}</Code>],
-          ['makes', <Quantity key="q" value={bom.quantity} itemId={bom.itemId} />],
         ]}
       />
       <Table
@@ -241,7 +258,7 @@ export function BomRecord({ allowed, id, settings = manufacturing }: RecordProps
         ]}
         rows={bom.lines}
         rowKey={(_, i) => String(i)}
-        empty={t('components.empty')}
+        empty={<Empty>{t('components.empty')}</Empty>}
       />
       {settings.bom.withOperations && (
         <Table
@@ -253,7 +270,7 @@ export function BomRecord({ allowed, id, settings = manufacturing }: RecordProps
           ]}
           rows={bom.operations}
           rowKey={(_, i) => String(i)}
-          empty={t('operations.empty')}
+          empty={<Empty>{t('operations.empty')}</Empty>}
         />
       )}
     </Frame>

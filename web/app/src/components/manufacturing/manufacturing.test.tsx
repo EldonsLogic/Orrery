@@ -165,6 +165,68 @@ describe.each(['en', 'ar'] as const)('manufacturing review findings (%s)', (loca
   });
 });
 
+describe.each(['en', 'ar'] as const)('manufacturing design pass (%s)', (locale) => {
+  const t = (locale === 'ar' ? ar : en).manufacturing;
+  const name = (id: string) => items.find((i) => i.id === id)!.name[locale];
+  const dom = (el: ReactElement) => new DOMParser().parseFromString(render(locale, el), 'text/html');
+  const made = (bomId: string) => name(boms.find((b) => b.id === bomId)!.itemId);
+  const records = [...workOrders.map((o) => <WorkOrderRecord key={o.id} allowed id={o.id} />), ...boms.map((b) => <BomRecord key={b.id} allowed id={b.id} />)];
+
+  it('says on every record that the data is made up', () => {
+    for (const el of records) expect(render(locale, el)).toContain(t.sampleNotice);
+  });
+  it('heads a record with its number, what it makes and, for a work order, its status', () => {
+    for (const o of workOrders) {
+      const head = dom(<WorkOrderRecord allowed id={o.id} />).querySelector('header')!;
+      expect(head.querySelector('h1')!.textContent).toBe(o.code);
+      expect(head.textContent).toContain(made(o.bomId));
+      expect(head.textContent).toContain(t.status[o.status]);
+    }
+    for (const b of boms) {
+      const head = dom(<BomRecord allowed id={b.id} />).querySelector('header')!;
+      expect(head.querySelector('h1')!.textContent).toBe(b.code);
+      expect(head.textContent).toContain(name(b.itemId));
+    }
+  });
+  it('gives every work order the same figures, date and status in the list and on its record', () => {
+    const rows = [...dom(<WorkOrderList allowed rows={workOrders} />).querySelectorAll('tbody tr')];
+    workOrders.forEach((o, i) => {
+      const record = dom(<WorkOrderRecord allowed id={o.id} />);
+      const field = (label: string) => [...record.querySelectorAll('dt')].find((d) => d.textContent === label)!.nextElementSibling!.textContent;
+      const cells = [...rows[i]!.children].map((c) => c.textContent);
+      expect([cells[3], cells[4], cells[5]]).toEqual([field(t.fields.planned), field(t.fields.produced), field(t.fields.start)]);
+      expect(record.querySelector('header')!.textContent).toContain(cells[2]!);
+    });
+  });
+  it('puts the item under the number where a phone hides its column', () => {
+    const rows = [...dom(<WorkOrderList allowed rows={workOrders} />).querySelectorAll('tbody tr')];
+    workOrders.forEach((o, i) => expect(rows[i]!.querySelector('th [class*="phoneOnly"]')!.textContent).toBe(made(o.bomId)));
+    const sheet = readFileSync(join(__dirname, 'Manufacturing.module.css'), 'utf8');
+    expect(sheet).toMatch(/\n\.phoneOnly \{\s*display: none;/);
+    expect(sheet).toMatch(/@container \(width < 36rem\) \{\s*\.wide \{\s*display: none;\s*\}\s*\.phoneOnly \{\s*display: block;/);
+  });
+  it('pads each empty sentence inside its table', () => {
+    for (const [el, sentence] of [
+      [<WorkOrderList key="w" allowed rows={[]} />, t.workOrders.empty],
+      [<BomList key="b" allowed rows={[]} />, t.boms.empty],
+      [<WorkOrderRecord key="r" allowed id="wo-4" />, t.materials.empty],
+    ] as const) {
+      expect(dom(el).querySelector('td [class*="emptyLine"]')!.textContent).toBe(sentence);
+    }
+  });
+  it('gives a record that is not found a way back to its list, and a refused role none', () => {
+    for (const [el, href, label] of [
+      [<WorkOrderRecord key="w" allowed id="nope" />, '/manufacturing', t.nav.workOrders],
+      [<BomRecord key="b" allowed id="nope" />, '/manufacturing/boms', t.nav.boms],
+    ] as const) {
+      const link = dom(el).querySelector('a')!;
+      expect(link.getAttribute('href')!.replace(/\/$/, '')).toBe(href);
+      expect(link.textContent).toBe(label);
+    }
+    expect(render(locale, <WorkOrderRecord allowed={false} id="wo-1" />)).not.toContain('<a ');
+  });
+});
+
 describe('manufacturing repeated rows', () => {
   it('renders a repeated material, component or operation without a key clash', () => {
     for (const [list, el] of [

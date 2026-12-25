@@ -23,7 +23,7 @@ And the partner's addition ([PR #981](https://github.com/EldonsLogic/Orrery/pull
 ### Start
 The rule starts when this record is Accepted and on `main`, with the test. Until then no Tier 3 PR merges without a founder's own read, on either side.
 
-The last push of this PR changes the Status line to "Accepted" and puts the own words of both founders in the "Approved by" line. The test asks for that: as long as `main` has no Accepted ADR-0164, it stays red for this PR until the record says "Status: Accepted" and the session log has the read line of both founders. One founder's line is not enough.
+The last push of this PR changes the Status line to "Accepted" and puts the own words of both founders in the "Approved by" line. The test asks for that: as long as `main` has no Accepted ADR-0164, it stays red for this PR until the record says "Status: Accepted" and the session log has the read line of both founders. One founder's line is not enough. The text code in those lines leaves out what this push fills in (Status, Approved by, the founders' answers to the questions), so the reads stay valid.
 
 ### Open questions for both founders
 Each is looser than the words above or an accepted record, or not settled by them. Until both founders have said yes, the strict reading holds. An Accepted record is not edited, so an answer that comes after that needs a new record.
@@ -56,13 +56,13 @@ The two coordinators and the author wrote these, not the founders.
 - **Checks.** A check counts as green when it passed, or when `main`'s own workflow skips it for this kind of change.
 - **Approval.** A formal GitHub approval at the final head (ADR-0032). A comment is not one. What it proves stands below.
 - **A Blocker or High** is never settled by a fix in another PR: its fix goes into the PR itself.
-- **The list too.** The partner's words name the test. That the list, the results and the workflows that run the test need the same read, with name and date, is ours.
+- **The list too.** The partner's words name the test. That the list, the results and the workflows that run the test need the same read, with name and date, is ours. So is that a change to the core takes the read of both founders.
 - **Versions.** A result counts only for the switches and versions it names. That holds for sign-in, separation of customers and secrets as well.
 
 ### Back to the old rule: proposed by the partner's side
 From the [review of the partner's side on this PR](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8069038185). It is new and part of what both founders accept with line 1 of the card.
-- Either founder may, on their own word, return all Tier 3 PRs to the old rule: no merge without a founder's own line-by-line read. It holds from the moment the word is given in chat or on a PR, and an agent writes it down that day with name, date and place.
-- To loosen it again, or to loosen anything in this record, takes both founders.
+- Either founder may, on their own word, return all Tier 3 PRs to the old rule: no merge without a founder's own line-by-line read. It holds as soon as the word stands as a comment on [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095), word for word and with the time. The side that hears it posts it at once, and before each Tier 3 merge both sides look there.
+- To loosen it again, or to loosen anything in this record, takes both founders. The test asks for that when the core changes: this record, the list, the check, its tests, `off-until-checked.yml`.
 - The seven parts and the test stay as they are in either case.
 
 ### What an approval and a line prove
@@ -83,7 +83,7 @@ Read from GitHub's settings for `main` on 2026-12-25.
   - a component is marked "certified" in a place where no part of the list looks for it.
 - **Parts without a switch.** Sign-in, separation of customers and secrets have no switch in the code. The check treats them as not allowed for real customers: every other switch must stay off until each of the three has a result that names it. Every certified component counts here, also one that says it touches no money.
 - **A result** is a file `docs/security/outside-check-<part>-<number>.md` with the lines Part, Checked by, Role, Date, What was checked, Commit, Result, Switches, and one line `Founder yes: <eldon|partner> (<where>, <YYYY-MM-DD>)` from each founder.
-- **A change** to a guarded file fails until a session log added by the same PR has the line `Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text <12 characters>)`. Guarded are the list, the check, its tests, the results, `off-until-checked.yml`, `main-guard.yml`, any other workflow that names the check or its job, and in `ci.yml` everything except the other jobs that do not name the check or `pr-log-gate`. The characters stand for the exact text as it would be on `main`, so a later edit needs a new read. A workflow or job whose name is worked out while it runs counts as guarded, because it could take the name of the check. An agent writes that line only after the founder says they have read it.
+- **A change** to a guarded file fails until a session log added by the same PR has the line `Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text <12 characters>)`. The core takes this line from both founders: this record, the list, the check, its tests and `off-until-checked.yml`. For the rest one founder's line is enough. That is the results, `main-guard.yml`, a `conftest.py` or pytest setting that could switch the check's tests off, any other workflow that names the check or its job, and in `ci.yml` everything except the other jobs that do not name the check or `pr-log-gate`. The characters stand for the exact text as it would be on `main`, so a later edit needs a new read. A workflow or job whose name is worked out while it runs counts as guarded, because it could take the name of the check. An agent writes that line only after the founder says they have read it.
 - **Where it runs.** `off-until-checked.yml` runs `main`'s own copy on every PR, joined with `main`. It reads the PR as git data and runs nothing from it, so a PR cannot loosen the check for itself, and a PR stacked on another one is judged by everything it brings. GitHub takes this workflow from the default branch whatever branch the PR points at ([GitHub changelog, in effect since 2025-12-08](https://blog.github.com/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/), read 2026-12-25). The required job `pr-log-gate` carries the same check, from a file that the PR could edit. After every push to `main`, `main-guard.yml` runs the copy from before the push and opens an issue when it fails.
 
 ### GitHub settings
@@ -93,7 +93,7 @@ Read on 2026-12-25: an Actions policy allows `pull_request_target` for `merge-bo
 
 The other founder's code-owner review on the guard's files follows ADR-0102 item 0 in a PR of its own, with a trial on one PR first; until then the guard rests, from setting 1 on, on `main`'s own check, which a PR cannot change.
 
-What gets slower: an urgent fix on `main` waits for all required checks. From setting 1 on, a weekly update of `actions/checkout` or `actions/setup-python` needs a founder's read, because it changes guarded lines. Until then `pr-log-gate` skips Dependabot's own PRs, and the run after the merge turns red instead.
+What gets slower: an urgent fix on `main` waits for all required checks. From setting 1 on, a weekly update of `actions/checkout` or `actions/setup-python` needs the read of both founders, because `off-until-checked.yml` uses them. A repair of the check needs both as well. Until then `pr-log-gate` skips Dependabot's own PRs, and the run after the merge turns red instead.
 
 The first checks after the merge and the way back are in [../runbooks/release-checklist.md](../runbooks/release-checklist.md). If the new check blocks everything, an administrator takes it off the list of required checks, the repair merges, and it goes back on the list. If the script itself is broken, `pr-log-gate` runs that broken copy too, so both come off the list for that one repair PR and go back on after it. GitHub's pages read on 2026-12-25 do not say whether an administrator who may not skip the rules can still edit them (UNVERIFIED); try it when setting 2 is made. The check fetches without a token, so it would turn red on every PR if the repository became private. These turn the check red without a fault: a comment in a YAML file, or a message in the code, that names `CHANGE_ENGINE_ENV`; a message in the code that names a lock, such as `ELIGIBLE_LEVELS`; and a second job in `tests.yml` that sets that variable, because one is allowed there and the file is not guarded. For the first two, wording the line differently is enough; the third needs a change of the check.
 
@@ -107,7 +107,8 @@ The first checks after the merge and the way back are in [../runbooks/release-ch
 - What kind of site a customer is on: `provision_site`, `eligible()` and the pack loader take "sandbox" or "production" from the caller, so a real customer on a site called sandbox passes the locks.
 - A forged plan for the engine adapter: it takes the level of each component from the sender, and nothing signs it yet (`_check_eligibility` in `adapter/engine.py` says so).
 - Whether a component tells the truth that it touches no money (`touchesLedgerOrTax: false`). It then waits for the security expert's three results and for no accountant.
-- A change to the other jobs of `ci.yml`, to `tests.yml` or to the parts' own tests. They can be changed, emptied or skipped without a founder's read; the reviewers see it in the diff.
+- A change to the texts that repeat this rule, such as `AGENTS.md` and `docs/RULES.md` 10, or a new record that replaces this one. Where such a text says less, this record holds until both founders have said yes to something else.
+- A change to the other jobs of `ci.yml`, to `tests.yml` (it also runs the tests of the check) or to the parts' own tests. They can be changed, emptied or skipped without a founder's read; the reviewers see it in the diff.
 - A change made to a part after its outside check while the version number stays the same. Opening balances and the signing key have no version number.
 - A merge by an administrator past a red check, until setting 2 is made.
 - A new workflow that reports a green check under the same name, until the code-owner review above. Whether GitHub accepts such a second check is UNVERIFIED.

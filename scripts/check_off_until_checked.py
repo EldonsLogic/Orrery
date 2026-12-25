@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Off for real customers until checked (ADR-0164). A change to this file needs a founder's own read (ADR-0164).
+"""Off for real customers until checked (ADR-0164). A change to this file needs the own read of both founders.
 
 In plain words, this check turns red when:
   1. the list docs/security/off-until-checked.md is missing, does not name all seven parts, names no switch and no
@@ -14,10 +14,12 @@ In plain words, this check turns red when:
   6. a file that sets up a server names it a test machine, or the code counts more servers as test machines than before,
      because the locks do not hold on a test machine; or product code sets a server variable under a name that is not
      written out, or loads code from a tests folder, because this check could not see what that does;
-  7. the list, this file, its tests, a result or a workflow that runs this check changed, and no session log added by
-     the same change has the line  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text <12 characters>)
+  7. ADR-0164, the list, this file, its tests, a file that could switch them off, a result or a workflow that runs this
+     check changed, and no session log added by the same change has the line  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text <12 characters>)
      The 12 characters stand for the exact text that was read (this check prints them), so a later edit needs a new read.
-     While ADR-0164 is not Accepted on main, one line is not enough: it takes both founders' lines and the Accepted record.
+     One line is not enough for the core of the rule (the list, this file, its tests, ADR-0164, off-until-checked.yml):
+     that takes the lines of both founders. While ADR-0164 is not Accepted on main, every change takes both lines and
+     the Accepted record.
 It reads commits as git data and runs nothing from them. It cannot see a server, a setting changed by hand, code that is
 written to go round a switch, or whether a line is true: the other side's review of the pull request is the control.
 
@@ -42,6 +44,9 @@ TEST = "scripts/tests/test_check_off_until_checked.py"
 RECORDS = "docs/security"
 RULE = "docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md"
 CI = ".github/workflows/ci.yml"
+CORE = (LIST, SCRIPT, TEST, RULE, ".github/workflows/off-until-checked.yml")  # a change of these takes both founders
+# Files that could switch the tests of this check off.
+TEST_SETUP = re.compile(r"(scripts/(tests/)?)?(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml)")
 FOUNDERS = ("eldon", "partner")
 EXPERT, ACCOUNTANT = "outside security expert", "qualified accountant"
 FIRST_DAY = date(2026, 12, 25)  # the day of the founders' answers: no read, yes or result under this rule is older
@@ -404,7 +409,8 @@ def other_ways_on(tree):
     """Problems from code that changes a switch in a second place, from code that this check cannot follow, and from files
     that set up a server as a test machine."""
     bad = []
-    for p in tree.naming([*HOMES, TEST_MACHINE, ITS_NAME, "environ", "putenv", "tests"]):
+    glued = f"[[:alnum:]_]*{TEST_MACHINE}[[:alnum:]_]*"  # also `-eCHANGE_ENGINE_ENV=test`
+    for p in tree.naming([*HOMES, glued, ITS_NAME, "environ", "putenv", "tests"]):
         try:
             text = tree.text(p)
             if p.endswith(".py"):
@@ -420,7 +426,9 @@ def other_ways_on(tree):
             bad.append(f"a file that names a switch cannot be read ({e})")
             continue
         if not p.endswith(".py"):
-            hits = [ln for ln in text.splitlines() if TEST_MACHINE in ln and not re.search(rf"{TEST_MACHINE}\W+production\W*$", ln)]
+            real = rf"{TEST_MACHINE}\W+production\b"  # every mention on the line, and nothing after the last one
+            hits = [ln for ln in text.splitlines() if TEST_MACHINE in ln
+                    and (len(re.findall(real, ln)) != ln.count(TEST_MACHINE) or not re.search(real + r"\W*$", ln))]
             if len(hits) > (p == CI_TESTS):
                 bad.append(f"{p} sets {TEST_MACHINE}: a server set up as a test machine has no locks")
     return bad
@@ -551,7 +559,7 @@ def guarded(tree):
     out = {}
     for path, (mode, oid) in tree.files.items():
         name = path.removeprefix(f"{RECORDS}/")
-        if path in (LIST, SCRIPT, TEST) or name != path and RECORD_FILE.fullmatch(name):
+        if path in CORE or TEST_SETUP.fullmatch(path) or name != path and RECORD_FILE.fullmatch(name):
             out[path] = f"{mode} {oid}"
         elif path.startswith(".github/workflows/"):
             text = tree.text(path) if mode.startswith("100") else ""
@@ -563,8 +571,13 @@ def guarded(tree):
 
 
 def fingerprint(tree):
-    """12 characters for the exact text of all guarded files."""
-    return hashlib.sha256(json.dumps(sorted(guarded(tree).items())).encode("utf-8")).hexdigest()[:12]
+    """12 characters for the exact text of all guarded files. Left out are the lines of the record that are filled in after
+    both founders have read: Status and Approved by at its top, and their answers. `guard` still sees a change of them."""
+    texts = guarded(tree)
+    if RULE in texts:
+        top, _, rest = re.sub(r"(?m)^- Eldon's answer: .*$", "", tree.text(RULE)).partition("\n## ")
+        texts[RULE] = hashlib.sha256((re.sub(r"(?m)^(Status|Approved by):.*$", "", top) + rest).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(sorted(texts.items())).encode("utf-8")).hexdigest()[:12]
 
 
 def accepted(tree):
@@ -589,10 +602,12 @@ def guard(base, head):
                     have.add(m[1])
                 old = old or mark[1] != want
     missing = [f for f in FOUNDERS if f not in have]
+    both = first or not set(CORE).isdisjoint(changed)
+    why = "ADR-0164 is not Accepted on main yet" if first else "This is the core of the rule"
     bad = []
-    if missing if first else not have:
+    if missing if both else not have:
         bad.append(f"{', '.join(changed)} changed: a founder has to read {LIST} and the change (ADR-0164 point 6). "
-                   + (f"ADR-0164 is not Accepted on main yet, so both founders have to; missing: {', '.join(missing)}. " if first else "")
+                   + (f"{why}, so both founders have to; missing: {', '.join(missing)}. " if both else "")
                    + ("A read is on record, but for an earlier text. " if old else "")
                    + f"Only after that read, the session log gets the line:  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text {want})")
     if first and not accepted(head):

@@ -1,5 +1,5 @@
 """Tests of the list and the check of ADR-0164. Each test takes a small copy of the real files, breaks one thing and
-expects the check to say so. A change to this file needs a founder's own read (ADR-0164 point 6)."""
+expects the check to say so. A change to this file needs the own read of both founders (ADR-0164)."""
 import json
 import shutil
 import subprocess
@@ -247,6 +247,9 @@ def test_a_file_with_a_switch_that_cannot_be_parsed_fails(root):
     ("infra/Dockerfile", "ENV CHANGE_ENGINE_ENV test"), ("infra/pod.yml", "- name: CHANGE_ENGINE_ENV\n  value: test"),
     ("infra/run.py", 'os.environ["CHANGE_ENGINE_ENV"] = "test"'), ("infra/run.py", 'env = {"CHANGE_ENGINE_ENV": "dev"}'),
     ("infra/run.py", 'args = ["-e", "CHANGE_ENGINE_ENV=test"]'), ("infra/run.py", "os.environ.setdefault(ENGINE_ENV_VAR, 'dev')"),
+    ("infra/up.sh", "docker run -eCHANGE_ENGINE_ENV=test x"), ("infra/run.py", 'args = ["-eCHANGE_ENGINE_ENV=test"]'),
+    ("infra/two.json", '{"a": {"CHANGE_ENGINE_ENV": "test"}, "b": {"CHANGE_ENGINE_ENV": "production"}}'),
+    ("infra/two.json", '{"a": {"CHANGE_ENGINE_ENV": "production"}, "b": {"CHANGE_ENGINE_ENV": "test"}}'),
     (".github/workflows/tests.yml", "          CHANGE_ENGINE_ENV: test")])
 def test_a_server_set_up_as_a_test_machine(root, path, line):
     (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -256,6 +259,8 @@ def test_a_server_set_up_as_a_test_machine(root, path, line):
 
 
 @pytest.mark.parametrize("path, line", [("infra/compose.yml", "      CHANGE_ENGINE_ENV: production"),
+                                        ("infra/up.sh", "docker run -eCHANGE_ENGINE_ENV=production"),
+                                        ("infra/two.json", '{"a": {"CHANGE_ENGINE_ENV": "production"}, "b": {"CHANGE_ENGINE_ENV": "production"}}'),
                                         ("infra/README.md", "Set `CHANGE_ENGINE_ENV: test` for tests."),
                                         ("infra/run.py", 'ok = os.environ.get("CHANGE_ENGINE_ENV", "").strip().lower() in {"dev", "test"}'),
                                         ("infra/run.py", 'ok = os.getenv("CHANGE_ENGINE_ENV") not in ("test",)'),
@@ -692,7 +697,7 @@ def test_another_change_needs_no_read(root):
 
 @pytest.mark.parametrize("log", [READ, READ.replace("eldon (", "partner ("), READ.replace("Founder", "- Founder")])
 def test_a_change_with_a_founders_read_passes(root, log):
-    assert change(root, c.LIST, log) == []
+    assert change(root, MAIN_GUARD, log) == []
 
 
 @pytest.mark.parametrize("log", [
@@ -710,7 +715,7 @@ def test_a_change_with_a_founders_read_passes(root, log):
     "# Log\n\n<!--\n" + READ + "-->\n",
 ])
 def test_a_line_that_is_no_founders_read_fails(root, log):
-    assert change(root, c.LIST, log)
+    assert change(root, MAIN_GUARD, log)
 
 
 PARTNER = READ.replace("# Log\n\n", "").replace("eldon (", "partner (")
@@ -749,9 +754,65 @@ def test_a_missing_record_counts_as_not_accepted(root):
     assert found and RULE in found[0]
 
 
+CORE = [c.LIST, c.SCRIPT, SELF, RULE, FLOW]
+
+
+@pytest.mark.parametrize("path", CORE)
+@pytest.mark.parametrize("log, missing", [(READ, "partner"), (READ.replace("eldon (", "partner ("), "eldon")])
+def test_the_core_of_the_rule_changes_only_with_both_reads(root, path, log, missing):
+    found = change(root, path, log)
+    assert found and "both founders" in found[0] and f"missing: {missing}" in found[0]
+
+
+@pytest.mark.parametrize("path", CORE)
+def test_the_core_of_the_rule_changes_with_both_reads(root, path):
+    assert change(root, path, READ + PARTNER) == []
+
+
+@pytest.mark.parametrize("old, new", [("Status: Accepted", "Status: Proposed"), ("\n## Decision\n", "\n## Decision\nOne founder is enough.\n"),
+                                      ("Approved by: ", "Approved by: Eldon alone. ")])
+def test_the_accepted_record_changes_only_with_both_reads(root, old, new):
+    base = git(root, "rev-parse", "HEAD")
+    edit(root, RULE, old, new)
+    commit(root)
+    assert RULE in guard(root, base)[0] and "both founders" in guard(root, base)[0]
+
+
+def test_accepting_the_record_leaves_the_read_text_as_it_was(root):
+    """The last push writes "Accepted" and the founders' own words into the lines meant for them, after both have read."""
+    before = c.fingerprint(c.Tree(root, "HEAD"))
+    set_status(root, "Proposed")
+    edit(root, RULE, "- Eldon's answer: ", "- Eldon's answer: no, ")
+    edit(root, RULE, "Approved by: ", "Approved by: both. ")
+    commit(root)
+    assert c.fingerprint(c.Tree(root, "HEAD")) == before
+    edit(root, RULE, "\n## Decision\n", "\n## Decision\nStatus: one\n")
+    commit(root)
+    further_down = c.fingerprint(c.Tree(root, "HEAD"))
+    edit(root, RULE, "\nStatus: one\n", "\nStatus: two\n")
+    commit(root)
+    assert len({before, further_down, c.fingerprint(c.Tree(root, "HEAD"))}) == 3
+
+
+@pytest.mark.parametrize("path", ["conftest.py", "scripts/conftest.py", "scripts/tests/conftest.py", "pytest.ini", "scripts/tests/pytest.ini",
+                                  ".pytest.toml", "pyproject.toml", "tox.ini", "scripts/setup.cfg"])
+def test_a_file_that_can_switch_these_tests_off_needs_a_read(root, path):
+    base = git(root, "rev-parse", "HEAD")
+    (root / path).write_text("x = 1\n", encoding="utf-8")
+    commit(root)
+    assert path in guard(root, base)[0]
+
+
+def test_a_conftest_elsewhere_needs_no_read(root):
+    base = git(root, "rev-parse", "HEAD")
+    (root / "services/conftest.py").write_text("x = 1\n", encoding="utf-8")
+    commit(root)
+    assert guard(root, base) == []
+
+
 def test_a_later_edit_makes_the_read_old(root):
     base = git(root, "rev-parse", "HEAD")
-    assert change(root, c.LIST, READ) == []
+    assert change(root, c.LIST, READ + PARTNER) == []
     edit(root, c.LIST, "| Secrets |", "| Secret things |")
     commit(root)
     assert "earlier text" in guard(root, base)[0]
@@ -761,14 +822,14 @@ def test_a_line_in_an_old_log_does_not_count(root):
     (root / "docs/log").mkdir(parents=True)
     (root / LOG).write_text(READ.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
     commit(root)
-    assert change(root, c.LIST)
+    assert change(root, MAIN_GUARD)
 
 
 def test_a_line_added_to_an_old_log_does_not_count(root):
     (root / "docs/log").mkdir(parents=True)
     (root / LOG).write_text("# Log\n", encoding="utf-8")
     commit(root)
-    assert change(root, c.LIST, READ)
+    assert change(root, MAIN_GUARD, READ)
 
 
 def test_a_base_that_cannot_be_read_fails(root):
@@ -815,7 +876,7 @@ def test_two_changes_that_join_into_a_text_nobody_read(root):
     edit(root, c.LIST, "# Off for", "# Still off for")
     commit(root)
     (root / "docs/log").mkdir(parents=True)
-    (root / LOG).write_text(READ.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
+    (root / LOG).write_text((READ + PARTNER).replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
     commit(root)
     assert guard(root, base) == []
     git(root, "switch", "-q", "main")

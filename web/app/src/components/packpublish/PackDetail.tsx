@@ -7,6 +7,7 @@ import { countClasses, outcomeMessageKey, publishState, runConfirm, slots, stage
 import type { PackPublishPort } from '../../packpublish/port';
 import type { Me, PackDraft } from '../../packpublish/types';
 import { plainText } from '../../factory/text';
+import { onlineDemo } from '../../lib/live';
 import styles from './PackPublish.module.css';
 
 /** Untrusted text: plain text in a <bdi>, never HTML. Identifiers, paths and values are code-like: left to right. */
@@ -23,8 +24,10 @@ type Pending = PendingAction;
 export function OutcomeAlert({ outcome }: { outcome: Outcome | null }) {
   const t = useTranslations('console.packs');
   const te = useTranslations('console.packs.errors');
+  const tg = useTranslations('shell.group');
   const errors = useMessages() as { console: { packs: { errors: Record<string, string> } } };
   if (!outcome) return null;
+  if (outcome.kind !== 'error' && onlineDemo()) return <Alert tone="info">{tg('notSaved')}</Alert>; // the online judge demo keeps nothing of it (WEB-062)
   if (outcome.kind === 'signed') return <Alert tone="success">{t('done.signed')}</Alert>;
   if (outcome.kind === 'published') return <Alert tone="success">{t('done.published')}</Alert>;
   return <Alert tone="danger" title={t('refusedTitle')}>{te(outcomeMessageKey(outcome.code, errors.console.packs.errors))}</Alert>;

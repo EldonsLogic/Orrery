@@ -47,9 +47,9 @@ export function plainText(value: unknown, max: number = MAX): string {
 export const asList = <T,>(v: ReadonlyArray<T> | null | undefined): ReadonlyArray<T> => (Array.isArray(v) ? v : []);
 
 /** `key: value` lines of an event detail, as text. Nothing nested is expanded beyond JSON text. */
-export function detailLines(detail: unknown): string[] {
+export function detailLines(detail: unknown, called: (key: string) => string | undefined = () => undefined): string[] {
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return [];
   return Object.entries(detail as Record<string, unknown>)
     .slice(0, 12)
-    .map(([k, v]) => `${plainText(k, 40)}: ${plainText(v, 200)}`);
+    .map(([k, v]) => `${called(k) ?? plainText(k, 40)}: ${plainText(v, 200)}`);
 }

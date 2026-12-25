@@ -1,6 +1,6 @@
 # ADR-0164: Risky changes merge on two model reviews and the other side's approval; seven parts stay off until an outside check
 
-Status: Proposed. Accepted once both founders have read the page and said yes to this record; until an open question is answered, its strict reading holds (both founders decide on each card; no open Medium at the merge). Until this record is on `main` the old rule holds.
+Status: Proposed. Accepted once both founders have read the page and said yes to this record; until an open question is answered, its strict reading holds (both founders decide on each card; no open Medium at the merge; a model line that coordinated or advised a round does not review it). Until this record is on `main` the old rule holds.
 Owner: eldon
 Approved by: the rule, by both founders. The partner, in chat, 2026-12-25, about 09:39Z: "yes to the new risky-changes rule, with the automatic test" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062538337)). Eldon, in chat, 2026-12-25, to the question "Do you accept the new review rule with Sam's automatic test?": "Yes, I accept" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062682192)). This text and the list page: pending, Eldon open, the partner open. A model wrote them after the founders' answers.
 
@@ -24,7 +24,7 @@ And the partner's addition ([PR #981](https://github.com/EldonsLogic/Orrery/pull
 The rule starts when this record and the test are both on `main`. Until then no Tier 3 PR merges without a founder's own read, on either side.
 
 ### Open questions for both founders
-Each is looser than the words above or not settled by them. Until both founders have answered, the strict reading holds. An Accepted record is not edited, so an answer that comes after that needs a new record.
+Each is looser than the words above or an accepted record, or not settled by them. Until both founders have answered, the strict reading holds. An Accepted record is not edited, so an answer that comes after that needs a new record.
 
 **Question 1. Whose decision on the card?** The accepted words say "founders" and do not say whether one is enough.
 - Strict reading until answered: both founders decide on each card.
@@ -37,6 +37,15 @@ Each is looser than the words above or not settled by them. Until both founders 
 
 - What it costs: a known Medium fault can be on `main` for the minutes between two merges, and longer if the second merge fails.
 - Strict reading until answered: no.
+- Eldon's answer: open. The partner's answer: open.
+
+**Question 3. May a model line review a round that it only directed?** ADR-0102 (Shared definitions, the model rule) counts as authors also "the model of each coordinator that directed that work, and every advisor model that any of them consulted". Both coordinators run on Claude Opus, so an Opus read of a round that Sonnet wrote does not count, on either side. The two coordinators agreed on this sentence ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068243815), [answer](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068400796)). No founder proposed it.
+
+> A model line that only coordinated or advised a round, and wrote none of it, may review that round.
+
+- What it costs: it loosens an accepted record, for reviews of every tier. The line that gave the direction then judges the result and can miss its own mistake.
+- Why it can be sensible: the reviewer is a separate session that wrote and directed nothing.
+- Strict reading until answered: no, such a read does not count.
 - Eldon's answer: open. The partner's answer: open.
 
 ### Ours: stricter than the accepted words, or an exact meaning for them

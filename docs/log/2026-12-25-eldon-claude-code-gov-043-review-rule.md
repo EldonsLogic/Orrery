@@ -38,6 +38,9 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Lo
 - M1, the way back: tried on a copy with the real workflow steps on Python 3.12. With a script on `main` that does not load, `off-until-checked` and `pr-log-gate` are red on the repair PR. Taking the step out of `ci.yml` does not help: `test_the_check_is_wired_in` fails, and `python-tests` is required. What works: both checks off the required list for the one repair PR, then back on. The runbook has the steps.
 - Lows: a revert needs a new session log; two things that turn the check red without a fault; a later answer to an open question needs a new record.
 
+## Sixth round, texts only
+- ADR-0164 gets a third open question for both founders, agreed by the two coordinators on PR #950: may a model line review a round that it only coordinated or advised. Until both have said yes, such a read does not count.
+
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102
 - docs/security/off-until-checked.md: the list
@@ -46,7 +49,7 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Lo
 - AGENTS.md, docs/RULES.md (10, 54), agents/tier3-review-protocol.md, docs/runbooks (release checklist, sub-agent delivery, labels), docs/compliance/market-pack-release-checklist.md: the old rule's wording, each with "from the merge of ADR-0164"
 
 ## Decisions
-- ADR-0164, Proposed. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read and their yes. Two questions stay open.
+- ADR-0164, Proposed. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read and their yes. Three questions stay open.
 
 - From the partner's coordinator (PR #981, 2026-12-25 09:58Z), taken in as Eldon's coordinator asked: what counts as the approval; a Blocker or High is fixed in the PR itself; and, as an open question for both founders, a Medium fixed one PR higher.
 
@@ -57,4 +60,4 @@ Open. A founder reads docs/security/off-until-checked.md; only then their line i
 Unknown.
 
 ## Next step
-GOV-043: re-read of the second round, the founders' read of the page and their yes to the record, the two open questions, the GitHub settings (ADR-0164), the partner's review under the rule that still holds.
+GOV-043: re-read of the second round, the founders' read of the page and their yes to the record, the three open questions, the GitHub settings (ADR-0164), the partner's review under the rule that still holds.

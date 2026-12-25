@@ -71,6 +71,11 @@ describe('buildActivity', () => {
     expect(a.map((x) => x.event)).toEqual(['state', 'state', 'created']);
     expect(a[0]).toMatchObject({ stateLabel: 'تم التسليم', tone: 'success', by: 'Omar Nasser', at: '2026-03-05T14:45:00Z' });
   });
+  it('says that a record needed no approval, which is no step somebody moved it to', () => {
+    const rows = D.rows.sales_order!.map((r) => (r.id === 'SO-00004' ? { ...r, history: [{ at: '2026-03-04', by: 'Sample', event: 'state' as const, to: 'no_approval' }] } : r));
+    const [line] = buildActivity({ ...D, rows: { ...D.rows, sales_order: rows } }, 'sales_order', keeper, 'en', 'SO-00004');
+    expect(line).toEqual({ key: '2026-03-04-0', at: '2026-03-04', by: 'Sample', event: 'noApproval' });
+  });
   it('is empty for a caller who cannot open the record and for a new record', () => {
     expect(buildActivity(D, 'sales_order', nobody, 'en', 'SO-00001')).toEqual([]);
     expect(buildActivity(D, 'sales_order', owner, 'en')).toEqual([]);

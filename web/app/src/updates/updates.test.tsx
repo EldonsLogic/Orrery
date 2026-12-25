@@ -1,4 +1,6 @@
 // OPR-027: web client for notification.new and live.update, on a fake feed. Everything on the wire is untrusted.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
@@ -270,5 +272,12 @@ describe('screen', () => {
     const err = render('en', [started(), { type: 'RUN_ERROR', message: 'x', code: 'y' }]);
     expect(err).toContain(messages.en.notifications.error);
     expect(err).toContain(messages.en.notifications.retry);
+  });
+  it('stands as far below the cards of Home as they stand from each other', () => {
+    const css = (file: string) => readFileSync(join(__dirname, file), 'utf8').replace(/\s+/g, ' ');
+    const [home, block] = [css('../components/home/Home.module.css'), css('UpdatesView.module.css')];
+    const [narrow, wide] = [/\.home \{[^}]*? gap: ([^;]+);/, /48rem\) \{ \.home \{ gap: ([^;]+);/].map((r) => r.exec(home)![1]);
+    expect(block).toMatch(new RegExp(`^\\.root \\{[^}]*margin-block-start: ${narrow!.replace(/[()]/g, '\\$&')};`));
+    expect(block).toContain(`(min-width: 48rem) { .root { margin-block-start: ${wide}; } }`);
   });
 });

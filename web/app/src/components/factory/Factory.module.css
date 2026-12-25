@@ -80,6 +80,14 @@
   outline-offset: 2px;
 }
 
+/* The code of a request, for someone who has to look it up: small, under the name. */
+.id {
+  margin: 0;
+  color: color-mix(in srgb, var(--color-text) 75%, transparent);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
 .itemTop {
   display: flex;
   flex-wrap: wrap;

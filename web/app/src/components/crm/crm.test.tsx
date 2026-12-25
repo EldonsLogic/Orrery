@@ -86,6 +86,7 @@ describe('crm layout rules', () => {
   });
   it('keeps the stage total under the stage name', () => {
     expect(css()).toMatch(/^\.columnHead \{[^}]*justify-items: start;/m);
+    expect(css()).toMatch(/^\.tiles \{[^}]*minmax\(min\(100%, calc\(var\(--space-8\) \* 4\)\), 1fr\)/m); // room for a six-figure amount beside the tablet menu
   });
 });
 

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
+import { recordHref } from '../../records/href';
 import { files, type FileRow, type Files, type Finding, type Status } from '../../samples/samples';
 import { Alert, Badge, Button, Icon, Select, Table, type TableColumn } from '../../ui';
 import practice from '../practice/Practice.module.css';
@@ -97,7 +98,7 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
           <p className={practice.note}>
             {t.rich('note', {
               link: (words) => (
-                <Link href="/records/customer/" className={practice.inlineLink}>
+                <Link href={recordHref('customer')} className={practice.inlineLink}>
                   {words}
                 </Link>
               ),

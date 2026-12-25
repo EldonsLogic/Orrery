@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "mayChange": true,
+  "settings": {
+    "documentHeader": {
+      "showLogo": true,
+      "logoPosition": "center",
+      "showAddress": true,
+      "accentOnDocuments": true,
+      "footerText": {
+        "ar": "شكراً لتعاملكم معنا",
+        "en": "Thank you for your business"
+      }
+    },
+    "logoAssetId": null
+  }
+}

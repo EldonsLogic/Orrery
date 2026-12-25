@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:document-templates:0.1.0",
+  "title": "Document templates and the check before printing",
+  "version": "0.1.0",
+  "description": "Bodies of document-templates.md. Shapes only: rights, versions, the logo's own record and the hidden-character rule are checked by the producer.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/state"
+    },
+    {
+      "$ref": "#/$defs/save"
+    },
+    {
+      "$ref": "#/$defs/checkRequest"
+    },
+    {
+      "$ref": "#/$defs/checkAnswer"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "footerLine": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "documentHeader",
+        "logoAssetId"
+      ],
+      "properties": {
+        "documentHeader": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "showLogo",
+            "logoPosition",
+            "showAddress",
+            "accentOnDocuments"
+          ],
+          "properties": {
+            "showLogo": {
+              "type": "boolean"
+            },
+            "logoPosition": {
+              "enum": [
+                "start",
+                "center",
+                "end"
+              ]
+            },
+            "showAddress": {
+              "type": "boolean"
+            },
+            "accentOnDocuments": {
+              "type": "boolean"
+            },
+            "footerText": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ar",
+                "en"
+              ],
+              "properties": {
+                "ar": {
+                  "$ref": "#/$defs/footerLine"
+                },
+                "en": {
+                  "$ref": "#/$defs/footerLine"
+                }
+              }
+            }
+          }
+        },
+        "logoAssetId": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{7,63}$"
+            }
+          ]
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "mayChange",
+        "settings"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "mayChange": {
+          "type": "boolean"
+        },
+        "settings": {
+          "$ref": "#/$defs/settings"
+        }
+      }
+    },
+    "save": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedVersion",
+        "settings"
+      ],
+      "properties": {
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "settings": {
+          "$ref": "#/$defs/settings"
+        }
+      }
+    },
+    "invoiceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 140
+    },
+    "checkRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invoiceId"
+      ],
+      "properties": {
+        "invoiceId": {
+          "$ref": "#/$defs/invoiceId"
+        }
+      }
+    },
+    "checkAnswer": {
+      "type": "object",
+      "required": [
+        "invoiceId",
+        "allowed",
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "invoiceId": {
+          "$ref": "#/$defs/invoiceId"
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "code": {
+          "enum": [
+            "ok",
+            "not_needed",
+            "missing",
+            "invalid",
+            "type_unknown",
+            "country_closed",
+            "unavailable"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "code": {
+            "enum": [
+              "ok",
+              "not_needed"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "allowed": {
+            "const": true
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "allowed": {
+            "const": false
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "bad_request",
+            "denied",
+            "rate_limited",
+            "other",
+            "DTP-001",
+            "DTP-002",
+            "DTP-003",
+            "DTP-004",
+            "DTP-005",
+            "DTP-006",
+            "DTP-007"
+          ]
+        }
+      }
+    }
+  }
+}

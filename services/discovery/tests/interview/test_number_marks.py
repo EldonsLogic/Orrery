@@ -172,10 +172,74 @@ def test_a_date_a_list_or_a_phone_number_asks_for_nothing(text):
 
 def test_a_date_is_no_amount():
     assert numbers("since 1.5.2026 we have 3") == [3] and number_values("since 1.5.2026 we have 3") == {3}
-    assert parse_deterministic(LIMIT, "1.5.2026") is None
+    assert parse_deterministic(LIMIT, "1.5.2026") is None and parse_deterministic(BRANCHES, "since 1.5.2026 we have 3") == {"branches": 3}
 
 
 @pytest.mark.parametrize("run", ["1,", "1.", "1,,"])
 def test_a_long_run_of_marks_is_read_quickly(run):
     start = time.perf_counter()
     assert numbers(run * 20_000 + "1x") == [] and number_values(run * 20_000 + "1x") == set() and time.perf_counter() - start < 1
+
+
+# ---- the partner-side read of 2026-12-24T23:23Z
+ORDERS = CATALOG.get("q_po_threshold")
+
+
+class Many(Port):
+    """The AI at its limit of 60 facts, all with the same words."""
+    def __init__(self, q, value, quote):
+        fact = {"qid": q.id, "values": {q.keys[0]: value}, "quote": quote}
+        self.reply = {"facts": [fact] * 60, "other_requests": []}
+
+
+@pytest.mark.parametrize("text,quote", [("1 " * 2000, "1"), ("1 " * 1999 + "5 ", "5"), ("1 " * 2000, "1 " * 99 + "1"), ("ten " * 1000, "ten"), ("1.5 " * 1000, "5")])
+def test_sixty_quotes_from_a_message_full_of_numbers_are_checked_quickly(text, quote):
+    """The cut places were looked up again for every place of a quote: half a second for one quote, 30 for a turn."""
+    iv = Interviewer(CATALOG)
+    s, start = iv.start("s1"), time.process_time()
+    tell(iv, s, text, Many(BRANCHES, 1, quote))
+    assert time.process_time() - start < 3
+
+
+LONG = ["0.99999999999999999", "9999999999999999", "12345678901234567", "1,000,000,000,000,000.5", "1.0000000000000001", "٠٫٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩", "1000000000000000000"]
+
+
+@pytest.mark.parametrize("text", LONG)
+def test_a_number_of_more_than_15_digits_is_not_rounded_but_asked_again(text):
+    assert numbers(text) == [] and number_values(text) == number_values(f"{text} thousand") == set()
+    for q in (LIMIT, ORDERS, PERCENT, TERMS, BRANCHES):
+        for said in (text, f"above {text}", f"{text} and 5", f"5, not {text}"):  # and the other number is not taken for it
+            assert parse_deterministic(q, said) is None, said
+    for claimed in (1, 1000, 10 ** 16, 1e18, float("0.99999999999999999")):
+        assert not grounded(LIMIT, {LIMIT.id: claimed}, text) and told(f"Orders above {text} need me", LIMIT, claimed, text) is None
+
+
+@pytest.mark.parametrize("text,value", [("999999999999999", 999999999999999), ("999,999,999,999.999", 999999999999.999), ("0.12345678901234", 0.12345678901234),
+                                        ("0.9999999", 0.9999999), ("1000.1234567", 1000.1234567)])
+def test_every_digit_up_to_15_is_kept(text, value):
+    assert numbers(text) == [value] and number_values(text) == {value} and parse_deterministic(LIMIT, text) == {LIMIT.id: value}
+    assert repr(value).rstrip("0").rstrip(".") == text.replace(",", "")
+    assert told(f"Orders above SAR {text} need me", LIMIT, round(value) + 1, text) is None
+
+
+def test_a_number_with_its_multiplier_is_exact():
+    assert number_values("1.1 million") == {1100000} and number_values("0.07 thousand") == {70} and number_values("2.3 lakh") == {230000}
+    assert number_values("4.35 hundred") == {435} and number_values("1.0000001 million") == {1000000.1}
+
+
+@pytest.mark.parametrize("text,value", [("5-", 5), ("5000 -", 5000), ("SAR 5,000-", 5000), ("٥٠٠٠-", 5000), ("100%", 100), ("100 %", 100), ("١٠٠٪", 100), ("100 percent", 100),
+                                        ("above 100 per cent", 100), ("100 بالمئة", 100), ("100 في المية", 100), ("0551234567", 551234567), ("0500123", 500123),
+                                        ("PO 12345", 12345), ("PO: 12345", 12345), ("LPO #12345", 12345), ("invoice 12345", 12345), ("PO 12345.", 12345), ("#12345", 12345)])
+def test_a_minus_a_percent_a_phone_number_and_a_document_number_are_no_order_limit(text, value):
+    for q in (LIMIT, ORDERS):
+        assert parse_deterministic(q, text) is None and told(text, q, value, text) is None
+        assert "12345" in text or not grounded(q, {q.id: value}, text)
+
+
+def test_what_looks_like_one_of_these_is_still_read():
+    for text, value in (("0", 0), ("05", 5), ("0.5", 0.5), ("PO above 12345", 12345), ("PO 50,000", 50000), ("above 5000 - always", 5000), ("5000/-", 5000)):
+        assert parse_deterministic(ORDERS, text) == {ORDERS.id: value}, text
+    for text in ("10%", "10 percent", "10 بالمئة"):
+        assert parse_deterministic(PERCENT, text) == {PERCENT.id: 10} and told(text, PERCENT, 10, text)["values"] == {PERCENT.id: 10}
+    text = "Discounts above 10% and orders above 5,000 need me"
+    assert told(text, LIMIT, 5000, "orders above 5,000")["values"] == {LIMIT.id: 5000} and told(text, LIMIT, 10, "above 10") is None

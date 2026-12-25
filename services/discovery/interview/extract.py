@@ -30,8 +30,13 @@ _NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d)")
 _SPACED = re.compile(rf"(?<![\d+])(?<!\d[ '\u2019\-])[1-9]\d{{0,2}}(?:{_GROUP})+(?![ \-]?\d)")  # not a part of a code or a phone number
 _DASH = r"[-\u2010-\u2015\u2212]"
 _BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )({RUN})")
+_MINUS_AFTER = re.compile(rf"(?<![\d.,])({RUN}) ?{_DASH}\s*$")  # "5-", when nothing follows
+_OF_A_HUNDRED = re.compile(rf"(?<![\d.,])({RUN}) ?(?:[%\u066a]|per ?cent|(?:ب|في ?)ال(?:مي[هة]|م[اي]?ئ[هة]))")
+_DOCUMENT = re.compile(r"(?<![^\W_])(?:po|lpo|pr|rfq|inv|invoice|ref)[ .:#]{1,3}\d+(?![.,]?\d)|#\d")  # "PO 12345", but not "PO 50,000"
 # Commas stand between whole groups of three, a dot before the decimals. "7,5", "1,000,50" and "50.000" can be read in two ways.
-_CLEAR = re.compile(r"(?![1-9]\d{0,2}\.\d{3}$)(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?")
+# "0551234567" is a phone number or a code.
+_CLEAR = re.compile(r"(?![1-9]\d{0,2}\.\d{3}$|0\d{3})(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?")
+MAX_DIGITS = 15  # a float keeps this many as typed; a longer number would be rounded
 _DOTS_AS_GROUPS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
 
 
@@ -122,8 +127,9 @@ def number_copy(text: str) -> str:
 
 
 def number(run: str) -> Optional[float]:
-    """The number a run of digits and marks stands for, or None when its marks do not say which one: it is never guessed."""
-    return float(run.replace(",", "")) if _CLEAR.fullmatch(run) else None
+    """The number a run of digits and marks stands for, or None when its marks do not say which one, or when it has more digits
+    than can be kept: it is never guessed and never rounded."""
+    return float(run.replace(",", "")) if _CLEAR.fullmatch(run) and sum(map(str.isdigit, run)) <= MAX_DIGITS else None
 
 
 def numbers(text: str) -> list:
@@ -137,9 +143,25 @@ def unclear_number(text: str) -> str:
                  and ("," in m[0] or _DOTS_AS_GROUPS.fullmatch(m[0]) or _SPACED.match(copy, m.start()))), "")
 
 
+def long_number(text: str) -> bool:
+    """The text has a number with more digits than `number` can keep."""
+    return any(sum(map(str.isdigit, run)) > MAX_DIGITS for run in _RUN.findall(number_copy(text)))
+
+
+def _passed_over(text: str) -> bool:
+    """The text has a number that `number` does not read and that is no date (1.5.2026): a message is never read without it."""
+    return any(number(run) is None and run.count(".") < 2 for run in _RUN.findall(number_copy(text)))
+
+
 def below_zero(text: str) -> set:
-    """The numbers the text states with a minus: "-5" and "minus 5" are not 5."""
-    return {number(run) for run in _BELOW_ZERO.findall(number_copy(text))}
+    """The numbers the text states with a minus: "-5", "minus 5" and "5-" are not 5."""
+    copy = number_copy(text)
+    return {number(run) for run in _BELOW_ZERO.findall(copy) + _MINUS_AFTER.findall(copy)}
+
+
+def no_limit(q: Question, text: str) -> set:
+    """The numbers of the text that cannot be the limit `q` asks for: one below zero, and for an amount also a percent."""
+    return below_zero(text) | ({number(run) for run in _OF_A_HUNDRED.findall(number_copy(text))} if q.id != "q_discount_threshold" else set())
 
 
 @lru_cache(maxsize=4096)
@@ -288,10 +310,9 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
         nums = numbers(text)
         if q.id == "q_discount_threshold":
             n = _PERCENT.sub("", n)
-        if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text)
-                and not re.search(rf"\d{_GROUP}", "|".join(r for r in _RUN.findall(number_copy(text)) if number(r) is None))
-                and not below_zero(text) and not asks(text)
-                and not _NOT_BARE.search(n)):
+        if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text) and not _passed_over(text)
+                and not (no_limit(q, text) or _DOCUMENT.search(number_copy(text)) if q.type == "number" else below_zero(text))
+                and not asks(text) and not _NOT_BARE.search(n)):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
 
@@ -339,5 +360,5 @@ def grounded(q: Question, values: dict, text: str) -> bool:
         return all(_norm(str(v)) in hay for v in values.values())
     if q.type in ("integer", "number"):
         have = numbers(text)
-        return all(float(v) in have for v in values.values()) and not (q.type == "number" and below_zero(text) & set(values.values()))
+        return all(float(v) in have for v in values.values()) and not (q.type == "number" and no_limit(q, text) & set(values.values()))
     return True

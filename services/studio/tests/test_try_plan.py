@@ -195,6 +195,17 @@ def test_the_same_holds_for_a_discount_and_a_purchase_order(kind, change):
         tried(bp, 5, kind)
 
 
+@pytest.mark.parametrize("op,value", [("gt", 10), ("lt", 10), ("gte", 0), ("neq", 5)])
+def test_a_purchase_order_rule_on_a_discount_is_never_no_approval(op, value):
+    """Nobody asked for the discount of the purchase order: a rule on it alone cannot be answered."""
+    bp = plan()
+    rule(bp, "po_large_approval")["conditions"] = [{"field": "discount_percent", "op": op, "value": value}]
+    for amount in ("1", "50000", "999999"):
+        with pytest.raises(ValueError):
+            tried(bp, amount, "purchase_order")
+    assert tried(bp, "1", "sales_order")["steps"] == [] and tried(bp, "1", "discount")["steps"] == []  # their own rules are still read
+
+
 def test_a_rule_without_an_approver_is_never_no_approval():
     bp = plan()
     bp["approvals"][0]["steps"] = []

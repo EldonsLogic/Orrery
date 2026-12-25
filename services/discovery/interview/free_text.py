@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import lru_cache
 from itertools import islice
 from typing import Any, Iterator, Optional
@@ -17,8 +18,8 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, validate_values
-from .extract import (MAX_OWNER_TEXT, NO, RUN, _norm, below_zero, clean_untrusted, detect_language, number, number_copy, number_spans,
-                      over, parse_deterministic)
+from .extract import (MAX_OWNER_TEXT, NO, RUN, _norm, clean_untrusted, detect_language, no_limit, number, number_copy, number_spans, over,
+                      parse_deterministic)
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
@@ -101,7 +102,7 @@ def _words(text: str) -> list:
 
 def number_values(text: str) -> set:
     """Every number the text states, in digits or words, but for one that can be read in two ways (`number`). A number followed
-    by "thousand" is only the product, so a value that lost its multiplier is never found."""
+    by "thousand" is only the product, so a value that lost its multiplier is never found. The product is exact ("1.1 million")."""
     toks, out, i = _words(text), set(), 0
     while i < len(toks):
         t, bare = toks[i], toks[i][1:] if toks[i][:1] == "و" else ""
@@ -120,9 +121,10 @@ def number_values(text: str) -> set:
             n = _TENS[bare]
         if n is None:
             continue
+        exact = Decimal(repr(n))
         while i < len(toks) and toks[i] in MULTIPLIERS:
-            n, i = n * MULTIPLIERS[toks[i]], i + 1
-        out.add(round(n, 6))
+            exact, i = exact * MULTIPLIERS[toks[i]], i + 1
+        out.add(float(exact))
     return out
 
 
@@ -158,7 +160,8 @@ def _in_word(c: str) -> bool:
     return not copy or c in "'\u2019" or any(x.isalnum() for x in copy)
 
 
-def _word_spans(text: str) -> list:
+@lru_cache(maxsize=16)
+def _word_spans(text: str) -> tuple:
     """(word as `_norm` writes it, start, end) of every word; a placeholder is never cut."""
     out, i = [], 0
     while i < len(text):
@@ -169,21 +172,27 @@ def _word_spans(text: str) -> list:
             j += 1
         out += [(w, i, j) for w in _norm(text[i:j]).split()]
         i = max(j, i + 1)
-    return out
+    return tuple(out)
 
 
 def _places(quote: str, text: str) -> Iterator[tuple]:
     """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5",
     and "50" is not in "50 thousand"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
-    have = [w for w, _, _ in spans]
+    have, typed, amount = [w for w, _, _ in spans], number_spans(text), bool(want and number_values(want[-1]))
+
+    def cuts(at: int) -> bool:
+        """`at` is inside a typed number: after the start and before the end of the last one that starts before it."""
+        k = bisect_left(typed, (at,)) - 1
+        return k >= 0 and at < typed[k][1]
+
     for i in range(len(have) - len(want) + 1 if want else 0):
         if have[i] in (want[0], "و" + want[0]) and have[i + 1:i + len(want)] == want[1:]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
             start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            short = number_values(want[-1]) and "".join(have[i + len(want):][:1]) in MULTIPLIERS
-            if not short and not any(a < start < b or a < end < b for a, b in number_spans(text)):
+            short = amount and i + len(want) < len(have) and have[i + len(want)] in MULTIPLIERS
+            if not (short or cuts(start) or cuts(end)):
                 yield start, end
 
 
@@ -270,7 +279,7 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     if q.type in ("integer", "number"):
         have = day_values(quote) if q.id in _TERMS else number_values(quote)
         if q.type == "number":  # a limit: "-5" is not 5. Before a count a dash may open a line ("-3 branches")
-            have -= below_zero(text)
+            have -= no_limit(q, text)
         return all(float(v) in have for v in values.values())
     if q.id == "q_size_band":
         return _in_band(next(iter(values.values())), quote)

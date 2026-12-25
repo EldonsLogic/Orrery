@@ -125,6 +125,7 @@ export function TryPlan({ services, page = false }: { services: LiveServices; pa
             ) : null}
           </>
         ) : null}
+        {shown?.kind === 'discount' ? <p>{t('discountOnly')}</p> : null}
       </div>
       <p className={styles.muted}>{t('notBuilt')}</p>
     </Card>

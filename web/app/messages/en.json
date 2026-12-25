@@ -2268,6 +2268,7 @@
         "discount": "Your plan has no approval rule for discounts, so nobody has to approve one.",
         "purchase_order": "Your plan has no approval rule for purchase orders, so nobody has to approve one."
       },
+      "discountOnly": "This answer is about the discount only. The amount of the order is not counted, and it may need an approval of its own.",
       "passes": "If there is no answer in {hours, plural, one {# hour} other {# hours}}, it passes to: {role}.",
       "limit": "Your plan asks for approval above {limit}.",
       "rule": "The line of your plan that decides this: <link>{rules}</link>.",

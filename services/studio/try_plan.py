@@ -114,7 +114,7 @@ def try_order(bp: dict, asked: Asked) -> dict:
             about.append(_names(rule))
             limits += [limit for f, _, limit in conditions if f == field]
             one_number = one_number and [(f, op) for f, op, _ in conditions] == [(field, "gt")]
-        elif not fields <= set(known):
+        elif asked.kind == "discount":
             continue
         if not all(_HOLDS[op](known[f], limit) for f, op, limit in conditions if f in known):
             continue

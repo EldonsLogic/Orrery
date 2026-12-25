@@ -158,6 +158,7 @@ def test_a_release_ends_the_wish_to_drop():
     store, sink = letter()
     store.ask_drop("a1", "staff_7", Entries())
     store.requeue("a1", "staff_8", Entries())
+    assert store.outbox[0]["drop_asked_by"] is None
     relay(store, sink, TIMES)
     with pytest.raises(ValueError):
         store.drop("a1", "staff_8", Entries())

@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word, and for the missed window of A by Eldon's own answer in chat, 2026-12-25; the partner 2026-12-25). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
+Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word, and for the missed window of A by Eldon's own answer in chat, 2026-12-25, which does not cover the two limits named there; the partner 2026-12-25). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
 
 Plan ID: CMP-047.
 
@@ -47,7 +47,7 @@ Limits:
 
 **A missed window.** This was limit 4 in an earlier text. The second security review found that text not safe, so it was asked on its own. When the canary window closes and a move is not recorded in time, the schedule holds `cohort_incomplete` and a founder rolls it back. If every canary company already has the version by then, no company is left that could test it. General companies would get no pack until a next version. If that one needs a migration, or its `compatibilityRange` does not hold the first version, they would never get one.
 - The rule: a founder may choose a new canary company that has no pin yet, and a new schedule for the same version starts the window again for it. Its first pin under that schedule is the test. A closed window is never opened again, and pins of an earlier schedule never count.
-- Partner, 2026-12-25: yes. Eldon, 2026-12-25, about 17:40Z: Eldon's own answer in chat. Asked "If a tax update misses its test time, may you or Sam restart it with a new test company?", Eldon typed, verbatim: "Yes, restart it" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8072498599)). The limits are those the partner answered to: a founder names a new test company, a new schedule for the same version starts the time from the beginning, and a closed window is never opened again.
+- Partner, 2026-12-25: yes. Eldon, 2026-12-25, about 17:40Z: Eldon's own answer in chat. Asked "If a tax update misses its test time, may you or Sam restart it with a new test company?", Eldon typed, verbatim: "Yes, restart it" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8072498599) and its [correction](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8073828382)). That was the whole question and the whole answer. Two limits are the partner's answer and what the code does: the new schedule starts the time from the beginning, and a closed window is never opened again. Eldon has not been asked about these two yet.
 
 Known weakness: 72 hours in a company without postings test nothing. At least one canary company should be one that will post. No code can prove that today.
 

@@ -27,3 +27,8 @@ Unknown.
 
 ## Next step
 CMP-047: the partner's answers to the reading of "without a schedule" (ADR-0093 section 6), to Q-980 and to the row for the list of former accountants; then the merges.
+
+## Correction after the second read of #1090 (texts only)
+- The line above on the missed test window says that Eldon answered "with the limits that the partner answered to". The question named no limits. The whole question was "If a tax update misses its test time, may you or Sam restart it with a new test company?", the whole answer "Yes, restart it" ([correction](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8073828382)).
+- Two limits are the partner's answer and what the code does: the new schedule starts the time from the beginning, and a closed window is never opened again. Eldon has not been asked about them yet.
+- Corrected in ADR-0152 (Proposed), Q-971, row CMP-047 of the plan and the README of `packupgrade`. Q-980, option (b), now says what happens to the company that does not fit the older pack.

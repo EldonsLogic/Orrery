@@ -42,7 +42,7 @@ export function createHttpReportsPort(opts: HttpOptions = {}): ReportsPort {
       const b = a.body;
       // A figure for another month or day than the one asked for is refused.
       const asked = (r: ResultRow) => (r.params.period ?? period) === period && (r.params.as_of ?? as_of) === as_of;
-      return isObject(b) && b.report_id === reportId && isLabels(b.labels) && listOf(b.rows, isRow, 20) && b.rows.every(asked)
+      return isObject(b) && b.report_id === reportId && isLabels(b.labels) && (b.branch === undefined || isLabels(b.branch)) && listOf(b.rows, isRow, 20) && b.rows.every(asked)
         ? { ok: true, result: b as unknown as ReportResult }
         : { ok: false, code: 'other' };
     },

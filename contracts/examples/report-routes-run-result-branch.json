@@ -1,0 +1,38 @@
+{
+  "report_id": "riyadh_sales",
+  "labels": {
+    "ar": "مبيعات فرع الرياض",
+    "en": "Sales of the Riyadh branch"
+  },
+  "rows": [
+    {
+      "metric_id": "sales.revenue",
+      "label_key": "metrics.sales.revenue",
+      "unit": "money",
+      "display": "kpi",
+      "params": {
+        "period": "2026-11",
+        "currency": "SAR"
+      },
+      "currency": "SAR",
+      "value": "150.55",
+      "watermark": 4182736451029384
+    },
+    {
+      "metric_id": "sales.order_count",
+      "label_key": "metrics.sales.order_count",
+      "unit": "count",
+      "display": "table",
+      "params": {
+        "period": "2026-11"
+      },
+      "currency": null,
+      "value": 2,
+      "watermark": 771203918274651
+    }
+  ],
+  "branch": {
+    "ar": "الرياض",
+    "en": "Riyadh"
+  }
+}

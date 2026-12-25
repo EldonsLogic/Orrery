@@ -17,19 +17,29 @@ from runtime.errors import map_report_error
 from toolapi.errors import load_catalog, render_message
 
 from .errors import ReportError
+from .filters import branch_of
 
 # Words of the preview. Arabic is UNREVIEWED.
 _DISPLAYS = {"table": ("table", "جدول"), "kpi": ("key figure", "رقم رئيسي"), "line": ("line chart", "رسم خطي"),
              "bar": ("bar chart", "رسم أعمدة"), "pie": ("pie chart", "رسم دائري")}
 _KINDS = {"report": ("report", "تقرير"), "dashboard": ("dashboard", "لوحة متابعة")}
-# The last line answers for an order that the router did not see as one: nothing is dropped in silence.
 _LINES = {
-    "en": ("Kind: {kind}", "Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}",
-           "The figures are for the whole company: the report has no filter and is not sent out by itself.",
-           "Only this report is saved. Anything else in your message is not done."),
-    "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}",
-           "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه.",
-           "يُحفظ هذا التقرير فقط. أي شيء آخر في رسالتك لا يُنفَّذ."),
+    "en": ("Kind: {kind}", "Name: {name}", "Name in Arabic: {other}", "Figures: {metrics}", "Who can open it: {readers}"),
+    "ar": ("النوع: {kind}", "الاسم: {name}", "الاسم بالإنجليزية: {other}", "الأرقام: {metrics}", "من يستطيع فتحه: {readers}"),
+}
+_WHOLE = {
+    "en": "The figures are for the whole company: the report has no filter and is not sent out by itself.",
+    "ar": "الأرقام تشمل الشركة كلها: ليس في التقرير تصفية ولا يُرسل من تلقاء نفسه.",
+}
+_ONE_BRANCH = {
+    "en": "The figures are for the branch {branch} only. Records without a branch, or of a branch that is no longer in the setup, "
+          "count only in the figure for the whole company. The report is not sent out by itself.",
+    "ar": "الأرقام تخص فرع {branch} فقط. أما السجلات من دون فرع، أو لفرع لم يعد ضمن إعداد الشركة، فلا تُحتسب إلا في رقم الشركة كلها. ولا يُرسل التقرير من تلقاء نفسه.",
+}
+# The last line answers for an order that the router did not see as one: nothing is dropped in silence.
+_ONLY_THIS = {
+    "en": "Only this report is saved. Anything else in your message is not done.",
+    "ar": "يُحفظ هذا التقرير فقط. أي شيء آخر في رسالتك لا يُنفَّذ.",
 }
 
 
@@ -37,22 +47,22 @@ class ReportRefused(ChangeRefused):
     """An `RPT-` refusal on its way to the chat: words, class and log line come from the error catalog, as for a tool
     call (`map_report_error`). A code the catalog does not have says only that changes are unavailable."""
 
-    def __init__(self, code):
+    def __init__(self, code, said=None):
         super().__init__("change_unavailable")
-        self._error = map_report_error({"code": code})
+        self._error, self._said = map_report_error({"code": code}), said
         if "domain" in self._error:
             self.code = code
 
     def text(self, locale: str = "en") -> str:
         lang = "ar" if str(locale).lower().startswith("ar") else "en"
-        return render_message(self._error, lang, load_catalog()) or super().text(locale)
+        return (self._said or {}).get(lang) or render_message(self._error, lang, load_catalog()) or super().text(locale)
 
 
 def _coded(fn, *args):
     try:
         return fn(*args)
     except ReportError as e:
-        raise ReportRefused(e.code) from None
+        raise ReportRefused(e.code, e.said) from None
 
 
 def _reader(principal, blueprints) -> Principal:
@@ -73,15 +83,18 @@ class ReportChecks:
     def check(self, principal, report: dict) -> None:
         _coded(self._builder.check_save, _reader(principal, self._blueprints), report)
 
-    def describe(self, report: dict, role_names: dict, locale: str) -> tuple:
+    def describe(self, report: dict, names: dict, locale: str) -> tuple:
         lang, other, i = ("ar", "en", 1) if str(locale).lower().startswith("ar") else ("en", "ar", 0)
         sep = "، " if lang == "ar" else ", "
         metrics = [f"{METRIC_NAMES.get(m['ref'], {}).get(lang, m['ref'])} ({_DISPLAYS[m.get('display', 'table')][i]})"
                    for m in report["metrics"]]
-        readers = [(role_names.get(r) or {}).get(lang) or r for r in report["visibleToRoles"]]
+        readers = [(names["roles"].get(r) or {}).get(lang) or r for r in report["visibleToRoles"]]
         parts = {"name": report["labels"][lang], "other": report["labels"][other], "metrics": sep.join(metrics),
                  "readers": sep.join(readers), "kind": _KINDS[report["kind"]][i]}
-        return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in _LINES[lang])
+        scope = _WHOLE[lang]
+        if "filters" in report:  # a branch without a name is not described, so it is not put up for a yes
+            parts["branch"], scope = names["branches"][branch_of(report)][lang], _ONE_BRANCH[lang]
+        return tuple(line.format(**{k: esc_text(v) for k, v in parts.items()}) for line in (*_LINES[lang], scope, _ONLY_THIS[lang]))
 
 
 class ReportSavePort:

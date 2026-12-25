@@ -33,8 +33,9 @@ class ReportPort(Protocol):
     def check(self, principal, report: dict) -> None:
         """Raise unless `report` is a valid definition that `principal` may save with their own metric rights now."""
 
-    def describe(self, report: dict, role_names: dict, locale: str) -> tuple:
-        """The report in plain lines for the preview. `role_names`: role id -> the names the Blueprint gives it."""
+    def describe(self, report: dict, names: dict, locale: str) -> tuple:
+        """The report in plain lines for the preview. `names`: `roles` and `branches`, each id -> the names the
+        Blueprint gives it."""
 
 
 class BlueprintPort(Protocol):

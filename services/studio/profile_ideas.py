@@ -1,19 +1,24 @@
 """Ideas for ten judges on one slow core, as switches, to measure what each would bring (WEB-062). On this branch only: a measurement and no part of the
 service; nothing of it has been reviewed. The service starts with `services.studio.profile_ideas:create_app()` and IDEAS="once,order,process".
 
-    whole     as `once`, and a decision still reads the whole plan itself
+    whole     as `once`, but a decision takes nothing from earlier: it reads the whole plan and works out each digest itself, once
     once      what one visit works out again and again is worked out once for the same content: the digest of a plan, its tool list, parts of a document
               that a contract schema accepted before; the parts library is read, checked and joined once; no recovery codes for the test phone
+    light     copies of plain data in one go, and the colours of a theme once for the same two colour codes
     order     no company is made while an approval waits, also when that takes longer than 8 seconds
+    early     a company is worked out while its judge still reads the plan, and handed out only after the approval of exactly that plan
     process   companies are made in a second process"""
 from __future__ import annotations
 
+import copy
 import functools
 import hashlib
 import json
 import marshal
 import os
+import pickle
 import sys
+import threading
 from collections import OrderedDict
 from types import SimpleNamespace
 
@@ -48,10 +53,18 @@ def everywhere(old, new) -> None:
                 setattr(module, name, new)
 
 
-def digests() -> None:
+def digests(whole: bool = False) -> None:
     from build_state import canon
-    real, known = canon.content_digest, Known()
-    everywhere(real, functools.wraps(real)(lambda content: known.of(content, lambda: real(content))))
+    from .digests import deciding
+    real, known, mine = canon.content_digest, Known(), threading.local()
+
+    def once(content):
+        if whole and deciding():  # a decision knows only what it worked out itself
+            if getattr(mine, "of", None) is not deciding():
+                mine.of, mine.known = deciding(), Known()
+            return mine.known.of(content, lambda: real(content))
+        return known.of(content, lambda: real(content))
+    everywhere(real, functools.wraps(real)(once))
 
 
 def tools() -> None:
@@ -103,9 +116,36 @@ def phone() -> None:
     service.MfaService._new_recovery = lambda self, realm, subject: ()
 
 
+def copies() -> None:
+    """A copy of plain data in one go. What is no plain data goes the old way."""
+    real = copy.deepcopy
+
+    def quick(x, memo=None, *rest):
+        if memo is None and type(x) in (dict, list):
+            try:
+                return marshal.loads(marshal.dumps(x, 2))
+            except ValueError:
+                pass
+        return real(x, memo, *rest)
+    everywhere(real, quick)
+
+
+def colours() -> None:
+    """The colours of a theme come from two colour codes and nothing else."""
+    from tokens import brand_tools
+    real, known = brand_tools.derive_colours, Known(200)
+    everywhere(real, functools.wraps(real)(lambda *two: pickle.loads(known.of(two, lambda: pickle.dumps(real(*two))))))
+
+
+def light() -> None:
+    copies()
+    colours()
+
+
 def once(whole: bool = False) -> None:
     schemas(whole)
-    for part in (digests, tools, parts, phone):
+    digests(whole)
+    for part in (tools, parts, phone):
         part()
 
 
@@ -117,9 +157,46 @@ def order() -> None:
     online_practice.YIELDS = 600.0
 
 
+class Early(str):
+    """The id of a space whose plan nobody has approved yet: its company comes after those of approved plans."""
+
+
+def early() -> None:
+    """The company is worked out while the judge reads the plan. It stays in the memory of that space, and nobody gets it before this judge has
+    approved a plan with exactly its digest."""
+    from .digests import content_digest
+    App, Space, make_practice, draft = online.App, online.Space, online.Space.make_practice, online.App._draft
+    online_practice.Ahead._in_turn = lambda self: sorted(self._waits, key=lambda p: (type(p.sid) is Early, not p.asked))
+
+    def before(app, space, plan):
+        with app._making.mine(Early(space.sid), app._approvals.quiet), app._line.turn:
+            if space.closed or space.given:
+                return
+            digest = content_digest(plan)
+            answer, refused = online_practice.make(plan, digest)
+            space.early = None if refused else (digest, answer)
+
+    def _draft(self, env):
+        space, answer = self._space(env), draft(self, env)
+        seen = space.draft(space.principal)
+        if seen["status"] == "draft" and getattr(space, "begun", None) != content_digest(seen["blueprint"]):
+            space.begun = content_digest(seen["blueprint"])
+            self._later(functools.partial(before, self, space, seen["blueprint"]))
+        return answer
+
+    def made(self, plan):
+        kept, given = getattr(self, "early", None), self._given(plan)  # "" when this judge did not approve this plan
+        if kept and given and kept[0] == given and not self._kept_approvals(plan):
+            return self._keep_practice(plan, kept[1], []), ""
+        return make_practice(self, plan)
+    App._draft, Space.make_practice = _draft, made
+
+
 def _warm(ideas: str) -> None:
     from pathlib import Path
     from .rehearsal import rehearse
+    if "light" in ideas:
+        light()
     if "once" in ideas or "whole" in ideas:
         once("whole" in ideas)
     rehearse(Path(os.environ["DEMO_STATIC"]))
@@ -140,7 +217,7 @@ def process() -> None:
     online_practice.make = lambda *what: pool.submit(_made, *what).result()
 
 
-IDEAS = {"once": once, "whole": whole, "order": order, "process": process}
+IDEAS = {"light": light, "once": once, "whole": whole, "order": order, "early": early, "process": process}
 
 
 def create_app():

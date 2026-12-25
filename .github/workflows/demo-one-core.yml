@@ -58,20 +58,24 @@ jobs:
           }
           worst() { sed -n "s/^  $1 .*worst *\([0-9.]*\).*/\1/p" "$RUNNER_TEMP/run"; }
           judges() {  # judges WHAT NUMBER ADDRESSES
-            local before now; before=$(used); now=$(date +%s%N)
-            python3 services/studio/load_check.py "$ORIGIN" --judges "$2" --ip-header X-Forwarded-For --rooms "$3" --slow-is-fine < /dev/null > "$RUNNER_TEMP/run" || true
-            local took=$(( ($(date +%s%N) - now) / 1000000 )) cpu=$(( ($(used) - before) / 1000 ))
+            local before now took; before=$(used); now=$(date +%s%N)
+            if [ -n "${READ:-}" ]; then python3 services/studio/profile_reading.py "$ORIGIN" > "$RUNNER_TEMP/run" || true
+            else python3 services/studio/load_check.py "$ORIGIN" --judges "$2" --ip-header X-Forwarded-For --rooms "$3" --slow-is-fine < /dev/null > "$RUNNER_TEMP/run" || true; fi
+            took=$(( ($(date +%s%N) - now) / 1000000 )) cpu=$(( ($(used) - before) / 1000 ))
             say "RESULT $1 | $2 judge(s), $3 address(es) | first look, worst $(worst 'company, first look') | approve, worst $(worst 'approve the plan') | $(grep 'came to the end' "$RUNNER_TEMP/run") | the service used $cpu ms of the processor in $took ms"
           }
-          for round in 1 2; do
-            start ""; for n in "1 1" "3 1" "10 1" "10 10"; do judges "free" $n; done
-            start "" --cpus 1; for n in "1 1" "3 1" "10 1" "10 10"; do judges "one core" $n; [ "$n" != "10 1" ] || one=$(worst 'company, first look'); done
+          start "" --cpus 1; for _ in 1 2; do judges "one core, as it is" 10 1; done
+          # As slow as the partner's old core: there the last of ten had a company after 38 seconds, as on 0.342 of an EPYC 7763, where ten judges
+          # take 27.4 seconds of the processor. So ten judges take 80 seconds of this one.
+          slow=$(awk -v t="$cpu" 'BEGIN { print t / 80000 }')
+          start "whole,light" --cpus 1; for _ in 1 2; do judges "one core, whole+light" 10 1; done
+          for ideas in "" whole whole,light once,light whole,light,early once,light,early; do
+            start "$ideas" --cpus "$slow"; for _ in 1 2; do judges "slow core ($slow), ideas: ${ideas:-none}" 10 1; done
           done
-          start "once,order" --cpus 1; for _ in 1 2; do judges "one core, once+order" 10 1; done
-          for ideas in "" process once,order,process; do start "$ideas" --cpuset-cpus 0,1; for _ in 1 2; do judges "two cores, ideas: ${ideas:-none}" 10 1; done; done
-          # A core as slow as the partner's old one, where the last of ten had a company after 38 seconds
-          slow=$(awk -v t="$one" 'BEGIN { f = t / 38; print (f > 0.8 ? 0.8 : f < 0.12 ? 0.12 : f) }')
-          for ideas in "" order once once,order; do start "$ideas" --cpus "$slow"; for _ in 1 2; do judges "slow core ($slow of this one), ideas: ${ideas:-none}" 10 1; done; done
+          READ=1
+          for ideas in "" whole,light whole,light,early once,light,early; do
+            start "$ideas" --cpus "$slow"; for _ in 1 2; do judges "slow core ($slow), judges read 15 to 45 s, ideas: ${ideas:-none}" 10 1; done
+          done
           docker rm -f demo > /dev/null
 
       - name: Where the time of one visit goes, and what doing it once would save

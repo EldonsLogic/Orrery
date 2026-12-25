@@ -32,10 +32,10 @@ app.pace._take = lambda *_: True  # all visits come from one address here, faste
 
 from services.studio import profile_ideas as ideas
 PARTS = {"a plan's digest once": ideas.digests, "a plan's tool list once": ideas.tools, "accepted parts of a document not checked again": ideas.schemas,
-         "parts library read, checked and joined once": ideas.parts, "no recovery codes for the test phone": ideas.phone, "all five (once)": ideas.once, "all five, and a decision reads the whole plan": ideas.whole}
+         "parts library read, checked and joined once": ideas.parts, "no recovery codes for the test phone": ideas.phone, "copies in one go": ideas.copies, "the colours of a theme once": ideas.colours, "all five (once)": ideas.once, "all five, a decision takes nothing from earlier": ideas.whole, "the same with copies and colours": lambda: (ideas.light(), ideas.whole()), "all five with copies and colours": lambda: (ideas.light(), ideas.once())}
 # Every place that a change touches, so that it can be taken back: the switches of profile_ideas.py only turn on.
 def places(): return {(m.__name__, n): v for m in list(sys.modules.values()) if getattr(m, "__name__", "").split(".")[0] in ours for n, v in list(m.__dict__.items()) if callable(v) or n == "json"}
-ours = {n.split(".")[0] for n, m in sys.modules.items() if str(getattr(m, "__file__", "") or "").startswith(str(tree))}
+ours = {n.split(".")[0] for n, m in sys.modules.items() if str(getattr(m, "__file__", "") or "").startswith(str(tree))} | {"copy"}
 from identity.mfa import service as mfa
 real_new, start = mfa.MfaService._new_recovery, places()
 def back():

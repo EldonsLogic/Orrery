@@ -2,35 +2,48 @@
 chat (`reports/run.py`), the report and department routes (`readroutes/core.py`) and `metric.query`
 (`runtime/metric_tool.py`).
 
-Every figure covers the whole company, the metric layer cannot narrow one, and nothing says which fields it is counted
-from. So a role gives a right to figures only if it covers the whole company, and one hidden field stops all of them
-(ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). The setup is the live one of the person's company, read at every call.
-If it cannot be read, these functions raise and the caller refuses."""
+A role gives a right to a figure only if it covers the whole company, is named by the metric and may read every record
+type the figure counts (`MetricDef.records`). One role has to hold all of it: rights are never added up. Every figure
+covers the whole company, the metric layer cannot narrow one, and nothing says which fields it is counted from, so one
+hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). The setup is the live
+one of the person's company, read at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
 from __future__ import annotations
+
+from dataclasses import replace
 
 COMPANY = {"type": "company"}
 
 
-def held_roles(setup: dict, role_ids, *, chat: bool = False) -> tuple:
-    """(the person's roles -> does it cover the whole company, is anything hidden from the person).
-    A role that the setup does not have, or has twice, counts as one that hides: nobody knows what it hides.
-    `chat`: a role the chat may not act for is left out of the first part; what it hides stays hidden."""
-    held = [r for r in setup["roles"] if r["id"] in role_ids]
+def with_rights(person, setup: dict, *, chat: bool = False) -> tuple:
+    """(`person` with only the roles that cover the whole company and what each of them may read, all their roles ->
+    does it cover the whole company). With anything hidden, no role is left. A role that the setup does not have, or
+    has twice, counts as one that hides: nobody knows what it hides.
+    `chat`: a role the chat may not act for is left out of both; what it hides stays hidden."""
+    held = [r for r in setup["roles"] if r["id"] in person.role_ids]
     entities = {e["id"]: e for e in setup["entities"]}
-    hidden = sorted(r["id"] for r in held) != sorted(set(role_ids)) or any(
+    hidden = sorted(r["id"] for r in held) != sorted(person.role_ids) or any(
         _hides(r["id"], p, entities) for r in held for p in r["permissions"])
     asked = [r for r in held if not chat or r.get("canUseChatActions", True) is True]
-    return {r["id"]: r["scope"] == COMPANY for r in asked}, hidden
+    whole = {r["id"]: r["scope"] == COMPANY for r in asked}
+    giving = [] if hidden else [r for r in asked if whole[r["id"]]]
+    reads = frozenset((r["id"], p["entity"]) for r in giving for p in r["permissions"]
+                      if isinstance(p["actions"], list) and "read" in p["actions"])
+    return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=reads), whole
 
 
-def counting_roles(held: dict, hidden: bool) -> frozenset:
-    """The roles whose right to a figure counts. None: the person gets no figure."""
-    return frozenset() if hidden else frozenset(r for r, whole in held.items() if whole)
+def giving_roles(metric, person) -> frozenset:
+    """The roles of the person that give the right to this figure. A metric that names no record types gives none.
+    `reads` is None for a person whose setup was not asked: `MetricService` then goes by the roles of the metric alone,
+    so whoever shows a figure asks `with_rights` first."""
+    named = metric.roles & person.role_ids
+    if person.reads is None:
+        return named
+    return frozenset(r for r in named if metric.records and all((r, t) in person.reads for t in metric.records))
 
 
 def opens(held: dict, readers) -> bool:
     """Is something shared with the roles `readers` open to the person? If several of their roles are readers, all of
-    them must cover the whole company: scopes are never added up. Ask it only beside `counting_roles`."""
+    them must cover the whole company: scopes are never added up. Ask it only beside `with_rights`."""
     mine = [whole for r, whole in held.items() if r in readers] if isinstance(readers, list) else []
     return bool(mine) and all(mine)
 

@@ -1,6 +1,7 @@
 """OPR-006 slice 3: a chat turn calls `metric.query` end to end through the host wiring, against fixtures."""
 import json
 
+import pytest
 from chat_helpers import OPERATE
 
 from agui.ports import Principal
@@ -16,6 +17,7 @@ EVENTS = [{"event_id": "E1", "type": "document.issued", "tenant_id": T, "sequenc
            "data": {"document_id": "INV-1", "document_type": "invoice", "posting_date": "2026-11-02", "total": "115.005",
                     "currency": "SAR"}}]
 ARGS = {"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}
+SETUP = ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json"
 
 
 class Inner:
@@ -37,16 +39,18 @@ class Model:
 
 
 def run(roles, live=None):
-    bp = json.loads((ROOT / "contracts/examples/blueprint-trading-minimal.json").read_text(encoding="utf-8"))
+    bp = json.loads(SETUP.read_text(encoding="utf-8"))
     defs_for, port = wire_metrics(bp, live=live or {T: bp}.get, metrics=default_registry(),
                                   event_loader=lambda t: list(EVENTS), inner=Inner())
-    model, ids, clock = Model(), SequentialIds(), TickClock()
+    model, ids, clock, traces = Model(), SequentialIds(), TickClock(), MemoryTraceStore()
     factory = loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids,
-                                   traces=MemoryTraceStore(), market_for=lambda t: "SA")
+                                   traces=traces, market_for=lambda t: "SA")
     svc = ChatService(store=MemoryChatStore(), runtime_factory=factory, ids=ids, clock=clock)
     p = Principal(T, "u_1", roles, "tok1")
     s = svc.open_session(p)
     list(svc.send(p, s.session_id, "msg-0000001", "revenue for November?"))
+    spans = [x for run in traces._by_key.values() for x in run if x.kind == "tool"]
+    model.trace = [(x.tool, x.outcome, x.error_code) for x in spans]
     return model
 
 
@@ -57,6 +61,7 @@ def seen(model):
 def test_permitted_role_gets_the_computed_value():
     model = run(("accountant",))
     assert "115.01" in seen(model) and "INV-1" not in seen(model)
+    assert [t[:2] for t in model.trace] == [("metric.query", "ok")]
 
 
 def test_non_permitted_role_never_gets_a_value():
@@ -69,9 +74,12 @@ def test_sales_rep_gets_no_company_wide_value():
     assert "115.01" not in seen(model)
 
 
-def test_what_a_role_covers_is_read_from_the_live_setup_and_not_from_the_one_the_tools_were_made_from():
-    """The tools are still those of the first setup; the accountant covers one branch by now."""
-    bp = json.loads((ROOT / "contracts/examples/blueprint-trading-minimal.json").read_text(encoding="utf-8"))
-    next(r for r in bp["roles"] if r["id"] == "accountant")["scope"] = {"type": "branch", "values": ["riyadh"]}
+@pytest.mark.parametrize("now", [{"scope": {"type": "branch", "values": ["riyadh"]}}, {"permissions": []}])
+def test_what_a_role_covers_is_read_from_the_live_setup_and_not_from_the_one_the_tools_were_made_from(now):
+    """The tools are still those of the first setup; by now the accountant covers one branch, or may read no records.
+    The refusal is in the trace of the run."""
+    bp = json.loads(SETUP.read_text(encoding="utf-8"))
+    next(r for r in bp["roles"] if r["id"] == "accountant").update(now)
     model = run(("accountant",), live={T: bp}.get)
     assert len(model.requests) == 2 and "115.01" not in seen(model)
+    assert model.trace == [("metric.query", "error", "permission_denied")]

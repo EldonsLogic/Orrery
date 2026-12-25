@@ -2,15 +2,16 @@
 
 The caller's tenant, user and roles come from the verified `ToolRequest`, never from the arguments; an argument
 that is not a declared metric parameter is refused (MET-003). The model gets the metric result only, never events.
-What each role covers and hides is read from the live setup at every call (`metrics/rights.py`): a person who may see no
-figure of the whole company is refused (MET-002) before the metric is looked up, with one answer for every id.
+What each role covers, may read and hides comes from the live setup at every call (`metrics/rights.py`): a person who
+may see no figure is refused (MET-002) before the metric is looked up, with one answer for every id. A person who may
+see others gets the answer for an id that does not exist (MET-001).
 Refusals become contract errors with a `domain` block from the catalog. Anything else fails closed."""
 from __future__ import annotations
 
 from typing import Callable
 
 from metrics import MetricError, MetricService, Principal
-from metrics.rights import counting_roles, held_roles
+from metrics.rights import with_rights
 from toolapi.errors import build_error, internal_error, load_catalog
 
 from .models import ToolRequest, ToolResponse
@@ -48,10 +49,11 @@ class MetricToolPort:
             metric = args.pop("metric", None)
             if not request.tenant_id or not request.user_id:
                 raise MetricError("MET-007")
-            roles = counting_roles(*held_roles(self._blueprint(request.tenant_id), request.role_ids or (), chat=True))
-            if not roles:
+            person, _ = with_rights(Principal(request.tenant_id, request.user_id, frozenset(request.role_ids or ())),
+                                    self._blueprint(request.tenant_id), chat=True)
+            if not self._svc.catalog(person):
                 raise MetricError("MET-002")
-            r = self._svc.get(Principal(request.tenant_id, request.user_id, roles), metric, args)
+            r = self._svc.get(person, metric, args)
         except MetricError as e:
             return ToolResponse(status="error", error=build_error(DOMAIN[e.code], {}, self._catalog))
         except Exception:  # noqa: BLE001 - fail closed, no detail

@@ -24,11 +24,11 @@ REPORT = {"id": "monthly_sales", "kind": "report", "labels": {"ar": "المبي�
           "visibleToRoles": ["owner", "accountant"], "provenance": {"source": "interview"}}
 AR_REPORT = {"id": "receivables", "kind": "dashboard", "labels": {"ar": "الذمم", "en": "Receivables"},
              "metrics": [{"ref": "finance.receivables_outstanding"}], "visibleToRoles": ["accountant"]}
-READ_INVOICES = [{"entity": "sales_invoice", "actions": ["read"]}]
+READS = [{"entity": e, "actions": ["read"]} for e in ("sales_invoice", "credit_note", "payment")]  # what figures count
 SCOPES = {"owner": {"type": "company"}, "accountant": {"type": "company"},
           "warehouse": {"type": "warehouse", "values": ["main"]}}
-SETUP = {"roles": [{"id": r, "scope": scope, "permissions": READ_INVOICES} for r, scope in SCOPES.items()],
-         "entities": [{"id": "sales_invoice", "fields": [{"id": "customer"}, {"id": "total"}]}]}
+SETUP = {"roles": [{"id": r, "scope": scope, "permissions": READS} for r, scope in SCOPES.items()],
+         "entities": [{"id": p["entity"], "fields": [{"id": "customer"}, {"id": "total"}]} for p in READS]}
 SESSIONS = {
     "tok-owner": Session("t_acme", "u_owner", frozenset({"owner"}), "s1"),
     "tok-acct": Session("t_acme", "u_acct", frozenset({"accountant"}), "s2"),

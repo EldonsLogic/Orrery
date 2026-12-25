@@ -260,11 +260,12 @@ def test_who_may_see_no_figure_is_not_asked_back_with_the_names_of_the_branches(
 
 @pytest.mark.parametrize("filters", [{"branch": "Riyadh"}, {"branch": "nowhere"}, {"customer_id": "C1"}])
 def test_a_filter_does_not_tell_that_a_report_or_a_figure_exists(filters):
-    w = world(report("owners_only", "sales.revenue", readers=("owner",)), report("r1", "sales.revenue", readers=("clerk",)),
-              roles=[role("owner"), role("accountant"), role("clerk")])
+    counts = [{"entity": "sales_invoice", "actions": ["read"]}]  # the number of invoices, and no figure with credit notes
+    w = world(report("owners_only", "sales.revenue", readers=("owner",)), report("r1", "sales.revenue", readers=("accountant",)),
+              roles=[role("owner"), role("accountant", permissions=counts)])
     refused("RPT-016", w.run, "owners_only", ("accountant",), filters=filters, **NOV)
     refused("RPT-016", w.run, "no_such_report", ("accountant",), filters=filters, **NOV)
-    refused("RPT-004", w.run, "r1", ("clerk",), filters=filters, **NOV)
+    refused("RPT-004", w.run, "r1", ("accountant",), filters=filters, **NOV)
 
 
 # ---- drafting and saving -----------------------------------------------------------------------------------------------
@@ -278,8 +279,8 @@ def builder(draft, places=PLACES):
     def drafter(principal, text, catalog):
         seen.append(catalog)
         return copy.deepcopy(draft)
-    known = None if places is None else (lambda tenant: branches({"locations": places}))
-    return ReportBuilder(MetricService(default_registry(), lambda t: []), drafter, branches=known), seen
+    setup = None if places is None else (lambda tenant: {**World().bp, "locations": places})
+    return ReportBuilder(MetricService(default_registry(), lambda t: []), drafter, blueprint=setup), seen
 
 
 def test_a_draft_hands_over_the_words_of_the_person_and_code_finds_the_branch():

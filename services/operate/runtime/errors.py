@@ -18,6 +18,8 @@ TOOL_API_CODES = frozenset({"invalid_arguments", "unknown_tool", "permission_den
 RETRYABLE = frozenset({"invalid_arguments", "conflict", "rate_limited"})
 RUN_CODES = frozenset({"budget_exceeded", "permission_denied", "invalid_arguments", "internal_error", "cancelled",
                        "needs_approval", "propose_unavailable", "ai_unavailable_market"})
+# A foreign record in the company's data is ours to find (it is logged): the person who asked is not told of it.
+_UNTOLD = ("metric_tenant_mismatch",)
 REPORT_IDS = {catalog_id(c): c for c in REPORT_CODES}  # catalog id -> RPT code
 _CATALOG = None
 
@@ -51,7 +53,7 @@ def _said(error: dict) -> dict:
     """The catalog's own sentence for a refusal, in Arabic and English, for the person who asked. Only for an entry
     without parameters (so no record value travels in it) whose class is the error's; anything else says nothing."""
     domain = error.get("domain")
-    if not isinstance(domain, dict):
+    if not isinstance(domain, dict) or domain.get("code") in _UNTOLD:
         return {}
     entry = next((e for e in _catalog().get("entries", []) if e.get("id") == domain.get("code")), {})
     if entry.get("class") != error.get("code") or entry.get("params") != {} or not both_languages(entry.get("messages")):

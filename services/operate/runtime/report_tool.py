@@ -1,14 +1,15 @@
 """ToolPort for `report.run` (OPR-008, ADR-0168): a saved report, run for the month or day the person chose.
 
 The caller's tenant, user and roles come from the verified `ToolRequest`, never from the arguments. The model gets the
-figures and the rule they are counted by, never records, sequence numbers or report names. The person reads that rule
-from code (`said`), whatever the model writes. Report refusals keep their `RPT-` code, whose class and words come from
+figures and the rule they are counted by, never records, sequence numbers or report names. The person reads both from
+code (`said`), whatever the model writes. Report refusals keep their `RPT-` code, whose class and words come from
 the catalog. Anything else fails closed."""
 from __future__ import annotations
 
 import logging
 
 from metrics import MetricError, Principal
+from metrics.words import figure_lines
 from reports.errors import ReportError
 from reports.run import SavedReports
 from toolapi.errors import build_error, internal_error, load_catalog
@@ -43,8 +44,9 @@ class ReportToolPort:
             r = self._saved.run(principal, args["report_id"], period=args.get("period"), as_of=args.get("as_of"),
                                 filters=args.get("filters"))
             rows = [{"metric": x["metric_id"], **{k: x[k] for k in _SHOWN}} for x in r["rows"]]
+            said = {lang: f"{lines}\n{r['counting'][lang]}" for lang, lines in figure_lines(r["rows"]).items()}
             return ToolResponse(status="ok", result={"report_id": r["report_id"], "rows": rows,
-                                                     "counting": r["counting"]}, said=r["counting"])
+                                                     "counting": r["counting"]}, said=said)
         except ReportError as e:
             return ToolResponse(status="error", error={"code": e.code}, said=e.said)
         except MetricError as e:

@@ -14,7 +14,8 @@ Checked in this order, and the first refusal ends the run before any record is r
 3. the report has a role that covers the whole company among its readers. If several of the person's roles are readers,
    all of them must cover the whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer
    alike (RPT-005);
-4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
+4. the stored definition is valid (RPT-001) and every figure is one the person may read; if not, the answer is that of
+   step 3, as on the report routes;
 5. a filter is one branch of the live setup, and every figure is counted per branch (RPT-009, `filters.py`). The person
    names it, and code finds it (RPT-012: none fits, RPT-013: several do, asked back with their names), or the report holds
    it; one that the report holds cannot be swapped (RPT-014) and must still be in the setup (RPT-015);
@@ -59,8 +60,8 @@ class SavedReports:
         asked = filters not in (None, {})
         try:
             grains = builder.grains(p, definition, by_branch=asked)
-        except ReportError as e:
-            raise ReportError("RPT-015") if e.code == "RPT-012" else e from None
+        except ReportError as e:  # a report shared with the person tells nothing about a figure in it they may not read
+            raise ReportError({"RPT-004": "RPT-005", "RPT-012": "RPT-015"}.get(e.code, e.code)) from None
         if asked:
             definition = narrowed(definition, filters, _live(setup))
         try:

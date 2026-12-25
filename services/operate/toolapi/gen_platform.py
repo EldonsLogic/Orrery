@@ -86,9 +86,10 @@ class PlatformTools:
                                    ["report_id", "rows"]),
                      {"ar": "تشغيل تقرير", "en": "Run a report"},
                      "Run a saved report by id. `period` is one calendar month (YYYY-MM). `as_of` is a day (YYYY-MM-DD) for "
-                     "balances; left out, it is the last day of that month, or today. `filters.branch` limits it to one branch: "
-                     "the words the person used for it, unchanged; code finds the branch and asks back if they are not clear. With the "
-                     "figures name the time they cover and the rule they follow as `counting` says it; the person reads it too.",
+                     "balances; left out, the last day of that month, or today. If no month or day was named, ask which one. "
+                     "`filters.branch` limits it to one branch: the person's own words for it, unchanged. Never leave a named "
+                     "branch out; code finds it or asks back. Code computes every figure and shows it to the person. Say which "
+                     "time the figures cover and by which rule, as in `counting`.",
                      "report.run",
                      {"version": 2, "requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})
             metrics: dict[str, set] = {}

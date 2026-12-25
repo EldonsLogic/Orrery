@@ -1,0 +1,26 @@
+{
+ "terms": {
+  "status": "draft, not checked by a lawyer",
+  "published": false
+ },
+ "privacy": {
+  "status": "draft, not checked by a lawyer",
+  "published": false
+ },
+ "cookies": {
+  "status": "draft, not checked by a lawyer",
+  "published": false
+ },
+ "dpa": {
+  "status": "draft, not checked by a lawyer",
+  "published": false
+ },
+ "sub-processors": {
+  "status": "draft, not checked by a lawyer",
+  "published": false
+ },
+ "acceptable-use": {
+  "status": "draft, not checked by a lawyer",
+  "published": false
+ }
+}

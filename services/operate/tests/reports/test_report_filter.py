@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_report_run import ENTRIES, ROOT, T, World, _chat, doc, refused, report, role, sees  # noqa: E402
+from metric_people import reads_all  # noqa: E402
 from metrics import MetricService, Principal, default_registry  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import catalog_id  # noqa: E402
@@ -255,11 +256,11 @@ def test_a_filter_does_not_tell_that_a_report_or_a_figure_exists(filters):
               roles=[role("owner"), role("accountant", permissions=counts)])
     refused("RPT-005", w.run, "owners_only", ("accountant",), filters=filters, **NOV)
     refused("RPT-005", w.run, "no_such_report", ("accountant",), filters=filters, **NOV)
-    refused("RPT-004", w.run, "r1", ("accountant",), filters=filters, **NOV)
+    refused("RPT-005", w.run, "r1", ("accountant",), filters=filters, **NOV)
 
 
 # ---- drafting and saving -----------------------------------------------------------------------------------------------
-OWNER = Principal(T, "u1", frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
 DRAFT = {**{k: v for k, v in SAVED.items() if k != "provenance"}, "filters": {"branch": "Riyadh"}}
 
 

@@ -23,6 +23,12 @@ A report drafted in the chat can be saved: the chat shows it in plain words, the
 - Saving is a switch, off by default: the partner's side answered on #1012 that the real adapter refuses a report of figures only at plan. Nobody is offered a save that could only fail after the yes.
 - After the re-check of 7b759303 (Claude Sonnet 5.6, RULES 42 passed, three Lows): a second order after `/change` is asked back, the switch answers before the role, and the report list tells the reader when it is cut (route contract 0.2.0, an optional `more`).
 - After the last check of 8a678c7e8 (same model, one Medium, one Low): the live page passed the list call on without its argument, so the line about the cut never showed there; it does now, tested through the page in both languages. The schema and the vectors name contract version 0.2.0 like the text, with a test.
+- After the partner side's review of 1ff2cb04 (Claude Sonnet 5.5, RULES 42 passed, 3 Medium, 8 Low; 2026-12-25), `main` is taken in and:
+  - M1: everything behind a sentence break, a line break or a connector has to describe the report, else the person is asked, in both languages; the preview ends with "Only this report is saved. Anything else in your message is not done."
+  - M2, L3: names are compared without any control or format character and with Persian spellings folded; a new name is written in Latin or Arabic letters.
+  - M3: the change service refuses a report request that did not come through the report port.
+  - L1 a coded refusal for a report of another shape; L2 a vector for the cut list; L4 "Save the report" asks which one; L6 the mark is kept in a stored edit; L7 a test for "show" and "give" after `/change`; L8 the two sentences send the person to support, because no screen removes a report.
+  - L5: the added words in items 1, 2 and 4 of ADR-0112 are out of this PR. They belong to the change that records the answer on ADR-0112.
 
 ## Checks
 The new tests were run against the code before the review fixes (red) and after them. Each guard was broken once in a scratch copy to see its test turn red. Results are in the PR.

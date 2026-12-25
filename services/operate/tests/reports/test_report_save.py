@@ -6,6 +6,7 @@ import dataclasses
 import json
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -18,12 +19,12 @@ for _p in (ROOT / "services/blueprint/events", OPERATE.parent, OPERATE / "tests/
 from metrics import MetricService, default_registry  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from change import ChangeRefused, ChangeService  # noqa: E402
-from change.edits import MAX_REPORTS  # noqa: E402
+from change.edits import MAX_REPORTS, decode_draft, name_taken  # noqa: E402
 from change.policy import check_new_report  # noqa: E402
 from chat import ChatService, IntentRouterAdapter, MemoryChatStore  # noqa: E402
 from chat_helpers import Factory, collect, texts  # noqa: E402
 from helpers import SESSION, TENANT, Clock, FakeBlueprints, ScriptedDrafter, blueprint, change_decision, confirm_decision, make  # noqa: E402
-from metrics import Principal as Reader  # noqa: E402
+from metric_people import reads_all  # noqa: E402
 from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.errors import CODES  # noqa: E402
 from reports.save import METRIC_NAMES, ReportRefused, wire_report_save  # noqa: E402
@@ -177,10 +178,33 @@ def test_only_a_change_turn_that_asks_for_a_confirmation_can_save():
     assert w.asked == []
 
 
+@pytest.mark.parametrize("save_reports", [False, True])
+def test_a_host_without_the_report_builder_drafts_nothing_for_a_report_request(save_reports):
+    """Handed straight to the change service, a report request would be drafted as some other change and put up for a yes."""
+    drafter = ScriptedDrafter([{"op": "set", "path": ["locations", "hq", "labels", "en"], "value": "Head office"}])
+    bps = FakeBlueprints()
+    svc = ChangeService(blueprints=bps, drafter=drafter, clock=Clock(), allowed_roles={"owner"}, save_reports=save_reports)
+    refused("change_report_save_off", svc.propose, OWNER, SESSION, ASK, REPORT)
+    assert drafter.requests == [] and svc.store.active(TENANT, "u1", SESSION) is None
+    chat = ChatService(store=MemoryChatStore(), runtime_factory=Factory(), ids=SequentialIds(), clock=Clock(),
+                       router=IntentRouterAdapter(IntentRouter()), change=svc)
+    said = texts(collect(chat.send(OWNER, chat.open_session(OWNER).session_id, "msg-0001-abcdef", ASK)))
+    assert said == ChangeRefused("change_report_save_off").text("en") and drafter.requests == []
+
+
 def test_other_changes_still_go_to_the_ordinary_change_drafter():
     w = World()
     refused("change_draft_failed", w.port.propose, OWNER, SESSION, "rename the phone field", change_decision())
     assert w.asked == []
+
+
+def test_the_preview_and_the_refusal_say_that_nothing_else_of_the_message_is_done():
+    """An order the router did not see as one ("... of sales bump the limit") is not dropped in silence."""
+    ask = "Create a report of sales bump the approval limit to 9000"
+    assert "Only this report is saved. Anything else in your message is not done." in World().say(ask)
+    assert "يُحفظ هذا التقرير فقط. أي شيء آخر في رسالتك لا يُنفَّذ." in World().propose(locale="ar").lines[-1]
+    assert "Nothing in your message was done." in World(save_reports=False).say(ask)
+    assert "لم يُنفَّذ شيء مما في رسالتك." in ChangeRefused("change_report_save_off").text("ar")
 
 
 # ---- rights, asked again on the server -----------------------------------------------------------------------------
@@ -238,6 +262,69 @@ def test_an_unknown_report_code_says_only_that_changes_are_unavailable(code):
     assert e.code == "change_unavailable" and e.text("en") == ChangeRefused("change_unavailable").text("en")
 
 
+# ---- the live setup decides who may ask, draft and save --------------------------------------------------------------
+NO_RIGHT = [{"scope": {"type": "branch", "values": ["branch_riyadh"]}}, {"permissions": []}, {"canUseChatActions": False},
+            {"permissions": [{"entity": "sales_invoice", "actions": ["read"], "hiddenFields": ["total"]}]}]
+
+
+def now_is(w, rid, change):
+    next(r for r in w.bps.bp["roles"] if r["id"] == rid).update(copy.deepcopy(change))
+
+
+@pytest.mark.parametrize("change", NO_RIGHT)
+def test_a_role_the_setup_gives_no_figure_drafts_no_report(change):
+    w = World()
+    now_is(w, "owner", change)
+    refused("RPT-002", w.propose)
+    assert w.asked == []  # no model call
+
+
+def before_and_now(w, change):
+    """The change service keeps reading the setup of the preview; everybody else reads the one of now."""
+    before = w.bps.current(TENANT)
+    now_is(w, "owner", change)
+    w.port._changes.bp = type("Bp", (), {"current": lambda s, t: copy.deepcopy(before), "submit_change": w.bps.submit_change,
+                                         "validation_context": lambda s, t: None})()
+
+
+@pytest.mark.parametrize("change", NO_RIGHT)
+def test_a_right_the_setup_takes_away_after_the_preview_stops_the_save(change):
+    """The report check asks the setup itself, also when the change path still works from the setup of the preview."""
+    w = World()
+    pv = w.propose()
+    before_and_now(w, change)
+    refused("RPT-004", w.confirm, pv)
+    assert w.bps.calls == []
+
+
+def test_only_the_figures_the_role_may_read_reach_the_drafter():
+    w = World()
+    now_is(w, "owner", {"permissions": [{"entity": "sales_invoice", "actions": ["read"]}]})
+    refused("RPT-004", w.propose)
+    assert w.asked[0][2] == ["sales.order_count"]
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"roles": []}, RuntimeError("the database host is down")])
+def test_a_setup_that_cannot_be_read_drafts_nothing(bad):
+    w = World()
+
+    def current(tenant):
+        if isinstance(bad, Exception):
+            raise bad
+        return bad
+    w.bps.current = current
+    e = refused("change_unavailable", w.propose)
+    assert w.asked == [] and "database" not in e.text("en")
+
+
+def test_the_setup_that_is_asked_is_the_one_of_the_persons_company():
+    w, tenants = World(), []
+    inner = w.bps.current
+    w.bps.current = lambda t: tenants.append(t) or inner(t)
+    w.propose()
+    assert tenants and set(tenants) == {TENANT}
+
+
 # ---- a report of one branch (ADR-0168) -----------------------------------------------------------------------------
 HEAD_OFFICE = [{"field": "branch_id", "type": "select", "default": "hq_riyadh"}]
 BRANCH = {**GOOD, "id": "head_office_sales", "labels": {"ar": "مبيعات المقر", "en": "Head office sales"},
@@ -271,32 +358,31 @@ def test_a_name_that_fits_two_branches_is_asked_about_before_anything_is_drafted
     assert "المقر أ" in w.say(ASK_AR) and w.bps.submitted == []
 
 
-LIMITED = [{"scope": {"type": "branch", "values": ["hq_a"]}}, {"permissions": []},
-           {"permissions": [{"entity": e, "actions": ["read"], "hiddenFields": ["total"]} for e in ("sales_invoice", "credit_note")]},
-           {"canUseChatActions": False}]
+INVOICES = {"permissions": [{"entity": "sales_invoice", "actions": ["read"]}]}  # enough to count them, not for the revenue
 
 
-@pytest.mark.parametrize("now", LIMITED)
-def test_who_has_no_right_to_the_figures_learns_no_branch_while_a_report_is_drafted(now):
+@pytest.mark.parametrize("now,code", [*((x, "RPT-002") for x in NO_RIGHT), (INVOICES, "RPT-004")])
+def test_who_has_no_right_to_the_figures_learns_no_branch_while_a_report_is_drafted(now, code):
     """Two branches fit, one does, none does, or they cannot be read: the same sentence, also for the role's own branch."""
     accountant, said = dataclasses.replace(OWNER, subject="u2", role_ids=("accountant",)), set()
     for words in ("Head office", "Head office A", "Head office B", "nowhere", None):
-        w = World({**BRANCH, "filters": {"branch": words}}, allowed=("owner", "accountant"))
+        both = [{"ref": "sales.order_count"}, {"ref": "sales.revenue"}]
+        w = World({**BRANCH, "metrics": both, "filters": {"branch": words}}, allowed=("owner", "accountant"))
         w.bps.bp["locations"] = copy.deepcopy(TWO) if words else [{"id": "hq_a", "kind": "branch"}]
-        next(r for r in w.bps.bp["roles"] if r["id"] == "accountant").update(copy.deepcopy(now))
-        said.add(refused("RPT-011", w.propose, accountant).text("en"))
+        now_is(w, "accountant", now)
+        said.add(refused(code, w.propose, accountant).text("en"))
         if words == "Head office":
             assert "Head office B" in refused("RPT-013", w.propose).text("en")  # the owner is asked back
     assert len(said) == 1 and "ffice" not in said.pop()
 
 
-@pytest.mark.parametrize("now", LIMITED)
+@pytest.mark.parametrize("now", [*NO_RIGHT, INVOICES])
 def test_a_right_that_is_taken_away_after_the_preview_stops_the_save_of_a_report_of_one_branch(now):
-    w = World(BRANCH)
-    pv, setup = w.propose(), w.bps.current(TENANT)
-    next(r for r in setup["roles"] if r["id"] == "owner").update(copy.deepcopy(now))
-    w.builder._blueprint = lambda tenant: setup
-    refused("RPT-011", w.confirm, pv)
+    """The change path still works from the setup of the preview, where the person had every right."""
+    w = World({**BRANCH, "metrics": [{"ref": "sales.order_count"}, {"ref": "sales.revenue"}]})
+    pv = w.propose()
+    before_and_now(w, now)
+    refused("RPT-004", w.confirm, pv)
     assert w.bps.calls == []
 
 
@@ -352,6 +438,32 @@ def test_the_policy_takes_only_metrics_names_and_readers(extra):
     assert svc.store.active(TENANT, "u1", SESSION).edits[0].value == FULL  # the refused one never became the pending one
 
 
+@pytest.mark.parametrize("bad", [
+    None, [], "report", {}, {"id": 5}, {"id": "x1"}, {**FULL, "labels": None}, {**FULL, "labels": ["Monthly"]}, {**FULL, "labels": {}},
+    {**FULL, "labels": {"en": 5, "ar": 5}}, {k: v for k, v in FULL.items() if k != "labels"}, {**FULL, "metrics": None},
+    {**FULL, "metrics": 5}, {**FULL, "metrics": ["sales.revenue"]}, {**FULL, "visibleToRoles": None}, {**FULL, "id": ""}, {**FULL, "id": ["x"]}])
+def test_a_report_of_another_shape_is_a_coded_refusal(bad):
+    svc, _ = service(Yes())
+    with pytest.raises(ChangeRefused):
+        svc.propose_report(OWNER, SESSION, bad, REPORT)
+    assert svc.store.active(TENANT, "u1", SESSION) is None
+
+
+def test_a_setup_with_a_broken_name_in_it_still_gets_a_coded_answer():
+    assert not name_taken(GOOD["labels"], [{"labels": ["Monthly sales"]}, {"labels": None}, None, {}])
+
+
+def test_a_stored_edit_says_that_it_is_the_report_edit():
+    """A shared proposal store (Q-281) that lost the mark would refuse every yes to a report."""
+    w = World()
+    w.propose()
+    edit = w.port._changes.store.active(TENANT, "u1", SESSION).edits[0]
+    assert edit.to_json() == {"op": "add", "path": ["reports"], "value": FULL, "report": True}
+    assert "report" not in dataclasses.replace(edit, report=False).to_json()
+    with pytest.raises(ChangeRefused):
+        decode_draft([edit.to_json()])  # the model's own list still cannot carry the mark
+
+
 ADDED = {"op": "add", "path": ["reports", "monthly_sales"], "schemaPath": "/reports/*", "after": FULL}
 
 
@@ -366,7 +478,7 @@ def test_the_policy_refuses_any_diff_but_the_one_new_report(ops):
 
 @pytest.mark.parametrize("provenance", [None, {"source": "manual", "humanEdited": True}])
 def test_only_a_report_the_builder_marked_passes_its_check(provenance):
-    w, who = World(), Reader(TENANT, "u1", frozenset({"owner"}))
+    w, who = World(), reads_all(TENANT, "u1", "owner")
     w.builder.check_save(who, FULL)
     with pytest.raises(ReportError) as e:
         w.builder.check_save(who, {**FULL, "provenance": provenance})
@@ -434,6 +546,41 @@ def test_a_name_that_only_looks_different_is_taken(name):
     refused("change_report_exists", World(bp=bp).propose)
 
 
+HIDDEN = [chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) in ("Cc", "Cf")] + ["\u3164", "\u2800", "\ue000"]
+
+
+def test_no_hidden_character_makes_a_name_new():
+    """Every one the report list drops or shows as nothing (`readroutes.wire.clean_text`), also in a rename."""
+    bp = blueprint()
+    bp["reports"].append({**FULL, "id": "other", "labels": {"ar": "آخر", "en": "Sales report"}})
+    passed = [f"{ord(ch):04X}" for ch in HIDDEN  # a line break or a tab stands for the space
+              if not name_taken({"en": f"Sales{ch}report" if ch.isspace() else f"Sa{ch}les report"}, bp["reports"])]
+    assert passed == [] and len(HIDDEN) > 200
+    for en in ("Sa\u00adles report", "Sales\u061c report", "Sales report\u206a"):
+        refused("change_report_exists", World({**GOOD, "labels": {"ar": "x", "en": en}}, bp=bp).propose)
+        refused("change_report_exists", rename(en, others=[bp["reports"][-1]])[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("held,new", [("مبيعات فرعي", "مبیعات فرعی"), ("شركة", "شرکة"), ("تقرير هدايا", "تقرير ھدايا")])
+def test_a_persian_letter_that_looks_the_same_makes_no_new_name(held, new):
+    bp = blueprint()
+    bp["reports"].append({**FULL, "id": "other", "labels": {"ar": held, "en": "Other"}})
+    refused("change_report_exists", World({**GOOD, "labels": {"ar": new, "en": "Mine"}}, bp=bp).propose)
+    refused("change_report_exists", rename(new, ("labels", "ar"), [bp["reports"][-1]])[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("name", ["S\u0430les", "\u0391ccounts", "\u13daales", "S\u0251les"])  # Cyrillic, Greek, Cherokee, IPA
+def test_a_new_name_is_written_in_latin_or_arabic_letters(name):
+    e = refused("change_report_name", World({**GOOD, "labels": {"ar": "x", "en": name}}).propose)
+    assert "Choose another name" in e.text("en")
+    refused("change_report_name", rename(name)[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("name", ["Café sales", "Ørsted Straße", "Top 10 – A/B", "پترول گلف", "Sales ٣"])
+def test_a_name_with_an_accent_or_a_gulf_letter_is_fine(name):
+    World({**GOOD, "labels": {"ar": "x", "en": name}}).propose()
+
+
 @pytest.mark.parametrize("kind,en,ar", [("report", "Kind: report", "النوع: تقرير"),
                                         ("dashboard", "Kind: dashboard", "النوع: لوحة متابعة")])
 def test_the_preview_says_whether_it_is_a_report_or_a_dashboard(kind, en, ar):
@@ -449,8 +596,10 @@ def test_a_company_can_have_a_hundred_reports_and_is_told_so():
         return bp
     World(bp=held(MAX_REPORTS - 1)).propose()
     w = World(bp=held(MAX_REPORTS))
-    assert "100 reports" in w.say(ASK) and w.bps.submitted == []
-    assert "100 تقرير" in ChangeRefused("change_report_limit").text("ar")
+    said = w.say(ASK)
+    assert "100 reports" in said and w.bps.submitted == []
+    assert "No screen removes a report yet, so ask support" in said  # who can, not a way that is not there
+    assert "100 تقرير" in ChangeRefused("change_report_limit").text("ar") and "الدعم" in ChangeRefused("change_report_limit").text("ar")
     assert MAX_REPORTS == MAX_LIST  # a saved report is always one the list can show
 
 

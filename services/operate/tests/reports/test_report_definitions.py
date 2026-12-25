@@ -4,12 +4,13 @@ import dataclasses
 
 import pytest
 
-from metrics import MetricError, MetricService, Principal, default_registry
+from metric_people import reads_all
+from metrics import MetricError, MetricService, default_registry
 from reports import ReportBuilder, ReportError
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
-ACCT = Principal(tenant_id=T, user_id="u3", role_ids=frozenset({"accountant"}))
+OWNER = reads_all(T, "u1", "owner")
+ACCT = reads_all(T, "u3", "accountant")
 PARAMS = {"period": "2026-11", "currency": "SAR"}
 HIDDEN, UNKNOWN = "sales.order_count", "sales.nope"  # HIDDEN exists, only the owner may read it
 
@@ -214,7 +215,7 @@ def test_a_draft_runs_with_the_rights_of_the_person_who_runs_it():
 
 
 # Holds no right to HIDDEN; the second one is of another tenant and has the owner's user id.
-NO_RIGHT = [ACCT, Principal(tenant_id="t_xyz", user_id="u1", role_ids=frozenset({"accountant"}))]
+NO_RIGHT = [ACCT, reads_all("t_xyz", "u1", "accountant")]
 others = pytest.mark.parametrize("other", NO_RIGHT, ids=["same_tenant", "other_tenant"])
 
 

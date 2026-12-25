@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from reports.names import name_ok
 
-from .edits import FORBIDDEN_KEYS, _deep_keys, name_taken
+from .edits import FORBIDDEN_KEYS, _deep_keys, check_letters, name_taken
 from .errors import ChangeRefused
 
 STOCK_RISK = "R3"
@@ -204,6 +204,7 @@ def _check_report_name(path, current, target) -> None:
     changed = {loc: v for loc, v in new.items() if v != old.get(loc)}
     if not set(changed) <= {"ar", "en"} or not all(name_ok(v) for v in changed.values()):
         raise ChangeRefused("change_report_name")
+    check_letters(changed)
     if name_taken(changed, [r for r in target["reports"] if r.get("id") != path[1]]):
         raise ChangeRefused("change_report_exists")
 

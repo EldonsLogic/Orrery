@@ -9,7 +9,7 @@
       "dashboard": "Dashboard"
     },
     "empty": "No reports are available for your role.",
-    "cut": "This list shows the first {shown} reports; there are more. To see the rest, ask whoever manages your company's setup to remove reports that are no longer used.",
+    "cut": "This list shows the first {shown} reports; there are more. No screen removes a report yet: to see the rest, ask support to remove reports that are no longer used.",
     "error": "The list of reports could not be loaded. Check your connection and try again."
   },
   "controls": {

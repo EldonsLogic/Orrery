@@ -4,14 +4,16 @@ Who saved a report plays no part: the live setup (reports, readers, what each ro
 decides whether this person may open it. Which roles the person holds comes from the verified request.
 Checked in this order, and the first refusal ends the run before any record is read:
 1. a verified person, and a setup that can be read;
-2. a role the chat may act for and that covers the whole company, and no field that is hidden from any role of the person.
-   Every figure covers the whole company and the metric layer cannot narrow one; nothing says which fields a figure is
-   counted from, so one hidden field stops all of them (ADR-0153 item 7), and so does a role the setup does not have.
+2. a role the chat may act for, that covers the whole company and may read every record type at least one figure counts,
+   and no field that is hidden from any role of the person. Every figure covers the whole company and the metric layer
+   cannot narrow one; nothing says which fields a figure is counted from, so one hidden field stops all of them
+   (ADR-0153 item 7), and so does a role the setup does not have.
    Asked here, so that no host can forget it, with the check all ways to a figure share (`metrics/rights.py`).
-   Either refuses alike (RPT-011), before the report is looked up: the answer is the same for a report that exists and
-   for one that does not;
-3. the report has that role among its readers. If several of the person's roles are readers, all of them must cover the
-   whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer alike (RPT-005);
+   All refuse alike (RPT-011), before the report is looked up: the answer is the same for a report that exists and for
+   one that does not;
+3. the report has a role that covers the whole company among its readers. If several of the person's roles are readers,
+   all of them must cover the whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer
+   alike (RPT-005);
 4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
 5. the period fits the figures (RPT-010, `period.py`).
 Then the records are read once and `MetricService` computes every figure, all of them or none."""
@@ -20,8 +22,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Callable
 
-from metrics import MetricError, Principal
-from metrics.rights import held_roles, opens
+from metrics import MetricError
+from metrics.rights import opens, with_rights
 
 from .builder import ReportBuilder
 from .errors import ReportError
@@ -40,13 +42,14 @@ class SavedReports:
         """`{"report_id", "rows", "counting"}` or a `ReportError`. A record of another tenant raises `MET-004` as is."""
         p = ReportBuilder._principal(principal)
         try:
-            mine, hidden, reports = _setup(self._blueprint(p.tenant_id), p.role_ids)
+            setup = self._blueprint(p.tenant_id)
+            p, mine = with_rights(p, setup, chat=True)
+            reports, figures = list(setup.get("reports") or []), self._metrics.catalog(p)
         except Exception:
             raise ReportError("RPT-007") from None
-        if mine and (hidden or not any(mine.values())):
+        if mine and not figures:
             raise ReportError("RPT-011")
         report = _opened(reports, report_id, mine)
-        p = Principal(p.tenant_id, p.user_id, frozenset(r for r, whole in mine.items() if whole))
         definition = ReportBuilder.check_definition(report)
         grains = self._builder.grains(p, definition)
         try:
@@ -63,12 +66,6 @@ class SavedReports:
             raise ReportError("RPT-007") from None
         out = self._builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
         return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now)}
-
-
-def _setup(bp: dict, role_ids) -> tuple:
-    """(the person's roles that the chat may act for -> does it cover the whole company, is anything hidden from the
-    person, the stored reports)"""
-    return *held_roles(bp, role_ids, chat=True), list(bp.get("reports") or [])
 
 
 def _opened(reports: list, report_id, mine: dict) -> dict:

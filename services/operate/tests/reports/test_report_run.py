@@ -44,16 +44,16 @@ MIXED = report("overview", "sales.revenue", "finance.receivables_outstanding")
 OWNERS = report("owners_only", "sales.revenue", readers=("owner",))
 
 
-def role(rid, scope=None, **more):
-    return {"id": rid, "scope": scope or {"type": "company"}, "permissions": [], **more}
-
-
-INVOICE = {"id": "sales_invoice", "fields": [{"id": "customer"}, {"id": "total"}]}
+RECORDS = ("sales_invoice", "credit_note", "payment")  # what the figures count
 
 
 def sees(**more):
-    """What a role may do with invoices; `hiddenFields` keeps a field from it."""
-    return [{"entity": "sales_invoice", "actions": ["read"], **more}]
+    """What a role may do with the records the figures count; `hiddenFields` keeps a field of an invoice from it."""
+    return [{"entity": e, "actions": ["read"], **(more if e == "sales_invoice" else {})} for e in RECORDS]
+
+
+def role(rid, scope=None, **more):
+    return {"id": rid, "scope": scope or {"type": "company"}, "permissions": sees(), **more}
 
 
 def doc(seq, at, total="100.00", kind="invoice", **over):
@@ -68,7 +68,8 @@ EVENTS = [doc(1, "2026-10-15T10:00:00Z", "40.00"), doc(2, "2026-11-02T10:00:00Z"
 class World:
     def __init__(self, reports=(MONTHLY, BALANCE, MIXED, OWNERS), roles=None, events=EVENTS, now=NOW, zone="Asia/Riyadh"):
         self.bp = {"roles": list(roles or [role("owner"), role("accountant"), role("sales_rep", {"type": "own_records"})]),
-                   "entities": [copy.deepcopy(INVOICE)], "reports": copy.deepcopy(list(reports))}
+                   "entities": [{"id": e, "fields": [{"id": "customer"}, {"id": "total"}]} for e in RECORDS],
+                   "reports": copy.deepcopy(list(reports))}
         self.profile, self.events, self.now = {"currency": "SAR", "timezone": zone}, list(events), now
         self.loads, self.asked = 0, []
         self.registry = default_registry()
@@ -275,6 +276,13 @@ def test_rights_that_cannot_be_read_give_no_figure(permissions):
     refused("RPT-007", w.run, period="2026-11")
 
 
+@pytest.mark.parametrize("rid", ["monthly_sales", "owners_only", "open_money", "no_such_report"])
+def test_a_role_that_may_not_read_the_records_gets_the_same_answer(rid):
+    w = World(roles=[role("owner"), role("accountant", permissions=[])])
+    refused("RPT-011", w.run, rid, ("accountant",), period="2026-11")
+    assert w.loads == 0 and w.values(period="2026-11") == ["100.01", 1]
+
+
 def test_the_sentence_for_such_a_role_tells_nothing_more():
     words = ENTRIES["report_not_for_role"]["messages"]
     assert words["en"].count(".") == 1 and "ask the owner" in words["en"] and "المالك" in words["ar"]
@@ -305,6 +313,9 @@ def test_a_role_that_opens_nothing_lends_its_figures_to_no_other_role(owner):
 def test_a_reader_who_may_not_read_a_figure_gets_none_of_them():
     w = World(reports=[report("r1", "sales.order_count", "sales.revenue", readers=("sales_rep",))],
               roles=[role("sales_rep")])
+    refused("RPT-011", w.run, "r1", ("sales_rep",), period="2026-11")  # no figure at all is open to the role
+    count = w.registry["sales.order_count"]
+    w.registry["sales.order_count"] = dataclasses.replace(count, roles=frozenset({"sales_rep"}))
     refused("RPT-004", w.run, "r1", ("sales_rep",), period="2026-11")
     assert w.loads == 0
     w.metrics.definition = lambda p, ref: 1 / 0  # a fault while reading its definition would tell that it exists
@@ -466,8 +477,9 @@ def test_through_the_chat_every_figure_and_the_rule_reach_the_model_whole():
     (("owner",), {"report_id": "monthly_sales", "period": "2027-01"}, "report_period_not_valid"),
     (("accountant",), {"report_id": "monthly_sales", "period": "2026-11"}, "report_not_for_role"),
 ])
-def test_through_the_chat_a_refusal_names_its_sentence_in_both_languages(roles, args, entry):
-    w = World(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]})])
+@pytest.mark.parametrize("limit", [{"scope": {"type": "branch", "values": ["riyadh"]}}, {"permissions": []}])
+def test_through_the_chat_a_refusal_names_its_sentence_in_both_languages(roles, args, entry, limit):
+    w = World(roles=[role("owner"), role("accountant", **limit)])
     _, ends = _chat(w, args, roles)
     e = ENTRIES[entry]
     assert (ends[0]["code"], ends[0]["message_key"]) == (e["class"], f"errors.domain.{entry}")

@@ -28,7 +28,8 @@ def req(args, roles=("owner",), tool="metric.query", tenant=T):
                        role_ids=tuple(roles), session_id="s", run_id="r")
 
 
-BLUEPRINT = json.loads((ROOT / "contracts/examples/blueprint-trading-minimal.json").read_text(encoding="utf-8"))
+SETUP = ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json"
+BLUEPRINT = json.loads(SETUP.read_text(encoding="utf-8"))
 
 
 def port(events=EVENTS):

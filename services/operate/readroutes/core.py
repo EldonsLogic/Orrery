@@ -2,21 +2,21 @@
 
 Read-only. The tenant comes only from the gateway host matched to the verified session; the caller's own roles,
 re-verified on every call, decide everything. Checks run in the order of ADR-0126 item 4 and stop at the first
-refusal. Any missing port, port error or doubt refuses with no data (item 5). What each role covers and hides comes from
-the live setup (item 17). Figures come only from `MetricService` and `ReportBuilder.run`."""
+refusal. Any missing port, port error or doubt refuses with no data (item 5). What each role covers, may read and hides
+comes from the live setup (item 17). Figures come only from `MetricService` and `ReportBuilder.run`."""
 from __future__ import annotations
 
 import logging
 import time
 import uuid
 from concurrent.futures import TimeoutError as FutureTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from evstream import Context, build_event
 from metrics import MetricError, Principal
-from metrics.rights import counting_roles, held_roles, opens
+from metrics.rights import opens, with_rights
 from reports import ReportError
 from reports.builder import ReportBuilder
 from reports.period import DAY, MONTH, company_day, day_ok, fmt, month_ok
@@ -219,14 +219,13 @@ def _verified(deps, route, query: str, h: dict, host: str, body: bytes, session:
 # ---- visibility (ADR-0126 items 3, 12 and 17) ---------------------------------------------------------------------
 
 def _rights(deps, p: Principal) -> tuple:
-    """(the caller with only the roles whose right to a figure counts, all their roles -> covers the whole company).
-    Every route asks this before it looks for a report, a metric or a record. With no such role nothing is readable, so
-    the answer is the one for a report or a department that does not exist."""
+    """(the caller with only the roles that can give a right to a figure and what these may read, all their roles ->
+    covers the whole company). Every route asks this before it looks for a report, a metric or a record. With no such
+    role nothing is readable, so the answer is the one for a report or a department that does not exist."""
     try:
-        held, hidden = held_roles(deps.blueprint(p.tenant_id), p.role_ids)
+        return with_rights(p, deps.blueprint(p.tenant_id))
     except Exception:
         raise _Refusal(500, "other") from None
-    return Principal(p.tenant_id, p.user_id, counting_roles(held, hidden)), held
 
 
 def _readable(deps, p: Principal) -> dict:
@@ -365,7 +364,8 @@ def _department_home(deps, p: Principal, dept: str, template: str):
     mine = sorted(m for m in readable if SERVED_METRICS[m] == dept)
     if not mine:
         raise _Refusal(403, "DEP-001")
-    roles = sorted(p.role_ids & frozenset().union(*(readable[m]["roles"] for m in mine)))
+    roles = [r for r in sorted(p.role_ids)  # each on its own: a role that gives no right to these figures is not named
+             if not set(mine).isdisjoint(_readable(deps, replace(p, role_ids=frozenset({r}))))]
     currency, today = _profile(deps, p.tenant_id)
 
     def work(deadline):

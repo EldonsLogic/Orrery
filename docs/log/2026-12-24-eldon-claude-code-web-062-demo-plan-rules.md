@@ -171,3 +171,18 @@ RULES 42 PASS, one low point that an owner can say every day.
 
 ### Next step
 Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Ninth round, a comma or "but" before what is taken away, after the read by Claude Sonnet 5.6 at 51640c43
+RULES 42 PASS, two low points.
+
+- "A million, less a quarter", "a million but a quarter" and «مليون، إلا ربع» were still read as 1,000,000. A word of taking away counts now also after a comma, a dash, a bracket, "and" or "but": 750,000 where that is sure, else the question comes back ("a million, less 50,000", "a million except a third", «مليون إلا الربع»).
+- An ordinary sentence behind the amount changes nothing: "but we also sell online", ", less goes to Sara", "but 3 branches ask me first", "but one manager can sign", "but 10% discounts go to Sara", "but a million goes to Sara", "less than 50,000".
+- "50,000 inc VAT" and "50,000 ex VAT" (also "inc.", "ex.", "exc") are understood again; an unknown short word still leads to a question.
+
+### Checks of this round
+- Tests first: 38 new cases fail on 51640c43, all pass here. 19 rules taken out one at a time: each turns a test red; four had no test that noticed at first and got one, and one condition that added nothing is gone.
+- The whole table of amounts and sentences of the last rounds, old and new code on 33,535 texts: what differs are the cases above, and "above 50,000, but a half day later", which is asked now because a fraction stands behind "but".
+- The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.

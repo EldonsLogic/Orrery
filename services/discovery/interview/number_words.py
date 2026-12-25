@@ -64,7 +64,7 @@ _SCALES = _table({
 _TWO_SCALES = _table({1000: "الفين الفان الفي", 10 ** 6: "مليونين مليونان مليوني", 10 ** 9: "مليارين ملياران"})
 _ALONE = set("thousand million billion trillion lakh crore الف مليون مليار تريليون".split())  # "a million" and "مليون" are 1,000,000
 _PARTS = {**_table({"0.5": "half نصف نص ½", "0.25": "quarter ربع ¼"}), "¾": "0.75"}
-_FRACTIONS = set("quarters thirds ارباع ثلث ثلثي ثلثين".split())  # "three quarters of a million" is not read
+_FRACTIONS = set("quarters third thirds fifth tenth ارباع ثلث ثلثي ثلثين".split())  # "three quarters of a million" is not read
 _POINT = {"point", "فاصل", "فاصله"}
 _AND, _TO = {"and", "&", "و"}, {"or", "to", "till", "until", "او", "الي", "حتي"}
 _VAGUE = re.compile(r"(?:few|couple|several|some|many|of|per|every|each|كام|كم|بضع|بضعه|عده|كل)[\s\-]+$")
@@ -76,11 +76,17 @@ _MANY = set("employee employees staff people person persons worker workers custo
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
 _NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثنان", "اتنين", "ثلث", "ربع", *_WHOLE}
-# Something is taken away from the amount: "a million riyals less ...", "مليون ريال إلا ...". "إلا" may also begin an exception ("إلا أنا").
-_LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+)?)??)\s+(?:(?P<sure>less(?! than)|minus|ناقص|short of|shy of)|الا)(?![^\W_])\s*")
+# Something is taken away from the amount: "a million riyals less ...", "a million, less ...", "مليون ريال إلا ...". "إلا" and "but" may
+# also begin an exception ("إلا أنا", "but we also sell"), and after a comma "less" may begin a sentence ("less is fine").
+_LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+)?)??)(?:\s+|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
+                   r"(?:(?P<sure>less(?! than)|minus|ناقص|short of|shy of)|الا|but|except)(?![^\W_])\s*")
+_OFF = re.compile(r"(?:the |any |our |a )?(?:discounts?|vat|tax|taxes|fees?|returns?|costs?)(?![^\W_])")
+# "but 10% discounts" and "but one manager can sign" are rules of their own.
+_OWN_RULE = re.compile(rf"(?:{PERCENT_AFTER.pattern})?\s+(?:discounts?|managers?|directors?|partners?|owners?|accountants?|signatures?|approvals?|exceptions?|of us|of them)(?![^\W_])")
+_WHOLE_OF = {"of", "the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "hour", "hours", "ساعه"}  # "less half the orders" is no half million
 _LESS_BEFORE = re.compile(r"(?<![^\W_])(?:(?:less|short of|shy of|الا)(?: an?)?|under an?) $")
 _MONEY = re.compile(r"\s*(?:riyals?|rials?|dirhams?|pounds?|dollars?|euros?|sar|aed|egp|qar|usd|eur|sr|qr|dhs?|le|ريالا?|درهما?|جنيها?|دولارا?|[$€£]|(?:ر|د|ج)\.? ?[سقام])\.?")
-_BIT = re.compile(r"(?:a (?:bit|little|few|couple|touch)|شوي[هة]?|شويا|قليلا?|بسيط|كام|كم|حاج[هة]|شي)(?![^\W_])")
+_BIT = re.compile(r"(?:ال(?:ربع|ثلث|نصف?|خمس|عشر)|a (?:bit|little|few|couple|touch)|شوي[هة]?|شويا|قليلا?|بسيط|كام|كم|حاج[هة]|شي)(?![^\W_])")
 _LIST_NUMBER = re.compile(r"1?\d[.)]\s+\S")
 _WORD = re.compile(rf"(?P<run>{RUN})|[^\W\d_]+|[&¼½¾]")
 _NEXT = re.compile(r"[\s\-]*([^\W\d_]+)")
@@ -330,14 +336,16 @@ class _Reader:
         if j < len(self.tokens) and self.tokens[j][2] == m.end():
             taken = self.phrase(j)
             if taken:
-                counted = not m["sure"] and self.after(taken[1] - 1) in _COUNTED | _MANY  # "إلا 3 عملاء" is an exception
-                return (value, to) if counted else (None, taken[1])
+                counted = self.after(taken[1] - 1) in _COUNTED | _MANY or _OWN_RULE.match(self.copy, self.tokens[taken[1] - 1][3])
+                larger = None not in (value, taken[0]) and taken[0] >= value  # "but a million goes to Sara"
+                return (value, to) if not m["sure"] and (counted or larger) else (None, taken[1])  # "إلا 3 عملاء" is an exception
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j
             if self.kind(j, False) in ("part", "fraction"):
                 sure = near and self.kind(j, False) == "part" and self.kind(to - 1, False) == "scale" and value == self.value(to - 1)
-                sure = sure and not self.percent(j) and self.after(j) != "of"
+                sure = sure and not self.percent(j) and self.after(j) not in _WHOLE_OF | _COUNTED | _MANY and not self.after(j).startswith("ال")
                 return value * (1 - self.value(j)) if sure else None, j + 1
-        return None if near and (m["sure"] or _BIT.match(self.copy, m.end())) else value, to
+        off = m["sure"] and (not m["apart"] or m["sure"] != "less" or _OFF.match(self.copy, m.end()))
+        return None if near and (off or _BIT.match(self.copy, m.end())) else value, to
 
     def _apart(self, more: _Part, joined: bool, comma: bool) -> bool:
         """`more`, a number under a thousand after "fifty thousand", is a number of its own: "and ten percent", "and 3 branches"."""
@@ -401,8 +409,8 @@ CURRENCY_CODES = set("""    kwd bhd omr jod iqd syp lbp yer ils irr sdg lyd tnd 
     cad cny jpy hkd sgd myr thb php idr vnd krw twd aud nzd chf sek nok dkk isk pln czk huf uah rub kzt azn brl mxn""".split())
 _SHORT = re.compile(r"\s{0,3}([^\W\d_]+)(?!\.?[^\W_])")
 _SHORT_KNOWN = set("""a i an am as at be by do go he if in is it me mr ms my no of ok on or so to up us vs we act add ads all and any are art ask
-    asap bag big box but buy can ceo cfo coo cto cio cmo cso gm vp md evp svp avp hod hr hrm hq dr vip pa vat cut day did due each eg etc fee fix for get goes
-    got had has her him his hod how its ie let lot low man max may men min mom mrs must net new nor not now odd off old one our out own pay per plz pls put
+    asap bag big box but buy can ceo cfo coo cto cio cmo cso gm vp md evp svp avp hod hr hrm hq dr vip pa vat cut day did due each eg etc ex exc fee fix for get goes
+    got had has her him his hod how inc its ie let lot low man max may men min mom mrs must net new nor not now odd off old one our out own pay per plz pls put
     say see set she sir six tax ten the thx too top two up use via was way who why yes yet you your
     pc pct pcs kg kgs gm gms ton lb lbs km cm sqm cbm ltr ctn pkt pkg qty nos hrs min sec yr yrs mth wk wks qtr ytd po lpo lc pr rfq
     sar sr aed dh dhs egp le qar qr usd eur gbp ر د ج و ب ف او في من عن مع هو هي ما لا لم لن كل اي ان اه اذ له لي لك لو مو هم كي بس ثم حد دا ده دي ذا قد يا بل اب ام

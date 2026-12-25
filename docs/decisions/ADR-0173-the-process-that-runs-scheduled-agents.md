@@ -27,7 +27,7 @@ Plan ID: OPR-013. Tier 3 (it decides when an agent is cut off, and what one comp
 - Trust the machine's clock and only alert: one wrong reading would still withhold the finished drafts of every company.
 
 ## Consequences
-- Nothing starts this program yet. It needs the function that connects the real stores: the model port with its cost per run (Q-599), the store of flags and grants (OPR-007, PLT-056), and the store behind `person_class`. That function is in Eldon's lane (`services/operate/`).
+- Nothing starts this program yet. It needs the function that connects the real stores: the store of flags and grants (OPR-007, PLT-056), and the store behind `person_class`. That function is in Eldon's lane (`services/operate/`). An agent with an AI model also needs a model port that tells the cost of a run (Q-599); until then such an agent does not run (ADR-0064 item 5).
 - It also needs a service definition on the host that starts it and starts it again. That is in the partner's lane (`infra/`). The rows for our hosts are INF-004, INF-005 and INF-016; none of them names this program yet.
 - The supervisor must restart the program whenever it ends, and must give it at least 9 seconds between SIGTERM and SIGKILL.
 - Accepted: when a process does not end by itself and is ended after the 30 seconds, drafts that others finished in that tick are lost. Their owners are told that the run did not finish (ADR-0169 item 6). When it is the timer that ends it, no alert goes out at that moment; the next process audits the run as `lost` and counts it for item 5.

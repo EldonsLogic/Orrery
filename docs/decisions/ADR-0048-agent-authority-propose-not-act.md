@@ -51,7 +51,7 @@ The agent runtime (OPR-001, [agent-runtime.md](../architecture/agent-runtime.md)
 
 ## Open items
 - Q-156 caps, Q-231 taint-exempt list, Q-257 taint reset, Q-320 act confirmation owner: unresolved.
-- Kill-switch time to effect (SEC-020 D-6): no number set.
+- Kill-switch time to effect (SEC-020 D-6): answered, about 2 seconds ([agent-least-privilege](../security/agent-least-privilege.md) section 20).
 - R2 approval limits per tenant and the platform cap (ADR-0027, SEC-019): unsettled.
 - Whether a human confirming an R2 proposal is also its approver below the tenant limit: assumed yes per the action-policy row; accountant to confirm.
 

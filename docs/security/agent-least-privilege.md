@@ -184,7 +184,7 @@ Every transition is an event. Only `active` may make calls; every other state re
 - An agent acting fully inside its grant can still produce misleading drafts that a busy human adopts. Draft-only moves the risk to approval fatigue; it does not remove it.
 - A careless owner can grant a broad role; the lint and the R4 approval reduce this, not prevent it.
 - Read access to C2 data is real exposure: a scoped agent can still summarise and surface sensitive data to the on-behalf-of user.
-- Revocation and kill-switch delay is bounded only by D-4 and D-6 (section 20), which wait for the partner's yes.
+- Revocation and kill-switch delay is bounded only by D-4 and D-6 (section 20).
 - With two founders, platform-wide release by "two people" is weak separation (T52 pattern).
 - "Excessive agency" is a named risk in public LLM security guidance such as the OWASP Top 10 for LLM applications (UNVERIFIED: not checked this session); this spec has not been compared against it.
 
@@ -267,9 +267,9 @@ Every transition is an event. Only `active` may make calls; every other state re
 1. **D-1** A dedicated action-policy row for agent grants (grant, widen, renew, re-own) instead of reusing AP-PERM-01. Needs a SEC-019 follow-up; recommended.
 2. **D-2** Whether any tenant agent may draft any R4 action other than the platform discovery agents' AP-BPL-01 drafts. Recommended: no.
 3. **D-3** Default and maximum grant lifetime, renewal notice lead time, and how long a suspended agent waits before `retired`.
-4. **D-4** Maximum age of any cached grant or kill-switch state (zero means a lookup on every call). Answer: zero, ask every time and remember nothing. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+4. **D-4** Maximum age of any cached grant or kill-switch state (zero means a lookup on every call). Answer: zero, ask every time and remember nothing. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. The partner: yes, in the partner's own words in chat, 2026-12-25 13:37Z, given to a list of cards: "Scheduled AI helpers: 1. A, 2. A, 3. A" ([posted from the partner's account](https://github.com/EldonsLogic/Orrery/pull/1037#issuecomment-8067703829)) (1 is this point).
 5. **D-5** Platform caps and default grant caps (calls, rows, drafts, cost per run, hour and day). Needs PLT-025 metering data first.
-6. **D-6** Target time to effect for each kill-switch level. Answer: at every level, no new step later than about 2 seconds after the stop. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending.
+6. **D-6** Target time to effect for each kill-switch level. Answer: at every level, no new step later than about 2 seconds after the stop; a step that is already running may finish. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. The partner: yes, in the partner's own words in chat, 2026-12-25 13:37Z, given to a list of cards: "Scheduled AI helpers: 1. A, 2. A, 3. A" ([posted from the partner's account](https://github.com/EldonsLogic/Orrery/pull/1037#issuecomment-8067703829)) (2 is this point).
 7. **D-7** Maximum delegation depth, or whether delegation is allowed at all in the first release. Recommended for OPR-016: none.
 8. **D-8** Whether a chat run's on-behalf-of user must also hold permission to invoke that agent, or any member may invoke any agent visible to their role.
 

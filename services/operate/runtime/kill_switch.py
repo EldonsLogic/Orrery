@@ -6,7 +6,7 @@ Only the exact value `False` at every level means released: anything else, an er
 `LOOKUP_TIMEOUT_S` counts as engaged (unreachable means engaged, ALP-036). A revoked, expired, replaced or unreadable
 grant stops the agent the same way (agent-least-privilege section 8). `agent_id` is the id the gateway sees,
 `agent_<schedule id>`, from `schedule.gateway_agent_id`. No answer is kept: every look asks again (agent-least-privilege
-section 20, D-4; the partner's yes is pending, as for D-6). Engage and release rights, release reasons and their audit
+section 20, D-4 and D-6). Engage and release rights, release reasons and their audit
 belong to the flag store (section 12), not to this module; the scheduler only reads."""
 from __future__ import annotations
 

@@ -20,7 +20,8 @@ more before they are handed over; nothing executes; no ledger, stock,
 tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
-at the full hold when the cost cannot be attributed. Any error fails closed. Every change, refusal and run is audited.
+at the full hold when the cost cannot be attributed. While that cost cannot be read, no model is called and an agent that
+needs one does not run (Q-599). Any error fails closed. Every change, refusal and run is audited.
 State: everything that must outlive a run is in the store (`schedule_store`), which several workers may share. A slot is
 claimed, its cap held and its run opened in one transaction, so it runs once; a run that nobody settled in time costs its
 whole hold. Nothing outside is asked inside a transaction: owner, tools and classes are looked up before it, the audit
@@ -77,6 +78,7 @@ MAY_NOT = {("kill_switch_engaged", "engaged"): "run_off", ("market_not_approved"
            **dict.fromkeys([("grant_not_active", "missing"), ("grant_not_active", "revoked"), ("grant_not_active", "expired"),
                             ("data_class_missing", "owner")], "run_not_allowed")}      # of a run that did not start
 NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
+NO_COST = ("platform_unavailable", "cost_unreadable")    # no way to read what a model call of this run costs (Q-599)
 DAMAGED = "store_damaged"               # detail of platform_unavailable: a row of that company cannot be read
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
 MAX_INTERRUPTED = 3                     # consecutive runs that ended with their process: from here on each is an alert
@@ -229,6 +231,7 @@ class _Meter:
         self.deadline, self._gate = began + MAX_RUN_S, gate
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
         self.over: str | None = None                              # the code of the first wrong time
+        self.blind = False                                        # the cost of a model call cannot be read: final too
         self._told: dict = {}                                     # id of a step's refusal -> (weak ref, code, detail)
         self._door, self._closed, self._out = threading.RLock(), False, 0    # `_out`: model calls that have not ended
         self.interrupted = False                                  # set by the Ctrl-C handler, which may take no lock
@@ -255,8 +258,14 @@ class _Meter:
         raise ScheduleRefused(self.over)                          # final for its run, also when the clock recovers
 
     def check_step(self):
-        """Around every step of the run: in time, and neither switched off nor without a good grant right now."""
+        """Around every step of the run: in time, neither switched off nor without a good grant right now, and what its
+        model calls cost can be read."""
         _refuse_if_stopped(self._gate, self.check_deadline())
+        self._refuse_if_blind()
+
+    def _refuse_if_blind(self) -> None:
+        if self.blind:
+            raise self._tell(ScheduleRefused(*NO_COST), *NO_COST)
 
     def _refuse_if_over(self) -> None:
         """Under the door, the last thing before a step takes effect."""
@@ -281,6 +290,8 @@ class _Meter:
         request = _mask_blocks(_plain(dict(request, thread_tainted=True)))   # unreadable: the agent's own failure
         self.check_step()                                         # after it: reading the request may take long (D-6)
         before, charged = self._seen(), True
+        self.blind = self.blind or before is None                 # then no call goes out, and nothing is owed for it
+        self._refuse_if_blind()
         with self._door:
             self._refuse_if_over()
             self.calls += 1
@@ -327,19 +338,17 @@ class _Meter:
             return None
 
     def _attribute(self, before, charged: bool) -> None:
-        """Only meter.ai_usage events of this tenant and run, new since the call began, with an int cost >= 0."""
-        if before is None:
-            self.unattributed = True
-            return
+        """Only meter.ai_usage events of this tenant and run, new since the call began, with an int cost >= 0. A cost that
+        cannot be read settles at the full hold (F1, F6), and the run gets no answer and no further step."""
         try:
             new = [e for e in self._port.events[before:] if isinstance(e, dict) and e.get("type") == "meter.ai_usage"
                    and e.get("tenant_id") == self._sch.tenant_id and e.get("correlation_id") == self._run_id]
             costs = [e["data"]["cost_micro_usd"] for e in new]
         except Exception:
-            self.unattributed = True
+            self.unattributed = self.blind = True
             return
         if any(not _int(c, 0, MAX_CAP) for c in costs) or (charged and not costs):
-            self.unattributed = True      # settle at the full hold (F1, F6)
+            self.unattributed = self.blind = True
         cost = sum(c for c in costs if _int(c, 0, MAX_CAP))
         with self._door:                                          # calls of several threads may end at once
             self.cost += cost
@@ -1240,6 +1249,8 @@ class Scheduler:
                 code, detail = gate.stop
             elif meter is not None and meter.over is not None:    # the same for a wrong time
                 code, detail = meter.over, interrupted
+            elif meter is not None and meter.blind and code in SELF_CAUSED:      # and for a run that had to end
+                code, detail = NO_COST
             cost = meter.settled() if meter is not None else 0
             try:
                 self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,

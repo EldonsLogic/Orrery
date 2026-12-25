@@ -1842,7 +1842,7 @@
         "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
         "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
         "PP-023": "The evidence or the review reference is not the one from the first sign-off. Open the draft again from the list, or prepare a new version to change a reference.",
-        "PP-024": "A sign-off for this draft is not on record. Each signer has to sign this draft again before it can be published.",
+        "PP-026": "A sign-off for this draft is not on record. Each signer has to sign this draft again before it can be published.",
         "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
         "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
         "PP-040": "This request was already used for a different draft. Start again from the draft.",

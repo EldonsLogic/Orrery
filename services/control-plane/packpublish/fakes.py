@@ -61,11 +61,15 @@ class FakePackStore:
     def draft_binding(self, statement_digest):
         return copy.deepcopy(self.bindings.get(statement_digest))
 
-    def bind_draft(self, statement_digest, binding, signer_id):
-        held = self.bindings.setdefault(statement_digest, {"binding": copy.deepcopy(binding), "signers": []})
-        if held["binding"] == binding and signer_id not in held["signers"]:
+    def bind_draft(self, statement_digest, binding):
+        self.bindings.setdefault(statement_digest, {"binding": copy.deepcopy(binding), "signers": []})
+        return self.draft_binding(statement_digest)
+
+    def count_signer(self, statement_digest, binding, signer_id):
+        held = self.bindings.get(statement_digest)
+        if held is not None and held["binding"] == binding and signer_id not in held["signers"]:
             held["signers"].append(signer_id)
-        return copy.deepcopy(held)
+        return self.draft_binding(statement_digest)
 
     def commit_publish(self, country, expected_seq, record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)

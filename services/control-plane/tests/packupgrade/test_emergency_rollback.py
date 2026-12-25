@@ -487,3 +487,14 @@ def test_a_lost_answer_is_looked_up_and_an_unknown_one_raises(r):
         r2.go()
     r2.store.fail_commit = False
     assert r2.go()["status"] == "moved"  # the same request again, inside the five minutes
+
+
+@pytest.mark.parametrize("path", ["without a schedule", "of a schedule"])
+def test_without_its_audit_entry_no_company_goes_back(r, path):
+    """The entry comes first on both ways back, and the same request works when it can be written again."""
+    go = r.go if path == "without a schedule" else lambda: r.back("req:back-1")
+    before, r.audit.fail = world(r), True
+    refused(go(), "audit_failed", False)
+    r.audit.fail = False
+    nothing_written(r, before)
+    assert version(r) == "0.3.0" and go()["status"] == "moved" and version(r) == "0.2.0"

@@ -195,13 +195,13 @@ class PackPublisher:
         return so
 
     def _bind_references(self, d: Draft, so: dict) -> None:
-        """Comes after every check of the sign-off, so a refused signer fixes nothing. Audit first, as in `publish`. In the
-        trail a sign-off counts only by its `country_pack.sign_off` entry, written once the store has it on record; what
-        was asked for (`.requested`) and what the store refused (`.refused`, with the reason) point to the same request."""
+        """Comes after every check of the sign-off, so a refused signer fixes nothing. Three writes, in this order: the
+        store fixes the references, the audit trail gets its entry `country_pack.sign_off`, and only then the store counts
+        the signer. So a sign-off without that entry never counts, and `publish` refuses it. What was asked for
+        (`.requested`) and why it did not go through (`.refused`, with the reason) point to the same request; an entry
+        `country_pack.sign_off` with such a refusal counts once the same request has gone through. Who signs again after
+        an outage names the same references: the first ones stay fixed."""
         want, sid = _references(d), so["signerId"]
-        held = _port("PP-031", self.store.draft_binding, d.statement_digest)
-        if held is not None:
-            self._check_binding(held, want, [])
         entry = {"action": "country_pack.sign_off.requested", "countryCode": d.country, "packId": d.pack_id,
                  "version": d.version, "statementDigest": d.statement_digest, **want, "role": so["role"],
                  "stepUpRef": so["mfa"]["assertionRef"], "actor": {"kind": "staff", "subject": sid}}
@@ -212,23 +212,24 @@ class PackPublisher:
                              {**entry, **more, "requestedAuditId": request, "at": _stamp(self.clock())})
         _port("PP-030", self.audit.write, request, {**entry, "at": so["signedAt"]})
         try:
-            self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want, sid), want, [sid])
+            self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want), want, [])
+            _port("PP-030", lambda: outcome("signoff.done", action="country_pack.sign_off"))
+            self._check_binding(_port("PP-031", self.store.count_signer, d.statement_digest, want, sid), want, [sid])
         except PublishError as e:
             try:
                 outcome("signoff.refused", action="country_pack.sign_off.refused", reason=e.code)
             except Exception:
                 pass  # the refusal stands and says what to do; a request without an outcome does not count
             raise
-        _port("PP-030", lambda: outcome("signoff.done", action="country_pack.sign_off"))
 
     @staticmethod
     def _check_binding(held, want: dict, signers: list) -> None:
         """`held` is what the store has for this draft: the same references, and each of `signers` on record."""
-        _check(held is not None, "PP-024")
+        _check(held is not None, "PP-026")
         _check(isinstance(held, dict) and set(held) == {"binding", "signers"} and isinstance(held["binding"], dict)
                and isinstance(held["signers"], list) and all(isinstance(s, str) for s in held["signers"]), "PP-031")
         _check(held["binding"] == want, "PP-023")
-        _check(set(signers) <= set(held["signers"]), "PP-024")
+        _check(set(signers) <= set(held["signers"]), "PP-026")
 
     def _signoff(self, d, ref: str, role: str, signer_id: str, mfa: dict, signature: dict | None) -> dict:
         """`d` is a Draft or a Change: both carry `country` and `statement_digest`."""

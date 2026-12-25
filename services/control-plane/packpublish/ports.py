@@ -30,12 +30,16 @@ class PackStore(Protocol):
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def draft_binding(self, statement_digest: str) -> Optional[dict]:
-        """What the first sign-off of this draft fixed, and who signed it: {"binding": {contentDigest, reviewRef,
-        evidenceRefs}, "signers": [signer id, ...]}. None only when nobody signed it. Raise when that is not certain."""
-    def bind_draft(self, statement_digest: str, binding: dict, signer_id: str) -> dict:
-        """Atomic, one transaction per statement digest. No binding yet: store this one with this signer. The same
-        binding: add the signer. Another binding: change nothing. Always return what is stored now, as `draft_binding`
-        does. A binding is written once: it is never changed, replaced or deleted, also not after a withdrawal."""
+        """What the first sign-off of this draft fixed, and whose sign-off counts: {"binding": {contentDigest, reviewRef,
+        evidenceRefs}, "signers": [signer id, ...]}. None only when nothing is fixed. Raise when that is not certain."""
+    def bind_draft(self, statement_digest: str, binding: dict) -> dict:
+        """Atomic, one transaction per statement digest. No binding yet: store this one, without a signer. Any binding
+        there: change nothing. Always return what is stored now, as `draft_binding` does. A binding is written once: it
+        is never changed, replaced or deleted, also not after a withdrawal."""
+    def count_signer(self, statement_digest: str, binding: dict, signer_id: str) -> Optional[dict]:
+        """Atomic, in the same transaction scope. Add the signer once when the stored binding is this one, else change
+        nothing. Return what is stored now. The workflow calls it only after the audit entry `country_pack.sign_off` of
+        this signer is written: a signer in the store without that entry must not exist."""
     def commit_publish(self, country: str, expected_seq: int, record: dict, index_bytes: bytes,
                        request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store record and index and the request."""

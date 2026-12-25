@@ -120,6 +120,17 @@ def test_a_person_who_meets_an_unreadable_record_is_told_what_to_do(r, damage, w
     assert "stepup:em-1" not in r.reg.stepups.used
 
 
+def test_every_sentence_says_that_the_company_stays_and_what_to_do_next():
+    labels = json.loads((CODE / "packupgrade" / "labels.json").read_text(encoding="utf-8"))
+    codes = ("registry_unavailable", "pack_content_mismatch", "step_up_invalid", "approval_used")
+    assert set(labels["en"]) == set(labels["ar"]) == {"emergency_rollback." + c for c in codes}
+    for text in labels["en"].values():
+        assert "The company stays on its current version." in text and text.count(". ") >= 2
+    for text in labels["ar"].values():
+        assert "بقيت الشركة على إصدارها الحالي." in text and text.isprintable()
+        assert not any("a" <= c.lower() <= "z" for c in text)
+
+
 def test_an_unknown_outcome_is_never_called_a_refusal(r):
     r.store.fail_commit = True
     with pytest.raises(PublishError) as lost:

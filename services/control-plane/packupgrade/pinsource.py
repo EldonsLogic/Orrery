@@ -2,8 +2,11 @@
 
 `{siteClass, pin, minIndexSeq, indexDigest, cohort}` of one company in one market, live from the registry's records and
 never cached. The control plane writes them and the loader only reads. Read only; the caller takes the company from the
-signed-in context (ADR-0071 item 2 step 1). It raises when a record is missing, not valid or does not belong to the
-others: the loader then refuses `registry_unavailable`. It never fills in a value."""
+signed-in context (ADR-0071 item 2 step 1). It never fills in a value. It raises, with a `code`: `row_missing` (no
+registry row), `unsigned_repo_pack` (a draft for a production company) and `registry_unavailable` (a record is missing,
+not valid or does not belong to the others). The loader (CMP-044) keeps `unsigned_repo_pack` and answers
+`registry_unavailable` for everything else. The pin is the whole record, with the ids of staff (`changedBy`,
+`approval`): the loader never copies them into anything the company can read."""
 from __future__ import annotations
 
 import re

@@ -59,7 +59,7 @@ describe('fake port', () => {
 const ENGINE = new RegExp(['fra', 'ppe|erp', 'next'].join(''), 'i'); // the engine stays invisible (ADR-0016)
 
 describe('messages', () => {
-  const codes = ['PP-001', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-020', 'PP-021', 'PP-022', 'PP-023', 'PP-024', 'PP-030', 'PP-031', 'other'];
+  const codes = ['PP-001', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-020', 'PP-021', 'PP-022', 'PP-023', 'PP-026', 'PP-030', 'PP-031', 'other'];
   it.each(['en', 'ar'] as const)('has a plain sentence for every error code in %s, with no code or engine name', (l) => {
     const e = messages[l].console.packs.errors as Record<string, string>;
     for (const c of codes) {

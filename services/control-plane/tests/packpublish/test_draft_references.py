@@ -67,9 +67,13 @@ def test_a_later_sign_off_with_other_references_is_refused(kind, other, first, s
     w = World()
     d = w.draft(**KINDS[kind])
     w.sign(d, first, WHO[first])
-    before = state(w)
-    refused("PP-023", lambda: w.sign(dataclasses.replace(d, **OTHER[other]), second, WHO[second]))
-    assert state(w) == before
+    before, late = state(w), dataclasses.replace(d, **OTHER[other])
+    refused("PP-023", lambda: w.sign(late, second, WHO[second]))
+    assert state(w)[:3] == before[:3]  # nothing is stored, and the try is in the trail with what it named
+    t = trail(w)
+    [no], [counts] = t["refused"].values(), t["counts"].values()
+    assert (no["actor"]["subject"], no["reason"]) == (second, "PP-023")
+    assert references(no) == (late.review_ref, list(late.evidence_refs)) != references(counts)
     _, r = w.publish(d)  # the draft itself is not harmed
     assert r["record"]["evidenceRefs"] == EVIDENCE
 
@@ -102,7 +106,7 @@ def test_two_first_sign_offs_at_once_fix_one_set_of_references(kind, other):
     [held] = w.store.bindings.values()
     assert held["binding"]["evidenceRefs"] == EVIDENCE and held["signers"] == [FDR]
     late = w.pub._signoff(d, "signoff:x", WHO[ACC], ACC, w.mfa(ACC), None)  # made, but not on record in the store
-    refused("PP-024", lambda: w.pub.publish("req-1", d, [late, w.sign(d, FDR, "founder")], ACTOR))
+    refused("PP-026", lambda: w.pub.publish("req-1", d, [late, w.sign(d, FDR, "founder")], ACTOR))
     w.publish(d)
 
 
@@ -138,12 +142,17 @@ def down():
     raise OSError("store down")
 
 
+def signers(w):
+    """Whose sign-offs count in the store."""
+    return [s for b in w.store.bindings.values() for s in b["signers"]]
+
+
 def test_a_store_that_is_down_refuses_at_every_step():
-    for method in ("draft_binding", "bind_draft"):
+    for method in ("bind_draft", "count_signer"):
         w = World()
         during(w.store, method, down)
         refused("PP-031", lambda: w.sign(w.draft(), ACC, "market_accountant"))
-        assert w.store.bindings == {}
+        assert signers(w) == []
     w = World()
     d = w.draft()
     sos, before = w.signed(d), state(w)
@@ -157,14 +166,14 @@ def test_a_signed_draft_without_a_record_of_both_sign_offs_is_refused():
     d = w.draft()
     sos = w.signed(d)
     w.store.bindings.clear()
-    refused("PP-024", lambda: w.pub.publish("req-1", d, sos, ACTOR))
+    refused("PP-026", lambda: w.pub.publish("req-1", d, sos, ACTOR))
     # lost between the two sign-offs: the second one is on record, the first one is not
     w = World()
     first = w.sign(w.draft(), ACC, "market_accountant")
     w.store.bindings.clear()
     other = dataclasses.replace(w.draft(), **OTHER["another evidence id"])
     sos = [first, w.sign(other, FDR, "founder")]
-    refused("PP-024", lambda: w.pub.publish("req-1", other, sos, ACTOR))
+    refused("PP-026", lambda: w.pub.publish("req-1", other, sos, ACTOR))
     assert w.store.indexes == {}
 
 
@@ -182,14 +191,15 @@ UNCLEAR = {"yes": lambda d: True, "nothing in it": lambda d: {}, "a text": lambd
 
 @pytest.mark.parametrize("what", UNCLEAR)
 def test_an_unclear_answer_of_the_store_refuses(what):
-    for method in ("draft_binding", "bind_draft"):
+    for method in ("draft_binding", "bind_draft", "count_signer"):
         w = World()
         d = w.draft()
         sos = w.signed(d)
         setattr(w.store, method, lambda *a: UNCLEAR[what](d))
-        refused("PP-031", lambda: w.sign(d, ACC, "market_accountant"))
         if method == "draft_binding":
             refused("PP-031", lambda: w.pub.publish("req-1", d, sos, ACTOR))
+        else:
+            refused("PP-031", lambda: w.sign(d, ACC, "market_accountant"))
         assert w.store.indexes == {}
 
 
@@ -197,21 +207,24 @@ def test_the_answer_after_the_write_counts():
     """It has to name this content, these references and this signer; what was asked for is no proof."""
     d = World().draft()
     b = held_for(d)["binding"]
-    for held, code in ((held_for(d, binding={**b, "contentDigest": "sha256:" + "0" * 64}), "PP-023"),
-                       (held_for(d, binding={**b, "evidenceRefs": [MORE]}), "PP-023"),
-                       (held_for(d, signers=[FDR]), "PP-024"), (None, "PP-024")):
-        w = World()
-        w.store.bind_draft = lambda *a, held=held: held
-        refused(code, lambda: w.sign(d, ACC, "market_accountant"))
+    wrong = ((held_for(d, binding={**b, "contentDigest": "sha256:" + "0" * 64}), "PP-023"),
+             (held_for(d, binding={**b, "evidenceRefs": [MORE]}), "PP-023"), (None, "PP-026"))
+    for method, answers in (("bind_draft", wrong), ("count_signer", (*wrong, (held_for(d, signers=[FDR]), "PP-026")))):
+        for held, code in answers:
+            w = World()
+            setattr(w.store, method, lambda *a, held=held: held)
+            refused(code, lambda: w.sign(d, ACC, "market_accountant"))
 
 
 def test_the_double_writes_a_binding_once():
     s = World().store
     a, b = {"contentDigest": "a"}, {"contentDigest": "b"}
     assert s.draft_binding("x") is None
-    assert s.bind_draft("x", a, ACC) == s.bind_draft("x", a, ACC) == {"binding": a, "signers": [ACC]}
-    assert s.bind_draft("x", b, FDR) == {"binding": a, "signers": [ACC]}  # other content: nothing is added
-    assert s.bind_draft("x", a, FDR) == s.draft_binding("x") == {"binding": a, "signers": [ACC, FDR]}
+    assert s.count_signer("x", a, ACC) is None and s.draft_binding("x") is None  # nothing to count yet
+    assert s.bind_draft("x", a) == s.bind_draft("x", b) == {"binding": a, "signers": []}
+    assert s.count_signer("x", a, ACC) == s.count_signer("x", a, ACC) == {"binding": a, "signers": [ACC]}
+    assert s.count_signer("x", b, FDR) == {"binding": a, "signers": [ACC]}  # other content: nothing is added
+    assert s.count_signer("x", a, FDR) == s.draft_binding("x") == {"binding": a, "signers": [ACC, FDR]}
     s.draft_binding("x")["binding"]["contentDigest"] = "c"
     assert s.draft_binding("x")["binding"] == a
 
@@ -244,7 +257,7 @@ def test_all_three_steps_write_the_references_into_the_audit_trail(kind):
     assert references(w.audit.entries[r["auditId"]]) == want
 
 
-def test_the_trail_alone_tells_which_of_two_sign_offs_counts():
+def test_the_trail_tells_which_of_two_sign_offs_counts():
     w = World()
     d = w.draft()
     late, step = dataclasses.replace(d, **OTHER["another evidence id"]), []
@@ -259,24 +272,53 @@ def test_the_trail_alone_tells_which_of_two_sign_offs_counts():
 
 
 @pytest.mark.parametrize("stored", [False, True])
-def test_a_sign_off_that_the_store_did_not_answer_counts_only_after_a_retry(stored):
+@pytest.mark.parametrize("method, entries", [("bind_draft", 0), ("count_signer", 1)])
+def test_a_sign_off_that_the_store_did_not_answer_is_complete_only_after_a_retry(method, entries, stored):
     w = World()
-    d, mfa, real = w.draft(), w.mfa(ACC), w.store.bind_draft
+    d, mfa, real = w.draft(), w.mfa(ACC), getattr(w.store, method)
 
     def lost(*a):
         if stored:
             real(*a)
         raise OSError("answer lost")
-    w.store.bind_draft = lost
+    setattr(w.store, method, lost)
     refused("PP-031", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
     t = trail(w)
-    assert t["counts"] == {} and [e["reason"] for e in t["refused"].values()] == ["PP-031"]
-    w.store.bind_draft = real
+    assert len(t["counts"]) == entries and [e["reason"] for e in t["refused"].values()] == ["PP-031"]
+    assert signers(w) == ([ACC] if stored and entries else [])  # in the store only with its entry in the trail
+    setattr(w.store, method, real)
     w.now += 5
     w.sign(d, ACC, "market_accountant", mfa=mfa)  # the same step-up is sent again
     t = trail(w)
     [counts], [request] = t["counts"].values(), t["requested"]
-    assert counts["requestedAuditId"] == request and len(t["refused"]) == 1
+    assert counts["requestedAuditId"] == request and len(t["refused"]) == 1 and signers(w) == [ACC]
+
+
+def test_a_signer_counts_only_after_the_last_audit_entry_is_written():
+    """Exactly the entry `country_pack.sign_off` cannot be written, once for each signer."""
+    for who in WHO:
+        w = World()
+        d, real = w.draft(), w.audit.write
+        sos = {s: w.pub._signoff(d, f"signoff:{d.pack_id}:{d.version}:{s}", role, s, w.mfa(s), None) for s, role in WHO.items()}
+        other = next(s for s in WHO if s != who)
+        sos[other] = w.sign(d, other, WHO[other])
+        seen = []
+
+        def write(key, e):
+            seen.append((e["action"], signers(w)))
+            if e["action"] == "country_pack.sign_off":
+                raise OSError("audit down")
+            real(key, e)
+        w.audit.write = write
+        refused("PP-030", lambda: w.sign(d, who, WHO[who]))
+        assert signers(w) == [other] and ("country_pack.sign_off", [other]) in seen
+        assert [e["actor"]["subject"] for e in trail(w)["counts"].values()] == [other]
+        assert [(e["actor"]["subject"], e["reason"]) for e in trail(w)["refused"].values()] == [(who, "PP-030")]
+        w.audit.write = real
+        refused("PP-026", lambda: w.pub.publish("req-1", d, list(sos.values()), ACTOR))
+        assert w.store.indexes == {}
+        sos[who] = w.sign(d, who, WHO[who])  # the same person signs again
+        assert signers(w) == [other, who] and w.pub.publish("req-1", d, list(sos.values()), ACTOR)["record"]
 
 
 def test_a_sign_off_without_an_audit_entry_does_not_count():
@@ -295,12 +337,10 @@ def test_a_sign_off_without_an_audit_entry_does_not_count():
         return write
     w.audit.write = only("country_pack.sign_off.requested")
     refused("PP-030", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
-    assert trail(w)["counts"] == {}
+    assert trail(w)["counts"] == {} and signers(w) == []
     # a refusal that cannot be written stays the refusal that tells the person what to do
     other = dataclasses.replace(d, **OTHER["another evidence id"])
-    w.store.draft_binding = lambda *a: None
     refused("PP-023", lambda: w.sign(other, FDR, "founder"))
-    del w.store.draft_binding
     w.audit.write = real
     w.sign(d, ACC, "market_accountant", mfa=mfa)
     w.now += 5
@@ -312,7 +352,7 @@ def test_a_sign_off_without_an_audit_entry_does_not_count():
 
 def test_the_two_messages_tell_the_person_what_to_do():
     from packpublish.errors import CODES
-    assert "sign the draft again" in CODES["PP-024"] and "new version" in CODES["PP-023"]
+    assert "sign the draft again" in CODES["PP-026"] and "new version" in CODES["PP-023"]
 
 
 # each step uses its own copy ------------------------------------------------------------------------------------
@@ -343,7 +383,8 @@ def test_a_publication_takes_nothing_from_the_caller_after_the_check(port, metho
     assert sorted(rec["signOffs"], key=lambda s: s["role"]) == sorted(signed, key=lambda s: s["role"])
 
 
-@pytest.mark.parametrize("port,method", [("trusted", "accountant_name"), ("store", "draft_binding"), ("audit", "write")])
+@pytest.mark.parametrize("port,method", [("trusted", "accountant_name"), ("store", "bind_draft"),
+                                         ("store", "count_signer"), ("audit", "write")])
 def test_a_sign_off_takes_nothing_from_the_caller_after_the_check(port, method):
     w = World()
     d = w.draft()

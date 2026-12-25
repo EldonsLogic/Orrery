@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes, A only in part (Eldon's side on the general word; the partner 2026-12-25; Eldon's own answer on the missed window of A is not recorded). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
+Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word, and for the missed window of A by Eldon's own answer in chat, 2026-12-25; the partner 2026-12-25). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
 
 Plan ID: CMP-047.
 
@@ -33,7 +33,7 @@ Plan ID: CMP-047.
 7. **Refusals that point to a changed record are written down.** A first pin or draft pin refused for pack bytes that are not the signed ones, for an approval that is missing or does not match, or for a draft for a production company, gets one audit entry (`country_pack.pin.refused`).
 
 ## Questions A and B
-Both are answered yes, question A only in part: Eldon's own answer on the missed window is open ([Q-971 and Q-972](../open-questions.md)). The partner: the partner's own words, in chat, 2026-12-25 13:37Z, "Country tax rules: 7. A, 8. A, 9. A" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8067704223)); cards 7, 8 and 9 are question A, the missed window and question B. Both are built in `services/control-plane/packupgrade/`, with test doubles for the stores and the signer list. Nothing real is connected. The limits below come from the security review of PR #1008. An answer without them is not this answer.
+Both are answered yes ([Q-971 and Q-972](../open-questions.md)). The partner: the partner's own words, in chat, 2026-12-25 13:37Z, "Country tax rules: 7. A, 8. A, 9. A" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8067704223)); cards 7, 8 and 9 are question A, the missed window and question B. Both are built in `services/control-plane/packupgrade/`, with test doubles for the stores and the signer list. Nothing real is connected. The limits below come from the security review of PR #1008. An answer without them is not this answer.
 
 ### A. May first pins count as the canary test for the very first version of a market?
 In a new market no canary company has an older version. So nothing is "moved". Without this answer the schedule stops at `canary_untested` (ADR-0093 section 2), and general companies cannot start.
@@ -47,7 +47,7 @@ Limits:
 
 **A missed window.** This was limit 4 in an earlier text. The second security review found that text not safe, so it was asked on its own. When the canary window closes and a move is not recorded in time, the schedule holds `cohort_incomplete` and a founder rolls it back. If every canary company already has the version by then, no company is left that could test it. General companies would get no pack until a next version. If that one needs a migration, or its `compatibilityRange` does not hold the first version, they would never get one.
 - The rule: a founder may choose a new canary company that has no pin yet, and a new schedule for the same version starts the window again for it. Its first pin under that schedule is the test. A closed window is never opened again, and pins of an earlier schedule never count.
-- Partner, 2026-12-25: yes. Eldon's own answer is not recorded.
+- Partner, 2026-12-25: yes. Eldon, 2026-12-25, about 17:40Z: Eldon's own answer in chat. Asked "If a tax update misses its test time, may you or Sam restart it with a new test company?", Eldon typed, verbatim: "Yes, restart it" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8072498599)). The limits are those the partner answered to: a founder names a new test company, a new schedule for the same version starts the time from the beginning, and a closed window is never opened again.
 
 Known weakness: 72 hours in a company without postings test nothing. At least one canary company should be one that will post. No code can prove that today.
 

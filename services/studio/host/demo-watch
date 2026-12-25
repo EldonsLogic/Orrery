@@ -32,6 +32,10 @@ case ${1:-} in
     fi ;;
 esac
 
+# First, so that nothing below can keep it from happening: the service deletes words that are 30 days old when it is asked something, and a closed
+# front door asks nothing.
+healthy || true
+
 month=$(TZ=UTC+9 date +%Y-%m)  # as in demo-firewall
 if [ "${1:-}" = open ] || ! grep -qs "^$month " /var/lib/demo/sent; then
   nft reset quota inet demo sent > /dev/null
@@ -53,8 +57,6 @@ fi
 find /run/demo -name told-share -mmin +1440 -delete
 refused=$(nft -j reset counter inet demo refused | sed -n 's/.*"packets": \([0-9]*\).*/\1/p')
 [ "${refused:-0}" = 0 ] || tell share "one address has had its 2,000 MB of today and gets no page for now. If judges sit there, see the runbook, part D."
-
-healthy || true  # the service deletes words that are 30 days old when it is asked something, and a closed front door asks nothing
 
 full=$(df -P / /data | awk 'NR > 1 { sub("%", "", $5); if ($5 + 0 > most) most = $5 + 0 } END { print most }')
 if [ "$full" -le 80 ]; then rm -f /run/demo/told-disk; else tell disk "a disk of the server is $full % full. See the runbook, part D."; fi

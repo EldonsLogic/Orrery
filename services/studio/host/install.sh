@@ -66,7 +66,7 @@ DNS=$(sed -n 's/^nameserver \([0-9.]*\)$/\1/p' /etc/resolv.conf | head -1)
 sure=yes; [ -s "/etc/letsencrypt/live/$HOST/fullchain.pem" ] || sure=no
 { if [ $sure = yes ]; then cat nginx.conf; else sed '/^  # From here on/,$d' nginx.conf; echo "}"; fi; } | sed "s/__HOST__/$HOST/g; s/__DNS__/$DNS/" > /etc/nginx/demo.conf.new
 nginx -t -c /etc/nginx/demo.conf.new
-if cmp -s /etc/nginx/demo.conf.new /etc/nginx/nginx.conf; then rm /etc/nginx/demo.conf.new; else
+if cmp -s /etc/nginx/demo.conf.new /etc/nginx/nginx.conf && systemctl is-active -q nginx; then rm /etc/nginx/demo.conf.new; else
   mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf
   systemctl unmask nginx
   systemctl enable nginx

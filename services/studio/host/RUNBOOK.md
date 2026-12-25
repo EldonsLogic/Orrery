@@ -4,13 +4,15 @@
 
 For the moment when something is wrong: strangers are inside, the passcode or a key has leaked, a page shows what it must not, the traffic runs away. A founder who sees it closes first and asks afterwards. Closing harms nothing: what judges wrote and approved stays. [the words after `--command`: tried; the way to the server: first time]
 
-**1. Close.** Open https://console.cloud.google.com and choose the project `demo` at the top. Press the `>_` sign at the top right (**Cloud Shell**). A black window opens. Paste this line into it and press Enter:
+**1. Close.** Open https://console.cloud.google.com and choose the project `demo` at the top. Press the `>_` sign at the top right (**Cloud Shell**). A black window opens. Paste this line into it and press Enter. If Google shows a box **Authorize Cloud Shell**, press **Authorize**:
 
 ```bash
-gcloud compute ssh demo-vm --zone=europe-west3-a --tunnel-through-iap --command="sudo demo-watch close"
+gcloud compute ssh demo-vm --project=PROJECT_ID --zone=europe-west3-a --tunnel-through-iap --quiet --command="sudo demo-watch close"
 ```
 
 After a minute at most it says `CLOSED`. Open the demo on your phone: it must say "This demo is closed for now". Nobody gets in and the AI is not asked.
+
+**Once, long before you need it (C7):** write the ID of the project (P1) in the place of `PROJECT_ID` in the two lines of this page, keep them where you find them on a bad day, and send both once. The first time Google makes a key for you in your Cloud Shell. `--quiet` keeps it from asking for a password for that key (https://docs.cloud.google.com/sdk/gcloud/reference/compute/ssh).
 
 **The line does not work?** In the console search for **VM instances**, tick `demo-vm`, press **Stop**. Judges then see an error of their browser. **Start / Resume** at the same place starts the server again, and the demo opens with it.
 
@@ -26,7 +28,7 @@ After a minute at most it says `CLOSED`. Open the demo on your phone: it must sa
 **3. Open again,** on Eldon's word. The same black window:
 
 ```bash
-gcloud compute ssh demo-vm --zone=europe-west3-a --tunnel-through-iap --command="sudo demo-watch open"
+gcloud compute ssh demo-vm --project=PROJECT_ID --zone=europe-west3-a --tunnel-through-iap --quiet --command="sudo demo-watch open"
 ```
 
 It takes up to three minutes, starts the demo with the newest values of Secret Manager and ends with `OPEN`. When it says `STILL CLOSED`, the demo does not start: part D, "The demo is down". With the old passcode judges go on where they were.
@@ -53,6 +55,7 @@ One server, one disk for the data at `/data`, our container, and nginx in front 
 | `demo-prepare`, `demo.service` | before each start the disk, the firewall and the settings; then one container without any rights |
 | `demo-watch` | every minute: messages to Eldon's phone; closes the site when the month's traffic is used up; closes and opens it by hand |
 | `journald.conf`, `apt.conf`, `apt-timer.conf`, `nginx-restart.conf` | logs for 14 days, updates at night, nginx comes back when it dies and starts only while the traffic is counted |
+| `end.sh` | part E, in Cloud Shell: deletes the server, the backups and the rest, in the demo's own project only |
 | `check_front.py`, `check_way_out.py` | check the front door from outside, and from inside the container what it can reach |
 
 ---
@@ -69,9 +72,9 @@ These steps need rights on the company's account that an owner of one project do
 
 **P1. The project.** https://console.cloud.google.com > the project name at the top > **New project**. Name: `demo`, billing account: the company's. This needs the right to make projects and, on the billing account, **Billing Account Administrator**, or **Billing Account User** and **Viewer** together (https://docs.cloud.google.com/billing/docs/how-to/modify-project). Tell Eldon the **Project ID** (it stands under the name).
 
-**P2. The free trial.** While the account is on the trial, Google stops the server when the 90 days or the credit are over, and deletes it 30 days later. If that day is before the end of the event: **Billing** > **Activate** (upgrade); what is left of the credit stays usable (https://docs.cloud.google.com/free/docs/free-cloud-features). Only a Billing Account Administrator can.
+**P2. The free trial.** While the account is on the trial, Google stops the server when the 90 days or the credit are over, and deletes it 30 days later. If that day is before the end of the event: **Billing** > **Activate** (upgrade); what is left of the credit stays usable (https://docs.cloud.google.com/free/docs/free-cloud-features). Only a Billing Account Administrator can. An account on the trial cannot ask for higher quotas either (same page). So look at two numbers as soon as the project exists, in **IAM & Admin** > **Quotas & System Limits**, for `europe-west3`: C4D processors and Hyperdisk Balanced. If one of them is too low for the faster machine (part D, last point), the upgrade has to come before that machine.
 
-**P3. The budget.** **Billing** > **Budgets & alerts** > **Create budget** > **Alerts only**, for this project alone, with the agreed price of a month. Keep 50, 90 and 100 percent, and tick **Email alerts to project owners** too, so that Eldon hears of it. It writes mails; it does not stop the spending. What does stands in part D, "What limits the cost". An owner of the project can make this budget as well (https://docs.cloud.google.com/billing/docs/how-to/budgets).
+**P3. The budget.** **Billing** > **Budgets & alerts** > **Create budget** > **Alerts only**, for this project alone, with the agreed price of a month. Keep 50, 90 and 100 percent, and tick **Email alerts to project owners** too, so that Eldon hears of it. It writes mails; it does not stop the spending. What does stands in part D, "What limits the cost". Whoever has **Billing Account Administrator** or **Billing Account Costs Manager** on the billing account can make it, and can tick **Read-only for project users**, so that nobody in the project changes it. An owner of the project can make one too, for this one project (https://docs.cloud.google.com/billing/docs/how-to/budgets, "Project-scoped billing permissions"; the right is `billing.resourcebudgets.write`, https://docs.cloud.google.com/iam/docs/roles-permissions/billing).
 
 **P4. Eldon as owner of this project only.** In the project: **IAM & Admin** > **IAM** > **Grant access** > Eldon's Google address > role **Owner**. It has to be done in the console, not by a command (https://docs.cloud.google.com/iam/docs/granting-changing-revoking-access). If the company's account has an organisation and Eldon's address is from outside it, two more things, both for an administrator of the organisation:
 - Google may refuse the address: organisations made since May 2024 admit only their own domain (https://docs.cloud.google.com/resource-manager/docs/secure-by-default-organizations). An exception for this project solves it.
@@ -79,7 +82,7 @@ These steps need rights on the company's account that an owner of one project do
 
 A Google address inside the company's domain for Eldon makes both unnecessary.
 
-**P5. Who may look.** Every **Owner** can read the secrets, also those who have the role from above, from the organisation or a folder; **IAM** shows them too. Leave only the people whom both founders want there.
+**P5. Who may look.** Every **Owner** can read the secrets, also those who have the role from above, from the organisation or a folder; **IAM** shows them too. Leave only the people whom both founders want there. Look for more roles: **Compute Admin**, **Compute Editor**, **Compute Instance Admin** (both of them) and **Compute OS Admin Login** let somebody sign in to the server as administrator (`compute.instances.osAdminLogin`, https://docs.cloud.google.com/iam/docs/roles-permissions/compute). Together with the right to use Google's tunnel and to act as the server's account (https://docs.cloud.google.com/compute/docs/oslogin/set-up-oslogin), such a person reads the secrets there.
 
 ### Eldon
 
@@ -149,11 +152,12 @@ ZONE=europe-west3-a
 VM_SA=demo-vm@$PROJECT.iam.gserviceaccount.com
 BUILD_SA=demo-build@$PROJECT.iam.gserviceaccount.com
 REPO=$REGION-docker.pkg.dev/$PROJECT/demo
+export CLOUDSDK_CORE_PROJECT="${PROJECT:?}"
 END
-. ~/demo.env && gcloud config set project "$PROJECT"
+. ~/demo.env && gcloud projects describe "$PROJECT" --format='value(name,projectId)'
 ```
 
-When Cloud Shell was closed, start again with `. ~/demo.env`. The four lines with `#` are the faster machine, should C4 ask for it: take the `#` away. Its last two keep the disks at the speed that is in their price. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month stands in the price sheet that the partner agrees to.
+It must print `demo` and the ID of P1. The last line of the file makes this project the one that every `gcloud` in this window works in, whatever is chosen at the top (https://docs.cloud.google.com/sdk/docs/properties). **In every new window of Cloud Shell, first `. ~/demo.env`.** The four lines with `#` are the faster machine, should C4 ask for it: take the `#` away. Its last two keep the disks at the speed that is in their price. The heavy work runs in one process on one core, so more cores of the same kind do not help. What either costs a month stands in the price sheet that the partner agrees to.
 
 **The rights for all of part B:** Owner of the project is enough. If Google answers with the word `constraint`, the organisation has a rule of its own: send that line to the partner.
 
@@ -161,7 +165,8 @@ When Cloud Shell was closed, start again with `. ~/demo.env`. The four lines wit
 
 ```bash
 gcloud services enable compute.googleapis.com iap.googleapis.com secretmanager.googleapis.com \
-  artifactregistry.googleapis.com cloudbuild.googleapis.com monitoring.googleapis.com
+  artifactregistry.googleapis.com cloudbuild.googleapis.com monitoring.googleapis.com \
+  iam.googleapis.com cloudresourcemanager.googleapis.com
 gcloud iam service-accounts create demo-vm
 gcloud iam service-accounts create demo-build
 gcloud artifacts repositories create demo --repository-format=docker --location="$REGION"
@@ -211,6 +216,12 @@ gcloud compute instances create demo-vm --zone="$ZONE" --machine-type="$MACHINE"
   --service-account="$VM_SA" --scopes=cloud-platform \
   --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE,serial-port-enable=FALSE \
   --shielded-secure-boot --deletion-protection
+```
+
+A minute later, the way to the server, once and without a question. It makes your key for the server, without a password, in your own Cloud Shell. Without this line the question for that password would swallow the next line you paste:
+
+```bash
+gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap --quiet --command=true && echo "the way to the server is open"
 ```
 
 **Why backups for 3 days and not 7:** Google keeps a deleted snapshot 3 more days in a recycle bin, also one that its schedule deleted (https://docs.cloud.google.com/compute/docs/disks/retain-deleted-resources). 3 + 3 = 6, and a day in which the schedule may be late: inside the 7 days that the sign-in page promises.
@@ -269,8 +280,8 @@ In Cloud Shell. The files come out of the package that was just checked:
 
 ```bash
 mkdir -p ~/demo-src && tar -xzf ~/demo-src.tgz -C ~/demo-src services/studio/host
-gcloud compute scp --recurse --zone="$ZONE" --tunnel-through-iap ~/demo-src/services/studio/host demo-vm:~/
-gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap
+gcloud compute scp --recurse --zone="$ZONE" --tunnel-through-iap --quiet ~/demo-src/services/studio/host demo-vm:~/
+gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap --quiet
 ```
 
 On the server:
@@ -356,7 +367,17 @@ Run it **three times, one right after the other**. The machine is fast enough wh
 
 **When one of the three fails or leaves less room, no judge gets the address.** The way out is the faster machine (part D, last point). It costs more than the partner was asked for, so Eldon asks the partner again first. Then all three runs once more, on the new machine.
 
-What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). On an EPYC 7763 at GitHub ten judges at once failed that day: the first look took 26 to 30 seconds at worst. So with the code of that day, expect no more from `t2d-standard-1`. `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
+What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). So the nearest thing to it at GitHub is a test machine with that processor. There, on 2026-12-25, with ten judges at once through this front door, its limits and its firewall:
+
+| Code, and what the server had of the EPYC 7763 | First look at the company, worst (20 allowed, C4 wants 15) | Approve the plan, worst (10 allowed, C4 wants 7) | Judges at the end |
+|---|---|---|---|
+| without #1093, 4 cores, two runs | 31.2 and 31.5 s | 13.8 and 14.0 s | 0 of 10 |
+| with #1093, 4 cores, six runs | 13.2 to 15.1 s | 4.2 to 5.6 s | 10 of 10 each time |
+| with #1093, one core, six runs | 10.3 to 13.8 s | 3.5 to 4.5 s | 10 of 10 each time |
+
+#1093 is the change that makes ten judges at once possible. **Without it no judge gets the address.** With it `t2d-standard-1` looks fast enough, with little room: 1.2 seconds in the slowest run on one core. In the runs with one core, the judges' own work was done by three other cores, as it will be on the judges' computers; in those with 4 cores it was done by the same ones. Half of the six runs came from one address, half from ten. The test machine is a virtual one inside another, and its kernel could use the other cores too, so these numbers do not replace the three runs above. Run: https://github.com/EldonsLogic/Orrery/actions/runs/51809959676.
+
+`c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
 
 `does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. An hour after its start the demo stops asking the stand-in by itself and tells Eldon's phone; `systemctl restart demo` gives another hour. The mail of A7, if it is set up already, comes during the load run, and that is right. Then on the server, always:
 
@@ -395,7 +416,7 @@ demo-watch test
 docker exec demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('a test from inside the demo')"
 ```
 
-Then steps 1 and 3 of "Stop now", exactly as they stand there. Then let the server believe that the month is nearly used up:
+Then steps 1 and 3 of "Stop now", exactly as they stand there, by everybody who may have to close the demo one day, each with their own sign-in. Then let the server believe that the month is nearly used up:
 
 ```bash
 echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent
@@ -428,12 +449,12 @@ The last line must show no visitor's address (yours is easy to look for). Then i
 
 ```bash
 gcloud compute instances detach-disk demo-vm --disk=demo-drill --zone="$ZONE"
-gcloud compute disks delete demo-drill --zone="$ZONE" --quiet
-gcloud compute snapshots delete demo-drill --quiet
-gcloud beta compute recoverable-snapshots list --project="$PROJECT" --format='yaml(name,creationTimestamp,purgeTimestamp)'
+gcloud compute disks delete demo-drill --project="${PROJECT:?}" --zone="$ZONE" --quiet
+gcloud compute snapshots delete demo-drill --project="${PROJECT:?}" --quiet
+gcloud beta compute recoverable-snapshots list --project="${PROJECT:?}" --format='yaml(name,originalResource.creationTimestamp,purgeTimestamp)'
 ```
 
-Look at the last answer: from making to final deletion no snapshot may take more than 7 days. Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
+Look at the last answer: from the first time (the backup was made) to the second (it is gone for good) no snapshot may take more than 7 days. The plain `creationTimestamp` in that list is something else, the time of the deletion (https://docs.cloud.google.com/compute/docs/disks/manage-recycle-bin). Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
 
 For the mail of A7: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
 
@@ -484,8 +505,22 @@ Then C1, C2 and one walk through the pages.
 ```bash
 nft list set inet demo visitors | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
 ss -Htn state established '( sport = :443 )' | awk '{print $4}' | cut -d: -f1 | sort | uniq -c | sort -rn | head   # who is connected now
-nft flush set inet demo visitors                 # judges sit there: everybody starts at zero again
-iptables -I INPUT -s ADDRESS -j DROP        # a stranger: shut out until the server restarts. With -D in the place of -I: let in again
+```
+
+Judges sit there: everybody starts at zero again.
+
+```bash
+nft flush set inet demo visitors
+```
+
+A stranger: shut out until the server restarts. Paste the line, then type the address when it asks, so that the address does not land in the list of past commands. The second line lets it in again:
+
+```bash
+read -rp "address: " A; iptables -I INPUT -s "$A" -j DROP
+```
+
+```bash
+read -rp "address: " A; iptables -D INPUT -s "$A" -j DROP
 ```
 
 These addresses are in memory only, for a day. Write them down nowhere.
@@ -523,9 +558,9 @@ gcloud compute instances attach-disk demo-vm --disk=demo-data-2 --device-name=de
 mount /data && systemctl start demo
 ```
 
-Then C1 and C2. Delete the broken disk `demo-data` within the 7 days. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
+Then C1 and C2. Delete the broken disk within the 7 days: `gcloud compute disks delete demo-data --project="${PROJECT:?}" --zone="$ZONE"`. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
 
-**A faster machine (before judges come).** Only after the partner has agreed its price. In Cloud Shell: `gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection`, then delete `demo-vm`, `demo-data` and all snapshots as in part E steps 3 and 4, take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8. Right after that, so that it is not written over: `nft delete table inet demo; systemctl restart demo-firewall`, and `cat /var/lib/demo/sent` two minutes later must show at least that number.
+**A faster machine (before judges come).** Only after the partner has agreed its price. If the account is still on the free trial and its quotas are too low (P2), the upgrade comes first. In Cloud Shell: `sh ~/demo-src/services/studio/host/end.sh server`, then the same with `backups` (part E, steps 3 and 4), take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8. Right after that, so that it is not written over: `nft delete table inet demo; systemctl restart demo-firewall`, and `cat /var/lib/demo/sent` two minutes later must show at least that number.
 
 ---
 
@@ -535,31 +570,25 @@ The sign-in page promises: words are deleted 30 days after the last visit at the
 
 1. **On the end day** the demo closes by itself: nobody signs in, the AI is not called. "Sign out" goes on deleting. Eldon deletes the AI key (https://platform.claude.com/keys/api-keys) and the webhook at Slack.
 2. **Within 7 days**, first Eldon deletes the `A` record of A3. First, because an address that still points to a number we gave back can be taken over by a stranger.
-3. Then, on Eldon's word, in Cloud Shell. This cannot be undone:
+3. Then, on Eldon's word, in Cloud Shell: the server and its disks. This cannot be undone:
 
 ```bash
-. ~/demo.env
-gcloud compute instances update demo-vm --zone="$ZONE" --no-deletion-protection
-gcloud compute instances delete demo-vm --zone="$ZONE" --quiet
-for D in $(gcloud compute disks list --format='value(name)'); do gcloud compute disks delete "$D" --zone="$ZONE" --quiet; done
+sh ~/demo-src/services/studio/host/end.sh server
 ```
 
-4. The backups, and the recycle bin behind them. The last line must list nothing:
+4. The backups, and the recycle bin behind them:
 
 ```bash
-for S in $(gcloud compute snapshots list --format='value(name)'); do gcloud compute snapshots delete "$S" --quiet; done
-for S in $(gcloud beta compute recoverable-snapshots list --project="$PROJECT" --format='value(name)'); do
-  gcloud beta compute recoverable-snapshots delete "$S" --project="$PROJECT" --quiet; done
-gcloud compute disks list; gcloud compute snapshots list; gcloud beta compute recoverable-snapshots list --project="$PROJECT"
+sh ~/demo-src/services/studio/host/end.sh backups
 ```
 
-5. The rest:
+5. The address, the secrets and the project. It stops when a server, a disk or a backup is still there:
 
 ```bash
-gcloud compute addresses delete demo-ip --region="$REGION" --quiet
-for N in DEMO_PASSCODE DEMO_SECRET ANTHROPIC_API_KEY DEMO_ALERT_URL; do gcloud secrets delete "$N" --quiet; done
-gcloud projects delete "$PROJECT"
+sh ~/demo-src/services/studio/host/end.sh rest
 ```
+
+Each of the three shows the project and what is in it, and deletes only after you have typed the project's ID. It stops with `STOP`, and nothing is deleted, when `~/demo.env` names no project or one that is not the demo's: only the demo's project has the server's helper of B2. Each must end with `DONE`. After `NOT DONE`, or when it ends in the middle, send the same line again. [the script: tried against stand-ins for Google's answers]
 
 **Why not only the last command:** a deleted project can be brought back for 30 days (https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects), with the judges' words in it. After steps 3 and 4 nothing of theirs is in it. Google itself says that traces in its own systems are gone after about 180 days at the latest (https://docs.cloud.google.com/docs/security/deletion).
 
@@ -571,10 +600,12 @@ gcloud projects delete "$PROJECT"
 
 **Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. The try shows that no other user of the server can open any of them. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
 
+**What somebody could still do** from outside: keep judges out. Somebody who can forge the address of a judge's network, and knows it, fills the 240 connections of that address with requests that nobody finishes; with enough computers of their own they fill all places. That costs nothing and harms no data, and it ends when they stop.
+
 **What somebody could still do** who got a program of theirs to run in the container: read what judges wrote and the four secrets; show judges false pages; use the AI key up to its monthly limit (A4), until it is disabled; hand data out through the front door, or through the two hosts that are open to an account of their own there; use up the month's traffic, so that the site closes. They could not reach any other host, the server's administration or its rights at Google.
 
 **The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. Google keeps for 400 days who of us changed what in the project.
 
-**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests and 4,000 connections, and 3,000 requests at once over HTTP/2; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
+**Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the message on Eldon's phone (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

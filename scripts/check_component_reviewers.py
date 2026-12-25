@@ -83,21 +83,26 @@ def check_manifest(data, label):
     return problems
 
 
+def _part(data, key):
+    """That part of a manifest, or an empty one when it has the wrong shape (`check_manifest` and the registry refuse that)."""
+    return data[key] if isinstance(data.get(key), dict) else {}
+
+
 def says_personal_data(data):
     """2 when the manifest says it stores personal data, 1 when it does not say, 0 when it says it does not."""
-    handling = data.get("dataHandling")
-    return {True: 2, False: 0}.get(handling.get("storesPersonalData"), 1) if isinstance(handling, dict) else 1
+    value = _part(data, "dataHandling").get("storesPersonalData")
+    return 2 if value is True else 0 if value is False else 1
 
 
 def level_of(data):
-    cert = data.get("certification")
-    return cert.get("level") if isinstance(cert, dict) else None
+    level = _part(data, "certification").get("level")
+    return level if isinstance(level, str) else None
 
 
 def check_personal_data(data, label, base):
     """`base` is [(path, manifest)] of the commit to compare with. Return a list of problem strings (ADR-0065 item 5)."""
     level, says = level_of(data), says_personal_data(data)
-    if level in UNREVIEWED_LEVELS and says < 2 and (data.get("origin") or {}).get("source") == "component_factory":
+    if level in UNREVIEWED_LEVELS and says < 2 and _part(data, "origin").get("source") == "component_factory":
         return [f"{label}: this AI draft must say dataHandling.storesPersonalData true until a person has read every field. "
                 "Only the pull request that moves it to 'reviewed', with the reviewer in certification.reviewedBy, may set "
                 "it to false (ADR-0065)"]

@@ -29,8 +29,8 @@ type Props = {
 };
 
 /**
- * attest, approve, reject, withdraw, reopen. Every button only calls the injected port. A button is off, with its reason written next to it,
- * unless this staff user may act. That is a guide: the SERVER enforces the reviewer role, separation of duties, the
+ * attest, approve, reject, withdraw, reopen. Every button only calls the injected port. A button is off, with its reason
+ * written next to it, unless this staff user may act. That is a guide: the SERVER enforces the reviewer role, separation of duties, the
  * money-field rule and MFA step-up, and can still refuse an enabled button (the answer is shown).
  */
 export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Props) {

@@ -131,6 +131,23 @@ def test_a_base_that_cannot_be_read_fails(repo, capsys, before, base):
     assert "FAILED: cannot read" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("value", [1, "true", [], {}, None])
+def test_only_the_word_true_counts_as_true(repo, capsys, value):
+    odd = manifest()
+    odd["dataHandling"]["storesPersonalData"] = value
+    assert repo({}, {PATH: odd}) == 1
+    assert repo({PATH: manifest()}, {PATH: odd | {"origin": "none"}}) == 1
+    assert PATH in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change", [{"certification": {"level": ["draft"]}}, {"certification": "draft"}, {"dataHandling": []}])
+def test_a_manifest_of_the_wrong_shape_is_named_and_does_not_stop_the_check(repo, capsys, change):
+    other = "components/z/manifest.json"
+    assert repo({PATH: manifest()}, {PATH: manifest() | change, other: manifest(says=False, cid="z.z")}) == 1
+    out = capsys.readouterr().out
+    assert PATH in out and other in out
+
+
 def test_ci_compares_with_the_base_of_the_pull_request():
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = text.split("\n  repo-hygiene:\n")[1].split("\n  pr-log-gate:\n")[0]

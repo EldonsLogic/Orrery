@@ -12,6 +12,8 @@ import { fixtureRequests } from '../../factory/fixture';
 import { fixturePort, type FactoryReviewPort } from '../../factory/port';
 import { ConsoleProvider } from '../console/ConsoleProvider';
 import { ConsoleShell } from '../console/ConsoleShell';
+import { Icon } from '../../ui';
+import select from '../../ui/Select.module.css';
 import { Providers } from '../Providers';
 import { RequestDetail } from './RequestDetail';
 import { ReviewActions } from './ReviewActions';
@@ -71,7 +73,10 @@ describe('component factory screens', () => {
   it('renders hostile text safely in Arabic and with hostile status, event and id values', () => {
     const hostile = { ...rec('CR-1b2c3d4e5f607182'), id: 'CR-<img onerror=1>', status: '<svg onload=1>' as never, history: [{ seq: 1, at: '2026\u202e', actor: '<b>', actor_kind: '<i>', event: '<u>', from: null, to: 'x', code: '<script>', detail: { '<k>': '\u202e<v>' } }] };
     const out = detail(hostile as ComponentRequestRecord, 'ar');
-    expect(out).not.toMatch(/<(script|img|svg|b|i|u)[ >]/);
+    // Our own arrow on each choice field is the one drawing here. It is taken out by its whole markup, as often as there are fields.
+    const arrow = renderToString(<Icon name="chevronDown" className={select.arrow} />);
+    expect(out.split(arrow)).toHaveLength(out.split('<select').length);
+    expect(out.replaceAll(arrow, '')).not.toMatch(/<(script|img|svg|b|i|u)[ >]/);
     expect(out).not.toMatch(/[\u202a-\u202e]/);
   });
 

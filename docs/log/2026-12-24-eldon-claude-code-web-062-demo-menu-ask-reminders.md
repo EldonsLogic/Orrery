@@ -163,3 +163,4 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
   can turn its meaning around ("not", "only", "except") stands in full beside every fact.
 - The history of a record says "It needed no approval" as a sentence. Choice fields draw their own arrow, as far from the edge as the text, in both directions.
 - The build list keeps the count of its checks: what each check looked at is not part of the stored practice company.
+- The test that keeps markup of a component request out of the page met the arrow of a choice field. It now takes that one drawing of ours out by its whole markup, as often as there are choice fields, and is as strict as before for the rest: with the status of the request let through as markup it is red.

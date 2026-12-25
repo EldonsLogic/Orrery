@@ -14,7 +14,10 @@ const OWNER: SessionState = {
   memberships: [{ tenantId: 'demo', name: '', status: 'active' }],
 };
 
-/** The product's own screens inside the online judge demo: its menu, and above each page the line that says whose data it shows. */
+/**
+ * The product's own screens inside the online judge demo: its menu, and above each page the line that says whose data it shows.
+ * NO SESSION CHECK YET: it comes with PR 1067. A demo build without it draws every page for anyone, so it must not go online.
+ */
 export function DemoArea({ brand, children }: { brand: ReactNode; children: ReactNode }) {
   return (
     <SessionProvider initial={OWNER}>

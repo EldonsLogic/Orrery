@@ -1,4 +1,4 @@
-"""OPR-008 (ADR-0168 item 8): the model of a chat sees only the reports and metrics that one of the caller's roles may ask
+"""OPR-008 (ADR-0168 item 3): the model of a chat sees only the reports and metrics that one of the caller's roles may ask
 for, as `requires_by_value` of the tool definition says. What it is not shown it cannot tell the person."""
 import copy
 import json

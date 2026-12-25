@@ -147,26 +147,45 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
   if (!found) return <Blocked title={t('runs.record')} message="notFound" />;
   const run = runFor(found, access);
   const shown = status ?? run.status;
+  const payslipLink = (l: Line) => (
+    <Link href={payslipHref(run.id, l.employeeId)} className={styles.link} aria-label={t('payslip.open', { name: employee(l.employeeId)?.name[locale] ?? '' })}>{t('payslip.view')}</Link>
+  );
   const columns: Array<TableColumn<Line>> = [
     {
       key: 'employee', header: t('fields.employee'), rowHeader: true, wrap: true,
       render: (l) => {
         const e = employee(l.employeeId);
         return (
-          <span className={styles.person}>
-            <Data>{e?.name[locale]}</Data>
-            <span className={styles.unit}><Code>{e?.code}</Code> · <Data>{e?.job[locale]}</Data></span>
-          </span>
+          <>
+            <span className={styles.person}>
+              <Data>{e?.name[locale]}</Data>
+              <span className={styles.unit}><Code>{e?.code}</Code> · <Data>{e?.job[locale]}</Data></span>
+            </span>
+            {/* On a phone the other columns stand here, under the name, so net pay needs no sideways scroll. */}
+            {access.salaries && l.pay ? (
+              <div className={styles.phoneOnly}>
+                <dl className={styles.pay}>
+                  {([['gross', l.pay.gross], ['deductions', l.pay.totalDeductions], ['net', l.pay.net]] as const).map(([key, value]) => (
+                    <div key={key} className={styles.payRow}>
+                      <dt>{t(`fields.${key}`)}</dt>
+                      <dd><Amount value={value} /></dd>
+                    </div>
+                  ))}
+                </dl>
+                {payslipLink(l)}
+              </div>
+            ) : null}
+          </>
         );
       },
     },
   ];
   if (access.salaries) {
     columns.push(
-      { key: 'gross', header: t('fields.gross'), numeric: true, render: (l) => (l.pay ? <Amount value={l.pay.gross} /> : null) },
-      { key: 'deductions', header: t('fields.deductions'), numeric: true, render: (l) => (l.pay ? <Amount value={l.pay.totalDeductions} /> : null) },
-      { key: 'net', header: t('fields.net'), numeric: true, render: (l) => (l.pay ? <Amount value={l.pay.net} /> : null) },
-      { key: 'payslip', header: t('fields.payslip'), render: (l) => <Link href={payslipHref(run.id, l.employeeId)} className={styles.link} aria-label={t('payslip.open', { name: employee(l.employeeId)?.name[locale] ?? '' })}>{t('payslip.view')}</Link> },
+      { key: 'gross', header: t('fields.gross'), numeric: true, className: styles.wide, render: (l) => (l.pay ? <Amount value={l.pay.gross} /> : null) },
+      { key: 'deductions', header: t('fields.deductions'), numeric: true, className: styles.wide, render: (l) => (l.pay ? <Amount value={l.pay.totalDeductions} /> : null) },
+      { key: 'net', header: t('fields.net'), numeric: true, className: styles.wide, render: (l) => (l.pay ? <Amount value={l.pay.net} /> : null) },
+      { key: 'payslip', header: t('fields.payslip'), className: styles.wide, render: payslipLink },
     );
   }
   return (
@@ -190,14 +209,16 @@ export function RunRecord({ access, id, rows = runs }: { access: PayrollAccess; 
         </dl>
       ) : null}
       <Issues issues={run.issues} />
+      {/* The decision stands with the totals and the warnings; every person follows below it. */}
+      <Decision run={run} access={access} status={shown} onStatus={setStatus} />
       <Table
+        className={styles.lines}
         caption={access.salaries ? t('runs.linesIn', { currency: run.currency }) : t('runs.lines')}
         columns={columns}
         rows={run.lines}
         rowKey={(l) => l.employeeId}
         empty={<EmptyLine>{t('runs.noPeople')}</EmptyLine>}
       />
-      <Decision run={run} access={access} status={shown} onStatus={setStatus} />
     </Frame>
   );
 }

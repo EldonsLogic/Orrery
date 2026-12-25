@@ -24,5 +24,11 @@ Payroll design pass, styling only, for long values. Approval buttons, hidden sal
 - The approval card stands below the table; moving the decision up needs new markup.
 - A long table title is cut until the table is scrolled: that is the shared Table.
 
+## Second push (before review)
+The three items above are done with markup, so "Left for a TSX change" is closed:
+- A narrow table shows each person's gross, deductions, net pay and payslip under the name; no sideways scroll, and the title is whole. The shared Table is unchanged.
+- The approval card stands after the totals and the warnings, above the people. The steps, the confirm question and who may approve are unchanged.
+- web/app/src/components/payroll/PayrollViews.tsx, record.test.tsx (new).
+
 ## Next step
 WEB-029: the screens held by open branches.

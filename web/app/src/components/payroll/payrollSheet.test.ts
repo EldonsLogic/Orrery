@@ -18,3 +18,14 @@ describe('payroll sheet (WEB-029)', () => {
     expect(breaking).toEqual([['.page tbody th', '.person', '.issue > span', '.confirm', '.facts dd']]);
   });
 });
+
+describe('payroll on a phone (WEB-029)', () => {
+  const css = readFileSync(join(__dirname, 'Payroll.module.css'), 'utf8');
+
+  // Net pay is what the approver looks for: it was out of view behind a sideways scroll.
+  it('swaps the amount columns for the block under the name when the table is narrow', () => {
+    expect(css).toMatch(/\n\.lines \{\s*container-type: inline-size;/);
+    expect(css).toMatch(/\n\.phoneOnly \{\s*display: none;/);
+    expect(css).toMatch(/@container \(width < 36rem\) \{\s*\.wide \{\s*display: none;\s*\}\s*\.phoneOnly \{\s*display: grid;/);
+  });
+});

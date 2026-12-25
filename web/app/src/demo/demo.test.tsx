@@ -636,6 +636,24 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
       expect(document.activeElement).toBe(button(d.signOut.yes));
     }
   });
+  it('does not say "nothing was deleted" to a press that follows a lost answer', async () => {
+    let asked = 0;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => {
+      if (asked++ === 0) throw new TypeError();
+      return new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 429 });
+    }));
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d.restart.open).click());
+    await act(async () => button(d.restart.yes).click());
+    for (let press = 0; press < 2; press++) {
+      await act(async () => button(d.restart.yes).click());
+      expect(host.querySelector('[role=alert]')?.textContent).toBe(d.restart.busyAfterLost);
+    }
+    await act(async () => button(d.restart.no).click()); // asked again from the start, the loss is still not forgotten
+    await act(async () => button(d.signOut.open).click());
+    await act(async () => button(d.signOut.yes).click());
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(d.restart.busyAfterLost);
+  });
   it('says in the question itself that some things are deleted later, and where they stand', async () => {
     await mount(<DemoNotice />, locale);
     for (const what of ['restart', 'signOut'] as const) {

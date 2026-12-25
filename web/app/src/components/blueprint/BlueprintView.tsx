@@ -88,8 +88,15 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
   const body = (s: Section) => {
     switch (s.id) {
       case 'profile':
-      case 'settings':
         return facts(s.facts);
+      case 'settings':
+        // The builder leaves the week, the hours and the financial year to the country: where none is in the plan, say so.
+        return s.facts.some((f) => ['settings.weekStart', 'settings.workHours', 'settings.fiscalYear'].includes(f.label.key)) ? facts(s.facts) : (
+          <>
+            {facts(s.facts)}
+            <p className={styles.muted}>{t('settings.notSet')}</p>
+          </>
+        );
       case 'places':
         return (
           <div className={styles.grid}>
@@ -105,14 +112,16 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 </ul>
               </Card>
             ) : null}
-            <Card as="article" className={styles.card} aria-label={t('places.departments')}>
-              <h3 className={styles.cardTitle}>{t('places.departments')}</h3>
-              <ul role="list" className={styles.rows}>
-                {s.departments.map((d) => (
-                  <li key={d.id}>{tm(d.label)}</li>
-                ))}
-              </ul>
-            </Card>
+            {s.departments.length > 0 ? (
+              <Card as="article" className={styles.card} aria-label={t('places.departments')}>
+                <h3 className={styles.cardTitle}>{t('places.departments')}</h3>
+                <ul role="list" className={styles.rows}>
+                  {s.departments.map((d) => (
+                    <li key={d.id}>{d.label}</li>
+                  ))}
+                </ul>
+              </Card>
+            ) : null}
           </div>
         );
       case 'roles':
@@ -250,6 +259,14 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
   // Section order: modules and gaps first (what is built and what is missing), the business as drawn, the price last.
   const lead = p ? 2 : 0;
   const tocIds = [...(p ? ['modules', 'gaps'] : []), ...view.sections.map((s) => s.id), ...(p ? ['price'] : [])];
+  // The sentence under the tax and calendar settings names only what the plan states: a fresh draft leaves the week,
+  // the hours and the financial year to the country.
+  const settingsHint = (stated: ReadonlyArray<{ label: Msg }>) => {
+    const has = (key: string) => stated.some((f) => f.label.key === key);
+    const parts = [t('settingsHint.tax'), has('settings.weekStart') && t('settingsHint.week'), has('settings.workHours') && t('settingsHint.hours'), has('settings.fiscalYear') && t('settingsHint.year')];
+    const said = joinList(parts.filter((p): p is string => !!p), locale);
+    return `${said.charAt(0).toLocaleUpperCase(locale)}${said.slice(1)}.`;
+  };
   const tocLabel = (id: string) => (id === 'modules' || id === 'gaps' || id === 'price' ? t(`proposal.${id}.title`) : t(`sections.${id}.title`));
 
   return (
@@ -327,7 +344,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 n={num(lead + i)}
                 id={`bp-${s.id}-h`}
                 title={t(`sections.${s.id}.title`)}
-                hint={t(`sections.${s.id}.hint`)}
+                hint={s.id === 'settings' ? settingsHint(s.facts) : t(`sections.${s.id}.hint`)}
                 aside={s.id === 'settings' ? <span className={styles.badges}>{badges(s.badges)}</span> : null}
               />
               {body(s)}

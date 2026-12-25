@@ -46,7 +46,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
   if (!enabled) return null;
   if (error === 'ended') {
     return (
-      <AuthShell title={t('signIn.ended.title')} brand={brand}>
+      <AuthShell title={t('signIn.ended.title')} brand={brand} switchFirst>
         <p className={auth.intro} role="status">
           {t.rich('signIn.ended.text', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}
         </p>
@@ -80,7 +80,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
   }
 
   return (
-    <AuthShell title={t('signIn.title')} brand={brand}>
+    <AuthShell title={t('signIn.title')} brand={brand} switchFirst>
       <p className={auth.intro}>{t('signIn.intro')}</p>
       <p className={auth.intro}>
         <a href="#demo-passcode" onClick={toPasscode}>{t('signIn.toPasscode')}</a>

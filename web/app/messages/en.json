@@ -107,7 +107,7 @@
     },
     "exports": {
       "title": "Salary files and forms",
-      "subtitle": "Built from approved payroll runs.",
+      "subtitle": "Previews from approved payroll runs. No file is made yet.",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
@@ -562,8 +562,9 @@
         "value": "Value in file"
       },
       "confirm": {
-        "rows": "Records to create",
-        "skipped": "Rows skipped"
+        "will": "{count, plural, one {# record will be added.} other {# records will be added.}}",
+        "skips": "{count, plural, one {# row will be skipped.} other {# rows will be skipped.}}",
+        "intro": "You are about to import into {entity}."
       },
       "errors": {
         "required": "Required value is missing",
@@ -1024,8 +1025,7 @@
         "hint": "How document numbers are built."
       },
       "settings": {
-        "title": "Tax and calendar settings",
-        "hint": "Tax, working week, hours and the financial year."
+        "title": "Tax and calendar settings"
       },
       "assistants": {
         "title": "Assistants",
@@ -1156,9 +1156,10 @@
       "fiscalYear": "Financial year",
       "fiscalFrom": "Starts on {date}",
       "holidays": "Company holiday changes",
-      "holidaysValue": "{count, plural, one {# change} other {# changes}}",
+      "holidaysValue": "{count, plural, =0 {No changes} one {# change} other {# changes}}",
       "timezone": "Time zone",
-      "digits": "Digits shown"
+      "digits": "Digits shown",
+      "notSet": "This plan does not set your working week, working hours or financial year."
     },
     "filing": {
       "monthly": "Every month",
@@ -1312,6 +1313,12 @@
         "notRecordedTitle": "Not recorded yet",
         "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }
+    },
+    "settingsHint": {
+      "tax": "tax",
+      "week": "working week",
+      "hours": "working hours",
+      "year": "financial year"
     }
   },
   "console": {
@@ -1467,7 +1474,7 @@
         "decision": "Decision",
         "actor": "Actor",
         "tenant": "Customer",
-        "code": "Code"
+        "code": "Reason"
       },
       "decision": {
         "allow": "Allowed",
@@ -1480,6 +1487,10 @@
         "support_revoke": "Access revoked",
         "support_access": "Customer access check",
         "unknown": "Other action ({code})"
+      },
+      "codes": {
+        "OK": "Within the rules",
+        "IDN-044": "The grant does not cover this"
       }
     },
     "viewAudit": {
@@ -1500,7 +1511,7 @@
       "title": "Component requests",
       "intro": "Drafts of new components that no library component covers. Agents propose, people decide. Nothing here builds anything: an approval only records your decision.",
       "serverNote": "The buttons below only send your decision to the server. The server decides who may act and enforces the reviewer role, separation of duties (the requester, drafter, submitter and anyone who attested may not approve) and MFA step-up. A button that is on can still be refused.",
-      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as <U+XXXX>.",
+      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as '<U+XXXX>'.",
       "none": "None",
       "yes": "Yes",
       "no": "No",
@@ -1761,7 +1772,7 @@
       "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision.",
       "sample": {
         "visit_log": "Visit log",
-        "need_1b2c3d4e": "A text that tries to give orders (test)",
+        "need_1b2c3d4e": "A request carrying hidden instructions",
         "price_list": "Price list",
         "site_checklist": "Site checklist",
         "asset_register": "Asset register",
@@ -1906,7 +1917,32 @@
         "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
         "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
         "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+      },
+      "sampleFields": {
+        "standard": "Standard tax rate",
+        "reduced": "Reduced tax rate",
+        "registration": "Turnover at which a company must register",
+        "zeroRows": "Show empty rows on the tax return",
+        "buyerReference": "Buyer reference on an invoice",
+        "reducedLabel": "Name of the reduced rate",
+        "weekend": "Weekend days"
+      },
+      "sampleFiles": {
+        "taxRates": "Tax rates",
+        "return": "Tax return",
+        "invoiceFields": "Invoice fields",
+        "labels": "Names on screen",
+        "calendar": "Calendar"
       }
+    },
+    "people": {
+      "staff-fixture-1": "Omar Haddad",
+      "staff-fixture-2": "Lina Farouk",
+      "staff-fixture-9": "Sami Nassar",
+      "person-fixture-1": "Maha Saleh",
+      "person-fixture-2": "Yousef Karim",
+      "agent-discovery": "Discovery assistant",
+      "agent-drafter": "Drafting assistant"
     }
   },
   "chat": {
@@ -2240,9 +2276,10 @@
       "q_vat_registered": "Registered for VAT",
       "q_vat_number": "VAT number",
       "q_vat_filing": "VAT return",
-      "q_einvoice_environment": "E-invoicing mode",
+      "q_einvoice_environment": "E-invoicing: test or live",
       "q_hijri_display": "Hijri date beside the Gregorian date"
-    }
+    },
+    "testMode": "Test mode"
   },
   "ownerApproval": {
     "try": {
@@ -2366,7 +2403,7 @@
     "error": {
       "OA-013": "The plan is on hold.",
       "OA-014": "Please confirm that you read all three parts.",
-      "OA-015": "We saved your decision but the next step did not complete.",
+      "OA-015": "Your decision did not go through, and nothing was approved. Open the plan again to see where it stands.",
       "OA-016": "Changes were asked for on this version.",
       "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
       "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
@@ -2437,7 +2474,7 @@
       "cut": "(shortened)",
       "country": "Country",
       "vatRegistered": "VAT registered",
-      "eInvoicing": "E-invoicing mode",
+      "eInvoicing": "E-invoicing",
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
@@ -2446,7 +2483,9 @@
         "zatca_phase2": "Saudi phase 2 (integration)",
         "uae_e_invoicing": "UAE e-invoicing",
         "eg_e_invoice": "Egypt e-invoice"
-      }
+      },
+      "priceInDirhams": "The planned price is set in UAE dirhams for every country for now.",
+      "practiceOnly": "The test month runs on a practice copy. What is listed as not covered yet still has to be covered before you go live."
     },
     "glance": {
       "said": "{count} from your words",
@@ -3335,9 +3374,11 @@
       "yes": "Delete and start again",
       "no": "Keep them",
       "error": "The demo gave no clear answer, so we cannot tell whether everything was deleted. Wait a few seconds, then try again.",
-      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again."
+      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again.",
+      "busyAfterLost": "The demo is busy, so this press did nothing. An earlier press got no clear answer, so we cannot tell whether everything was already deleted. Wait a few seconds, then try again."
     },
     "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
+    "making": "Your practice company is being prepared. This page goes on by itself.",
     "draft": "You can approve it as a draft now, then try it with made-up figures.",
     "loading": "Opening the demo",
     "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
@@ -3361,7 +3402,9 @@
         "plan": "Read your plan",
         "approval": "Go to your decision",
         "try": "Try your plan",
-        "practice": "See your practice company"
+        "practice": "See your practice company",
+        "no_number": "I don't have it at hand",
+        "noNumberReply": "I don't have it at hand"
       }
     },
     "phone": {
@@ -3408,9 +3451,9 @@
       "sample": "(sample)",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
-      "tools": "Actions it can take",
+      "tools": "Actions in your plan",
       "readOnly": "{count, plural, one {# only reads information} other {# only read information}}",
-      "needPerson": "{count, plural, one {# needs a person} other {# need a person}}",
+      "needPerson": "{count} only a person may do",
       "leftOut": "Left out of the practice copy"
     },
     "month": {
@@ -3467,7 +3510,8 @@
       "first": "Approve {item} first: this payment is for it.",
       "orderToo": "Its order waits too: {item}.",
       "invoiceToo": "Its invoice waits too: {item}."
-    }
+    },
+    "busy": "Try again in a moment"
   },
   "practiceHome": {
     "line": "This is your practice company. Every figure here is made up.",
@@ -3509,13 +3553,13 @@
         "revenue_net": "Sales before VAT",
         "waiting": "Sales waiting for a person",
         "invoice_count": "Sales invoices entered",
-        "order_count": "Sales orders not waiting",
+        "order_count": "Sales orders that can go ahead",
         "waiting_vat": "Sales waiting for a person, before VAT"
       },
       "purchasing": {
         "spend": "Purchases",
         "waiting": "Purchases waiting for a person",
-        "order_count": "Purchase orders not waiting",
+        "order_count": "Purchase orders that can go ahead",
         "spend_vat": "Purchases before VAT",
         "waiting_vat": "Purchases waiting for a person, before VAT"
       },
@@ -3889,10 +3933,9 @@
     "levelOf": "Risk {level} of 4",
     "says": {
       "reads": "The assistant may read this for a person whose role allows it.",
-      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
-      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
+      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it is refused, because the step that asks for a yes is not built.",
       "never": "Only a person may do this. The assistant can't.",
-      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document."
+      "asksNotAsked": "Your plan asks for a person's yes here. The step that asks for it is not built, so the assistant is refused this action."
     },
     "roles": "Who may use it",
     "someRoles": "Who may do one or more of its steps",
@@ -3900,8 +3943,8 @@
     "conditional": "when one of your approval rules applies",
     "moves": "Its steps",
     "person": "only a person",
-    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time.",
-    "notAsked": "Of these, the assistant's own check does not ask for that yes for {count}: connected as it is today, it would do them without it, unless it had first read a record or a document."
+    "needYes": "Of the {assistant} the assistant may do or prepare, {reads} only read information and {asks} need a person's yes every time.",
+    "notAsked": "The step that asks you for that yes is not built. The assistant is refused these actions, so none of them happens without you."
   },
   "demoSearch": {
     "title": "Search",

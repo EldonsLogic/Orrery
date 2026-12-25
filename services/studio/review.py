@@ -19,6 +19,7 @@ from registry import Registry  # noqa: E402
 
 from .digests import content_digest  # noqa: E402
 from .sector import needs  # noqa: E402
+from .sample_parts import sample_parts  # noqa: E402
 
 # The one planned price a month, before VAT, the same in every country. The owner's decision is bound to a quote of exactly this,
 # and the screen shows it in words (`ownerApproval.cost.planned`), so no amount the owner cannot see is ever sealed.
@@ -89,10 +90,10 @@ def planned_quote(blueprint: dict, gap: dict, now: int) -> dict:
 
 
 def for_screen(view: dict, blueprint: dict) -> dict:
-    """The view with the company's currency for the limits it lists, and with the quote's table replaced by the planned
-    price in words, the same price the quote holds."""
+    """The view with the company's currency for the limits it lists, the parts that are only samples, and with the quote's table
+    replaced by the planned price in words, the same price the quote holds."""
     planned = [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"} if s["id"] == "cost" else s for s in view["sections"]]
-    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "sections": planned}
+    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "samples": sample_parts(blueprint), "sections": planned}
 
 
 def owner_view(blueprint: dict, principal, known: bool = True) -> dict:

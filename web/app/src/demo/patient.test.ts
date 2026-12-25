@@ -6,7 +6,7 @@ import { fetchDraft } from '../components/blueprint/LiveBlueprint';
 import { demoLeave, demoNext, demoSignIn, WAIT_MS } from './api';
 import { sendQuestion } from '../components/practice/AskPort';
 import { approveItems, readCompany } from './company';
-import { BUSY_GAPS, MOST_TIME, MOST_WAIT, patientFetch } from './patient';
+import { BUSY_GAPS, busyNow, MAKING_LIMIT, MOST_TIME, MOST_WAIT, patientFetch } from './patient';
 
 const live = { url: '', token: '', online: true };
 const busy = () => new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 429 });
@@ -73,8 +73,8 @@ describe('a busy service', () => {
     expect((await read).status).toBe(200);
   });
   const named = (after: string) => () => new Response(JSON.stringify({ error: { code: 'busy' } }), { status: 429, headers: { 'Retry-After': after } });
-  it('comes back up to a quarter apart from other pages, and never before the time the answer names', async () => {
-    for (const [header, random, first] of [[null, 0, 2000], [null, 0.999, 1500], ['2', 0, 2000], ['2', 0.999, 2500], ['15', 0.999, 18_746]] as const) {
+  it('comes back up to a quarter apart from other pages, always later and never sooner than the wait', async () => {
+    for (const [header, random, first] of [[null, 0, 2000], [null, 0.999, 2500], ['2', 0, 2000], ['2', 0.999, 2500], ['15', 0.999, 18_746]] as const) {
       vi.mocked(fetch).mockClear();
       vi.mocked(Math.random).mockReturnValue(random);
       answers = [header === null ? busy : named(header), () => new Response('{}')];
@@ -173,5 +173,88 @@ describe('a call that is no longer wanted', () => {
     await readCompany('tools', () => true, signal);
     expect(added).toHaveBeenCalledOnce();
     expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1]);
+  });
+});
+
+describe('a company that is still being made', () => {
+  const making = (after: string) => () => new Response(JSON.stringify({ error: { code: 'busy', making: true } }), { status: 429, headers: { 'Retry-After': after } });
+
+  it('is asked for as the answer says, past the five gaps, and ends in the page', async () => {
+    answers = [...Array<() => Response>(9).fill(making('2')), () => new Response('{"ok":true}')];
+    const read = patientFetch('/x', {});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(busyNow()).toBe('making');
+    await vi.advanceTimersByTimeAsync(9 * 2000);
+    expect((await read).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect(busyNow()).toBeNull();
+  });
+  it('waits at least a second where the answer names nothing', async () => {
+    answers = [making('0'), () => new Response('{}')];
+    const read = patientFetch('/x', {});
+    await vi.advanceTimersByTimeAsync(900);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await read).status).toBe(200);
+  });
+  it('is given 180 seconds from the first question, then answers as a busy service does', async () => {
+    expect(MAKING_LIMIT).toBe(180_000);
+    answers = [making('15')];
+    const read = patientFetch('/x', {});
+    await vi.advanceTimersByTimeAsync(MAKING_LIMIT);
+    expect((await read).status).toBe(429);
+    expect(fetch).toHaveBeenCalledTimes(13);
+    expect(busyNow()).toBeNull();
+  });
+  it('is said before a busy service when one request meets each', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => (path === '/made' ? making('3')() : busy())));
+    const left = new AbortController();
+    const both = [patientFetch('/other', { signal: left.signal }), patientFetch('/made', { signal: left.signal })].map((p) => p.catch(() => null));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(busyNow()).toBe('making');
+    left.abort();
+    await Promise.all(both);
+    expect(busyNow()).toBeNull();
+  });
+  it('sends nothing but a reading again', async () => {
+    answers = [making('1')];
+    expect((await patientFetch('/x', { method: 'POST' })).status).toBe(429);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the spread and a company that is being made', () => {
+  it('never shortens the half minute, whatever the spread', async () => {
+    vi.mocked(Math.random).mockReturnValue(0.999);
+    answers = [busy];
+    let over = false;
+    void patientFetch('/x', {}).then(() => { over = true; });
+    await vi.advanceTimersByTimeAsync(BUSY_GAPS.reduce((a, b) => a + b) - 1);
+    expect(over).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(BUSY_GAPS.length);
+  });
+  it('leaves a busy service its whole half minute after the company is made', async () => {
+    const making = () => new Response(JSON.stringify({ error: { code: 'busy', making: true } }), { status: 429, headers: { 'Retry-After': '15' } });
+    answers = [...Array<typeof making>(6).fill(making), ...BUSY_GAPS.map(() => busy), () => new Response('{}')];
+    const read = patientFetch('/x', {});
+    await vi.advanceTimersByTimeAsync(6 * 15_000);
+    await after(read);
+    expect((await read).status).toBe(200);
+  });
+});
+
+describe('the two clocks', () => {
+  const making = (after: string) => () => new Response(JSON.stringify({ error: { code: 'busy', making: true } }), { status: 429, headers: { 'Retry-After': after } });
+  it('a busy answer after 100 seconds of making is still waited for', async () => {
+    answers = [...Array<() => Response>(10).fill(making('10')), busy, () => new Response('{}')];
+    const read = patientFetch('/x', {});
+    await vi.advanceTimersByTimeAsync(100_000 + BUSY_GAPS[0]!);
+    expect((await read).status).toBe(200);
+  });
+  it('a making answer that names 60 seconds is not waited for', async () => {
+    answers = [making('60'), () => new Response('{}')];
+    expect((await patientFetch('/x', {})).status).toBe(429);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

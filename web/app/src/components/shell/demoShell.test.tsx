@@ -2,6 +2,8 @@
 // WEB-062: the online judge demo's menu in four groups, the line that says whose data a page shows, the console's gate,
 // and the pages that read differently online. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -429,8 +431,10 @@ describe('pages that read differently online', () => {
   it.each(['en', 'ar'] as const)('the sample pages say which countries and channels they have, and announce nothing for later (%s)', async (locale) => {
     const m = messages[locale];
     await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
-    const tiles = [...host.querySelectorAll('article')];
-    expect(tiles.map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1))).toEqual(['qatar-wps', 'egypt-forms', 'saudi-mudad', 'uae-wps']); // each one opens
+    const tiles = [...host.querySelectorAll('article')].map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1));
+    const pages = readdirSync(join(__dirname, '../../app/(app)/payroll/exports'), { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
     expect(host.textContent).not.toContain(m.inbox.instagram);

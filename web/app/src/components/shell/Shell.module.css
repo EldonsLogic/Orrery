@@ -631,10 +631,8 @@
 
 @media (max-width: 47.9375rem) {
   .main {
-    /* Clear the dock exactly: its height (padding, control-lg, the bottom padding or safe area, the edge) plus one step. */
-    padding-block-end: calc(
-      var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width) + var(--space-3)
-    );
+    /* Clear the dock exactly: its height (--dock-height, foundation.css) plus one step. */
+    padding-block-end: calc(var(--dock-height) + var(--space-3));
   }
 
   .main[data-screen='chat'] {

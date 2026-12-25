@@ -49,7 +49,7 @@ describe('component factory screens', () => {
     }
     const ready = detail(rec('CR-0a1b2c3d4e5f6071'));
     expect(ready).toContain('visit_date');
-    expect(ready).toContain('tests/unit/test_log.py');
+    expect(ready).toContain('tests/unit/test_visit_log.py');
     expect(ready).toContain('Customers with evidence: 3, needed: 2');
   });
 
@@ -178,7 +178,7 @@ describe('component factory screens', () => {
   it('calls a real request by the name in its draft, and by what was asked for while it has none', () => {
     const real = { ...fixturePort, sample: undefined };
     const heading = (id: string) => detail(rec(id), 'en', reviewer, real).match(/<h2[^>]*>(.*?)<\/h2>/)?.[1];
-    expect(heading('CR-4e5f607182930415')).toContain('Visit log');
+    expect(heading('CR-4e5f607182930415')).toContain('Asset register');
     expect(heading('CR-5f60718293041526')).toContain('training_record');
   });
 

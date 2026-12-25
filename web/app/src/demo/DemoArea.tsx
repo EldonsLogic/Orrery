@@ -29,13 +29,14 @@ const OWNER: SessionState = {
  */
 export function DemoNotice() {
   const t = useTranslations('demo');
-  const [step, setStep] = useState<'closed' | 'ask' | 'sent' | 'busy' | 'error'>('closed');
+  const [step, setStep] = useState<'closed' | 'ask' | 'sent' | 'busy' | 'busyAfterLost' | 'error'>('closed');
   const [what, setWhat] = useState<'restart' | 'signOut'>('restart');
   const keep = useRef<HTMLButtonElement>(null), yes = useRef<HTMLButtonElement>(null), restart = useRef<HTMLButtonElement>(null), signOut = useRef<HTMLButtonElement>(null);
+  const lost = useRef(false); // a press got no answer: what it did stays unknown, whatever a later press is told
   const kept = useRef(false); // the question was closed with "Keep them": the focus goes back to the button that opened it
   useEffect(() => {
     if (step === 'ask') keep.current?.focus();
-    if (step === 'busy' || step === 'error') yes.current?.focus(); // it was off while the request ran, and lost the focus
+    if (step === 'busy' || step === 'busyAfterLost' || step === 'error') yes.current?.focus(); // it was off while the request ran, and lost the focus
     if (step === 'closed' && kept.current) (what === 'restart' ? restart : signOut).current?.focus();
     kept.current = false;
   }, [step, what]);
@@ -46,8 +47,11 @@ export function DemoNotice() {
   const leave = async () => {
     setStep('sent');
     const left = await demoLeave(what === 'restart' ? 'restart' : 'sign-out');
-    if (left === 'busy') setStep('busy');
-    else if (left === 'unknown') setStep('error');
+    if (left === 'busy') setStep(lost.current ? 'busyAfterLost' : 'busy');
+    else if (left === 'unknown') {
+      lost.current = true;
+      setStep('error');
+    }
     else {
       forgetVisit();
       tellOtherTabs();
@@ -78,7 +82,7 @@ export function DemoNotice() {
           </div>
         ) : (
           <div role="group" aria-labelledby="demo-restart" className={styles.actions}>
-            {step === 'busy' || step === 'error' ? (
+            {step === 'busy' || step === 'busyAfterLost' || step === 'error' ? (
               <p key="answer" id="demo-restart" role="alert">
                 {t(`restart.${step}`)}
               </p>

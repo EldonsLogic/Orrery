@@ -119,6 +119,7 @@ function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
 /** The records of the judge's own practice company: all types, one list, or one page of it. Every state says what to do next. */
 function PlanScreen({ type, page }: { type?: string; page?: string }) {
   const t = useTranslations('records.plan');
+  const busy = useTranslations('practice');
   const tf = useTranslations('records.form');
   const locale = useLocale();
   const router = useRouter();
@@ -159,7 +160,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (answer.kind === 'notApproved') return says(t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
     const again = <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>;
     if (answer.kind === 'refused') {
-      return says(t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
+      return says(t('title'), <Alert tone="warning" title={answer.again ? busy('busy') : t('refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
     }
     if (!plan || !data) {
       return says(t('title'), (

@@ -340,6 +340,7 @@ describe('when there are no figures', () => {
   });
   it.each(pageList)('%s: a busy service is asked again by itself, then its words and Try again are shown', async (_, page) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0); // each wait is its gap, without the spread
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);

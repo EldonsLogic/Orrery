@@ -114,7 +114,7 @@ describe('plain-language content', () => {
       switch (s.id) {
         case 'profile': return s.facts.flatMap((f) => [f.label, ...(typeof f.value === 'string' ? [] : [f.value])]);
         case 'settings': return s.facts.flatMap((f) => [f.label, ...(typeof f.value === 'string' ? [] : [f.value])]);
-        case 'places': return [...s.locations.map((l) => l.kind), ...s.departments.map((d) => d.label)];
+        case 'places': return s.locations.map((l) => l.kind);
         case 'roles': return s.roles.flatMap((r) => [r.scope, ...r.rules.flatMap((p) => p.actions)]);
         case 'flows': return s.flows.flatMap((f) => f.steps.flatMap((x) => [...x.rules, ...(x.approval ? [x.approval] : [])]));
         case 'items': return s.entities.flatMap((e) => e.fields.map((f) => f.type));

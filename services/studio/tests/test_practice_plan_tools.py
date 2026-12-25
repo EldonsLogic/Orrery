@@ -24,6 +24,8 @@ from services.operate.toolapi.generate import generate_tool_api
 from services.studio.practice import practise
 from services.studio.practice.tool_list import _assistant, tool_rows
 from services.studio.server import ENGINE_NAME
+from services.operate.toolapi.calls import CallRequest, _gate
+from services.operate.toolapi.transition_call import narrow_transition
 from runtime.allowlist import resolve_allowlist
 
 UAE = PLANS["ae, registered"]
@@ -181,7 +183,7 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
     made = make_tools(bp)["tools"]
     allow = resolve_allowlist(made, [r["id"] for r in bp["roles"]])
     types = {e["id"]: e["labels"]["en"] for e in bp["entities"]} | {None: "The whole company"}
-    expected, unread, told = Counter(), 0, Counter()
+    expected, unread = Counter(), 0
     for t in made:
         calls = [{"transition_id": m["id"]} for m in t.get("transitions", [])] or [{}]
         kinds = {allow.classify(t["name"], args, False).kind for args in calls}
@@ -194,8 +196,7 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
             state = "asks"
         elif t["approval"]["agent_required"]:
             state, unread = "asks", unread + 1   # KNOWN_DIFFERENCE
-            told[types[t["entity"]], int(t["risk_class"][1])] += 1
-            # what the page says of these: the runtime asks only after it has read a record or a document
+            # the chat runtime asks for these only after it has read a record or a document
             assert {allow.classify(t["name"], args, True).kind for args in calls} == {"propose"}, t["name"]
         else:
             state = "does"
@@ -203,8 +204,9 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
     out = tools(bp)
     assert Counter((t["label"]["en"], a["level"], a["assistant"]) for t in out["types"] for a in t["actions"]) == expected
     assert out["assistant"] == len(allow.menu)
-    # the page marks exactly the actions whose yes the runtime does not ask for yet
-    assert Counter((t["label"]["en"], a["level"]) for t in out["types"] for a in t["actions"] if a["notAsked"]) == told
+    # the page marks every action that needs a yes, also where the chat would propose one: the call service runs none of them
+    assert Counter((t["label"]["en"], a["level"]) for t in out["types"] for a in t["actions"] if a["notAsked"]) == Counter(
+        {(kind, level): n for (kind, level, state), n in expected.items() if state == "asks"})
     assert unread, f"the runtime now reads {KNOWN_DIFFERENCE}: take the exception out of this test"
 
 
@@ -536,3 +538,34 @@ def fixtures():
 def test_the_fixture_of_the_web_tests_is_real_output():
     """To write it again: json.dumps(fixtures(), ensure_ascii=False, indent=1)."""
     assert json.loads((FIXTURES / "answers.fixture.json").read_text(encoding="utf-8")) == fixtures()
+
+
+def _refused(tool, level, tainted):
+    """Whether the call service itself (`_gate` of services/operate/toolapi/calls.py) refuses the assistant this action. An action
+    with several moves is refused when each move the assistant may make is."""
+    req = CallRequest(tool["name"], {}, None, None, None, agent_class=True, tainted=tainted)
+    if "transitions" not in tool:
+        return _gate(req, tool)
+    out = []
+    for move in (m for m in tool["transitions"] if m["agent_creatable"]):
+        narrowed, code = narrow_transition(tool, {"transition_id": move["id"]})
+        out.append(code == "approval_required" or _gate(req, narrowed, narrowed=True, taint_risk=level))
+    return all(out)
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_groups_of_the_page_are_what_the_call_service_does(name):
+    """The page says of each group what happens to a call (web/app/src/practice-tools): "asks" is refused, "does" goes through until
+    something was read and is then refused, "reads" goes through. A change of the gate or of the groups goes red here."""
+    groups = Counter()
+    for tool in make_tools(PLANS[name])["tools"]:
+        level = int(tool["risk_class"][1])
+        group = _assistant(tool, level)
+        groups[group] += 1
+        if group == "never":
+            continue
+        said = (_refused(tool, level, tainted=False), _refused(tool, level, tainted=True))
+        assert said == {"asks": (True, True), "does": (False, True), "reads": (False, False)}[group], (tool["name"], group)
+    rows = [a for t in tools(PLANS[name])["types"] for a in t["actions"]]
+    assert Counter(a["assistant"] for a in rows) == groups
+    assert [a["notAsked"] for a in rows] == [a["assistant"] == "asks" for a in rows]

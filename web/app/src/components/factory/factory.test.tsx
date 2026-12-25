@@ -62,6 +62,18 @@ describe('component factory screens', () => {
     expect(said).not.toContain('c'.repeat(81));
     expect(wrap(<Name />, 'ar')).toContain('<i>اسم</i>');
   });
+  it('writes the name in a draft on one line, and takes the need for a name of spaces only', () => {
+    const own: FactoryReviewPort = { ...fixturePort, sample: undefined as never }, r = rec('CR-0a1b2c3d4e5f6071');
+    const called = (name: string) => {
+      const named = { ...r, draft: { ...r.draft, manifest: { ...r.draft!.manifest, name: { en: name, ar: name } } } } as unknown as ComponentRequestRecord;
+      const Name = () => <i>{useRequestName(own)(named)}</i>;
+      return wrap(<Name />).match(/<i>([^]*?)<\/i>/)![1]!;
+    };
+    expect(called('\n Visit\t\tlog\n\nof\u00a0a site ')).toBe('Visit log of a site');
+    expect(called(`${' '.repeat(90)}Visit log`)).toBe('Visit log');
+    for (const blank of ['', '   ', '\n\t', '\u00a0']) expect(called(blank), JSON.stringify(blank)).toBe(r.need!.ref);
+    expect(called('a\u2028b')).toBe('a&lt;U+2028&gt;b'); // a sign that hides something is still shown
+  });
   it('calls a tenant a customer in the history, in both languages', () => {
     const r = { ...rec('CR-0a1b2c3d4e5f6071'), history: [{ seq: 1, at: 'x', actor: 'a', actor_kind: 'human', event: 'e', from: null, to: 'x', code: null, detail: { tenant: 'a1f3', tenants: 2, reason: 'r' } }] } as unknown as ComponentRequestRecord;
     for (const l of ['en', 'ar'] as const) {

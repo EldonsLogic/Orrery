@@ -1693,7 +1693,7 @@
         "confirm": "Send decision",
         "cancel": "Cancel",
         "demoTitle": "A fresh check of who decides",
-        "demoBody": "In real use the staff member proves again who they are before the decision counts. This sample sends nothing.",
+        "demoBody": "In real use the staff member will have to prove again who they are before the decision counts. That check is not connected to this screen yet. This sample sends nothing.",
         "demoConfirm": "Continue"
       },
       "actions": {

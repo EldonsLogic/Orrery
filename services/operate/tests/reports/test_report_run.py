@@ -211,7 +211,7 @@ def test_the_note_of_a_balance_and_of_a_running_month():
 def test_a_report_somebody_else_saved_opens_only_for_its_readers():
     w = World()
     assert w.values("owners_only", period="2026-11") == ["100.01"]
-    refused("RPT-005", w.run, "owners_only", ("accountant",), "u2", period="2026-11")
+    refused("RPT-013", w.run, "owners_only", ("accountant",), "u2", period="2026-11")
     assert w.values("monthly_sales", ("accountant",), "u2", period="2026-11") == ["100.01", 1]
 
 
@@ -219,12 +219,12 @@ def test_the_live_setup_decides_at_every_run():
     w = World()
     w.run(period="2026-11", roles=("accountant",))
     w.bp["reports"][0]["visibleToRoles"] = ["owner"]
-    refused("RPT-005", w.run, period="2026-11", roles=("accountant",))
+    refused("RPT-013", w.run, period="2026-11", roles=("accountant",))
     w.bp["roles"][0]["scope"] = {"type": "branch", "values": ["jeddah"]}
     refused("RPT-011", w.run, period="2026-11")
     del w.bp["reports"][0]
     w.bp["roles"][0]["scope"] = {"type": "company"}
-    refused("RPT-005", w.run, period="2026-11")
+    refused("RPT-013", w.run, period="2026-11")
     assert w.asked == [T] * 4 and w.loads == 1
 
 
@@ -292,14 +292,14 @@ def test_the_sentence_for_such_a_role_tells_nothing_more():
 def test_a_second_role_does_not_widen_a_narrow_reader():
     """Both roles open the report and one of them is limited: no union of scopes (ADR-0153 item 4)."""
     w = World(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]})])
-    refused("RPT-005", w.run, roles=("owner", "accountant"), period="2026-11")
+    refused("RPT-013", w.run, roles=("owner", "accountant"), period="2026-11")
     assert w.values("owners_only", ("owner", "accountant"), period="2026-11") == ["100.01"]  # only the wide one opens it
 
 
 def test_a_role_the_chat_may_not_act_for_opens_nothing():
     w = World(roles=[role("owner", canUseChatActions=False), role("accountant")])
-    refused("RPT-005", w.run, "owners_only", ("owner",), period="2026-11")
-    refused("RPT-005", w.run, "owners_only", ("owner", "accountant"), period="2026-11")
+    refused("RPT-013", w.run, "owners_only", ("owner",), period="2026-11")
+    refused("RPT-013", w.run, "owners_only", ("owner", "accountant"), period="2026-11")
 
 
 @pytest.mark.parametrize("owner", [role("owner", canUseChatActions=False), role("owner", {"type": "own_records"})])
@@ -328,14 +328,14 @@ def test_nobody_unverified_runs_a_report(bad):
 
 @pytest.mark.parametrize("roles", [(), ("stranger",)])
 def test_roles_the_setup_does_not_know_open_nothing(roles):
-    refused("RPT-005", World().run, roles=roles, period="2026-11")
+    refused("RPT-013", World().run, roles=roles, period="2026-11")
 
 
 # ---- the stored report and its sources ---------------------------------------------------------------------------------
 def test_unknown_twice_stored_and_foreign_reports_look_the_same():
     w = World(reports=[MONTHLY, MONTHLY, OWNERS])
     for rid in ("no_such_report", "monthly_sales", None, 7, ["monthly_sales"]):
-        refused("RPT-005", w.run, rid, period="2026-11")
+        refused("RPT-013", w.run, rid, period="2026-11")
 
 
 @pytest.mark.parametrize("change", [{"entity": "sales_invoice"}, {"filters": [{"field": "order_date", "type": "date_range"}]},
@@ -432,15 +432,15 @@ def test_the_generated_tool_takes_a_month_or_a_day_and_says_so():
 class Model:
     model_id, prompt_version = "fake-model", "p1"
 
-    def __init__(self, args):
-        self.args, self.requests = args, []
+    def __init__(self, *tries):
+        self.tries, self.requests = tries, []
 
     def complete(self, request):
         self.requests.append(request)
         usage = Usage(10, 10, 0, 1, "fake-model", "mid")
-        if len(self.requests) > 1:
+        if len(self.requests) > len(self.tries):
             return ModelReply("done", (), usage)
-        return ModelReply("", (ToolCall("c1", "report.run", self.args),), usage)
+        return ModelReply("", (ToolCall("c1", "report.run", self.tries[len(self.requests) - 1]),), usage)
 
 
 def _defs():
@@ -449,8 +449,8 @@ def _defs():
     return list(generate_tool_api(bp, metrics=default_registry()).tools)
 
 
-def _chat(world, args, roles=("owner",)):
-    model = Model(args)
+def _chat(world, *tries, roles=("owner",)):
+    model = Model(*tries)
     loop = AgentLoop(model=model, tools=world.port, allow=resolve_allowlist(_defs(), roles, None), limits=Limits(),
                      clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
     events = list(loop.stream(caller=Caller(T, "u1", roles, "s1"), run_id="r1", user_text="monthly sales, November"))
@@ -475,10 +475,54 @@ def test_through_the_chat_every_figure_and_the_rule_reach_the_model_whole():
 ])
 def test_through_the_chat_a_refusal_names_its_sentence_in_both_languages(roles, args, entry):
     w = World(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]})])
-    _, ends = _chat(w, args, roles)
+    _, ends = _chat(w, args, roles=roles)
     e = ENTRIES[entry]
     assert (ends[0]["code"], ends[0]["message_key"]) == (e["class"], f"errors.domain.{entry}")
     assert ends[0]["said"] == e["messages"] and set(e["messages"]) == {"ar", "en"}
+
+
+def test_a_report_that_is_not_there_is_not_answered_with_the_words_for_saving():
+    """The entry for saving speaks of "the people this report is shared with"; here there may be no report at all."""
+    w = World()
+    w.bp["reports"] = []  # deleted while the tool still lists it
+    _, ends = _chat(w, {"report_id": "monthly_sales", "period": "2026-11"})
+    e = ENTRIES["report_not_available"]
+    assert ends[0]["said"] == e["messages"] and ends[0]["code"] == e["class"] == "permission_denied"
+    assert "no such report among the ones you can open" in e["messages"]["en"] and "shared" not in e["messages"]["en"]
+    assert "التقارير التي يمكنك فتحها" in e["messages"]["ar"]
+
+
+NOV = {"report_id": "monthly_sales", "period": "2026-11"}
+
+
+@pytest.mark.parametrize("first,then,settled", [
+    ({"report_id": "monthly_sales"}, NOV, True),  # the model forgot the month
+    ({"report_id": "monthly_sales", "period": "2027-01"}, NOV, False),  # another month is another question
+    ({**NOV, "filters": {"branch_id": "nowhere"}}, NOV, False),  # the branch was asked for and is not in the figure
+    ({"report_id": "nowhere"}, NOV, False),  # another report
+])
+def test_a_refused_try_is_settled_only_by_a_later_one_that_asks_for_all_of_it(first, then, settled):
+    _, ends = _chat(World(), first, then)
+    assert [e["status"] for e in ends] == ["error", "ok"] and "said" in ends[0] and "replaces" not in ends[0]
+    assert ends[1].get("replaces") == ([ends[0]["call_id"]] if settled else None)
+
+
+def test_a_figure_that_was_given_is_never_settled_away():
+    _, ends = _chat(World(), NOV, {**NOV, "as_of": "2026-11-30"}, {"report_id": "monthly_sales", "period": "2026-10"})
+    assert [e["status"] for e in ends] == ["ok", "error", "ok"] and not any("replaces" in e for e in ends)
+
+
+def test_an_error_without_a_reason_does_not_take_the_reason_away():
+    w = World()
+    call, w.port.call = w.port.call, lambda r: call(r) if r.arguments == {"report_id": "monthly_sales"} else 1 / 0
+    _, ends = _chat(w, {"report_id": "monthly_sales"}, NOV)
+    assert "said" in ends[0] and ends[1] == {"call_id": ends[1]["call_id"], "status": "error", "code": ends[1]["code"]}
+
+
+def test_a_later_refusal_takes_the_place_of_the_earlier_one_once():
+    month = {"report_id": "monthly_sales"}
+    _, ends = _chat(World(), month, {**month, "period": "2027-01"}, {**month, "period": "2027-01", "as_of": "2026-11-30"})
+    assert [e.get("replaces") for e in ends] == [None, [ends[0]["call_id"]], [ends[1]["call_id"]]]
 
 
 def test_through_the_chat_code_tells_the_person_what_a_figure_covers():

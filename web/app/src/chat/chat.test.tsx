@@ -60,36 +60,60 @@ describe('screen in both languages', () => {
 });
 
 describe('what the service says about a figure or a refusal', () => {
-  const said = { ar: 'يشمل الشهر كل ما سُجّل من 2026-11-01 03:00 إلى 2026-12-01 03:00. <b>x</b>\u202e', en: 'The month covers 2026-11-01 03:00 to 2026-12-01 03:00. <b>x</b>' };
-  const events: ChatEvent[] = [
-    { type: 'tool_call', callId: 'c1', tool: 'report.run', risk: 'R0' },
-    { type: 'tool_result', callId: 'c1', outcome: 'ok', said },
-    { type: 'text_delta', messageId: 'm1', delta: 'Sales were 100.' },
-  ];
-  it('stands in the conversation beside the answer, in the reader\u2019s language, and stays there', () => {
+  const said = { ar: 'يشمل الشهر 2026-11 كل مستند من 2026-11-01 إلى 2026-11-30، بما فيهما هذان اليومان. <b>x</b>\u202e', en: 'The month 2026-11 covers 2026-11-01 to 2026-11-30, both days included. <b>x</b>' };
+  const month = { ar: 'اختر شهرًا واحدًا.', en: 'Choose one month.' };
+  const call = (callId: string): ChatEvent => ({ type: 'tool_call', callId, tool: 'report.run', risk: 'R0' });
+  const told = (callId: string, outcome: 'ok' | 'error', text?: typeof said, replaces?: string[]): ChatEvent => ({ type: 'tool_result', callId, outcome, ...(text && { said: text }), ...(replaces && { replaces }) });
+  const done: ChatEvent = { type: 'run_finished', outcome: 'done' };
+  const lines = (s: ChatState) => s.messages.filter((m) => m.role === 'system').map((m) => m.said!.en);
+  const events: ChatEvent[] = [call('c1'), told('c1', 'ok', said), { type: 'text_delta', messageId: 'm1', delta: 'Sales were 100.' }, done];
+
+  it('stands in the conversation under the answer, in the reader\u2019s language, and stays there', () => {
     const s = fold(events);
-    expect(s.messages.map((m) => m.role)).toEqual(['system', 'assistant']);
-    const later = chatReducer({ ...s, run: 'idle' }, { kind: 'user_send', id: 'u2', text: 'and October?' });
-    expect(later.messages[0].said?.en).toBe(said.en);
+    expect(s.messages.map((m) => m.role)).toEqual(['assistant', 'system']);
+    const later = chatReducer(s, { kind: 'user_send', id: 'u2', text: 'and October?' });
+    expect(lines(later)).toEqual([said.en]);
     const en = render('en', <MessageList messages={later.messages} />);
     const ar = render('ar', <MessageList messages={later.messages} />);
-    expect(en).toContain('The month covers ');
+    expect(en).toContain('The month ');
     expect(en).not.toContain('يشمل');
     expect(ar).toContain('يشمل الشهر');
     expect(ar).not.toContain('The month');
     for (const out of [en, ar]) {
-      expect(out).toContain('<bdi dir="ltr">2026-11-01 03:00</bdi>'); // Arabic around it would turn the date round
+      expect(out).toContain('<bdi dir="ltr">2026-11-01</bdi>'); // Arabic around it would turn the date round
       expect(out).toContain('&lt;b&gt;');
       expect(out).not.toContain('\u202e');
     }
   });
+  it('is one line per answer: a try the next one settled is not in it, and nothing is shown before the answer is complete', () => {
+    const tries = [call('c1'), told('c1', 'error', month), call('c2'), told('c2', 'ok', said, ['c1'])];
+    expect(lines(fold(tries))).toEqual([]);
+    expect(lines(fold([...tries, done]))).toEqual([said.en]);
+    expect(lines(fold([call('c1'), told('c1', 'error', month), call('c2'), told('c2', 'ok', undefined, ['c1']), done]))).toEqual([]);
+  });
+  it('keeps in that line what was refused and not settled, and says the same thing once', () => {
+    const both = fold([call('c1'), told('c1', 'error', month), call('c2'), told('c2', 'ok', said), call('c3'), told('c3', 'error', month), done]);
+    expect(lines(both)).toEqual([`${month.en} ${said.en}`]);
+    expect(both.messages[0].said!.ar.startsWith(month.ar)).toBe(true);
+  });
+  it('is shown however the answer ends, once, and never beside the next answer', () => {
+    const refused = [call('c1'), told('c1', 'error', month)];
+    for (const end of [{ type: 'run_error', code: 'timeout' }, { type: 'run_finished', outcome: 'cancelled' }, { type: 'run_finished', outcome: 'interrupt' }] as ChatEvent[]) {
+      const s = fold([...refused, end]);
+      expect(lines(s)).toEqual([month.en]);
+      expect(lines(fold([done], chatReducer(s, { kind: 'user_send', id: 'u2', text: 'and October?' })))).toEqual([month.en]);
+    }
+    const left = { ...fold(refused), run: 'idle' as const };
+    expect(lines(fold([done], chatReducer(left, { kind: 'user_send', id: 'u2', text: 'and October?' })))).toEqual([]);
+  });
   it('adds no line when nothing is said', () => {
-    expect(fold([events[0], { type: 'tool_result', callId: 'c1', outcome: 'ok' }]).messages).toEqual([]);
-    expect(fold([{ type: 'tool_result', callId: 'never', outcome: 'ok', said }]).messages).toEqual([]);
+    expect(fold([call('c1'), told('c1', 'ok'), done]).messages).toEqual([]);
+    expect(fold([told('never', 'ok', said), done]).messages).toEqual([]);
   });
   it('is checked like every other event', () => {
     expect(parseChatEvent(events[1])).toEqual(events[1]);
     expect(parseChatEvent({ type: 'tool_result', callId: 'c1', outcome: 'ok', said: { en: 'x' } })).toEqual({ type: 'tool_result', callId: 'c1', outcome: 'ok' });
+    expect(parseChatEvent(told('c2', 'ok', said, ['c1']))).toEqual(told('c2', 'ok', said, ['c1']));
   });
 });
 

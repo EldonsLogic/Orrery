@@ -10,7 +10,7 @@ Checked in this order, and the first refusal ends the run before any record is r
    Either refuses alike (RPT-011), before the report is looked up: the answer is the same for a report that exists and
    for one that does not;
 3. the report has that role among its readers. If several of the person's roles are readers, all of them must cover the
-   whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer alike (RPT-005);
+   whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer alike (RPT-013);
 4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
 5. a filter is one branch of the live setup, and every figure is counted per branch (RPT-009, RPT-012, `filters.py`). The
    person asks for it or the report holds it; one that the report holds cannot be swapped;
@@ -98,5 +98,5 @@ def _opened(reports: list, report_id, mine: dict) -> dict:
     readers = found[0].get("visibleToRoles") if len(found) == 1 else None
     opens = [mine[r] for r in mine if r in readers] if isinstance(readers, list) else []
     if not opens or not all(opens):
-        raise ReportError("RPT-005")
+        raise ReportError("RPT-013")
     return found[0]

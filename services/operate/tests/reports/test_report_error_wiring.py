@@ -1,5 +1,6 @@
 """OPR-008: the agent runtime reads class and `retryable` of the `RPT-` codes from the error catalog and acts on them."""
 import copy
+import dataclasses
 import json
 import logging
 import sys
@@ -177,6 +178,33 @@ def test_chat_stream_carries_the_message_key():
                 if isinstance(e, dict) and e["type"] == "TOOL_CALL_RESULT")
     assert body == {"status": "error", "code": "engine_error", "message_key": "errors.domain.report_draft_failed",
                     "said": ENTRIES["report_draft_failed"]["messages"]}
+
+
+@pytest.mark.parametrize("same_tool", [True, False])
+def test_chat_stream_names_the_refused_try_that_a_later_one_settled(same_tool):
+    """The same call works the second time, so the web chat can leave the reason of the first out of its one line. A call
+    of another tool settles nothing."""
+    said, answers = ENTRIES["report_draft_failed"]["messages"], [ReportError("RPT-006"), None]
+
+    class Port:
+        def call(self, request):
+            outcome = answers.pop(0)
+            if outcome:
+                raise outcome
+            return ToolResponse(status="ok", result={}, said=said)
+
+    class Again(Model):
+        def complete(self, request):
+            reply = super().complete(request)
+            return dataclasses.replace(reply, tool_calls=tuple(ToolCall(c.id, "report.run0", {}) for c in reply.tool_calls))
+    adapter = AguiRuntimeAdapter(model=(Again if same_tool else Model)(calls=2), tools=Port(), tool_defs=lambda t: DEFS, clock=TickClock(),
+                                 ids=SequentialIds(), traces=MemoryTraceStore(), market_for=lambda t: "QA")
+    principal = SimpleNamespace(tenant_id="t_abc", subject="u1", role_ids=("owner",), session_id="s1")
+    ctx = SimpleNamespace(principal=principal, run_id="r1", user_text="report", locale="ar", run_approvals=[])
+    ends = [(e["toolCallId"], json.loads(e["content"])) for e in adapter.run(ctx)
+            if isinstance(e, dict) and e["type"] == "TOOL_CALL_RESULT"]
+    assert "replaces" not in ends[0][1]
+    assert ends[1][1] == {"status": "ok", "said": said, **({"replaces": [ends[0][0]]} if same_tool else {})}
 
 
 def test_a_refused_metric_also_brings_its_sentence_and_a_record_value_never_does():

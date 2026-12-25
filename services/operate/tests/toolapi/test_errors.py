@@ -23,8 +23,9 @@ def test_catalog_valid_and_schema(cat):
     # ADR-0036: the catalog grows by minor versions; 0.2.0 had 21 ids, 0.3.0 adds the eight report_* ids (OPR-029),
     # 0.4.0 adds the nine chat_* ids (PLT-036, ADR-0084); 0.4.1 changes two report entries' text and owner action
     # (OPR-008, ADR-0112); 0.5.0 adds report_option_not_supported (OPR-008, ADR-0154), 0.6.0
-    # report_period_not_valid and report_needs_whole_company, 0.7.0 report_branch_not_valid (OPR-008, ADR-0168)
-    assert len(cat["entries"]) == 42 and cat["version"] == "0.7.0"
+    # report_period_not_valid and report_needs_whole_company, 0.7.0 report_branch_not_valid, 0.8.0
+    # report_not_available (OPR-008, ADR-0168)
+    assert len(cat["entries"]) == 43 and cat["version"] == "0.8.0"
 
 
 def _bad(cat, fn):

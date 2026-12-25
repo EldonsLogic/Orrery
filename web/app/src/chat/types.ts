@@ -28,7 +28,7 @@ export type ChatEvent =
   | { type: 'text_end'; messageId: string }
   | { type: 'sources'; messageId: string; records: ReadonlyArray<SourceRef> }
   | { type: 'tool_call'; callId: string; tool: string; risk: RiskClass }
-  | { type: 'tool_result'; callId: string; outcome: ToolOutcome; said?: Said }
+  | { type: 'tool_result'; callId: string; outcome: ToolOutcome; said?: Said; /** Earlier refused tries this one settled. */ replaces?: ReadonlyArray<string> }
   | { type: 'confirm_required'; confirmId: string; tool: string; risk: RiskClass; target?: string; changes: ReadonlyArray<ChangeLine>; record?: SourceRef }
   | { type: 'approval_pending'; approvalId: string; tool: string; risk: RiskClass; record?: SourceRef }
   | { type: 'abstain'; clarifyKey: string }
@@ -66,6 +66,8 @@ export type ChatState = {
   errorCode: string | null;
   /** Whole seconds to wait before sending again, from a rate-limit refusal (SEC-009). */
   retryAfter?: number;
+  /** What code says about the answer that is being written: one line of the conversation once it is complete. */
+  told?: ReadonlyArray<{ callId: string; said: Said }>;
 };
 
 export const MAX_MESSAGE_LENGTH = 4000;

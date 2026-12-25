@@ -140,8 +140,8 @@ def test_a_filter_opens_nothing_for_a_limited_role_and_its_answer_tells_nothing(
 def test_a_filter_does_not_tell_that_a_report_or_a_figure_exists(filters):
     w = world(report("owners_only", "sales.revenue", readers=("owner",)), report("r1", "sales.revenue", readers=("clerk",)),
               roles=[role("owner"), role("accountant"), role("clerk")])
-    refused("RPT-005", w.run, "owners_only", ("accountant",), filters=filters, **NOV)
-    refused("RPT-005", w.run, "no_such_report", ("accountant",), filters=filters, **NOV)
+    refused("RPT-013", w.run, "owners_only", ("accountant",), filters=filters, **NOV)
+    refused("RPT-013", w.run, "no_such_report", ("accountant",), filters=filters, **NOV)
     refused("RPT-004", w.run, "r1", ("clerk",), filters=filters, **NOV)
 
 

@@ -13,6 +13,7 @@ CODES = {
     "RPT-010": "period_not_valid",
     "RPT-011": "not_for_role",
     "RPT-012": "branch_not_valid",
+    "RPT-013": "not_available",
 }
 
 

@@ -15,6 +15,8 @@ A figure counts an invoice, a credit note or a payment on its booking date, the 
 - `services/operate/readroutes/wire.py`: the watermark key label is `v2`.
 - `services/studio/demo_reports.py` and the test fixtures carry the date.
 - `contracts/events.md` 0.8.0, the semantic layer, Q-670, ADR-0168 and ADR-0172, the OPR-008 row.
+- `services/operate/runtime/loop.py`, `web/app/src/chat/`: one line per answer (Low 2 of the review of #1096).
+- `services/operate/reports/run.py`, `contracts/tool-api-error-catalog.json` 0.8.0: a missing report has its own sentence, `RPT-013` (Low 1 of the same review).
 
 ## Decisions
 - ADR-0172 (Proposed). ADR-0169 to 0171 were already used by open PRs, so the "ADR-0169" named as next step in the log of the filters is this record.

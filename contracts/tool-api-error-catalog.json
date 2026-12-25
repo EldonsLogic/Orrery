@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "entries": [
     {
       "id": "insufficient_stock",
@@ -480,6 +480,19 @@
       "messages": {
         "en": "This report cannot be shown for that branch. Choose one of the company's branches that fits the report, or ask for the report without a branch.",
         "ar": "لا يمكن عرض هذا التقرير لذلك الفرع. اختر أحد فروع الشركة المناسبة للتقرير، أو اطلب التقرير من دون تحديد فرع."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_not_available",
+      "class": "permission_denied",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_not_available",
+      "messages": {
+        "en": "There is no such report among the ones you can open. Check its name, or choose another report.",
+        "ar": "لا يوجد تقرير كهذا بين التقارير التي يمكنك فتحها. تحقق من اسمه، أو اختر تقريرًا آخر."
       },
       "review": "unreviewed",
       "owner_action": "fix_input"

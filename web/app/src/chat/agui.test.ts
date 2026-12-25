@@ -125,6 +125,9 @@ describe('AguiMapper', () => {
     expect(answer({ status: 'ok', said, result: { rows: [1] } })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'ok', said });
     for (const bad of [null, 'text', [], {}, { en: 'x' }, { ar: '', en: 'x' }, { ar: 1, en: 'x' }, { ar: 'x', en: 'x'.repeat(2001) }])
       expect(answer({ status: 'ok', said: bad })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'ok' });
+    expect(answer({ status: 'ok', said, replaces: ['a', 'b'] })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'ok', said, replaces: ['a', 'b'] });
+    for (const bad of [null, 'a', [], [1], ['a', ''], Array(101).fill('a')])
+      expect(answer({ status: 'ok', said, replaces: bad })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'ok', said });
   });
   it('shows a RUN_ERROR through our code only, never its message', () => {
     const e = run([started, { type: 'RUN_ERROR', message: 'Traceback in module', code: 'rate_limited' }]);

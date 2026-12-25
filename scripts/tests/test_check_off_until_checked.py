@@ -415,6 +415,13 @@ def test_a_record_with_a_wrong_line_fails(root, field, value):
     says(root, "outside-check-sign-in-1.md", field)
 
 
+@pytest.mark.parametrize("name", ["Eldon", "EldonsLogic", "Sam", "sayegh9", "Partner"])
+def test_a_founder_is_no_outside_checker_even_with_an_empty_lane_file(root, name):
+    (root / "scripts/lanes.json").write_text('{"founders": {}}\n', encoding="utf-8")
+    claim(root, "Sign-in", **{"Checked by": name})
+    says(root, "outside-check-sign-in-1.md", "Checked by must name")
+
+
 def test_a_check_of_a_commit_outside_the_history_fails(root):
     git(root, "switch", "-q", "-c", "side")
     side = commit(root, "side")
@@ -490,7 +497,10 @@ def test_a_change_without_a_founders_read_fails(root, path):
     ('          python3 -I "$GUARD"', '          GUARD=/dev/null\n          python3 -I "$GUARD"'),
     ("permissions:\n", "defaults:\n  run:\n    shell: 'true {0}'\npermissions:\n"),
     ("on:\n  pull_request:\n", "on:\n  workflow_dispatch:\n"),
-    ("  pr-log-gate:\n", '  "docs-gate2":\n    x: 1\n  pr-log-gate:\n')])
+    ("  pr-log-gate:\n", '  "docs-gate2":\n    x: 1\n  pr-log-gate:\n'),
+    ("  docs-gate:\n", "  off-until-checked:\n"),
+    ("  docs-gate:\n", "  docs-gate:\n    name: pr-log-gate\n"),
+    ("  secret-scan:\n", "  another-job:\n    name: off-until-checked\n    runs-on: x\n\n  secret-scan:\n")])
 def test_switching_the_steps_off_needs_a_read(root, old, new):
     base = git(root, "rev-parse", "HEAD")
     edit(root, c.CI, old, new)

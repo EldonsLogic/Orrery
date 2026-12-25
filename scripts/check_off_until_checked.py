@@ -79,7 +79,7 @@ SETS_MACHINE = re.compile(rf"{_VAR}\s*(?:\]\s*=(?!=)|:)|(?:setdefault|putenv|set
 
 RECORD_FILE = re.compile(r"outside-check-[a-z-]+-\d+\.md")
 FIELDS = ("Part", "Checked by", "Role", "Date", "What was checked", "Commit", "Result", "Switches")
-INSIDERS = r"\b(sam|sayegh|founders?|internal|our|staff|seshna|orrery)\b"
+INSIDERS = r"\b(eldon|eldonslogic|sam|sayegh9?|partner|founders?|internal|our|staff|seshna|orrery)\b"
 MODELS = r"claude|opus|sonnet|haiku|fable|gpt|codex|gemini|antigravity|\bai\b|\bagent\b|\bmodel\b"
 UNDECIDED = re.compile(r"[<>]|\b(open|pending|tbd|todo|none|unknown|not|yet|nobody|never|later)\b", re.I)
 READ_LINE = re.compile(r"(?:- )?Founder read: (eldon|partner) \((.+)\)\s*")
@@ -427,12 +427,15 @@ def problems(tree, history):
 
 # --- a change needs a founder's own read ------------------------------------------------------------------------------
 
+NAMES_THE_CHECK = re.compile(r"off.until.checked|pr-log-gate")
+
+
 def guard_part(text):
-    """The text of ci.yml without its other jobs: what is left decides whether this check runs there."""
+    """The text of ci.yml without its other jobs: what is left decides whether this check runs there, under which name."""
     top, jobs, rest = text.partition("\njobs:\n")
     blocks = re.split(r"(?m)^(?=  [^\s#]|\S)", rest)
     other = re.compile(r"  (?!pr-log-gate:)[a-z][a-z-]*:[ ]*\n")
-    return top + jobs + "".join(b for b in blocks if not other.match(b))
+    return top + jobs + "".join(b for b in blocks if not other.match(b) or NAMES_THE_CHECK.search(b))
 
 
 def guarded(tree):
@@ -446,7 +449,7 @@ def guarded(tree):
             text = tree.text(path) if mode.startswith("100") else ""
             if path == CI:
                 out[path] = hashlib.sha256(guard_part(text).encode("utf-8")).hexdigest()
-            elif not text or re.search(r"off.until.checked|pr-log-gate", text):
+            elif not text or NAMES_THE_CHECK.search(text):
                 out[path] = f"{mode} {oid}"
     return out
 

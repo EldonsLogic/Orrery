@@ -20,10 +20,18 @@ Reviewer: Claude Sonnet 5.6, two High, four Medium, four Low, security review FA
 
 ## Third round
 Brief by Eldon's coordinator, same author model.
-- Checks: the record keeps the accepted words "all checks green".
+- Checks: the record keeps the accepted words "all checks green" and says when a check counts as green.
 - ADR-0164 becomes Accepted once both founders have read the page and said yes to the record. An open question does not hold that up: its strict reading holds until it is answered.
 - Added: a test for a switch file that is a link. The check refused it already; no test had proved it.
 - The other founder's code-owner review on the guard's files follows ADR-0102 item 0 in a PR of its own. ADR-0164 says so and says how the new required check is undone if it blocks everything.
+
+## Fourth round, after the re-read at ae6f38c2
+Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS at that head, one Medium, seven Low. Same author model.
+- M1: a check counts as green when it passed, or when `main`'s own workflow skips it for this kind of change.
+- L1, L3, L6 in the code, each test seen red first: a job in `ci.yml` that names the check counts as guarded; a switch file that is a link; the founders' names are refused as outside checkers even when the lane file is empty.
+- L2, L4, L5, L7 as text in ADR-0164: what the guard does not cover, what can be edited until the first setting, the weekly tool updates.
+- `docs/runbooks/release-checklist.md`: the first checks after the merge and the way back.
+- The list page is unchanged in this round.
 
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102

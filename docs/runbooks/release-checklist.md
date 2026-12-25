@@ -90,3 +90,19 @@ Roll back if any of these hold:
 - [ ] Session log written (`python3 scripts/new_log.py --author <eldon|partner> --tool <tool> --slug release-<id> --ids <PLAN-IDs>`) with: version, commit, tenants and order, DDL plan reference, backup reference, smoke result, any rollback, and open items.
 - [ ] Manual steps logged in [exceptions-register.md](exceptions-register.md).
 - [ ] Open questions or risks added to [../open-questions.md](../open-questions.md) or [../risks.md](../risks.md).
+
+## Once: after the merge of ADR-0164
+For the check of [../security/off-until-checked.md](../security/off-until-checked.md). Settings 1 and 2 are the ones in [ADR-0164](../decisions/ADR-0164-risky-changes-off-until-an-outside-check.md), and Eldon makes them, in this order.
+
+### First checks
+- [ ] The `main-guard` run on the merge commit is green. The founder-read line has to match the merged files.
+- [ ] Push to one ordinary open PR: its `pr-log-gate` is green. A re-run is not enough, because it uses the old workflow file.
+- [ ] Setting 1, first half: allow `pull_request_target` for `off-until-checked.yml`. Edit the title of one open PR and see `off-until-checked` pass, with no `startup_failure`.
+- [ ] Open a draft PR that changes the list and see `off-until-checked` red. Close it.
+- [ ] Setting 1, second half: only now make `off-until-checked` a required check. PRs that are already open get it at their next push or edit.
+- [ ] Setting 2: administrators no longer skip the rules. See at once that an administrator can still edit the rules; if not, there is no way back from a broken check.
+
+### Way back
+- If `off-until-checked` is required, take it off the list of required checks first. It judges the revert too, and the revert changes guarded files.
+- Merge a revert PR. It removes the steps, so its own `pr-log-gate` passes.
+- For a repair instead of a revert: take the check off the list, merge the repair, see it green on one PR, put it back.

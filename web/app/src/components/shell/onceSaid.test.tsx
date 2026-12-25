@@ -96,7 +96,7 @@ const OWN: Record<string, (m: Words) => string> = {
   documents: (m) => m.demoDocuments.intro, files: (m) => m.demoFiles.intro, inbox: (m) => m.inbox.sampleNotice, connections: (m) => m.demoConnections.intro,
   crm: (m) => m.crm.sampleNotice, 'crm/leads': (m) => m.crm.sampleNotice, marketing: (m) => m.marketing.sampleNotice, 'marketing/consent': (m) => m.marketing.sampleNotice, 'marketing/segments': (m) => m.marketing.sampleNotice,
   'marketing/email': (m) => m.emailBuilder.sampleNotice, 'marketing/email/*': (m) => m.emailBuilder.sampleNotice, projects: (m) => m.projects.sampleNotice,
-  manufacturing: (m) => m.manufacturing.sampleNotice, 'manufacturing/boms': (m) => m.manufacturing.sampleNotice, payroll: (m) => m.payroll.sampleNotice, 'payroll/runs/*/payslips/*': (m) => m.payroll.payslip.sample,
+  manufacturing: (m) => m.manufacturing.sampleNotice, 'manufacturing/boms': (m) => m.manufacturing.sampleNotice, payroll: (m) => m.payroll.sampleNotice, 'payroll/exports/*': (m) => m.payroll.sampleNotice, 'payroll/runs/*': (m) => m.payroll.sampleNotice, 'payroll/runs/*/payslips/*': (m) => m.payroll.payslip.sample,
   'settings/users': (m) => m.settingsUsers.sample, 'console/components': (m) => m.console.factory.demoNote, 'console/packs': (m) => m.console.packs.sampleNote, 'console/controls': (m) => m.demoControls.intro,
 };
 /** Counts the elements whose text is `words`, whatever stands in place of `{…}`, or starts with them as a sentence. */

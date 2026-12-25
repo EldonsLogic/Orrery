@@ -15,7 +15,7 @@ import { EmailPreview } from './EmailPreview';
 import {
   blockTypes, dateProblem, duplicateBlock, gapAt, issuesOf, linkOk, MAX_BLOCKS, moveItem, moveToGap, newBlock, resolveBlock, saudiNow,
   savedBlocks, sendWindows, subjectTest, textStyleList, timeInWindow, toneList,
-  type Block, type BlockType, type Lang, type SendPlan, type Template, type TextStyle, type Tone, type Variant,
+  type Block, type BlockType, type Lang, type Issue, type SendPlan, type Template, type TextStyle, type Tone, type Variant,
 } from './fixture';
 import styles from './EmailBuilder.module.css';
 
@@ -35,13 +35,13 @@ function Segmented<T extends string>({
   );
 }
 
-function TextArea({ label, value, onChange, error, hint, rows = 4 }: {
-  label: string; value: string; onChange: (v: string) => void; error?: string; hint?: string; rows?: number;
+function TextArea({ field, label, value, onChange, error, hint, rows = 4 }: {
+  field: Issue['code']; label: string; value: string; onChange: (v: string) => void; error?: string; hint?: string; rows?: number;
 }) {
   return (
     <Field label={label} error={error} hint={hint}>
       {(wiring) => (
-        <textarea {...wiring} dir="auto" rows={rows} className={cx(control.control, styles.area)} value={value} onChange={(e) => onChange(e.target.value)} />
+        <textarea {...wiring} data-field={field} dir="auto" rows={rows} className={cx(control.control, styles.area)} value={value} onChange={(e) => onChange(e.target.value)} />
       )}
     </Field>
   );
@@ -54,7 +54,9 @@ export function Builder({
   const tg = useTranslations('shell.group');
   const locale = useLocale() as Lang;
   const [template, setTemplate] = useState<Template>(initial);
-  const [lang, setLang] = useState<Lang>(locale);
+  // Follows the screen until a person picks: the page is prerendered in Arabic and may switch to English after it loads.
+  const [picked, setPicked] = useState<Lang | null>(null);
+  const lang = picked ?? locale;
   const [device, setDevice] = useState<'desktop' | 'phone'>('desktop');
   const [step, setStep] = useState<'design' | 'send'>(initialStep);
   const [selected, setSelected] = useState<string | null>(null);
@@ -64,6 +66,9 @@ export function Builder({
   const [approval, setApproval] = useState<'none' | 'waiting' | 'withdrawn'>('none');
   const [gap, setGap] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [missed, setMissed] = useState(false);
+  const work = useRef<HTMLDivElement>(null);
+  const fieldFocus = useRef<Issue['code'] | null>(null);
   const rail = useRef<HTMLElement>(null);
   const refocus = useRef<{ id: string; control: 'up' | 'down' | 'name' } | null>(null);
 
@@ -77,6 +82,17 @@ export function Builder({
     (button(want.control) ?? button(want.control === 'up' ? 'down' : 'up') ?? button('name'))?.focus();
   });
 
+  // A fault picked on the send step: the design step is on screen now, so move to the field.
+  useEffect(() => {
+    const code = fieldFocus.current;
+    if (!code) return;
+    fieldFocus.current = null;
+    const field = work.current?.querySelector<HTMLElement>(`[data-field="${code}"]`);
+    // Centred, so the bar fixed at the bottom of a phone screen covers neither the field nor its error.
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView?.({ block: 'center' });
+  });
+
   /** An approval covers exactly what was asked for, so any change withdraws it for good. */
   const withdraw = () => setApproval((a) => (a === 'waiting' ? 'withdrawn' : a));
 
@@ -87,6 +103,7 @@ export function Builder({
 
   const patchVariant = (patch: Partial<Variant>) => {
     setTested(false);
+    setMissed(false);
     withdraw();
     setTemplate((tpl) => ({ ...tpl, variants: tpl.variants.map((v) => (v.locale === variant.locale ? { ...v, ...patch } : v)) }));
   };
@@ -105,13 +122,27 @@ export function Builder({
     } else added = newBlock(what, blocks, variant.locale);
     setBlocks([...blocks.slice(0, at), added, ...blocks.slice(at)]);
     setSelected(added.id);
+    const total = blocks.length + 1;
+    // The chips go grey at the limit, so the keyboard moves to the new row.
+    if (total >= MAX_BLOCKS) refocus.current = { id: added.id, control: 'name' };
+    setAnnouncement(t('blocks.added', { name: name(added), position: at + 1, total }));
   };
 
   const start = (d: Drag) => (e: DragEvent) => {
-    e.dataTransfer.setData('text/plain', 'block'); // Firefox starts a drag only with data
+    // Firefox starts a drag only with data; a private type keeps text fields from taking it as typed words.
+    e.dataTransfer.setData('application/x-email-block', '1');
+    setMissed(false);
     setDrag(d);
   };
   const end = () => { setDrag(null); setGap(null); };
+  const dragEnd = (e: DragEvent) => {
+    // 'none' means nothing took the block: it was dropped outside the list.
+    if (e.dataTransfer.dropEffect === 'none') {
+      setMissed(true);
+      setAnnouncement(t('blocks.notDropped'));
+    }
+    end();
+  };
   const gapOf = (e: DragEvent<HTMLElement>) =>
     gapAt([...e.currentTarget.querySelectorAll('li')].map((li) => {
       const r = li.getBoundingClientRect();
@@ -122,11 +153,17 @@ export function Builder({
     e.preventDefault();
     setGap(gapOf(e));
   };
+  const leave = (e: DragEvent<HTMLElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGap(null);
+  };
   const drop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     const at = gapOf(e);
-    if (drag && 'from' in drag) setBlocks(moveToGap(blocks, drag.from, at));
-    else if (drag) insert(drag.add, at);
+    if (drag && 'from' in drag) {
+      const next = moveToGap(blocks, drag.from, at);
+      // Dropped back where it was: nothing changed, so a waiting approval stands.
+      if (next.some((x, i) => x !== blocks[i])) setBlocks(next);
+    } else if (drag) insert(drag.add, at);
     end();
   };
 
@@ -160,6 +197,26 @@ export function Builder({
   };
   const errorOf = (code: 'subject' | 'preheader' | 'plainText' | 'text' | 'label' | 'link' | 'alt', blockId?: string) =>
     issues.some((i) => i.code === code && i.locale === variant.locale && i.blockId === blockId) ? t(`error.${code}`) : undefined;
+
+  const goTo = (i: Issue) => {
+    setStep('design');
+    setPicked(i.locale);
+    setSelected(i.blockId ?? null);
+    fieldFocus.current = i.code;
+  };
+  const faultText = (i: Issue): string => {
+    const blocksThere = template.variants.find((v) => v.locale === i.locale)!.blocks;
+    const at = blocksThere.findIndex((b) => b.id === i.blockId);
+    const type = blocksThere[at]?.type;
+    const field = i.code === 'link' ? t(type === 'image' ? 'inspector.imageLink' : 'inspector.link') : t(`inspector.${i.code as Exclude<Issue['code'], 'blocks' | 'link'>}`);
+    // Isolated like the language list below.
+    const language = `\u2068${t(`languages.${i.locale}`)}\u2069`;
+    return type
+      ? t('send.missing.inBlock', { language, position: at + 1, type: t(`type.${type}`), field })
+      : t('send.missing.inMessage', { language, field });
+  };
+  // The count of blocks has no field to go to; the editor cannot leave the 1 to 40 range.
+  const faults = template.variants.flatMap(issuesOf).filter((i) => i.code !== 'blocks');
 
   const waiting = approval === 'waiting';
   const segments = segmentsFor(roleIds);
@@ -201,7 +258,7 @@ export function Builder({
       </div>
       {block.type === 'text' ? (
         <>
-          <TextArea label={t('inspector.text')} value={block.text} onChange={(text) => patchBlock({ text })} error={errorOf('text', block.id)} />
+          <TextArea field="text" label={t('inspector.text')} value={block.text} onChange={(text) => patchBlock({ text })} error={errorOf('text', block.id)} />
           <Select label={t('inspector.style')} value={block.textStyle ?? 'body'} onChange={(e) => patchBlock({ textStyle: e.target.value as TextStyle })}>
             {textStyleList.map((x) => <option key={x} value={x}>{t(`textStyle.${x}`)}</option>)}
           </Select>
@@ -210,21 +267,23 @@ export function Builder({
       ) : null}
       {block.type === 'button' ? (
         <>
-          <TextField label={t('inspector.label')} value={block.label} onChange={(e) => patchBlock({ label: e.target.value })} error={errorOf('label', block.id)} />
-          <TextField label={t('inspector.link')} dir="ltr" value={block.href} onChange={(e) => patchBlock({ href: e.target.value })} error={errorOf('link', block.id)} />
+          <TextField data-field="label" label={t('inspector.label')} value={block.label} onChange={(e) => patchBlock({ label: e.target.value })} error={errorOf('label', block.id)} />
+          <TextField data-field="link" label={t('inspector.link')} dir="ltr" value={block.href} onChange={(e) => patchBlock({ href: e.target.value })} error={errorOf('link', block.id)} />
           {tones(block.tone ?? 'primary', (tone) => patchBlock({ tone }))}
         </>
       ) : null}
       {block.type === 'image' ? (
         <>
           <p className={styles.muted}>{t('inspector.imageNote')}</p>
-          <TextField label={t('inspector.alt')} value={block.alt} onChange={(e) => patchBlock({ alt: e.target.value })} error={errorOf('alt', block.id)} />
-          <TextField label={t('inspector.imageLink')} dir="ltr" value={block.href ?? ''} onChange={(e) => patchBlock({ href: e.target.value || undefined })}
+          <TextField data-field="alt" label={t('inspector.alt')} value={block.alt} onChange={(e) => patchBlock({ alt: e.target.value })} error={errorOf('alt', block.id)} />
+          <TextField data-field="link" label={t('inspector.imageLink')} dir="ltr" value={block.href ?? ''} onChange={(e) => patchBlock({ href: e.target.value || undefined })}
             error={block.href !== undefined && !linkOk(block.href) ? t('error.link') : undefined} />
         </>
       ) : null}
       {block.type === 'product' ? <><p className={styles.muted}>{t('inspector.productNote')}</p>{tones(block.tone ?? 'text', (tone) => patchBlock({ tone }))}</> : null}
       {block.type === 'divider' ? tones(block.tone ?? 'text', (tone) => patchBlock({ tone })) : null}
+      {/* The row cuts a long name, so the panel shows it whole. */}
+      {block.type === 'saved' ? <p className={styles.muted}><bdi>{detailOf(block)}</bdi></p> : null}
       {block.type === 'saved' ? (
         <p className={styles.muted} dir="auto">
           {t('inspector.savedNote')}
@@ -235,10 +294,10 @@ export function Builder({
   ) : (
     <>
       <div className={styles.panelHead}><h2 className={styles.panelTitle}>{t('inspector.message')}</h2></div>
-      <TextField label={t('inspector.subject')} value={variant.subject} onChange={(e) => patchVariant({ subject: e.target.value })} error={errorOf('subject')} />
-      <TextField label={t('inspector.preheader')} hint={t('inspector.preheaderHint')} value={variant.preheader ?? ''}
+      <TextField data-field="subject" label={t('inspector.subject')} value={variant.subject} onChange={(e) => patchVariant({ subject: e.target.value })} error={errorOf('subject')} />
+      <TextField data-field="preheader" label={t('inspector.preheader')} hint={t('inspector.preheaderHint')} value={variant.preheader ?? ''}
         onChange={(e) => patchVariant({ preheader: e.target.value || undefined })} error={errorOf('preheader')} />
-      <TextArea label={t('inspector.plainText')} hint={t('inspector.plainTextHint')} value={variant.plainText}
+      <TextArea field="plainText" label={t('inspector.plainText')} hint={t('inspector.plainTextHint')} value={variant.plainText}
         onChange={(plainText) => patchVariant({ plainText })} error={errorOf('plainText')} />
       <p className={styles.locked}><Icon name="lock" />{t('inspector.fixedNote')}</p>
     </>
@@ -257,7 +316,7 @@ export function Builder({
         <div className={styles.controls}>
           <Segmented label={t('step.label')} value={step} onChange={setStep}
             options={[{ id: 'design', text: t('step.design') }, { id: 'send', text: t('step.send') }]} />
-          <Segmented label={t('language')} value={lang} onChange={(v) => { setLang(v); setSelected(null); }}
+          <Segmented label={t('language')} value={lang} onChange={(v) => { setPicked(v); setSelected(null); }}
             options={(['ar', 'en'] as const).map((id) => ({ id, text: t(`languages.${id}`), lang: id }))} />
           <Segmented label={t('device.label')} value={device} onChange={setDevice}
             options={[{ id: 'desktop', text: t('device.desktop') }, { id: 'phone', text: t('device.phone') }]} />
@@ -267,13 +326,13 @@ export function Builder({
       {approval === 'withdrawn' ? <Alert tone="warning">{t('send.withdrawn')}</Alert> : null}
 
       {step === 'design' ? (
-        <div className={styles.work}>
+        <div ref={work} className={styles.work}>
           <aside ref={rail} className={styles.rail} aria-label={t('blocks.label')}>
             <h2 className={styles.panelTitle}>{t('blocks.label')}</h2>
-            <ol className={cx(styles.list, gap === blocks.length && styles.dropEnd)} onDragOver={over} onDrop={drop}>
+            <ol className={cx(styles.list, gap === blocks.length && styles.dropEnd)} onDragOver={over} onDragLeave={leave} onDrop={drop}>
               {blocks.map((b, i) => (
                 <li key={b.id} data-row={b.id} className={cx(styles.row, selected === b.id && styles.rowOn, gap === i && styles.dropBefore)}
-                  draggable onDragStart={start({ from: i })} onDragEnd={end}>
+                  draggable onDragStart={start({ from: i })} onDragEnd={dragEnd}>
                   <span className={styles.grip} aria-hidden="true">⠿</span>
                   <button type="button" data-control="name" className={styles.rowName} aria-pressed={selected === b.id} onClick={() => setSelected(b.id)}>
                     <span className={styles.rowKind}>{t(`type.${b.type}`)}</span>
@@ -294,11 +353,12 @@ export function Builder({
             </ol>
             <VisuallyHidden role="status">{announcement}</VisuallyHidden>
             <h3 className={styles.addTitle}>{t('blocks.add')}</h3>
-            <p className={styles.muted}>{t('blocks.addHint')}</p>
+            <p className={styles.muted}>{missed ? t('blocks.notDropped') : t('blocks.addHint')}</p>
+            {blocks.length >= MAX_BLOCKS ? <p className={styles.muted}>{t('blocks.full', { max: MAX_BLOCKS })}</p> : null}
             <div className={styles.palette}>
               {[...blockTypes, ...(savedBlocks.some((s) => s.locale === variant.locale) ? (['saved'] as const) : [])].map((type) => (
                 <button key={type} type="button" className={styles.chip} draggable disabled={blocks.length >= MAX_BLOCKS}
-                  onDragStart={start({ add: type })} onDragEnd={end} onClick={() => insert(type)}>
+                  onDragStart={start({ add: type })} onDragEnd={dragEnd} onClick={() => insert(type)}>
                   <Icon name="plus" />
                   {t(`type.${type}`)}
                 </button>
@@ -337,7 +397,17 @@ export function Builder({
                 <li>{t('send.window', { from: slot.from, to: slot.to })}</li>
                 <li>{t('send.consent')}</li>
                 {template.id === subjectTest.templateId ? (
-                  <li>{t('send.abTest', { percent: subjectTest.testAudiencePercent, count: subjectTest.variants, hours: subjectTest.decideAfterHours })}</li>
+                  <li>
+                    {t('send.abTest', { percent: subjectTest.testAudiencePercent, count: subjectTest.variants, hours: subjectTest.decideAfterHours })}{' '}
+                    {t('send.abSubjects')}
+                    <ul className={styles.subjects}>
+                      {subjectTest.subjects.map((s) => (
+                        <li key={s.en}>
+                          {(['ar', 'en'] as const).map((l) => <span key={l} className={styles.subject}><bdi lang={l}>{s[l]}</bdi></span>)}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
                 ) : null}
                 <li>{t('send.approver')}</li>
               </ul>
@@ -351,6 +421,11 @@ export function Builder({
                   {missing.length > 0 ? (
                     <ul className={styles.missing} id="send-missing">
                       {missing.map((m) => <li key={m}>{m}</li>)}
+                      {faults.map((i) => (
+                        <li key={`${i.locale}-${i.blockId}-${i.code}`}>
+                          <button type="button" className={styles.fix} onClick={() => goTo(i)}>{faultText(i)}</button>
+                        </li>
+                      ))}
                     </ul>
                   ) : null}
                   <Button disabled={missing.length > 0} aria-describedby={missing.length > 0 ? 'send-missing' : undefined}

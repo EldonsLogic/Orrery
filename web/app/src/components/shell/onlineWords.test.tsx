@@ -136,10 +136,7 @@ describe('pages that read differently online', () => {
     const m = messages[locale];
     await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
     const tiles = [...host.querySelectorAll('article')];
-    expect(tiles.length).toBeGreaterThan(1);
-    expect(tiles.every((x) => x.querySelector('a'))).toBe(true); // each one opens
-    expect(host.textContent).not.toContain(m.payroll.exports.later);
-    expect(host.textContent).toContain(m.payroll.exports.demoMarkets);
+    expect(tiles.map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1))).toEqual(['qatar-wps', 'egypt-forms', 'saudi-mudad', 'uae-wps']); // each one opens
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
     expect(host.textContent).not.toContain(m.inbox.instagram);

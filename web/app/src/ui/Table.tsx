@@ -1,5 +1,9 @@
-import { useId, type Key, type ReactNode } from 'react';
+'use client';
+
+import { useEffect, useId, useRef, useState, type CSSProperties, type FocusEvent, type Key, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { cx } from './cx';
+import { Icon } from './Icon';
+import { NO_EDGES, watchTable, type TableEdges } from './tableEdges';
 import { VisuallyHidden } from './VisuallyHidden';
 import styles from './Table.module.css';
 
@@ -33,7 +37,36 @@ export type TableProps<Row> = {
   className?: string;
 };
 
-export function Table<Row extends Record<string, unknown>>({
+export function Table<Row extends Record<string, unknown>>(props: TableProps<Row>) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState(NO_EDGES);
+  useEffect(() => {
+    if (!scroller.current || typeof ResizeObserver === 'undefined') return;
+    // The same answer keeps the same object, so scrolling does not redraw the table on every pixel.
+    return watchTable(scroller.current, (next) => setEdges((last) => (JSON.stringify(last) === JSON.stringify(next) ? last : next)), ResizeObserver);
+  }, []);
+  return <TableView {...props} edges={edges} scrollerRef={scroller} />;
+}
+
+// A held column is a box of its own, so a row link stretched over the row stops at its edge. This passes a click on the
+// rest of the row on to the link marked `data-row-link`. Links, controls, modified clicks and selections keep their own.
+function followRowLink(e: MouseEvent<HTMLElement>) {
+  const hit = e.target as Element;
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (hit.closest('a, button, input, select, textarea, label') || window.getSelection()?.toString()) return;
+  hit.closest('tbody tr')?.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
+}
+
+// The browser leaves a focused link where it is while part of it shows. By keyboard it is brought fully into sight; a
+// pointer focus moves nothing, or the table would slide away from under the click.
+function revealFocused(e: FocusEvent<HTMLElement>) {
+  if (e.target !== e.currentTarget && e.target.matches(':focus-visible')) e.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
+/** The table drawn for a given state of its edges. Screens use `Table`, which measures them. */
+export function TableView<Row extends Record<string, unknown>>({
+  edges,
+  scrollerRef,
   caption,
   captionHidden = false,
   columns,
@@ -41,56 +74,81 @@ export function Table<Row extends Record<string, unknown>>({
   rowKey,
   empty,
   className,
-}: TableProps<Row>) {
+}: TableProps<Row> & { edges: TableEdges; scrollerRef?: Ref<HTMLDivElement> }) {
   const captionId = useId();
+  const sizes = Object.entries({ '--table-pin': edges.pin, '--table-bar-block': edges.barBlock, '--table-bar-inline': edges.barInline }).filter(([, px]) => px);
   const cell = (row: Row, c: TableColumn<Row>): ReactNode =>
     c.render ? c.render(row) : (row[c.key] as ReactNode);
   return (
-    // The wrapper scrolls, so it takes keyboard focus (WCAG 2.1.1) and is named by the caption.
-    <div className={cx(styles.wrap, className)} role="region" aria-labelledby={captionId} tabIndex={0}>
-      <table className={styles.table}>
-        {captionHidden ? (
-          <caption id={captionId}>
-            <VisuallyHidden>{caption}</VisuallyHidden>
-          </caption>
-        ) : (
-          <caption id={captionId} className={styles.caption}>{caption}</caption>
-        )}
-        <thead>
-          <tr>
-            {columns.map((c) => (
-              <th key={c.key} scope="col" aria-sort={c.sort} className={cx(styles.cell, c.numeric && styles.numeric, c.className)}>
-                {c.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.length === 0 && empty ? (
-            <tr>
-              <td colSpan={columns.length} className={cx(styles.cell, styles.emptyCell)}>
-                {empty}
-              </td>
-            </tr>
+    // The frame holds the signs still while the box inside it scrolls.
+    <div className={cx(styles.frame, className)} style={sizes.length ? (Object.fromEntries(sizes.map(([name, px]) => [name, `${px}px`])) as CSSProperties) : undefined}>
+      {/* A box that scrolls takes keyboard focus (WCAG 2.1.1) and is named by the caption; one that does not is plain. */}
+      <div
+        ref={scrollerRef}
+        className={styles.wrap}
+        data-pinned={edges.pin ? 'true' : undefined}
+        onClick={edges.pin ? followRowLink : undefined}
+        onFocus={revealFocused}
+        {...(edges.scrolls ? { role: 'region', 'aria-labelledby': captionId, tabIndex: 0 } : {})}
+      >
+        <table className={styles.table}>
+          {captionHidden ? (
+            <caption id={captionId}>
+              <VisuallyHidden>{caption}</VisuallyHidden>
+            </caption>
           ) : (
-            rows.map((row, i) => (
-              <tr key={rowKey(row, i)}>
-                {columns.map((c) =>
-                  c.rowHeader ? (
-                    <th key={c.key} scope="row" className={cx(styles.cell, styles.rowHeader, c.numeric && styles.numeric, c.wrap && styles.wrapText, c.className)}>
-                      {cell(row, c)}
-                    </th>
-                  ) : (
-                    <td key={c.key} className={cx(styles.cell, c.numeric && styles.numeric, c.wrap && styles.wrapText, c.className)}>
-                      {cell(row, c)}
-                    </td>
-                  ),
-                )}
-              </tr>
-            ))
+            <caption id={captionId} className={styles.caption}>{caption}</caption>
           )}
-        </tbody>
-      </table>
+          <thead>
+            <tr>
+              {columns.map((c) => (
+                <th key={c.key} scope="col" aria-sort={c.sort} className={cx(styles.cell, c.numeric && styles.numeric, c.className)}>
+                  {c.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && empty ? (
+              <tr>
+                <td colSpan={columns.length} className={cx(styles.cell, styles.emptyCell)}>
+                  {empty}
+                </td>
+              </tr>
+            ) : (
+              rows.map((row, i) => (
+                <tr key={rowKey(row, i)}>
+                  {columns.map((c) =>
+                    c.rowHeader ? (
+                      <th key={c.key} scope="row" className={cx(styles.cell, styles.rowHeader, c.numeric && styles.numeric, c.wrap && styles.wrapText, c.className)}>
+                        {cell(row, c)}
+                      </th>
+                    ) : (
+                      <td key={c.key} className={cx(styles.cell, c.numeric && styles.numeric, c.wrap && styles.wrapText, c.className)}>
+                        {cell(row, c)}
+                      </td>
+                    ),
+                  )}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {edges.before && (
+        <span className={cx(styles.more, styles.before)} aria-hidden="true" data-edge="before">
+          <span className={styles.chip}>
+            <Icon name="pageBack" />
+          </span>
+        </span>
+      )}
+      {edges.after && (
+        <span className={cx(styles.more, styles.after)} aria-hidden="true" data-edge="after">
+          <span className={styles.chip}>
+            <Icon name="pageForward" />
+          </span>
+        </span>
+      )}
     </div>
   );
 }

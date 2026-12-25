@@ -106,3 +106,10 @@ test('anything between two scripts, or an attribute on either, keeps them apart'
     assert.equal(externalizePage(page, new Set([cspHash(BOOT)])).files.length, 2, page);
   }
 });
+
+test('two runs that start with the same script get two files', () => {
+  const { html: out, files } = externalizePage('<script>a()</script><script>b()</script><p>x</p><script>a()</script><script>c()</script>', new Set());
+  assert.deepEqual(files.map((f) => f.text), ['a()\n;\nb()', 'a()\n;\nc()']);
+  assert.equal(new Set(files.map((f) => f.name)).size, 2);
+  assert.deepEqual([...out.matchAll(/inline\/([0-9a-f]{32}\.js)/g)].map((m) => m[1]), files.map((f) => f.name));
+});

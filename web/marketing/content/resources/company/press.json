@@ -1,0 +1,179 @@
+{
+ "sources": {
+  "short": "web/marketing/content/resources/facts.json",
+  "name": "docs/brand/02-logo.md",
+  "logo": "docs/brand/02-logo.md",
+  "downloads": "docs/brand/02-logo.md",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "metaTitle": "Press and brand: name, logo and contact",
+  "metaDescription": "How to write the Seshna name, how to use the logo, logo downloads and the press contact.",
+  "h1": "Writing about Seshna?",
+  "answer": "Here are the short description, the rules for the name and the logo, the logo files and the press contact.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "short",
+    "heading": "Short description",
+    "body": [
+     "Seshna is an AI-native business operating system for owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar. It is pre-launch."
+    ]
+   },
+   {
+    "id": "name",
+    "heading": "The name",
+    "list": [
+     "Write Seshna in Latin letters with a capital S, in every language.",
+     "Keep it as it is: no Arabic-script version and no translation.",
+     "In running text write Seshna, not all capitals and not all lower case."
+    ]
+   },
+   {
+    "id": "logo",
+    "heading": "The logo",
+    "list": [
+     "Use the files below as they are. Do not redraw, stretch, rotate or mirror the mark, including in right-to-left layouts.",
+     "Do not change its colours or add shadows, glows or outlines.",
+     "Leave clear space around it of at least the height of the capital letter in the wordmark.",
+     "On screen, keep the full logo at least 96 pixels wide and the mark alone at least 24 pixels."
+    ]
+   },
+   {
+    "id": "downloads",
+    "heading": "Logo files",
+    "downloads": [
+     {
+      "file": "lockup-primary.svg",
+      "label": "Logo for light backgrounds (SVG)"
+     },
+     {
+      "file": "lockup-dark.svg",
+      "label": "Logo for dark backgrounds (SVG)"
+     },
+     {
+      "file": "mark-primary.svg",
+      "label": "Mark for light backgrounds (SVG)"
+     },
+     {
+      "file": "mark-dark.svg",
+      "label": "Mark for dark backgrounds (SVG)"
+     }
+    ]
+   },
+   {
+    "id": "releases",
+    "heading": "News and releases",
+    "gap": "Press releases and dates that are public"
+   },
+   {
+    "id": "people",
+    "heading": "Spokespeople and photos",
+    "gap": "Spokesperson names, titles and photos"
+   },
+   {
+    "id": "facts",
+    "heading": "Company details",
+    "gap": "Company legal name, address and founding year"
+   },
+   {
+    "id": "contact",
+    "heading": "Press contact",
+    "body": [
+     "Email hello@seshna.com with “Press” in the subject."
+    ],
+    "links": [
+     {
+      "page": "facts",
+      "label": "Seshna at a glance"
+     }
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "metaTitle": "الصحافة والعلامة التجارية: الاسم والشعار وجهة التواصل",
+  "metaDescription": "كيف يُكتب اسم Seshna، وكيف يُستخدم الشعار، وملفات الشعار، وجهة التواصل مع الصحافة.",
+  "h1": "هل تكتب عن <bdi>Seshna</bdi>؟",
+  "answer": "هنا الوصف المختصر وقواعد الاسم والشعار وملفات الشعار وجهة التواصل مع الصحافة.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "short",
+    "heading": "وصف مختصر",
+    "body": [
+     "<bdi>Seshna</bdi> نظام تشغيل للأعمال بالذكاء الاصطناعي للشركات التي يديرها أصحابها في السعودية والإمارات ومصر وقطر. وهي في مرحلة ما قبل الإطلاق."
+    ]
+   },
+   {
+    "id": "name",
+    "heading": "الاسم",
+    "list": [
+     "اكتب <bdi>Seshna</bdi> بالأحرف اللاتينية مع S كبيرة في كل اللغات.",
+     "أبقِ الاسم كما هو: لا تكتبه بالحرف العربي ولا تترجمه.",
+     "في النص العادي اكتب <bdi>Seshna</bdi>، لا بأحرف كبيرة كلها ولا صغيرة كلها."
+    ]
+   },
+   {
+    "id": "logo",
+    "heading": "الشعار",
+    "list": [
+     "استخدم الملفات أدناه كما هي. لا تُعد رسم العلامة ولا تمدّها ولا تدوّرها ولا تعكسها، حتى في التصاميم من اليمين إلى اليسار.",
+     "لا تغيّر ألوانها ولا تضف ظلالا أو توهجا أو حدودا.",
+     "اترك حولها مساحة فارغة لا تقل عن ارتفاع الحرف الكبير في اسم الشعار.",
+     "على الشاشة، لا يقل عرض الشعار الكامل عن 96 بكسل، والعلامة وحدها عن 24 بكسل."
+    ]
+   },
+   {
+    "id": "downloads",
+    "heading": "ملفات الشعار",
+    "downloads": [
+     {
+      "file": "lockup-primary.svg",
+      "label": "الشعار للخلفيات الفاتحة (SVG)"
+     },
+     {
+      "file": "lockup-dark.svg",
+      "label": "الشعار للخلفيات الداكنة (SVG)"
+     },
+     {
+      "file": "mark-primary.svg",
+      "label": "العلامة للخلفيات الفاتحة (SVG)"
+     },
+     {
+      "file": "mark-dark.svg",
+      "label": "العلامة للخلفيات الداكنة (SVG)"
+     }
+    ]
+   },
+   {
+    "id": "releases",
+    "heading": "الأخبار والبيانات الصحفية",
+    "gap": "Press releases and dates that are public"
+   },
+   {
+    "id": "people",
+    "heading": "المتحدثون والصور",
+    "gap": "Spokesperson names, titles and photos"
+   },
+   {
+    "id": "facts",
+    "heading": "بيانات الشركة",
+    "gap": "Company legal name, address and founding year"
+   },
+   {
+    "id": "contact",
+    "heading": "التواصل الصحفي",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi> واكتب «صحافة» في عنوان الرسالة."
+    ],
+    "links": [
+     {
+      "page": "facts",
+      "label": "<bdi>Seshna</bdi> في لمحة"
+     }
+    ]
+   }
+  ]
+ }
+}

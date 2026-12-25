@@ -50,14 +50,14 @@ _RPT_WORD = (r"(?:an?|the|this|that|my|our|new|another|simple|short|quick|detail
              r"orders?|purchases?|invoices?|payments?|receivables?|payables?|accounts|ag(?:e)?ing|overdue|outstanding|customers?|"
              r"suppliers?|products?|stock|inventory|branch(?:es)?|company|business|financial|finance|management|"
              r"executive|performance|kpi)")
-_RPT_NEXT = (r"(?=$| ?[.,;:!()\"]| (?:of|for|on|about|by|per|in|with|without|that|which|showing|covering|including|called|"
-             r"named|titled|please|now|and|then|every|each|daily|weekly|monthly|"
+_RPT_NEXT = (r"(?=$| ?[^\w\s'’-]| -|-(?!\w)| (?:of|for|on|about|by|per|in|with|without|that|which|showing|covering|including|called|"
+             r"named|titled|please|now|and|then|also|plus|as well as|after that|afterwards?|but|every|each|daily|weekly|monthly|"
              r"to (?:show|see|track|follow|compare|monitor|check|list))(?: |$))")
 _RPT_SUBJECT_AR = (r"(?:مبيعات|ايرادات?|مستحقات|ذمم|عملاء|زبائن|فواتير|طلبات|اوامر|مشتريات|مدفوعات|موردين|منتجات|مخزون|"
                    r"ارباح|دخل|اداء|شركه|فرع|فروع|ماليه?|شهر|سنه|ربع)")
-_RPT_NEXT_AR = (rf"(?=$| ?[.,;:!()\"]| (?:(?:ال|بال|لل|ب|ل)?{_RPT_SUBJECT_AR}|(?:ال)?(?:جديد|يومي|اسبوعي|شهري|سنوي|ربعي|"
+_RPT_NEXT_AR = (rf"(?=$| ?[^\w\s'’-]| -|-(?!\w)| و| (?:(?:ال|بال|لل|ب|ل)?{_RPT_SUBJECT_AR}|(?:ال)?(?:جديد|يومي|اسبوعي|شهري|سنوي|ربعي|"
                 r"مفصل|مختصر|بسيط|موجز|اداري)(?:ه|ا)?|عن|يعرض|تعرض|يظهر|تظهر|يوضح|توضح|يبين|يشمل|فيه|فيها|باسم|بعنوان|"
-                r"لكل|كل|حسب|من فضلك|لو سمحت|ثم)(?: |$|[.,;:!]))")
+                r"لكل|كل|حسب|من فضلك|لو سمحت|ثم|ايضا|كذلك|كما|بعدها|بعد ذلك|بعدين)(?: |$|[^\w\s]))")
 _REPORT_SAVE = re.compile(
     rf"^(?:{_DESIRE} (?:to )?)?(?:"
     rf"(?:create|add|build|save|set up) (?:me |us )?(?:{_RPT_WORD} (?:and (?={_RPT_WORD} ))?){{0,7}}(?:report|dashboard)s?{_RPT_NEXT}|"
@@ -68,10 +68,38 @@ _IMPERATIVE = re.compile(rf"^(?:{_DESIRE} (?:to )?)?{_ACT_VERB}(?: |$)")
 _ACT_ANYWHERE = re.compile(rf"(?:^| )(?:and |then |ثم |و)?{_ACT_VERB}(?: |$)")
 _THEN_ACT = re.compile(rf"(?: and | then | ثم | و ?|, ?|; ?){_ACT_VERB}(?: |$)")
 _THEN_READ = re.compile(r"(?: and | then | ثم | و ?|, ?|; ?)(?:show|list|display|find|check|اعرض|اظهر|ابحث)(?: |$)")
-# A second order after a report request, beyond the two above: it must not be dropped in silence.
-_THEN_MORE = re.compile(r"(?: and |, ?|; ?)(?:give|grant|make|let|allow|invite|enable|disable|turn|switch|configure|"
-                        r"rename|require|share|email|tell|run|open|export|print|build|save|set up)(?: |$)| then |"
-                        r"(?: ثم | و ?|, ?|; ?)(?:اعط|امنح|اجعل|خل|شارك|فعل|عطل|وقف|احفظ|اطبع|صدر|ابعث|افتح)\w{0,3}(?: |$)")
+# What follows a report request. Everything behind a break or a connector has to describe the same report, word by word;
+# any other word is a second order (or a second thing to make) and is asked back, so nothing is dropped in silence. No
+# "a", "new" or "show" here: "and a customer" and "and show the invoices" ask for something else.
+_RPT_BREAK = re.compile(r"[^\w\s'’\"“”«»-]+|(?<!\w)-|-(?!\w)|"
+                        r"(?<!\w)(?:and|then|also|plus|as well as|after that|afterwards?|but|or|once|meanwhile|finally|lastly|"
+                        r"و? ?(?:ثم|ايضا|كذلك|كما|بعدها|بعد ذلك|بعدين|بالاضافه الي ذلك))(?!\w)|(?<!\w)و ?(?=\w)")
+_RPT_DETAIL = re.compile(
+    r"the|this|that|which|my|our|it|its|of|for|on|about|by|per|in|with|without|from|to|between|since|until|over|at|vs|versus|"
+    r"each|every|all|total|totals|net|gross|only|please|thanks|thank|you|now|include|includes|including|covering|compared|"
+    r"daily|weekly|monthly|quarterly|yearly|annual|annually|last|next|previous|past|current|today|day|days|weeks?|months?|"
+    r"quarters?|years?|dates?|period|january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"q[1-4]|\d{1,4}(?:st|nd|rd|th)?|sales|revenues?|income|turnover|profits?|costs?|margins?|orders|purchases|invoices|payments|"
+    r"receivables?|payables?|accounts|ag(?:e)?ing|overdue|outstanding|unpaid|paid|customers?|suppliers?|products?|items|stock|"
+    r"inventory|branch(?:es)?|company|vat|numbers?|counts?|amounts?|values?|averages?|figures?|owners?|accountants?|managers?|"
+    r"(?:ال|بال|لل|ب|ل|لكل|كل)?(?:مبيعات|ايرادات?|مستحقات|ذمم|عملاء|زبائن|فواتير|طلبات|مشتريات|مدفوعات|موردين|منتجات|مخزون|ارباح|"
+    r"مصروفات|فروع)|(?:ال|بال|لل)(?:عميل|مورد|منتج|فرع|شركه|شهر|سنه|ربع|اسبوع|يوم|مالك|محاسب|مدير|ضريبه)|"
+    r"(?:لكل|كل|حسب|عن|من|الي|حتي|في|مع|بدون|قبل|بعد|بين|خلال|منذ|هذا|هذه|غير|فقط|فضلك|لو|سمحت|شكرا|عميل|مورد|منتج|شهر|سنه|ربع|"
+    r"اسبوع|يوم)|(?:ال)?(?:يومي|اسبوعي|شهري|سنوي|ربعي|حالي|ماضي|سابق|قادم|محصل|مدفوع|متاخر|مستحق)(?:ه|ا)?|"
+    r"(?:ال)?(?:اجمالي|مجموع|عدد|قيمه|متوسط|صافي)|يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر")
+# Before the first break the words are free ("called Top customers"), so there only words that are orders count. What
+# still slips by is not dropped in silence either: the preview says that only the report is saved (reports/save.py).
+_RPT_ORDER = re.compile(
+    r"(?<!\w)(?:give|grant|revoke|delete|remove|erase|invite|assign|appoint|disable|enable|activate|deactivate|rename|cancel|"
+    r"approve|reject|send|email|create|add|make|update|edit|configure|require|reset|promote|allow|let|show|"
+    r"fire|hire|hand|stop|lift|raise|lower|turn|ask|tell|post|"
+    r"[وف]?(?:(?:اعط|امنح|احذف|امسح|ارسل|ابعث|شارك|اجعل)\w{0,3}|الغي?|اضف|اضيف|انشئ|انشيء?|عدل|عطل|فعل|اعتمد|ارفض|ادفع|اسحب|"
+    r"خلي?|اطبع|صدر|افتح|ازل|عين|ارفع|اخفض|اطرد|وقف|اقفل|اغلق))(?!\w)")
+# "Save the report" does not say which: the drafter sees this one turn only. A visit or an inspection is a record.
+_RPT_WHICH = re.compile(rf"^(?:{_DESIRE} (?:to )?)?(?:save (?:me |us )?(?:(?:the|this|that|my|our) )?(?:report|dashboard)s?|"
+                        r"(?:احفظ|حفظ) (?:لي |لنا )?(?:هذا |هذه )?(?:ال)?(?:تقريرا?|تقارير|لوحه(?: (?:ال)?\w+)?)(?: هذا| هذه)?)"
+                        r"(?: please| now| من فضلك| لو سمحت)?[ .!]*$")
+_RPT_RECORD = re.compile(r"(?<!\w)(?:visits?|inspections?|incidents?|accidents?|meetings?|(?:ال|لل)?(?:زياره|تفتيش|حادث|اجتماع))(?!\w)")
 _CONFIG_NOUN = re.compile(
     r"\b(?:custom )?fields?\b|\bworkflows?\b|\broles?\b|\bpermissions?\b|\btemplates?\b|\bsettings?\b|"
     r"\bconfig(?:uration)?\b|\bblueprint\b|\bapproval (?:steps?|stages?|workflows?|rules?|limits?|thresholds?|polic(?:y|ies)|chains?|levels?)\b|"
@@ -132,15 +160,41 @@ def strip_meta(t: str) -> tuple:
     return re.sub(r"\s+", " ", clean).strip(), clean != t
 
 
-def _saves_report(t: str, entity_names=()) -> bool:
+def _lines(turn: str) -> str:
+    """The request in matching form with its line breaks and tabs kept as ";": `normalise` makes a space of
+    them, and a new line is where a second order often starts."""
+    lines = [x for x in map(normalise, turn.replace("\t", "\n").splitlines()) if x]
+    while len(lines) > 1 and _FILLER.fullmatch(lines[0] + " "):
+        lines.pop(0)
+    return _FILLER.sub("", SLASH.sub("", " ; ".join(lines), count=1).lstrip("; "))
+
+
+def _saves_report(t: str, lines: str, entity_names=()) -> bool:
     """A request to save a report, unless the words name a kind of record this company has ("Sales report")."""
-    return bool(_REPORT_SAVE.match(t)) and not any(
+    m = _REPORT_SAVE.match(t) or _REPORT_SAVE.match(lines)
+    return m is not None and not any(
         _REPORT_NAME.search(e) and re.search(rf"(?<!\w){re.escape(e)}(?!\w)", t) for e in map(normalise, entity_names))
 
 
-def _second_order(t: str) -> bool:
+def _second_order(lines: str) -> bool:
     """A report request that asks for something else too: the person is asked which, so nothing is dropped in silence."""
-    return any(p.search(t) for p in (_THEN_READ, _THEN_ACT, _THEN_MORE))
+    m = _REPORT_SAVE.match(lines)
+    if m is None:  # the request itself runs over a line break: not read as one order
+        return True
+    first, *more = _RPT_BREAK.split(lines[m.end():])
+    return bool(_RPT_ORDER.search(first)) or not all(_RPT_DETAIL.fullmatch(w.strip("\"'“”«»’")) for p in more for w in p.split())
+
+
+def _report_turn(t: str, turn: str, entity_names) -> frozenset | None:
+    """None: not a report to save. Else the reason codes: `report_object`, or why the person is asked first."""
+    lines = _lines(turn)
+    if not _saves_report(t, lines, entity_names):
+        return None
+    if _second_order(lines):
+        return frozenset({"mixed_intent"})
+    if _RPT_RECORD.search(lines):
+        return None
+    return frozenset({"ambiguous_reference" if _RPT_WHICH.match(lines) else REPORT_REQUEST})
 
 
 def rule_risk(t: str, mode: str) -> str:
@@ -167,10 +221,11 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         body = SLASH.sub("", t, count=1)
         if mode in ("act", "change") and _ACT_BARE.match(body) and _is_bare_ref(body, entity_names):
             extra.add("ambiguous_reference")  # an explicit command still has to say which record
-        if mode == "change" and _saves_report(body, entity_names):
-            if _second_order(body):
-                return RuleResult(None, "low", frozenset(reasons | extra | {"mixed_intent"}), meta=meta)
-            return RuleResult(mode, "high", frozenset(reasons | extra | {REPORT_REQUEST}), True, "R2", meta, True)
+        report = _report_turn(body, turn, entity_names) if mode == "change" else None
+        if report:
+            if REPORT_REQUEST not in report:
+                return RuleResult(None, "low", frozenset(reasons | extra | report), meta=meta)
+            return RuleResult(mode, "high", frozenset(reasons | extra | report), True, "R2", meta, True)
         return RuleResult(mode, "high", frozenset(reasons | extra), True, rule_risk(t, mode), meta, True)
     t = _FILLER.sub("", t)
     if not t:
@@ -195,11 +250,12 @@ def run_rules(turn, entity_names=(), blueprint_live: bool = True) -> RuleResult:
         if _THEN_ACT.search(t):
             return done(None, "low", {"mixed_intent"})
         return done("ask", "high", {"read_verb"})
-    if _saves_report(t, entity_names):
-        if _second_order(t):
-            return done(None, "low", {"mixed_intent"})
+    report = _report_turn(t, turn, entity_names)
+    if report:
+        if REPORT_REQUEST not in report:
+            return done(None, "low", report)
         # R2 whatever roles the words name: this turn can only end in one new report, or in nothing
-        return RuleResult("change", "high", frozenset(reasons | {"imperative_action", REPORT_REQUEST}), True, "R2", meta)
+        return RuleResult("change", "high", frozenset(reasons | {"imperative_action"} | report), True, "R2", meta)
     if _DISCOVERY.search(t):
         return done("discover", "high", {"discovery_phrase"})
     if _IMPERATIVE.match(t):

@@ -117,4 +117,33 @@ describe.each(['en', 'ar'] as const)('payroll decision (%s)', (l) => {
     expect(text()).not.toContain(m.returnedNow);
     expect(document.activeElement).toBe(button(m.sendBack));
   });
+
+  it('cancel on send back empties the reason, so it is not sent on the next opening', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    await type('Check the loan');
+    await press(m.cancel);
+    await press(m.sendBack);
+    expect(document.querySelector('input')!.value).toBe('');
+    expect(button(m.sendBack).disabled).toBe(true);
+  });
+
+  it('a double-click that lands on the confirming Send back sends nothing', async () => {
+    await mount(l);
+    await press(m.sendBack);
+    await type('Check the loan');
+    const click = (detail: number) => act(async () => { button(m.sendBack).dispatchEvent(new MouseEvent('click', { bubbles: true, detail })); });
+    await click(2);
+    await click(3);
+    expect(text()).not.toContain(m.returnedNow);
+    // control: a click of its own sends it back
+    await click(1);
+    expect(text()).toContain(m.returnedNow);
+  });
+});
+
+it('names the currency in the heading over the people, short enough for a phone', () => {
+  // The heading is as wide as the table: a longer one pushes the currency out of view on a phone.
+  expect(messages.en.payroll.runs.linesIn).toBe('People, amounts in {currency}');
+  expect(messages.ar.payroll.runs.linesIn).toBe('الموظفون، المبالغ بعملة {currency}');
 });

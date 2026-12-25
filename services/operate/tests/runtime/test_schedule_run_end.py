@@ -10,6 +10,7 @@ import types
 import pytest
 
 from runtime import schedule as S
+from schedule_state import fails
 from test_schedule import OWNER, call, digest_agent
 from test_schedule_edges import DONE, NOTE, OTHER, tick_on, told
 from test_schedule_kill import RICH, at_day, make, of, runs
@@ -282,7 +283,7 @@ def test_ctrl_c_stops_the_program_and_counts_against_no_agent(then, ctrl_c, capl
     assert [(e["type"], e["subject"]) for e in runs(events)] == [("agent.run_started", first.id),
                                                                  ("agent.run_failed", first.id)]
     assert how_it_failed(events) == [("run_failed", "interrupted")]
-    assert s._fails == {} and s.period_held(OWNER, first.id) == 0 and s.period_spent(OWNER, first.id) > 0
+    assert fails(s) == {} and s.period_held(OWNER, first.id) == 0 and s.period_spent(OWNER, first.id) > 0
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
     assert at_day(s, clock, 1) == [], "the program is stopping: no further run starts"
 
@@ -314,7 +315,7 @@ def test_a_run_that_an_interrupt_ended_says_so_in_the_audit(how, late, ctrl_c):
         threading.Event().wait(WAIT)                                  # the handler runs here at the latest
     with pytest.raises((KeyboardInterrupt, SystemExit)):
         at_day(s, clock, 0, agent)
-    assert how_it_failed(events) == [("run_timeout" if late else "run_failed", "interrupted")] and s._fails == {}
+    assert how_it_failed(events) == [("run_timeout" if late else "run_failed", "interrupted")] and fails(s) == {}
 
 
 @pytest.mark.parametrize("where", ["the same thread", "another thread"])

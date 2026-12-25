@@ -12,6 +12,7 @@ from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler, gateway_agent_id
+from schedule_state import fails, ledger, schedules
 from test_schedule import CLASSES, OWNER, REG, call, digest_agent, fake_port, refused
 from test_schedule_kill import RICH, Alike, at_day, make, of, regrant, runs
 
@@ -195,7 +196,7 @@ def test_a_clock_set_back_inside_a_run_ends_it(step):
     rec = at_day(s, clock, 0, agent)[0]
     assert (rec.outcome, *ends(rec)) == ("failed", *NO_TIME) and rec.cost > 0 and len(ports[0].events) == 1
     assert after == (["went on"] if step == "end" else ["clock_fault"])
-    assert sch.id not in s._fails and s._ledger[KEY] == [(1000 + S.MAX_RUN_S, rec.cost)], "dated at the deadline"
+    assert sch.id not in fails(s) and ledger(s, KEY) == [(1000 + S.MAX_RUN_S, rec.cost)], "dated at the deadline"
     assert of(events, "agent.scheduler_clock_fault")
 
 
@@ -307,7 +308,7 @@ def test_a_schedule_changed_during_a_later_last_look_hands_over_no_drafts(change
     assert told(recs) == {first.id: ("failed", "schedule_changed", 0), second.id: DONE} and armed == []
     data = of(events, "agent.run_failed")[0]["data"]
     assert (data["run_id"], data["code"], data["withheld"]) == (recs[0].run_id, "schedule_changed", 1)
-    assert first.id not in s._fails and recs[0].cost > 0
+    assert first.id not in fails(s) and recs[0].cost > 0
 
 
 def test_a_change_waits_while_the_drafts_are_looked_at_for_the_last_time():
@@ -315,12 +316,12 @@ def test_a_change_waits_while_the_drafts_are_looked_at_for_the_last_time():
     first = s.create(OWNER, **RICH)
     changed, late = s._changed, []
 
-    def looking(sch):
+    def looking(db, sch):
         off = threading.Thread(target=lambda: s.disable(OWNER, first.id), daemon=True)
         off.start()
         off.join(0.3)
         late.append(off.is_alive())
-        return changed(sch)
+        return changed(db, sch)
     s._send_notices = lambda now: setattr(s, "_changed", looking)
     assert told(at_day(s, clock, 0)) == {first.id: DONE} and late == [True], "it takes effect after the hand-over"
 
@@ -383,7 +384,7 @@ def test_a_schedule_without_a_ceiling_or_above_its_owners_is_refused_at_set_up(o
     refused(code, s.update, OWNER, good.id, run_cap=1_500)
     s.disable(OWNER, good.id)
     refused(code, s.resume, OWNER, good.id)
-    assert len(s._s) == 1 and s._s[good.id].version == 1
+    assert len(schedules(s)) == 1 and schedules(s)[good.id].version == 1
     assert [e["data"]["code"] for e in of(events, "agent.schedule_change_refused")] == [code] * 3
 
 

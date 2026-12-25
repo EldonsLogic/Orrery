@@ -83,10 +83,19 @@ def test_scheduler_types_do_not_take_over_any_entity_domain():
             else:
                 assert info is None, (entity, verb)
     for name in ("agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_suspended",
-                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.scheduler_clock_fault",
+                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.spend_window_reset", "agent.scheduler_clock_fault",
                  "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"):
         info = reg.lookup(name)
         assert info is not None and info.pattern is None and info.data_class == "operational", name
+
+
+@pytest.mark.parametrize("change", [{"staff_id": "s_1"}, {"reason": "asked by phone"}, {"audit_ref": "Sara asked for it"},
+                                    {"window_after_s": 60}, {"audit_ref": None}])
+def test_a_window_reset_names_our_record_and_nothing_about_us(change):
+    ev = make("agent.spend_window_reset")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], **change}
+    assert not validate_event(stamp(ev, 1)).ok
 
 
 def test_chat_turn_forbids_content():

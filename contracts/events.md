@@ -1,6 +1,6 @@
 # Event stream
 
-Version: 0.5.0
+Version: 0.8.0
 Status: draft
 Owner: eldon
 
@@ -11,6 +11,8 @@ Contract 4. What happened in a tenant, in a form that agents, the audit trail an
 0.2.0 changes (additive, [ADR-0064](../docs/decisions/ADR-0064-scheduled-agent-authority-and-budgets.md), Q-597): scheduled-agent audit types `agent.schedule_*`, `agent.run_refused`, and the platform clock types `agent.scheduler_*`. All of them are verbs inside the `agent` domain, which is already reserved on main, so no entity name collides and no existing type or field changed. (Earlier drafts reserved new domains: `schedule` and `scheduler`, then `agent_schedule` and `platform_scheduler`. All four are valid entity ids, so reserving them changed how existing `<entity>.*` record types resolve; both were withdrawn after review of PR #286.)
 
 0.4.0 changes (additive, follows the 0.3.0 messaging types, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), PLT-036): `chat.message_*` and `chat.rate_limited`, the memory audit types, the tenant `component_request.*` audit types and the `amended_from_id` relationship (section 3 below).
+
+0.8.0 changes (additive, [ADR-0167](../docs/decisions/ADR-0167-one-store-for-scheduled-agents.md), OPR-013): the audit type `agent.spend_window_reset`, a verb inside the reserved `agent` domain; no existing type or field changed. (0.6.0 belongs to PR #1006 and 0.7.0 to PR #1090.)
 
 ## 1. Envelope
 Every event is one JSON object:
@@ -72,6 +74,7 @@ Naming `<domain>.<past_tense_verb>`.
 | `data.exported`, `data.deleted`, `tenant.state_changed` | Tenant lifecycle |
 | `data.report_read` | Report and department read routes ([report-routes.md](report-routes.md) section 7, [ADR-0126](../docs/decisions/ADR-0126-report-and-department-read-routes.md), 0.5.0): one per call with a verified session; closed data `route`, `target_id`, `period`, `as_of`, `outcome`, `code`, `row_count`, `correlation_id`; never a figure, label, title or record value; `data_class: operational` |
 | `agent.schedule_created`, `agent.schedule_updated` (data: changed field names), `agent.schedule_disabled`, `agent.schedule_suspended` (data: reason `owner_permission_lost`, `budget_exhausted` or `repeated_failures`), `agent.schedule_resumed`, `agent.schedule_change_refused` (data: code) | Scheduled agents (OPR-013, ADR-0064): every schedule change and refused change, with actor, owner, on-behalf-of user, version, role, tools and caps; never tool args or model text |
+| `agent.spend_window_reset` | Our support shortened the time over which one owner's scheduled agents add up their spend ([ADR-0167](../docs/decisions/ADR-0167-one-store-for-scheduled-agents.md), 0.8.0): written before it is done; closed data `owner_id`, `audit_ref` (names the record in our own audit that says who did it and why; never a staff id here), `window_before_s`, `window_after_s`, `at` (the scheduler's time in seconds, null before its first reading); no amount; `data_class: operational` |
 
 ### Agent events
 `agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.run_refused` (a due scheduled run not started: data code such as `overlap`, `roles_unavailable`, `owner_permission_lost`), `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `chat.message_received` and `chat.message_sent` (data: `text_sha256` and `text_len`, plus ids and locale; never the body), `chat.rate_limited` (data: kind, reason, `retry_after_s`; first refusal per key only), `memory.written`, `memory.expired`, `memory.read`, `memory.listed`, `memory.confirmed`, `memory.deleted`, `memory.erased`, `memory.tenant_erased`, `memory.write_quarantined` (memory events carry ids, counts and reason codes, never memory content; every memory action is an event, 0.4.0, Q-262, Q-390), the tenant memory admin and purge audit types `memory.admin_listed`, `memory.admin_revealed`, `memory.admin_reveal_limited`, `memory.purge_halted`, `memory.purge_override`, `memory.purge_override_used` (a count, a page-truncated flag and a purge-halt reason code only; the reveal and override types are not emitted until OPR-022 part (a); 0.4.0, Q-845), `memory.store_clock_missing` (platform-level startup notice, no data; 0.4.0, Q-845), `eval.regression_detected` (platform-level, not tenant).

@@ -24,6 +24,11 @@ Draft #1084 (tests only, never merged) carries the workflow. A second image in a
 - #1081 at 2ffb62787 is in: its check of invented addresses and of a second network runs in the try, once more with a front door that hands on what a visitor wrote, which it must find out.
 - Compared with the first text of the runbook: the server's files are copied and not pasted; the data disk is mounted by Google's name for the device, which stays right after a restore; the load run comes before the checks that type wrong passcodes, because these leave only the right passcode for 15 minutes.
 
+## Taken in during the day
+- From the review of #1081: the check from the second network comes right after the first one, with no restart in between.
+- From the partner's answer on #950 (2026-12-25), as the coordinator passed it on: the demo gets a project of its own in the company's account at Google Cloud, on the partner's side. Nothing is created before the partner has agreed the price. Part A of the runbook now says what the partner does once and what Eldon does, and names each step that needs more than the rights of a project's owner.
+- The partner's question what really limits the cost: a cap on what the front door sends in a month, counted in the kernel (`demo-firewall`) and kept across a restart (`demo-watch`). The try covers it. The other limits stand in part D of the runbook.
+
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.
 

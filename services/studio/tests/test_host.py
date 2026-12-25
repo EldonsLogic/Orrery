@@ -6,6 +6,7 @@ import re
 import socket
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -109,12 +110,17 @@ class Server:
 
     def __init__(self, root):
         self.root, self.bin, self.calls = root, root / "bin", root / "calls"
-        for d in ("bin", "etc", "run", "data"):
+        for d in ("bin", "etc", "run", "data", "lib"):
             (root / d).mkdir()
         self.calls.write_text("")
         (root / "etc/settings").write_text("DEMO_ORIGIN=https://demo.example.com\nDEMO_END_DAY=9999-12-31\nDEMO_IP_HEADER=X-Forwarded-For\n")
         for name in ("docker", "iptables", "demo-firewall", "mountpoint"):
             self.program(name)
+        # nft: loads what it is given, keeps the count in a file
+        self.program("nft", f'''case "$*" in "-f -") cat > "{root}/rules"; sed -n 's/.* used \\([0-9]*\\) bytes.*/\\1/p' "{root}/rules" > "{root}/count" ;;
+"list quota inet demo sent") [ -e "{root}/rules" ] ;; "reset quota inet demo sent") echo 0 > "{root}/count" ;;
+"-j list quota inet demo sent") echo "{{\\"nftables\\": [{{\\"quota\\": {{\\"name\\": \\"sent\\", \\"bytes\\": 150000000000, \\"used\\": $(cat "{root}/count"), \\"inv\\": true}}}}]}}" ;; esac''')
+        self.program("df", 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/a 9 9 9 20%% /\\n"')
         self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
 
     def program(self, name: str, does: str = "") -> None:
@@ -124,7 +130,7 @@ class Server:
 
     def run(self, name: str, *words):
         text = read(name)
-        for here, there in (("/usr/local/sbin/", f"{self.bin}/"), ("/etc/demo", f"{self.root}/etc"), ("/run/demo", f"{self.root}/run/demo"), ("mountpoint -q /data", f"mountpoint -q {self.root}/data")):
+        for here, there in (("/usr/local/sbin/", f"{self.bin}/"), ("/etc/demo", f"{self.root}/etc"), ("/run/demo", f"{self.root}/run/demo"), ("/var/lib/demo", f"{self.root}/lib"), ("mountpoint -q /data", f"mountpoint -q {self.root}/data")):
             text = text.replace(here, there)
         return subprocess.run(["sh", "-c", text, name, *words], env={"PATH": f"{self.bin}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
 
@@ -185,10 +191,14 @@ def test_the_firewall_adds_each_rule_once_and_closes_the_metadata_address(server
     assert sorted(re.findall(r"--connlimit-above (\d+) --connlimit-mask (\d+)", "\n".join(added))) == [("240", "32"), ("4000", "0")]
 
 
-def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(server):
+def watched(server) -> None:
     (server.root / "run/demo").mkdir()
     server.env.write_text("DEMO_PASSCODE=x\nDEMO_ALERT_URL=https://alert.example.com/secret-part\n")
     server.program("curl", f'cat >> "{server.root}/typed"')
+
+
+def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(server):
+    watched(server)
 
     def full(percent):
         server.program("df", f'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "/dev/a 9 9 9 20% /"; echo "/dev/b 9 9 9 {percent}% /data"')
@@ -199,8 +209,47 @@ def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(serv
     assert "secret-part" not in said and json.loads(re.search(r"-d (\{.*\})", said)[1]) == {"text": "Judge demo: a disk of the server is 81 % full. See the runbook, part D."}
     assert (server.root / "typed").read_text().splitlines()[0] == 'url = "https://alert.example.com/secret-part"'
     server.program("curl", "exit 22")  # the message did not arrive: it is tried again
-    (server.root / "run/demo/told").unlink()
-    assert server.run("demo-watch").returncode != 0 and not (server.root / "run/demo/told").exists()
+    (server.root / "run/demo/told-disk").unlink()
+    assert server.run("demo-watch").returncode != 0 and not (server.root / "run/demo/told-disk").exists()
+
+
+def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
+    now, state, closed = datetime.now(timezone.utc).strftime("%Y-%m"), server.root / "lib/sent", server.root / "lib/closed"
+    watched(server)
+
+    def start(kept: str) -> int:
+        state.write_text(kept)
+        (server.root / "rules").unlink(missing_ok=True)
+        assert server.run("demo-firewall").returncode == server.run("demo-firewall").returncode == 0
+        return int((server.root / "count").read_text())
+
+    def look(count: int, *words) -> tuple:
+        (server.root / "count").write_text(str(count))
+        assert server.run("demo-watch", *words).returncode == 0
+        return state.read_text().split()[1], closed.exists(), len(server.called("curl"))
+    assert start(f"{now} 7000\n") == 7000 and len([x for x in server.called("nft") if x == "nft -f -"]) == 1
+    assert start("2000-01 7000\n") == start("") == 0
+    rules = (server.root / "rules").read_text()
+    assert re.search(r'over 150000000000 bytes.*oifname != "lo" tcp sport { 80, 443 } quota name "sent" goto late.*chain late {\s+limit rate 15 kbytes/second burst 200 kbytes accept\s+drop', rules, re.S)
+    most = 150_000_000_000
+    assert most + 15 * 1024 * 31 * 86400 < 200_000_000_000  # what the runbook promises for a month
+    state.write_text(f"{now} 0\n")
+    assert [look(5), look(most), look(most + 9)] == [("5", False, 0), (str(most), True, 1), (str(most + 9), True, 1)]
+    assert "traffic is used up" in server.called("curl")[0]
+    assert look(most + 9, "open") == ("0", False, 1)  # the administrator opens it
+    assert look(most)[1:] == (True, 2)
+    state.write_text(f"2000-01 {most}\n")
+    assert look(most) == ("0", False, 2)  # a new month
+    server.program("nft", "exit 1")
+    assert server.run("demo-watch").returncode != 0
+
+
+def test_a_used_up_month_closes_the_site_with_the_sentence_and_no_more():
+    said = re.search(r"if \(-f /var/lib/demo/closed\) {\s+return 503 \"(.*?)\";\s+}", FRONT, re.S)[1].split("\\n")
+    ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
+    assert said == ["This demo is closed for now. Write to hello@seshna.com.", "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.", ""]
+    assert all(x.split(". ")[1] in ended[lang] for x, lang in zip(said, ("en", "ar")))  # the same address and words as on the day the demo ends
+    assert "OnUnitActiveSec=1min" in read("demo-watch.timer")
 
 
 @pytest.mark.parametrize("words", [(), ("https://demo.example.com", "2027-02-01", "x@sha256:" + "a" * 64), ("demo.example.com", "soon", "x@sha256:" + "a" * 64),

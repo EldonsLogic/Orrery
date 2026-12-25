@@ -1,6 +1,9 @@
 [Unit]
-Description=Warns when a disk of the judges' demo fills up
+Description=Watches the disks and the traffic of the judges' demo
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/demo-watch
+# No line in the log for each minute; what the watch itself says when something goes wrong is still written.
+LogLevelMax=notice
+SyslogLevel=notice

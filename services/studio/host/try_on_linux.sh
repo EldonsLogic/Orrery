@@ -105,6 +105,8 @@ if [ "${1:-}" = after-restart ]; then
   proof "the judge is still signed in, the plan approved, the company as it was" visitor python3 "$HERE/try_parts.py" again "$WORK/visit"
   proof "the metadata address is closed to the container and the front door" metadata_shut
   proof "both caps on connections stand" sh -c 'iptables -S INPUT | grep -c connlimit | grep -qx 2'
+  month() { local was now; was=$(cut -d' ' -f2 "$WORK/sent"); now=$(nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'); echo "$was before, $now now"; [ "$was" -gt 0 ] && [ "$now" -ge "$was" ]; }
+  proof "the count of this month's traffic goes on" month
   proof "/data is the second disk again" findmnt -no SOURCE,FSTYPE,OPTIONS /data
   proof "no secret, no visitor's address and no word of a judge in any log" clean_logs "$WORK/needles"
   finish
@@ -166,7 +168,7 @@ while [ -e "$WORK/sampling" ]; do ps --ppid 2 -p 2 --deselect -ww -o args=; slee
 say "install.sh"
 setup() { sh "$HERE/install.sh" "$TRY_HOST" 9999-12-31 "$1" > "$WORK/setup" 2>&1; local code=$?; tail -5 "$WORK/setup"; return $code; }
 setup_says() { setup "$IMAGE" && grep -q "^$1" "$WORK/setup"; }
-state() { iptables -S; grep -c /data /etc/fstab; blkid -s UUID -o value "$DISK"; ls -ln /data; cat /etc/demo/* /etc/nginx/nginx.conf; }
+state() { iptables -S; nft list table inet demo | sed "s/used .*//"; grep -c /data /etc/fstab; blkid -s UUID -o value "$DISK"; ls -ln /data; cat /etc/demo/* /etc/nginx/nginx.conf; }
 proof "an image without a fingerprint is refused" refused setup localhost:5000/demo/judges:try
 proof "a fresh server is set up; the front door waits for the certificate" setup_says NEXT
 mkdir -p "/etc/letsencrypt/live/$TRY_HOST" && cat "$WORK/server.crt" "$WORK/ca.crt" > "/etc/letsencrypt/live/$TRY_HOST/fullchain.pem" \
@@ -294,7 +296,48 @@ rm /data/filled
 proof "  with room again nothing is sent" is 1 look
 message() { sed 's/"path": "[^"]*"/"path": (hidden)/' "$WORK/phone" | tee "$WORK/message"; grep -qE 'a disk of the server is 8[0-9] % full' "$WORK/message"; }
 proof "  the message says what is full" message
-proof "the watch runs by itself every 15 minutes" sh -c 'systemctl show -P TimersMonotonic demo-watch.timer; systemctl is-active demo-watch.timer'
+proof "the watch runs by itself every minute" sh -c 'systemctl show -P TimersMonotonic demo-watch.timer; systemctl is-active demo-watch.timer'
+quiet() { journalctl -u demo-watch.service -o cat --no-pager | sort | uniq -c | tee "$WORK/watch-log"; ! grep -q 'Starting\|Finished' "$WORK/watch-log"; }
+proof "  and writes no line into the log each time" quiet
+
+say "The cap on what the front door sends in one month"
+counted() { nft -j list quota inet demo sent | sed -n 's/.*"used": \([0-9]*\).*/\1/p'; }
+fetch() {  # bytes that leave the server for the visitors while four of them ask for pages, 20 seconds at most
+  local before; before=$(cat /sys/class/net/to-visitors/statistics/tx_bytes)
+  for n in 20 21 22 23; do visitor curl -s -m 20 --interface "203.0.113.$n" -o /dev/null "https://$TRY_HOST$1?[1-100]" & pids[n]=$!; done; wait "${pids[@]}"
+  echo $(($(cat /sys/class/net/to-visitors/statistics/tx_bytes) - before))
+}
+restart_firewall() { nft delete table inet demo; systemctl restart demo-firewall; }
+on_disk() {
+  local before; before=$(counted); healthy; systemctl start demo-watch
+  echo "$before, then $(counted); on the disk: $(cat /var/lib/demo/sent)"; [ "$(counted)" -gt "$before" ] && [ "$(cut -d' ' -f2 /var/lib/demo/sent)" -gt "$before" ]
+}
+proof "each answer is counted, and the count stands on the disk" on_disk
+systemctl stop demo-watch.timer
+page=$(visitor curl -fsS "https://$TRY_HOST/demo/" | grep -oE '/_next/[^"\\]+\.(js|css)' | sort -u | while read -r p; do echo "$(visitor curl -fsS "https://$TRY_HOST$p" | wc -c) $p"; done | sort -rn | head -1 | cut -d' ' -f2)
+freely() { local sent; sent=$(fetch "$page"); echo "$sent bytes for 400 times $page"; [ "$sent" -gt 5000000 ]; }
+proof "far below the cap everything passes" freely
+goes_on() { echo "$(date -u +%Y-%m) 149999000000" > /var/lib/demo/sent; restart_firewall; counted; [ "$(counted)" -ge 149999000000 ]; }
+proof "after a restart the count goes on from the disk: 1 MB is left" goes_on
+capped() { local sent; sent=$(fetch "$page"); echo "$sent bytes for the same"; [ "$sent" -gt 900000 ] && [ "$sent" -lt 2000000 ]; }
+proof "at the cap the kernel lets through that 1 MB and then 15 KB a second" capped
+systemctl start demo-watch.timer
+closed() {
+  local start=$SECONDS said=""
+  until [[ $said == *"closed for now"*503 ]]; do [ $((SECONDS - start)) -lt 120 ] || { echo "$said"; return 1; }; sleep 2; said=$(visitor curl -sS -m 15 -w '%{content_type} %{http_code}' "https://$TRY_HOST/demo/"); done
+  echo "$said"; echo "after $((SECONDS - start)) seconds"
+}
+proof "the watch closes the site by itself, and it says so in one sentence" closed
+used_up() { sleep 3; systemctl start demo-watch; grep -c "traffic is used up" "$WORK/phone"; }
+proof "  one message tells the owner" is 1 used_up
+proof "  it stays closed after a restart of the firewall" sh -c 'nft delete table inet demo; systemctl restart demo-firewall; sleep 1; ls /var/lib/demo'
+proof "    and for visitors" closed
+administration() { visitor ssh-keyscan -T 5 203.0.113.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
+proof "  administration goes on" administration
+opens() { echo "2000-01 160000000000" > /var/lib/demo/sent; systemctl start demo-watch; ls /var/lib/demo; cat /var/lib/demo/sent; wait_up; }
+proof "a new month opens it again by itself" opens
+by_hand() { touch /var/lib/demo/closed; refused healthy && /usr/local/sbin/demo-watch open && healthy && echo open; }
+proof "  and so does the administrator (demo-watch open)" by_hand
 
 say "What was written down"
 rm "$WORK/sampling"; sleep 1
@@ -325,6 +368,7 @@ proof "where the secrets lie on the server: nobody but the administrator can rea
 closed=$(stat -c %a /var/lib/containerd); chmod 755 /var/lib/containerd
 proof "  this test can fail: with the folder of Docker's own copy open, others can" refused where_secrets_lie
 chmod "$closed" /var/lib/containerd
+systemctl start demo-watch; cp /var/lib/demo/sent "$WORK/sent"
 others() { ! runuser -u nobody -- cat /run/demo/env && ! runuser -u nobody -- docker inspect demo; }
 proof "  another user gets neither the settings nor Docker's answer" others
 finish

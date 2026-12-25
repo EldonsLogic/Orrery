@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+// WEB-029: the mounted table measures itself, opens a row while its first column is held, and keeps focus in sight.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { Table } from './Table';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement;
+let wide = 600;
+const disconnect = vi.fn();
+const sizes: Record<string, () => number> = { scrollWidth: () => wide, clientWidth: () => 300 };
+
+beforeEach(() => {
+  wide = 600;
+  disconnect.mockClear();
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect = disconnect; });
+  for (const [name, get] of Object.entries(sizes)) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 90 } as DOMRect);
+  host = document.body.appendChild(document.createElement('div'));
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+  for (const name of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const opened = vi.fn();
+const mount = (marked = true) => {
+  opened.mockClear();
+  root = createRoot(host);
+  act(() =>
+    root!.render(
+      <Table
+        caption="Orders"
+        rows={[{ id: 'a' }]}
+        rowKey={(r) => r.id}
+        columns={[
+          { key: 'id', header: 'No.', render: () => <a href="#a" {...(marked ? { 'data-row-link': true } : {})} onClick={(e) => { e.preventDefault(); opened(); }}>A-1</a> },
+          { key: 'total', header: 'Total', render: () => <span>100</span> },
+          { key: 'do', header: 'Do', render: () => <button type="button">Go</button> },
+        ]}
+      />,
+    ),
+  );
+  const box = host.querySelector('table')!.parentElement!;
+  return { box, total: host.querySelector('tbody span')!, link: host.querySelector('a')!, button: host.querySelector('button')! };
+};
+const scrollTo = (box: HTMLElement, x: number) =>
+  act(() => {
+    box.scrollLeft = x;
+    box.dispatchEvent(new Event('scroll'));
+  });
+const click = (el: Element, init: MouseEventInit = {}) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
+
+describe('a mounted table', () => {
+  it('measures itself, takes the keyboard under its caption and lets go on unmount', () => {
+    const { box } = mount();
+    expect(box.getAttribute('role')).toBe('region');
+    expect(box.getAttribute('tabindex')).toBe('0');
+    expect(document.getElementById(box.getAttribute('aria-labelledby')!)?.textContent).toBe('Orders');
+    act(() => root!.unmount());
+    root = null;
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('opens the row from any cell while the first column is held', () => {
+    const { box, total } = mount();
+    scrollTo(box, 2);
+    expect(box.dataset.pinned).toBe('true');
+    click(total);
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves links, buttons, modified clicks and selected text alone', () => {
+    const { box, total, link, button } = mount();
+    scrollTo(box, 2);
+    click(link);
+    expect(opened).toHaveBeenCalledTimes(1); // once, by the link itself
+    opened.mockClear();
+    click(button);
+    for (const key of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) click(total, { [key]: true });
+    click(total, { button: 1 });
+    vi.stubGlobal('getSelection', () => ({ toString: () => '100' }));
+    click(total);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('adds no click of its own at the start, or to a table without a row link', () => {
+    const start = mount();
+    click(start.total);
+    expect(opened).not.toHaveBeenCalled();
+    act(() => root!.unmount());
+    const plain = mount(false);
+    scrollTo(plain.box, 2);
+    click(plain.total);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('brings a link reached by keyboard fully into sight, and stays put for a pointer', () => {
+    const { link } = mount();
+    const moved = vi.fn();
+    link.scrollIntoView = moved;
+    let byKeyboard = false;
+    link.matches = (s: string) => s === ':focus-visible' && byKeyboard;
+    act(() => link.focus());
+    expect(moved).not.toHaveBeenCalled();
+    act(() => link.blur());
+    byKeyboard = true;
+    act(() => link.focus());
+    expect(moved).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+  });
+});

@@ -377,6 +377,42 @@ def test_an_outbox_of_another_tenant_is_never_enrolled():
     assert s.ledger.rows == {}
 
 
+def unnamed():
+    store = store_with()
+    store.service = ""
+    return store
+
+
+@pytest.mark.parametrize("sources", [
+    [store_with(), store_with(service="seshna.consent"), store_with()], [store_with(), unnamed()]])  # twice, no name
+def test_the_checks_of_a_tenant_are_enrolled_all_or_none(sources):  # partner side's review of #1023, F6
+    s, _, _ = _setup()
+    with pytest.raises(sc.ReconcileError):
+        oc.enrol(s, T1, sources, Gaps())
+    assert s.ledger.rows == {} and s._collectors == {}
+    oc.enrol(s, T1, sources[:1], Gaps())
+    assert set(s.tick()) == {WAIT, GAP}
+
+
+def test_a_ledger_that_fails_half_way_enrols_no_check_and_the_next_try_enrols_all(monkeypatch):
+    s, clock, alerts = _setup()
+    put, calls = s.ledger.enrol, []
+
+    def fails_once(key, at):
+        calls.append(key)
+        if len(calls) == 2:
+            raise OSError
+        put(key, at)
+    monkeypatch.setattr(s.ledger, "enrol", fails_once)
+    with pytest.raises(OSError):
+        oc.enrol(s, T1, [store_with()], Gaps())
+    assert s.tick() == {}, "no job runs"
+    clock.t += 2 * DAY
+    assert s.check_missed() == calls[:1], "what the ledger holds already is reported as missed, never forgotten"
+    oc.enrol(s, T1, [store_with()], Gaps())
+    assert set(s.tick()) == {WAIT, GAP}
+
+
 def test_a_reason_that_is_not_a_code_is_not_repeated():
     s, _, alerts = checks((T1, [Broken([{**ROW, "status": "dead", "reason": PAYLOAD}])]))
     s.tick()

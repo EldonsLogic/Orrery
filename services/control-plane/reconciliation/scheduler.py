@@ -70,7 +70,7 @@ import threading
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from time import monotonic
-from typing import Callable, Protocol
+from typing import Callable, Iterable, Protocol
 
 from .owners import person_ok
 from .reconcile import CLEAR, Approvals, Journal, JournalState, ReconcileError, _nonneg_int, read_state, run_job
@@ -291,17 +291,28 @@ class Scheduler:
     def enrol(self, tenant_id: str, account: str, module: str, collect: Collector,
               provider: str | None = None) -> None:
         """`provider` is what the collector calls; jobs that name the same one share `max_hung_tenants_per_provider`."""
-        key = (tenant_id, account, module)
-        if provider is not None and not _id_ok(provider):
-            raise ReconcileError("a provider must be a non-empty string")
-        if not all(_id_ok(x) for x in key) or not callable(collect):
-            raise ReconcileError("tenant, account and module must be non-empty strings, collector callable")
-        if key in self._collectors:
-            raise ReconcileError("job already enrolled")
-        self.ledger.enrol(key, self._now())
-        self._collectors[key] = collect  # only once the ledger holds the job, so `check_missed` always sees it
-        if provider is not None:
-            self._providers[key] = provider
+        self.enrol_all([(tenant_id, account, module, collect, provider)])
+
+    def enrol_all(self, jobs: Iterable[tuple[str, str, str, Collector, str | None]]) -> None:
+        """Enrol every job (the arguments of `enrol`) or none. If the ledger fails half way, no job runs; the rows it
+        holds by then stay and count as missed, until a next try enrols all."""
+        new: dict[tuple[str, str, str], tuple[Collector, str | None]] = {}
+        for tenant_id, account, module, collect, provider in jobs:
+            key = (tenant_id, account, module)
+            if provider is not None and not _id_ok(provider):
+                raise ReconcileError("a provider must be a non-empty string")
+            if not all(_id_ok(x) for x in key) or not callable(collect):
+                raise ReconcileError("tenant, account and module must be non-empty strings, collector callable")
+            if key in self._collectors or key in new:
+                raise ReconcileError("job already enrolled")
+            new[key] = (collect, provider)
+        now = self._now()
+        for key in new:
+            self.ledger.enrol(key, now)
+        for key, (collect, provider) in new.items():
+            self._collectors[key] = collect  # only once the ledger holds the job, so `check_missed` always sees it
+            if provider is not None:
+                self._providers[key] = provider
 
     def _last_attempt(self, key: tuple[str, str, str]) -> int | None:
         last = self.ledger.last_attempt(key)

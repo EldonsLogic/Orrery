@@ -35,14 +35,14 @@ class SequenceSource(Protocol):
 
 def enrol(scheduler: Scheduler, tenant_id: str, sources: Iterable[OutboxSource], events: SequenceSource,
           max_wait_seconds: int = MAX_WAIT_SECONDS) -> None:
+    """Every check of the tenant or none (`Scheduler.enrol_all`)."""
     sources = list(sources)
     _nonneg_int("max_wait_seconds", max_wait_seconds)
     if any(s.tenant_id != tenant_id for s in sources):
         raise ReconcileError("outbox of another tenant")
-    for source in sources:
-        scheduler.enrol(tenant_id, source.service, MODULE, waiting_check(source, max_wait_seconds),
-                        provider=source.service)
-    scheduler.enrol(tenant_id, EVENT_STORE, MODULE, sequence_check(events), provider=EVENT_STORE)
+    scheduler.enrol_all([
+        *((tenant_id, s.service, MODULE, waiting_check(s, max_wait_seconds), s.service) for s in sources),
+        (tenant_id, EVENT_STORE, MODULE, sequence_check(events), EVENT_STORE)])
 
 
 def _finding(ctx: RunContext, key: str, result: str, **figures: int) -> dict:

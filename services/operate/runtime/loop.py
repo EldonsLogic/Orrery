@@ -297,7 +297,7 @@ class AgentLoop:
             resp = self.tools.call(req)
             status = resp.status
         except ReportError as e:  # a coded refusal: class and retry come from the catalog, not the firewall
-            resp, status = ToolResponse(status="error", error={"code": e.code}), "error"
+            resp, status = ToolResponse(status="error", error={"code": e.code}, said=e.said), "error"
         except Exception as e:
             err = firewall_exception(e)
             self._span("tool", t0, "error", error_code=err["code"], **base)
@@ -336,7 +336,7 @@ class AgentLoop:
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
         told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
         if "said" in err:  # the person reads the reason itself, and the model gets it, so it need not guess one
-            told["said"] = err["said"]
+            told["said"] = resp.said if both_languages(resp.said) else err["said"]  # with names, for the person only
         yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"], **told})
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")

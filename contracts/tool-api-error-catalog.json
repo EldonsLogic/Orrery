@@ -478,8 +478,47 @@
       "params": {},
       "message_key": "errors.domain.report_branch_not_valid",
       "messages": {
-        "en": "This report cannot be shown for that branch. Choose one of the company's branches that fits the report, or ask for the report without a branch.",
-        "ar": "لا يمكن عرض هذا التقرير لذلك الفرع. اختر أحد فروع الشركة المناسبة للتقرير، أو اطلب التقرير من دون تحديد فرع."
+        "en": "No such branch is known. Check its name, or ask for the report without a branch.",
+        "ar": "لا يوجد فرع معروف بهذا الاسم. تحقق من اسمه، أو اطلب التقرير من دون تحديد فرع."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_branch_not_clear",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_branch_not_clear",
+      "messages": {
+        "en": "More than one branch fits that name. Say which one you mean.",
+        "ar": "أكثر من فرع يطابق هذا الاسم. حدد الفرع الذي تقصده."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_branch_fixed",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_branch_fixed",
+      "messages": {
+        "en": "This report was saved for one branch and always shows that one. For another branch, choose a report of the whole company and name the branch.",
+        "ar": "حُفظ هذا التقرير لفرع واحد ويعرضه دائمًا. لفرع آخر، اختر تقريرًا يشمل الشركة كلها واذكر اسم الفرع."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_branch_gone",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_branch_gone",
+      "messages": {
+        "en": "The branch this report was saved for is no longer in the company's setup. Choose a report of the whole company instead.",
+        "ar": "الفرع الذي حُفظ له هذا التقرير لم يعد ضمن إعداد الشركة. اختر بدلًا منه تقريرًا يشمل الشركة كلها."
       },
       "review": "unreviewed",
       "owner_action": "fix_input"

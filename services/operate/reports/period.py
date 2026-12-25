@@ -23,12 +23,13 @@ _COUNTING = {
     "en": {"month": "The month {period} covers everything recorded from {start} to {end}, company time.",
            "as_of": "The balance on {as_of} covers everything recorded up to {end}, company time.",
            "open": "This period is not over yet.",
-           "branch": "The figures cover the branch {branch} only; an invoice recorded without a branch is not in them.",
+           "branch": "The figures cover the branch {branch} only. Records without a branch, or of a branch that is no "
+                     "longer in the setup, count only in the figure for the whole company.",
            "rule": "A document counts at the time it was recorded, not by the date written on it."},
     "ar": {"month": "يشمل الشهر {period} كل ما سُجّل من {start} إلى {end} بتوقيت الشركة.",
            "as_of": "يشمل الرصيد في {as_of} كل ما سُجّل حتى {end} بتوقيت الشركة.",
            "open": "هذه الفترة لم تنته بعد.",
-           "branch": "تشمل الأرقام فرع {branch} فقط، ولا تدخل فيها أي فاتورة سُجّلت من دون فرع.",
+           "branch": "تشمل الأرقام فرع {branch} فقط. أما السجلات من دون فرع، أو لفرع لم يعد ضمن إعداد الشركة، فلا تُحتسب إلا في رقم الشركة كلها.",
            "rule": "يُحتسب المستند في وقت تسجيله، لا بالتاريخ المكتوب عليه."},
 }
 

@@ -17,7 +17,7 @@ TRY_AGAIN_AR = "مرة أخرى"  # shared stem of "يرجى المحاولة م
 
 
 def test_the_catalog_version_is_listed():
-    assert CAT["version"] == "0.7.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154), 0.6.0 two and 0.7.0 one (ADR-0168)
+    assert CAT["version"] == "0.7.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154), 0.6.0 two and 0.7.0 four (ADR-0168)
     assert "| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), " \
            "[schema](tool-api-error-catalog.schema.json) | 0.7.0 |" in README
 

@@ -528,7 +528,7 @@ class DiscoveryRuntime:
         try:
             state = world.decide(with_ticket(claims, ticket), body)
         except OwnerApprovalError as exc:
-            if exc.code == "OA-015":  # the gate refused, so the decision that was written does not count
+            if exc.code == "OA-015":  # the gate refused it, or nobody can say whether it counted
                 return 409, {"error": {"code": "no_effect", "message": self._both("decision_no_effect")}}
             return 409, {"error": {"code": exc.code}}
         finally:

@@ -365,7 +365,9 @@ def test_a_gate_that_refuses_after_the_decision_was_written_is_not_called_saved(
     one = judge("ae")
     monkeypatch.setattr(decide.BuildStateMachine, "approve_owner", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     r = one.approve()
+    words = json.loads((apphost.P.REPO / "services/discovery/owner_approval/labels.json").read_text(encoding="utf-8"))
     assert r.status == 409 and r.json["error"] == {"code": "no_effect", "message": {lang: W[lang]["decision_no_effect"] for lang in ("en", "ar")}}
+    assert all(W[lang]["decision_no_effect"] == words[lang]["oa.error.OA-015"] for lang in ("en", "ar"))  # one sentence, whoever says it
     assert one.next() != ["practice"] and one.call("GET", "/v1/discovery/draft").json.get("buildState") is None
 
 

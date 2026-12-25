@@ -10,18 +10,16 @@ add INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-abo
 add INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 4000 --connlimit-mask 0 -j REJECT --reject-with tcp-reset
 # A container may look up names there (port 53) and nothing else.
 add DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset
-# What the front door may send in one month: 150 GB, counted in the kernel from the number that demo-watch keeps on the disk. After that demo-watch
-# closes the site, and 15 KB a second still pass, enough to say so: 41 GB more in a month at most. A changed cap holds after a restart of the server.
+# What the front door may send in one month: 200,000 MB, counted in the kernel. demo-watch keeps the number on the disk and closes the site shortly
+# before. The month begins at 9:00 UTC on the 1st, after Google's own (Pacific time). A changed cap holds after a restart of the server.
 nft list quota inet demo sent >/dev/null 2>&1 || nft -f - <<RULES
 table inet demo {
-  quota sent { over 150000000000 bytes used $(sed -n "s/^$(date -u +%Y-%m) //p" /var/lib/demo/sent 2>/dev/null | grep . || echo 0) bytes }
+  quota sent { over 200000 mbytes used $(sed -n "s/^$(TZ=UTC+9 date +%Y-%m) //p" /var/lib/demo/sent 2>/dev/null | grep . || echo 0) bytes }
   chain out {
     type filter hook output priority 0; policy accept;
-    oifname != "lo" tcp sport { 80, 443 } quota name "sent" goto late
-  }
-  chain late {
-    limit rate 15 kbytes/second burst 200 kbytes accept
-    drop
+    oifname != "lo" tcp sport { 80, 443 } quota name "sent" drop
   }
 }
 RULES
+# And how fast, so that one minute without the count costs little. The try names another line than the server's own.
+tc qdisc replace dev "${1:-$(ip -o route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)}" root tbf rate 100mbit burst 256kb latency 400ms

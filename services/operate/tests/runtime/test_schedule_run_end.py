@@ -193,7 +193,7 @@ def test_what_calls_of_several_threads_cost_is_all_counted():
     event = {"type": "meter.ai_usage", "tenant_id": "t_1", "correlation_id": "run_1", "data": {"cost_micro_usd": 5}}
     port, sch = types.SimpleNamespace(events=[event]), types.SimpleNamespace(tenant_id="t_1", run_cap=CAP)
     meter = Meter(port, sch, "run_1", S._TickTime(lambda: 0, 0), 0, None)
-    threads = [Left(lambda: meter._attribute(0, True, True)) for _ in range(2)]
+    threads = [Left(lambda: meter._attribute(0, True)) for _ in range(2)]
     for t in threads:
         t.join(WAIT)
     assert [t.said for t in threads] == ["done"] * 2 and meter._cost == 10

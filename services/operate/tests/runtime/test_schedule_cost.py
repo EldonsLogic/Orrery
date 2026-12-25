@@ -5,12 +5,13 @@ import copy
 import pytest
 
 from runtime import schedule as S
-from runtime.model_call_fake import FakeModelCallPort
+from runtime.model_call_fake import FakeModelCallPort, ModelCallRefused
 from runtime.schedule_store import ScheduleStore
 from schedule_state import fails
 from schedule_worker import scheduler
 from test_schedule import DAY, OWNER, REQ, Clock, call, digest_agent, fake_port, make
 from test_schedule_kill import RICH
+from test_schedule_tell import OTHER
 
 CAP = RICH["run_cap"]
 UNREADABLE = ("failed", "platform_unavailable", "cost_unreadable")
@@ -122,10 +123,12 @@ def test_an_agent_without_a_model_needs_no_cost():
 
 # -- after a call whose cost never appeared: no second one ---------------------------------------------------------------
 class Feed:
-    """One feed for all runs, as a real one has it. An event is hidden while its place in the order is in `hidden`."""
+    """One feed for all runs, as a real one has it. An event is hidden while its place in the order is in `hidden`, or its
+    company in `silent`. `ways`: how the calls of a company end. For one in `tears` the feed breaks once after each call."""
 
     def __init__(self, store=None):
         self.all, self.hidden, self.down, self.sent, self.alerts = [], set(), False, 0, []
+        self.silent, self.ways, self.tears, self.torn, self.asked = set(), {}, set(), set(), []
         self.clock, self.audit, self.store = Clock(0), [], store or ScheduleStore.in_memory()
         self.s = self.worker()
         self.sch = self.s.create(OWNER, **RICH)
@@ -134,7 +137,7 @@ class Feed:
         return scheduler(self.store, self.clock, self.audit, port_factory=self.port, on_alert=lambda *a: self.alerts.append(a))
 
     def port(self, principal, budgets):
-        real, feed = fake_port(principal, budgets), self
+        real, feed, company = fake_port(principal, budgets), self, principal["tenant_id"]
 
         class Shared:
             layers = real.layers
@@ -142,22 +145,35 @@ class Feed:
 
             @property
             def events(self):
-                if feed.down:
+                if feed.down or company in feed.torn:
+                    feed.torn.discard(company)
                     raise OSError("the meter is down")
-                return [e for i, e in enumerate(feed.all) if i not in feed.hidden]
+                return [e for i, e in enumerate(feed.all) if i not in feed.hidden and e["tenant_id"] not in feed.silent]
 
             def complete(self, request):
                 feed.sent += 1
-                known = len(real.events)
+                feed.asked.append(company)
+                known, way = len(real.events), feed.ways.get(company, "answered")
                 try:
-                    return real.complete(request)
+                    if way == "refused for free":
+                        raise ModelCallRefused(None, "budget_refused", "exceeded")
+                    reply = real.complete(request)
                 finally:
                     feed.all += real.events[known:]
+                    feed.torn |= feed.tears & {company}
+                if way == "refused":                              # charged, and what the model wrote is withheld
+                    raise ModelCallRefused(None, "filter_blocked", "flagged", reservation_released=False)
+                if way == "broke off":
+                    raise ConnectionError("gone")
+                return reply
         return Shared()
 
     def day(self, n, agent=digest_agent):
+        return self.companies(n, agent)["t_acme"]
+
+    def companies(self, n, agent):
         self.clock.t = 1000 + n * DAY
-        return ends(self.s.tick(agent))[0]
+        return {r.tenant_id: ends([r])[0] for r in self.s.tick(agent)}
 
 
 OK = ("completed", "", "")
@@ -190,9 +206,67 @@ def test_a_person_can_start_it_again_and_that_costs_one_call_at_most():
     assert w.day(6) == OK and w.day(7) == OK and w.sent == 4
 
 
+def ask(ctx, key):
+    """A model call with a key of its own: the same key again gets the same answer."""
+    r = copy.deepcopy(REQ)
+    r.update(caller=ctx.caller(), call_id=f"{ctx.run_id}_{key}", idempotency_key=f"{ctx.run_id}:{key}", tools=[],
+             blocks=[{"content_id": "p_rules", "trust": "platform", "data_class": "C0"}], max_output_tokens=100,
+             min_output_tokens=50, thread_tainted=True)
+    return ctx.complete(r)
+
+
+def five_tries(ctx):
+    for n in range(5):
+        try:
+            ask(ctx, f"c{n}")
+        except (S.ScheduleRefused, ModelCallRefused):
+            pass
+    ctx.draft("customer_note.create", {"text": "follow up"})
+
+
+@pytest.mark.parametrize("way,feed", [("answered", "silent"), ("answered", "breaks"), ("refused", "silent"),
+                                      ("refused", "breaks"), ("broke off", "breaks")])
+def test_a_call_whose_cost_cannot_be_read_is_the_last_one_however_it_ended(way, feed):
+    """And the other company, whose costs can be read, goes on."""
+    w = Feed()
+    w.s.create(OTHER, **RICH)
+    w.ways, w.silent, w.tears = {"t_acme": way}, {"t_acme"}, {"t_acme"} if feed == "breaks" else set()
+    for n in range(3):
+        assert w.companies(n, five_tries) == {"t_acme": UNREADABLE, "t_beta": OK}
+    assert (w.asked.count("t_acme"), w.asked.count("t_beta")) == (1, 15)
+    assert w.alerts == [("cost_unreadable", "t_acme", w.sch.id)] and w.s.period_spent(OWNER, w.sch.id) == CAP
+    w.s.disable(OWNER, w.sch.id)
+    w.s.resume(OWNER, w.sch.id)
+    assert w.day(3, five_tries) == UNREADABLE and w.asked.count("t_acme") == 2, "one for each time a person starts it"
+
+
+@pytest.mark.parametrize("way,feed", [("refused", "breaks"), ("broke off", "breaks"), ("refused", "silent")])
+def test_a_run_that_the_refusal_of_that_call_ended_says_that_its_cost_cannot_be_read(way, feed):
+    w = Feed()
+    w.ways, w.silent, w.tears = {"t_acme": way}, {"t_acme"}, {"t_acme"} if feed == "breaks" else set()
+    assert w.day(0) == UNREADABLE and fails(w.s) == {}
+
+
+@pytest.mark.parametrize("way,silent", [("refused", False), ("refused for free", True), ("refused for free", False)])
+def test_a_refused_call_whose_cost_is_known_pauses_nothing(way, silent):
+    """The feed has what it cost, or the port says that nothing was charged."""
+    w = Feed()
+    w.ways, w.silent = {"t_acme": way}, {"t_acme"} if silent else set()
+    assert [w.day(n, five_tries) for n in range(3)] == [OK] * 3 and w.sent == 15 and w.alerts == []
+    assert w.s.period_spent(OWNER, w.sch.id) == sum(e["data"]["cost_micro_usd"] for e in w.all) < 3 * CAP
+
+
+def test_a_feed_that_breaks_after_a_call_that_cost_nothing_ends_the_run_and_pauses_nothing():
+    w = Feed()
+    w.ways, w.tears = {"t_acme": "refused for free"}, {"t_acme"}
+    assert [w.day(n, five_tries) for n in range(3)] == [UNREADABLE] * 3 and w.sent == 3 and w.alerts == []
+    w.ways, w.tears = {}, set()
+    assert w.day(3) == OK, "nobody has to start it"
+
+
 def twice(ctx):
-    for _ in range(2):
-        call(ctx)
+    for n in range(2):
+        ask(ctx, f"c{n}")
     ctx.draft("customer_note.create", {"text": "follow up"})
 
 
@@ -205,8 +279,8 @@ def test_the_cost_of_the_first_call_does_not_pass_for_that_of_the_second():
     assert w.day(2) == OK
 
 
-@pytest.mark.parametrize("port_too,sent,cost", [(False, 1, 1), (True, 0, 0)])
-def test_a_feed_that_breaks_during_a_call_starts_the_agent_again_when_it_is_back(port_too, sent, cost, monkeypatch):
+@pytest.mark.parametrize("port_too", [False, True])
+def test_a_feed_that_breaks_during_a_call_starts_the_agent_again_when_the_cost_is_there(port_too, monkeypatch):
     w, real = Feed(), FakeModelCallPort.complete
 
     def breaks(self, request):
@@ -215,13 +289,16 @@ def test_a_feed_that_breaks_during_a_call_starts_the_agent_again_when_it_is_back
             raise ConnectionError("gone")
         return real(self, request)
     monkeypatch.setattr(FakeModelCallPort, "complete", breaks)
-    assert w.day(0) == (("failed", "platform_unavailable", "") if port_too else UNREADABLE)
-    assert w.day(1) == UNREADABLE and w.sent == 1 and len(w.all) == sent
+    assert w.day(0) == w.day(1) == UNREADABLE and w.sent == 1 and len(w.all) == (0 if port_too else 1)
     assert w.s.period_spent(OWNER, w.sch.id) == CAP
     monkeypatch.setattr(FakeModelCallPort, "complete", real)
     w.down = False
-    assert w.day(2) == OK == w.day(3) and w.sent == 3, "nobody has to start it: what the first call cost is there"
-    assert len(w.alerts) == cost, "an alert when a call was made and its cost is owed"
+    if port_too:
+        assert w.day(2) == UNREADABLE and w.sent == 1, "nobody can say whether that call was charged"
+        w.s.disable(OWNER, w.sch.id)
+        w.s.resume(OWNER, w.sch.id)
+    assert w.day(3) == OK == w.day(4) and w.sent == 3, "else nobody has to start it: what the first call cost is there"
+    assert len(w.alerts) == 1
 
 
 def test_an_agent_that_waits_for_a_cost_may_work_without_a_model():
@@ -247,11 +324,7 @@ def test_the_same_request_again_owes_nothing_and_ends_no_run():
     w, got = Feed(), []
 
     def again(ctx):
-        r = copy.deepcopy(REQ)
-        r.update(caller=ctx.caller(), call_id=f"{ctx.run_id}_c1", idempotency_key=f"{ctx.run_id}:c1", tools=[],
-                 blocks=[{"content_id": "p_rules", "trust": "platform", "data_class": "C0"}], max_output_tokens=100,
-                 min_output_tokens=50, thread_tainted=True)
-        got.extend(ctx.complete(r)["replayed"] for _ in range(2))
+        got.extend(ask(ctx, "c1")["replayed"] for _ in range(2))
         ctx.draft("customer_note.create", {"text": "follow up"})
     assert w.day(0, again) == OK and got == [False, True] and len(w.all) == 1
     assert w.s.period_spent(OWNER, w.sch.id) == w.all[0]["data"]["cost_micro_usd"] < CAP

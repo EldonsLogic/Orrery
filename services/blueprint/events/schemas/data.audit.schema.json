@@ -497,6 +497,7 @@
             "run_off",
             "run_not_allowed",
             "run_not_in_country",
+            "run_cost_unknown",
             "paused_permission",
             "paused_budget",
             "paused_failures"

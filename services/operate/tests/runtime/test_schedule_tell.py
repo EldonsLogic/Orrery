@@ -175,6 +175,75 @@ def test_an_agent_that_may_not_run_is_told_as_that_once_until_it_runs_again(stat
     assert [k for k, _ in w.told] == [kind, "run_done", kind], "it is news again"
 
 
+class Meter:
+    """The model port of `World(port_factory=...)`. Its feed shows what a call cost, says nothing, or cannot be read."""
+    layers, feed = ("tenant", "run"), "shows"
+
+    def __init__(self):
+        self.all = []
+
+    def __call__(self, principal, budgets):
+        self.principal = principal
+        return self
+
+    @property
+    def events(self):
+        if self.feed == "down":
+            raise OSError("the meter is down")
+        return self.all if self.feed == "shows" else []
+
+    def complete(self, request):
+        self.all = [*self.all, {"type": "meter.ai_usage", "tenant_id": self.principal["tenant_id"],
+                                "correlation_id": self.principal["run_id"], "data": {"cost_micro_usd": 7}}]
+        return {"kind": "reply", "text": "x"}
+
+
+def test_an_agent_that_waits_for_a_cost_is_told_as_paused_once_for_each_time_it_is_started():
+    meter = Meter()
+    w = World(port_factory=meter)
+    sch, meter.feed = w.s.create(OWNER, **ROOM), "silent"
+    for day in range(3):
+        w.tick(quiet, 1000 + day * DAY)
+        assert w.told == [("run_cost_unknown", ["u_1"])], "the owner alone: only the owner can switch it off and on"
+    w.s.disable(OWNER, sch.id)
+    w.s.resume(OWNER, sch.id)
+    for day in range(3, 6):
+        w.tick(quiet, 1000 + day * DAY)
+    assert [k for k, _ in w.told] == ["run_cost_unknown"] * 2, "it made one more call, and is paused again"
+    meter.feed = "shows"
+    w.tick(quiet, 1000 + 6 * DAY)
+    meter.feed, meter.all = "silent", []
+    w.tick(quiet, 1000 + 7 * DAY)
+    assert [k for k, _ in w.told][2:] == ["run_done", "run_cost_unknown"], "it went on by itself, so it is news again"
+
+
+def test_an_agent_that_made_no_call_because_the_feed_is_down_is_not_told_as_paused():
+    meter = Meter()
+    w = World(port_factory=meter)
+    w.s.create(OWNER, **ROOM)
+    meter.feed = "down"
+    assert w.tick(quiet, 1000)[0].detail == "cost_unreadable"
+    assert w.told == [("run_failed", ["u_1"])], "it tries again by itself, and switching it off and on would not help"
+
+
+def test_a_pause_for_a_cost_whose_run_was_cut_off_is_told_by_the_next_one():
+    meter, store = Meter(), ScheduleStore.in_memory()
+    w = World(store, port_factory=meter)
+    _, meter.feed = w.s.create(OWNER, **ROOM), "silent"
+
+    def cut(ctx):
+        with pytest.raises(S.ScheduleRefused):
+            call(ctx)
+        w.s.announce_stop()
+        raise SystemExit
+    with pytest.raises(SystemExit):
+        w.tick(cut, 1000)
+    after = World(store, port_factory=meter)
+    for day in (1, 2):
+        after.tick(quiet, 1000 + day * DAY)
+    assert w.told == [] and [k for k, _ in after.told] == ["run_failed", "run_cost_unknown"] and len(meter.all) == 1
+
+
 def test_the_state_that_holds_now_is_the_one_that_is_told():
     w = World()
     sch = w.s.create(OWNER, **ROOM)

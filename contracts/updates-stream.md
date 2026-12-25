@@ -6,7 +6,7 @@ Owner: eldon
 
 The server-sent stream that tells the web client about new items on the board, inbox, HR and agents surfaces. Policy: [ADR-0097](../docs/decisions/ADR-0097-notifications-endpoint-authorization-and-tenancy.md) (Proposed). Consumer: `web/app/src/updates/` (switched on by `NEXT_PUBLIC_LIVE_UPDATES=1`). Producer: `services/operate/agui/updates.py` (OPR-027). Pinned to the code by `services/operate/tests/agui/test_updates_contract.py`.
 
-0.2.0 (additive, [ADR-0169](../docs/decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md), OPR-013): the surface `agents`, its ten kinds and the `refType` `agent`.
+0.2.0 (additive, [ADR-0169](../docs/decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md), OPR-013): the surface `agents`, its eleven kinds and the `refType` `agent`.
 
 ## 1. Request
 - `POST /v1/agent/updates`, same-origin, behind the gateway. Other methods: 405 with `Allow: POST`. The route answers 404 until it is switched on for the deployment.
@@ -25,7 +25,7 @@ The server-sent stream that tells the web client about new items on the board, i
 | `live.update` | `surface`, `change`, `refType`, `refId`, `cursor` |
 | `live.ping` | `cursor` |
 
-- `surface`: `board`, `inbox`, `hr`, `agents`. `kind`: `item_created`, `item_updated`, `item_removed`, `mention`, `approval_needed`, `run_done`, `run_drafts`, `run_failed`, `run_capped`, `run_off`, `run_not_allowed`, `run_not_in_country`, `paused_permission`, `paused_budget`, `paused_failures`. The kinds `run_*` and `paused_*` and the `refType` `agent` belong to the surface `agents` and to no other. `change`: `created`, `updated`, `removed`. `severity`: `info`, `attention`, `urgent` (token names; the client maps them to theme tokens). `refType`: `card`, `thread`, `task`, `leave_request`, `employee`, `expense`, `agent`.
+- `surface`: `board`, `inbox`, `hr`, `agents`. `kind`: `item_created`, `item_updated`, `item_removed`, `mention`, `approval_needed`, `run_done`, `run_drafts`, `run_failed`, `run_capped`, `run_off`, `run_not_allowed`, `run_not_in_country`, `run_cost_unknown`, `paused_permission`, `paused_budget`, `paused_failures`. The kinds `run_*` and `paused_*` and the `refType` `agent` belong to the surface `agents` and to no other. `change`: `created`, `updated`, `removed`. `severity`: `info`, `attention`, `urgent` (token names; the client maps them to theme tokens). `refType`: `card`, `thread`, `task`, `leave_request`, `employee`, `expense`, `agent`.
 - `titleKey` is `notifications.<surface>.<kind>`; `message` is that text in the request language. `params` keys are `name`, `count`, `label`: plain text of at most 200 characters, shown as text and never as HTML. The grant in force now decides which keys appear.
 - `refId` is `<prefix>_<id>` (prefix 1 to 8 lowercase letters). A `notification.new` and its `live.update` carry the same `cursor`.
 - `cursor` is opaque, sealed to tenant, user, surfaces and roles; the client stores and returns it unread. `live.ping` keeps the position moving when nothing new arrives.

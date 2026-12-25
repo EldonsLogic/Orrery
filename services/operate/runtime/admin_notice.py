@@ -18,7 +18,8 @@ from typing import Protocol
 log = logging.getLogger("schedule")
 PAUSES = {"owner_permission_lost": "paused_permission", "budget_exhausted": "paused_budget",
           "repeated_failures": "paused_failures"}                 # a pause: the owner and the admins are told
-STATES = frozenset({"run_off", "run_not_allowed", "run_not_in_country"})       # it may not run, told once while it lasts
+COST_UNKNOWN = "run_cost_unknown"       # it makes no model call until a cost is known or its owner starts it again
+STATES = frozenset({"run_off", "run_not_allowed", "run_not_in_country", COST_UNKNOWN})   # told once while it lasts
 RUN_ENDS = frozenset({"run_done", "run_drafts", "run_failed", "run_capped"}) | STATES    # how a run ended: only the owner
 MESSAGE_KEY = "notifications.agents.{kind}"
 MAX_RECIPIENTS = 100

@@ -21,7 +21,8 @@ tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
 at the full hold when the cost cannot be attributed. While that cost cannot be read, no model is called and an agent that
-needs one does not run; after a call whose cost never appeared, not before it does or a person starts the agent (Q-599).
+needs one does not run; after a call whose cost cannot be read, however it ended, not before that cost is there or a
+person starts the agent (Q-599).
 Any error fails closed. Every change, refusal and run is audited.
 State: everything that must outlive a run is in the store (`schedule_store`), which several workers may share. A slot is
 claimed, its cap held and its run opened in one transaction, so it runs once; a run that nobody settled in time costs its
@@ -44,7 +45,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
 from . import authority as A
-from .admin_notice import AgentNotice, NoTenantAdmins, notice_for
+from .admin_notice import COST_UNKNOWN, AgentNotice, NoTenantAdmins, notice_for
 from .allowlist import resolve_allowlist
 from .kill_switch import RunGate
 from .model_call_fake import DATA_CLASSES, REF_TRUST, ModelCallRefused, content_hash
@@ -291,7 +292,7 @@ class _Meter:
     def complete(self, request: dict) -> dict:
         request = _mask_blocks(_plain(dict(request, thread_tainted=True)))   # unreadable: the agent's own failure
         self.check_step()                                         # after it: reading the request may take long (D-6)
-        before, charged, answered = self._seen(), True, False
+        before, charged = self._seen(), None                      # None: the call broke off, and nobody can say
         self.blind = self.blind or before is None or self._still_owed()      # then no call goes out
         self._refuse_if_blind()
         with self._door:
@@ -299,8 +300,7 @@ class _Meter:
             self.calls += 1
             self._out += 1
         try:
-            reply = copy.deepcopy(self._port.complete(request))
-            answered = True                                       # an answer given before is not charged again (model-call 2.1)
+            reply = copy.deepcopy(self._port.complete(request))   # one given before is not charged again (model-call 2.1)
             charged = not (isinstance(reply, dict) and reply.get("replayed") is True)
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
@@ -309,7 +309,7 @@ class _Meter:
         except Exception as exc:                                  # the port failed, not the schedule
             raise self.refuse("platform_unavailable") from exc
         finally:
-            self._attribute(before, charged, answered)
+            self._attribute(before, charged)
             with self._door:
                 self._out -= 1                                    # only now: its cost is booked
         self.check_step()                                         # stopped during the call: the reply is not handed over
@@ -361,21 +361,22 @@ class _Meter:
             log.error("schedule %s: a cost that is still owed could not be looked for", self._sch.id)
         return self.owed is not None
 
-    def _attribute(self, before, charged: bool, answered: bool) -> None:
+    def _attribute(self, before, charged: bool | None) -> None:
         """Only events that are new since the call began, with an int cost >= 0. A cost that is not known settles at the
-        full hold (F1, F6). When the feed has no good cost for an answer, that cost cannot be read: the run gets no answer
-        and no further step. A port that failed says nothing about the feed."""
+        full hold (F1, F6). The cost can be read when the feed can, and it has what the port charged. Else this was the
+        last step of the run, however the call ended: with an answer, refused or broken off. Unless the port says that
+        nothing was charged, it was also the last call of this agent (see `_still_owed`)."""
         try:
             (new, costs), broken = self._usage(self._run_id, before), False
         except Exception:
             new, costs, broken = [], [], True
         good = [c for c in costs if _int(c, 0, MAX_CAP)]
-        owes = len(good) < len(costs) or charged and answered and not costs
+        owes = len(good) < len(costs) or charged and not costs or broken and charged is not False
         with self._door:                                          # calls of several threads may end at once
             self.cost += sum(good)
             self._read += len(good)
-            self.unattributed = self.unattributed or broken or owes or charged and not costs
-            self.blind = self.blind or owes
+            self.unattributed = self.unattributed or broken or owes or charged is None and not costs
+            self.blind = self.blind or broken or owes
             if owes:
                 self._unread += 1
                 self.owed = self._run_id, self._read + self._unread
@@ -831,6 +832,8 @@ class Scheduler:
             reason = MAY_NOT.get((rec.code, rec.detail), reason)
         try:
             with self._tx() as db:
+                if (rec.code, rec.detail) == NO_COST and db.owed(db.get(rec.tenant_id, rec.schedule_id).sch) is not None:
+                    reason = COST_UNKNOWN                         # else the feed is down, and it tries again by itself
                 self._tell_end(db, rec.tenant_id, rec.schedule_id, rec.run_id, reason, drafts, rec.outcome != "refused")
         except Exception as exc:                                  # what `_settle` queued is sent instead
             log.error("run %s: how it ended was not queued: %s", rec.run_id, type(exc).__name__)
@@ -1315,7 +1318,7 @@ class Scheduler:
                 code, detail = gate.stop
             elif meter is not None and meter.over is not None:    # the same for a wrong time
                 code, detail = meter.over, interrupted
-            elif meter is not None and meter.blind and code in SELF_CAUSED:      # and for a run that had to end
+            elif meter is not None and meter.blind and code in SELF_CAUSED | {"port_refused", "platform_unavailable"}:
                 code, detail = NO_COST
             cost = meter.settled() if meter is not None else 0
             try:

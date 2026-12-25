@@ -7,7 +7,7 @@ export const SURFACES = ['board', 'inbox', 'hr', 'agents'] as const;
 const ITEM_KINDS = ['item_created', 'item_updated', 'item_removed', 'mention', 'approval_needed'] as const;
 const AGENT_KINDS = [
   'run_done', 'run_drafts', 'run_failed', 'run_capped', 'run_off', 'run_not_allowed', 'run_not_in_country',
-  'paused_permission', 'paused_budget', 'paused_failures',
+  'run_cost_unknown', 'paused_permission', 'paused_budget', 'paused_failures',
 ] as const;
 type Kind = (typeof ITEM_KINDS)[number] | (typeof AGENT_KINDS)[number];
 /** Each surface has its own kinds. */

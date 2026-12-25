@@ -451,14 +451,16 @@ def test_a_visitor_waits_behind_one_company_that_is_made_ahead_at_most(make, mon
 
 
 def test_a_company_reads_each_document_against_its_schema_once(jobs, monkeypatch):
-    """The plan was read by the decision. Here come the plan as the practice system takes it, and what the compiler made of both."""
+    """The plan was read by the decision. Here come the plan as the practice system takes it, and what the compiler made of both. The parts
+    of the library are the same for everyone, so an earlier company may have read them."""
     b, ahead = jobs
     read, real = [], accepted.errors
     monkeypatch.setattr(accepted, "errors", lambda schema, document, check: real(schema, document, lambda d: (read.append(schema), check(d))[1]))
     ahead()
+    read[:] = [schema for schema in read if schema != "component-manifest"]
     assert read == ["compiled-artifact", "blueprint", "compiled-artifact"]
     space = b.app.spaces.get(sid(b))
-    decide._valid(space.approved_plan())
+    decide.plan_errors(space.approved_plan())
     assert read[3:] == ["blueprint"]  # a decision reads the plan itself, whatever is known of it
 
 

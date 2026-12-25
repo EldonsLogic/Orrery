@@ -15,7 +15,7 @@ const LISTS = ['sections', 'confirmations', 'decisions', 'blockers', 'history'] 
 const reviewShape = (v: unknown): v is ReviewModel => {
   if (typeof v !== 'object' || v === null) return false;
   const o = v as Record<string, unknown>;
-  return LISTS.every((k) => Array.isArray(o[k])) && (o.sections as { id?: unknown }[]).every((s) => SECTIONS.includes(s?.id as string));
+  return LISTS.every((k) => Array.isArray(o[k])) && (o.samples === undefined || Array.isArray(o.samples)) && (o.sections as { id?: unknown }[]).every((s) => SECTIONS.includes(s?.id as string));
 };
 
 export async function fetchReview(live: LiveServices, signal?: AbortSignal): Promise<LiveReview> {

@@ -51,3 +51,11 @@ WEB-062: F1, F3, F8, F9, F18, F19 and F23 are not page changes of this branch.
 - Home stops reading when it is left; a reading through the question port has its whole limit for each try.
 - A busy answer after a lost one no longer says nothing was deleted (`demo.restart.busyAfterLost`).
 - `main` came in with #1067. The export page follows `main`: the "coming later" and "files are for Qatar and Egypt" words are gone, with their two test lines.
+
+## The third review of #1083, and the mark of a sample part (claude-opus-5-6)
+- The approval page writes "(sample)", in Arabic "(تجريبي)", behind every part of the plan that is only a sample, e-invoicing for Saudi Arabia among them; also where a part stands under "What is not covered".
+- `services/studio/sample_parts.py` holds the rule: a part is a sample unless its manifest stands in `services/blueprint/library`. The demo host adds the ids to its own answer (`samples`, `review.py` `for_screen`). The product's review has no such list, so its page marks nothing. No file in `contracts/` changes.
+- The build list of the practice company ("Parts switched on") gets the same mark and the same message with #1069. Its `build_plan` has the rule written out; the merge of the two replaces that with `sample_parts`.
+- The review's Low points: the two imports of `onlineWords.test.tsx` stand above the `vitest` line, as in #1068; the list of the salary files says "Previews from approved payroll runs. No file is made yet." in both languages.
+- Checks: `test_sample_parts`, `test_apphost`, `_try`, `_decide`; the web folders `components/approval`, `approval`, `components/shell` and `components/payroll`; types and ESLint. The same tests on a copy with #1069 and #1091 merged in. Nine rules broken once each on that copy, a named test red each time.
+- A browser and a native Arabic reader: not checked.

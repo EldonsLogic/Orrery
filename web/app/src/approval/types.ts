@@ -45,6 +45,8 @@ export type ReviewModel = {
   sections: ReadonlyArray<Section>; confirmations: ReadonlyArray<LabelRef>; decisions: ReadonlyArray<DecisionOption>;
   /** The company's currency, for the limits in the plan; from the host's code, absent when it does not know one. */
   currency?: string | null;
+  /** The ids of the plan's parts that are only samples; the demo host names them, the product has none (WEB-062). */
+  samples?: ReadonlyArray<string>;
   canDecide: boolean; blockers: ReadonlyArray<{ key: string; labelKey: string }>; noteLimit: number;
   stepUpNoticeKey: string; evidenceNoticeKey: string; commitNoticeKey: string;
   /** WEB-052: set when the Blueprint build state refused going live (BPL-074, BS-018); `items` are validated identifiers, never content. */

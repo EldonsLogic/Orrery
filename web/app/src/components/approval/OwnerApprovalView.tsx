@@ -69,6 +69,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
   const to = useTranslations('planOrigins');
+  const tb = useTranslations('practice.build');
   const say = (key: string, values?: Record<string, string | number>) => {
     const p = messagePath(key);
     return t.has(p) ? t(p, values) : t('ui.unknownLabel');
@@ -172,6 +173,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   const KIND: Record<string, string> = { entity: 'entity', approverRole: 'role', escalateToRole: 'role', roles: 'role', values: 'location' };
   const plain = (key: string, v: string) => (KIND[key] ? labelOf(KIND[key], v) : ours(`value.${key}`, v)) || v;
   const itemName = (it: { kind: string; id: string; labels: Loc }) => loc(it.labels) || (it.kind === 'component' ? ours('module', it.id) : '');
+  /** Behind a part that is only a sample: the same mark as in the build list of the practice company. */
+  const sample = (kind: string, id: string) => (kind === 'component' && view.samples?.includes(id) ? ` ${tb('sample')}` : '');
   // the id is shown only where the name alone does not tell which item it is
   const needsId = (it: { kind: string; id: string; labels: Loc }) => {
     const name = itemName(it);
@@ -223,6 +226,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
     <>
       {itemName(it) ? <bdi className={styles.name}>{itemName(it)}</bdi> : null}
       {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
+      {sample(it.kind, it.id)}
     </>
   );
   const notListed = (s: SummarySection) => <p className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
@@ -335,7 +339,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   const inWords = (kind: string, ref: string) => {
     const it = planItems.find((x) => x.kind === kind && x.id === ref);
     const own = it ? itemName(it) : kind === 'component' ? ours('module', ref) : '';
-    return own ? `${say(`oa.gap.kind.${kind}`)}: ${isolate(own)}` : say(`oa.gap.kind.${kind}`);
+    return (own ? `${say(`oa.gap.kind.${kind}`)}: ${isolate(own)}` : say(`oa.gap.kind.${kind}`)) + sample(kind, ref);
   };
   const gapKind = (g: GapsSection['items'][number]) => g.kindKey.slice('oa.gap.kind.'.length);
   const gapRow = ([g, ...same]: GapLine) => {

@@ -58,6 +58,7 @@ describe('fetchReview', () => {
     ['an unknown status', answer({ status: 'approved' })],
     ['a view without its parts', answer({ status: 'review', view: { sections: [] } })],
     ['an unknown section', answer({ status: 'review', view: { ...fixtureReview, sections: [{ id: 'other' }] } })],
+    ['sample parts that are no list', answer({ status: 'review', view: { ...fixtureReview, samples: 'compliance.zatca_sa' } })],
     ['a network error', vi.fn(async () => Promise.reject(new Error('down')))],
   ])('is an error on %s', async (_, fetch) => {
     vi.stubGlobal('fetch', fetch);

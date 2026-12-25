@@ -8,7 +8,7 @@ import time
 import evstream  # noqa: F401  on the path via conftest; a missing package fails, never skips
 import pytest
 
-from counter_store_contract import Bench, CounterStoreContract
+from counter_store_contract import Bench, CounterStoreContract, in_a_fork
 from counter_store_fake import MemoryCounterStore, Serving
 from runtime import DEFAULT_RULES, RateLimited, RateLimitedTools, RateLimiter, RateRule, ToolRequest
 from runtime import sharedlimit
@@ -616,6 +616,30 @@ def test_a_call_after_close_does_not_start_the_timer():
     lim.close()
     lim.admit("turn", "t_a", "u_1")  # its share, and a hit it would owe
     assert lim._timer is None and store.inner.calls == []
+
+
+@pytest.mark.parametrize("held", ["slots", "lock", "timer"])
+def test_a_forked_process_does_not_wait_for_threads_it_does_not_have(held):
+    """A server that builds its limiter and then forks its workers: each gets a copy of what is in use at that moment."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 8),))
+    if held == "slots":
+        tenant = lim._key(lim.rules[0], "t_a", "u_1").split(".")[0]
+        assert all(lim._slots.take(tenant, 1.0) for _ in range(TENANT_WORKERS))
+    elif held == "lock":
+        lim._lock.acquire()
+    else:
+        store.mode = down
+        lim.admit("turn", "t_a", "u_1")  # a timer for the hand-over waits, in a thread of this process
+
+    def child():
+        lim.sync_every_s = 0.05
+        lim.admit("turn", "t_a", "u_1")
+        if held != "timer":
+            return len(store.inner.calls) == 1
+        store.mode = None
+        time.sleep(1.0)
+        return not lim._owing
+    assert in_a_fork(child)
 
 
 # ---- before, during and after an outage --------------------------------------------------------------------------

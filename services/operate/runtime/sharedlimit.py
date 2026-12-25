@@ -15,9 +15,11 @@ import hmac
 import json
 import logging
 import math
+import os
 import secrets
 import threading
 import time
+import weakref
 from concurrent.futures import Future
 from dataclasses import dataclass
 from itertools import groupby
@@ -110,11 +112,29 @@ class _Answer:
     busy: bool = False                # there was no slot to ask with
 
 
+_COPIED = weakref.WeakSet()  # the limiters and their slots: what `_after_fork` starts again
+
+
+def _after_fork() -> None:
+    """A forked process gets the locks, slots and timers as they were at that moment, but not the threads that would give
+    them back. So it starts them again. The counts stay as they are: on the strict side."""
+    for one in list(_COPIED):
+        one._start()
+
+
+if hasattr(os, "register_at_fork"):  # a system without `fork` does not have it
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 class _Slots:
     """`STORE_WORKERS` store calls at once, at most `TENANT_WORKERS` of them for one tenant. A free slot goes to the
     waiting tenant that was served longest ago, so no number of busy tenants can keep another one out."""
 
     def __init__(self):
+        self._start()
+        _COPIED.add(self)
+
+    def _start(self) -> None:
         self._changed, self._turn = threading.Condition(), 0
         self._used: dict = {}      # tenant digest -> calls in flight
         self._waiting: dict = {}   # tenant digest -> calls that wait, in the order the tenants came
@@ -183,10 +203,14 @@ class SharedRateLimiter(RateLimiter):
         self._to_tidy: list = []           # the keys the sweep has still to look at
         self._whole_since = -math.inf      # this server's clock when the store's memory began, as last told
         self._logged = -math.inf
-        self._timer, self._closed = None, False
-        self._slots = _Slots()
+        self._closed, self._slots = False, _Slots()
         self._answered = -math.inf         # when the store last answered in time (`time.monotonic`, as all waiting)
         self._faults, self._rest_until = 0, 0.0  # calls in a row without an answer; no call before this time
+        self._start()
+        _COPIED.add(self)
+
+    def _start(self) -> None:
+        self._lock, self._timer = threading.Lock(), None
 
     def _key(self, rule, tenant_id: str, user_id: str) -> str:
         """`<tenant digest>.<counter digest>`: every key of one call starts with the same tenant digest, so a store

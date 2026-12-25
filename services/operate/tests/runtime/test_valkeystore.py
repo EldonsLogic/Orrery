@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from counter_store_contract import Bench, CounterStoreContract, key
+from counter_store_contract import Bench, CounterStoreContract, in_a_fork, key
 from runtime import RateLimited, RateRule, valkeystore
 from runtime.sharedlimit import TENANT_WORKERS, Owed, SharedRateLimiter, StoreFault, Window
 from runtime.valkeystore import PROBE, SCRIPT, ValkeyCounterStore, ValkeySettings
@@ -163,6 +163,18 @@ def test_a_connection_without_work_for_a_minute_is_replaced(stub, monkeypatch):
         store.take(one(), "a", (), WAIT)
         assert server.connections == expected
     assert made[0]._sock is None and made[1]._sock is not None
+
+
+def test_a_forked_process_has_free_slots_and_its_own_connection(stub):
+    server, w = stub(answer=GOOD), one()
+    store, tenant = ValkeyCounterStore(settings(server.server_address[1])), w[0].key.split(".")[0]
+    store.take(w, "a", (), 1.0)
+    assert all(store._slots.take(tenant, 1.0) for _ in range(TENANT_WORKERS))  # calls that are out at that moment
+    assert in_a_fork(lambda: store.take(w, "b", (), 1.0).recorded)
+    assert server.connections == 2
+    [store._slots.give(tenant) for _ in range(TENANT_WORKERS)]
+    store.take(w, "c", (), 1.0)
+    assert server.connections == 2  # the first process still has the one it opened
 
 
 def test_nobody_there():

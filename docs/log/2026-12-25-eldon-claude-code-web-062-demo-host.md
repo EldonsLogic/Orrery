@@ -61,12 +61,14 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 - Ten judges at once on an Intel Xeon 6975P-C, 4 cores, not the host: worst first look 15.2 seconds without and 16.1 with the speed limit, worst approval of the plan 5.7 and 5.5.
 - **From the partner's side, as the coordinator passed it on:** five points to see before the demo goes online. C11 of the runbook has one line with a check for each.
 
-## Ten judges at once, with #1093 (run 51809959676, AMD EPYC 7763)
+## Ten judges at once, with #1093 (runs 51809959676 and 51813538064, AMD EPYC 7763)
 - The failed load runs above had no #1093, the change that makes ten judges at once possible. With its head 0692f7f51 merged into the try branch only, ten judges ran twelve times through the front door, its limits and its firewall. All ten came to the end each time.
 - 4 cores for the server and the judges together: worst first look 13.2, 15.0 and 15.1 seconds from one address, 13.9, 14.3 and 14.0 from ten; worst approval of the plan 4.4, 4.2 and 4.2, then 5.0, 5.6 and 5.3.
 - One core for the whole server, the judges on the three others: first look 11.8, 10.7 and 10.3 from one address, 12.5, 13.8 and 12.9 from ten; approval 3.6, 3.5 and 4.0, then 4.5, 4.2 and 4.2. The container held 226 MB at most.
+- Run 51813538064 repeated all twelve on two more machines with that processor, now with the `nginx.conf` of the second review. 4 cores: first look 14.3 to 17.4 seconds on one and 11.8 to 13.3 on the other, approval 4.4 to 5.9 and 3.5 to 5.0. One core: 12.0 to 13.8 and 9.6 to 11.9, approval 2.9 to 4.7 and 3.0 to 4.3. All ten at the end each time; nginx held 19 MB at the end.
+- So 36 runs on three machines, and none failed. Four of the 18 with 4 cores took longer than the 15 seconds that C4 wants; none with one core did.
 - Without #1093 on the same processor (run 51806186598): 31.2 and 31.5 seconds, 13.8 and 14.0, nobody at the end.
-- Two more jobs of that run landed on an Intel Xeon 6973P-C and a 6975P-C and ended at once; they do not count.
+- Three more jobs landed on an Intel Xeon 6973P-C, a 6975P-C and an AMD EPYC 9V74 and ended at once; they do not count.
 - `t2d-standard-1` has a core of the same generation and clock. It looks fast enough, with little room; C4 on the real server decides.
 
 ## The second review (at f697c7b7a: PASS, five Low) and what came of it

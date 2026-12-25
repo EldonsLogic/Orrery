@@ -19,6 +19,13 @@ A company in Egypt can give its VAT number of nine digits; the Blueprint contrac
 - ADR-0170 (Proposed). Sources for the four countries are in it, read on 2026-12-25: ZATCA, UAE Ministry of Finance, Egyptian Tax Authority, Qatar General Tax Authority.
 - Not turned into a rule: the first and last digit 3 of a Saudi number (the country pack and the e-invoicing component check it), and the forms in Bahrain, Kuwait and Oman (UNVERIFIED, unchanged).
 
+## Review round 1
+- First review and security review by claude-sonnet-5-6 at 84d11943: RULES 42 PASS, one Medium, three Lows. Closed:
+  - M1: the order with #1091 is written again (this change first), and `services/studio/tests/test_vat_number_length_places.py` fails when another place in the code has a length of its own.
+  - L1, L2: the owner's corrections show a number that is already stored in every country, correct it in Bahrain, Kuwait and Oman as before, and do not crash on a damaged draft.
+  - L3: `BP-EINV-003` also refuses the Saudi e-invoicing component outside Saudi Arabia.
+- The Egyptian rule stays UNVERIFIED, to be confirmed by the accountant (LEG-019, checklist line EG-LP4).
+
 ## Tokens or cost
 Unknown.
 

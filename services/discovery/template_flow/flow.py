@@ -141,7 +141,7 @@ class TemplateFlow:
                 raise FlowError(STALE, "correction was written against another version of the draft")
             segs = pathing.parse_pointer(ed["pointer"])
             spec = next((for_draft(f, work) for f in self._registry if pathing.match(f["segs"], segs)), None)
-            if spec is None:
+            if spec is None or not spec.get("editable", True):
                 raise FlowError(PATH_NOT_EDITABLE, "this item cannot be corrected here", ed["pointer"])
             parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")))
             new = values.normalise(ed["value"], spec)

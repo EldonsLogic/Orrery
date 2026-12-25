@@ -9,6 +9,7 @@ from test_example import full_ctx
 from validator import validate
 
 NINE, FIFTEEN = "999001999", "399999000199993"
+SAUDI = "compliance.zatca_sa"
 
 
 def company(country, number, mode="none"):
@@ -19,6 +20,10 @@ def company(country, number, mode="none"):
     bp["company"]["locale"]["holidays"]["calendarRef"]["id"] = f"{code}.holidays"
     bp["compliance"]["eInvoicing"] = {"mode": mode}
     bp["company"]["vatNumber"] = number
+    if country != "SA":  # its component travels with it, as in the template
+        bp["components"] = [c for c in bp["components"] if c["id"] != SAUDI]
+        for entity in bp["entities"]:
+            entity["components"] = [c for c in entity.get("components", []) if c["component"] != SAUDI]
     return bp
 
 
@@ -44,6 +49,20 @@ def test_an_egyptian_number_never_reaches_saudi_e_invoicing(mode):
     half["compliance"]["country"] = "SA"
     assert ("BP-CTRY-001", "/compliance/country") in findings(half)
     assert findings(company("EG", NINE, "eg_e_invoice")) == set()
+
+
+@pytest.mark.parametrize("mode", ["none", "eg_e_invoice"])
+def test_a_plan_outside_saudi_arabia_binds_no_saudi_component(mode):
+    listed = company("EG", NINE, mode)
+    listed["components"].append(next(c for c in load_example()["components"] if c["id"] == SAUDI))
+    at = f"/components/{len(listed['components']) - 1}/id"
+    assert findings(listed) == {("BP-EINV-003", at)}
+    chosen = company("EG", NINE, mode)
+    chosen["compliance"]["eInvoicing"]["componentId"] = SAUDI
+    assert ("BP-EINV-003", "/compliance/eInvoicing/componentId") in findings(chosen)
+    extended = company("EG", NINE, mode)  # named by an entity only: a component that is not in the list is refused already
+    extended["entities"][0]["components"].append({"component": SAUDI, "mode": "extends"})
+    assert findings(extended)
 
 
 @pytest.mark.parametrize("country", ["SA", "AE", "EG", "QA"])

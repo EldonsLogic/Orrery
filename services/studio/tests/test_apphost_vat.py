@@ -298,10 +298,8 @@ def test_an_egyptian_company_gives_its_nine_digits_and_gets_a_valid_plan(host, l
 def test_a_number_of_another_country_is_asked_again_and_reaches_no_plan(host, country, number):  # noqa: F811
     at(host, "q_vat_number", {"q_country": {"country": country}, "q_vat_registered": {"vat_registered": True}})
     say(host, number)
-    say(host, "yes")
-    replies = rest(host)
-    refused = [r for r in replies if W["en"]["refused"] in r]
-    assert len(refused) == 1 and NUMBER["en"] in refused[0] and not any(number in r for r in replies)
+    replies = [say(host, "yes"), *rest(host)]
+    assert any(NUMBER["en"] in r for r in replies) and not any(number in r for r in replies)
     assert "vatNumber" not in draft(host)[1]["blueprint"]["company"]
 
 

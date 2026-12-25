@@ -124,7 +124,8 @@ class _Late:
         return self.target.verify(*args)
 
 
-def _valid(content) -> list:
+def plan_errors(content) -> list:
+    """The codes of the rules that the plan breaks. The gate refuses a plan with any of them."""
     return [i.code for i in validate(content).errors]
 
 
@@ -138,7 +139,7 @@ class Approvals:
         quote = planned_quote(blueprint, gap, now)
         late = _Late()
         self.machine = BuildStateMachine(
-            identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=_valid, reviews=_Refuse(),
+            identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=plan_errors, reviews=_Refuse(),
             simulations=_Refuse(), signoffs=SignOffLedger({"demo": secrets.token_bytes(32)}, "demo"), engine=_Refuse(),
             clock=clock, owner_approvals=late, integrity_keys={"demo": secrets.token_bytes(32)})
         self.flow = OwnerApproval(

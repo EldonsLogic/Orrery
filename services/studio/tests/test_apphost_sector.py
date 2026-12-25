@@ -512,6 +512,7 @@ def test_a_plan_from_before_is_the_same_plan_and_says_that_nobody_was_asked(host
     assert "What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
     say(host, "wholesale")
     say(host, "usual settings")
+    say(host, W["en"]["no_number_reply"])  # Saudi Arabia, registered and no number: asked for before the plan is made
     assert draft(host)[1]["notCovered"] is None
 
 

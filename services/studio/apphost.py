@@ -39,6 +39,7 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
+from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
 from interview.free_text import REGISTRATION, hide_registration  # noqa: E402
@@ -50,12 +51,16 @@ from .decide import Approvals, StepUp, precheck, request_digest, with_ticket  # 
 from .digests import content_digest, worked_out_anew  # noqa: E402
 from .demo_identity import DemoIdentity, IdentityError  # noqa: E402
 from .demo_reports import DemoReports  # noqa: E402
-from . import currency, sector  # noqa: E402
+from . import currency, decide, sector  # noqa: E402
+from .letters import name_for  # noqa: E402
+from .naming import name_in  # noqa: E402
 from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import SHORT, Talk, _sentence, _show, about_vat, again, not_registered, propose_not_registered, split_own  # noqa: E402
+from .talk import (NAMES, SHORT, Talk, _plain_words, _sentence, _show, about_vat, again, names_vat_number, no_number, not_registered,  # noqa: E402
+                   propose_not_registered, split_own)
 from .try_plan import read_amount, try_order  # noqa: E402
 
+_VAT_NUMBER = re.compile(r"(?<!\d)\d{15}(?!\d)")
 _LIST = re.compile(r"\d{1,2}(?:(?: ?, ?| (?:and|&|و) ?)\d{1,2}){2,}")  # "1,2 and 3"
 log = logging.getLogger("studio.apphost")
 DEFAULT_PORT = 8766
@@ -72,16 +77,18 @@ class SessionExpired(Exception):
 
 
 class NamePort:
-    """Stands in for the extraction model: it only splits the company name "English / Arabic". Every other value is
-    left to the deterministic parser. Synthetic demo only."""
+    """Stands in for the extraction model: it only finds the company name (`naming`) and splits "English / Arabic", in either order.
+    Every other value is left to the deterministic parser. Synthetic demo only."""
 
     def extract(self, request: dict):
         text = request.get("untrusted_text", "")
         if request.get("question", {}).get("id") != "q_company_name" or sector.greeting(text):
             return None
-        parts = [x.strip() for x in text.split("/", 1)]
-        en, ar = (parts[0], parts[-1]) if len(parts) == 2 else (text.strip(), text.strip())
-        return {"values": {"name_en": en, "name_ar": ar}, "confidence": 1.0}
+        if (name := name_in(text)) is None:
+            return None
+        parts = [x.strip() for x in name.split("/", 1)]
+        given = {"en": parts[0], "ar": parts[-1]}
+        return {"values": {"name_en": name_for(given, "en"), "name_ar": name_for(given, "ar")}, "confidence": 1.0}
 
 
 class DiscoveryRuntime:
@@ -183,8 +190,13 @@ class DiscoveryRuntime:
                 self.interviewer.advance(session)
                 if "q_vat_registered" not in self.lists.open(session):
                     parts.append(words["vat_no"])
+            elif not waiting and self._back_to_number(session, asked, ctx.user_text):
+                if self.talk and any(map(str.isdigit, ctx.user_text)):  # the number itself may stand in the message
+                    parts += self.talk.reply(session, ctx.user_text, words, lang)
             elif not waiting and (own := sector.own_words(self.interviewer, session, ctx.user_text, words)) is not None:
                 parts += own
+            elif not self.talk and asked and no_number(self.interviewer.catalog.get(asked), ctx.user_text):
+                parts += self.lists.without_number(session, self.interviewer.catalog.get(asked), ctx.user_text, words)
             elif self.talk:
                 parts += self.talk.reply(session, ctx.user_text, words, lang)
                 parts += self._number_form(session, asked, ctx.user_text, words, by_code=words["ai_down"] in parts and not waiting)
@@ -236,17 +248,43 @@ class DiscoveryRuntime:
                         parts.append("\n".join([words["held"], *(f"- {q}" for q in questions)]))
                     if blueprint and vat_open(session, blueprint):
                         parts.append(words["vat_open" if vat_applies(blueprint["company"]["country"]) else "no_vat"])
+                    if blueprint and self._without_vat_number(session):
+                        off = blueprint["compliance"]["eInvoicing"]["mode"] == "none"
+                        parts.append(words["number_missing_einvoicing" if off else "number_missing"].format(reply=words["number_ask"]))
                     noted = self.talk.noted(session) if self.talk else []
                     if noted:
                         parts.append("\n".join([words["noted"], *(f"- {x}" for x in noted)]))
             if prompt is not None:
                 finish = self.talk and self.talk.can_finish(session)  # the rest may be skipped, so it is not counted
+                needed = prompt.qid == VAT_NUMBER and self.interviewer.number_needed(session)
                 parts.append(prompt.text if finish else words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
                 if prompt.options:
                     parts.append(words["options"].format(options=" · ".join(label for _, label in prompt.options)))
-                if finish:
+                if needed:
+                    parts.append(words["number_why"].format(reply=words["no_number_reply"]))
+                if finish and not (needed and self._only_open(session, VAT_NUMBER)):
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
+
+    def _without_vat_number(self, session) -> bool:
+        """The owner told us that the company is registered for VAT, and we have no VAT number of it."""
+        a = session.answers.get("q_vat_registered")
+        return (bool(a) and a["status"] == "confirmed" and a["values"]["vat_registered"] is True and self._has_vat(session)
+                and VAT_NUMBER not in session.answers)
+
+    def _only_open(self, session, qid: str) -> bool:
+        """No other question is still to be asked."""
+        iv = self.interviewer
+        return all(q.id == qid or q.id in session.answers or session.retries.get(q.id, 0) > iv.max_retries for q in iv.catalog.questions)
+
+    def _back_to_number(self, session, asked, text: str) -> bool:
+        """The owner comes back to a VAT number that is missing, at any other question or after the last one: its question is on
+        the screen again."""
+        if asked in REGISTRATION or not self._without_vat_number(session) or not (names_vat_number(text) or _VAT_NUMBER.search(_plain_words(text))):
+            return False
+        self.interviewer.ask_again(session, VAT_NUMBER)
+        session.current, session.state = VAT_NUMBER, "asking"
+        return True
 
     def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:
         """How to write a number that was not read: one that is too long to keep, one that can be read in two ways, or (`by_code`) the
@@ -434,6 +472,8 @@ class DiscoveryRuntime:
         refused = precheck(body, world.review(StepUp(session)))
         if refused:
             return 409, {"error": {"code": refused}}
+        if body["decision"] == "approve" and (broken := decide.plan_errors(draft["blueprint"])):
+            return 409, {"error": self._not_ready(broken)}  # the gate would refuse it after the decision is written
         claims = StepUp(session, target=world.blueprint_id, digest=request_digest(world.blueprint_id, body))
         code = body.get("code")
         try:
@@ -444,10 +484,24 @@ class DiscoveryRuntime:
         try:
             state = world.decide(with_ticket(claims, ticket), body)
         except OwnerApprovalError as exc:
+            if exc.code == "OA-015":  # the gate refused, so the decision that was written does not count
+                return 409, {"error": {"code": "no_effect", "message": self._both("decision_no_effect")}}
             return 409, {"error": {"code": exc.code}}
         finally:
             self.identity.discard(ticket)
         return 200, {"ok": True, "state": state}
+
+    def _both(self, key: str, **values) -> dict:
+        return {lang: self.labels[lang][key].format(**{k: v[lang] for k, v in values.items()}) for lang in ("en", "ar")}
+
+    def _not_ready(self, broken: list) -> dict:
+        """What the owner reads when the check of the plan refuses it: the answer that is missing and how to give it. `question` is
+        its id, for the page that leads there."""
+        log.warning("the plan was refused by its check: %s", ", ".join(broken))
+        if broken != ["BP-EINV-002"]:
+            return {"code": "plan_not_ready", "message": self._both("plan_refused")}
+        ask = {lang: self.labels[lang]["number_ask"] for lang in ("en", "ar")}
+        return {"code": "plan_not_ready", "question": VAT_NUMBER, "message": self._both("plan_missing", answer={lang: NAMES[lang][VAT_NUMBER] for lang in ask}, reply=ask)}
 
 
 class _Verifier:

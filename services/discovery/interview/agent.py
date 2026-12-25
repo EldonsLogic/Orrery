@@ -10,6 +10,7 @@ from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
+VAT_NUMBER = "q_vat_number"
 # Defaults that name a rule of the template or country pack rather than a value to send to the instantiator.
 SENTINELS = {"country_pack"}
 
@@ -108,6 +109,11 @@ class Interviewer:
         return (self._val(s, "q_vat_registered", "vat_registered") is False
                 or not instantiate_module().vat_applies(self._val(s, "q_country", "country")))
 
+    def number_needed(self, s: Session) -> bool:
+        """The company is registered for VAT, its country's e-invoicing needs the VAT number, and there is none yet."""
+        return (VAT_NUMBER not in s.answers and self._val(s, "q_vat_registered", "vat_registered") is True
+                and instantiate_module().number_first(self._val(s, "q_country", "country")))
+
     # ------------------------------------------------------------------ owner turn
     def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
         """Process one owner message for the current question, or for `qid` (a correction). What code or a sure model reads counts
@@ -175,9 +181,11 @@ class Interviewer:
             accepted.append(q.id)
 
     def use_defaults(self, s: Session) -> None:
-        """The owner takes the usual setting for every open optional question; one with no usual setting stays open."""
+        """The owner takes the usual setting for every open optional question; one with no usual setting stays open. A VAT number that
+        the plan needs is asked for first: only at its own question does this reply leave it open too."""
+        ask = s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries and self.number_needed(s)
         for q in self.catalog.questions:
-            if q.id not in s.answers and not q.required:
+            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER):
                 self._use_default(s, q, [])
                 if q.id not in s.answers:
                     s.retries[q.id] = self.max_retries + 1

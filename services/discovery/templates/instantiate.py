@@ -38,7 +38,9 @@ MAX_BRANCHES = 50
 # status and any e-invoicing regime are UNVERIFIED: no rate is assumed and VAT is modelled as not applicable.
 COUNTRIES: dict[str, dict[str, Any]] = {
     "sa": {"code": "SA", "einvoicing": "zatca_phase2", "component": "compliance.zatca_sa",
-           "vat_rate": 15, "filing": "monthly", "hijri": True},
+           "vat_rate": 15, "filing": "monthly", "hijri": True,
+           "number_first": True,         # the validator's rule BP-EINV-002
+           "own_choices": ("mada",)},    # choices of the template that exist only here: mada is the Saudi card network
     "ae": {"code": "AE", "einvoicing": "uae_e_invoicing", "component": None,
            "vat_rate": 5, "filing": "quarterly", "hijri": False},
     "eg": {"code": "EG", "einvoicing": "eg_e_invoice", "component": None,
@@ -51,6 +53,11 @@ COUNTRIES: dict[str, dict[str, Any]] = {
 def vat_applies(country: Any) -> bool:
     """False for a country where we found no VAT: nothing in its plan is a tax invoice, whatever the owner answers."""
     return COUNTRIES.get(str(country).lower(), {}).get("vat_applicable", True)
+
+
+def number_first(country: Any) -> bool:
+    """True for a country where e-invoicing can be switched on only in a plan that has the company's VAT number."""
+    return COUNTRIES.get(str(country).lower(), {}).get("number_first", False)
 
 
 ZATCA_COMPONENT = "compliance.zatca_sa"
@@ -272,14 +279,15 @@ def instantiate(template_path: str | Path, answers: dict, now: str | None = None
 
     # compliance (placeholders from COUNTRIES, never tax logic)
     old_c = bp["compliance"]
-    use_zatca = a["vat_registered"] and ctry["component"] == ZATCA_COMPONENT
+    e_invoicing = a["vat_registered"] and ("vat_number" in a or not number_first(a["country"]))
+    use_zatca = e_invoicing and ctry["component"] == ZATCA_COMPONENT
     comp_block: dict[str, Any] = {
         "country": ctry["code"], "countryPack": {"id": a["country"], "version": old_c["countryPack"]["version"]},
         "hijriDisplay": {"enabled": ctry["hijri"], "primary": "gregorian"},
         "documentLanguages": list(a["languages"]),
     }
     if a["vat_registered"]:
-        eInv: dict[str, Any] = {"mode": ctry["einvoicing"], "environment": "sandbox"}
+        eInv: dict[str, Any] = {"mode": ctry["einvoicing"], "environment": "sandbox"} if e_invoicing else {"mode": "none"}
         if ctry["component"] and use_zatca:
             eInv["componentId"] = ctry["component"]
         comp_block["eInvoicing"] = eInv
@@ -291,6 +299,9 @@ def instantiate(template_path: str | Path, answers: dict, now: str | None = None
     if "payroll" in old_c:
         comp_block["payroll"] = copy.deepcopy(old_c["payroll"])
     bp["compliance"] = comp_block
+    elsewhere = {x for c in COUNTRIES.values() if c is not ctry for x in c.get("own_choices", ())}
+    for field in (f for ent in bp["entities"] for f in ent["fields"] if "options" in f):
+        field["options"] = [o for o in field["options"] if o["value"] not in elsewhere]
     bp["i18n"]["defaultLocale"] = a["languages"][0]
 
     if not use_zatca:  # e-invoicing component, its bindings and its fields only travel with ZATCA

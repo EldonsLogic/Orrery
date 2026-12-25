@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 
 from . import _paths as P
 from . import online_practice, pace
-from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
+from .apphost import LABELS, OWNER, SUBJECT, VAT_NUMBER, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
@@ -352,7 +352,8 @@ class Space(DiscoveryRuntime):
             if self.talk.open(session):
                 return ["confirm"]
             if self.talk.can_finish(session):
-                return ["usual"]
+                asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
+                return [*(["no_number"] if asks_number else []), "usual"]
         draft = self.draft(self.principal)
         if draft["status"] != "draft":
             return []

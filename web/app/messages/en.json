@@ -2481,7 +2481,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
           "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
-          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet.",
+          "number": "Your VAT number is missing from the plan. Give it in the chat."
         },
         "einvoicing": {
           "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
@@ -2503,7 +2504,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia",
           "ae": "VAT in the UAE",
-          "eg": "VAT in Egypt"
+          "eg": "VAT in Egypt",
+          "number": "your VAT number"
         },
         "einvoicing": {
           "zatca_phase1": "issuing e-invoices in Saudi Arabia",

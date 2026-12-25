@@ -1,0 +1,34 @@
+# Session log: web-062-walk-service
+
+Date: 2026-12-25
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: WEB-062
+
+## Summary
+The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19, F22, F23, and the data question of F5), stacked on `web-062-demo-service` (#1076).
+
+## Files touched
+- `services/discovery/templates/instantiate.py`: e-invoicing stays off in a Saudi plan until the VAT number is given; a payment method that belongs to one country is offered there only (F1, F3).
+- `services/discovery/interview/agent.py`, `services/studio/talk.py`, `apphost.py`, `online.py`, `apphost_labels.json`: the VAT number is asked for before the plan is made, with a way to say that it is not at hand, and can be given later (F1).
+- `services/discovery/gap_analysis/`, `services/discovery/quote/`: a missing VAT number is a row that blocks production; it has no price (F1).
+- `services/studio/apphost.py`, `decide.py`, `services/discovery/owner_approval/labels.json`: a plan that the check refuses is not approved, and the answer names what is missing (F1).
+- `services/studio/practice/`: the accountant's view says why e-invoicing is off; a reminder is signed with the name in the letter's own language (F18); "من يدين لنا بالمال؟" is understood by code (F19).
+- `services/studio/naming.py`, `letters.py`: a sentence about the business is not taken for the company's name (F23).
+- `services/datasets/plan_month.py`: the payment method of a sample payment comes from the plan's own choices (F3).
+- `services/studio/tests/test_online_countries.py`: every country and sector of the demo, told with the least said and "usual settings", ends in an approved plan.
+
+## Decisions
+- None. The validator's rule BP-EINV-002 and the contracts are unchanged.
+
+## Found while reading
+- F8: the practice company is right. The plan holds one department location ("Finance department"); the plan page lists the functions of the roles as departments (`web/app/src/blueprint/summary.ts`). A page change.
+- F22: the service answers a refused search with "The demo is busy" only; the heading above it is the page's.
+- F5: the working week, the hours and the financial year are in the country packs (`components/compliance/country_pack/packs/<country>/0.1.0/pack.json`, `localeDefaults.week`, `.workingTime`, `.fiscalYear`), all marked unverified. The plan names only the pack and its version.
+- An Egyptian VAT number of nine digits is refused: the Blueprint contract asks for 15 digits in every country. Not changed here, because it is a contract.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+WEB-062: the page changes that go with this (see the PR), then the security review.

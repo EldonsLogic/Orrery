@@ -8,7 +8,7 @@ import json
 import re
 
 from agui.events import ENGINE_MARKERS
-from interview.agent import SENTINELS
+from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.free_text import REGISTRATION, read_by_code, tell
@@ -24,9 +24,10 @@ SHORT = 8  # words: longer text is a description, never one answer (a paragraph 
 # registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
 _NO_NUMBER = re.compile(r"(?:no )?(?:none|nothing|no (?:vat )?number|not (?:yet|applicable)|n a"
                         r"|(?:we|i) (?:have (?:none|no (?:vat )?number)"
-                        r"|(?:dont|do not) have (?:one|it|any|(?:a|the) (?:vat )?number)))(?: yet)?"
+                        r"|(?:dont|do not) have (?:one|it|any|(?:a|the|my|our) (?:vat )?number))|(?:its )?not (?:here|with (?:me|us)|at hand|to hand))"
+                        r"(?: yet| right now| now| at hand| to hand| with me| with us| here)*"
                         r"|(?:لا )?(?:(?:لا يوجد|ما في|مفيش|بدون)(?: (?:لدي|لدينا|عندي|عندنا))?"
-                        r"|(?:ليس|ما|لا) (?:لدي|لدينا|عندي|عندنا))(?: رقم(?: ضريبي)?)?(?: بعد)?")
+                        r"|(?:ليس|مش|مو|ما|لا)(?: الرقم)? (?:لدي|لدينا|عندي|عندنا|معي|معنا|معايا|معانا))(?: رقم(?: ضريبي)?)?(?: (?:بعد|الان|حاليا|دلوقتي))?")
 _UNREGISTERED = re.compile(r"(?:no )?(?:were |(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|have|has) )?)"
                            r"(?:(?:not|no longer|arent|isnt) (?:vat )?registered|de ?registered)(?: (?:for|from) vat)?(?: yet| any ?more)?"
                            r"|(?:لا )?(?:(?:(?:نحن|احنا|شركتنا|الشركه) )?"
@@ -111,6 +112,22 @@ def _direct(q, text: str) -> bool:
     if q.type in ("integer", "number") and n > 1:
         return False  # "2 branches" is not an answer about days
     return n <= 4 and parse_deterministic(q, text) is not None
+
+
+_NUMBER_NAMED = re.compile(r"\b(?:vat|tax|trn)(?: registration)? (?:number|no|id)\b|\btrn\b|(?:الرقم|رقم(?:ي|نا)?(?: التسجيل)?) (?:ال)?ضريبي|رقم الضريبه")
+
+
+def names_vat_number(text: str) -> bool:
+    """A short message about the VAT number itself, also as a question ("why do you need my VAT number?")."""
+    said = _plain_words(text)
+    return len(said.split()) <= SHORT and bool(_NUMBER_NAMED.search(said))
+
+
+def no_number(q, text: str) -> bool:
+    """The answer to a question for a registration number is that there is none, or none at hand."""
+    return q.id in REGISTRATION and (plain_yes_no(text) is False or not_registered(text)
+                                     or q.id == VAT_NUMBER and is_unknown(text) and _direct(q, text)
+                                     or not asks(text) and bool(_NO_NUMBER.fullmatch(_plain_words(text))))
 
 
 def not_registered(text: str) -> bool:
@@ -211,9 +228,8 @@ class Talk:
                 self.iv.use_defaults(s)
             return []  # a required answer is missing: its question is asked again
         q = self.iv.catalog.get(s.current) if s.current else None
-        if not waiting and q and q.id in REGISTRATION and (plain_yes_no(text) is False or not_registered(text) or (
-                not asks(text) and _NO_NUMBER.fullmatch(_plain_words(text)))):
-            return self._no_number(s, q, text, words)
+        if not waiting and q and no_number(q, text):
+            return self.without_number(s, q, text, words)
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
         r = tell(self.iv, s, text, self.port)
@@ -244,7 +260,7 @@ class Talk:
             self.iv.advance(s)
         return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
 
-    def _no_number(self, s, q, text: str, words: dict) -> list:
+    def without_number(self, s, q, text: str, words: dict) -> list:
         """The owner has no such number. Its question is left open, with a flag for a person. "Not registered" also answers
         the question about VAT registration, and waits for a yes when that is new."""
         self.iv.begin_turn(s)

@@ -26,7 +26,7 @@ _RUN = re.compile(RUN)
 _NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d)")
 _SPACED = re.compile(rf"(?<![\d+])(?<!\d[ '\u2019\-])[1-9]\d{{0,2}}(?:{_GROUP})+(?![ \-]?\d)")  # not a part of a code or a phone number
 _DASH = r"[-\u2010-\u2015\u2212]"
-_BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}(?=\d)|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )")
+_BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}(?=\.?\d)|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )")
 _MINUS_AFTER = re.compile(rf" ?{_DASH}\s*$")  # "5-", when nothing follows
 _DOCUMENT = re.compile(r"(?<![^\W_])(?:po|lpo|pr|rfq|inv|invoice|ref)[ .:#]{1,3}\d+(?![.,]?\d)|#\d")  # "PO 12345", but not "PO 50,000"
 _DOTS_AS_GROUPS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
@@ -132,6 +132,14 @@ def long_number(text: str) -> bool:
 def _passed_over(text: str) -> bool:
     """The text has a number that `number` does not read and that is no date (1.5.2026): a message is never read without it."""
     return any(number(run) is None and run.count(".") < 2 for run in _RUN.findall(number_copy(text)))
+
+
+def _other_amount(text: str, value: float) -> bool:
+    """The text has an amount in words, or one that is not read, beside the only `value` in digits: "over 50k 2 signatures".
+    A percent says itself what it is: "10% for orders above 50k"."""
+    copy, found = read(text)
+    return (any(not p.typed and (p.value is None or p.value >= 100) and p.value != value for p in found)
+            and not any(p.value == value and PERCENT_AFTER.match(copy, p.to) for p in found))
 
 
 def below_zero(text: str) -> set:
@@ -303,6 +311,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
             n = _PERCENT.sub("", n)
         if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text) and not _passed_over(text)
                 and nums[0] in number_values(text)  # not a part of a longer one: "one hundred 5"
+                and not (q.type == "number" and _other_amount(text, nums[0]))
                 and not (no_limit(q, text) or _DOCUMENT.search(number_copy(text)) if q.type == "number" else below_zero(text))
                 and not asks(text) and not _NOT_BARE.search(n)):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}

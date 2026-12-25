@@ -6,7 +6,7 @@
 #   demo-watch test    sends a test message
 set -eu
 closed=/var/lib/demo/closed  # nginx.conf looks at this. When something stands in it, it was closed by hand, and only "open" takes it away
-mkdir -p -m 700 /run/demo
+(umask 077; mkdir -p /run/demo)
 tell() {  # tell WHAT "text": one message, until /run/demo/told-WHAT is gone
   [ ! -e "/run/demo/told-$1" ] || return 0
   # The address is a secret: curl reads it from its input, so it stands in no list of running commands.

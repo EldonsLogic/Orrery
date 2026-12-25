@@ -296,6 +296,7 @@ describe('a service that is busy', () => {
   });
   it('is asked again by itself, then the page offers to try again', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0); // the longest wait
     const busy = vi.fn(async () => refusal('busy', 429, 'Many people are here now.'));
     vi.stubGlobal('fetch', busy);
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));

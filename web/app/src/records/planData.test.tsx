@@ -237,6 +237,7 @@ describe('the pages', () => {
       const text = (await show(q, l, <Providers initialLocale={l}><DemoArea brand={null}><PlanRecordsPage /></DemoArea></Providers>)).textContent!;
       expect(text, q).toContain(messages[l].shell.group.notice.practice);
       expect(text.split(says), q).toHaveLength(2);
+      expect(text.indexOf(says), q).toBeLessThan(text.indexOf(host.querySelector('main h1')!.textContent!)); // above the page
     }
     localStorage.clear();
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');

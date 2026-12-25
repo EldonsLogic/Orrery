@@ -267,6 +267,7 @@ describe('staff console', () => {
     let asked: Promise<unknown>[] = [];
     await act(async () => { asked = [patientFetch('/a', {}), patientFetch('/b', {})]; await vi.advanceTimersByTimeAsync(BUSY_GAPS[0]!); });
     expect(host.textContent!.split(messages.en.demo.busy)).toHaveLength(2);
+    expect([...host.querySelectorAll('[role=status]')].some((e) => e.textContent!.includes(messages.en.demo.busy))).toBe(true); // read out when it comes
     answer = () => new Response('{}', { status: 200 });
     await act(async () => { await vi.advanceTimersByTimeAsync(BUSY_GAPS[1]!); await Promise.all(asked); });
     expect(host.textContent).not.toContain(messages.en.demo.busy);

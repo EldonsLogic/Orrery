@@ -13,6 +13,8 @@ from typing import NamedTuple, Optional
 
 from connectors.sanitise import comparison_copy
 
+from .number_spelling import BEFORE_ONE, COUNTS, NO_COUNT, SIGNERS, cuts, near_scale
+
 # A number as typed: its whole run of digits, commas and dots, and of groups of three after a space or an apostrophe ("50 000"),
 # so that it is never cut short ("1,000SAR" is not 1).
 _GROUP = r"(?:[ '\u2019\u00b7_]| , ?)\d{3}(?!\d)"
@@ -60,29 +62,38 @@ _HUNDRED = {"hundred", "hundreds", "hundered", "hunderd"}
 _SCALES = _table({
     1000: "k thousand thousands thousend grand الف الفا الاف الوف تلاف", 10 ** 5: "lakh lakhs lac lacs", 10 ** 7: "crore crores",
     10 ** 6: "m mn mln mio million millions milion millon مليون مليونا ملايين", 10 ** 9: "bn billion billions مليار مليارا مليارات",
-    10 ** 12: "trillion trillions تريليون"})
+    10 ** 12: "trillion trillions تريليون", 12: "dozen دسته درزن"})
 _TWO_SCALES = _table({1000: "الفين الفان الفي", 10 ** 6: "مليونين مليونان مليوني", 10 ** 9: "مليارين ملياران"})
-_ALONE = set("thousand million billion trillion lakh crore الف مليون مليار تريليون".split())  # "a million" and "مليون" are 1,000,000
+_ALONE = set("thousand million billion trillion lakh crore dozen الف مليون مليار تريليون دسته".split())  # "a million" and "مليون" are 1,000,000
 _PARTS = {**_table({"0.5": "half نصف نص ½", "0.25": "quarter ربع ¼"}), "¾": "0.75"}
 _FRACTIONS = set("quarters third thirds fifth tenth ارباع ثلث ثلثي ثلثين".split())  # "three quarters of a million" is not read
 _POINT = {"point", "فاصل", "فاصله"}
 _AND, _TO = {"and", "&", "و"}, {"or", "to", "till", "until", "او", "الي", "حتي"}
-_VAGUE = re.compile(r"(?:few|couple|several|some|many|of|per|every|each|كام|كم|بضع|بضعه|عده|كل)[\s\-]+$")
+_WORD_BEFORE = re.compile(r"(?:\d|([^\W\d_]+))[\s\-]*$")
+_NEAR_COUNT = cuts(w for table in (_ONES, _TEENS, _TENS, _HUNDREDS) for w in table if not w.isascii() and len(w) > 3)
+# Words written together: "fivehundred", "onehundredandfifty".
+_TOGETHER = sorted((w for w in (*_ONES, *_TEENS, *_TENS, *_HUNDRED, *_SCALES, "and") if w.isascii() and len(w) > 2), key=len, reverse=True)
+_GLUED, _PIECE = re.compile(rf"(?:{'|'.join(_TOGETHER)}){{2,}}"), re.compile("|".join(_TOGETHER))
+_LOOSE = re.compile(r"(?:[\s\-]+[^\W\d_]+){0,2}[\s\-]+")  # what may stand between "fifty" and its "thousand"
 # "above fifty thousand and ten branches" are two numbers: nobody has thousands of these. People and orders may be thousands.
 _COUNTED = set("branch branches warehouse warehouses store stores shop shops location locations day days week weeks month months year years"
                " فرع فروع فرعا مخزن مخازن مستودع مستودعات محل محلات متجر متاجر يوم ايام يوما شهر اشهر شهور شهرا اسبوع اسابيع سنه سنوات سنين".split())
 _MANY = set("employee employees staff people person persons worker workers customer customers supplier suppliers item items order orders"
             " موظف موظفين موظفا موظفون شخص اشخاص عامل عمال عميل عملاء مورد موردين صنف اصناف طلب طلبات".split())
+_APART = _COUNTED | SIGNERS | {"per"}
+_FOR = re.compile(r"(?:^|\s)(?:for\s|لل)")  # "50,000 for sales plus 20,000 for purchases" are two amounts
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
 _NO_PREFIX = {"ست", "سته", "واحد", "واحده", "اثنين", "اثنان", "اتنين", "ثلث", "ربع", *_WHOLE}
 # Something is taken away from the amount: "a million riyals less ...", "a million, less ...", "مليون ريال إلا ...". "إلا" and "but" may
 # also begin an exception ("إلا أنا", "but we also sell"), and after a comma "less" may begin a sentence ("less is fine").
-_LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+)?)??)(?:\s+|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
-                   r"(?:(?P<sure>less(?! than)|minus|ناقص|short of|shy of)|الا|but|except)(?![^\W_])\s*")
+_LESS = re.compile(r"(?P<between>(?:\s*[^\s\d,;:!?\u061b\u061f]+(?:\s+[^\s\d,;:!?\u061b\u061f]+){0,5})??)(?:\s+|(?=\+)|(?P<apart>\s*[,;(\u061b\u2010-\u2015-]\s*(?:(?:and|but)\s+|و ?)?|\s+(?:and|but)\s+))"
+                   r"(?:(?P<sure>less(?! than)|minus|ناقص[اهة]?|[يت]نقص|short of|shy of|tak(?:e|en|ing) (?:away|off)|(?:deduct|subtract)(?:ed|ing)?)"
+                   r"|(?P<more>plus|\+|and another|زائد|زايد)|الا|but|except|without|بدون|من غير)(?:(?<=\+)|(?![^\W_]))\s*")
+_ENDED = re.compile(r"[^\W\d_]{3}\.(?!\S)")  # a sentence ends between them
 _OFF = re.compile(r"(?:the |any |our |a )?(?:discounts?|vat|tax|taxes|fees?|returns?|costs?)(?![^\W_])")
 # "but 10% discounts" and "but one manager can sign" are rules of their own.
-_OWN_RULE = re.compile(rf"(?:{PERCENT_AFTER.pattern})?\s+(?:discounts?|managers?|directors?|partners?|owners?|accountants?|signatures?|approvals?|exceptions?|of us|of them)(?![^\W_])")
+_OWN_RULE = re.compile(rf"(?:{PERCENT_AFTER.pattern})?\s+(?:discounts?|vat|tax|ضريب[هة]|خصم|of us|of them)(?![^\W_])")
 _WHOLE_OF = {"of", "the", "my", "our", "his", "her", "their", "this", "that", "these", "those", "hour", "hours", "ساعه"}  # "less half the orders" is no half million
 _LESS_BEFORE = re.compile(r"(?<![^\W_])(?:(?:less|short of|shy of|الا)(?: an?)?|under an?) $")
 _MONEY = re.compile(r"\s*(?:riyals?|rials?|dirhams?|pounds?|dollars?|euros?|sar|aed|egp|qar|usd|eur|sr|qr|dhs?|le|ريالا?|درهما?|جنيها?|دولارا?|[$€£]|(?:ر|د|ج)\.? ?[سقام])\.?")
@@ -96,7 +107,10 @@ _KINDS = {**{w: ("one", n) for w, n in _ONES.items()}, **{w: ("teen", n) for w, 
           **{w: ("whole", n) for w, n in _WHOLE.items()}, **{w: ("hundred", 100) for w in _HUNDRED}, **{w: ("scale", n) for w, n in _SCALES.items()},
           **{w: ("scales", n) for w, n in _TWO_SCALES.items()}, **{w: ("part", Decimal(n)) for w, n in _PARTS.items()},
           **{w: ("fraction", 0) for w in _FRACTIONS}, **{w: ("point", 0) for w in _POINT}, **{w: ("and", 0) for w in _AND}, **{w: ("to", 0) for w in _TO},
-          "a": ("a", 0), "an": ("a", 0), "of": ("of", 0)}
+          "oh": ("typo", 0), "a": ("a", 0), "an": ("a", 0), "of": ("of", 0)}
+
+
+_COUNTING = {w for w, (kind, _) in _KINDS.items() if kind not in ("and", "to")}
 
 
 class Phrase(NamedTuple):
@@ -139,7 +153,10 @@ def _tokens(copy: str) -> list:
         a, b, word = m.start(), m.end(), m[0]
         if m["run"]:
             n = number(word)
-            add("digits", None if n is None else Decimal(word.replace(",", "")), a, b, word)
+            value = None if n is None else Decimal(word.replace(",", ""))
+            if copy[a - 1:a] == "." and not re.match(r"[^\W_]|[.,]", copy[max(0, a - 2):a - 1]):  # ".5 million"
+                a, value = a - 1, Decimal(f"0.{word}") if word.isdigit() and n is not None else None
+            add("digits", value, a, b, word)
             continue
         word = word.replace("ة", "ه").replace("ى", "ي")
         if word not in _KINDS and word[0] == "و":  # "وخمسين"
@@ -158,7 +175,15 @@ def _tokens(copy: str) -> list:
                     break
         if word in _KINDS and not (len(word) == 1 and word.isascii() and re.match(r"\.[^\W\d_]", copy[b:b + 2])):  # the K of "K.S.A." is no thousand
             add(*_KINDS[word], a, b, word)
+        elif _GLUED.fullmatch(word):
+            for piece in _PIECE.finditer(word):
+                add(*_KINDS[piece[0]], a + piece.start(), a + piece.end(), piece[0])
+        elif near_scale(word):
+            add("typo", 0, a, b, word)
     return out
+
+
+_NUMERIC = ("digits", "one", "teen", "ten", "before", "hundreds", "hundred", "whole", "scale", "scales", "part", "a")
 
 
 class _Reader:
@@ -209,7 +234,7 @@ class _Reader:
         """`base` hundreds have been read up to token `i`; "and fifty" may follow. In "one hundred and two hundred" it does not."""
         j = self.skip(i, "and")
         more = self._below_100(j, digits=True) if self.kind(j) else None
-        apart = more and (self._listed(more, j > i) or base > 100 and self.percent(more.to - 1))  # "five hundred and 15 percent"
+        apart = more and (self._listed(more, j > i) or base > 100 and self.percent(more.to - 1) or self.after(more.to - 1) in SIGNERS)  # "five hundred and 15 percent"
         if more and not apart and self.kind(more.to) != "hundred" and not (more.to - j == 1 and self.kind(j) == "one" and self.kind(more.to) == "hundreds"):
             return _Part(base + more.value, 0, more.to, digits, True)
         return _Part(Decimal(base), 0, i, digits, True)
@@ -221,7 +246,7 @@ class _Reader:
             n = self.value(i)
             if self.kind(i + 1) == "hundred":
                 return self._hundreds(i + 2, n * 100, True) if n is not None and n < 10 and n % 1 == 0 else _Part(n and n * 100, 0, i + 2, True, True)
-            part = _Part(n, 0, i + 1, True)
+            part = _Part(None if self.kind(i + 1) == "scale" and self._marked(i) else n, 0, i + 1, True)
         elif kind == "hundreds":
             part = self._hundreds(i + 1, self.value(i))
         elif kind == "hundred" and self.tokens[i][4] != "hundreds" and not self._vague(i):
@@ -261,10 +286,31 @@ class _Reader:
         unsure = self.kind(to) == "a" and self.kind(to + 1) == "scale"
         return self.value(j), to + 1 if unsure else j + 1, not unsure
 
-    def _vague(self, i: int) -> bool:
-        """The "thousand" at token `i` is not one thousand: "a few thousand", "hundreds thousand"."""
+    def _marked(self, i: int) -> bool:
+        """A mark right before the digits may belong to them: "AED.5 million", " ,5 million"."""
         a = self.tokens[i][2]
-        return bool(_VAGUE.search(self.copy[max(0, a - 12):a])) or bool(self.kind(i)) and self.kind(i - 1, False) in ("hundred", "scale")
+        return bool(re.search(r"[^\W_]\.$|(?:^|\s),$", self.copy[max(0, a - 2):a]))
+
+    def _vague(self, i: int) -> bool:
+        """The "thousand" at token `i` is not one thousand: "a few thousand", "hundreds thousand", "fivty thousand", "خمسن ألف"."""
+        if self.kind(i) and self.kind(i - 1, False) in ("hundred", "scale"):
+            return True
+        a = self.tokens[i][2]
+        m = _WORD_BEFORE.search(self.copy[max(0, a - 24):a])
+        word = (m[1] or "0").replace("ة", "ه").replace("ى", "ي") if m else ""
+        if word.isascii():
+            return bool(word) and word not in BEFORE_ONE
+        bare = word[1:] if word[0] == "و" else word
+        return not self.tokens[i][4].isascii() and (bool({word, bare} & (COUNTS | _COUNTING))
+                                                    or len(bare) > 3 and bare not in NO_COUNT and not _NEAR_COUNT.isdisjoint(cuts((bare,))))
+
+    def _loose(self, to: int) -> int:
+        """The token after a "thousand" that stands a word or two behind the number, when it is not one thousand: "fifty odd thousand", or 0."""
+        k = to
+        while self.kind(k, False) in ("and", "to", "a", "of"):
+            k += 1
+        found = self.kind(k, False) in ("scale", "hundred") and _LOOSE.fullmatch(self.copy, self.tokens[to - 1][3], self.tokens[k][2])
+        return k + 1 if found and self._vague(k) else 0
 
     def part(self, i: int) -> Optional[_Part]:
         """One number with its own "thousand" or "million"."""
@@ -299,7 +345,23 @@ class _Reader:
         return _Part(value, scale, to, count.digits, count.hundreds)
 
     def phrase(self, i: int) -> Optional[tuple]:
-        """(value or None, the token after it) of the longest number that starts at token `i`."""
+        """(value or None, the token after it) of the longest number that starts at token `i`. A misspelt word in it leaves it unread."""
+        if self.kind(i, False) == "typo" and self.tokens[i][4] != "oh":  # "hundrd fifty thousand"
+            found = (None, i) if self.kind(i + 1) in _NUMERIC else None
+        else:
+            found = self._phrase(i)
+        if found is None:
+            return None
+        value, to = found
+        loose = self._loose(to) if to > i and (value is None or value < 1000) else 0
+        if not loose and self.kind(to, to > i) != "typo":
+            return found
+        to = loose or to + 1
+        while self.kind(to):
+            to += 1
+        return None, to
+
+    def _phrase(self, i: int) -> Optional[tuple]:
         part = self.part(i)
         if part is None:
             return None
@@ -310,13 +372,20 @@ class _Reader:
             comma, near = self.beside(to) in ("comma", "dash"), bool(self.beside(to))
             j = to + (near and self.kind(to, False) == "and")
             more = self.part(j) if near and (j == to or self.kind(j)) else None
-            if more is None or more.value is not None and more.value >= scale or not more.scale and self._apart(more, j > to, comma):
+            if more is None or more.value is not None and more.value >= scale or not more.scale and self._apart(more, j > to, comma, value):
                 break
             unsure = more.value is None or value is None or comma or not more.scale and scale > 1000
             value, scale, to = None if unsure else value + more.value, more.scale, more.to
             if not scale:
                 break
+        more = self.part(to + 1) if self.kind(to) in ("to", "point") and self.kind(to + 1) else None
+        if more and not more.scale and (more.value is None or more.value < 1000) and not (self.kind(to) == "to" and self._counted(more.to - 1)):
+            return None, more.to  # "a million or two", "fifty thousand point five", but not "fifty thousand or 2 managers"
         return value, to
+
+    def _counted(self, last: int) -> bool:
+        """The number that ends at token `last` counts something, or is a percent: it changes no amount."""
+        return self.percent(last) or self.after(last) in _APART | _MANY or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
 
     def _listed(self, more: _Part, joined: bool) -> bool:
         """`more` numbers the next line of a list: "1. 10K 2. 15%"."""
@@ -330,31 +399,37 @@ class _Reader:
         m = _LESS.match(self.copy, self.tokens[to - 1][3])
         if not m:
             return value, to
-        near, j = not m["between"] or bool(_MONEY.fullmatch(m["between"])), to
+        near, j, far = not m["between"] or bool(_MONEY.fullmatch(m["between"])), to, len(m["between"].split()) > 2
+        if not near and (_ENDED.search(m["between"]) or m["more"] and (m["more"] == "+" or _FOR.search(m["between"]))):
+            return value, to
+        exception = not (m["sure"] or m["more"])
         while j < len(self.tokens) and self.tokens[j][2] < m.end():
             j += 1
         if j < len(self.tokens) and self.tokens[j][2] == m.end():
             taken = self.phrase(j)
             if taken:
-                counted = self.after(taken[1] - 1) in _COUNTED | _MANY or _OWN_RULE.match(self.copy, self.tokens[taken[1] - 1][3])
                 larger = None not in (value, taken[0]) and taken[0] >= value  # "but a million goes to Sara"
-                return (value, to) if not m["sure"] and (counted or larger) else (None, taken[1])  # "إلا 3 عملاء" is an exception
+                last = taken[1] - 1  # "إلا 3 عملاء" and "but 10% discount" are exceptions, "but 10%" is taken away
+                own = not self.percent(last) or m["more"] or _OWN_RULE.match(self.copy, self.tokens[last][3])
+                apart = self._counted(last) and (far or not m["sure"] and own) or exception and (far or larger)
+                return (value, to) if apart else (None, taken[1])
             j = self.skip(j + 1, "part", "fraction") - 1 if self.kind(j, False) == "a" else j
-            if self.kind(j, False) in ("part", "fraction"):
-                sure = near and self.kind(j, False) == "part" and self.kind(to - 1, False) == "scale" and value == self.value(to - 1)
+            if self.kind(j, False) in ("part", "fraction") and not (far and exception and self.after(j) in _WHOLE_OF):
+                sure = near and not m["more"] and self.kind(j, False) == "part" and self.kind(to - 1, False) == "scale" and value == self.value(to - 1)
                 sure = sure and not self.percent(j) and self.after(j) not in _WHOLE_OF | _COUNTED | _MANY and not self.after(j).startswith("ال")
                 return value * (1 - self.value(j)) if sure else None, j + 1
         off = m["sure"] and (not m["apart"] or m["sure"] != "less" or _OFF.match(self.copy, m.end()))
         return None if near and (off or _BIT.match(self.copy, m.end())) else value, to
 
-    def _apart(self, more: _Part, joined: bool, comma: bool) -> bool:
-        """`more`, a number under a thousand after "fifty thousand", is a number of its own: "and ten percent", "and 3 branches"."""
-        if self.percent(more.to - 1) or self.after(more.to - 1) in _COUNTED:
+    def _apart(self, more: _Part, joined: bool, comma: bool, value: Optional[Decimal]) -> bool:
+        """`more`, a number under a thousand after `value` ("fifty thousand"), is a number of its own: "and ten percent", "and 3 branches"."""
+        after = self.after(more.to - 1)
+        if self.percent(more.to - 1) or after in _APART or self._listed(more, joined):
             return True
-        if self._listed(more, joined):
-            return True
+        if after in _MANY and value is not None and (value >= 10000 or more.digits and more.value is not None and (joined or more.value < 100)):
+            return True  # "above fifty thousand and ten employees sign", but "we are two thousand and ten employees"
         if more.digits:
-            return comma or more.value is None or more.value % 1 != 0 or joined and self.after(more.to - 1) in _MANY
+            return comma or more.value is None or more.value % 1 != 0
         return comma and not more.hundreds
 
     def _lone(self, i: int, part: _Part) -> tuple:

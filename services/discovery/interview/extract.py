@@ -134,6 +134,11 @@ def _passed_over(text: str) -> bool:
     return any(number(run) is None and run.count(".") < 2 for run in _RUN.findall(number_copy(text)))
 
 
+def _other_amount(text: str, value: float) -> bool:
+    """The text has an amount in words, or one that is not read, beside the only `value` in digits: "over 50k 2 signatures"."""
+    return any(not p.typed and (p.value is None or p.value >= 1000) and p.value != value for p in read(text)[1])
+
+
 def below_zero(text: str) -> set:
     """The numbers the text states with a minus: "-5", "minus 5" and "5-" are not 5."""
     copy, found = read(text)
@@ -303,6 +308,7 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
             n = _PERCENT.sub("", n)
         if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text) and not _passed_over(text)
                 and nums[0] in number_values(text)  # not a part of a longer one: "one hundred 5"
+                and not (q.type == "number" and _other_amount(text, nums[0]))
                 and not (no_limit(q, text) or _DOCUMENT.search(number_copy(text)) if q.type == "number" else below_zero(text))
                 and not asks(text) and not _NOT_BARE.search(n)):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}

@@ -15,9 +15,9 @@ SENTENCES = ("{}", "orders above {}", "Orders above {} need me", "الطلبات
 @pytest.mark.parametrize("typed,value,never", [
     (".5 million", 500000, (5000000, 5, 1000000)), (".5m", 500000, (5000000, 5)), ("٫5 مليون", 500000, (5000000, 5, 1000000)), ("٫٥ مليون", 500000, (5000000, 5)), (".25 million", 250000, (25000000, 25)),
     ("$.5 million", 500000, (5000000,)), ("AED.5 million", None, (5000000, 500000, 1000000)), (",5 million", None, (5000000, 1000000)), (".5 thousand", 500, (5000,)),
-    ("a million take away a quarter", None, (1000000, 250000)), ("a million riyals a year less a quarter", None, (1000000,)), ("a million riyals a year, less a quarter", None, (1000000,)),
-    ("مليون ريال في السنة إلا ربع", None, (1000000,)), ("a million deduct a quarter", None, (1000000,)), ("a million without a quarter", None, (1000000,)), ("مليون بدون ربع", None, (1000000,)),
-    ("مليون ريال سعودي في السنة ناقص خمسين ألف", None, (1000000, 50000)), ("a million riyals in a year minus 50,000", None, (1000000, 50000)), ("مليون ينقص ربع", None, (1000000,)),
+    ("a million take away a quarter", 750000, (1000000, 250000)), ("a million riyals a year less a quarter", None, (1000000,)), ("a million riyals a year, less a quarter", None, (1000000,)),
+    ("مليون ريال في السنة إلا ربع", None, (1000000,)), ("a million deduct a quarter", 750000, (1000000,)), ("a million without a quarter", 750000, (1000000,)), ("مليون بدون ربع", 750000, (1000000,)),
+    ("مليون ريال سعودي في السنة ناقص خمسين ألف", None, (1000000, 50000)), ("a million riyals in a year minus 50,000", None, (1000000, 50000)), ("مليون ينقص ربع", 750000, (1000000,)),
     ("a million plus 50 thousand", None, (1000000, 50000, 50)), ("a million + 50k", None, (1000000, 50000)), ("a million plus a quarter", None, (1000000, 250000)), ("1 million riyals plus 50 thousand", None, (1000000, 50000)),
     ("1,000,000 + 50,000", None, (1000000, 50000)), ("مليون زائد خمسين ألف", None, (1000000, 50000)), ("مليون + ربع", None, (1000000,)), ("a million and another 50 thousand", None, (1000000, 50000)),
     ("a million or two", None, (1000000, 2)), ("a million or 2", None, (1000000, 2)), ("fifty thousand or sixty", None, (50000, 60)), ("مليون أو اثنين", None, (1000000, 2)), ("50 thousand to 60", None, (50000, 60)),

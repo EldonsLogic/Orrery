@@ -31,3 +31,8 @@ Unknown. No AI call.
 - Links that stand alone are as high as a finger needs. Each button of a draft names its invoice for a screen reader.
 - The reminders page says that every name and figure is made up, and a copied text starts with a line that says it is a draft of a made-up company.
 - The partner's Low from #958: a test holds that a broken number of late invoices is not named on Home.
+
+## After the second reading (25 December), by claude-sonnet-5-6
+Claude Sonnet 5.6 reviewed the Opus code, then wrote this change. A second model has not read it yet.
+- The reminders page has its own sentences for a busy demo and for the day's limit, in both languages, also for a look ahead. Before, it said to check the connection.
+- Checked: 8 new tests red without the change; 90 tests of `ReminderCard.test.tsx` and `Ask.test.tsx` pass; types clean.

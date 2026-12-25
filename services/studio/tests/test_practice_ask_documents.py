@@ -24,15 +24,30 @@ TOTAL, OPEN = ({i: r[field]["value"] for i, r in RECORD.items()} for field in ("
 MONEY = {
     "INV-0003": "How much is left to pay on INV-0003|how much is still open on INV-0003|what remains on INV-0003|how much remains to be paid on INV-0003|what is the remaining amount of INV-0003|"
                 "balance of INV-0003|INV-0003 balance|is INV-0003 paid|has INV-0003 been paid|was invoice 3 paid|is INV-0003 fully paid|is INV-0003 settled|INV-0003 unpaid|"
-                "how much was paid on INV-0003|how much of INV-0003 is outstanding|how much do they still owe us on INV-0003|what is owed on INV-0003|how much is due on INV-0003|"
+                "how much of INV-0003 is outstanding|how much do they still owe us on INV-0003|what is owed on INV-0003|how much is due on INV-0003|"
                 "when is INV-0003 due|how much money is left on INV-0003|payment status of INV-0003|did Al Sahab pay INV-0003|how much does Al Sahab owe us on INV-0003|"
-                "how much have we received on INV-0003|has the customer paid invoice 3|how much is left on INV-0003 including VAT|did they pay INV-0003 in full|how much is left on invoice number 3|is sales invoice no. 3 paid|"
+                "has the customer paid invoice 3|how much is left on INV-0003 including VAT|did they pay INV-0003 in full|how much is left on invoice number 3|is sales invoice no. 3 paid|"
                 "كم المتبقي على INV-0003|كم باقي على الفاتورة 3|كم بقي من INV-0003|هل دفعت INV-0003|هل تم دفع INV-0003|هل الفاتورة INV-0003 مدفوعة|هل سددت INV-0003|كم المبلغ المستحق على INV-0003|"
-                "كم لنا في INV-0003|رصيد INV-0003|كم المبلغ المفتوح في INV-0003|هل دفع السحاب INV-0003|متى تستحق INV-0003|كم دفع العميل من INV-0003|كم المتبقي على الفاتورة رقم 3|هل الفاتورة 3 مسددة بالكامل|المبلغ المتبقي من INV-٠٠٠٣",
+                "كم لنا في INV-0003|رصيد INV-0003|كم المبلغ المفتوح في INV-0003|هل دفع السحاب INV-0003|متى تستحق INV-0003|كم المتبقي على الفاتورة رقم 3|هل الفاتورة 3 مسددة بالكامل|المبلغ المتبقي من INV-٠٠٠٣",
     "INV-0004": "is INV-0004 paid|how much is left to pay on INV-0004|هل الفاتورة 4 مدفوعة|كم المتبقي على INV-0004",
     "BILL-0002": "how much do we still owe on BILL-0002|have we paid bill 2|is BILL-0002 paid|what do we owe Al Mina Imports on BILL-0002|how much is open on supplier invoice 2|is purchase invoice 2 paid|كم علينا في BILL-0002|كم المتبقي على BILL-0002",
 }
 ALL_MONEY = [(text, ident) for ident, texts in MONEY.items() for text in split(texts)]
+# What was paid, not what is left. INV-0001 has no payment, INV-0006 has a credit note and no payment, INV-0004 is paid in full.
+PAID = {
+    "INV-0003": "how much was paid on INV-0003|how much did they pay on INV-0003|how much has been paid on INV-0003|how much of INV-0003 is paid|how much of INV-0003 has been settled|how much have we received on INV-0003|"
+                "how much did we collect on INV-0003|amount paid on INV-0003|paid amount of INV-0003|payments on INV-0003|total paid on INV-0003|what was paid on INV-0003|what has the customer paid on INV-0003|"
+                "how much did Al Sahab pay on INV-0003|how much money did they pay us on invoice 3|INV-0003: how much was paid?|how much was paid on INV-0003 including VAT|"
+                "كم دفع العميل من INV-0003|كم دفعوا من INV-0003|كم تم دفعه من INV-0003|كم المدفوع من INV-0003|المبلغ المدفوع من INV-0003|كم سدد العميل من INV-0003|كم استلمنا من INV-0003|كم المسدد من INV-0003|"
+                "الدفعات على INV-0003|كم قبضنا من INV-0003|كم حصلنا من INV-0003|كم دفع السحاب من INV-0003|كم دفع لنا العميل من INV-٠٠٠٣",
+    "INV-0004": "how much was paid on INV-0004|كم دفع العميل من INV-0004", "INV-0001": "how much was paid on INV-0001|كم دفع العميل من INV-0001",
+    "INV-0006": "how much was paid on INV-0006|كم المدفوع من INV-0006", "BILL-0002": "how much have we paid on BILL-0002|how much did we pay on supplier invoice 2|كم دفعنا على BILL-0002",
+}
+ALL_PAID = [(text, ident) for ident, texts in PAID.items() for text in split(texts)]
+# Money that is still to come, a plain yes or no, or both amounts: the open amount stays the headline and the payments stand below it.
+STILL = ("how much is to be paid on INV-0003|how much must be paid on INV-0003|how much should they pay on INV-0003|how much do they have to pay on INV-0003|how much do they need to pay on INV-0003|how much is not paid on INV-0003|"
+         "how much is not yet paid on INV-0003|how much was not paid on INV-0003|how much of INV-0003 is unpaid|how much hasn't been paid on INV-0003|who paid INV-0003|when was INV-0003 paid|INV-0003 paid|how much was paid and how much is left on INV-0003|is the total of INV-0003 paid|did they pay the amount of INV-0003|"
+         "كم لم يدفع من INV-0003|كم غير مدفوع من INV-0003|كم يجب دفعه على INV-0003|كم بقي دفعه من INV-0003|كم المدفوع والمتبقي من INV-0003|هل تم دفع مبلغ INV-0003")
 
 
 def amounts(out) -> set:
@@ -61,7 +76,45 @@ def test_a_question_about_money_on_a_document_gets_what_is_still_open(text, iden
 RECORD_TYPE = {"INV": "sales_invoice", "BIL": "purchase_invoice"}
 
 
-@pytest.mark.parametrize("text,ident", ALL_MONEY)
+@pytest.mark.parametrize("text,ident", ALL_PAID)
+def test_a_question_about_what_was_paid_gets_the_payments_as_its_figure(text, ident):
+    for lang in ("en", "ar"):
+        out, words = ask(text, PLAN, MONTH, HELD, lang), A.WORDS[lang]
+        assert (out["kind"], out.get("question"), out["about"]["id"]) == ("answer", "record_state", ident), text
+        assert out["figure"] == {"amount": RECORD[ident]["paid_amount"]["value"], "currency": "AED"}
+        assert (out["title"], out["how"]) == (words["record_state.paid_sales_vat" if ident.startswith("INV") else "record_state.paid_purchase_vat"], words["record_state.paid_how"])
+        total, left = out["rows"]   # the other two amounts, each under its name
+        assert (total["ref"], total["value"]["amount"], total["note"]) == (ident, TOTAL[ident], words["record_state.total"])
+        assert (left["label"], left["value"]["amount"]) == (words["record_state.left"], OPEN[ident])
+
+
+def test_the_payments_in_words_and_figures():
+    assert [RECORD[i]["paid_amount"]["value"] for i in ("INV-0001", "INV-0003", "INV-0006")] == ["0.00", "1606.00", "0.00"] and MONTH["records"]["credit_note"][0]["against"] == "INV-0006"
+    words = A.WORDS["en"]
+    for ident, said in (("INV-0004", "record_state.open_full"), ("INV-0003", "record_state.open_part"), ("INV-0001", "record_state.open_none"), ("INV-0006", "record_state.open_none")):
+        assert ask(f"how much was paid on {ident}", PLAN, MONTH, HELD, "en")["text"].startswith(words[said])
+    waits = ask("how much was paid on INV-0003", PLAN, MONTH, [i for i in HELD if not i.startswith("PAY-")], "en")   # its payment waits for a person
+    assert waits["figure"]["amount"] == "0.00" and words["record_state.open_waits"] in waits["text"]
+
+
+def test_what_was_paid_is_the_amount_of_the_records_in_every_company():
+    for name, plan in PLANS.items():
+        month = sample_month(plan)
+        held = [h["id"] for h in release(plan, month, [])["held"]]
+        rows = company_records(plan, month, held)["rows"]
+        for r in [*rows.get("sales_invoice", []), *rows.get("purchase_invoice", [])]:
+            out = ask(f"how much was paid on {r['id']}", plan, month, held, "en")
+            assert out["figure"]["amount"] == r["paid_amount"]["value"], (name, r["id"])
+
+
+@pytest.mark.parametrize("text", split(STILL))
+def test_money_that_is_still_to_come_keeps_the_open_amount_as_its_figure(text):
+    out = ask(text, PLAN, MONTH, HELD, "en")
+    assert (out["kind"], out["title"], out["figure"]["amount"]) == ("answer", A.WORDS["en"]["record_state.open_sales_vat"], OPEN["INV-0003"])
+    assert out["rows"][1]["value"]["amount"] == "1606.00"
+
+
+@pytest.mark.parametrize("text,ident", ALL_MONEY + ALL_PAID)
 def test_an_invoice_that_waits_has_no_open_amount_so_the_buttons_come(text, ident):
     for choose in (None, Chooser("receivables"), Chooser("record_state")):
         out = ask(text, PLAN, MONTH, [], "en", choose)
@@ -140,7 +193,10 @@ def test_two_documents_are_both_offered():
     ("من مدين لنا؟ كم المبيعات؟", ("receivables", "sales_month")), ("who owes us; bank balance", ("receivables", "bank_balance")), ("who owes us؛ bank balance", ("receivables", "bank_balance")),
     ("who owes us\nwhat is in stock", ("receivables", "stock_on_hand")), ("who owes us\u2028what is in stock", ("receivables", "stock_on_hand")), ("What are our sales？Who owes us？", ("sales_month", "receivables")),
     ("Who owes us, what are our sales?", ("receivables", "sales_month")), ("من مدين لنا، كم رصيد البنك", ("receivables", "bank_balance")), ("sales & VAT", ("sales_month", "vat_month")), ("What are our sales. Who owes us", ("sales_month", "receivables")),
-    ("How much does Al Sahab owe us? What are our sales?", ("receivables", "sales_month"))])
+    ("How much does Al Sahab owe us? What are our sales?", ("receivables", "sales_month")),
+    *((f"who owes us{sign}sales", ("receivables", "sales_month")) for sign in (": ", ":", " : ", " / ", "/", " | ", "|", " - ", " -", "- ", " – ", " — ", "—", " − ", "...", "…", " • ", " · ", " * ", " \\ ", " -> ", "\t")),
+    *((f"من مدين لنا{sign}المبيعات", ("receivables", "sales_month")) for sign in (": ", " / ", "/", " | ", " - ", " — ")),
+    ("sales/VAT", ("sales_month", "vat_month")), ("status of INV-0003 - sales", ("record_state", "sales_month")), ("how much was paid on INV-0003 / what do we owe", ("record_state", "payables"))])
 def test_two_questions_are_both_offered_whatever_stands_between_them(text, both):
     for choose in (None, Chooser(both[0])):
         out = ask(text, PLAN, MONTH, HELD, "en", choose)
@@ -150,7 +206,8 @@ def test_two_questions_are_both_offered_whatever_stands_between_them(text, both)
 
 @pytest.mark.parametrize("text,question", [
     ("Who owes us? And how much?", "receivables"), ("Hello? What are our sales?", "sales_month"), ("Who approves an order of 80,000?", "who_approves"),
-    ("Sales, please", "sales_month"), ("Sales excl. VAT", "sales_month"), ("sales ex. VAT", "sales_month"), ("why is SO-0012 waiting and who approves it", "record_state"), ("how much is left on INV-0003 and when must it be paid", "record_state"), ("What is waiting? And why?", "waiting")])
+    ("Sales, please", "sales_month"), ("Sales excl. VAT", "sales_month"), ("sales ex. VAT", "sales_month"), ("sales - this month", "sales_month"), ("sales/revenue", "sales_month"), ("low-stock items", "low_stock"), ("best-customer", "best_customer"), ("INV-0003: how much is left?", "record_state"),
+    ("INV-0003 - paid?", "record_state"), ("status: INV-0003", "record_state"), ("state of INV - 0003", "record_state"), ("state of INV–0003", "record_state"), ("why is SO-0012 waiting and who approves it", "record_state"), ("how much is left on INV-0003 and when must it be paid", "record_state"), ("What is waiting? And why?", "waiting")])
 def test_one_question_with_a_sign_in_it_is_still_answered(text, question):
     out = ask(text, PLAN, MONTH, HELD, "en")
     assert (out["kind"], out["question"]) == ("answer", question)

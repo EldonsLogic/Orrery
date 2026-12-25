@@ -229,6 +229,28 @@ def test_the_plan_of_the_same_answers_is_made_once_and_cannot_be_changed_by_a_re
     assert online.content_digest(space._build(session)[0]) == online.content_digest(build(space, session)[0])
 
 
+def test_a_decision_makes_the_plan_itself_and_only_once(make, monkeypatch):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    b.call("GET", "/v1/discovery/draft")  # an earlier page left the plan in memory
+    made, build = [], online.DiscoveryRuntime._build
+    monkeypatch.setattr(online.DiscoveryRuntime, "_build", lambda self, s: made.append(online.deciding()) or build(self, s))
+    assert b.approve(code="000000").status != 200 and b.approve().status == 200
+    first, second = made  # one for each decision, and none for the pages between them
+    assert first and second and first is not second
+
+
+def test_an_answer_that_changes_during_a_decision_makes_another_plan(make):
+    b = Browser(make(Provider())).sign_in()
+    b.to_plan()
+    space = b.app.spaces.get(b.app.store.space_of(b.cookie.split("=")[1]))
+    session = next(iter(space._sessions.values()))[0]
+    with online.worked_out_anew():
+        first = space._build(session)[0]
+        b.answers()["q_company_name"]["values"]["name_en"] = "Another Company"
+        assert space._build(session)[0] != first
+
+
 def test_a_changed_answer_or_start_again_makes_another_plan(make):
     b = Browser(make(Provider())).sign_in()
     b.to_plan()

@@ -203,6 +203,19 @@ def test_a_busy_service_is_asked_again_like_a_page_does_and_the_wait_counts(monk
     assert [int(x.replace("_", "")) for x in re.search(r"BUSY_GAPS[^\[]*\[([^\]]+)\]", source)[1].split(",")] == [1000 * g for g in load_check.GAPS]
 
 
+def test_a_page_is_asked_for_again_when_the_service_says_and_never_earlier(monkeypatch):
+    judge = load_check.Judge("http://127.0.0.1:1", "p", [])
+    waits, answers = [], [(429, b'{"error": {"code": "busy"}}', 9), (429, b'{"error": {"code": "busy"}}', 1), (200, b"{}", 0)]
+
+    def once(*a):
+        status, raw, judge.later = answers.pop(0)
+        return status, raw
+    monkeypatch.setattr(judge, "_once", once)
+    monkeypatch.setattr(load_check.time, "sleep", waits.append)
+    judge.ask("company, first look", "GET", "/v1/demo/practice")
+    assert waits == [9, 3]
+
+
 def test_the_passcode_is_asked_for_without_showing_it_or_read_from_a_file_of_its_owner(monkeypatch, tmp_path, capsys):
     """In front of the command it would stay in the shell's history."""
     used = []

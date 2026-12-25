@@ -24,6 +24,7 @@ import simulator  # noqa: E402  (practice put services/blueprint on the path)
 
 PARTS = ("practice", "records", "figures")  # one page address each: /v1/demo/<part>
 WAITING = 3  # what may wait behind the one at work, in the line of the builds and in the line of the lists: at most 8 of the 12 places of pace.py, so 4 are always left for the pages
+YIELDS = 8.0  # seconds: how long after its own approval a company that is made ahead lets the approvals of other judges go first
 MOST = 400_000  # characters of one stored answer; the largest plans of the interview need under 260,000
 MOST_IDS = 200  # of one approval: more documents than a sample month may have (practice/month.py)
 
@@ -75,15 +76,18 @@ class Ahead:
         return sorted(self._waits, key=lambda p: not p.asked)
 
     @contextmanager
-    def mine(self, sid: str):
-        """Around the making of one company, when its turn has come."""
-        me = SimpleNamespace(sid=sid, asked=False)
+    def mine(self, sid: str, quiet=lambda seconds: None):
+        """Around the making of one company, when its turn has come. `quiet` waits until the approvals of others are through: Python works out
+        one thing at a time, and they are judges in front of a button. No company waits for them longer than YIELDS after it was put off."""
+        me, until = SimpleNamespace(sid=sid, asked=False), self._clock() + YIELDS
         with self._moved:
             self._waits.append(me)
             self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
             self._waits.remove(me)
             self._work, self._began = me, self._clock()
         try:
+            quiet(until - self._clock())
+            self._began = self._clock()
             yield
         finally:
             with self._moved:

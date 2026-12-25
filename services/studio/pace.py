@@ -100,6 +100,11 @@ class Turns:
         """How many there are, with the one at work."""
         return len(self._line)
 
+    def quiet(self, seconds: float) -> None:
+        """Returns when no approval is at work or waiting, or after so many seconds."""
+        with self._moved:
+            self._moved.wait_for(lambda: not self._line, seconds)
+
     @contextmanager
     def mine(self, gone=None):
         """Around the work of one turn, or `Busy` with the reason: "full" at once, "late" after TURN_SECONDS, "left" when `gone()` tells that

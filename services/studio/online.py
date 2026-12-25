@@ -1011,7 +1011,7 @@ class App(Answers):
         finds it made. It takes no place in the line, and one at a time waits for its turn, so a visitor whose company nobody makes ahead
         waits behind one of these at most. If anything is in the way, the first visit makes it."""
         try:
-            with self._making.mine(space.sid), self._line.turn:
+            with self._making.mine(space.sid, self._approvals.quiet), self._line.turn:
                 self._hold(space)
                 try:
                     plan = self._approved_plan(space)

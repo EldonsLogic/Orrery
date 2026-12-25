@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import json
-from collections import Counter
 from pathlib import Path
 
 from .. import _paths as P
@@ -41,17 +40,39 @@ NOTICES = {
 STEP_LABELS = {
     "settings.set": {"en": "Company, tax and language settings", "ar": "إعدادات الشركة والضريبة واللغة"},
     "component.enable": {"en": "Parts switched on", "ar": "أجزاء تم تفعيلها"},
-    "location.upsert": {"en": "Branches and warehouses", "ar": "الفروع والمستودعات"},
-    "entity.add": {"en": "Record types", "ar": "أنواع السجلات"},
+    "location.branch": {"en": "Branches", "ar": "الفروع"},
+    "location.warehouse": {"en": "Warehouses", "ar": "المستودعات"},
+    "location.department": {"en": "Departments", "ar": "الأقسام"},
+    "entity.add": {"en": "Kinds of records", "ar": "أنواع السجلات"},
+    "entity.lines": {"en": "Kinds of lines inside the records", "ar": "أنواع البنود داخل السجلات"},
     "role.upsert": {"en": "Roles and what they may do", "ar": "الأدوار وصلاحياتها"},
     "workflow.upsert": {"en": "Steps a record goes through", "ar": "المراحل التي يمر بها السجل"},
     "approval.upsert": {"en": "Approval rules", "ar": "قواعد الاعتماد"},
     "report.upsert": {"en": "Reports", "ar": "التقارير"},
 }
 OTHER_STEPS = {"en": "Other settings", "ar": "إعدادات أخرى"}
+SETTINGS = {   # what each setting of the build is called
+    "/company/country": {"en": "Country", "ar": "الدولة"},
+    "/company/industry": {"en": "Line of business", "ar": "نشاط الشركة"},
+    "/company/languages": {"en": "Languages of the company", "ar": "لغات الشركة"},
+    "/company/legalName": {"en": "Company name", "ar": "اسم الشركة"},
+    "/company/locale": {"en": "Currency", "ar": "العملة"},
+    "/company/vatNumber": {"en": "VAT number", "ar": "الرقم الضريبي"},
+    "/compliance/country": {"en": "Country whose tax rules apply", "ar": "الدولة التي تُطبَّق قواعدها الضريبية"},
+    "/compliance/countryPack": {"en": "Tax rules of that country", "ar": "القواعد الضريبية لتلك الدولة"},
+    "/compliance/documentLanguages": {"en": "Languages of documents", "ar": "لغات المستندات"},
+    "/compliance/eInvoicing": {"en": "E-invoicing", "ar": "الفوترة الإلكترونية"},
+    "/compliance/hijriDisplay": {"en": "Hijri dates", "ar": "التاريخ الهجري"},
+    "/compliance/payroll": {"en": "Payroll rules", "ar": "قواعد الرواتب"},
+    "/compliance/vat": {"en": "VAT", "ar": "ضريبة القيمة المضافة"},
+    "/i18n/defaultLocale": {"en": "First language of the screens", "ar": "لغة الشاشات الأولى"},
+    "/i18n/labelOverrides": {"en": "Names of records in both languages", "ar": "أسماء السجلات باللغتين"},
+}
 ERRORS = {
     "PRACTICE-PLAN": {"en": "This plan can't be built in the demo. Go back to the chat, check your answers and approve the plan again.",
                       "ar": "لا يمكن بناء هذه الخطة في العرض. ارجع إلى المحادثة وراجع إجاباتك ثم اعتمد الخطة من جديد."},
+    "PRACTICE-SIZE": {"en": "This company is too large for the online demo. Go back to the chat, give a smaller number of branches and approve the plan again.",
+                      "ar": "هذه الشركة أكبر من أن يتسع لها العرض التجريبي. ارجع إلى المحادثة واكتب عددًا أقل من الفروع ثم اعتمد الخطة من جديد."},
     "PRACTICE-MONTH": {"en": "The sample month doesn't fit this plan, so the test month was not run.",
                        "ar": "الشهر التجريبي لا يناسب هذه الخطة، لذلك لم يُشغَّل."},
     "PRACTICE-RELEASE": {"en": "One of the chosen items is not waiting for a decision. Nothing was entered in the books. Reload the list and choose again.",
@@ -74,9 +95,13 @@ class PracticeError(ValueError):
         return {"ok": False, "error": {"code": self.code, "message": dict(ERRORS[self.code])}}
 
 
+def _manifests(folder: Path) -> list:
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+
+
 def library() -> list:
     """The component manifests of the demo: the Studio's own and the report parts the interview's plan uses."""
-    return [json.loads(p.read_text(encoding="utf-8")) for folder in (P.REGISTRY_DIR, REPORT_PARTS) for p in sorted(folder.glob("*.json"))]
+    return _manifests(P.REGISTRY_DIR) + _manifests(REPORT_PARTS)
 
 
 def check_plan(blueprint) -> tuple:
@@ -85,7 +110,7 @@ def check_plan(blueprint) -> tuple:
     try:
         plan = plain(blueprint)
         if len(json.dumps(plan, ensure_ascii=False)) > MAX_PLAN_CHARS:
-            raise PracticeError("PRACTICE-PLAN", "plan: size")
+            raise PracticeError("PRACTICE-SIZE", "plan: size")
         digest = content_digest(plan)
     except BuildStateError as exc:
         raise PracticeError("PRACTICE-PLAN", f"plan: {exc}") from None
@@ -130,6 +155,21 @@ def _left_out(plan: dict) -> list:
             for e in plan["entities"] for f in e["fields"] if f.get("type") in FAKE_UNSUPPORTED_FIELD_TYPES]
 
 
+def _thing(step: dict, parts: dict, own: dict) -> tuple:
+    """(the row a build step is counted in, the name of what it set up). A part for one kind of record has the plan's own name of it."""
+    kind, what = step["kind"], step["params"].get("definition", {})
+    if kind == "settings.set":
+        name = SETTINGS.get(step["pointer"] + step["params"]["property"], OTHER_STEPS)
+    elif kind == "component.enable":
+        part = step["subject"]["id"]
+        # without the library's own remark: the page marks a sample part in its own words, see `samples` in `build_plan`
+        name = own.get(part.split(".")[-1]) or {k: v.removesuffix(" (fixture)").removesuffix(" (تجريبي)") for k, v in parts[part].items()}
+    else:
+        name = what.get("pluralLabels") or what["labels"]
+        kind = f"location.{what['kind']}" if kind == "location.upsert" else "entity.lines" if what.get("kind") == "child" else kind
+    return kind, name
+
+
 def build_plan(plan: dict, tools: dict) -> dict:
     try:
         session = PracticeSession(copy.deepcopy(plan))
@@ -141,10 +181,19 @@ def build_plan(plan: dict, tools: dict) -> dict:
     left_out = _left_out(plan)
     if len(left_out) != res["droppedFields"]:   # never report a build as fuller than it was
         raise PracticeError("PRACTICE-PLAN", "build: fields left out")
-    kinds = Counter(s["kind"] for s in session.last_applied["steps"])   # in the order the build first meets them
+    rows, parts = {}, {m["id"]: m["name"] for m in session._manifests}   # row -> the names of what it set up, in the order the build first meets them
+    own = {e["id"]: e.get("pluralLabels") or e["labels"] for e in plan["entities"]}
+    ours, samples = {m["id"] for m in _manifests(REPORT_PARTS)}, []   # a manifest has no field for it: a part is a sample unless it stands in our library
+    for step in session.last_applied["steps"]:
+        kind, name = _thing(step, parts, own)
+        rows.setdefault(kind, []).append(name)
+        if kind == "component.enable" and step["subject"]["id"] not in ours:
+            samples.append(len(rows[kind]) - 1)
     checks, risks = res["postConditions"], [t["risk_class"] for t in tools["tools"]]
     return {**STAND_IN, "teamCheck": "skipped",
-            "steps": [{"kind": k, "label": dict(STEP_LABELS.get(k, OTHER_STEPS)), "count": n} for k, n in kinds.items()],
+            "steps": [{"kind": k, "label": dict(STEP_LABELS.get(k, OTHER_STEPS)), "count": len(names),
+                       "names": {lang: [n[lang] for n in names] for lang in ("en", "ar")},   # short: it is stored with every company
+                       **({"samples": samples} if k == "component.enable" else {})} for k, names in rows.items()],   # which of the names, counted from 0
             "stepCount": res["stepStatus"].get("applied", 0), "checks": {"total": checks["total"], "passed": checks["passed"]},
             "leftOut": left_out,
             "tools": {"total": len(risks), "readOnly": risks.count("R0"), "needPerson": sum(1 for r in risks if r not in AUTO_RUN)}}

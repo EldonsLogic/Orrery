@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +22,7 @@ for _sub in ("services/discovery", "services/discovery/templates"):
 from services.datasets.plan_month import sample_month  # noqa: E402
 from services.studio import practice  # noqa: E402
 from services.studio.practice import PracticeError, build, month as month_mod  # noqa: E402
+from services.studio.practice.records import company_records  # noqa: E402
 from services.studio.server import ENGINE_NAME  # noqa: E402
 from simulator import simulated_port  # noqa: E402
 from build_state.canon import content_digest, plain  # noqa: E402
@@ -103,9 +105,70 @@ def test_the_plan_becomes_84_steps_and_every_check_passes(done):
     b = done["build"]
     assert b["stepCount"] == 84 and b["checks"] == {"total": 108, "passed": 108}
     assert sum(s["count"] for s in b["steps"]) == 84
-    assert {s["kind"]: s["count"] for s in b["steps"]}["entity.add"] == len(plan()["entities"]) == 24
+    counts = {s["kind"]: s["count"] for s in b["steps"]}
+    assert counts["entity.add"] + counts["entity.lines"] == len(plan()["entities"]) == 24
     assert b["tools"] == {"total": 91, "readOnly": 31, "needPerson": 15}
     assert all(s["label"]["en"] and s["label"]["ar"] and s["label"] != build.OTHER_STEPS for s in b["steps"])
+
+
+@pytest.mark.parametrize("given", [{}, {"branches": 2}, {"branches": 2, "country": "sa", "currency": "SAR", "vat_registered": True, "vat_number": "300000000000003"}],
+                         ids=["one branch", "two branches", "Saudi Arabia with VAT"])
+def test_every_number_of_the_build_is_the_length_of_a_list_a_visitor_can_open(given):
+    bp = plan(**given)
+    steps = {s["kind"]: s for s in practise(bp, sample_month(bp))["build"]["steps"]}
+    for s in steps.values():
+        names = s["names"]["en"]
+        assert s["count"] == len(names) == len(set(names)) == len(s["names"]["ar"]) and all(names + s["names"]["ar"]), s["kind"]
+        assert not [n for n in names if "fixture" in n or n == "Other settings"], s["kind"]
+    of = {kind: [x["labels"]["en"] for x in bp["locations"] if x["kind"] == kind] for kind in ("branch", "warehouse", "department")}
+    assert {k: sorted(steps[f"location.{k}"]["names"]["en"]) for k in of} == {k: sorted(v) for k, v in of.items()}
+    records = company_records(bp, sample_month(bp), approved_digest=digest_of(bp))
+    kinds = {(e.get("pluralLabels") or e["labels"])["en"] for e in records["entities"] if e["kind"] != "child"}
+    assert set(steps["entity.add"]["names"]["en"]) == kinds and len(kinds) == len(records["rows"]) == 14   # the lists of Records
+    assert steps["location.branch"]["count"] == given.get("branches", 1) == steps["location.warehouse"]["count"]
+
+
+SAUDI = {"country": "sa", "currency": "SAR", "vat_registered": True}
+SAMPLES, OURS = (REPO / "services/blueprint" / part for part in ("fixtures/registry", "library/reports"))   # where the manifest of a part stands
+
+
+def switched_on(bp) -> tuple:
+    """(id of a part -> its two names, the ids marked as samples) of the row "Parts switched on"."""
+    steps = practise(bp, sample_month(bp))["build"]["steps"]
+    row = next(s for s in steps if s["kind"] == "component.enable")
+    assert [s["kind"] for s in steps if "samples" in s] == ["component.enable"]
+    session = build.PracticeSession(copy.deepcopy(bp))
+    assert session.apply({})["ok"]
+    ids = [s["subject"]["id"] for s in session.last_applied["steps"] if s["kind"] == "component.enable"]
+    assert len(set(row["samples"])) == len(row["samples"]) and set(row["samples"]) <= set(range(row["count"]))
+    return dict(zip(ids, zip(row["names"]["en"], row["names"]["ar"]), strict=True)), {ids[i] for i in row["samples"]}
+
+
+@pytest.mark.parametrize("given", [{}, SAUDI], ids=["Emirates", "Saudi Arabia with VAT"])
+def test_every_part_that_is_only_a_sample_is_marked_and_no_other(given):
+    names, marked = switched_on(plan(**given))
+    assert marked == {part for part in names if (SAMPLES / f"{part}.json").exists()}
+    assert set(names) - marked == {part for part in names if (OURS / f"{part}.json").exists()}
+    assert "core.customer" in marked and "reports.sales_overview" in set(names) - marked   # both kinds are there, one of them under the plan's own name
+    if given:
+        assert names["compliance.zatca_sa"] == ("E-invoicing - ZATCA", "الفوترة الإلكترونية - هيئة الزكاة") and "compliance.zatca_sa" in marked
+    assert not re.search(r"fixture|\(", " ".join(en + ar for en, ar in names.values()), re.I)   # the page writes the mark, in the reader's language
+
+
+def test_the_mark_of_a_sample_part_comes_from_its_place_in_the_library_and_not_from_its_name(monkeypatch, tmp_path):
+    def named(folder, part, name):
+        at = tmp_path / folder.name
+        shutil.copytree(folder, at)
+        file = at / f"{part}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text(encoding="utf-8")), "name": name}), encoding="utf-8")
+        return at
+    bare = {"en": "E-invoicing", "ar": "الفوترة الإلكترونية"}
+    ours = {"en": "Sales overview (by month)", "ar": "نظرة على المبيعات (حسب الشهر)"}
+    monkeypatch.setattr(build.P, "REGISTRY_DIR", named(SAMPLES, "compliance.zatca_sa", bare))
+    monkeypatch.setattr(build, "REPORT_PARTS", named(OURS, "reports.sales_overview", ours))
+    names, marked = switched_on(plan(**SAUDI))
+    assert names["compliance.zatca_sa"] == tuple(bare.values()) and "compliance.zatca_sa" in marked
+    assert names["reports.sales_overview"] == tuple(ours.values()) and "reports.sales_overview" not in marked
 
 
 def test_the_sample_company_with_two_branches_has_two_more_steps():
@@ -500,7 +563,10 @@ def test_all_text_is_in_both_languages_and_no_number_is_a_float(done):
         assert not isinstance(x, float)
         if isinstance(x, dict):
             if "en" in x or "ar" in x:
-                assert set(x) == {"en", "ar"} and x["en"].strip() and re.search(r"[\u0600-\u06ff]", x["ar"]), x
+                assert set(x) == {"en", "ar"}, x
+                many = isinstance(x["en"], list)   # the names of a build step are two lists, in the same order
+                for en, ar in zip(x["en"], x["ar"], strict=True) if many else [(x["en"], x["ar"])]:
+                    assert en.strip() and re.search(r"[\u0600-\u06ff]", ar), x
             for v in x.values():
                 walk(v)
         elif isinstance(x, list):
@@ -729,7 +795,7 @@ def test_the_size_of_a_plan_has_its_own_limit():
     bp["notes"] = ["x" * 19_000] * 14
     with pytest.raises(PracticeError) as e:
         practise(bp, small_month())
-    assert e.value.where == "plan: size"
+    assert (e.value.code, e.value.where) == ("PRACTICE-SIZE", "plan: size")
 
 
 def test_the_largest_plan_of_the_interview_is_accepted():

@@ -14,6 +14,7 @@ import { parseNotCovered } from '../../blueprint/notCovered';
 import { NotCovered } from '../origins/NotCovered';
 import { PlanOrigins } from '../origins/PlanOrigins';
 import { BlueprintDocument } from './BlueprintView';
+import { PracticeBuilt } from './PracticeBuilt';
 import styles from './Blueprint.module.css';
 
 type State = { status: 'loading' | 'incomplete' | 'error' } | { status: 'draft'; blueprint: Blueprint; origins: Origins | null; notCovered: ReturnType<typeof parseNotCovered> };
@@ -80,6 +81,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
           origins={<><NotCovered data={state.notCovered} /><PlanOrigins origins={state.origins} fold /></>}
           locale={locale}
           fromAnswers
+          practice={online ? <PracticeBuilt approved={state.blueprint.meta.buildState === 'owner_approved'} /> : null}
           after={online ? <WayOn /> : null}
         />
       );

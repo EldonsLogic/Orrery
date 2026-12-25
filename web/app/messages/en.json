@@ -1271,6 +1271,12 @@
         "notRecordedTitle": "Not recorded yet",
         "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }
+    },
+    "bar": {
+      "real": "Your real company: build not started",
+      "practice": "Practice company: built and tested",
+      "practiceLater": "Practice company: we build it and test it once you approve this plan",
+      "open": "Open it"
     }
   },
   "console": {
@@ -2210,7 +2216,7 @@
       "component": "Module"
     },
     "kinds": {
-      "entity": "Records",
+      "entity": "Kinds of records and their lines",
       "workflow": "Processes",
       "report": "Reports",
       "role": "Job roles",
@@ -3237,6 +3243,7 @@
       "done": "Practice build done",
       "skip": "Show all steps",
       "stepsLabel": "Build steps, in order",
+      "sample": "(sample)",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
       "tools": "Actions it can take",
@@ -3377,11 +3384,21 @@
       "sales_order": "Sales order",
       "sales_invoice": "Sales invoice"
     },
+    "owedAfter": "Once you approve everything, customers owe <rest></rest>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
       "approved": "Approved",
-      "no_approval": "No approval needed",
-      "entered": "Entered"
+      "part_delivered": "Partly delivered",
+      "delivered": "Delivered",
+      "part_received": "Partly received",
+      "received": "Received",
+      "part_invoiced": "Partly invoiced",
+      "invoiced": "Invoiced",
+      "submitted": "Submitted",
+      "part_paid": "Partly paid",
+      "recorded": "Recorded",
+      "paid": "Paid",
+      "no_approval": "No approval needed"
     },
     "queues": {
       "sales_invoices_waiting": "Sales invoices waiting for a person",

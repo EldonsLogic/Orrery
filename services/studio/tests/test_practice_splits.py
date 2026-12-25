@@ -56,8 +56,11 @@ def check(bp, month, ids):
 
     orders = rows(out, "my_orders", "orders")
     assert [(r["day"], r["document"], r["customer"]) for r in orders] == sorted((d["date"], d["id"], d["party"]) for d in docs["sales_order"])
-    assert {r["document"]: r["state"] for r in orders} == {
-        d["id"]: "waiting" if d["id"] in waiting else "approved" if d["id"] in ids else "no_approval" for d in docs["sales_order"]}
+    moved = {m["order"] for m in month["stock"]["moves"]}   # an order whose goods moved shows that; every other one shows its approval
+    assert {r["document"]: r["state"] for r in orders if r["document"] not in moved} == {
+        d["id"]: "waiting" if d["id"] in waiting else "approved" if d["id"] in ids else "no_approval" for d in docs["sales_order"] if d["id"] not in moved}
+    billed = {d["against"] for d in docs["sales_invoice"] if d["id"] not in waiting}
+    assert all(r["state"] in ("delivered", "part_delivered", *(["invoiced"] if r["document"] in billed else [])) for r in orders if r["document"] in moved)
     assert sum(r["state"] != "waiting" for r in orders) == results["my_orders"]["sales.order_count"] == whole["sales.order_count"]
     waits_here = {h["ref"]: h["amount"]["amount"] for h in out["home"]["approvals"]}
     assert all(r["amount"] == waits_here[r["document"]] for r in orders if r["state"] == "waiting")

@@ -15,7 +15,8 @@ from functools import cached_property
 from . import approved_plan, closed
 from .bank import WORDS, count_money, money_table
 from .build import STAND_IN, checked_output, make_tools
-from .month import ORDERS, _need, check_month, run_month
+from .month import _need, check_month, owed_after, run_month
+from .progress import progress
 from .splits import LIST, branch_names, late_count, split_tables
 from .stock import count_stock, low_table, stock_table
 from simulator.money import minor_to_str  # type: ignore  # noqa: E402
@@ -54,6 +55,15 @@ class _Books:
         """What lies in the warehouses; None when the month keeps no stock."""
         plan, month, sample, waiting = self.source
         return count_stock(month, sample, waiting, make_tools(plan))
+
+    @cached_property
+    def progress(self) -> dict:
+        """Document id -> what has happened to it (progress.py)."""
+        plan, month, sample, waiting = self.source
+        return progress(plan, sample, month, waiting, self.released, self.stock)
+
+    def state(self, ident: str) -> str:
+        return self.progress[ident][-1].state
 
     @cached_property
     def money(self):
@@ -173,19 +183,9 @@ def _department_figures(books: _Books) -> dict:
     return out
 
 
-def _state(document: str, kind: str, waiting: set, released: set) -> str:
-    """An order is never entered in the books: a person approved it, or the plan asks no one."""
-    if document in waiting:
-        return "waiting"
-    if kind in ORDERS:
-        return "approved" if document in released else "no_approval"
-    return "entered"
-
-
-def _departments(books: _Books, plan: dict, released: set) -> dict:
+def _departments(books: _Books, plan: dict) -> dict:
     roles = {r["id"] for r in plan["roles"]}
     figures = _department_figures(books)
-    waiting = {h["id"] for h in books.held}
     homes = {}
     for dept in DEPARTMENT_ROLES:
         if dept not in figures:
@@ -198,7 +198,7 @@ def _departments(books: _Books, plan: dict, released: set) -> dict:
                 attention.append({"key": key, "entity": "payment" if kind.startswith("payment") else kind, "count": count})
         recent = []
         for i, d in sorted(mine, key=lambda pair: (pair[1]["date"], pair[0]), reverse=True)[:RECENT]:
-            state = _state(i, d["kind"], waiting, released)
+            state = books.state(i)
             entity = "payment" if d["kind"].startswith("payment") else d["kind"]
             recent.append({"entity": entity, "id": i, "title": i, "state": state, "state_key": state})
         homes[dept] = {"id": dept, "visibleToRoles": [r for r in DEPARTMENT_ROLES[dept] if r in roles],
@@ -235,8 +235,7 @@ def _tables(books: _Books, ref: str) -> list:
     """The tables that answer one metric of the plan's report."""
     if ref == "stock.on_hand_by_warehouse" and books.stock:
         return [*low_table(books.stock), stock_table(books.stock, books.text)]
-    waiting = set(books.docs) - books.entered
-    return split_tables(books, ref, lambda document, kind: _state(document, kind, waiting, books.released))
+    return split_tables(books, ref)
 
 
 def _names(books: _Books, tables: list) -> dict:
@@ -291,6 +290,8 @@ def _home(books: _Books) -> dict:
             kpis[1]["waiting"] = money(sum(d["total"] for _, d in waiting))
         if late := late_count(books, "finance.receivables_aging"):   # absent when nothing is late
             kpis[1]["overdue"] = late
+        if after := owed_after(books.source[2], books.source[3]):
+            kpis[1]["after"] = after
     kpis.append({"id": "awaiting_approval", "value": {"count": len(books.held)}})
     cash = {}
     if books.money:   # beside the kpis: the page takes three of them and no more
@@ -310,7 +311,7 @@ def figures(plan: dict, month: dict, released=(), *, approved_digest: str) -> di
         sample = check_month(month, checked)
         _, held, released = run_month(checked, sample, make_tools(checked), digest, list(released))   # the release of the practice page
         books = _Books(checked, sample.month, {"held": held, "released": released})
-        reports, departments = _reports(books, checked), _departments(books, checked, set(released))
+        reports, departments = _reports(books, checked), _departments(books, checked)
         return checked_output({**STAND_IN, "planDigest": digest, "currency": books.currency, "vatRegistered": books.vat,
                                "period": {"period": books.period[1][:7], "as_of": books.period[1]}, "waiting": len(books.held),
                                "home": _home(books), "reports": reports, "departments": departments,

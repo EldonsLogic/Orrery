@@ -216,8 +216,8 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.line);
     expect(out).toContain(p.metrics.sales.revenue_net);
     expect(out).toContain(p.queues.sales_invoices_waiting);
-    expect(out).toContain(p.states.no_approval);
-    expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
+    const said = [...host.querySelectorAll('table tbody tr')].map((r) => r.lastElementChild!.textContent);
+    expect(said).toEqual(data.departments.homes.sales.recent.map((r) => p.states[r.state_key as keyof typeof p.states])); // each document in its own words
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
     expect(host.querySelector('section[aria-labelledby$="-attention"] a, table a')).toBeNull(); // only the quick links lead to lists
     onlyFigures();
@@ -246,6 +246,28 @@ describe('amounts while something waits', () => {
     fetched.mockImplementation(async () => answer({ ...data, waiting: 0, home: { ...data.home, approvals: [] } }));
     await mount(<HomeView />, locale);
     expect(tile()).not.toContain(p.entered);
+  });
+});
+
+describe('what customers owe in the end', () => {
+  const after = { sum: '10084.92', less: '6722.02', rest: '3362.90' };
+  const home = (part: unknown) => ({ ...data, home: { ...data.home, kpis: data.home.kpis.map((k) => (k.id === 'receivables' ? { ...k, after: part } : k)) } });
+  const tile = (locale: Locale) => [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith(messages[locale].practiceHome.kpis.receivablesVat))!;
+  const said = { en: 'Once you approve everything, customers owe 3,362.90: 10,084.92 less 6,722.02 of payments that wait.', ar: 'بعد موافقتك على كل شيء يبقى على العملاء 3,362.90: 10,084.92 ناقص 6,722.02 من الدفعات المنتظرة.' };
+  const plain = (text: string) => text.replace(/[\u200e\u200f]/g, '');
+  it.each(['en', 'ar'] as const)('is said beside the figure, as a sum (%s)', async (locale) => {
+    fetched.mockImplementation(async () => answer(home(after)));
+    await mount(<HomeView />, locale);
+    expect(plain(tile(locale).textContent!)).toContain(said[locale]);
+    expect([...tile(locale).querySelectorAll('p bdi')].map((b) => b.textContent)).toEqual(['3,362.90', '10,084.92', '6,722.02']);
+    fetched.mockImplementation(async () => answer(home(undefined)));
+    await mount(<HomeView />, locale);
+    expect(tile(locale).querySelector('p')).toBeNull();
+  });
+  it('is not drawn from a sum that is no amount', async () => {
+    fetched.mockImplementation(async () => answer(home({ ...after, less: 'much' })));
+    expect(await mount(<HomeView />)).not.toContain('Once you approve everything');
+    expect(tile('en').textContent).toContain(messages.en.practiceHome.partFailed);
   });
 });
 

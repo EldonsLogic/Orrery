@@ -966,6 +966,12 @@
       "error": "Your draft could not be loaded. Check that the demo host is running, then reload this page.",
       "toChat": "Open the chat"
     },
+    "bar": {
+      "real": "Your real company: build not started",
+      "practice": "Practice company: built and tested",
+      "practiceLater": "Practice company: we build it and test it once you approve this plan",
+      "open": "Open it"
+    },
     "title": "Business blueprint",
     "revision": "Version {n}",
     "intro": "This is the plan for your business, in plain words. You can read everything here but not change it on this page.",
@@ -2328,7 +2334,7 @@
       "component": "Module"
     },
     "kinds": {
-      "entity": "Records",
+      "entity": "Kinds of records and their lines",
       "workflow": "Processes",
       "report": "Reports",
       "role": "Job roles",
@@ -3515,11 +3521,20 @@
       "sales_order": "Sales order",
       "sales_invoice": "Sales invoice"
     },
+    "owedAfter": "Once you approve everything, customers owe <rest></rest>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
-      "approved": "Approved",
       "no_approval": "No approval needed",
-      "entered": "Entered"
+      "approved": "Approved",
+      "part_delivered": "Partly delivered",
+      "delivered": "Delivered",
+      "part_received": "Partly received",
+      "received": "Received",
+      "part_invoiced": "Partly invoiced",
+      "invoiced": "Invoiced",
+      "submitted": "Submitted",
+      "recorded": "Recorded",
+      "paid": "Paid"
     },
     "queues": {
       "sales_invoices_waiting": "Sales invoices waiting for a person",
@@ -3849,8 +3864,8 @@
       "reads": "The assistant may read this for a person whose role allows it.",
       "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
       "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
-      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document.",
-      "never": "Only a person may do this. The assistant can't."
+      "never": "Only a person may do this. The assistant can't.",
+      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document."
     },
     "roles": "Who may use it",
     "someRoles": "Who may do one or more of its steps",

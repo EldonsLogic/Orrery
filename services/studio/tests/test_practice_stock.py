@@ -380,12 +380,23 @@ def test_without_orders_of_one_side_nothing_is_still_to_come_or_to_go(gone, colu
 
 @pytest.mark.parametrize("country,currency,vat", COMPANIES)
 def test_nothing_else_changes(country, currency, vat):
-    """The same month without its stock gives every other figure, record and waiting item as it is."""
+    """The same month without its stock gives every other figure, record and waiting item as it is. Only how far an order is reads the
+    goods that moved, so there it goes by its invoice alone (test_practice_progress.py)."""
+    def undone(out):
+        for home in out["departments"]["homes"].values():
+            for r in home["recent"]:
+                if r["entity"].endswith("_order") and r["state"] in FAR:
+                    r.update(state="far", state_key="far")
+        for table in (t for found in out["reports"]["tables"].values() for t in found if t["id"] == "orders"):
+            n = [c["id"] for c in table["columns"]].index("state")
+            table["rows"] = [[("far" if k == n and v in FAR else v) for k, v in enumerate(row)] for row in table["rows"]]
+        return out
+    FAR = {"delivered", "part_delivered", "received", "part_received", "invoiced", "part_invoiced", "no_approval"}   # none waits, none was approved
     bp, month = made(country, currency, vat)
     bare = {k: v for k, v in month.items() if k != "stock"}
     for ids in ([], held(bp, month)):
         assert release(bp, month, ids) == release(bp, bare, ids)
-        now, before = figures(bp, month, ids), figures(bp, bare, ids)
+        now, before = undone(figures(bp, month, ids)), undone(figures(bp, bare, ids))
         assert now["departments"]["homes"]["inventory"].pop("figures") and before["departments"]["homes"]["inventory"].pop("figures") == []
         assert now["reports"]["results"].pop("stock_on_hand") and now["reports"]["tables"].pop("stock_on_hand")
         now["departments"]["tables"].pop("inventory", None)

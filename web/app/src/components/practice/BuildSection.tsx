@@ -54,15 +54,38 @@ export function BuildSection({ data }: { data: Practice }) {
         </div>
         <div className={styles.stack}>
           <ol className={styles.steps} aria-label={t('stepsLabel')}>
-            {build.steps.map((step, i) => (
-              <li key={step.kind} className={styles.step} data-waiting={i >= shown ? 'true' : undefined}>
-                <span className={styles.number} aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span className={styles.stepName}>{inLocale(step.label, locale)}</span>
-                <span className={styles.stepCount}>{step.count}</span>
-              </li>
-            ))}
+            {build.steps.map((step, i) => {
+              const row = (
+                <>
+                  <span className={styles.number} aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <span className={styles.stepName}>{inLocale(step.label, locale)}</span>
+                  <span className={styles.stepCount}>{step.count}</span>
+                </>
+              );
+              return (
+                <li key={step.kind} className={styles.step} data-waiting={i >= shown ? 'true' : undefined}>
+                  {step.names ? (
+                    <details>
+                      <summary>
+                        {row}
+                        <Icon name="chevronDown" className={styles.sign} />
+                      </summary>
+                      <ul className={styles.plain}>
+                        {step.names.en.map((en, n) => (
+                          <li key={n}>
+                            <bdi>{inLocale({ en, ar: step.names!.ar[n]! }, locale)}</bdi>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : (
+                    row
+                  )}
+                </li>
+              );
+            })}
           </ol>
           <dl className={styles.totals} data-waiting={running ? 'true' : undefined}>
             <div className={styles.total}>

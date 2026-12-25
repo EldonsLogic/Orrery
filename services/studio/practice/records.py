@@ -15,6 +15,7 @@ from . import approved_plan, closed
 from .build import NOTICES, STAND_IN, checked_output, make_tools
 from .month import (ID, INVOICES, MAX_TEXT, MONEY, ORDERS, PERCENT, QUANTITY, UNSEEN, _date, _names, _need, _number, check_month, minor_to_str,
                     run_month, to_minor)
+from .progress import STATES, progress
 from .stock import count_stock
 
 AMOUNT = re.compile(r"[0-9]{1,16}(\.[0-9]{1,2})?")   # a digit more than a plan's largest limit: a credit limit covers the order just above it
@@ -34,10 +35,9 @@ ORDER_OF = dict(zip(INVOICES, ORDERS))
 VERBS = ("list", "get", "create", "update", "export")   # moving a record on belongs to the approvals, not to these screens
 SAMPLE = {"en": "The sample month", "ar": "الشهر التجريبي"}
 YOU = {"en": "You", "ar": "أنت"}   # who approves in the demo, whichever role of the plan is asked
-PAID = "paid"   # the product's step of an invoice nothing is owed on; a type without that step stays as it was entered
 DRAFT = {"id": "draft", "kind": "initial", "labels": {"en": "Draft", "ar": "مسودة"}}
-WAITING = {"id": "waiting_for_person", "kind": "normal", "locksEditing": True, "labels": {"en": "Waiting for a person", "ar": "بانتظار قرار شخص"}}
-RECORDED = {"id": "recorded", "kind": "final", "locksEditing": True, "labels": {"en": "Recorded", "ar": "مسجّلة"}}
+WAITING = {"id": "waiting_for_person", "kind": "normal", "locksEditing": True, "labels": STATES["waiting"]}
+RECORDED = {"id": "recorded", "kind": "final", "locksEditing": True, "labels": STATES["recorded"]}
 
 
 def _keep(source: dict, *keys: str) -> dict:
@@ -106,6 +106,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
     market = load_market(plan["company"]["country"])
     cities = {r["code"]: {"en": r["city_en"], "ar": r["city_ar"]} for r in market["customers"] + market["suppliers"]}
     stock = count_stock(month, sample, set(waits), tools)
+    went = progress(plan, sample, month, waits, released, stock)
     entities = {e["id"]: _entity(e) for e in plan["entities"]}
     rows = {i: [] for i, e in entities.items() if e["kind"] != "child"}
     flows = {w["id"]: {"id": w["id"], "entity": w["entity"], "states": [_keep(s, "id", "kind", "locksEditing", "labels") for s in w["states"]]}
@@ -143,10 +144,17 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
         return [{"item": n["item"], "quantity": n["quantity"], price: money(n["unit_price"]),
                  "line_total": money(Decimal(n["quantity"]) * Decimal(n["unit_price"]))} for n in lines]
 
-    def steps(kind: str) -> tuple:
+    def steps(kind: str, passed=()) -> tuple:
+        """(the steps of a type, the one after its entry, state of progress.py -> its step here). `passed` are the states its documents
+        pass: they have their words from there, and a step where the plan has none."""
         flow, waiting, after = _steps(plan, tools["tools"], entities[kind])
-        flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in flow["states"]]}   # for the colour of its word
-        return flow, waiting, after
+        at = {"waiting": waiting, **({"submitted": after} if kind not in ORDERS and after != RECORDED["id"] else {})}
+        words = {at.get(s, s): labels for s, labels in STATES.items() if s in passed}
+        own = [{**s, "labels": words.pop(s["id"], s["labels"])} for s in flow["states"]]
+        place = next((n for n, s in enumerate(own, 1) if s["id"] == waiting), len(own))
+        own[place:place] = [{"id": i, "kind": "final" if i == "invoiced" else "normal", "locksEditing": True, "labels": w} for i, w in words.items()]
+        flows[flow["id"]] = {**flow, "states": [{**s, "waits": s["id"] == waiting} for s in own]}   # for the colour of its word
+        return flow, after, at
 
     def lines_of(kind: str):
         return next((r for r in entities[kind]["relations"] if r["kind"] == "child_table"), None)
@@ -164,7 +172,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
     for kind in (*ORDERS, *INVOICES, "payment"):
         if kind not in rows:
             continue
-        flow, waiting, after = steps(kind)
+        *_, at = steps(kind, {s.state for d in month["documents"].get(kind, []) for s in went[d["id"]]})
         table = lines_of(kind)
         price = "unit_cost" if table and any(f["id"] == "unit_cost" for f in entities[table["target"]]["fields"]) else "unit_price"
         for d in month["documents"].get(kind, []):
@@ -179,7 +187,6 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
                 values.update(amounts(doc), discount_percent=d.get("discount_percent", "0"))
             if kind == "sales_order":
                 values.update(sales_quote=quoted.get(d["id"]), price_list=listed(d["lines"]))
-            settled = []
             if kind in INVOICES:
                 if d.get("against") is not None and ORDER_OF[kind] in rows:   # a plan without that order has nothing to link to
                     order = sample.docs.get(d["against"], {})
@@ -188,20 +195,14 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
                 if d.get("due_date") is not None:
                     values["payment_terms_days"] = (_date(d["due_date"], where + " due_date") - date.fromisoformat(day)).days
                 if d["id"] not in waits:   # nothing is paid or owed on an invoice that is not posted yet
-                    paying = [(p["date"], i) for i, p in sample.docs.items() if p["against"] == d["id"] and i not in waits]
-                    paid = sum(sample.docs[i]["total"] for _, i in paying)
+                    paid = sum(p["total"] for i, p in sample.docs.items() if p["against"] == d["id"] and i not in waits)
                     values.update(paid_amount=minor(paid), outstanding_amount=minor(doc["total"] - paid))
-                    if paying and paid == doc["total"] and PAID in [s["id"] for s in flow["states"]]:
-                        last_day, last = max(paying)
-                        settled = [{"at": last_day, "by": YOU if last in released else SAMPLE, "event": "state", "to": PAID}]
             row = fitting(kind, d["id"], values)
             if table and d["lines"]:
                 row[table["id"]] = priced(d["lines"], price)
-            held_first = d["id"] in waits or d["id"] in released
-            row["state"] = waiting if d["id"] in waits else PAID if settled else after
-            row["history"] = [*settled, *([{"at": day, "by": YOU, "event": "state", "to": after}] if d["id"] in released else []),   # latest first
-                              {"at": day, "by": SAMPLE, "event": "state", "to": waiting if held_first else after},
-                              {"at": day, "by": SAMPLE, "event": "created"}]
+            row["history"] = [{"at": s.day, "by": YOU if s.by_visitor else SAMPLE, "event": "state", "to": at.get(s.state, s.state), **({"approved": s.approved} if s.approved else {})}
+                              for s in reversed(went[d["id"]])] + [{"at": day, "by": SAMPLE, "event": "created"}]   # latest first
+            row["state"] = row["history"][0]["to"]
             if d["id"] in waits:
                 row["waiting"] = waits[d["id"]]
             rows[kind].append(row)
@@ -211,7 +212,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
         own fields say its day, and the answer is stored whole, with a limit on its size."""
         table, state = lines_of(kind), {}
         if done is not None:
-            flow, _, after = steps(kind)
+            flow, after, _ = steps(kind)
             state = {"state": after if done else next(s["id"] for s in flow["states"] if s["kind"] == "initial")}
         rows[kind].append({**fitting(kind, ident, values), **({table["id"]: lines} if table else {}), **state})
 

@@ -118,9 +118,9 @@ class RunGate:
     """One run's check of the switch and the grant. It keeps no released answer, only the first stop, which is final:
     releasing the switch or granting anew lets the next run start, never this one go on."""
 
-    def __init__(self, switch: KillSwitch, tenant_id: str, agent_id: str):
+    def __init__(self, switch: KillSwitch, tenant_id: str, agent_id: str, version: int | None = None):
         self._switch, self._ids = switch, (tenant_id, agent_id)
-        self._version = None                                      # the grant version this run started on
+        self._version = version                                   # the grant version this run started on
         self.stop: tuple | None = None                            # (code, detail), two closed words
 
     def check(self, now) -> tuple | None:

@@ -84,6 +84,7 @@
     "cartExpiredText": "We keep a cart for a limited time only. Choose your items again.",
     "noItemText": "The store no longer has it, or the address is wrong. Choose another item.",
     "totalNext": "You choose the delivery next, and see the total before you confirm.",
+    "removeFirst": "Remove what is not available, then go to checkout.",
     "toCheckout": "Go to checkout",
     "toOrder": "Open your order",
     "toCart": "Back to your cart",

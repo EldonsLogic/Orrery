@@ -4,7 +4,7 @@
 // founders' question.
 import { deliveryView, orderView } from './checkout-views.mjs';
 import { SHIPPING } from './service.mjs';
-import { cartView } from './views.mjs';
+import { cartView, orderable } from './views.mjs';
 
 // Refusals the checkout page itself can explain and lead on from; any other gets a page of its own.
 const ON_PAGE = new Set([
@@ -27,6 +27,7 @@ export function checkoutRoutes({ page, now, ask, load, html, refused, go, form }
     const status = refusal?.status ?? 200;
     const { state, order, delivery } = cart;
     if (state === 'open') {
+      if (!orderable(items, cart.lines)) return go('/cart'); // it says which item, and what to do
       const offer = await ask('GET', '/v1/delivery-options', null, { country: SHIPPING.country });
       if (!offer.ok) return refused(offer);
       const couriers = offer.options.filter((option) => option.cashOnDelivery);
@@ -46,6 +47,9 @@ export function checkoutRoutes({ page, now, ask, load, html, refused, go, form }
 
   // One form, two requests: the delivery, then the order, which holds the stock. The total follows at once.
   async function order() {
+    const { ok, cart, items, ...why } = await load(); // a page that was open before may order what is no longer sold
+    if (!ok) return refused(why);
+    if (cart?.state === 'open' && !orderable(items, cart.lines)) return go('/cart');
     const sent = form((typed) => ({ ...typed, check: undefined, country: SHIPPING.country }));
     const choice = await ask('PUT', '/v1/cart/delivery', sent);
     if (choice.code === 'cart_locked') return go('/checkout'); // the same form again: the order is there already

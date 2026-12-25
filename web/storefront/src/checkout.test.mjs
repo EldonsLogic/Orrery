@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { LIMITS } from './limits.mjs';
 import { GIFTS, add, heading, setup, stores, with1, words } from './test-browser.mjs';
 
 const capabilities = JSON.parse(readFileSync(new URL('../fixtures/shipping.json', import.meta.url), 'utf8')).t_demo_trading;
@@ -98,7 +99,7 @@ test('a store without delivery, or whose couriers do not answer, says so before 
   assert.match(down.html, /<main[\s\S]*href="\/checkout\?lang=en"/); // waiting may help here
 });
 
-test('sold out meanwhile, store closed, item gone: a page of its own, and the cart is still there', async () => {
+test('sold out meanwhile, store closed: a page of its own, and the cart is still there', async () => {
   const soldOut = setup();
   const shopper = soldOut.browser();
   await add(shopper, 'ITEM-A', 20);
@@ -113,15 +114,59 @@ test('sold out meanwhile, store closed, item gone: a page of its own, and the ca
   const shut = await choose(closed);
   assert.deepEqual([shut.status, heading(shut.html)], [409, 'The store is closed']);
 
+});
+
+test('an item that is gone, or whose price cannot be read, is not ordered: the cart says which one and what to do', async () => {
+  const A = stores['demo-trading'].items['ITEM-A'];
+  for (const change of [null, { unitPriceMinor: 99.5 }, { unit: 'furlong' }]) {
+    const items = { ...stores['demo-trading'].items };
+    const { browser, calls } = setup({ table: with1({ items }) });
+    const shopper = browser();
+    await add(shopper);
+    await add(shopper, 'ITEM-B');
+    assert.match((await shopper.open('/cart?lang=en')).html, /Go to checkout/);
+    if (change) items['ITEM-A'] = { ...A, ...change };
+    else delete items['ITEM-A'];
+    // From the cart, from the checkout's address, and from a checkout page that was open before.
+    for (const go of [() => shopper.open('/cart?lang=en'), () => shopper.open('/checkout?lang=en').then(({ status, headers }) => ({ status, to: headers.get('location') })), () => choose(shopper)]) {
+      const answer = await go();
+      if (answer.to) {
+        assert.deepEqual([answer.status, answer.to], [303, '/cart?lang=en']);
+        continue;
+      }
+      assert.equal(heading(answer.html), 'Your cart');
+      assert.match(words(answer.html), /Remove what is not available, then go to checkout/);
+      assert.doesNotMatch(answer.html, /Go to checkout|href="\/checkout/);
+    }
+    assert.equal(calls.stock.length, 0, 'nothing was held');
+    const { html } = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-A', quantity: 0 });
+    assert.match(html, /Go to checkout/);
+    assert.equal(heading((await choose(shopper)).html), 'Confirm your order');
+  }
+});
+
+test('an item that goes while the order is on its way gets a page of its own, and nothing is held', async () => {
   const items = { ...stores['demo-trading'].items };
-  const gone = setup({ table: with1({ items }) }).browser();
-  await add(gone);
-  await add(gone, 'ITEM-B');
-  delete items['ITEM-B'];
-  const left = await choose(gone);
-  assert.deepEqual([left.status, heading(left.html)], [404, 'This item is not sold here']);
+  const list = async () => {
+    delete items['ITEM-B'];
+    return capabilities;
+  };
+  const { browser, calls } = setup({ table: with1({ items }), ports: { shipping: { capabilities: list } } });
+  const shopper = browser();
+  await add(shopper);
+  await add(shopper, 'ITEM-B');
+  const left = await choose(shopper);
+  assert.deepEqual([left.status, heading(left.html), calls.stock.length], [404, 'This item is not sold here', 0]);
   assert.match(words(left.html), /Remove it and choose another/);
   assert.match(left.html, /<main[\s\S]*href="\/cart\?lang=en"/);
+});
+
+test('an order is not placed when the pages cannot see what is in the cart', async () => {
+  const { browser, calls } = setup({ limits: { ...LIMITS, read: { visitor: 2, store: 100, total: 1000 } } });
+  const shopper = browser();
+  await add(shopper); // two reads: the items and the cart
+  assert.equal((await choose(shopper)).status, 429);
+  assert.equal(calls.stock.length, 0);
 });
 
 test('the total: shown before it is confirmed, and confirmed only as it was shown', async () => {

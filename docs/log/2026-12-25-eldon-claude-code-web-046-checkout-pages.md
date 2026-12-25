@@ -21,9 +21,13 @@ A shopper can go from the cart to a placed cash on delivery order in the store's
 - Opening a page never changes anything: the total is asked for by a button, because the surface takes it as a change and the pages never make up an `Origin`.
 
 ## Checks
-- 147 storefront tests pass. 47 rules of this slice and the 49 of the slice before were taken out one at a time in a copy; each turned a test red. The first pass found five without a test and those got one.
+- 158 storefront tests pass. 55 rules of this slice, a list the author made and keeps outside the repository, were taken out one at a time in a copy; each turned a test red. The first pass found five without a test and those got one.
 - Browser (Chromium): 14 checkout states in both languages at 375 and 1280 px; the main ones at 320 px, at the layout of 400 % zoom and in the dark theme. No sideways scrolling, no accessibility finding (axe-core 4.14.1), a visible ring at every keyboard stop.
 - Not checked: Safari and Firefox, a screen reader, a real phone, real ports, a real person check, the Arabic by a native reader.
+
+## After the first review of #1077
+- That round is merged in. What follows for the checkout: a cart with an item that is gone, or whose price cannot be read, is not ordered from any page, also not from a checkout page that was open before. The cart says which item and asks to remove it. If the pages cannot see what is in the cart, the order is refused.
+- Looked at in Chromium in both languages at 375 and 1280 px, 320 px, 400 % zoom and the dark theme: no sideways scrolling, no axe-core finding.
 
 ## Tokens or cost
 Unknown.

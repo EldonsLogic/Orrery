@@ -112,6 +112,8 @@ export const AT_FIELD = ['invalid_quantity', 'cart_limit'];
 const LOCKED = { cash_confirmed: 'cod_confirmed', payment_unknown: 'payment_unknown', hold_ended: 'hold_expired' };
 
 const changeable = (item) => Boolean(item) && priced(item);
+/** Whether every line of a cart can be ordered: the store has the item, and its price can be read. */
+export const orderable = (items, lines) => lines.every(({ itemRef }) => changeable(items.find((item) => item.itemRef === itemRef)));
 
 export function cartView(page, items, cart, refusal) {
   const title = say(page, 'pages.cart');
@@ -143,7 +145,10 @@ ${changeable(item) ? change : ''}
 </li>`;
   });
   const why = open ? '' : notice(say(page, LOCKED[cart.state] ?? 'cart_locked'));
-  return shell(page, title, `<h1>${title}</h1>\n${why}${gone}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${open ? `<p>${say(page, 'pages.totalNext')}</p>\n${next('pages.toCheckout')}` : next('pages.toOrder')}\n${link}`, Boolean(refusal));
+  const onward = !open ? next('pages.toOrder')
+    : orderable(items, cart.lines) ? `<p>${say(page, 'pages.totalNext')}</p>\n${next('pages.toCheckout')}`
+    : `<p>${say(page, 'pages.removeFirst')}</p>`;
+  return shell(page, title, `<h1>${title}</h1>\n${why}${gone}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${onward}\n${link}`, Boolean(refusal));
 }
 
 const TITLES = {

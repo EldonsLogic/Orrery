@@ -1,0 +1,78 @@
+"""Running a saved report from the chat (OPR-008, ADR-0168).
+
+Who saved a report plays no part: the live setup is read at every run and decides whether this person may open it.
+Checked in this order, and the first refusal ends the run before any record is read:
+1. a verified person, and a setup that can be read;
+2. a role the chat may act for and that covers the whole company. Every figure covers the whole company, and the metric
+   layer cannot narrow one, so a role limited to a branch, a warehouse or its own records gets none (RPT-011). This comes
+   before the report is looked up: the answer is the same for a report that exists and for one that does not;
+3. the report has that role among its readers. If several of the person's roles are readers, all of them must cover the
+   whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer alike (RPT-005);
+4. the stored definition is valid (RPT-001) and every figure is one the person may read (RPT-004);
+5. the period fits the figures (RPT-010, `period.py`).
+Then the records are read once and `MetricService` computes every figure, all of them or none."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Callable
+
+from metrics import MetricError, Principal
+
+from .builder import ReportBuilder
+from .errors import ReportError
+from .period import company_day, counting, run_params
+
+COMPANY = {"type": "company"}
+
+
+class SavedReports:
+    def __init__(self, metrics, *, blueprint: Callable[[str], dict], tenant_profile: Callable[[str], dict],
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
+        """`blueprint(tenant_id)`: the live setup, never a copy that can lag. `tenant_profile` and `now`: as for the
+        report routes (currency and time zone; a clock with a zone)."""
+        self._metrics, self._builder = metrics, ReportBuilder(metrics, None)
+        self._blueprint, self._profile, self._now = blueprint, tenant_profile, now
+
+    def run(self, principal, report_id, *, period=None, as_of=None) -> dict:
+        """`{"report_id", "rows", "counting"}` or a `ReportError`. A record of another tenant raises `MET-004` as is."""
+        p = ReportBuilder._principal(principal)
+        try:
+            mine, reports = _setup(self._blueprint(p.tenant_id), p.role_ids)
+        except Exception:
+            raise ReportError("RPT-007") from None
+        if mine and not any(mine.values()):
+            raise ReportError("RPT-011")
+        report = _opened(reports, report_id, mine)
+        p = Principal(p.tenant_id, p.user_id, frozenset(r for r, whole in mine.items() if whole))
+        definition = ReportBuilder.check_definition(report)
+        grains = self._builder.grains(p, definition)
+        try:
+            now = self._now()
+            currency, zone, today = company_day(self._profile(p.tenant_id), now)
+        except Exception:
+            raise ReportError("RPT-007") from None
+        params = run_params(grains, period, as_of, today)
+        try:
+            records = self._metrics.snapshot(p)
+        except MetricError:
+            raise
+        except Exception:
+            raise ReportError("RPT-007") from None
+        out = self._builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
+        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now)}
+
+
+def _setup(bp: dict, role_ids) -> tuple:
+    """(the person's roles that the chat may act for -> does it cover the whole company, the stored reports)"""
+    mine = {r["id"]: r["scope"] == COMPANY for r in bp["roles"]
+            if r["id"] in role_ids and r.get("canUseChatActions", True) is True}
+    return mine, list(bp.get("reports") or [])
+
+
+def _opened(reports: list, report_id, mine: dict) -> dict:
+    found = [r for r in reports if isinstance(r, dict) and isinstance(report_id, str) and r.get("id") == report_id]
+    readers = found[0].get("visibleToRoles") if len(found) == 1 else None
+    opens = [mine[r] for r in mine if r in readers] if isinstance(readers, list) else []
+    if not opens or not all(opens):
+        raise ReportError("RPT-005")
+    return found[0]

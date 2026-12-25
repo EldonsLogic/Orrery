@@ -17,9 +17,9 @@ TRY_AGAIN_AR = "مرة أخرى"  # shared stem of "يرجى المحاولة م
 
 
 def test_the_catalog_version_is_listed():
-    assert CAT["version"] == "0.5.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154)
+    assert CAT["version"] == "0.6.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154), 0.6.0 two (ADR-0168)
     assert "| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), " \
-           "[schema](tool-api-error-catalog.schema.json) | 0.5.0 |" in README
+           "[schema](tool-api-error-catalog.schema.json) | 0.6.0 |" in README
 
 
 def test_draft_failed_is_a_hidden_cause_fault_not_retried_in_the_run():
@@ -45,8 +45,20 @@ def test_a_request_a_report_cannot_hold_names_the_part_and_the_way_out():
     assert "without that part" in e["messages"]["en"] and "من دون هذا الجزء" in e["messages"]["ar"]
 
 
+def test_the_refusals_of_a_run_name_the_way_out_and_no_report():
+    period, part = E["report_period_not_valid"], E["report_needs_whole_company"]
+    assert (period["class"], period["owner_action"]) == ("invalid_arguments", "fix_input")
+    assert (part["class"], part["owner_action"]) == ("permission_denied", "ask_owner")
+    for lang in ("en", "ar"):
+        assert "2026-11" in period["messages"][lang] and "2026-11-30" in period["messages"][lang]
+    # a limited role reads about its own role only: nothing says that a figure or a report is kept from it
+    assert "Your role" in part["messages"]["en"] and "ask the owner" in part["messages"]["en"]
+    assert "this report" not in part["messages"]["en"] and "هذا التقرير" not in part["messages"]["ar"]
+
+
 def test_text_and_flags_agree():
-    for cid in ("report_draft_failed", "report_unverified_figure", "report_option_not_supported"):
+    for cid in ("report_draft_failed", "report_unverified_figure", "report_option_not_supported",
+                "report_period_not_valid", "report_needs_whole_company"):
         e = E[cid]
         assert e["retryable"] == (e["owner_action"] in ("retry_later", "retry_after_refresh")), cid
         assert e["params"] == {}, cid  # no slot: no engine, tenant or model text reaches the message

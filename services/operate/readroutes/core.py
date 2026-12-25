@@ -13,19 +13,17 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
-from zoneinfo import ZoneInfo
 
 from evstream import Context, build_event
 from metrics import MetricError, Principal
-from metrics.registry import MINOR_UNITS
 from reports import ReportError
 from reports.builder import ReportBuilder
+from reports.period import DAY, MONTH, company_day, day_ok, fmt, month_ok
 from runtime.ratelimit import RateLimited, RateLimiter, RateRule
 
 from .allowlist import DEPARTMENTS, QUICK_ACTIONS, SERVED_METRICS
 from .guards import Deadline
-from .wire import (DAY, ID, MAX_BODY_BYTES, MONTH, Response, answer, clean_text, day_ok, fmt, month_ok, parse_run,
-                   refuse, watermark)
+from .wire import ID, MAX_BODY_BYTES, Response, answer, clean_text, parse_run, refuse, watermark
 
 log = logging.getLogger("readroutes")
 COOKIE = "__Host-session"
@@ -276,11 +274,7 @@ def _departments_list(deps, p):
 def _profile(deps, tenant_id: str):
     """(currency, today in the tenant's time zone); any doubt refuses."""
     try:
-        prof = deps.tenant_profile(tenant_id)
-        currency = prof["currency"]
-        if currency not in MINOR_UNITS:
-            raise ValueError("currency")
-        today = deps.now().astimezone(ZoneInfo(prof["timezone"])).date()
+        currency, _, today = company_day(deps.tenant_profile(tenant_id), deps.now())
         return currency, today
     except Exception:
         raise _Refusal(500, "other") from None

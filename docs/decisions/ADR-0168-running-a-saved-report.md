@@ -1,0 +1,36 @@
+# ADR-0168: A saved report is run from the chat for a month or a day that code has checked
+
+Status: Proposed
+Owner: eldon
+Approved by: pending. Needed: Eldon's line-by-line review and a security review by a different model (RULES 42).
+
+Plan ID: OPR-008. Tier 3 (a chat tool that reads company figures; Tool API and error catalog versions).
+
+## Context
+[Spec 04](../specs/04-operate.md) item 6: a saved report is run from the chat. The generated tool `report.run` takes a report id and filters, but no period, while every metric needs one: a calendar month or a day ([semantic layer](../product/semantic-layer.md)). No code ran the tool. Its description said that rows are limited to the caller's scope, and nothing in the metric layer does that: every figure covers the whole company.
+
+## Decision
+1. **Two arguments.** `period` is one calendar month (`YYYY-MM`), `as_of` one day for balances. Left out, the day is the last day of the chosen month, or today while that month runs. Free text such as "last quarter" never reaches the metric layer.
+2. **Checked by code against the metrics of the report** (`reports/period.py`): a report with a monthly figure needs a month; a day is taken only if a figure is counted on a day; an argument that no figure would use is refused, never left out in silence. Nothing later than today in the company's time zone, nothing more than ten years back. The report screens use the same functions. A fiscal year, a quarter or a range is refused, because no metric is defined over one.
+3. **Role and scope at every run** (`reports/run.py`). The live setup is read each time; who saved the report plays no part. A person needs a role that may use the chat, covers the whole company and is a reader of the report. If several of the person's roles are readers, all of them must cover the whole company (the rule of ADR-0153 item 4: scopes are never added up). Only the roles that qualify lend their metric rights.
+4. **A limited role gets no figure.** A role limited to a branch, a warehouse, a department or its own records is refused before the report is looked up, with one sentence about that role. The answer is the same for a report that exists and one that does not. This ends when the metric layer can narrow a figure.
+5. **Figures only from `MetricService`,** from one reading of the records, all of them or none, never cached across runs. Any doubt (setup, time zone, currency, clock, records) gives no figure. A record of another company stops the run and is logged.
+6. **The answer says what it counts.** The result holds `counting`, a text in Arabic and English written by code: from when to when in company time, whether the period is still running, and that a document counts at the time it was recorded and not by the date written on it. The tool's description tells the model to pass it on. The wording of the final chat answer is the model's; code guarantees that the model gets the text whole, not that it repeats it.
+7. **Versions.** Tool API 0.8.0 (0.7.0 is ADR-0153), a compatible addition; the generated tool's `version` is 2. Error catalog 0.6.0 with `report_period_not_valid` (`RPT-010`) and `report_needs_whole_company` (`RPT-011`).
+
+## What a month is today
+The metrics cut by a time stamp, not by a posting date: `parse_window` and `_documents` in `services/operate/metrics/registry.py` compare the event's `occurred_at` with a month that starts at 00:00 UTC. The writers stamp the moment the event is written (`record_events.py`, `now_iso`). So an invoice issued on 2026-12-01 at 01:30 in Riyadh (2026-11-30T22:30Z) counts in **November**. This touches entries before 03:00 in Riyadh and Doha, before 04:00 in Dubai and before 02:00 in Cairo (03:00 in summer time). A document dated 30 November and entered on 2 December counts in December. Nothing emits `document.issued` yet (Q-670), so no real figure is affected today. This ADR does not change the cut; `counting` states it. No plan row owns the change; the semantic layer names it as a follow-up.
+
+## Alternatives rejected
+- **Let the model turn words into a period and pass it on unchecked:** a wrong month gives a right-looking figure.
+- **Give a limited role the company figure with a warning:** it shows what the role may not see.
+- **Cut months in the company's time zone here:** it changes every existing figure and the screens; it needs its own decision.
+- **Fill a missing period with the current month:** the person would not know that a choice was made.
+
+## Consequences
+- A host adds `ReportToolPort(SavedReports(metric_service, blueprint=..., tenant_profile=...), inner)` to its tool ports. No deployed host builds the chat yet (Q-281).
+- The rule that a caller with a hidden field may not call platform tools stays with the authorizer of ADR-0153, in front of this port.
+- Arabic texts are unreviewed (ADR-0033).
+
+## Supersedes
+none

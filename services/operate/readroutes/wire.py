@@ -8,16 +8,12 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import date
 
 from agui.events import ENGINE_MARKERS
 
 ID = re.compile(r"[a-z0-9_]{1,64}")
-MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
-DAY = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])")
 MAX_BODY_BYTES = 1024
 MAX_TEXT = 200
-YEARS_BACK = 10  # proposed (ADR-0126 item 14)
 RUN_KEYS = frozenset({"report_id", "period", "as_of"})
 _DROP = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})  # control, format (bidi), surrogate, private use, unassigned
 _WATERMARK_LABEL = b"seshna/report-routes/watermark/v1\x00"  # own label: never a cursor key (ADR-0126 item 11)
@@ -40,39 +36,6 @@ def answer(status: int, payload=None, extra=()) -> Response:
 
 def refuse(status: int, code: str, extra=()) -> Response:
     return answer(status, {"code": code}, extra)
-
-
-def fmt(rx, v) -> bool:
-    return isinstance(v, str) and rx.fullmatch(v) is not None
-
-
-def real_day(v) -> date | None:
-    if not fmt(DAY, v):
-        return None
-    try:
-        return date.fromisoformat(v)
-    except ValueError:
-        return None
-
-
-def floor_day(today: date) -> date:
-    try:
-        return today.replace(year=today.year - YEARS_BACK)
-    except ValueError:  # 29 February
-        return today.replace(year=today.year - YEARS_BACK, day=28)
-
-
-def month_ok(v, today: date) -> bool:
-    if not fmt(MONTH, v):
-        return False
-    y, m = int(v[:4]), int(v[5:])
-    low = floor_day(today)
-    return (low.year, low.month) <= (y, m) <= (today.year, today.month)
-
-
-def day_ok(v, today: date) -> bool:
-    d = real_day(v)
-    return d is not None and floor_day(today) <= d <= today
 
 
 def parse_run(raw: bytes):

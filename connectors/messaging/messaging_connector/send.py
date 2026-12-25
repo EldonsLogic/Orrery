@@ -143,6 +143,12 @@ def must_be_tainted(conn, send):
     return any(t == send["tenantId"] and m["conversationId"] in threads for (t, _), m in reg.inbound.items())
 
 
+def _too_long(cap, text):
+    """rule 52: both limits of the channel, on the exact text that is sent; bytes are not letters."""
+    return "maxTextBytes" in cap and (len(text.encode("utf-8")) > cap["maxTextBytes"]
+                                      or len(text) > INSTAGRAM_MAX_CHARACTERS)
+
+
 def auto_reply_refusal(conn, send, now, replied):
     """rule 38 checks, for the day an AP-MSG row and a floor ADR allow auto-reply; unreachable in 0.1.0 because the
     riskClass null refusal comes first. ``replied`` holds (conversationId, windowOpenUntil) already answered."""
@@ -157,6 +163,8 @@ def auto_reply_refusal(conn, send, now, replied):
         return "policy is not the account's"
     if text["intent"] != send["classifiedIntent"]:
         return "approved text is not for the intent"
+    if _too_long(reg.capability_for(t, send["channelAccountRef"]), text["text"]):
+        return "MSG-017"
     if inbound["content"]["type"] == "withdrawn":
         return "inbound was withdrawn"                      # rule 51
     if inbound["content"]["flags"]:
@@ -232,8 +240,8 @@ def _execute(conn, send, caller, envelope, job):
     texts = [send["text"]] if "text" in send else list(send.get("template", {}).get("params", []))
     if outbound_refusal(texts):
         raise Refused("MSG-009")
-    if "maxTextBytes" in cap and len(send.get("text", "").encode("utf-8")) > cap["maxTextBytes"]:
-        raise Refused("MSG-017")                            # rule 52: bytes, not letters
+    if _too_long(cap, send.get("text", "")):
+        raise Refused("MSG-017")
     return _dispatch(conn, send, cap, computed, now)
 
 

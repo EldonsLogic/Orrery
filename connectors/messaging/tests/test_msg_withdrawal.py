@@ -38,6 +38,18 @@ def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):
     assert r.objects[0]["content"]["text"] == "words"
 
 
+@pytest.mark.parametrize("text,ok", [("a" * 999, True), ("a" * 1000, False), ("ن" * 500, True), ("ن" * 501, False)])
+def test_msg_017_the_limit_holds_for_an_approved_text_too(w, text, ok):
+    msg = post(w, item(text="hi")).objects[0]
+    reg = w.conn.registry
+    reg.policies[(T, "arp_1")] = {"channelAccountRef": REF, "confidenceThreshold": 0.9}
+    reg.approved_texts[(T, "atx_1")] = {"policyRef": "arp_1", "intent": "greeting_ack", "text": text}
+    send = {"tenantId": T, "autoReplyPolicyRef": "arp_1", "approvedTextId": "atx_1", "inboundMessageId": msg["messageId"],
+            "conversationId": conv(w)["conversationId"], "channelAccountRef": REF, "classifiedIntent": "greeting_ack",
+            "confidence": 0.95, "confidenceThreshold": 0.9}
+    assert auto_reply_refusal(w.conn, send, NOW, set()) == (None if ok else "MSG-017")
+
+
 def test_v030_only_instagram_bodies_are_read_out_of_a_list(w):
     """Meta's pages show the list for Instagram; every other channel keeps the one object it had before 0.3.0."""
     page = {**body(item(sender="7700000000000042", recipient="100200300500", text="hi")), "object": "page"}

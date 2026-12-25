@@ -82,6 +82,7 @@ BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
 FRAMING = 1000  # tokens the provider adds around our text
+STAND_IN_SECONDS, STAND_IN_OVER = 3600, "the hour of the stand-in is over"  # from the start of the service: long enough for the load runs
 ONLINE_LABELS = json.loads((Path(__file__).parent / "online_labels.json").read_text(encoding="utf-8"))
 WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in ("en", "ar")}
 
@@ -166,7 +167,7 @@ def ledger(store: Store, sid: str, send, notify, line: Line, closed=lambda: Fals
         except ProviderNotReached as exc:
             cost = 0
             log("ai_not_reached", space=sid[:8], why=str(exc))  # one of the few words of demo_ai.transport
-            notify.limit("provider_busy" if str(exc) == "rate limited" else "provider")
+            notify.limit({"rate limited": "provider_busy", STAND_IN_OVER: "stand_in"}.get(str(exc), "provider"))
             raise
         except TransportFailure:
             raise
@@ -1126,6 +1127,18 @@ def demo_pages() -> tuple:
     return pages
 
 
+def for_an_hour(send):
+    """The stand-in for the AI, left on by mistake, stops by itself: the interview goes on without the AI, and a founder is told (`ledger`).
+    The service can't refuse it on the public address, because the load run goes through that address."""
+    until = time.monotonic() + STAND_IN_SECONDS
+
+    def ask(*request):
+        if time.monotonic() >= until:
+            raise ProviderNotReached(STAND_IN_OVER)
+        return send(*request)
+    return ask
+
+
 def create_app() -> App:
     env = os.environ
     missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_SECRET", "DEMO_END_DAY", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
@@ -1148,7 +1161,7 @@ def create_app() -> App:
             raise StudioConfigError(f"ANTHROPIC_API_KEY or the model is refused by the provider ({why})")
         if good is None:  # their outage, not our mistake: the interview goes on without the AI until they are back
             log("ai_unchecked", type=why)
-        send = transport(client, anthropic)
+        send = for_an_hour(transport(client, anthropic)) if elsewhere else transport(client, anthropic)
     if time.time() < end_of(env["DEMO_END_DAY"]):  # afterwards nobody signs in
         from .rehearsal import rehearse  # it imports this module
         log("rehearsed", **rehearse(Path(env["DEMO_STATIC"])))

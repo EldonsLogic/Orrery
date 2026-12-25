@@ -2,8 +2,8 @@
 the nightly scheduler, `tick` of the hourly R-OUTBOX scheduler below, or `check_missed` of either one. So a night that
 takes long never holds up the hourly check, and a watch goes on while its scheduler is down.
 
-Not built here: the real stores behind the ports and the place where the processes run. Plan row GTM-006 (the first
-pilot) holds both."""
+Not built here: the real stores behind the ports (journal, approvals, lease, run ledger), the alert channel and the
+place where the processes run, the watch for missed runs among them. Plan row GTM-006 (the first pilot) holds them."""
 from __future__ import annotations
 
 import signal

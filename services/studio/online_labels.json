@@ -25,6 +25,7 @@
     "source": "Seshna judge demo: one network address used up its share for today. It may be a busy office. If judges in different places report a full demo, the visitor address setting (DEMO_IP_HEADER) names the same address for everyone: correct it and restart.",
     "provider": "Seshna judge demo: the AI provider refused a call, so the interview goes on without the AI, one question at a time. Look at the provider's console: the credit, the spending limit of the key and the key itself. The log of the demo names the kind of refusal.",
     "provider_busy": "Seshna judge demo: the AI provider takes no more calls from our key at the moment, so the interview goes on without the AI, one question at a time. Too many calls at once pass by themselves. If it goes on, the provider's monthly limit is reached: look at its console.",
+    "stand_in": "Seshna judge demo: the stand-in for the AI is still on, and its hour is over, so the interview goes on without the AI, one question at a time. It was for the load run. Take the setting ANTHROPIC_BASE_URL away, set the real key in ANTHROPIC_API_KEY and restart the demo.",
     "address": "Seshna judge demo: a sign-in was refused, because the host sent no usable visitor address in the header named in DEMO_IP_HEADER. Try to sign in yourself. If that fails, nobody can sign in: correct the setting and restart."
   },
   "refused": {

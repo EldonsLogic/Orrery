@@ -343,6 +343,37 @@ def test_the_made_up_key_goes_to_the_stand_in_and_every_other_to_the_provider(ho
     assert [kw["base_url"] for kw in host.made] == ["https://api.anthropic.com", "https://api.anthropic.com", "http://10.0.0.9:9000"]
 
 
+def test_the_uptime_check_sees_a_stand_in_that_was_left_on(host, monkeypatch):  # noqa: F811
+    """M2: the text the README gives the monitor, against the service's own answer."""
+    text = re.search(r"\*\*Uptime monitor.*?the exact text `([^`]+)`", (REPO / "services/studio/README.md").read_text(encoding="utf-8"))[1].encode()
+
+    def body():
+        app = online.create_app()
+        got = b"".join(app({"REQUEST_METHOD": "GET", "PATH_INFO": "/healthz"}, lambda *a: None))
+        app.store.close()
+        return got
+    assert body() == text
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://10.0.0.9:9000")
+    assert text not in body()  # also for a monitor that only looks whether the text is there
+
+
+@pytest.mark.parametrize("address,seconds,asked", [("http://10.0.0.9:9000", 0, False), ("http://10.0.0.9:9000", None, True), ("", 0, True)],
+                         ids=["its hour is over", "within the hour", "the provider"])
+def test_a_stand_in_that_was_left_on_ends_after_an_hour_and_a_founder_is_told(host, monkeypatch, capsys, address, seconds, asked):  # noqa: F811
+    assert online.STAND_IN_SECONDS == 3600
+    if seconds is not None:
+        monkeypatch.setattr(online, "STAND_IN_SECONDS", seconds)
+    calls, heard = [], []
+    monkeypatch.setattr(online, "transport", lambda client, sdk: lambda *request: calls.append(1) or the_example(*request))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", address)
+    app = online.create_app()
+    monkeypatch.setattr(app.notify, "limit", heard.append)
+    app._ip_key = ""  # no proxy in front of this test
+    assert T.Browser(app).sign_in().say(load_check.STORY)  # an answer either way
+    assert bool(calls) == asked and heard == ([] if asked else ["stand_in"]) and (app.store.spent() > 0) == asked
+    assert any(x["event"] == "ai_not_reached" for x in events(capsys)) == (not asked)
+
+
 @pytest.fixture()
 def stand_in():
     web = stand_in_ai.server("127.0.0.1", 0, 0)

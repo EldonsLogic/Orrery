@@ -1,17 +1,18 @@
 """Checks the online judge demo's host before it opens (WEB-062, ADR-0141): is there a proxy in front that waits for a
-slow visitor in the container's place? Run it from a founder's computer against the public address:
+slow visitor in the container's place? Run it from a founder's computer against the public address, with the name in DEMO_IP_HEADER:
 
-    python3 services/studio/check_proxy.py https://demo.example.com
+    python3 services/studio/check_proxy.py https://demo.example.com --ip-header X-Forwarded-For
 
 1. Three slow visitors, each slower than the container allows (worker.py, BODY_SECONDS in online.py). Only a proxy that
    receives whole requests gives the slow senders an answer. It cannot show that replies are buffered: check that in the
    host's settings (README).
 2. Wrong passcodes, each with another invented address in the headers: the service must count them all as this network's own.
 3. Many slow visitors of each kind at once: /healthz must keep answering quickly.
-4. Then, within a quarter of an hour, from a second network (a phone without Wi-Fi) with `--other-network`: one wrong
-   passcode there must not be counted with these.
+4. Then it asks you to change to a second network (a phone without Wi-Fi) and back. One wrong passcode there must not be counted
+   with these, and back on the first network one more must still be refused. That shows that the count was there all the time: no
+   restart of the service and no quarter of an hour that is over can look like a second visitor.
 
-It types up to 12 wrong passcodes and reads public files; it changes nothing. For a quarter of an hour after it, only the right
+It says PASS only when all four are shown. It types up to 14 wrong passcodes and reads public files; it changes nothing. For a quarter of an hour after it, only the right
 passcode is taken from this network. Standard library only."""
 from __future__ import annotations
 
@@ -132,11 +133,27 @@ def invented(site: Site, ip_header: str) -> str:
     return "a visitor can invent an address, so every limit per address is gone"
 
 
-def other_network(site: Site) -> str:
-    """'' when a wrong passcode from here is not counted with those of the network that ran the check before."""
-    word = wrong_passcode(site)
-    return {"wrong_passcode": "", "too_many_tries": "the service sees one address for every visitor, so all judges would share one limit",
-            "unavailable": "the service can't read the visitor's address (DEMO_IP_HEADER)"}.get(word, f"a wrong passcode {word}, too little to tell")
+def on_enter(words: str) -> None:
+    input(f"\n{words} Then press Enter. ")
+
+
+def two_networks(site: Site, change) -> str:
+    """'' when a second network is counted by itself, otherwise what happened. Right after `invented`, which leaves this network refused.
+    `change(words)` lets the person change the network and returns when that is done."""
+    def word_after(words: str) -> str:
+        for ask in (words, *["The demo does not answer yet. Look at the connection."] * 5):
+            change(ask)
+            if (word := wrong_passcode(site)) != "got no answer":
+                break
+        return word
+    word = word_after("Now connect this computer to a second network: a phone without Wi-Fi that shares its connection.")
+    if word == "too_many_tries":
+        return "the service sees one address for both, so all judges would share one limit. Or this computer was still on the first network"
+    if word != "wrong_passcode":
+        return f"on the second network a wrong passcode {word}, too little to tell"
+    word = word_after("Now go back to the first network.")
+    return "" if word == "too_many_tries" else ("can't tell: the first network is not refused any more, so the second one proved nothing. The service was "
+                                                "restarted, a quarter of an hour went by, or this is another network. Run the whole check again")
 
 
 def largest_file(site: Site) -> str:
@@ -164,7 +181,7 @@ def healthy(site: Site) -> tuple:
     return status == 200 and time.monotonic() - start < QUICK, status
 
 
-def stays_up(site: Site, first: bytes, visitors: int) -> str:
+def stays_up(site: Site, first: bytes, visitors: int, hold: float = 0) -> str:
     """'' when /healthz answered quickly all the time, otherwise what happened."""
     held = []
 
@@ -180,7 +197,7 @@ def stays_up(site: Site, first: bytes, visitors: int) -> str:
             list(pool.map(arrive, range(visitors)))
         if visitors and len(held) < visitors // 2:
             return f"only {len(held)} of {visitors} connections opened, too few to tell"
-        until = time.monotonic() + HOLD
+        until = time.monotonic() + (hold or HOLD)
         while time.monotonic() < until:
             ok, status = healthy(site)
             if not ok:
@@ -192,7 +209,8 @@ def stays_up(site: Site, first: bytes, visitors: int) -> str:
             s.close()
 
 
-def check(url: str, say=print, ip_header: str = "X-Forwarded-For") -> bool:
+def check(url: str, ip_header: str, say=print, change=None) -> bool:
+    """`change` as in `two_networks`; without it that part is left out, and the result says so."""
     site = Site(url)
     if not healthy(site)[0]:
         say("FAIL  /healthz does not answer now, before any slow visitor")
@@ -208,34 +226,55 @@ def check(url: str, say=print, ip_header: str = "X-Forwarded-For") -> bool:
         good = good and passed
         say(f"{'pass' if passed else 'FAIL'}  {name}: {'answered in full' if passed else 'cut off, or refused'}")
     problem = invented(site, ip_header)
-    good = good and not problem
-    say(f"{'FAIL' if problem else 'pass'}  an invented address: {problem or 'changes nothing'}")
+    counted = not problem
+    good = good and counted
+    say(f"{'FAIL' if problem else 'pass'}  an invented address in {ip_header} and {len({*SPELLINGS} - {ip_header}) + 1} usual headers: {problem or 'changes nothing'}")
     for name, first in (("unfinished headers", f"GET /healthz HTTP/1.1\r\n{site.common}X-Slow: ".encode()),
                         ("unfinished bodies", site.sign_in(b"x" * 900) + b"x"),
                         ("unread replies", f"GET {path} HTTP/1.1\r\n{site.common}\r\n".encode())):
         problem = stays_up(site, first, VISITORS)
         good = good and not problem
         say(f"{'FAIL' if problem else 'pass'}  {VISITORS} {name} at once: {problem or '/healthz stayed quick'}")
-    say("PASS: the proxy waits for slow requests, and nobody can invent an address. Now, within a quarter of an hour, from a second "
-        "network: the same command with --other-network. Then check response buffering, the connection cap and the container's own "
-        "address by hand (README)." if good else "FAIL: do not open the demo at this address.")
+    if counted and change:  # also after another failure: it may be the proxy's cap on this computer's connections (README)
+        problem = two_networks(site, change)
+        good = good and not problem
+        say(f"{'FAIL' if problem else 'pass'}  two networks: {problem or 'each is counted by itself'}")
+    holds = f"This holds only when the `started` line in the service's log says \"ip_header\": \"{ip_header}\"."
+    if not good:
+        say("FAIL: do not open the demo at this address.")
+    elif change:
+        say(f"PASS: the proxy waits for slow requests, nobody can invent an address, and two networks count apart. {holds} "
+            "Now check response buffering, the connection cap and the container's own address by hand (README).")
+    else:
+        say(f"ONE NETWORK ONLY, good so far. {holds} Not shown: that two networks count apart. If they do not, all judges count as one "
+            "address and share one limit. Do not open the demo before the check without --one-network says so.")
     return good
 
 
-if __name__ == "__main__":
+def main(words=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("url", help="the demo's public address, the same as DEMO_ORIGIN")
+    ap.add_argument("--ip-header", help="the header named in DEMO_IP_HEADER; the `started` line in the service's log shows it")
+    ap.add_argument("--one-network", action="store_true", help="leave out the second network; the result then says what is not shown")
     ap.add_argument("--watch", action="store_true", help="only watch /healthz for five minutes, from a second network")
-    ap.add_argument("--ip-header", default="X-Forwarded-For", help="the header named in DEMO_IP_HEADER, if it is another one")
-    ap.add_argument("--other-network", action="store_true", help="after the check, from a second network: is it another visitor?")
-    args = ap.parse_args()
-    if args.other_network:
-        trouble = other_network(Site(args.url))
-        print(f"FAIL: {trouble}" if trouble else "PASS: this network is counted by itself")
-        sys.exit(1 if trouble else 0)
-    if args.watch:
-        HOLD = 300
-        trouble = stays_up(Site(args.url), b"", 0)
-        print(f"FAIL: {trouble}" if trouble else "PASS: /healthz stayed quick")
-        sys.exit(1 if trouble else 0)
-    sys.exit(0 if check(args.url, ip_header=args.ip_header) else 1)
+    args = ap.parse_args(words)
+    try:
+        if args.watch:
+            trouble = stays_up(Site(args.url), b"", 0, 300)
+            print(f"FAIL: {trouble}" if trouble else "PASS: /healthz stayed quick")
+            return 1 if trouble else 0
+        if not args.ip_header:
+            ap.error("say with --ip-header which header the service reads (DEMO_IP_HEADER; `ip_header` in the `started` line of its log). "
+                     "Without it nobody can tell whether a visitor can invent an address")
+        if not args.one_network and not sys.stdin.isatty():
+            ap.error("run it in a terminal: it asks you to change the network. Without that part: --one-network")
+        return 0 if check(args.url, args.ip_header, change=None if args.one_network else on_enter) else 1
+    except EOFError:
+        print("\nFAIL: stopped before the second network was tried.")
+        return 1
+    except ValueError as exc:
+        ap.error(str(exc))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,6 +3,7 @@ host that has none."""
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 
 import pytest
 
@@ -165,3 +166,50 @@ def test_an_emirates_id_is_not_the_companys_name_or_a_first_message(host, plain_
 def test_a_vat_number_is_no_emirates_id(host, typed):  # noqa: F811
     s = at(host, "q_vat_number", REGISTERED)
     assert W["en"]["check"] in say(host, typed) and s.answers["q_vat_number"]["values"] == {"vat_number": typed}
+
+
+# ---- "I don't know" is an answer wherever the chat offers it (W3)
+OFFERS = [q.id for q in apphost.load_catalog().questions if not q.required]
+
+
+@pytest.mark.parametrize("lang,text", [("en", "I don't know"), ("ar", "لا أعرف")])
+@pytest.mark.parametrize("question", OFFERS)
+def test_i_dont_know_counts_at_every_question_that_offers_it(host, plain_host, ai, question, lang, text):  # noqa: F811
+    for srv in (host, plain_host):
+        s = at(srv, question, REGISTERED)
+        reply = say(srv, text, locale=lang)
+        assert s.current != question and not any(W[lang][k] in reply for k in ("retry", "needed", "ai_down", "nothing")) and ai.calls == []
+        assert s.answers.get(question, {}).get("status") in ("default", None)  # the usual setting, or open where there is none
+
+
+@pytest.mark.parametrize("lang,text", [("en", "I don't know"), ("ar", "لا أعرف")])
+def test_a_question_that_the_plan_needs_is_asked_again(host, plain_host, lang, text):  # noqa: F811
+    for srv in (host, plain_host):
+        for question in (q.id for q in apphost.load_catalog().questions if q.required):
+            s = at(srv, question)
+            for _ in range(4):
+                assert W[lang]["needed"] in say(srv, text, locale=lang) and s.current == question
+
+
+# ---- a long number that no question will ask for (W19)
+@pytest.mark.parametrize("lang,typed", [("en", "1234567890"), ("ar", "١٢٣٤٥٦٧٨٩٠"), ("en", "the number 1234567890")])
+def test_a_long_number_is_only_asked_for_where_a_question_for_one_is_still_to_come(host, ai, lang, typed):  # noqa: F811
+    ai.script = defaultdict(lambda: {"facts": [], "other_requests": []})
+    qatar = {"q_country": {"country": "qa"}, "q_vat_registered": {"vat_registered": False}}
+    s = at(host, "q_cr_number", qatar)
+    s.current = "q_country"  # as if a question before it were on the screen
+    assert W[lang]["hidden_number"] in say(host, f"we have {typed} here", locale=lang)
+    for srv_question in ("q_vat_filing", None):  # the commercial registration was left open, and Qatar has no VAT number
+        s = at(host, srv_question or "q_vat_filing", qatar)
+        if srv_question is None:
+            say(host, W[lang]["usual_reply"], locale=lang)
+        reply = say(host, typed, locale=lang)
+        assert W[lang]["number_not_asked"] in reply and W[lang]["hidden_number"] not in reply
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_where_the_plan_lacks_the_vat_number_a_long_number_still_hears_how_to_send_one(host, ai, lang):  # noqa: F811
+    ai.script = defaultdict(lambda: {"facts": [], "other_requests": []})
+    at(host, "q_vat_number", REGISTERED)
+    say(host, W[lang]["no_number_reply"], locale=lang)
+    assert W[lang]["hidden_number"] in say(host, "our code 1234567890", locale=lang)

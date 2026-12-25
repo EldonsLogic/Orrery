@@ -295,7 +295,7 @@ class Talk:
                 lines = kept + self.by_code(s, text, words)
             return lines + ([words["say_no"]] if self.open(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
-                                        ("hidden_number", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
+                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
         if lines or r.understood or r.changed:
             return lines
         if q and not waiting and q.id in REGISTRATION:  # "our accountant keeps it": there is no usual setting to take

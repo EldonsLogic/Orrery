@@ -169,7 +169,7 @@ def test_an_amount_that_was_not_read_comes_back_with_how_to_write_it(plain, talk
         s = at(srv, LIMIT)
         reply = say(srv, typed, locale=lang)
         hidden = srv is talking and typed == "0551234567"  # it may be a phone number: the chat says how to write an amount
-        assert (FORM[lang].format(number=shown) if shown else apphost.LABELS[lang]["hidden_number"] if hidden else ALONE[lang]) in reply
+        assert (FORM[lang].format(number=shown) if shown else apphost.LABELS[lang]["number_not_asked"] if hidden else ALONE[lang]) in reply
         assert s.current == LIMIT and LIMIT not in s.answers
 
 

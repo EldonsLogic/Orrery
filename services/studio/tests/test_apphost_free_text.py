@@ -475,9 +475,8 @@ def test_with_the_ai_down_a_question_left_open_is_said(host):
         assert "Please try again" in say(host, "Arabic plus French")
     assert "so I left that question open" in say(host, "Arabic plus French") and session(host).current == "q_currency"
     at(host, "q_cr_number")
-    for again in (True, True, False):  # nothing was given, so nothing was left out
-        reply = say(host, "I don't know")
-        assert ("Please try again" in reply) is again and "left that question open" not in reply
+    reply = say(host, "I don't know")  # an answer: the question stays open, nothing was given, so nothing was left out
+    assert "Please try again" not in reply and "left that question open" not in reply
     assert asked(host, "q_size_band", reply)
 
 

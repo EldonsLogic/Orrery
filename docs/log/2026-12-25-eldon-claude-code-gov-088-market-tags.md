@@ -30,6 +30,9 @@ Market tag change: LEG-026, DSC-029, CMP-012, CMP-014, CMP-016, CMP-046, CMP-065
 
 - Partner-side review at d87dab13 (claude-opus-5-5): 3 Medium, 8 Low, no Blocker or High; answered in one push.
 
+- The Egypt and Qatar archive is needed before real figures are loaded into a tenant: E5 comes first, through RD10; EG-LP3 and QA-LP1 check it again before live posting.
+- Eldon, asked about the work added after the first answer (the archive in ERP-025, the Egyptian tax in ERP-041), 2026-12-25 15:04Z: "Yes, they wait", to "May Egypt and Qatar also wait for the invoice archive and for Egypt's tax on prepayments?" (https://github.com/EldonsLogic/Orrery/pull/1089#issuecomment-8069414397).
+
 ## Tokens or cost
 Unknown.
 

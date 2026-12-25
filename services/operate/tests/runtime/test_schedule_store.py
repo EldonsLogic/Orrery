@@ -424,6 +424,7 @@ def test_every_damaged_schedule_is_in_the_audit_also_when_the_audit_was_down_and
         damage(path, ROW.format("tools='{'"), sch.id)
     for clock.t in (1000, 1015):
         s.tick(digest_agent)
+    assert refusals(events) == [] and len(alerts) == 2, "we hear of it all the same"
     down[0] = False
     for clock.t in (1030, 1045):
         s.tick(digest_agent)

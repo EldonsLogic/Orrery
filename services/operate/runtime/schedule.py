@@ -825,7 +825,7 @@ class Scheduler:
         """Each once, not at every tick: us, and the company's own audit as soon as it takes it."""
         for tenant_id, sid in new:
             self._alert("store_damaged", *(v if isinstance(v, str) else None for v in (tenant_id, sid)))
-        self._not_audited = {d for d in self._not_audited | new if d in self._damaged and isinstance(d[0], str)}
+        self._not_audited |= {d for d in new if isinstance(d[0], str)}
         for tenant_id, sid in sorted(self._not_audited, key=str):
             try:
                 self._record("agent.run_refused", tenant_id, sid if isinstance(sid, str) else None,

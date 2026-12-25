@@ -68,6 +68,13 @@ def test_a_pause_reaches_the_owner_and_the_admin(make):
     assert c.seen_by(make, COLLEAGUE) == []
 
 
+def test_a_missing_permission_needs_somebody_and_a_stop_does_not(make):
+    c = Company()
+    c.end("run_off")
+    c.end("run_not_allowed", run=2)
+    assert [(n["kind"], n["severity"]) for n in c.seen_by(make, OWNER)] == [("run_off", "info"), ("run_not_allowed", "attention")]
+
+
 def test_the_true_end_takes_the_place_of_what_was_told_before(make):
     c = Company()
     c.end("run_failed")

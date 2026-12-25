@@ -342,8 +342,8 @@ class Tx:
         self.c.execute("DELETE FROM notice WHERE tenant_id=? AND notice_id=? AND reason=?", (tenant_id, notice_id, reason))
 
     def put_off(self, tenant_id: str, notice_id: str, until: float) -> None:
-        """The notice that `_settle` left, unless another worker has taken it already."""
-        self.c.execute("UPDATE notice SET due=? WHERE tenant_id=? AND notice_id=? AND attempts=0", (until, tenant_id, notice_id))
+        """The notice that `_settle` left."""
+        self.c.execute("UPDATE notice SET due=? WHERE tenant_id=? AND notice_id=?", (until, tenant_id, notice_id))
 
     def hold_back(self, tenant_id: str, until: float) -> None:
         self.c.execute("UPDATE notice SET due=MAX(due, ?) WHERE tenant_id=?", (until, tenant_id))

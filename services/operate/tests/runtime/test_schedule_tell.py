@@ -323,12 +323,15 @@ def test_in_a_company_without_an_admin_the_owner_is_told_of_the_pause_once_and_t
     assert w.told[1:] == [("paused_permission", ["u_new"])] and w.s.pending_notices("t_acme") == ()
 
 
-def test_an_owner_who_left_a_company_without_an_admin_is_not_told_of_the_pause():
+def test_an_owner_who_left_a_company_without_an_admin_is_told_of_the_pause_only_when_they_are_back():
     w = World()
     w.s.create(OWNER, **ROOM)
     w.admins["t_acme"], w.roles["u_1"] = (), ()
     w.tick(quiet, 1000)
     assert w.told == [] and len(w.s.pending_notices("t_acme")) == 1
+    w.roles["u_1"] = ("viewer",)
+    w.tick(quiet, 1000 + HOUR)
+    assert w.told == [("paused_permission", ["u_1"])]
 
 
 def test_a_pause_that_the_owner_could_not_be_told_of_is_told_later():
@@ -453,6 +456,21 @@ def test_newer_news_does_not_hide_that_nobody_is_told(agent, cadence):
     w.down.add("agent.notice_sent")
     quarters(w, agent, 12, 16)
     assert w.alerts == [stuck] * 2 and calls.count(1) == STUCK_AFTER, "after a delivery it counts from the start"
+
+
+def test_newer_news_takes_the_place_of_a_notice_that_cannot_be_read():
+    w = World()
+    w.s.create(OWNER, **ROOM)
+    w.down.add("agent.notice_sent")
+    w.tick(quiet, 1000)
+    with w.s._store.tx() as db:
+        db.c.execute("UPDATE notice SET attempts='x'")
+    w.down.clear()
+    w.tick(quiet, 1000 + HOUR)
+    assert w.told == [], "its next try is unknown"
+    w.tick(quiet, 1000 + DAY)
+    w.tick(quiet, 1000 + DAY + S.NOTICE_BASE_S)                       # after the pause that every failure costs
+    assert w.told == [("run_done", ["u_1"])] and w.s.pending_notices("t_acme") == ()
 
 
 def test_an_alert_that_did_not_get_through_is_given_again():

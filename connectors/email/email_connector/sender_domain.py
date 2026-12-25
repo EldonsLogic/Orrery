@@ -206,8 +206,10 @@ def _check(store, dns, tenant, user, ref, old, now):
 
     For a verified domain an answer that is still open changes nothing. A failure warns, and stops the domain when a
     check ``FAIL_AFTER`` later still sees it. A name that the list no longer takes stops at once.
-    ``EML-019`` is told only to a company that has proved the domain. When a company proves a domain it did not have
-    and the code of a holder is no longer published, the domain was sold: the holder's names there fail in that step.
+    ``EML-019`` is told only to a company that has proved the domain. When a company proves a domain where it has no
+    name yet and the code of a holder is no longer published, the domain was sold: the holder's names there fail in
+    that step. A company that has a name there gets the holder's name when the code is still missing ``FAIL_AFTER``
+    later (``settle_domain``).
     """
     was = old["state"]
     record = {field: value for field, value in old.items() if field != "failingSince"}
@@ -220,13 +222,15 @@ def _check(store, dns, tenant, user, ref, old, now):
         place, code = registered, _code(store, tenant, registered)
         publish = _publish(registered, code)
         published, checks = _read(dns, name, registered)
-        missing = {owner for (owner, at), theirs in store.items("domain_codes")
-                   if at == registered and CODE_VALUE % theirs["code"] not in published}
-        found, before = tenant not in missing, old.get("warmupDomain", registered)
-        if not found and was == "verified" and before != registered:  # a newer list moved the registered domain
+        codes = {owner: row for (owner, at), row in store.items("domain_codes") if at == registered}
+        seen = {owner for owner, row in codes.items() if CODE_VALUE % row["code"] in published}
+        before = old.get("warmupDomain", registered)
+        if tenant not in seen and was == "verified" and before != registered and "missedSince" not in codes[tenant]:
+            # a newer list moved the registered domain; the old place counts until another company proves the name
             place, code = before, _code(store, tenant, before)
-            found = CODE_VALUE % code in _read(dns, name, before)[0]
-        proof, mail = {"at": place, "code": code, "missing": missing, "fresh": _new_code}, _mail(checks)
+            seen = {tenant} if CODE_VALUE % code in _read(dns, name, before)[0] else set()
+        found, mail = tenant in seen, _mail(checks)
+        proof = {"at": place, "code": code, "seen": seen, "before": _time(now - FAIL_AFTER), "fresh": _new_code}
         reason = ("no_code" if not found else "mail_checks" if mail != "pass"
                   else "verified" if place == registered else "move_code")
         if found and mail == "pass":
@@ -242,8 +246,8 @@ def _check(store, dns, tenant, user, ref, old, now):
     news = "failing" if notice == "stops_soon" else record["state"]
     alert = notice == "stops_soon" and "failingSince" not in old or notice == "stopped" and was != "failed"
     done = store.settle_domain((tenant, ref), old, record, _row(tenant, user, ref, news, now, alert), proof)
-    if done == "taken":
-        raise DomainRefused("EML-019", "taken")
+    if done in ("taken", "taken_wait"):
+        raise DomainRefused("EML-019", done)
     if done == "new_code":
         return {"record": old, "reason": "new_code", "notice": _notice(old),
                 "publish": _publish(registered, _code(store, tenant, registered))}

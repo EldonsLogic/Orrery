@@ -36,6 +36,14 @@ Every point was reproduced first (65 red tests) and none was refused. All in thi
 - 1,660 connector tests and 1,377 contract tests passed. 109 guards were cut out of a copy one at a time, from a green start: 108 turned a test red; the last (skipping the comment lines of the list) changes no result.
 - Not checked: real DNS, the Arabic texts in a browser and by a native reader.
 
+## Review round 2 (claude-sonnet-5-6 at `83e3e5175`, RULES 42 PASS, one Medium and two Lows)
+All reproduced first (11 red tests), none refused:
+- **Medium, a company that has a name there could never take the former owner's name.** Its first proof without the holder's code in the answer now warns the holder; a check 24 hours later that still misses the code moves the name. The wait has its own start (`missedSince`, beside the holder's code), so an older failure of another kind does not shorten it, and any answer that has the code ends it.
+- **Low 1.** The same step covers the code at the old place after a renewal of the list.
+- **Low 2.** Sentences in ADR-0163, Q-976 and the PR; the name server that never agrees stands under "Not yet built".
+- Found while building: a company whose name had failed by its own checks could take it back with an old zone, if the next holder already had another name there. Every new proof of a name now makes the older codes of others old.
+- 1,673 connector tests and 1,377 contract tests passed. 145 guards cut one at a time, 144 red; the last (comment lines of the list) changes no result.
+
 ## Tokens or cost
 Unknown.
 

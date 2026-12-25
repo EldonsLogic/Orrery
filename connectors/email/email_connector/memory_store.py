@@ -85,14 +85,17 @@ class MemoryStore:
         """Write a sender domain and its audit ``row`` in one atomic step; at most one company has a name.
 
         ``old`` is the record the caller started from (None: there was none). ``proof``: ``at`` (registered domain),
-        ``code`` (the company's own code there when DNS was asked), ``missing`` (companies whose code there was not
-        in the answer), ``fresh`` (makes a new code). Returns what happened:
+        ``code`` (the company's own code there when DNS was asked), ``seen`` (companies whose code there was in the
+        answer), ``before`` (a wait that began by then is over), ``fresh`` (makes a new code). Returns what happened:
         "changed": the record or the code is another one by now, so the answer is too old; nothing is written.
         "taken": another company has the name (EML-019); only an alert is written.
+        "taken_wait": the same, but that holder's code was not in the answer. Its names there are warned, and a check
+        that still misses the code when the wait is over takes them; an answer that has the code ends the wait.
         "new_code": the company would push out a holder, with a code from before that holder's proof. An old zone can
         still hold it, so it proves nothing about today: the company gets a new code, the holder stays.
-        "written": the record is kept. A company new at the registered domain pushes out the holders in ``missing``:
-        all their names there fail and their code is replaced, so an old zone cannot bring them back.
+        "written": the record is kept. A company new at the registered domain pushes out at once the holders there
+        whose code is missing. Who is pushed out loses all its names there and its code is replaced, so an old zone
+        cannot bring it back.
         """
         with self._lock:
             for table in ("domains", "domain_codes", "audit"):
@@ -100,30 +103,67 @@ class MemoryStore:
             codes, tenant = self.domain_codes, key[0]
             if self.domains.get(key) != old or proof and codes[(tenant, proof["at"])]["code"] != proof["code"]:
                 return "changed"
+            for owner in proof["seen"] if proof else ():
+                self._end_wait(owner, proof["at"], row)
             if record["state"] == "verified":
-                at = record["warmupDomain"]
+                at, seen = record["warmupDomain"], proof["seen"]
                 held = {k: r for k, r in self.domains.items() if r["state"] == "verified"}
                 joins = not any(k[0] == tenant and r["warmupDomain"] == at for k, r in held.items())
-                lost = [k for k, r in held.items() if joins and k[0] in proof["missing"] and r["warmupDomain"] == at]
-                same = [k for k, r in held.items() if k[0] != tenant and r["domain"] == record["domain"]]
-                if any(k not in lost for k in same):
-                    self.audit.append(dict(row, code="EML-019", alert=True))
-                    return "taken"
-                if lost and codes[(tenant, at)].get("old"):
+                gone = {k[0] for k, r in held.items()
+                        if joins and r["warmupDomain"] == at and k[0] not in seen and (k[0], at) in codes}
+                for (owner, ref), r in held.items():
+                    if owner == tenant or owner in gone or r["domain"] != record["domain"]:
+                        continue
+                    done = "taken"  # its code is there, or lost in our own store
+                    if owner not in seen and (r["warmupDomain"] != at or (owner, at) in codes):
+                        done = self._wait(owner, at, record["domain"], row, proof)
+                    if done:
+                        self.audit.append(dict(row, code="EML-019", alert=True))
+                        return done
+                    gone.add(owner)
+                if joins and gone and codes[(tenant, at)].get("old"):
                     codes[(tenant, at)] = proof["fresh"]()
                     self.audit.append(dict(row, code="new_code", alert=True))
                     return "new_code"
-                if joins:
+                if old["state"] != "verified" or joins:  # a new proof: codes of others from before it are old
                     codes.update({k: dict(c, old=True) for k, c in codes.items() if k[1] == at and k[0] != tenant})
-                for k in lost:
+                for k in self._names(gone, at, record["domain"]):
                     self.domains[k] = dict(self.domains[k], state="failed")
                     self.domains[k].pop("failingSince", None)
                     codes[(k[0], at)] = proof["fresh"]()
-                    self.audit.append(dict(row, tenantId=k[0], domainRef=k[1], user=None, code="domain_moved",
-                                           alert=True))
+                    self._tell(k, row, "domain_moved", True)
             self.domains[key] = record
             self.audit.append(row)
             return "written"
+
+    def _names(self, owners, at, domain):
+        """The verified names of ``owners`` that rest on the registered domain ``at``, and ``domain`` itself."""
+        return [k for k, r in self.domains.items() if k[0] in owners and r["state"] == "verified"
+                and (r["warmupDomain"] == at or r["domain"] == domain)]
+
+    def _tell(self, key, row, code, alert):
+        """An audit row for a company whose record another one's check changed: it names nobody else."""
+        self.audit.append(dict(row, tenantId=key[0], domainRef=key[1], user=None, code=code, alert=alert))
+
+    def _wait(self, owner, at, domain, row, proof):
+        """Another company proved ``domain``, the holder's code is missing: warn it once; None when the wait is over."""
+        code = self.domain_codes.setdefault((owner, at), proof["fresh"]())
+        if "missedSince" not in code:
+            self.domain_codes[(owner, at)] = code = dict(code, missedSince=row["at"])
+            for k in self._names({owner}, at, domain):
+                self.domains[k] = {"failingSince": row["at"]} | self.domains[k]  # an earlier failure stays
+                self._tell(k, row, "failing", True)
+        return None if code["missedSince"] <= proof["before"] else "taken_wait"
+
+    def _end_wait(self, owner, at, row):
+        """The holder's code is there after all: the wait ends, and so do the warnings that began with it."""
+        code = dict(self.domain_codes.get((owner, at), {}))
+        since = code.pop("missedSince", None)
+        if since:
+            self.domain_codes[(owner, at)] = code
+            for k in [k for k, r in self.domains.items() if k[0] == owner and r.get("failingSince") == since]:
+                self.domains[k] = {field: v for field, v in self.domains[k].items() if field != "failingSince"}
+                self._tell(k, row, "found_again", False)
 
     def claim_counted(self, key, claim, limits, clock):
         """Take the recipient claim and count it against every limit, in one atomic step.

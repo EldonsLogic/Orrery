@@ -285,7 +285,8 @@ def test_a_check_that_passes_again_ends_the_warning(w):
 
 def test_the_waiting_time_is_one_number_and_the_words_name_it():
     assert S.FAIL_AFTER == DAY
-    assert all(str(int(S.FAIL_AFTER.total_seconds() // 3600)) in S.LABELS[language]["stops_soon"] for language in S.LABELS)
+    assert all(str(int(S.FAIL_AFTER.total_seconds() // 3600)) in S.LABELS[language][key]
+               for language in S.LABELS for key in ("stops_soon", "taken_wait"))
 
 
 def test_the_job_looks_again_at_verified_domains_only_and_never_makes_one(w):
@@ -403,8 +404,10 @@ def test_a_domain_that_one_company_has_is_refused_for_another_only_after_its_own
     w.verified()
     assert w.check(tenant=OTHER) == ("pending", "no_code")  # no hint before the proof that somebody has it
     w.publish(tenant=OTHER)
-    before = copy.deepcopy(w.store.domains)
-    assert w.check(tenant=OTHER) == ("EML-019", "taken") and w.store.domains == before
+    before = copy.deepcopy((w.store.domains, w.store.domain_codes))
+    for later in (NOW, NOW + DAY, NOW + 2 * DAY):  # the holder's record is in the zone: nothing starts and nothing moves
+        assert w.check(tenant=OTHER, now=later) == ("EML-019", "taken")
+        assert (w.store.domains, w.store.domain_codes) == before
     row = w.store.audit[-1]
     assert (row["tenantId"], row["code"], row["alert"]) == (OTHER, "EML-019", True) and T not in json.dumps(row)
 
@@ -561,6 +564,127 @@ def test_the_old_company_loses_every_name_under_the_sold_domain_and_nothing_else
     assert [r["tenantId"] for r in w.store.audit if r["code"] == "domain_moved"] == [T, T]
 
 
+def alerts(w, tenant=T):
+    return [(r["code"], r["domainRef"]) for r in w.store.audit if r["tenantId"] == tenant and r["alert"]]
+
+
+@pytest.fixture
+def neighbour(w):
+    """T has the name TOP and one below it, OTHER has another name below; then the owner takes T's record away."""
+    w.verified(TOP), w.verified("shop.example.com.sa"), w.verified(NEWS, OTHER)
+    w.refs = {T: w.ref(TOP), OTHER: w.ref(TOP, OTHER), "shop": w.ref("shop.example.com.sa")}
+    w.zone(OTHER, typed=TOP)
+    return w
+
+
+TOP = "example.com.sa"
+
+
+def test_a_company_with_a_name_there_gets_the_name_of_one_whose_record_stays_away(neighbour):
+    w = neighbour
+    ref, pending = w.refs[OTHER], w.state(TOP, OTHER)
+    old_zone = {k: [w.name(TOP)["publish"]["value"]] for k in w.dns.txt}
+    first = NOW + timedelta(hours=1)
+    for later in (first, first + timedelta(hours=1), first + DAY - timedelta(seconds=1), NOW - DAY):
+        assert w.check(ref, OTHER, now=later) == ("EML-019", "taken_wait") and w.state(TOP, OTHER) == pending == "pending"
+        for typed in (TOP, "shop.example.com.sa"):  # both lost their proof, so both are warned
+            assert w.store.domains[(T, w.ref(typed))]["failingSince"] == "2026-12-16T10:00:00Z" and w.state(typed) == "verified"
+        assert sorted(alerts(w)) == sorted([("failing", w.refs[T]), ("failing", w.refs["shop"])])  # once
+        assert (w.store.audit[-1]["tenantId"], w.store.audit[-1]["code"], w.store.audit[-1]["alert"]) == (OTHER, "EML-019", True)
+    assert send(w, domain=TOP) is None
+    told = [r for r in w.store.audit if r["tenantId"] == T and r["alert"]]
+    assert all(r["user"] is None and r["at"] == "2026-12-16T10:00:00Z" for r in told) and OTHER not in json.dumps(told)
+    assert w.check(ref, OTHER, now=first + DAY) == ("verified", "verified")
+    assert [w.state(TOP), w.state("shop.example.com.sa"), w.state(NEWS, OTHER)] == ["failed", "failed", "verified"]
+    assert "failingSince" not in w.store.domains[(T, w.refs[T])]
+    assert sorted(alerts(w)[2:]) == sorted([("domain_moved", w.refs[T]), ("domain_moved", w.refs["shop"])])
+    w.dns.txt = old_zone  # a server that is behind cannot give it back
+    assert w.check(w.refs[T], now=first + DAY) == ("failed", "no_code") and w.state(TOP, OTHER) == "verified"
+
+
+@pytest.mark.parametrize("who", ["holder", "job", "new company", "its other name"])
+def test_a_record_that_was_only_away_for_one_answer_ends_the_warning_and_the_wait(neighbour, who):
+    w = neighbour
+    assert w.check(w.refs[OTHER], OTHER) == ("EML-019", "taken_wait") and "failingSince" in w.store.domains[(T, w.refs[T])]
+    w.zone(T, OTHER, typed=TOP)
+    look = {"holder": (w.refs[T],), "job": (w.refs[T], T, None, NOW, True), "new company": (w.refs[OTHER], OTHER),
+            "its other name": (w.ref(NEWS, OTHER), OTHER)}[who]
+    assert w.check(*look) in (("verified", "verified"), ("EML-019", "taken"))
+    for ref in (w.refs[T], w.refs["shop"]):
+        assert "failingSince" not in w.store.domains[(T, ref)]
+    assert ("found_again", False, T) in {(r["code"], r["alert"], r["tenantId"]) for r in w.store.audit}
+    w.zone(OTHER, typed=TOP)
+    assert w.check(w.refs[OTHER], OTHER, now=NOW + 2 * DAY) == ("EML-019", "taken_wait")  # it waits from the start
+    assert w.state(TOP) == "verified"
+
+
+def test_a_failure_of_another_kind_does_not_shorten_the_wait(neighbour):
+    w = neighbour
+    w.zone(T, OTHER, typed=TOP)
+    w.dns.checks[TOP] = broken({"spf": "fail"})
+    assert w.check(w.refs[T], now=NOW - 3 * DAY) == ("verified", "mail_checks")
+    w.dns.checks.clear()
+    w.zone(OTHER, typed=TOP)
+    assert w.check(w.refs[OTHER], OTHER) == ("EML-019", "taken_wait")  # the first answer without the record
+    assert w.state(TOP) == "verified" and w.store.domains[(T, w.refs[T])]["failingSince"] == "2026-12-13T09:00:00Z"
+    w.zone(T, OTHER, typed=TOP)
+    assert w.check(w.refs[OTHER], OTHER) == ("EML-019", "taken")
+    assert "failingSince" in w.store.domains[(T, w.refs[T])]  # the holder's own check found it, another one does not end it
+
+
+def test_the_end_of_a_wait_leaves_the_warnings_of_other_companies(neighbour):
+    w = neighbour
+    w.store.users[("t_third", "usr_admin")] = {"human": True, "isAdmin": True}
+    w.verified("a.example.com.eg", "t_third")
+    w.dns.checks["a.example.com.eg"] = broken({"spf": "fail"})
+    ref = w.ref("a.example.com.eg", "t_third")
+    assert w.check(ref, "t_third") == ("verified", "mail_checks")  # in the same second
+    w.check(w.refs[OTHER], OTHER)
+    w.zone(T, OTHER, typed=TOP)
+    w.check(w.refs[OTHER], OTHER)
+    assert "failingSince" in w.store.domains[("t_third", ref)] and "failingSince" not in w.store.domains[(T, w.refs[T])]
+
+
+def test_a_name_taken_after_the_wait_keeps_the_code_that_other_names_rest_on(w):
+    w.verified(NEWS, OTHER)
+    w.verified(TOP)  # after that proof, so OTHER's code counts as old
+    code = w.name(TOP, OTHER)["publish"]["value"]
+    w.zone(OTHER, typed=TOP)
+    ref = w.ref(TOP, OTHER)
+    assert w.check(ref, OTHER) == ("EML-019", "taken_wait")
+    assert w.check(ref, OTHER, now=NOW + DAY) == ("verified", "verified") and w.last["publish"]["value"] == code
+
+
+def test_a_check_of_the_holder_does_not_make_the_code_of_a_buyer_old(w):
+    w.verified()
+    ref = w.ref(tenant=OTHER)
+    w.check(), w.check(job=True)
+    w.zone(OTHER)
+    assert w.check(ref, OTHER) == ("verified", "verified") and w.state() == "failed"
+
+
+def test_a_company_that_does_not_pass_every_check_warns_nobody(neighbour):
+    w = neighbour
+    w.dns.checks[TOP] = broken({"dkim": "fail"})
+    before = copy.deepcopy(w.store.domains)
+    assert w.check(w.refs[OTHER], OTHER) == ("pending", "mail_checks")
+    assert w.store.domains[(T, w.refs[T])] == before[(T, w.refs[T])] and alerts(w) == []
+
+
+def test_a_code_from_before_the_last_proof_of_a_name_pushes_nobody_out(w):
+    """The zone once held only the second company's code; a server that still has it must not count later."""
+    w.verified(NEWS)
+    w.publish(TOP, OTHER)
+    alone = {k: [w.name(TOP, OTHER)["publish"]["value"]] for k in w.dns.txt}
+    ref = w.ref(TOP, OTHER)
+    assert w.check(ref, OTHER) == ("verified", "verified")
+    w.zone(T, typed=TOP)
+    w.check(ref, OTHER), w.check(ref, OTHER, now=NOW + DAY)
+    assert w.state(TOP, OTHER) == "failed" and w.verified(TOP)["state"] == "verified"
+    w.dns.txt = alone
+    assert w.check(ref, OTHER) == ("failed", "new_code") and w.state(TOP) == "verified"
+
+
 def test_companies_of_one_group_set_up_side_by_side_keep_their_codes(w):
     second = w.name("b.example.com.sa", OTHER)["publish"]["value"]  # named before the first company is verified
     w.verified("a.example.com.sa")
@@ -569,13 +693,33 @@ def test_companies_of_one_group_set_up_side_by_side_keep_their_codes(w):
     assert w.state("a.example.com.sa") == "verified"
 
 
-def test_a_holder_whose_proof_stands_at_the_place_of_an_older_list_keeps_its_name(w, renewed):
+@pytest.mark.parametrize("asked_before", [True, False])
+def test_the_code_at_the_old_place_ends_when_another_company_proves_the_name_at_the_new_one(w, renewed, asked_before):
     w.verified()
+    ref = w.ref()
+    renewed(add=["example.com.sa"])
+    if asked_before:
+        assert w.check(ref) == ("verified", "move_code")
+    other = w.ref(tenant=OTHER)
+    w.publish(tenant=OTHER)
+    assert w.check(other, OTHER) == ("EML-019", "taken_wait") and w.state() == "verified"
+    assert w.check(ref, now=NOW + timedelta(hours=1)) == ("verified", "no_code") and w.last["notice"] == "stops_soon"
+    record = w.last["publish"]
+    assert record["name"] == "_seshna-check." + NEWS and record["value"] not in w.dns.txt[record["name"]]
+    assert w.last["record"]["failingSince"] == "2026-12-16T09:00:00Z"
+    assert w.check(other, OTHER, now=NOW + DAY) == ("verified", "verified") and w.state() == "failed"
+    assert w.check(ref, now=NOW + DAY) == ("failed", "no_code")
+
+
+def test_a_holder_that_moves_its_code_in_time_keeps_the_name(w, renewed):
+    w.verified()
+    ref = w.ref()
     renewed(add=["example.com.sa"])
     w.publish(tenant=OTHER)
-    for _ in range(2):
-        assert w.check(tenant=OTHER) == ("EML-019", "taken") and w.state() == "verified"
-        w.name()  # now the holder has a code for the new place too, and that is not published
+    assert w.check(tenant=OTHER) == ("EML-019", "taken_wait")
+    w.publish()
+    assert w.check(ref) == ("verified", "verified") and "failingSince" not in w.last["record"]
+    assert w.check(tenant=OTHER, now=NOW + 2 * DAY) == ("EML-019", "taken") and w.state() == "verified"
 
 
 def test_a_holder_that_moved_its_code_is_not_pushed_out_by_an_older_one(w, renewed):
@@ -591,8 +735,11 @@ def test_a_holder_that_moved_its_code_is_not_pushed_out_by_an_older_one(w, renew
 def test_a_holder_whose_code_is_lost_in_our_store_keeps_the_domain(w):
     w.verified()
     w.publish(tenant=OTHER)
+    w.zone(OTHER)
     del w.store.domain_codes[(T, "example.com.sa")]
-    assert w.check(tenant=OTHER) == ("EML-019", "taken")
+    before = copy.deepcopy(w.store.domains)
+    for later in (NOW, NOW + DAY):
+        assert w.check(tenant=OTHER, now=later) == ("EML-019", "taken") and w.store.domains == before
 
 
 def test_a_company_is_not_kept_out_by_its_own_older_record(w):

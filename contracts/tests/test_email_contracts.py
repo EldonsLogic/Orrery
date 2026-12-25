@@ -391,13 +391,14 @@ def test_a_sender_domain_is_proved_at_the_registered_domain_and_the_list_decides
     """ADR-0163: a pinned list, a code of the tenant's own, and EML-019 only after that proof."""
     text = section(4)
     for needle in ("`_seshna-check.<registered domain>`", "own code", "`isAdmin`", "pinned", "only after", "`xn--`", "IP address",
-                   "`failingSince`", "servers that answer for the domain agree", "still those it started from", "its code is replaced"):
+                   "`failingSince`", "servers that answer for the domain agree", "still those it started from", "its code is replaced",
+                   "ends such a wait"):
         assert needle in text, needle
     assert "refuses every name" in rule("public suffix list", "missing or changed")
     assert "own code" in rule("_seshna-check", "becomes verified")
     assert "own code was found" in rule("another tenant", "verified")
     assert "still those it started from" in rule("_seshna-check") and "its code is replaced" in rule("EML-019", "another tenant")
-    assert "24 hours" in rule("failingSince", "alert")
+    assert "24 hours" in rule("failingSince", "alert") and "still misses the code" in rule("EML-019", "another tenant")
 
 
 @pytest.mark.parametrize("spf,codes,state", [("pending", 0, "pending"), ("fail", 1, "pending"), ("pass", 1, "verified")])

@@ -121,8 +121,8 @@ function Decision({ run, access, status, onStatus }: { run: Run; access: Payroll
   else if (step === 'approve')
     body = (
       <Fragment key="approve">
-        <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period), count: run.lines.length })}</p>
         {who}
+        <p ref={question} tabIndex={-1} className={styles.confirm}>{t('approval.confirm', { period: period(run.period), count: run.lines.length })}</p>
         <div className={styles.actions}>
           {/* The question takes a click of its own: the second click of a double-click on "Approve run" can land here. */}
           <Button onClick={(e) => { if (e.detail < 2) onStatus('approved'); }}>{t('approval.confirmApprove')}</Button>

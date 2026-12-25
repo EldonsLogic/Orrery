@@ -271,6 +271,8 @@ def test_a_company_never_goes_back_to_a_version_it_was_never_on(r):
 
 def test_the_refusal_names_the_versions_it_had_with_their_dates(r):
     new_company(r, "0.1.0")
+    r.store.seed_pin("tenant-n", "SA", "sa", "0.1.0", CD["0.1.0"], PID["0.1.0"])  # had twice: the first date counts
+    r.store.history[("tenant-n", "SA")][1]["changedAt"] = "2030-02-02T00:00:00Z"
     r.store.seed_pin("tenant-n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
     assert r.go(tenant="tenant-n") == never_live([{"version": "0.1.0", "liveFrom": "2030-01-01T00:00:00Z"}])
     r.store.pins[("tenant-n", "SA")]["contentDigest"] = pack("0.3.0", note="from 0.1.0")

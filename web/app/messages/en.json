@@ -467,7 +467,9 @@
         "created": "{name} created this record",
         "updated": "{name} changed this record",
         "state": "{name} moved it to",
-        "noApproval": "It needed no approval"
+        "noApproval": "It needed no approval",
+        "approvedInvoice": "You approved the invoice",
+        "approvedPayment": "You approved the payment"
       },
       "actionsLabel": "Record actions",
       "yes": "Yes",
@@ -3877,6 +3879,7 @@
     "example": "Distribution",
     "text": "Part of a name",
     "role": "Search as",
+    "as": "Search as {role}",
     "roleNote": "This role sees only what your plan allows.",
     "send": "Search",
     "sees": "What this role may find here",

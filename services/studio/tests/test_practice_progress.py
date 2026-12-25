@@ -113,10 +113,30 @@ def test_the_history_gives_each_step_the_day_of_its_own_record():
         ("state", "no_approval", order["order_date"], "The sample month"), ("created", None, order["order_date"], "The sample month")]
 
 
+def test_only_a_step_the_visitor_made_by_approving_another_document_names_that_document():
+    """The pages say "You approved the invoice" there, so it stands on no other step."""
+    plan, month = made("sa", "SAR", True)
+
+    def named(released):
+        rows = records.company_records(plan, month, released, approved_digest=digest_of(plan))["rows"]
+        return {(r["id"], h["to"], h["approved"]) for found in rows.values() for r in found for h in r.get("history", ()) if "approved" in h}
+    assert named([]) == set()
+    assert named(["INV-0001"]) == {("SO-0001", "invoiced", "invoice")}   # its own page says that it was approved, without a name
+    everything = named(held_of(plan, month))
+    assert everything == {("INV-0004", "paid", "payment"), *((f"SO-000{n}", "invoiced", "invoice") for n in (1, 2, 3, 4, 6, 7)),
+                          *((f"PO-000{n}", "invoiced", "invoice") for n in (3, 4, 5))}
+    entered = [s for found in all_steps(plan, month).values() for s in found]   # nothing waits and nobody was asked
+    assert {"invoiced", "paid"} <= {s.state for s in entered} and not any(s.approved or s.by_visitor for s in entered)
+
+
 def steps(plan, month, released=(), waiting=()):
+    return {i: [s.state for s in found] for i, found in all_steps(plan, month, released, waiting).items()}
+
+
+def all_steps(plan, month, released=(), waiting=()):
     sample = progress_sample(plan, month)
     stock = figures.count_stock(month, sample, set(waiting), figures.make_tools(plan))
-    return {i: [s.state for s in found] for i, found in progress.progress(plan, sample, month, set(waiting), set(released), stock).items()}
+    return progress.progress(plan, sample, month, set(waiting), set(released), stock)
 
 
 def progress_sample(plan, month):

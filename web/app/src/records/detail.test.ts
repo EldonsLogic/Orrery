@@ -76,6 +76,15 @@ describe('buildActivity', () => {
     const [line] = buildActivity({ ...D, rows: { ...D.rows, sales_order: rows } }, 'sales_order', keeper, 'en', 'SO-00004');
     expect(line).toEqual({ key: '2026-03-04-0', at: '2026-03-04', by: 'Sample', event: 'noApproval' });
   });
+  it('names the document whose approval moved a record on, and any other step as it was', () => {
+    const step = (more: object) => {
+      const rows = D.rows.sales_order!.map((r) => (r.id === 'SO-00004' ? { ...r, history: [{ at: '2026-03-04', by: 'You', event: 'state' as const, to: 'delivered', ...more }] } : r));
+      return buildActivity({ ...D, rows: { ...D.rows, sales_order: rows } }, 'sales_order', keeper, 'en', 'SO-00004')[0]!;
+    };
+    expect(step({ approved: 'invoice' })).toEqual({ key: '2026-03-04-0', at: '2026-03-04', by: 'You', event: 'approvedInvoice' });
+    expect(step({ approved: 'payment' })).toEqual({ key: '2026-03-04-0', at: '2026-03-04', by: 'You', event: 'approvedPayment' });
+    for (const more of [{}, { approved: 'order' }, { approved: 'toString' }]) expect(step(more)).toMatchObject({ event: 'state', stateLabel: 'Delivered' });
+  });
   it('is empty for a caller who cannot open the record and for a new record', () => {
     expect(buildActivity(D, 'sales_order', nobody, 'en', 'SO-00001')).toEqual([]);
     expect(buildActivity(D, 'sales_order', owner, 'en')).toEqual([]);

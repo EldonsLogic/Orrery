@@ -246,6 +246,21 @@ describe('search as one role', () => {
     await choose('purchasing');
     expect(host.querySelectorAll('li')).toHaveLength(0);
   });
+  it.each(['en', 'ar'] as const)('one button searches the same words as the next role, round to the first one again, and keeps its place, in %s', async (locale) => {
+    const f = serve(byRole);
+    await mount(<SearchPage />, locale);
+    const all = fixture.search.owner.roles;
+    const button = [...host.querySelectorAll('button')].at(-1)!;
+    const name = (n: number) => messages[locale].demoSearch.as.replace('{role}', all[n % all.length]!.label[locale]);
+    for (let n = 1; n <= all.length; n += 1) {
+      expect(button.textContent).toBe(name(n));
+      await act(async () => button.click());
+      expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ role: all[n % all.length]!.role, text: messages[locale].demoSearch.example });
+      expect(host.querySelector('select')!.value).toBe(all[n % all.length]!.role);
+      expect(host.contains(button)).toBe(true); // the keyboard stays where it was
+    }
+    expect(f.mock.calls).toHaveLength(all.length + 1);
+  });
   it('draws nothing of more than twenty results', async () => {
     const hit = fixture.search.owner.hits[0]!;
     serve(ok({ ...fixture.search.owner, hits: Array.from({ length: 21 }, (_, i) => ({ ...hit, id: `CUST-${i}` })) }));

@@ -200,7 +200,7 @@ def _records(plan: dict, digest: str, month: dict, released: list) -> dict:
             row = fitting(kind, d["id"], values)
             if table and d["lines"]:
                 row[table["id"]] = priced(d["lines"], price)
-            row["history"] = [{"at": s.day, "by": YOU if s.by_visitor else SAMPLE, "event": "state", "to": at.get(s.state, s.state)}
+            row["history"] = [{"at": s.day, "by": YOU if s.by_visitor else SAMPLE, "event": "state", "to": at.get(s.state, s.state), **({"approved": s.approved} if s.approved else {})}
                               for s in reversed(went[d["id"]])] + [{"at": day, "by": SAMPLE, "event": "created"}]   # latest first
             row["state"] = row["history"][0]["to"]
             if d["id"] in waits:

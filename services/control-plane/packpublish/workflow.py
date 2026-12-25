@@ -1,6 +1,7 @@
 """Staff country-pack publishing workflow for one pack version (CMP-038 slice 2, Tier 3 compliance).
 
-draft -> diff -> two sign-offs -> publish (record plus next index entry), and a one-founder rollback pin request.
+draft -> diff -> two sign-offs -> publish (record plus next index entry), and a one-founder rollback that the pin
+registry carries out.
 Deterministic and fail closed: any refusal or port error raises `PublishError` and changes nothing. The workflow
 moves and signs data; it never computes, converts or interprets a tax value (ADR-0031). Contract:
 contracts/country-pack-store.md."""
@@ -110,10 +111,11 @@ def _closed(fn):
 
 class PackPublisher:
     def __init__(self, *, trusted, verifier, audit, store, clock: Callable[[], int], key_env: str, kid: str,
-                 product_choice_paths: dict):
+                 product_choice_paths: dict, rollbacks=None):
         _check(key_env in ("production", "staging", "dev") and isinstance(kid, str) and kid, "PP-001")
         self.trusted, self.verifier, self.audit, self.store, self.clock = trusted, verifier, audit, store, clock
         self.key_env, self.kid = key_env, kid
+        self.rollbacks = rollbacks  # `packupgrade.emergency.EmergencyRollback`; without it `rollback_pin` refuses
         self.paths = {k: frozenset(v) for k, v in product_choice_paths.items()}
 
     # 1. draft -----------------------------------------------------------------------------------------------
@@ -301,60 +303,20 @@ class PackPublisher:
         pred = {"version": top["version"], "contentDigest": top["contentDigest"]} if top else None
         return index, pred
 
-    # 5. rollback pin request --------------------------------------------------------------------------------
+    # 5. one company goes back to an older version ------------------------------------------------------------
     @_closed
-    def rollback_pin(self, request_id: str, *, tenant_id: str, country: str, target_version: str, actor: Actor,
-                     step_up: dict, reason_ref: str, approval_ref: str) -> dict:
-        """One founder, fresh step-up and a written reason (Q-655). Returns {pin, auditId, replayed}. The pin
-        goes to the registry only; this does not run any tenant upgrade.
-        Preconditions for CMP-054 (packupgrade/README.md): this method is not connected to a real store before Q-948
-        is answered (today it does not check that the step-up belongs to `actor`), and no real store is connected
-        before Q-947 is answered; `spent_on` stays readable until the schedule has ended, and `approval_used` and
-        `schedule_move` are written in the pin's own write."""
+    def rollback_pin(self, request_id: str, *, tenant_id: str, country: str, target_version: str, expected_version: str,
+                     actor: Actor, step_up_ref: str, reason_ref: str, approval_ref: str) -> dict:
+        """One founder, a fresh step-up spent on exactly this move, and a written reason (Q-655, Q-948). The pin registry
+        checks, audits and writes it (`packupgrade/emergency.py`, ADR-0166); nothing here writes a pin. Returns the
+        registry's answer as it is: `moved`, `current` or `refused` with its code. PP-041: the answer was lost and the
+        pin may have moved; the same request can be sent again and never moves it twice."""
         self._check_request_actor(request_id, actor)
-        _check(isinstance(tenant_id, str) and 0 < len(tenant_id) <= 64 and country in ("SA", "AE", "EG", "QA")
-               and isinstance(target_version, str), "PP-001")
-        _check(all(isinstance(x, str) and REF_RE.match(x) for x in (reason_ref, approval_ref)), "PP-051")
-        _check(isinstance(step_up, dict) and set(step_up) == {"ref", "authTime"} and isinstance(step_up["ref"], str)
-               and REF_RE.match(step_up["ref"]) and isinstance(step_up["authTime"], str), "PP-051")
-        fp = digest(canonical({"op": "rollback", "tenant": tenant_id, "country": country, "target": target_version,
-                               "actor": [actor.subject, actor.token_id], "stepUp": step_up,
-                               "reason": reason_ref, "approval": approval_ref}))
-        done = self._replay(request_id, fp)
-        if done:
-            return done
-        _check(bool(_port("PP-031", self.trusted.founder_login, actor.subject)), "PP-051")
-        now = self.clock()
-        try:
-            age = now - int(_t(step_up["authTime"]).timestamp())
-        except ValueError:
-            raise PublishError("PP-051") from None
-        _check(0 <= age <= STEP_UP_SECONDS, "PP-051")
-        raw = _port("PP-031", self.store.latest_index, country)
-        _check(raw is not None, "PP-050")
-        idx = json.loads(raw)
-        cur = _port("PP-031", self.store.get_pin, tenant_id, country)
-        _check(cur is not None and cur["source"] == "store", "PP-050")
-        t = canon.semver(target_version)
-        entry = next((e for e in idx["published"] if e["version"] == target_version), None)
-        _check(entry is not None and not any(w["version"] == target_version for w in idx["withdrawn"])
-               and t >= canon.semver(idx["floor"]) and t < canon.semver(cur["version"]), "PP-050")
-        audit_id = "audit:" + _derive_id(request_id, "audit")
-        pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store", "countryCode": country,
-               "packId": cur["packId"], "version": target_version, "contentDigest": entry["contentDigest"],
-               "publishId": entry["publishId"], "indexSeqAtPin": idx["indexSeq"], "pinSeq": cur["pinSeq"] + 1,
-               "changeKind": "rollback",
-               "changedBy": {"actorKind": "staff", "subject": actor.subject, "tokenId": actor.token_id},
-               "approval": {"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
-                            "stepUpRef": step_up["ref"], "reasonRef": reason_ref},
-               "changedAt": _stamp(now), "auditId": audit_id}
-        _port("PP-030", self.audit.write, audit_id, {
-            "action": "country_pack.pin_rollback", "at": pin["changedAt"], "tenantId": tenant_id, "countryCode": country,
-            "version": target_version, "pinSeq": pin["pinSeq"],
-            "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}})
-        result = {"pin": pin, "auditId": audit_id, "replayed": False}
-        _port("PP-031", self.store.commit_pin, tenant_id, country, cur["pinSeq"], pin, request_id, fp, result)
-        return copy.deepcopy(result)
+        _check(self.rollbacks is not None, "PP-031")
+        return _port("PP-041", lambda: self.rollbacks.roll_back(
+            request_id, tenant_id=tenant_id, country=country, to_version=target_version,
+            expected_version=expected_version, step_up_ref=step_up_ref, reason_ref=reason_ref, approval_ref=approval_ref,
+            actor={"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}))
 
     # 6. change records: withdrawal, floor raise, follow-up closure ----------------------------------------------
     @_closed

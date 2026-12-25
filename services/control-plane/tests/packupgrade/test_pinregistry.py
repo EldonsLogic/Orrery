@@ -36,7 +36,7 @@ class Reg:
         self.audit = FakeAuditStore()
         self.index = FakeIndexHistory({("SA", 3): idx(3)})
         self.store = FakePinStore()
-        self.packs, self.settings = FakePackFiles(PACKS), FakeCompanySettings()
+        self.packs, self.settings = FakePackFiles(PACKS, self.index), FakeCompanySettings()
         self.reg = PinRegistry(store=self.store, index=self.index, audit=self.audit,
                                trusted=FakeTrustedSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic"}),
                                key_env="production", scheduler_subjects={"svc:pack-scheduler"},

@@ -29,7 +29,6 @@ class PackStore(Protocol):
     def latest_index(self, country: str) -> Optional[bytes]: ...
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
-    def get_pin(self, tenant_id: str, country: str) -> Optional[dict]: ...
     def commit_publish(self, country: str, expected_seq: int, record: dict, index_bytes: bytes,
                        request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store record and index and the request."""
@@ -37,6 +36,3 @@ class PackStore(Protocol):
                       request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store the change record, the index
         and the request."""
-    def commit_pin(self, tenant_id: str, country: str, expected_pin_seq: int, pin: dict,
-                   request_id: str, fingerprint: str, result: dict) -> None:
-        """Atomic compare-and-set on the pin sequence."""

@@ -569,3 +569,52 @@ def test_payment_link_id_uuid_is_lowercase():
     assert not validate_event(stamp(ev, 1)).ok
     ev["data"]["links"] = [{"entity": "sales_invoice", "id": "0190f3a2-7c1b-7d4e-8a2b-3c4d5e6f7a8b"}]
     assert validate_event(stamp(ev, 1)).ok
+
+
+# --- country_pack.pin_changed (CMP-047, ADR-0166) -----------------------------------------------------------------------
+
+PIN = DATA["country_pack.pin_changed"]
+SIGNED = ("content_digest", "publish_id", "index_seq", "urgent", "follow_up_open")
+OF_A_ROLLBACK = ("approval_ref", "emergency")
+
+
+def pin_event(drop=(), **change):
+    ev = make("country_pack.pin_changed")
+    ev["data"] = {k: v for k, v in {**PIN, **change}.items() if k not in drop}
+    return validate_event(stamp(ev, 1)).ok
+
+
+def draft(**change):
+    return {"source": "repo", "change_kind": "upgrade", "drop": SIGNED + OF_A_ROLLBACK, **change}
+
+
+@pytest.mark.parametrize("ok", [
+    {"emergency": False}, {"urgent": False, "follow_up_open": False}, {"follow_up_open": False},
+    {"change_kind": "upgrade", "drop": OF_A_ROLLBACK}, {"change_kind": "republish", "drop": OF_A_ROLLBACK},
+    {"change_kind": "initial", "drop": OF_A_ROLLBACK}, {"change_kind": "initial", "from_version": None, "drop": OF_A_ROLLBACK},
+    draft(), draft(change_kind="initial", from_version=None), draft(change_kind="removed", to_version=None)])
+def test_pin_changed_accepts_every_change_of_a_pin(ok):
+    assert pin_event(**ok)
+
+
+@pytest.mark.parametrize("bad", [
+    *({"drop": (k,)} for k in PIN), {"changed_by": "staff:a"}, {"reason_ref": "reason:1"}, {"step_up_ref": "stepup:1"},
+    {"country": "XX"}, {"pack_id": "SA"}, {"to_version": "1.0"}, {"from_version": "0.3.0\n"}, {"to_version": None},
+    {"from_version": None}, {"source": "cache"}, {"change_kind": "emergency"}, {"pin_seq": 0}, {"pin_seq": True},
+    {"site_class": "live"}, {"content_digest": "a" * 64}, {"publish_id": "x"}, {"index_seq": 0}, {"urgent": None},
+    {"urgent": False}, {"follow_up_open": "yes"}, {"approval_ref": "a person@example.test"}, {"emergency": None},
+    {"change_kind": "upgrade"}, {"change_kind": "upgrade", "drop": ("emergency",)},
+    {"change_kind": "upgrade", "from_version": None, "drop": OF_A_ROLLBACK},
+    {"change_kind": "removed", "to_version": None, "drop": OF_A_ROLLBACK}, draft(change_kind="removed"),
+    draft(change_kind="removed", from_version=None, to_version=None), draft(change_kind="republish"),
+    draft(change_kind="rollback", drop=SIGNED), draft(from_version=None), draft(to_version=None),
+    *(draft(drop=tuple(x for x in SIGNED if x != k) + OF_A_ROLLBACK) for k in SIGNED)], ids=str)
+def test_pin_changed_refuses_anything_else(bad):
+    """Closed data: no staff id, reason or sign-in; the signed fields only for a signed pin; the mark `urgent` never
+    without an answer, and never `false` beside an open follow-up."""
+    assert not pin_event(**bad)
+
+
+def test_pin_changed_takes_no_entity_name():
+    """`country_pack` stays free as an entity name: only the one exact type is new (as with 0.2.0, PR #286)."""
+    assert default_registry().lookup("country_pack.created").pattern == "<entity>.created"

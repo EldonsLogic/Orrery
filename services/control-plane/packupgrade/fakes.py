@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from collections import ChainMap
 
 from packpublish.canon import canonical, semver
@@ -208,13 +209,30 @@ class FakeIndexHistory:
 
 
 class FakePackFiles:
-    def __init__(self, packs: dict):
+    """`records` overrides the publish record that the newest index entry with that id gives: urgent only while its
+    follow-up is open."""
+
+    def __init__(self, packs: dict, index: FakeIndexHistory):
         self.packs, self.boom = ChainMap({}, packs), False  # {content digest: {path: bytes}}; writes stay in here
+        self.index, self.records = index, {}
 
     def files(self, country, content_digest):
         if self.boom:
             raise OSError("store down")
         return copy.deepcopy(self.packs.get(content_digest))
+
+    def get_record(self, publish_id):
+        if self.boom:
+            raise OSError("store down")
+        if publish_id in self.records:
+            return copy.deepcopy(self.records[publish_id])
+        hit = next(((i, e) for _, i in sorted(self.index.indexes.items(), key=lambda x: -x[0][1])
+                    for e in i["published"] if e["publishId"] == publish_id and e["contentDigest"] in self.packs), None)
+        if hit is None:
+            return None
+        pack = json.loads(self.packs[hit[1]["contentDigest"]]["pack.json"])
+        return {**{k: pack[k] for k in ("packId", "countryCode", "version")}, **hit[1],
+                "changeKind": "urgent" if publish_id in hit[0]["followUpOpen"] else "scheduled"}
 
 
 class FakeCompanySettings:

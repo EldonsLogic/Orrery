@@ -38,7 +38,7 @@ class FirstPins:
             row = self.reg._row(tenant_id, country)
             pin = self.reg._pin(row)
             _need(pin is None or pin["source"] == "repo", "already_pinned")
-            idx, s, pack = self._first_version(
+            idx, s, (pack, urgent) = self._first_version(
                 row, lambda code, ref: self._record(request_id, changed_by, row, code, ref))
 
             def again():
@@ -48,14 +48,14 @@ class FirstPins:
 
             content = self.reg._signed(pack, s["contentDigest"], s["publishId"], idx)
             return self.reg._commit(request_id, fp, row, pin, "initial", changed_by, content, accountant_boundary(s),
-                                    "first_pin", schedule_ref=s["id"], recheck=again)
+                                    "first_pin", urgent=urgent, schedule_ref=s["id"], recheck=again)
         except _Refused as e:
             return {**_refusal(e.code), "permanent": e.code in FINAL}
 
     def _first_version(self, row, record=lambda code, ref: None) -> tuple:
-        """(newest index, schedule, `pack.json`) of the company's first version, from the first schedule that passes
-        every check: the market's last completed one that names the company's cohort, else the open one that waits for
-        this company. So a completed schedule that gives nothing any more (its accountant has left, or the company's
+        """(newest index, schedule, what `_checked` returns) of the company's first version, from the first schedule that
+        passes every check: the market's last completed one that names the company's cohort, else the open one that waits
+        for this company. So a completed schedule that gives nothing any more (its accountant has left, or the company's
         settings do not fit its version) never keeps a new schedule from serving the company. When neither does, the
         first reason is the answer."""
         idx, codes = self.reg._index(row["countryCode"]), []
@@ -77,10 +77,10 @@ class FirstPins:
         if open_id is not None:
             yield _read(schedules.get_schedule, open_id)
 
-    def _checked(self, idx, row, s) -> dict:
-        """The pack of schedule `s`, when `s` may give this company its first version (`gives_first_version`): the
-        version is still allowed, its accountant's approval is still the stored one, nobody stopped the same content
-        later, and the company's settings fit."""
+    def _checked(self, idx, row, s) -> tuple:
+        """The pack of schedule `s` and whether it was published as urgent, when `s` may give this company its first
+        version (`gives_first_version`): the version is still allowed, its accountant's approval is still the stored one,
+        nobody stopped the same content later, and the company's settings fit."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         _need(_read(lambda: self.reg._allowed(idx, s["targetVersion"]) is not None and gives_first_version(
             s, tenant_id=tenant_id, country=country, cohort=row["cohort"], now=self.reg._now())), "no_approved_version")
@@ -90,7 +90,7 @@ class FirstPins:
         self.reg._target(idx, row, s["targetVersion"], s["contentDigest"], s["publishId"])
         pack = self.reg._pack(country, s["targetVersion"], s["contentDigest"])
         self.reg._accepts(tenant_id, country, pack)
-        return pack
+        return pack, self.reg._urgent(pack, s["contentDigest"], s["publishId"], idx)
 
     def _record(self, request_id, changed_by, row, code, schedule_ref=None):
         """One audit entry for a refusal in `RECORDED`; the same request again keeps the same id. Best effort: the
@@ -170,7 +170,7 @@ class FirstPins:
                     "source": "repo", "fromVersion": version, "toVersion": None, "pinSeq": pin["pinSeq"],
                     "rowSeq": seq, "requestId": request_id, "reasonRef": reason_ref, "actor": changed_by}
             event = self.reg._event(row, {**pin, "version": None, "changeKind": "removed", "auditId": audit_id,
-                                          "changedAt": new["changedAt"]}, version, [])
+                                          "changedAt": new["changedAt"]}, version)
             store = self.reg.store
             return self.reg._put(store.put_row, lambda: store.get_row(tenant_id, country), tenant_id, country,
                                  row["rowSeq"], new, event, audit_id=audit_id, body=body, conflict="row_changed",

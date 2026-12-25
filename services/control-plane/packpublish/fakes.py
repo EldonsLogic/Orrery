@@ -48,8 +48,7 @@ class FakeAuditStore:
 
 class FakePackStore:
     def __init__(self):
-        self.indexes, self.records, self.pins, self.requests, self.pin_log = {}, {}, {}, {}, []
-        self.change_records = {}
+        self.indexes, self.records, self.requests, self.change_records = {}, {}, {}, {}
 
     def latest_index(self, country):
         return self.indexes.get(country)
@@ -57,10 +56,6 @@ class FakePackStore:
     def get_request(self, request_id):
         r = self.requests.get(request_id)
         return None if r is None else (r[0], copy.deepcopy(r[1]))
-
-    def get_pin(self, tenant_id, country):
-        p = self.pins.get((tenant_id, country))
-        return None if p is None else copy.deepcopy(p)
 
     def commit_publish(self, country, expected_seq, record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)
@@ -76,12 +71,4 @@ class FakePackStore:
             raise RuntimeError("conflict")
         self.indexes[country] = index_bytes
         self.change_records[change_record["id"]] = copy.deepcopy(change_record)
-        self.requests[request_id] = (fingerprint, copy.deepcopy(result))
-
-    def commit_pin(self, tenant_id, country, expected_pin_seq, pin, request_id, fingerprint, result):
-        cur = self.pins.get((tenant_id, country))
-        if (cur["pinSeq"] if cur else 0) != expected_pin_seq or request_id in self.requests:
-            raise RuntimeError("conflict")
-        self.pins[(tenant_id, country)] = copy.deepcopy(pin)
-        self.pin_log.append(copy.deepcopy(pin))
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))

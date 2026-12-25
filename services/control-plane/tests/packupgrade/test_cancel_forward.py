@@ -1,8 +1,6 @@
 """CMP-047: the registry's final answer for a forward request whose answer was lost, and the company's own event for
 each pin change. Real scheduler and registry, fake stores. All data is fictional."""
-import copy
 import json
-from pathlib import Path
 
 import pytest
 
@@ -11,8 +9,6 @@ from packupgrade.firstpins import FirstPins
 from packupgrade.fakes import FakeRepoPacks
 from pu_support import D2, D3, FDR, OTHER, T0, World, stamp
 from test_pinregistry import BOUNDARY, FOUNDER, PID, SCHED, SVC, Reg, _wired, idx, refused
-
-ENVELOPE = Path(__file__).resolve().parents[4] / "services" / "blueprint" / "events" / "schemas" / "envelope.schema.json"
 
 
 @pytest.fixture
@@ -230,7 +226,7 @@ def test_each_pin_change_writes_one_event_for_the_company_without_a_staff_id(r):
     assert first["data"] == {
         "country": "SA", "pack_id": "sa", "from_version": "0.2.0", "to_version": "0.3.0", "source": "store",
         "change_kind": "upgrade", "pin_seq": 2, "site_class": "production", "content_digest": D3,
-        "publish_id": PID["0.3.0"], "index_seq": 3, "follow_up_open": False}
+        "publish_id": PID["0.3.0"], "index_seq": 3, "urgent": False, "follow_up_open": False}
     assert (second["data"]["change_kind"], second["data"]["approval_ref"]) == ("rollback", "appr:rb-01")
     assert second["event_id"] != first["event_id"]
     text = json.dumps(r.store.events)
@@ -261,15 +257,6 @@ def test_a_write_that_did_not_land_leaves_no_event_and_a_retry_leaves_no_second_
     assert r.store.events == []
     r.store.fail_commit, r.store.lose_answer = False, True
     assert r.up("req:up-1")["status"] == r.up("req:up-1")["status"] == "moved" and len(r.store.events) == 1
-
-
-def test_the_event_fits_the_envelope_of_the_event_contract(r):
-    """Its type is not registered in contracts/events.md yet (README); the envelope is checked here."""
-    jsonschema = pytest.importorskip("jsonschema")
-    r.up("req:up-1")
-    event = {**copy.deepcopy(r.store.events[0]), "tenant_id": "t_abc", "sequence": 1}  # the store gives the sequence
-    schema = json.loads(ENVELOPE.read_text(encoding="utf-8"))
-    assert [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(event)] == []
 
 
 def test_the_statement_the_accountant_signs_is_unchanged():

@@ -511,6 +511,57 @@
         "correlation_id"
       ],
       "additionalProperties": false
+    },
+    "country_pack_pin_changed": {
+      "description": "ADR-0166 (CMP-047). Closed: no staff id, approver, reason or sign-in. The first rule is for a signed version and a draft from the code, the others for a roll-back, a removed draft, a first version and an open follow-up review.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["country", "pack_id", "from_version", "to_version", "source", "change_kind", "pin_seq", "site_class"],
+      "properties": {
+        "country": {"enum": ["SA", "AE", "EG", "QA"]},
+        "pack_id": {"type": "string", "pattern": "^[a-z]{2}(_[a-z0-9]+)?(?![\\s\\S])", "maxLength": 64},
+        "from_version": {"type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])", "maxLength": 64},
+        "to_version": {"type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])", "maxLength": 64},
+        "source": {"enum": ["store", "repo"]},
+        "change_kind": {"enum": ["initial", "upgrade", "republish", "rollback", "removed"]},
+        "pin_seq": {"type": "integer", "minimum": 1},
+        "site_class": {"enum": ["sandbox", "test", "production"]},
+        "content_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
+        "publish_id": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}(?![\\s\\S])"},
+        "index_seq": {"type": "integer", "minimum": 1},
+        "urgent": {"type": "boolean"},
+        "follow_up_open": {"type": "boolean"},
+        "approval_ref": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}(?![\\s\\S])"},
+        "emergency": {"type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"source": {"const": "store"}}},
+          "then": {"required": ["content_digest", "publish_id", "index_seq", "urgent", "follow_up_open"], "properties": {"change_kind": {"not": {"const": "removed"}}}},
+          "else": {
+            "properties": {"content_digest": false, "publish_id": false, "index_seq": false, "urgent": false, "follow_up_open": false,
+              "change_kind": {"enum": ["initial", "upgrade", "removed"]}}
+          }
+        },
+        {
+          "if": {"properties": {"change_kind": {"const": "rollback"}}},
+          "then": {"required": ["approval_ref", "emergency"]},
+          "else": {"properties": {"approval_ref": false, "emergency": false}}
+        },
+        {
+          "if": {"properties": {"change_kind": {"const": "removed"}}},
+          "then": {"properties": {"to_version": {"type": "null"}}},
+          "else": {"properties": {"to_version": {"type": "string"}}}
+        },
+        {
+          "if": {"properties": {"change_kind": {"not": {"const": "initial"}}}},
+          "then": {"properties": {"from_version": {"type": "string"}}}
+        },
+        {
+          "if": {"properties": {"follow_up_open": {"const": true}}, "required": ["follow_up_open"]},
+          "then": {"properties": {"urgent": {"const": true}}}
+        }
+      ]
     }
   }
 }

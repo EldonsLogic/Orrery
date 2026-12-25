@@ -182,66 +182,6 @@ def test_edits_cannot_touch_identity_or_missing_paths_or_floats():
         assert code(w.draft, edits=[e]) in ("PP-002", "PP-003")
 
 
-def _pin(w, tenant="tenant-1", version="0.3.0", seq=4):
-    pid = w.last["record"]["publishId"]
-    w.store.pins[(tenant, "SA")] = {
-        "v": 1, "typ": "country_pack_pin", "tenantId": tenant, "source": "store", "countryCode": "SA", "packId": "sa",
-        "version": version, "contentDigest": w.last["record"]["contentDigest"], "publishId": pid, "indexSeqAtPin": 2,
-        "pinSeq": seq, "changeKind": "upgrade", "changedBy": {"actorKind": "staff", "subject": FDR, "tokenId": "t"},
-        "approval": {"kind": "accountant_boundary", "ref": "approval:1", "scheduleRef": "schedule:1"},
-        "changedAt": "2030-03-17T17:46:40Z", "auditId": "audit:x"}
-
-
-def _two_releases(w):
-    w.publish()
-    d = w.draft(base=w.last_files, version="0.3.0", edits=[{"file": "pack.json", "path": "tax.codes.0", "op": "set", "value": "E"}])
-    w.publish(d, rid="req-2")
-    _pin(w)
-
-
-def rollback(w, **kw):
-    args = dict(tenant_id="tenant-1", country="SA", target_version="0.2.0", actor=Actor(FDR, "tok:9"),
-                step_up={"ref": "stepup:staff:founder-a:09", "authTime": "2030-03-17T17:45:40Z"},
-                reason_ref="reason:sa:rollback-01", approval_ref="approval:sa:rollback-01")
-    args.update(kw)
-    return w.pub.rollback_pin("rb-1", **args)
-
-
-def test_rollback_happy_path_validates_and_is_idempotent():
-    w = World()
-    _two_releases(w)
-    r = rollback(w)
-    pin = r["pin"]
-    assert schema_errors("pin", pin) == [] and pin["pinSeq"] == 5 and pin["version"] == "0.2.0"
-    assert pin["auditId"] == r["auditId"] in w.audit.entries and pin["indexSeqAtPin"] == 2
-    assert w.audit.entries[r["auditId"]]["actor"]["tokenId"] == "tok:9"
-    assert rollback(w)["replayed"] and len(w.store.pin_log) == 1
-
-
-def test_rollback_approval_rules():
-    w = World()
-    _two_releases(w)
-    assert code(rollback, w, actor=Actor(ACC, "t")) == "PP-051"  # an accountant cannot approve a rollback
-    assert code(rollback, w, actor=Actor("staff:someone", "t")) == "PP-051"
-    assert code(rollback, w, step_up={"ref": "stepup:1", "authTime": "2030-03-17T17:30:00Z"}) == "PP-051"  # stale
-    assert code(rollback, w, step_up={"ref": "stepup:1", "authTime": "2030-03-17T17:50:00Z"}) == "PP-051"  # future
-    assert code(rollback, w, reason_ref="") == "PP-051"
-    assert code(rollback, w, target_version="0.3.0") == "PP-050"  # not an earlier version
-    assert code(rollback, w, target_version="0.1.5") == "PP-050"  # never published
-    w.audit.fail = True
-    assert code(rollback, w) == "PP-030" and w.store.pin_log == []
-    w.audit.fail = False
-    idx = json.loads(w.store.indexes["SA"])
-    idx["withdrawn"].append({"version": "0.2.0", "contentDigest": idx["published"][0]["contentDigest"], "reasonRef": "r:1"})
-    idx["published"] = idx["published"][1:]
-    w.store.indexes["SA"] = canonical(idx)
-    assert code(rollback, w) == "PP-050"  # withdrawn
-    idx["withdrawn"], idx["floor"] = [], "0.3.0"
-    idx["published"] = [{"version": "0.2.0", "contentDigest": "sha256:" + "0" * 64, "publishId": "0" * 26}, idx["published"][0]]
-    w.store.indexes["SA"] = canonical(idx)
-    assert code(rollback, w) == "PP-050"  # below the floor
-
-
 def test_signoff_challenge_is_domain_separated():
     """Eldon's #344 answer, ADR-0071 1.8: challenge = SHA-256("country-pack-signoff-v1\n" + statementDigest ASCII),
     carried base64url in clientDataJSON. The raw digest bytes (contract 0.2.0) must no longer verify."""

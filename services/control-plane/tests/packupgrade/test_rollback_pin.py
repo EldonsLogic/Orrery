@@ -1,0 +1,126 @@
+"""CMP-047, Q-948, ADR-0166: `rollback_pin` of the publishing workflow has no way of its own to a pin. It asks the
+registry's emergency path, so every rule of `test_emergency_rollback.py` holds here too. All data is fictional."""
+import json
+from pathlib import Path
+
+import pytest
+
+from packpublish import fakes as publish_fakes, ports as publish_ports
+from packpublish.errors import PublishError
+from packpublish.workflow import Actor, PackPublisher
+from packupgrade.approval import emergency_statement
+from packupgrade.emergency import EmergencyRollback
+from pu_support import ACC, D3, FDR, FDR2, OTHER
+from test_emergency_rollback import CALL, Emergency
+from test_live_checks import nothing_written, world
+from test_pinregistry import PID, SCHED, idx, refused
+
+CODE = Path(publish_ports.__file__).resolve().parents[1]
+
+
+def publisher(r, rollbacks):
+    return PackPublisher(trusted=r.reg.trusted, verifier=None, audit=r.audit, store=publish_fakes.FakePackStore(),
+                         clock=r.reg.clock, key_env="production", kid="kid-sa-1", product_choice_paths={},
+                         rollbacks=rollbacks)
+
+
+class Desk(Emergency):
+    def __init__(self):
+        super().__init__()
+        self.pub = publisher(self, EmergencyRollback(self.reg))
+
+    def pin_back(self, rid="req:em-1", **change):
+        call = {"tenant_id": "tenant-c1", "country": "SA", "target_version": "0.2.0", "expected_version": "0.3.0",
+                "actor": Actor(FDR, "tok:founder-a"), "step_up_ref": "stepup:em-1", "reason_ref": "reason:em-01",
+                "approval_ref": "appr:em-01", **change}
+        return self.pub.rollback_pin(rid, **call)
+
+
+@pytest.fixture
+def r():
+    return Desk()
+
+
+def code(fn, *a, **k):
+    with pytest.raises(PublishError) as e:
+        fn(*a, **k)
+    return e.value.code
+
+
+def test_the_registry_moves_the_pin_and_writes_everything_a_roll_back_writes(r):
+    out = r.pin_back()
+    pin = r.pin()
+    assert (out["status"], out["toVersion"], pin["version"], pin["pinSeq"]) == ("moved", "0.2.0", "0.2.0", 3)
+    assert pin["approval"] == {"kind": "founder_rollback", "ref": "appr:em-01", "approvedBy": FDR,
+                               "stepUpRef": "stepup:em-1", "reasonRef": "reason:em-01"}
+    assert pin["changedBy"] == {"actorKind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}
+    assert r.reg.stepups.spent_on("stepup:em-1", FDR) == emergency_statement(**CALL)
+    assert r.audit.entries[out["auditId"]]["action"] == "country_pack.pin.rollback"
+    assert [e["data"]["emergency"] for e in r.store.events] == [True]
+
+
+def test_it_counts_once(r):
+    out = r.pin_back()
+    assert r.pin_back() == out and r.store.commits == 1
+    r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    refused(r.pin_back("req:em-2"), "approval_used", True)
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"actor": Actor(ACC, "tok:a")}, "actor_not_allowed"), ({"actor": Actor(OTHER, "tok:o")}, "actor_not_allowed"),
+    ({"step_up_ref": "stepup:unknown"}, "step_up_invalid"), ({"approval_ref": "appr:other"}, "step_up_invalid"),
+    ({"reason_ref": ""}, "input_invalid"), ({"target_version": "0.3.0"}, "input_invalid"),
+    ({"target_version": "0.1.0"}, "version_never_live"), ({"expected_version": "0.4.0"}, "pin_changed")])
+def test_the_registrys_refusal_comes_back_as_it_is(r, change, why):
+    r.sign(statement=emergency_statement(**CALL))
+    before = world(r)
+    out = r.pin_back(**change)
+    assert (out["status"], out["code"]) == ("refused", why)
+    nothing_written(r, before)
+
+
+@pytest.mark.parametrize("age, subject", [(301, FDR), (-1, FDR), (10, FDR2)])
+def test_the_sign_in_is_the_founders_own_and_fresh_by_the_identity_service(r, age, subject):
+    """The caller names the sign-in only, never its time."""
+    r.reg.stepups.refs.clear()
+    r.sign(age=age, subject=subject)
+    refused(r.pin_back(), "step_up_invalid", True)
+
+
+def test_not_a_withdrawn_version_nor_beside_an_open_schedule(r):
+    r.schedule("scheduled")
+    refused(r.pin_back(), "in_open_schedule", False)
+    r.reg.schedules.schedules.pop(SCHED)
+    r.index.put(idx(4, withdrawn=("0.2.0",)))
+    refused(r.pin_back(), "target_not_allowed", True)
+
+
+def test_an_unknown_outcome_is_never_called_a_refusal(r):
+    r.store.fail_commit = True
+    assert code(r.pin_back) == "PP-041"
+    r.store.fail_commit = False
+    assert r.pin_back()["status"] == "moved" and len(r.store.events) == 1
+
+
+def test_without_the_registrys_path_it_refuses(r):
+    r.pub = publisher(r, None)
+    before = world(r)
+    assert code(r.pin_back) == "PP-031"
+    nothing_written(r, before)
+    assert r.reg.stepups.used == {}
+
+
+@pytest.mark.parametrize("bad", [None, {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}, Actor("", "tok:a"),
+                                 Actor(FDR, "")])
+def test_only_a_signed_in_person_asks(r, bad):
+    assert code(r.pin_back, actor=bad) == "PP-001" and r.store.commits == 0
+
+
+def test_only_the_pin_registry_writes_a_pin():
+    """No other code of the control plane writes a pin, and the publisher's store has no such call."""
+    writers = {f.relative_to(CODE).as_posix() for f in CODE.rglob("*.py")
+               if "tests" not in f.relative_to(CODE).parts and ".commit_pin(" in f.read_text(encoding="utf-8")}
+    assert writers == {"packupgrade/pinregistry.py"}
+    for owner in (publish_ports.PackStore, publish_fakes.FakePackStore):
+        assert not [n for n in vars(owner) if "pin" in n]
+    assert "country_pack_pin" not in json.dumps([f.read_text(encoding="utf-8") for f in (CODE / "packpublish").glob("*.py")])

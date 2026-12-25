@@ -126,6 +126,10 @@ class PackFiles(Protocol):
         """The exact stored files (path -> bytes) of the version with this content, also of a withdrawn one, or None.
         Live from the store, never a cache (Q-654). The registry computes the digest again and trusts nothing else."""
 
+    def get_record(self, publish_id: str) -> Optional[dict]:
+        """The publish record (`country_pack_version`) with this id, also of a withdrawn version, or None: the payload of
+        its signed envelope, only after the envelope was verified. Only `changeKind` says that a version was urgent."""
+
 
 class CompanySettings(Protocol):
     """A company's own locale settings (`company_overrides`) against a pack."""

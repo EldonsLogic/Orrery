@@ -59,7 +59,18 @@ def test_the_answer_names_the_branch_and_says_what_is_left_out():
         assert "branch Riyadh only" in out["counting"]["en"] and "الرياض" in out["counting"]["ar"]
         assert "without a branch, or of a branch that is no longer in the setup, count only in the figure for the whole company" in out["counting"]["en"]
         assert "من دون فرع" in out["counting"]["ar"] and "لم يعد ضمن إعداد الشركة" in out["counting"]["ar"]
-    assert "branch" not in w.run(**NOV)["counting"]["en"]
+
+
+def test_without_a_branch_code_says_that_the_figures_cover_the_whole_company():
+    """The person asked for one branch and the model left it out: this line stands against its words."""
+    w = world()
+    whole = w.run(**NOV)["counting"]
+    assert "branch" not in whole["en"] and "The figures cover the whole company." in whole["en"] and "تشمل الأرقام الشركة كلها." in whole["ar"]
+    assert "The figures cover the whole company." in w.run("open_money", as_of="2026-11-30")["counting"]["en"]
+    for limited in (w.run("riyadh_sales", **NOV), w.run(filters={"branch": "Riyadh"}, **NOV)):
+        assert "cover the whole company" not in limited["counting"]["en"] and "تشمل الأرقام الشركة كلها" not in limited["counting"]["ar"]
+    _, ends = _chat(w, {"report_id": "monthly_sales", "period": "2026-11"})
+    assert "cover the whole company" in ends[0]["said"]["en"] and "الشركة كلها" in ends[0]["said"]["ar"]
 
 
 def test_what_that_line_says_is_what_the_figures_do():
@@ -103,6 +114,52 @@ def _asks(words, places, code="RPT-013"):
         w.run(filters={"branch": words}, **NOV)
     assert e.value.code == code and w.loads == 0
     return e.value.said
+
+
+NORTH = [{**PLACES[0], "labels": {"ar": "الرياض الشمالية", "en": "Riyadh North"}}, *PLACES[1:]]
+
+
+@pytest.mark.parametrize("words", ["Riyadh", "North", "الرياض", "the Riyadh branch", "شمالية"])
+def test_a_part_of_a_name_is_asked_back_also_when_only_one_branch_has_it(words):
+    """A branch that is gone or renamed can live on as a word in the name of another one."""
+    said = _asks(words, NORTH)
+    assert "\u201cRiyadh North\u201d" in said["en"] and "«الرياض الشمالية»" in said["ar"] and "Jeddah" not in said["en"]
+    assert "If you mean it" in said["en"] and "إن كنت تقصده" in said["ar"] and "Which one" not in said["en"]
+
+
+@pytest.mark.parametrize("words", ["Riyadh North", "north riyadh", "the Riyadh North branch", "a Riyadh North branch", "الرياض الشمالية",
+                                   "فرع الرياض الشمالية", "رياض الشمالية", "Riyadh North (الرياض الشمالية)"])
+def test_the_full_name_is_taken_in_any_order_and_with_small_words_around_it(words):
+    w = world()
+    w.bp["locations"] = copy.deepcopy(NORTH)
+    assert w.values(filters={"branch": words}, **NOV) == ["50.00", 1]
+
+
+@pytest.mark.parametrize("words,code", [("a", "RPT-013"), ("a branch", "RPT-013"), ("an", "RPT-012"), ("the branch", "RPT-012")])
+def test_a_small_word_alone_picks_no_branch(words, code):
+    """"Sales of a branch" is no choice of the branch called "Branch A"."""
+    places = [PLACES[0], {"id": "br_a", "kind": "branch", "labels": {"ar": "الفرع أ", "en": "Branch A"}}]
+    _asks(words, places, code)
+    w = world(events=[sale(1, "br_a", "8.00")])
+    w.bp["locations"] = copy.deepcopy(places)
+    assert w.values(filters={"branch": "Branch A"}, **NOV) == ["8.00", 1]
+
+
+def test_an_article_is_part_of_a_name_only_in_its_place():
+    places = [{**PLACES[0], "labels": {"ar": "الرياض أ", "en": "Riyadh A"}}]
+    assert "Riyadh A" in _asks("a Riyadh branch", places)["en"]
+    w = world()
+    w.bp["locations"] = copy.deepcopy(places)
+    assert w.values(filters={"branch": "the Riyadh branch A"}, **NOV) == ["50.00", 1]
+
+
+def test_the_line_of_each_figure_names_the_branch_and_no_id_reaches_the_model_or_the_person():
+    w = world()
+    w.bp["locations"] = [{**PLACES[0], "labels": {"ar": "الرياض", "en": "Capital {0} shop"}}, *PLACES[1:]]
+    r = w.call({"report_id": "monthly_sales", "period": "2026-11", "filters": {"branch": "Capital {0} shop"}})
+    assert r.status == "ok" and all(line.count(", only branch Capital {0} shop: ") == 1 for line in r.said["en"].splitlines()[:2]), r.said
+    assert all("، الفرع الرياض فقط: " in line for line in r.said["ar"].splitlines()[:2])
+    assert "riyadh" not in str(r.said) and "riyadh" not in str(r.result) and r.result["rows"][0]["params"]["period"] == "2026-11"
 
 
 def test_two_branches_that_fit_are_asked_about_by_name_and_no_figure_is_given():

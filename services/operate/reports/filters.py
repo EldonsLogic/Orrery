@@ -4,8 +4,8 @@ Stored in the Blueprint's own shape, `[{"field": "branch_id", "type": "select", 
 "is exactly this branch"; there is no other operator. `branch_id` is a dimension the metrics declare
 (docs/product/semantic-layer.md), and a value is an id from the company's live setup.
 
-A model never sees or picks an id: it hands over the words of the person, and code finds the branch (`named`). One clear
-match counts; several are asked about by name, and none is said to be unknown."""
+A model never sees or picks an id: it hands over the words of the person, and code finds the branch (`named`). The full
+name of one branch counts; a part of a name, or a name that several have, is asked back, and none is said to be unknown."""
 from __future__ import annotations
 
 import copy
@@ -20,11 +20,14 @@ FIELD, ASKED = "branch_id", "branch"  # in the stored report, and what a person'
 _ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
 MAX_TEXT, SHOWN = 200, 5
 _NOT_A_NAME = frozenset(key(w) for w in ("the", "branch", "of", "in", "فرع", "الفرع", "في"))
+_ARTICLES = frozenset({"a", "an"})  # left out too, but "a" can also be the name: "Branch A"
 # Arabic is UNREVIEWED.
 _WHICH = {
-    "en": {"ask": "More than one branch fits that name: {names}. Which one do you mean?", "name": "\u201c{name}\u201d", "more": " and others",
+    "en": {"ask": "These branches fit that name: {names}. Which one do you mean? Write its name as it stands here.",
+           "one": "This branch fits that name: {names}. If you mean it, write its name as it stands here.", "name": "\u201c{name}\u201d", "more": " and others",
            "same": "Some of them have the same name, so ask the owner to give each branch its own name."},
-    "ar": {"ask": "أكثر من فرع يطابق هذا الاسم: {names}. أي فرع تقصد؟", "name": "«{name}»", "more": " وغيرها",
+    "ar": {"ask": "هذه الفروع تطابق هذا الاسم: {names}. أي فرع تقصد؟ اكتب اسمه كما هو هنا.",
+           "one": "هذا الفرع يطابق هذا الاسم: {names}. إن كنت تقصده فاكتب اسمه كما هو هنا.", "name": "«{name}»", "more": " وغيرها",
            "same": "بعضها يحمل الاسم نفسه، لذلك اطلب من المالك أن يعطي كل فرع اسمًا خاصًا به."},
 }
 _DROP = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})  # control, format (bidi), surrogate, private use, unassigned
@@ -58,25 +61,36 @@ def branch_of(report: dict) -> str | None:
     return None
 
 
-def named(words_of_person, known: dict) -> list:
-    """The ids of the branches that fit what a person called one, in either language, spelt as search spells names.
-    First the name as it stands, also with the other language beside it as `_which` shows it: so every name in a question
-    is an answer to it, "Riyadh" and "Riyadh Branch" too. Then without the words of `_NOT_A_NAME`: the full name is
-    enough, also when another name begins with it, and otherwise every word must be a word of the name, so nothing
-    half-typed or left over is guessed at."""
+def named(words_of_person, known: dict) -> tuple:
+    """(the ids of the branches that fit what a person called one, is that the full name). In either language, spelt as
+    search spells names. First the name as it stands, also with the other language beside it as `_which` shows it: so
+    every name in a question is an answer to it, "Riyadh" and "Riyadh Branch" too. Then all words of a name in any order,
+    without those of `_NOT_A_NAME`, also when another name begins with it. Otherwise every word must be a word of the
+    name, and that is not the full name: a branch that is gone can live on as a word in the name of another one."""
     if not isinstance(words_of_person, str) or len(words_of_person) > MAX_TEXT:
-        return []
+        return [], False
     said, asked = key(words_of_person), _words(words_of_person)
     exact = [i for i, n in known.items() if said and said in [
         key(name) for name in (n["ar"], n["en"], f"{n['ar']} {n['en']}", f"{n['en']} {n['ar']}")]]
     if exact or not asked:
-        return exact
-    full = [i for i, names in known.items() if asked in [_words(n) for n in names.values()]]
-    return full or [i for i, names in known.items() if all(words(w) & words(key(" ".join(names.values()))) for w in asked)]
+        return exact, True
+    full = [i for i, names in known.items() if any(_same(asked, _words(n)) for n in names.values())]
+    return (full, True) if full else (
+        [i for i, names in known.items() if all(words(w) & words(key(" ".join(names.values()))) for w in asked)], False)
 
 
 def _words(text: str) -> list:
-    return [w for w in key(text).split() if w not in _NOT_A_NAME]
+    """Without the article ال, as search does."""
+    return [min(words(w), key=len) for w in key(text).split() if w not in _NOT_A_NAME]
+
+
+def _same(asked: list, name: list) -> bool:
+    """All words of the name and no other, in any order. With "a" or "an" among them: in the order of the name, or without
+    these two; they alone are no name."""
+    rest = [w for w in asked if w not in _ARTICLES]
+    if len(rest) == len(asked):
+        return sorted(asked) == sorted(name)
+    return bool(rest) and (asked == name or sorted(rest) == sorted(name))
 
 
 def _which(fits: list) -> dict:
@@ -86,7 +100,7 @@ def _which(fits: list) -> dict:
     for lang, other, sep in (("en", "ar", ", "), ("ar", "en", "، ")):
         t, same = _WHICH[lang], [key(n[lang]) for n in fits]
         shown = [n[lang] if same.count(key(n[lang])) == 1 else f"{n[lang]} ({n[other]})" for n in fits]
-        out[lang] = t["ask"].format(names=sep.join(t["name"].format(name=x) for x in shown[:SHOWN]) + t["more"] * (len(fits) > SHOWN))
+        out[lang] = t["ask" if len(fits) > 1 else "one"].format(names=sep.join(t["name"].format(name=x) for x in shown[:SHOWN]) + t["more"] * (len(fits) > SHOWN))
         if len({(key(n["ar"]), key(n["en"])) for n in fits}) < len(fits):
             out[lang] += " " + t["same"]
     return out
@@ -97,13 +111,13 @@ def narrowed(report: dict, filters, known: dict) -> dict:
     branches. A report that was saved for a branch keeps it: the name of the report speaks of it."""
     if not isinstance(filters, dict) or set(filters) != {ASKED}:
         raise ReportError("RPT-009")
-    fits = named(filters[ASKED], known)
+    fits, sure = named(filters[ASKED], known)
     if "filters" in report:
         if branch_of(report) not in fits:
             raise ReportError("RPT-014")
         return report
     if not fits:
         raise ReportError("RPT-012")
-    if len(fits) > 1:
+    if len(fits) > 1 or not sure:
         raise ReportError("RPT-013", _which([known[i] for i in fits]))
     return {**copy.deepcopy(report), "filters": [{"field": FIELD, "type": "select", "default": fits[0]}]}

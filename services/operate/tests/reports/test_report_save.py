@@ -328,7 +328,7 @@ def test_the_setup_that_is_asked_is_the_one_of_the_persons_company():
 # ---- a report of one branch (ADR-0168) -----------------------------------------------------------------------------
 HEAD_OFFICE = [{"field": "branch_id", "type": "select", "default": "hq_riyadh"}]
 BRANCH = {**GOOD, "id": "head_office_sales", "labels": {"ar": "مبيعات المقر", "en": "Head office sales"},
-          "metrics": [{"ref": "sales.revenue"}], "filters": {"branch": "Head office"}}  # the words of the person
+          "metrics": [{"ref": "sales.revenue"}], "filters": {"branch": "Head office Riyadh"}}  # the words of the person
 
 
 def place(bid, en, ar):
@@ -351,7 +351,7 @@ def test_a_report_of_one_branch_says_so_before_the_yes_and_is_saved_with_it(ask,
 
 
 def test_a_name_that_fits_two_branches_is_asked_about_before_anything_is_drafted_for_a_yes():
-    w = World(BRANCH)
+    w = World({**BRANCH, "filters": {"branch": "Head office"}})
     w.bps.bp["locations"] = TWO
     shown = w.say(ASK)
     assert "Head office A" in shown and "Head office B" in shown and "Which one" in shown

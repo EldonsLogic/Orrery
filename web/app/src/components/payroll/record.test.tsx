@@ -10,7 +10,7 @@ import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import { figureText } from '../../reports/format';
 import { accessFor } from './access';
-import { runs } from './fixture';
+import { payrollRoles, runs, type Run } from './fixture';
 import { RunRecord } from './PayrollViews';
 
 const page = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -29,13 +29,20 @@ type Line = (typeof run.lines)[number];
 let root: Root | null = null;
 afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ''; root = null; });
 
+/** The run with these lines, stating the headcount and totals that go with them. */
+function stating(lines: Line[]): Run {
+  const sum = (pick: (p: NonNullable<Line['pay']>) => string) =>
+    (lines.reduce((all, l) => all + (l.pay ? Math.round(Number(pick(l.pay)) * 100) : 0), 0) / 100).toFixed(2);
+  return { ...run, lines, headcount: lines.length, totals: { gross: sum((p) => p.gross), deductions: sum((p) => p.totalDeductions), net: sum((p) => p.net) } };
+}
+
 /** The record of a run with these lines, mounted, as its owner sees it. */
-async function mounted(locale: 'ar' | 'en', lines: Line[]) {
+async function mounted(locale: 'ar' | 'en', lines: Line[], stated: Partial<Run> = {}) {
   const host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
   await act(async () => root!.render(
     <NextIntlClientProvider locale={locale} messages={{ payroll: locale === 'ar' ? ar.payroll : en.payroll }} timeZone="UTC" onError={(e) => { throw e; }}>
-      <RunRecord access={accessFor(['owner'])} id={run.id} rows={[{ ...run, lines }]} />
+      <RunRecord access={accessFor(['owner'])} id={run.id} rows={[{ ...stating(lines), ...stated }]} />
     </NextIntlClientProvider>,
   ));
   const t = (locale === 'ar' ? ar : en).payroll.approval;
@@ -152,5 +159,77 @@ describe.each(['en', 'ar'] as const)('payroll run record (%s)', (locale) => {
     const doc = page(locale, <RunRecord access={accessFor(['accountant'])} id={run.id} />);
     expect(doc.querySelectorAll('[class*="phoneOnly"], a[href*="payslips"]')).toHaveLength(0);
     expect(doc.body.textContent).not.toContain(figure(run.lines[0]!.pay!.net));
+  });
+});
+
+describe.each(['en', 'ar'] as const)('a run that does not match itself (%s)', (locale) => {
+  const t = (locale === 'ar' ? ar : en).payroll;
+  const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, k: string) => values[k]!);
+  const [first, second] = [run.lines[0]!, run.lines[1]!];
+
+  async function refused(page: Awaited<ReturnType<typeof mounted>>, sentences: string[]) {
+    for (const sentence of sentences) expect(page.host.textContent).toContain(sentence);
+    const approve = [...page.host.querySelectorAll('button')].find((b) => b.textContent === t.approval.approve)!;
+    expect(approve.disabled).toBe(true);
+    await page.approve();
+    expect(page.confirm()).toBeUndefined();
+    expect(page.host.textContent).toContain(t.approval.blocked);
+  }
+
+  it('cannot be approved with nobody in the list', async () => {
+    await refused(await mounted(locale, [], { headcount: 3, totals: run.totals }), [t.issues.noPeople]);
+  });
+
+  it('cannot be approved with fewer people than it states', async () => {
+    const page = await mounted(locale, [first, second], { headcount: 5 });
+    await refused(page, [fill(t.issues.headcount, { stated: '5', listed: '2' })]);
+  });
+
+  it('cannot be approved with totals that do not add up, to the last cent', async () => {
+    const page = await mounted(locale, [first, second], { totals: { ...stating([first, second]).totals!, net: '28300.01' } });
+    await refused(page, [fill(t.issues.totals, { field: t.fields.net, total: '28,300.01' })]);
+    expect(page.host.textContent).not.toContain(fill(t.issues.totals, { field: t.fields.gross, total: '29,300.00' }));
+  });
+
+  it('compares amounts as exact decimals, however large', async () => {
+    const huge = { ...first, pay: { ...first.pay!, gross: '90071992547409.93', totalDeductions: '0.00', net: '90071992547409.93' } };
+    const small = { ...second, pay: { ...second.pay!, gross: '0.10', totalDeductions: '0.00', net: '0.20' } };
+    const totals = { gross: '90071992547410.03', deductions: '0.00', net: '90071992547410.13' };
+    const page = await mounted(locale, [huge, small], { totals });
+    await page.approve();
+    expect(page.confirm()).toBeDefined();
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+    await refused(await mounted(locale, [huge, small], { totals: { ...totals, net: '90071992547410.12' } }), []);
+  });
+
+  it('names a person without an employee record, and shows five names before the rest', async () => {
+    const gone = Array.from({ length: 7 }, (_, i) => ({ employeeId: `gone-${i}` }));
+    const page = await mounted(locale, [first, ...gone]);
+    const items = () => [...page.card().querySelectorAll('li')].map((li) => li.textContent);
+    expect(items()).toEqual([0, 1, 2, 3, 4].map((i) => fill(t.approval.unknown, { id: `gone-${i}` })));
+    const more = [...page.card().querySelectorAll('a')].find((a) => a.textContent === fill(t.approval.more, { n: '2' }))!;
+    expect(more.getAttribute('href')).toBe('#payroll-people');
+    const warning = () => page.card().querySelector('ul')!.closest('[role]')!.getAttribute('role');
+    expect(warning()).toBe('alert');
+    await page.approve();
+    // Polite beside the question, which has the focus.
+    expect(warning()).toBe('status');
+    expect(items()).toHaveLength(5);
+  });
+
+  it('writes every count with a placeholder that takes Latin digits', () => {
+    for (const text of [t.approval.confirm, t.approval.people, t.approval.noPay]) expect(text).not.toContain('#');
+  });
+});
+
+describe('who may approve', () => {
+  it('never lets a role without salary access approve, even one listed as an approver', () => {
+    payrollRoles.approve.push('accountant');
+    try {
+      expect(accessFor(['accountant'])).toEqual({ view: true, salaries: false, approve: false });
+    } finally {
+      payrollRoles.approve.pop();
+    }
   });
 });

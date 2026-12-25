@@ -40,5 +40,9 @@ The three items above are done with markup, so "Left for a TSX change" is closed
 - The card and the question say how many people the run has; a person without pay has no payslip link.
 - docs/PLAN.md WEB-063: approval bound to the version shown; no empty line for a person without an employee record.
 
+## Partner review at 687de309 (approved; one Medium, four Low)
+- A run with no lines, or whose lines do not match its headcount or totals, is "Must fix" (components/payroll/match.ts, exact decimals).
+- A missing employee record is named; five names then "and N more"; counts in Latin digits; the warning is polite in the confirm step; one test for approval without salary access. WEB-063 names the refusal.
+
 ## Next step
 WEB-029: the screens held by open branches.

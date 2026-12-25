@@ -46,6 +46,10 @@
       "noPeople": "No people in this run."
     },
     "issues": {
+      "noPeople": "This run has no people in the list, so there is nothing to approve.",
+      "headcount": "People stated for the run: {stated}. People in the list: {listed}. They must match.",
+      "noTotals": "This run has no totals to check the list against.",
+      "totals": "{field}: the total {total} does not match the people in the list.",
       "title": "Check before approving",
       "blocking": "Must fix",
       "check": "Check",
@@ -54,6 +58,8 @@
       "missingBankAccount": "Bank account needs to be confirmed. Update it in the employee record."
     },
     "approval": {
+      "more": "and {n} more (see the list)",
+      "unknown": "Person not found ({id})",
       "title": "Approval",
       "preparedBy": "Prepared by {name}",
       "approvedBy": "Approved by {name}",
@@ -61,9 +67,9 @@
       "ownerOnly": "Only the workspace owner can approve this run.",
       "blocked": "Fix the items marked \"Must fix\" before approving.",
       "approve": "Approve run",
-      "confirm": "Approve the {period} run {count, plural, =0 {with nobody in it} one {with # person} other {with # people}}? Check the totals and the items above first.",
-      "people": "{count, plural, =0 {This run has <list>nobody in it</list>.} one {This run has # person. Their pay is <list>listed below</list>.} other {This run has # people. Their pay is <list>listed below</list>.}}",
-      "noPay": "{count, plural, one {# of them has pay that is missing, zero or below zero:} other {# of them have pay that is missing, zero or below zero:}}",
+      "confirm": "Approve the {period} run {count, plural, =0 {with nobody in it} one {with {n} person} other {with {n} people}}? Check the totals and the items above first.",
+      "people": "{count, plural, =0 {This run has <list>nobody in it</list>.} one {This run has {n} person. Their pay is <list>listed below</list>.} other {This run has {n} people. Their pay is <list>listed below</list>.}}",
+      "noPay": "{count, plural, one {{n} of them has pay that is missing, zero or below zero:} other {{n} of them have pay that is missing, zero or below zero:}}",
       "confirmApprove": "Yes, approve",
       "cancel": "Cancel",
       "sendBack": "Send back",

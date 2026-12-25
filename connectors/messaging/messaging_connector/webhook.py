@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from .contract import (FUTURE_SKEW_SECONDS, Refused, inbound_dedup_key, instant, iso, parse_provider_time,
-                       require_schema, status_dedup_key)
+                       require_schema, status_dedup_key, withdrawal_mark)
 from .consent import head_of, standing_revoke
 from .durable import StoreUnavailable
 from .sanitise import sanitise, scrub
@@ -506,8 +506,8 @@ def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age
         if conv["lastInboundAt"] is None or t > instant(conv["lastInboundAt"]):
             conv["lastInboundAt"] = iso(t)
             conv["windowOpenUntil"] = iso(t + timedelta(hours=cap["serviceWindowHours"]))
-    if conn.durable.is_withdrawn(cap["channelAccountRef"], msg["providerMessageId"]):
-        erase(reg, tenant, cap, msg["providerMessageId"])   # rule 50: its deletion came first
+    if conn.durable.is_withdrawn(withdrawal_mark(cap["channelAccountRef"], msg["providerMessageId"], handle)):
+        erase(reg, tenant, cap, msg)   # rule 50: its deletion came first
     conn.audit("message.received", tenant, {"messageId": msg["messageId"], "contentHash": chash, "channel": channel})
     if opt_out:
         conn.durable.keep_stop_evidence(dkey, received)   # every opt-out, dated or not (rule 37, Low b)

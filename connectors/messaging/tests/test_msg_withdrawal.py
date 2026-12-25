@@ -48,6 +48,19 @@ def test_v030_a_whatsapp_message_has_one_record_after_a_failure_and_a_repeat_too
     assert [m["messageId"] for m in w.post_meta(message).objects] == [m["messageId"] for m in stored(w, "wamid.R1")]
 
 
+def test_v030_a_repeated_stop_adds_no_second_record_and_a_replay_brings_no_words_back(w):
+    """A STOP is applied on every delivery, also long after the repeat list is emptied; its record stays the one."""
+    stop = item(text="No thanks", quick_reply={"payload": "STOP"})
+    first = post(w, stop).objects[0]["messageId"]
+    assert post(w, stop).objects == [] and len(stored(w)) == 1
+    withdraw(w)
+    w.tick(hours=KEPT_HOURS + 1)
+    w.conn.purge()
+    again = post(w, stop).objects
+    assert [m["messageId"] for m in again] == [first] and len(stored(w)) == 1
+    assert "No thanks" not in json.dumps([again, stored(w)])
+
+
 def test_v030_only_the_same_message_of_the_same_person_takes_up_a_record(w):
     """An SMS provider may give an old event id to a new message once the repeat list is emptied."""
     first = sms(w, "one").objects[0]
@@ -67,6 +80,55 @@ def test_v030_a_record_of_another_tenant_is_never_taken_up(w):
     assert post(w, item(text="STOP")).objects[0]["tenantId"] == T and (T, "msg_theirs") not in w.conn.registry.inbound
 
 
+# --- M2: the mark names nobody and has an end ------------------------------------------------------------------------
+def test_v030_the_mark_holds_no_name_and_goes_with_the_repeat_list(w):
+    withdraw(w)
+    (mark,) = marks(w)
+    for known in (REF, "ig_mid.1", IGSID, ACCOUNT, T):
+        assert known not in json.dumps(mark)
+    w.tick(hours=KEPT_HOURS)
+    w.conn.purge()
+    assert marks(w) == [mark]                             # to the hour ...
+    w.tick(seconds=1)
+    w.conn.purge()
+    assert marks(w) == []                                 # ... and not a second longer
+    assert not w.conn.durable._db.execute("SELECT 1 FROM dedup").fetchall()
+
+
+def test_v030_the_mark_outlives_every_message_that_could_still_be_taken(w):
+    withdraw(w)
+    sent = item(ts=NOW_MS + 299 * 1000, text="words")     # as late as our clocks may differ
+    w.tick(hours=CAP_IG["webhook"]["maxEventAgeHours"])
+    w.conn.purge()
+    assert post(w, sent).objects[0]["content"]["type"] == "withdrawn"
+    withdraw(w, "ig_mid.2")
+    w.tick(hours=KEPT_HOURS + 1)
+    w.conn.purge()
+    assert marks(w) == [] and post(w, item("ig_mid.2", ts=sent["timestamp"], text="words")).drops == ["too_old"]
+    assert stored(w, "ig_mid.2") == []
+
+
+def test_v030_a_message_that_lands_while_its_withdrawal_is_written_loses_its_words(w, monkeypatch):
+    """The mark is written first and the message looked for after it, so no message slips between the two."""
+    real, landed = w.conn.durable.keep_withdrawal, []
+
+    def keep(mark, at):
+        if not landed:
+            landed.append(post(w, item(text="words")).objects[0])
+        real(mark, at)
+    monkeypatch.setattr(w.conn.durable, "keep_withdrawal", keep)
+    d = withdraw(w).objects[0]
+    assert landed[0]["content"]["type"] == "withdrawn" and d["messageId"] == landed[0]["messageId"]
+
+
+def test_v030_the_purge_waits_for_the_longest_period_of_any_account(w):
+    w.conn.registry.capabilities["ca_wa_test_1"]["webhook"]["dedupRetentionHours"] = KEPT_HOURS + 100
+    withdraw(w)
+    w.tick(hours=KEPT_HOURS + 99)
+    w.conn.purge()
+    assert len(marks(w)) == 1
+
+
 # --- M3: no real account while the kept hash can be guessed ----------------------------------------------------------
 def test_v030_no_real_instagram_account_before_its_open_points_are_closed(w, monkeypatch):
     token = os.urandom(16)
@@ -84,6 +146,47 @@ def test_v030_no_real_instagram_account_before_its_open_points_are_closed(w, mon
     assert w.conn.connect(draft)["siteClass"] == "production"
 
 
+# --- M4: whoever holds a copy can ask, and is told again -------------------------------------------------------------
+def test_v030_whoever_holds_a_copy_can_ask_whether_the_message_was_withdrawn(w):
+    mid = post(w, item(text="words")).objects[0]["messageId"]
+    assert w.conn.is_withdrawn(T, mid) is False
+    withdraw(w)
+    w.tick(hours=KEPT_HOURS + 1)
+    w.conn.purge()                                        # the answer does not depend on the mark
+    assert w.conn.is_withdrawn(T, mid) is True
+    assert refused(w.conn.is_withdrawn, OTHER, mid) == "MSG-014"
+    assert refused(w.conn.is_withdrawn, T, "msg_unknown") == "unknown_ref"   # never "no"
+
+
+def test_v030_a_repeated_withdrawal_is_handed_on_again_and_audited_once(w):
+    """The caller may have stopped before it told anybody, so the provider's repeat gives it the same object."""
+    post(w, item(text="words"))
+    first = withdraw(w).objects
+    lines = len(w.conn.audit_log)
+    w.tick(minutes=5)
+    again = withdraw(w).objects
+    assert len(first) == len(again) == 1 and len(w.conn.audit_log) == lines
+    for field in ("messageId", "providerMessageId"):
+        assert again[0][field] == first[0][field]
+    assert again[0]["webhook"]["dedupKey"] == first[0]["webhook"]["dedupKey"]
+
+
+# --- L1 to L4, L7, L8, L10 -------------------------------------------------------------------------------------------
+def test_v030_a_deletion_whose_object_is_refused_still_erases_and_is_repeated(w, monkeypatch):
+    post(w, item(text="words"))
+    real, left = withdrawal.require_schema, [1]
+
+    def broken(obj):
+        if left:
+            left.pop()
+            raise Refused("schema_unchecked")
+        return real(obj)
+    monkeypatch.setattr(withdrawal, "require_schema", broken)
+    r = withdraw(w)
+    assert r.http == 500 and r.objects == [] and "text" not in stored(w)[0]["content"] and len(marks(w)) == 1
+    assert len(withdraw(w).objects) == 1
+
+
 @pytest.mark.parametrize("mark", ["is_deleted", "is_echo", "is_self"])
 @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
 def test_v030_a_mark_that_is_no_boolean_is_unknown_and_erases_nothing(w, mark, value):
@@ -96,6 +199,43 @@ def test_v030_a_mark_that_is_no_boolean_is_unknown_and_erases_nothing(w, mark, v
 def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):
     r = post(w, item(text="words", is_deleted=False, is_echo=False, is_self=False))
     assert r.objects[0]["content"]["text"] == "words"
+
+
+def test_v030_somebody_else_cannot_withdraw_a_message(w):
+    post(w, item(text="words"))
+    r = withdraw(w, sender=SOMEBODY)
+    assert r.objects == [] and r.drops == ["MSG-013"]
+    assert stored(w)[0]["content"]["text"] == "words" and w.conn.alerts[-1]["code"] == "MSG-013"
+    assert w.conn.audit_log[-1]["event"] == "webhook.dropped" and w.conn.audit_log[-1]["tenantId"] == T
+
+
+def test_v030_somebody_elses_withdrawal_that_came_first_reaches_nothing_either(w):
+    withdraw(w, sender=SOMEBODY)
+    assert post(w, item(text="words")).objects[0]["content"]["text"] == "words"
+    assert conv(w)["windowOpenUntil"] is not None
+
+
+@pytest.mark.parametrize("sender", [None, {}, {"id": None}, {"id": 5}, {"id": ""}])
+def test_v030_a_withdrawal_that_names_nobody_erases_nothing(w, sender):
+    post(w, item(text="words"))
+    r = post(w, {**item(is_deleted=True), "sender": sender})
+    assert r.objects == [] and r.drops == ["MSG-013"] and marks(w) == []
+    assert stored(w)[0]["content"]["text"] == "words"
+
+
+def test_v030_the_audit_line_names_the_message_when_its_withdrawal_came_first(w):
+    withdraw(w)
+    assert w.conn.audit_log[-1] == {"event": "message.withdrawn", "tenantId": T, "messageId": None,
+                                    "providerMessageId": "ig_mid.1", "channel": "instagram"}
+
+
+@pytest.mark.parametrize("mark", [{}, {"is_echo": True}])
+def test_v030_a_deletion_of_our_own_message_leaves_no_mark_and_no_object(w, mark):
+    post(w, item(text="hi"))
+    ours = w.send(reply(w))["providerMessageId"]
+    r = withdraw(w, ours, **mark)
+    assert r.objects == [] and r.drops == ["MSG-013"] and marks(w) == []
+    assert w.conn.durable.lookup_send(REF, ours) and stored(w)[0]["content"]["text"] == "hi"
 
 
 @pytest.mark.parametrize("text,ok", [("a" * 999, True), ("a" * 1000, False), ("ن" * 500, True), ("ن" * 501, False)])

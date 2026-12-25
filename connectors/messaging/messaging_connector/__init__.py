@@ -3,10 +3,10 @@ ADR-0123, ADR-0149).
 
 Sandbox only: test accounts, synthetic contacts, no network, no engine writes. ``Connector`` ties the parts together.
 """
-from datetime import timezone
+from datetime import timedelta, timezone
 
 from .consent import ConsentLedger
-from .contract import Refused
+from .contract import Refused, iso
 from .durable import DurableStore
 from .registry import Registry, SendWorker
 from .sandbox_provider import SandboxProvider, SecretStore
@@ -99,6 +99,19 @@ class Connector:
             self.alert("MSG-013", channelAccountRef=account, providerMessageId=pmid, status=status)
             self.audit("message.status_dropped", None, {"channelAccountRef": account, "status": status})
 
+    def purge(self):
+        """Dedup keys and withdrawal marks go once the longest dedupRetentionHours of any account has passed (rules 26,
+        36, 50). Whoever hosts the connector runs it on a timer, like ``sweep``."""
+        hours = [c["webhook"]["dedupRetentionHours"] for c in self.registry.capabilities.values()]
+        if hours:
+            self.durable.purge_dedup(iso(self.now() - timedelta(hours=max(hours))))
+
+    def is_withdrawn(self, tenant, message_id):
+        """Whoever holds a copy of a message's words asks this before using it (rule 49), because the object can be lost
+        on the way. Read from the message's own record, so it stays true after the mark is purged. An unknown message, or
+        another tenant's, is refused, never answered with no."""
+        reg = self.registry
+        return reg.tenant_ref(reg.inbound, tenant, message_id)["content"]["type"] == "withdrawn"
+
     def _iso_now(self):
-        from .contract import iso
         return iso(self.now())

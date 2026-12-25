@@ -41,10 +41,9 @@ CREATE TABLE IF NOT EXISTS parked (id INTEGER PRIMARY KEY AUTOINCREMENT, channel
   providerMessageId TEXT NOT NULL, tenantId TEXT NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL,
   dedupKey TEXT NOT NULL UNIQUE, costMicroUsd INTEGER, parkedAt TEXT NOT NULL, expiresAt TEXT NOT NULL);
 """
-# 0.3.0 (rule 50): messages whose sender withdrew them; kept like the STOP evidence, never purged with the dedup keys
+# 0.3.0 (rule 50): marks of withdrawn messages (contract.withdrawal_mark), for a message that comes after its deletion
 WITHDRAWN_SQL = """
-CREATE TABLE IF NOT EXISTS withdrawn (channelAccountRef TEXT NOT NULL, providerMessageId TEXT NOT NULL,
-  firstReceivedAt TEXT NOT NULL, PRIMARY KEY (channelAccountRef, providerMessageId));
+CREATE TABLE IF NOT EXISTS withdrawn (mark TEXT PRIMARY KEY, firstReceivedAt TEXT NOT NULL);
 PRAGMA user_version = 1;
 """
 MAX_PARKED_PER_ACCOUNT = 1000
@@ -139,21 +138,20 @@ class DurableStore:
             row = db.execute("SELECT firstReceivedAt FROM stop_evidence WHERE dedupKey = ?", (dedup_key,)).fetchone()
             return row[0]
 
-    def keep_withdrawal(self, account, provider_message_id, received_at):
+    def keep_withdrawal(self, mark, received_at):
         with self.tx() as db:
-            db.execute("INSERT OR IGNORE INTO withdrawn VALUES (?, ?, ?)",
-                       (account, provider_message_id, fixed(received_at)))
+            db.execute("INSERT OR IGNORE INTO withdrawn VALUES (?, ?)", (mark, fixed(received_at)))
 
-    def is_withdrawn(self, account, provider_message_id):
+    def is_withdrawn(self, mark):
         self._check()
-        return self._db.execute("SELECT 1 FROM withdrawn WHERE channelAccountRef = ? AND providerMessageId = ?",
-                                (account, provider_message_id)).fetchone() is not None
+        return self._db.execute("SELECT 1 FROM withdrawn WHERE mark = ?", (mark,)).fetchone() is not None
 
     def purge_dedup(self, older_than):
-        """Evict keys first received before ``older_than`` (now minus dedupRetentionHours); STOP evidence and
-        withdrawal marks stay."""
+        """Evict dedup keys and withdrawal marks first received before ``older_than`` (now minus dedupRetentionHours,
+        see ``Connector.purge``); STOP evidence stays."""
         with self.tx() as db:
             db.execute("DELETE FROM dedup WHERE firstReceivedAt < ?", (fixed(older_than),))
+            db.execute("DELETE FROM withdrawn WHERE firstReceivedAt < ?", (fixed(older_than),))
 
     # --- sends registry and statuses -----------------------------------------------------------------------------
     def _apply(self, db, message_id, status, dedup_key, cost, at_text):

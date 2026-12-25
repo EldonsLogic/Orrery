@@ -86,6 +86,11 @@ def inbound_dedup_key(connector_id, channel_account_ref, provider_event_id):
     return sha("|".join([connector_id.removeprefix("msg."), channel_account_ref, provider_event_id]))
 
 
+def withdrawal_mark(channel_account_ref, provider_message_id, sender):
+    """rule 50 (0.3.0): one hash of account, message id and sender, so the mark names none of the three."""
+    return sha("|".join(["withdrawn", channel_account_ref, provider_message_id, sender]))
+
+
 def status_dedup_key(channel, channel_account_ref, provider_message_id, status, raw):
     """rule 34: hash of channel, channelAccountRef, providerMessageId, status and providerTimestampRaw."""
     return sha("|".join([channel, channel_account_ref, provider_message_id, status, str(raw)]))

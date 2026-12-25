@@ -9,8 +9,10 @@ connection, then releases the binding (:434). Every statement is logged with the
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -582,6 +584,108 @@ class TestSiteSession(unittest.TestCase):
         self.assertTrue(all(q.startswith("SELECT RELEASE_LOCK") for q in after), after)
 
     # #1052 fix-check: "." and ".." are refused by the name check itself, even where a settings file is there
+    # #1052 r2 finding 5: a look-up of the site's settings file that fails (not "not found") is a refusal
+    def test_a_failing_look_up_of_the_settings_file_is_a_refusal(self) -> None:
+        os.makedirs(os.path.join(self.sites_dir, SITE_B))
+        real_stat, target = os.stat, os.path.join(SITE_B, "site_config.json")
+
+        def stat(path, *args, **kwargs):
+            if path == target:  # the exact relative path: the marker look-up ends in site_config.json too
+                raise PermissionError("denied")
+            return real_stat(path, *args, **kwargs)
+        with mock.patch("change_engine.adapter.frappe_backend.os.stat", side_effect=stat):
+            self.assertEqual(self.backend._site_folder_state(self.sites_dir, SITE_B), "unknown")
+            with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR"):
+                err = self._refused(self.backend.load_site_state, TB)
+        self.assertFalse(getattr(err, "site_missing", False))
+
+    # #1052 r2 finding 6: on the real-engine path, provision_site for a company whose folder is absent is refused by
+    # the engine's own "does not exist"; nothing is written, no folder is made, no site is stored
+    def test_provision_site_for_a_company_whose_folder_is_absent_is_refused_and_writes_nothing(self) -> None:
+        from change_engine.adapter import ADAPTER_ID
+        from change_engine.adapter.harness import make_frappe_adapter
+        from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
+
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"}):  # the in-memory operation store is test-only
+            adapter = make_frappe_adapter(site_resolver=FrappeSiteResolver(site_map={bpl027.TENANT: SITE_B}),
+                                          frappe_factory=lambda: self.eng, sites_path=self.sites_dir)
+        before = list(self.eng.log)
+        backend = adapter.frappe_backend
+        with mock.patch.object(backend, "provision_tenant_site", wraps=backend.provision_tenant_site) as provisioned:
+            res = adapter.call("provision_site", bpl027.ctx(), {
+                "idempotencyKey": "idemp_erp022_absent", "engineTarget": {"adapter": ADAPTER_ID, "versionSet": "set-example"},
+                "blueprintId": "bp-b", "siteClass": "sandbox", "countryPack": "sa"})
+        provisioned.assert_called_once()  # the read said "not found"; the refusal is the engine's, on the real path
+        self.assertFalse(res["ok"], res)
+        self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("engine_unavailable", True))
+        self.assertEqual(self.eng.log, before, "no statement ran")
+        self.assertFalse(os.path.exists(os.path.join(self.sites_dir, SITE_B)), "no folder made")
+        self.assertEqual(self.eng.databases["db_b"], {})
+        self.assertIsNone(adapter.store.get_site(bpl027.TENANT), "no operation-store row")
+        self.assert_unbound()
+
+    # #1052 r1 fix-check, three claims of _site_folder_state's docstring, each pinned
+    def test_the_marker_is_looked_at_never_opened(self) -> None:
+        import builtins
+
+        opened, real_open, real_os_open = [], builtins.open, os.open
+
+        def spy_open(path, *args, **kwargs):
+            opened.append(str(path))
+            return real_open(path, *args, **kwargs)
+
+        def spy_os_open(path, *args, **kwargs):
+            opened.append(str(path))
+            return real_os_open(path, *args, **kwargs)
+        with mock.patch("builtins.open", side_effect=spy_open), \
+                mock.patch("change_engine.adapter.frappe_backend.os.open", side_effect=spy_os_open):
+            self.assertEqual(self.backend._site_folder_state(self.sites_dir, SITE_A), "present")
+        self.assertFalse([p for p in opened if p.endswith("common_site_config.json")], opened)
+
+    def test_the_sites_folder_handle_is_closed_on_every_path(self) -> None:
+        os.makedirs(os.path.join(self.sites_dir, "nofile.localhost"))
+        cases = [(SITE_A, "present"), (SITE_B, "absent"), ("nofile.localhost", "no_file"), ("a/b", "unknown")]
+        real_os_open, real_close = os.open, os.close
+        for site, want in cases + [(SITE_A, "unknown:lstat"), (SITE_A, "sites_unusable")]:
+            with self.subTest(site=site, want=want):
+                opened, closed = [], []
+
+                def spy_open(*args, **kwargs):
+                    fd = real_os_open(*args, **kwargs)
+                    opened.append(fd)
+                    return fd
+
+                def spy_close(fd):
+                    closed.append(fd)
+                    return real_close(fd)
+                marker = os.path.join(self.sites_dir, "common_site_config.json")
+                if want == "sites_unusable":
+                    os.rename(marker, marker + ".off")
+                lstat = mock.patch("change_engine.adapter.frappe_backend.os.lstat", side_effect=OSError("x")) \
+                    if want == "unknown:lstat" else contextlib.nullcontext()
+                try:
+                    with lstat, mock.patch("change_engine.adapter.frappe_backend.os.open", side_effect=spy_open), \
+                            mock.patch("change_engine.adapter.frappe_backend.os.close", side_effect=spy_close):
+                        got = self.backend._site_folder_state(self.sites_dir, site)
+                finally:
+                    if want == "sites_unusable":
+                        os.rename(marker + ".off", marker)
+                self.assertEqual(got, want.split(":")[0])
+                self.assertEqual(sorted(opened), sorted(closed))
+
+    def test_both_look_ups_go_through_the_handle_on_the_sites_folder(self) -> None:
+        real_os_open, moved = os.open, self.sites_dir + "-moved"
+        self.addCleanup(shutil.rmtree, moved, True)
+
+        def open_then_swap(path, *args, **kwargs):
+            fd = real_os_open(path, *args, **kwargs)
+            if path == self.sites_dir:  # a mount or swap right after the folder is opened: the handle keeps the old one
+                os.rename(self.sites_dir, moved)
+                os.makedirs(self.sites_dir)
+            return fd
+        with mock.patch("change_engine.adapter.frappe_backend.os.open", side_effect=open_then_swap):
+            self.assertEqual(self.backend._site_folder_state(self.sites_dir, SITE_A), "present")
+
     def test_dot_names_are_refused_by_the_name_check_not_by_a_missing_file(self) -> None:
         inner = os.path.join(self.sites_dir, "inner")
         os.makedirs(inner)
@@ -631,7 +735,9 @@ class TestSimulatorSiteCheck(unittest.TestCase):
 class TestProvisioningScriptMessages(unittest.TestCase):
     """#1047 review L4: each failure says whether the site exists and what to do, and never prints a password."""
 
-    def _cli(self, fail_new_site: bool = False, fail_ledger: bool = False, creds_write_fails: bool = False) -> str:
+    def _cli(self, fail_new_site: bool = False, fail_ledger: bool = False, creds_write_fails: bool = False,
+             new_site_out: tuple = ("", "Site t-cairo.localhost already exists"), new_site_raises: bool = False,
+             fail_index: bool = False, creds_file: bool = True) -> str:
         import subprocess
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
@@ -641,9 +747,12 @@ class TestProvisioningScriptMessages(unittest.TestCase):
         def run(cmd, **_kwargs):
             if "list-apps" in cmd:
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": ["frappe", *erp003.DEFAULT_IN_SCOPE_APPS]}), "")
-            if (fail_new_site and erp003.INDEX_SYNC_PY not in cmd and any("new-site" in str(c) for c in cmd)) or (
-                    fail_ledger and erp003.LEDGER_SETTINGS_PY in cmd):
-                return subprocess.CompletedProcess(cmd, 1, "", "Site t-cairo.localhost already exists")
+            new_site = erp003.INDEX_SYNC_PY not in cmd and any("new-site" in str(c) for c in cmd)
+            if new_site and new_site_raises:
+                raise subprocess.TimeoutExpired("docker compose exec", 600)
+            if (fail_new_site and new_site) or (fail_ledger and erp003.LEDGER_SETTINGS_PY in cmd) or (
+                    fail_index and erp003.INDEX_SYNC_PY in cmd):
+                return subprocess.CompletedProcess(cmd, 1, *new_site_out)
             return subprocess.CompletedProcess(cmd, *erp003._bench_ok(cmd))
         out, err = StringIO(), StringIO()
         with tempfile.TemporaryDirectory() as tmp, mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
@@ -655,7 +764,7 @@ class TestProvisioningScriptMessages(unittest.TestCase):
                 p.start()
             try:
                 code = erp003.cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project", "platform-test",
-                                        "--credentials-file", os.path.join(tmp, "creds.json")])
+                                        *(["--credentials-file", os.path.join(tmp, "creds.json")] if creds_file else [])])
             finally:
                 for p in patches:
                     p.stop()
@@ -665,10 +774,75 @@ class TestProvisioningScriptMessages(unittest.TestCase):
         self.assertNotIn("dummy-root", shown)
         return shown
 
-    def test_a_failed_new_site_never_advises_removing_a_site_that_existed(self) -> None:
-        shown = self._cli(fail_new_site=True)
-        self.assertIn("if t-cairo.localhost did not exist before this run, it may be part-made", shown)
-        self.assertIn("if it existed, do not remove it", shown)
+    # #1052 r2 finding 1: the engine writes the site's settings file before it finds that the database exists, so a
+    # failed new-site may stand on a live company's database; no text says to remove anything (the old text did)
+    _REMOVE = re.compile(r"\bremove (it|the site|this)\b|start again|drop-site \S+ --force", re.I)
+    _DB = "Traceback (most recent call last):\nException: Database _t_cairo already exists"
+    _SITE = "Site t-cairo.localhost already exists"
+
+    def _assert_safe(self, shown: str, says: str) -> None:
+        self.assertIn(says, shown)
+        self.assertIn("Remove nothing: no site folder, no database, no bench drop-site", shown)
+        self.assertIn("case: setup run stopped while making the site", shown)
+        self.assertIsNone(self._REMOVE.search(shown), shown)
+
+    def test_a_database_that_exists_says_a_company_may_be_there_on_either_stream(self) -> None:
+        for out in (("", self._DB), (self._DB, ""), (self._DB, "Warning: something else")):
+            with self.subTest(out=out):
+                self._assert_safe(self._cli(fail_new_site=True, new_site_out=out),
+                                  "The database for t-cairo.localhost already exists, so this company's data may be")
+
+    def test_a_site_that_exists_says_remove_nothing_on_either_stream(self) -> None:
+        for out in ((self._SITE, ""), ("", self._SITE), (self._SITE, "Warning: something else")):
+            with self.subTest(out=out):
+                self._assert_safe(self._cli(fail_new_site=True, new_site_out=out),
+                                  "The site t-cairo.localhost already exists: it may hold this company's data")
+
+    def test_any_other_failure_of_new_site_is_safe_by_itself(self) -> None:
+        self._assert_safe(self._cli(fail_new_site=True, new_site_out=("", "Access denied for user 'root'")),
+                          "The site t-cairo.localhost may be part-made, or may hold a company's data")
+        self._assert_safe(self._cli(new_site_raises=True), "may be part-made")
+
+    def test_no_advice_says_to_remove_whatever_the_engine_prints(self) -> None:
+        from change_engine.tests import test_erp_003_tenant_provisioning  # noqa: F401 (puts scripts/ on the path)
+        from provision_tenant_site import new_site_failure_advice
+
+        for text in ("", self._DB, self._SITE, "Hint: Use 'bench drop-site s --force' to force the removal of s",
+                     "remove it and start again", "Database  already exists", "\x00\n" * 3):
+            for out, err in ((text, ""), ("", text)):
+                advice = new_site_failure_advice("t-cairo.localhost", out, err)
+                self.assertIsNone(self._REMOVE.search(advice), advice)
+                self.assertIn("Remove nothing", advice)
+                self.assertNotIn(text.strip() or "\x00", advice, "nothing from the engine is quoted")
+
+    def test_passwords_stay_masked_in_the_new_messages(self) -> None:
+        for out in (("dummy-root dummy-pw-9f3", self._DB), (self._SITE + " dummy-pw-9f3", "dummy-root"),
+                    ("", "dummy-root failed dummy-pw-9f3")):
+            with self.subTest(out=out):
+                shown = self._cli(fail_new_site=True, new_site_out=out)  # _cli asserts neither password is shown
+                self.assertIn("Remove nothing", shown)
+
+    def test_no_failure_after_the_site_was_made_says_to_remove_it(self) -> None:
+        for kwargs, says in (({"fail_index": True}, "it is not complete, and the two repair modes cannot finish it"),
+                             ({"fail_index": True, "creds_file": False}, "generated admin password was not kept"),
+                             ({"fail_ledger": True}, "--ledger-settings-only SITE"),
+                             ({"fail_ledger": True, "creds_write_fails": True}, "its credentials could not be written"),
+                             ({"creds_write_fails": True}, "its credentials could not be written")):
+            with self.subTest(**kwargs):
+                shown = self._cli(**kwargs)
+                self.assertIn(says, shown)
+                self.assertIn("emove nothing", shown)
+                self.assertIsNone(self._REMOVE.search(shown), shown)
+
+    def test_the_named_run_book_case_exists(self) -> None:
+        from change_engine.tests import test_erp_003_tenant_provisioning  # noqa: F401 (puts scripts/ on the path)
+        from provision_tenant_site import NEW_SITE_RUN_BOOK_CASE
+
+        book = os.path.join(os.path.dirname(__file__), *[".."] * 5, "docs", "runbooks", "adapter-recovery-required.md")
+        with open(book, encoding="utf-8") as fh:
+            headings = [line for line in fh if line.startswith("## Case: ")]
+        case = NEW_SITE_RUN_BOOK_CASE.split("case: ", 1)[1]
+        self.assertTrue(any(h.startswith(f"## Case: {case} (") for h in headings), headings)
 
     def test_a_failed_credentials_write_after_success_says_the_site_exists(self) -> None:
         self.assertIn("the site t-cairo.localhost exists, but its credentials could not be written", self._cli(creds_write_fails=True))

@@ -1248,9 +1248,9 @@ class TestERP022RegionalSettings(unittest.TestCase):
             if "list-apps" in cmd:
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": self.APPS}), "")
             return subprocess.CompletedProcess(cmd, 1 if failed else 0, *(("", "boom") if failed else _bench_ok(cmd)[1:]))
-        cases = (("config", {}, "generated admin password was not kept; remove the site and start again"),
-                 ("regional", {}, "generated admin password was not kept; remove the site and start again"),
-                 ("config", {"ADMIN_PASSWORD": password}, "(the site t-cairo.localhost exists; remove the site"),
+        cases = (("config", {}, "generated admin password was not kept (it is never printed). Remove nothing"),
+                 ("regional", {}, "generated admin password was not kept (it is never printed). Remove nothing"),
+                 ("config", {"ADMIN_PASSWORD": password}, "(the site t-cairo.localhost exists; it is not complete"),
                  ("regional", {"ADMIN_PASSWORD": password}, "--regional-settings-only t-cairo.localhost"))
         for step, env, advice in cases:
             for as_json in (True, False):
@@ -1270,7 +1270,7 @@ class TestERP022RegionalSettings(unittest.TestCase):
 
     def test_the_two_repair_modes_are_advised_only_after_a_failure_of_step_4_or_5(self):
         """Review item 13: the repair modes run no index sync, site config or app install, so after an earlier failure
-        the advice is to remove the site and start again; the credentials file is named either way. A credentials
+        the advice is to remove nothing and open the run book; the credentials file is named either way. A credentials
         file that cannot be written never hides the first failure."""
         def run(cmd, **_kwargs):
             text = " ".join(cmd)
@@ -1291,7 +1291,8 @@ class TestERP022RegionalSettings(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(f"credentials are kept in {creds}", error)
                 self.assertEqual("--regional-settings-only SITE" in error, repair, error)
-                self.assertEqual("remove the site and start again" in error, not repair, error)
+                self.assertEqual("the two repair modes cannot finish it. Remove nothing" in error, not repair, error)
+                self.assertNotIn("start again", error)  # #1052 r2 finding 1: never advise removing the site
         step = "regional"
         with tempfile.TemporaryDirectory() as tmp:
             out = StringIO()

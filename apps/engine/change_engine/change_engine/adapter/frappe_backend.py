@@ -968,8 +968,9 @@ class FrappeRuntimeBackend:
             )
             missing = getattr(f, "IncorrectSitePath", None)
             # ERP-022 #1047/#1052 Eldon 8, r1 M1: the engine says "does not exist" for a site folder without its
-            # site_config.json too (half a restore), and for every site when the sites folder is gone or empty (a volume
-            # not mounted); only a site whose folder is not in a sites folder that holds its marker is "not found".
+            # site_config.json too (half a restore), and for every site when the sites folder is gone or empty (it went
+            # missing or empty while the engine ran); only a site whose folder is not in a sites folder that holds its
+            # marker is "not found".
             if not yielded and isinstance(missing, type) and isinstance(exc, missing):
                 state = self._site_folder_state(sites_dir, site_name)
                 err.site_missing = state == "absent"
@@ -1000,9 +1001,10 @@ class FrappeRuntimeBackend:
         """Where the site's folder stands (ERP-022 Eldon 8, #1052 r1 M1 and L1):
         - "absent": the sites folder is there and the site's folder is not in it. "There" means the sites folder holds
           a regular `common_site_config.json`, which the engine container's entrypoint writes before anything else
-          (`infra/dev/docker/entrypoint.sh`), so before any site is made; an empty folder is what a volume that is not
-          mounted looks like. Limit: the entrypoint also writes it into a wrong but empty volume, which no file inside
-          the folder can tell from a real first setup (open: it needs a durable list of live tenants outside the sites folder).
+          (`infra/dev/docker/entrypoint.sh`), so before any site is made; this covers a sites folder that goes missing
+          or empty while the engine runs. Limit: a volume missing or wrong when the engine starts is not covered: the
+          entrypoint writes the marker into whatever folder is there, which no file inside the folder can tell from a
+          real first setup (open: it needs a durable list of live tenants outside the sites folder).
         - "sites_unusable": the sites folder is missing, no folder, cannot be opened, or has no such marker.
         - "no_file": the site's folder (or a link in its place) is there without its `site_config.json`.
         - "present": folder and file are there; "unknown": a bad name or any other failure to look.
@@ -1043,8 +1045,8 @@ class FrappeRuntimeBackend:
         the engine's own message names the site."""
         if state == "sites_unusable":
             _LOGGER.error("engine unavailable: the sites folder is missing, not a folder, cannot be opened or holds no "
-                          "common_site_config.json (a volume not mounted?); every site is refused, none is taken as new "
-                          "(run book adapter-recovery-required, case: sites folder unavailable)")
+                          "common_site_config.json (did it go missing or empty while the engine ran?); no site is taken "
+                          "as new (run book adapter-recovery-required, case: sites folder unavailable)")
         elif state == "no_file":
             _LOGGER.error("engine refused: a site folder is there without its site_config.json (part-made or half "
                           "restored); it is not taken as new (run book adapter-recovery-required, case: site folder "

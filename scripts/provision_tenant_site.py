@@ -100,6 +100,35 @@ _TIMEZONE_RE = re.compile(r"^(?:UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+)$")
 _COMPOSE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _DB_HOST_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$")
 
+# ERP-022 #1052 r2 finding 1: the pinned engine (frappe v15.131.0) writes the new site's site_config.json first
+# (installer.py install_db: make_conf before setup_database) and only then refuses a database that exists
+# (database/mariadb/setup_db.py: raise Exception(f"Database {db_name} already exists")); it refuses a site folder that
+# exists with print(f"Site {site} already exists") (installer.py _new_site). The database name comes from the tenant
+# id, so on a lost or wrong sites folder a run for a live company fails here and leaves a folder whose settings file
+# names that company's database: `bench drop-site --force` on it drops the live database. No text here says to remove.
+_DB_EXISTS_RE = re.compile(r"\bDatabase \S+ already exists\b")
+_SITE_EXISTS_RE = re.compile(r"\bSite \S+ already exists\b")
+NEW_SITE_RUN_BOOK_CASE = "run book adapter-recovery-required, case: setup run stopped while making the site"
+_REMOVE_NOTHING = ("Remove nothing: no site folder, no database, no bench drop-site (with or without --force), "
+                   "whatever any text above says. Stop and open the " + NEW_SITE_RUN_BOOK_CASE + "; both founders decide.")
+_REMOVE_NOTHING_SHORT = "remove nothing (no site folder, no database, no bench drop-site)"
+_NOT_COMPLETE = "it is not complete, and the two repair modes cannot finish it. " + _REMOVE_NOTHING
+
+
+def new_site_failure_advice(site: str, stdout: str, stderr: str) -> str:
+    """What to tell the operator after a failed `bench new-site`; both streams are searched, nothing from them is
+    quoted. The default (any other or unknown failure) is safe by itself: the engine's wording may change."""
+    text = f"{stdout or ''}\n{stderr or ''}"
+    if _DB_EXISTS_RE.search(text):
+        return (f"The database for {site} already exists, so this company's data may be in it (its own site folder may "
+                f"be lost or on another volume). {_REMOVE_NOTHING}")
+    if _SITE_EXISTS_RE.search(text):
+        return (f"The site {site} already exists: it may hold this company's data, or be left by an earlier failed run "
+                f"whose settings file names this company's live database. {_REMOVE_NOTHING}")
+    return (f"The site {site} may be part-made, or may hold a company's data; from here that cannot be told. "
+            f"{_REMOVE_NOTHING}")
+
+
 _NEW_SITE_POSIX_SH = (
     'site="$1"; db_host="$2"; db_name="$3"; shift 3; '
     'for app in "$@"; do set -- "$@" --install-app "$app"; shift; done; '
@@ -807,15 +836,14 @@ class TenantProvisioner:
             "ADMIN_PASSWORD": admin_password,
             "DB_PASSWORD": db_password,
         }
-        rc, stdout, stderr = self._run(new_site_cmd, env_overrides=new_site_env)
+        try:
+            rc, stdout, stderr = self._run(new_site_cmd, env_overrides=new_site_env)
+        except ProvisioningError as exc:  # a timeout or a failed start can leave a part-made site too
+            raise ProvisioningError(f"{exc} {new_site_failure_advice(self.config.site_name, '', '')}") from exc
         if rc != 0:
             detail = _redact_secrets(stderr or stdout, secrets_to_mask)
-            # #1047 review L4: a failed new-site can leave a part-made site folder or database behind; it also fails for
-            # a site that already existed, which must never be removed
-            site = self.config.site_name
-            raise ProvisioningError(f"bench new-site failed (code {rc}): {detail} (if {site} did not exist before this "
-                                    f"run, it may be part-made: remove it and start again; if it existed, do not "
-                                    f"remove it)")
+            advice = new_site_failure_advice(self.config.site_name, stdout, stderr)
+            raise ProvisioningError(f"bench new-site failed (code {rc}): {detail} {advice}")
         self.created_credentials = {
             "tenant_id": self.config.tenant_id, "site_name": self.config.site_name, "admin_user": "Administrator",
             "admin_password": admin_password, "db_name": self.config.db_name, "db_user": self.config.db_name,
@@ -1065,31 +1093,30 @@ def main(argv: Optional[List[str]] = None) -> int:
             if creds_fd is not None and creds_path is not None and provisioner.created_credentials is not None:
                 # Review L4: the site exists, so its random admin password is kept (0600) and the message says where.
                 # Review item 13: the two repair modes run no index sync, site config or app install, so they are advised
-                # only after a failure of step 4 or 5; after an earlier one the site is removed and made again.
+                # only after a failure of step 4 or 5. #1052 r2 finding 1: no text says to remove the site, after any step.
                 advice = (f"finish it with --compose-project {compose_project or '<project>'} and --ledger-settings-only "
-                          "SITE, then --regional-settings-only SITE, or remove it"
-                          if provisioner.reached_settings_steps else "remove the site and start again")
+                          f"SITE, then --regional-settings-only SITE; {_REMOVE_NOTHING_SHORT}"
+                          if provisioner.reached_settings_steps else _NOT_COMPLETE)
                 fd, creds_fd = creds_fd, None
                 try:
                     _write_reserved_credentials_file(fd, provisioner.created_credentials)
                 except OSError as lost:
                     # The first failure stays the error; the lost file is named next to it.
                     raise ProvisioningError(f"{failed} (the site exists, but its credentials could not be written to "
-                                            f"{creds_path}: {lost}; remove the site and start again)") from failed
+                                            f"{creds_path}: {lost}. {_REMOVE_NOTHING})") from failed
                 raise ProvisioningError(f"{failed} (the site exists; its credentials are kept in {creds_path}, mode 0600; "
                                         f"{advice})") from failed
             if provisioner.created_credentials is not None and creds_path is None:
                 # Review item 13: without --credentials-file the site still exists; say so and what to do. A password
-                # this run generated is lost (never printed), so that site is removed; one the operator gave is kept.
+                # this run generated is lost (never printed); one the operator gave is kept. Nothing is removed.
                 site = config.site_name
                 if config.admin_password and provisioner.reached_settings_steps:
                     advice = (f"finish it with --compose-project {compose_project or '<project>'} --ledger-settings-only "
-                              f"{site}, then --regional-settings-only {site}, or remove it")
+                              f"{site}, then --regional-settings-only {site}; {_REMOVE_NOTHING_SHORT}")
                 elif config.admin_password:
-                    advice = "remove the site and start again"
+                    advice = _NOT_COMPLETE
                 else:
-                    advice = ("its generated admin password was not kept; remove the site and start again with "
-                              "--credentials-file")
+                    advice = f"its generated admin password was not kept (it is never printed). {_REMOVE_NOTHING}"
                 raise ProvisioningError(f"{failed} (the site {site} exists; {advice})") from failed
             if creds_fd is not None:
                 try:
@@ -1121,7 +1148,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
             except OSError as lost:  # #1047 review L4: the site was made; say so (no password in the message)
                 raise ProvisioningError(f"the site {config.site_name} exists, but its credentials could not be written "
-                                        f"to {creds_path}: {lost}; remove the site and start again") from lost
+                                        f"to {creds_path}: {lost}. {_REMOVE_NOTHING}") from lost
             result.pop("admin_password", None)
             result.pop("db_password", None)
             result["credentials_file"] = str(creds_path)

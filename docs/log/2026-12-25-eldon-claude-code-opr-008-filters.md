@@ -32,3 +32,6 @@ Months follow the document's own date in the company's time zone (ADR-0169), on 
 - M1: neither the running nor the drafting model gets branch ids or names. It hands over the words of the person, code finds the branch (`filters.py`, `named`), and several matches are asked back with their names, which only the person reads (`RPT-013`).
 - L1: a report saved for a branch has its own two sentences with a way out that works (`RPT-014`, `RPT-015`).
 - Closed or merged branches: the line beside every figure of a branch says that records without a branch or of a former branch are only in the figure for the whole company.
+
+## After the second look at #1101 (same day)
+- Every branch can be picked by its name as it stands, also when two names differ only by a word like "branch", and by a name as the question shows it, with the other language beside it (`filters.py`, `named`).

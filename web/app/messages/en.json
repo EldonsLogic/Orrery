@@ -655,7 +655,7 @@
         "more": "Sample company, not your plan. Nothing here is saved or sent.",
         "team": "What our own team would use. Sample customers. Nothing here is saved or sent.",
         "short": {
-          "practice": "Your practice company",
+          "practice": "No real system has been built.",
           "more": "Sample company, not your plan.",
           "team": "What our own team would use. Sample customers."
         }
@@ -3153,6 +3153,7 @@
     "test": {
       "title": "Send yourself a test",
       "about": "A test goes only to your own address, <name></name>. You cannot add other people.",
+      "aboutYou": "A test goes only to your own address. You cannot add other people.",
       "button": "Send me a test",
       "done": "This is sample data, so no email was sent."
     },

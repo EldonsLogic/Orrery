@@ -3,8 +3,11 @@
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { onlineDemo } from '../lib/live';
 
 const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice', 'approvals', 'users', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'] as const;
+/** Pages of the online judge demo alone (WEB-062). In every other build their addresses are not found, and are not named. */
+const DEMO_ONLY: ReadonlyArray<string> = ['practice', 'approvals', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'];
 
 /** Page title with the product name isolated (U+2068 FSI ... U+2069 PDI), the plain-text form of <bdi>, so the Latin name never reorders an Arabic title. */
 export const composeTitle = (page: string | null, name: string): string => {
@@ -29,8 +32,8 @@ export function RouteTitle() {
   };
   const [first, second] = (usePathname() ?? '').split('/').filter(Boolean);
   // `/documents/` and `/settings/documents/` are two pages, and so are `/console/` and `/console/controls/`.
-  const named = first === 'settings' || second === 'controls' ? second : first === 'documents' ? 'sampleDocuments' : first;
-  const route = ROUTES.find((r) => r === named);
+  const named = first === 'settings' || (second === 'controls' && onlineDemo()) ? second : first === 'documents' ? 'sampleDocuments' : first;
+  const route = ROUTES.find((r) => r === named && (onlineDemo() || !DEMO_ONLY.includes(r)));
   const page = route ? (own[route] ?? t(`pageTitle.${route}`)) : null;
   useEffect(() => {
     const title = composeTitle(page, t('name'));

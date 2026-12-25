@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from services.studio import _paths as P
-from services.studio import check_proxy, pace
+from services.studio import check_proxy, online, pace
 
 COMMAND = re.search(r'"exec (gunicorn .*)"\]', (P.REPO / "services/studio/Dockerfile").read_text(encoding="utf-8")).group(1)
 THREADS = int(re.search(r"--threads (\d+) ", COMMAND).group(1))
@@ -35,6 +35,18 @@ def test_the_process_that_answers_opens_the_database_itself():
 
 def test_the_health_check_the_pages_and_signing_in_always_have_threads():
     assert THREADS >= pace.ALL_AT_ONCE + pace.MESSAGES_AT_ONCE + 12
+
+
+def test_the_limits_of_a_slow_visitor_are_the_ones_the_readme_names_and_the_check_goes_beyond_them():
+    """The other tests here make them shorter, so without this one a limit of 500 seconds would pass."""
+    pytest.importorskip("gunicorn")
+    from services.studio import worker
+    found = worker.HEADER_SECONDS, online.BODY_SECONDS, worker.SEND_SECONDS, worker.CLOSE_SECONDS
+    assert found == (5, 15, 30, 2)
+    readme = re.sub(r"\s+", " ", (P.REPO / "services/studio/README.md").read_text(encoding="utf-8"))
+    assert "holds a thread: {} seconds for headers, {} for a body, {} for a reply that is not read, {} to hang up.".format(*found) in readme
+    for limit, over in zip(found, (check_proxy.HEADERS_OVER, check_proxy.BODY_OVER, check_proxy.REPLY_AFTER)):
+        assert limit < over
 
 
 def test_a_short_answer_does_not_wait_behind_long_calculations(monkeypatch):
@@ -196,6 +208,31 @@ def test_a_second_container_cannot_open_the_disk_and_after_the_first_ends_it_fin
         third.wait(40)
 
 
+def test_a_judge_whose_request_is_on_its_way_when_the_container_stops_gets_the_answer(port, tmp_path):
+    """The host stops the container for a new version or setting; the main process gets the signal, as `docker stop` sends it."""
+    body = json.dumps({"passcode": PASSCODE}).encode()
+    main = int(re.search(r"Listening at: \S+ \((\d+)\)", (tmp_path / "log").read_text(encoding="utf-8"))[1])
+    with socket.create_connection(("127.0.0.1", port), 10) as c:
+        c.sendall(f"POST /v1/demo/sign-in HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n"
+                  f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body[:5])
+        time.sleep(0.3)  # the service reads the body now
+        os.kill(main, signal.SIGTERM)
+        time.sleep(0.3)
+        c.sendall(body[5:])
+        got = b""
+        while part := c.recv(4096):
+            got += part
+    assert got.startswith(b"HTTP/1.1 200 ") and b'"signedIn": true' in got
+    cookie = re.search(rb"Set-Cookie: ([^;]+)", got)[1].decode()
+    other = _free_port()
+    after = _start(other, tmp_path, "after")
+    try:
+        assert _healthy(other, 20) and _signed_in(other, cookie)
+    finally:
+        after.terminate()
+        after.wait(40)
+
+
 def test_a_server_that_dies_is_started_again_and_the_judge_goes_on(port, tmp_path):
     """The container's main process starts another worker; the lock of the dead one is gone with it."""
     _, cookie = _ask(port, "POST", "/v1/demo/sign-in", {"passcode": PASSCODE})
@@ -234,13 +271,13 @@ def quick_check(monkeypatch):
     for name, value in {"HEADERS_OVER": 3, "BODY_OVER": 3, "REPLY_AFTER": 3, "VISITORS": 4 * THREADS, "HOLD": 3, "QUICK": 1.5}.items():
         monkeypatch.setattr(check_proxy, name, value)
     said = []
-    return said, lambda port: check_proxy.check(f"http://127.0.0.1:{port}", said.append)
+    return said, lambda port: check_proxy.check(f"http://127.0.0.1:{port}", "X-Forwarded-For", said.append)
 
 
 def test_the_proxy_check_fails_without_a_proxy(port, quick_check):
     said, check = quick_check
     assert check(port) is False
-    assert said.pop(4) == "pass  an invented address: changes nothing", said  # here the service looks at the connection, not at a header
+    assert re.fullmatch("pass  an invented address in .*: changes nothing", said.pop(4)), said  # here the service looks at the connection, not at a header
     bodies = said.pop(5)  # one address holds eight at once, so without a proxy they stop the demo only on a slow machine
     assert "unfinished bodies" in bodies and [line[:4] for line in said[1:]] == ["FAIL"] * 6, said
 

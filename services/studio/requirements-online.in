@@ -1,0 +1,11 @@
+# What the online judge demo (WEB-062) needs directly. requirements-online.txt is made from this list and never changed by hand; it adds what
+# these need themselves, and the hashes. In services/studio, with the comment lines at its top kept:
+#   uv pip compile requirements-online.in -o requirements-online.txt --generate-hashes --python-platform x86_64-unknown-linux-gnu
+#     --python-version 3.12 --no-annotate --no-header --only-binary :all:
+# A package that is new there gets its line in docs/legal/licence-register.md and in scripts/licence_policy.json.
+anthropic==2.23.0
+gunicorn==27.0.1
+hijridate==2.6.0
+jsonschema==4.26.0
+pydantic>=2
+rfc3339-validator==0.1.4

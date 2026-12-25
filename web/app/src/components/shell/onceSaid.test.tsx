@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-062: each page of the demo's menu says exactly once that its data is made up: the page itself, or the line above it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -34,6 +36,7 @@ const ANSWERS: Record<string, unknown> = {
 };
 let root: Root | null = null;
 let refused = false; // the service has no approved plan of this visitor
+let failed = false; // the service gives no answer to use
 
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
@@ -42,14 +45,14 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const part = /^\/v1\/demo\/([a-z]+)/.exec(url)?.[1] ?? '';
     if (refused && part !== 'session') return new Response(JSON.stringify({ error: { code: 'not_approved' } }), { status: 409 });
-    const body = ANSWERS[part];
+    const body = failed && part !== 'session' ? undefined : ANSWERS[part];
     return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 500 });
   }));
 });
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
-  refused = false;
+  refused = failed = false;
   query.now = '';
   document.body.innerHTML = '';
   localStorage.clear();
@@ -93,7 +96,7 @@ const OWN: Record<string, (m: Words) => string> = {
   documents: (m) => m.demoDocuments.intro, files: (m) => m.demoFiles.intro, inbox: (m) => m.inbox.sampleNotice, connections: (m) => m.demoConnections.intro,
   crm: (m) => m.crm.sampleNotice, 'crm/leads': (m) => m.crm.sampleNotice, marketing: (m) => m.marketing.sampleNotice, 'marketing/consent': (m) => m.marketing.sampleNotice, 'marketing/segments': (m) => m.marketing.sampleNotice,
   'marketing/email': (m) => m.emailBuilder.sampleNotice, 'marketing/email/*': (m) => m.emailBuilder.sampleNotice, projects: (m) => m.projects.sampleNotice,
-  manufacturing: (m) => m.manufacturing.sampleNotice, 'manufacturing/boms': (m) => m.manufacturing.sampleNotice, payroll: (m) => m.payroll.sampleNotice, 'payroll/runs/*/payslips/*': (m) => m.payroll.payslip.sample,
+  manufacturing: (m) => m.manufacturing.sampleNotice, 'manufacturing/boms': (m) => m.manufacturing.sampleNotice, 'manufacturing/boms/*': (m) => m.manufacturing.sampleNotice, 'manufacturing/work-orders/*': (m) => m.manufacturing.sampleNotice, payroll: (m) => m.payroll.sampleNotice, 'payroll/exports/*': (m) => m.payroll.sampleNotice, 'payroll/runs/*': (m) => m.payroll.sampleNotice, 'payroll/runs/*/payslips/*': (m) => m.payroll.payslip.sample,
   'settings/users': (m) => m.settingsUsers.sample, 'console/components': (m) => m.console.factory.demoNote, 'console/packs': (m) => m.console.packs.sampleNote, 'console/controls': (m) => m.demoControls.intro,
 };
 /** Counts the elements whose text is `words`, whatever stands in place of `{…}`, or starts with them as a sentence. */
@@ -123,7 +126,11 @@ describe('that the data is made up', () => {
     if (group === 'practice') expect(main.textContent!.split(m.shell.group.notice.short.practice), 'no real system').toHaveLength(2); // once
     if (!own) for (const line of new Set(Object.values(OWN).map((o) => o(m)))) expect(count(page, line), line).toBe(0);
   });
-  it.each(LANGUAGES)('is said by the line above while no plan is approved, and in the list of one kind of record (%s)', async (locale) => {
+  it('is said of the practice company by the service and by the line above in the same words, so that a page leaves out one of them', () => {
+    const service = readFileSync(join(__dirname, '../../../../../services/studio/practice/build.py'), 'utf8');
+    for (const l of LANGUAGES) expect(service).toContain(`"${l}": "${messages[l].shell.group.notice.practice}"`);
+  });
+  it.each(LANGUAGES)('is said by the line above in the list of one kind of record, and the line speaks of no records while no plan is approved (%s)', async (locale) => {
     const m = messages[locale] as Words;
     const home = shown.find((p) => p.at === 'home')!, records = shown.find((p) => p.at === 'records')!;
     query.now = 'type=customer';
@@ -133,8 +140,16 @@ describe('that the data is made up', () => {
     act(() => root!.unmount());
     document.body.innerHTML = '';
     refused = true;
+    for (const p of [home, shown.find((x) => x.at === 'approvals')!]) {
+      const line = (await open(p, locale)).firstElementChild!;
+      expect(line.textContent, p.at).toBe(m.shell.group.notice.short.practice);
+      act(() => root!.unmount());
+      document.body.innerHTML = '';
+    }
+    refused = false;
+    failed = true; // nobody knows whether there is a plan: the careful line
     const before = await open(home, locale);
-    expect(before.firstElementChild!.textContent).toContain(m.shell.group.notice.practice);
+    expect(before.firstElementChild!.textContent).toBe(m.shell.group.notice.practice);
     expect(count(before, m.practiceHome.line)).toBe(0);
   });
 });

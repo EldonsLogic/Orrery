@@ -1741,7 +1741,8 @@
     },
     "realm": {
       "label": "Staff realm",
-      "note": "Internal tools. Customers never see this area."
+      "note": "Internal tools. Customers never see this area.",
+      "demoNote": "Internal tools. In real use, customers never see this area."
     },
     "packs": {
       "title": "Country pack publishing",

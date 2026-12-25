@@ -5,9 +5,10 @@ sections 3.2 and 4; PLT-038). In-memory fake: a real store does the same in one 
 - The record and its outbox row commit together or not at all.
 - The relay takes rows still pending (never "after the last id sent") and marks one sent only after the sink
   acknowledged it; the sink must append idempotently on `event_id` (the events MemoryStore does).
-- Order holds per record (section 4.4). An event the sink refuses holds up the later events of its own record and no
-  other. After `MAX_REFUSALS` refusals it is a dead letter and still holds its record up, until `requeue` puts it back
-  in its old place. Nothing calls `requeue` yet. Its caller lets support staff only release one, with an entry in the
+- Order holds per record (section 4.4). An event the sink answers with one of its codes holds up the later events of its
+  own record and no other. `STORE_CODES` says which codes refuse it for good: after `MAX_REFUSALS` of them it is a dead
+  letter and still holds its record up, until `requeue` puts it back in its old place. Under every other code it waits
+  without limit and is sent again at each run, with an alert each time; R-OUTBOX reports it once it waits too long. Nothing calls `requeue` yet. Its caller lets support staff only release one, with an entry in the
   audit log; dropping one is not built and needs a second person (record-ownership.md section 8 point 11).
 - Any other fault is one of the event store, not of the event: the run ends, every row stays as it is and the next
   run tries again. So an event that always makes the store fail without a refusal code holds up the whole outbox: the
@@ -26,12 +27,44 @@ from .owners import check_write
 
 
 PENDING, SENT, DEAD = "pending", "sent", "dead"
-# The event store refuses an event with one of its error codes (services/blueprint/events/evstream/errors.py).
+# The event store answers with one of its error codes (services/blueprint/events/evstream/errors.py).
 REFUSAL = re.compile(r"EVS-[A-Z]+-[0-9]{3}")
-# Not a refusal for good: the event it names as its cause may still wait in this or another outbox.
 CAUSE_NOT_STORED = "EVS-CAUSE-001"
-# Refused this often, an event is a dead letter: the rule and the number of the engine outbox (record-ownership.md 3.1
-# rule 5, `_MAX_DELIVERY_ATTEMPTS`), so that an event store updated after its producer does not make dead letters.
+# What each code says about the event. REFUSED: the event itself breaks a rule, so the same event gets the same answer
+# each time. HELD: the event may be right, so it waits, holds up its own record and uses no try. A code that has no row
+# here is HELD too, and a test asks for its row.
+REFUSED, HELD = "refused", "held"
+STORE_CODES = {
+    "EVS-ENV-001": REFUSED,  # breaks the envelope schema
+    "EVS-TYPE-001": REFUSED,  # a type the registry does not have
+    "EVS-DATA-001": REFUSED,  # breaks the data schema of its type
+    "EVS-DATA-002": REFUSED,  # too large
+    "EVS-DATA-003": REFUSED,  # nested too deep
+    "EVS-DATA-004": REFUSED,  # a whole record
+    "EVS-DATA-005": REFUSED,  # not plain JSON
+    "EVS-DATA-006": REFUSED,  # personal data that does not belong in it
+    "EVS-SUBJ-001": REFUSED,  # no subject
+    "EVS-TRACE-001": REFUSED,  # no trace of the model
+    "EVS-TENANT-001": REFUSED,  # a tenant id inside its data
+    "EVS-TENANT-002": REFUSED,  # the wrong scope for its type
+    "EVS-SEQ-001": REFUSED,  # sets its own sequence
+    "EVS-FIELD-001": REFUSED,  # sets a field only the platform sets
+    "EVS-DUP-001": REFUSED,  # its id belongs to another tenant's event
+    "EVS-DUP-002": REFUSED,  # its id belongs to an event with other content
+    "EVS-CAUSE-002": REFUSED,  # names itself as its cause
+    CAUSE_NOT_STORED: HELD,  # its cause may still wait in this or another outbox
+    "EVS-ENV-002": HELD,  # the store's own check failed ("not an object" cannot be: the relay sends one)
+    "EVS-TYPE-002": HELD,  # a warning
+    "EVS-CLASS-001": HELD,  # a warning
+    "EVS-READ-001": HELD,  # answers a read
+    "EVS-SEQ-002": HELD,  # answers a check of the stream, as the next two do
+    "EVS-SEQ-003": HELD,
+    "EVS-TENANT-003": HELD,
+}
+# Refused for good this often, an event is a dead letter: the rule and the number of the engine outbox
+# (record-ownership.md 3.1 rule 5, `_MAX_DELIVERY_ATTEMPTS`). The tries are runs of the relay: with one run a minute, an
+# event is dead four minutes after its first refusal. An event store that learns a new type later than that after its
+# producer makes dead letters, which `requeue` releases.
 MAX_REFUSALS = 5
 
 
@@ -115,12 +148,16 @@ class ServiceStore:
             row["status"] = SENT
 
     def refuse(self, row: dict, reason: str) -> bool:
-        """Count one refusal; the last one makes the row a dead letter. True when it did."""
+        """Note the event store's code. One that refuses the event for good uses up a try, and the last one makes the
+        row a dead letter. True when it did."""
         with self._lock:
+            row["reason"] = reason
+            if STORE_CODES.get(reason) != REFUSED:
+                return False
             row["refusals"] += 1
             if row["refusals"] < MAX_REFUSALS:
                 return False
-            row.update(status=DEAD, reason=reason, dead_at=self._clock())
+            row.update(status=DEAD, dead_at=self._clock())
             return True
 
     def requeue(self, event_id: str) -> None:
@@ -161,7 +198,7 @@ def relay(store: ServiceStore, sink: EventSink, on_alert: Callable[[str, dict], 
                                                           "error": type(exc).__name__}))
                     break
                 held.add(record)
-                dead = code != CAUSE_NOT_STORED and store.refuse(row, code)
+                dead = store.refuse(row, code)
                 alerts.append(("outbox_dead_letter" if dead else "outbox_event_refused",
                                {**own, "event_id": event["event_id"], "reason": code}))
                 continue

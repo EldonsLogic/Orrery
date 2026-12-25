@@ -42,5 +42,48 @@
   "page_not_found": "This page does not exist. Go back to the store.",
   "method_not_allowed": "This page cannot do that. Go back to the store.",
   "store_closed": "This store does not take orders yet. Contact the store.",
-  "couriers": { "shipping.bosta": "Bosta", "shipping.aramex": "Aramex" }
+  "couriers": { "shipping.bosta": "Bosta", "shipping.aramex": "Aramex" },
+  "pages": {
+    "skip": "Skip to the content",
+    "languageName": "English",
+    "store": "Store",
+    "problem": "Problem: {title}",
+    "cartLink": "Cart",
+    "cartCount": "Cart ({count})",
+    "items": "All items",
+    "noItems": "This store has no items yet.",
+    "per": {
+      "pcs": "per piece"
+    },
+    "currency": {
+      "EGP": "EGP",
+      "QAR": "QAR",
+      "SAR": "SAR",
+      "AED": "AED"
+    },
+    "quantity": "Quantity",
+    "quantityWrong": "Enter a whole number, 1 or more.",
+    "count": "Quantity: {count}",
+    "inCart": "In your cart: {count}",
+    "add": "Add to cart",
+    "update": "Update",
+    "remove": "Remove",
+    "cart": "Your cart",
+    "emptyCart": "Your cart is empty.",
+    "itemGone": "An item that is no longer sold here",
+    "toStore": "See all items",
+    "openAgain": "Open the page again",
+    "cartExpiredText": "We keep a cart for a limited time only. Choose your items again.",
+    "noItemText": "The store no longer has it, or the address is wrong. Choose another item.",
+    "titles": {
+      "noStore": "There is no store here",
+      "cartExpired": "Your cart has expired",
+      "noItem": "This item is not sold here",
+      "noPage": "Page not found",
+      "tooMany": "Too many tries",
+      "busy": "The store is very busy",
+      "unavailable": "The store is not available",
+      "other": "That did not work"
+    }
+  }
 }

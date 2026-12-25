@@ -1,7 +1,7 @@
 // Server-rendered HTML shells. No scripts, no cookies, tokens-only CSS, direction from the language.
 import { directionOf, t } from './i18n.mjs';
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // The Latin brand name is isolated from the surrounding Arabic (ADR-0066): <bdi> in HTML, first-strong isolates in plain-text titles.
 const brandText = (locale) => `\u2068${t(locale, 'brand')}\u2069`;

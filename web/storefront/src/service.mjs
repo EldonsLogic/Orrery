@@ -98,7 +98,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     if (!store) return refuse('store_not_found');
     const lang = locale === 'en' ? 'en' : 'ar';
     const items = Object.entries(store.items).map(([itemRef, item]) => ({
-      itemRef, name: item.name[lang], unit: item.unit,
+      itemRef, name: item.name[lang], unit: item.unit, ...(item.description && { description: item.description[lang] }),
       unitPrice: { minor: item.unitPriceMinor, currency: store.currency }, // published copy, display only
     }));
     return { ok: true, items };
@@ -147,7 +147,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   }
 
   function putLine(store, cart, itemRef, quantity) {
-    if (typeof itemRef !== 'string' || !Object.hasOwn(store.items, itemRef)) return refuse('item_not_found');
+    const leaving = quantity === 0 && cart.lines.has(itemRef); // an item the store stopped selling can still be taken out
+    if (typeof itemRef !== 'string' || !(leaving || Object.hasOwn(store.items, itemRef))) return refuse('item_not_found');
     if (!Number.isInteger(quantity) || quantity < 0) return refuse('invalid_quantity');
     if (quantity > MAX_QUANTITY) return refuse('cart_limit');
     const others = [...cart.lines].reduce((sum, [ref, qty]) => (ref === itemRef ? sum : sum + qty), 0);

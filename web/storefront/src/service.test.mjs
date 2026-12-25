@@ -358,6 +358,17 @@ test('a completed reply that does not match the request leaves the order pending
   }
 });
 
+test('an item that left the store can be removed from a cart, and only that', () => {
+  const table = structuredClone(stores);
+  const shop = createStorefront({ stores: table, ...createFakes({ stores: table }) });
+  const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
+  shop.setLine(SLUG, cartId, 'ITEM-B', 1);
+  delete table[SLUG].items['ITEM-A'];
+  assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 2).code, 'item_not_found');
+  assert.deepEqual(shop.setLine(SLUG, cartId, 'ITEM-A', 0).lines, [{ itemRef: 'ITEM-B', quantity: 1 }]);
+  assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 0).code, 'item_not_found');
+});
+
 test('every refusal code has Arabic and English text', () => {
   const source = readFileSync(new URL('./service.mjs', import.meta.url), 'utf8');
   const codes = new Set([...source.matchAll(/refuse\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((c) => c[1])));
@@ -365,7 +376,7 @@ test('every refusal code has Arabic and English text', () => {
   const http = readFileSync(new URL('./http.mjs', import.meta.url), 'utf8');
   for (const [, code] of http.matchAll(/'([a-z]+(?:_[a-z]+)+|unavailable)'/g)) if (!STATES.has(code)) codes.add(code);
   for (const lang of ['ar', 'en']) {
-    const { couriers, ...messages } = load(`../messages/${lang}.json`);
+    const { couriers, pages: _pages, ...messages } = load(`../messages/${lang}.json`);
     assert.deepEqual(Object.keys(messages).sort(), [...codes].sort());
     assert.deepEqual(Object.keys(couriers), ['shipping.bosta', 'shipping.aramex']);
   }

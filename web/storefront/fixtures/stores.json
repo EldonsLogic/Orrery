@@ -2,6 +2,12 @@
   "demo-trading": {
     "hosts": ["demo-trading.localhost"],
     "tenantId": "t_demo_trading",
+    "branding": {
+      "displayName": {"ar": "متجر النموذج", "en": "Demo Trading"},
+      "primaryColour": "#0F766E",
+      "light": {"--color-primary": "#006E67", "--color-primary-hover": "#02635E", "--color-primary-pressed": "#045955", "--color-primary-label": "#FFFFFF", "--color-link-visited": "#084645", "--state-selected": "rgba(0,110,103,0.12)", "--state-secondary-hover": "rgba(0,110,103,0.08)", "--state-secondary-pressed": "rgba(0,110,103,0.14)"},
+      "dark": {"--color-primary": "#7CB0AA", "--color-primary-hover": "#8CB9B4", "--color-primary-pressed": "#6F9D98", "--color-primary-label": "#0E1117", "--color-link-visited": "#ADCAC9", "--state-selected": "rgba(124,176,170,0.16)", "--state-secondary-hover": "rgba(124,176,170,0.08)", "--state-secondary-pressed": "rgba(124,176,170,0.14)"}
+    },
     "currency": "EGP",
     "locationRef": "LOC-1",
     "paymentConnectionId": "conn_examplepay_1",
@@ -9,19 +15,34 @@
     "codMaxMinor": 500000,
     "allowSandboxCouriers": true,
     "items": {
-      "ITEM-A": { "name": { "ar": "قهوة محمصة", "en": "Roasted coffee" }, "unit": "pcs", "unitPriceMinor": 25000 },
-      "ITEM-B": { "name": { "ar": "كوب خزفي", "en": "Ceramic cup" }, "unit": "pcs", "unitPriceMinor": 9000 }
+      "ITEM-A": {
+        "name": {"ar": "قهوة محمصة", "en": "Roasted coffee"}, "unit": "pcs", "unitPriceMinor": 25000,
+        "description": {"ar": "حبوب محمصة في عبوة من 250 غراما.", "en": "Roasted beans in a 250 gram pack."}
+      },
+      "ITEM-B": {
+        "name": {"ar": "كوب خزفي", "en": "Ceramic cup"}, "unit": "pcs", "unitPriceMinor": 9000,
+        "description": {"ar": "كوب بسعة 300 مليلتر، يصلح لغسالة الأطباق.", "en": "Holds 300 millilitres. Safe in the dishwasher."}
+      }
     }
   },
   "demo-gifts": {
     "hosts": ["demo-gifts.localhost"],
     "tenantId": "t_demo_gifts",
+    "branding": {
+      "displayName": {"ar": "هدايا النموذج", "en": "Demo Gifts"},
+      "primaryColour": "#9333EA",
+      "light": {"--color-primary": "#8923DE", "--color-primary-hover": "#7B21C7", "--color-primary-pressed": "#6C20AF", "--color-primary-label": "#FFFFFF", "--color-link-visited": "#531D86", "--state-selected": "rgba(137,35,222,0.12)", "--state-secondary-hover": "rgba(137,35,222,0.08)", "--state-secondary-pressed": "rgba(137,35,222,0.14)"},
+      "dark": {"--color-primary": "#B988F9", "--color-primary-hover": "#C196FA", "--color-primary-pressed": "#A47ADE", "--color-primary-label": "#0E1117", "--color-link-visited": "#CEB4F4", "--state-selected": "rgba(185,136,249,0.16)", "--state-secondary-hover": "rgba(185,136,249,0.08)", "--state-secondary-pressed": "rgba(185,136,249,0.14)"}
+    },
     "currency": "QAR",
     "locationRef": "LOC-1",
     "paymentConnectionId": "conn_examplepay_2",
     "paymentHosts": ["pay.example.com"],
     "items": {
-      "ITEM-A": { "name": { "ar": "علبة هدايا", "en": "Gift box" }, "unit": "pcs", "unitPriceMinor": 12000 }
+      "ITEM-A": {
+        "name": {"ar": "علبة هدايا", "en": "Gift box"}, "unit": "pcs", "unitPriceMinor": 12000,
+        "description": {"ar": "علبة جاهزة للإهداء مع بطاقة تهنئة فارغة.", "en": "A box ready to give, with a blank greeting note."}
+      }
     }
   }
 }

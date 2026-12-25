@@ -9,6 +9,9 @@
     try_parts.py streams             the same with many requests on each connection, as HTTP/2 allows, and what nginx needs for them
     try_parts.py places NUMBER       20 addresses hold 4,800 silent connections, and nginx has places for NUMBER: is another address served?
     try_parts.py forged NUMBER       asks for a connection from each of NUMBER addresses that nobody has, as somebody would who forges them
+    try_parts.py forged 300 ADDRESS  asks 300 times in the name of this one address
+    try_parts.py phone NUMBER        a judge with a plan looks at the code on the test phone NUMBER times
+    try_parts.py data                how many bytes the answers with a judge's whole practice company have
     try_parts.py large               stands in the place of the service and answers with 3 MB, for a visitor who reads slowly
 
 Made-up data only. Standard library only."""
@@ -100,6 +103,22 @@ def visit(file: str) -> bool:
     Path(file).write_text(json.dumps({"cookie": judge.cookie, "seen": seen}), encoding="utf-8")
     print(f"approved: {seen['plan']}, {seen['approved']}; messages: {len(seen['said'])}; the message that is too long: {status}")
     return seen["plan"] == "approved" and len(seen["approved"]) == 1 and len(seen["said"]) > 2 and 400 <= status < 500
+
+
+def phone(count: int) -> bool:
+    judge = Judge(URL, os.environ["DEMO_PASSCODE"], [])
+    judge.to_plan()
+    for _ in range(count):
+        judge.read("code", "/v1/demo/phone")
+    return True
+
+
+def data() -> bool:
+    judge = Judge(URL, os.environ["DEMO_PASSCODE"], [])
+    for step in (judge.to_plan, judge.approve, judge.company):
+        step()
+    print(sum(len(judge.ask(part, "GET", f"/v1/demo/{part}")) for part in ("practice", "records", "figures")))
+    return True
 
 
 def again(file: str) -> bool:
@@ -236,8 +255,8 @@ def places(most: int) -> bool:
     return tell(checks())
 
 
-def forged(count: int) -> bool:
-    """The addresses are of 198.18.0.0/15, which is kept for tests (RFC 2544). The server's answers go nowhere."""
+def forged(count: int, one: str = "") -> bool:
+    """The addresses are of 198.18.0.0/15, which is kept for tests (RFC 2544), or all of them are `one`. The server's answers go nowhere."""
     def checksum(data: bytes) -> bytes:
         total = sum(struct.unpack(f"!{len(data) // 2}H", data))
         total = (total >> 16) + (total & 0xFFFF)
@@ -247,11 +266,11 @@ def forged(count: int) -> bool:
     server = socket.inet_aton(socket.gethostbyname(host))
     with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW) as line:
         for n in range(count):
-            source = (0xC6120001 + n).to_bytes(4, "big")
+            source = socket.inet_aton(one) if one else (0xC6120001 + n).to_bytes(4, "big")
             asks = struct.pack("!HHLLBBHHH", 1024 + n % 60000, 443, n, 0, 5 << 4, 2, 64240, 0, 0)  # 2: SYN, the first of the three steps
             asks = asks[:16] + checksum(source + server + struct.pack("!HH", 6, len(asks)) + asks) + asks[18:]
             line.sendto(struct.pack("!BBHHHBBH4s4s", 0x45, 0, 40, 0, 0, 64, 6, 0, source, server) + asks, (host, 0))
-    print(f"{count} requests for a connection, each from another forged address")
+    print(f"{count} requests for a connection, " + (f"all in the name of {one}" if one else "each from another forged address"))
     return True
 
 
@@ -310,6 +329,6 @@ if __name__ == "__main__":
     else:
         try:
             sys.exit(0 if {"visit": lambda: visit(file), "again": lambda: again(file), "networks": networks, "crowd": crowd, "streams": streams,
-                         "places": lambda: places(int(file)), "forged": lambda: forged(int(file))}[what]() else 1)
+                         "places": lambda: places(int(file)), "forged": lambda: forged(int(file), *sys.argv[3:]), "phone": lambda: phone(int(file)), "data": data}[what]() else 1)
         except Stopped as exc:
             sys.exit(f"STOPPED  {exc}")

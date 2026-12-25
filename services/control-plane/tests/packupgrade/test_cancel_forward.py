@@ -21,7 +21,7 @@ def r():
 
 
 def cancel(r, rid="req:up-1", actor=SVC, **change):
-    call = {"tenant_id": "tenant-c1", "country": "SA", "target_version": "0.3.0", "content_digest": D3,
+    call = {"tenant_id": "t_co_c1", "country": "SA", "target_version": "0.3.0", "content_digest": D3,
             "publish_id": PID["0.3.0"], "schedule_ref": SCHED, "approval": BOUNDARY, "expected_version": "0.2.0", **change}
     return r.reg.cancel_upgrade(rid, actor=actor, **call)
 
@@ -74,7 +74,7 @@ def test_a_cancel_that_could_not_be_stored_raises_and_settles_nothing(r):
     assert r.up("req:up-1")["status"] == "moved"
 
 
-@pytest.mark.parametrize("change", [{"tenant_id": "tenant-g1"}, {"target_version": "0.2.0"}, {"content_digest": D2},
+@pytest.mark.parametrize("change", [{"tenant_id": "t_co_g1"}, {"target_version": "0.2.0"}, {"content_digest": D2},
                                     {"publish_id": PID["0.2.0"]}, {"expected_version": "0.1.0"},
                                     {"approval": {**BOUNDARY, "ref": "appr:other"}}])
 @pytest.mark.parametrize("landed", [True, False])
@@ -105,7 +105,7 @@ def test_without_an_audit_entry_nothing_is_cancelled(r):
 # --- the scheduler's roll-back ---------------------------------------------------------------------------------------
 
 def _forward_call_on_its_way():
-    """The scheduler's forward call for tenant-c1 has left, and no answer came. `late()` delivers it."""
+    """The scheduler's forward call for t_co_c1 has left, and no answer came. `late()` delivers it."""
     w, r = _wired()
     sid, real, sent = w.create()["schedule"]["id"], r.reg.check_upgrade, []
 
@@ -115,7 +115,7 @@ def _forward_call_on_its_way():
 
     r.reg.check_upgrade = delayed
     w.at(1.5)
-    assert w.advance(sid)["schedule"]["moves"]["tenant-c1"]["status"] == "unknown"
+    assert w.advance(sid)["schedule"]["moves"]["t_co_c1"]["status"] == "unknown"
     r.reg.check_upgrade = real
     return w, r, sid, lambda: real(*sent[0][0], **sent[0][1])
 
@@ -124,7 +124,7 @@ def test_a_roll_back_ends_an_undelivered_move_and_the_market_is_free():
     w, r, sid, late = _forward_call_on_its_way()
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    m = s["moves"]["tenant-c1"]
+    m = s["moves"]["t_co_c1"]
     assert (s["state"], m["status"], r.pin()["version"]) == ("rolled_back", "cancelled", "0.2.0")
     entry = w.audit.entries[m["rollbackAuditId"]]
     assert entry["action"].endswith("tenant_move_cancelled") and w.store.open_schedule("SA") is None
@@ -135,11 +135,11 @@ def test_a_roll_back_ends_an_undelivered_move_and_the_market_is_free():
 def test_a_roll_back_takes_back_a_move_that_landed_without_an_answer():
     w, r, sid, late = _forward_call_on_its_way()
     w.store.schedules[sid].update(state="scheduled", holdReason=None, heldFrom=None)
-    w.store.schedules[sid]["moves"]["tenant-c1"]["status"] = "moving"
+    w.store.schedules[sid]["moves"]["t_co_c1"]["status"] = "moving"
     assert late()["status"] == "moved" and r.pin()["version"] == "0.3.0"
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"], r.pin()["version"]) == ("rolled_back", "rolled_back", "0.2.0")
+    assert (s["state"], s["moves"]["t_co_c1"]["status"], r.pin()["version"]) == ("rolled_back", "rolled_back", "0.2.0")
 
 
 @pytest.mark.parametrize("withdrawn", [(), ("0.2.0",)])
@@ -147,10 +147,10 @@ def test_a_cancelled_move_of_a_company_that_is_elsewhere_ends_superseded(withdra
     """Also when its earlier version is withdrawn: `rollback_blocked` says that a company stayed on the target."""
     w, r, sid, _ = _forward_call_on_its_way()
     r.index.put(idx(4, withdrawn=withdrawn))
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.1.0", idx()["published"][0]["contentDigest"], PID["0.1.0"])
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.1.0", idx()["published"][0]["contentDigest"], PID["0.1.0"])
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "rollback_superseded")
+    assert (s["state"], s["moves"]["t_co_c1"]["status"]) == ("rolled_back", "rollback_superseded")
     assert r.pin()["version"] == "0.1.0"
 
 
@@ -161,11 +161,11 @@ def test_any_other_answer_of_the_registry_settles_nothing(answer):
     real, r.reg.cancel_upgrade = r.reg.cancel_upgrade, lambda *a, **k: answer
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["holdReason"], s["moves"]["tenant-c1"]["status"]) == (
+    assert (s["state"], s["holdReason"], s["moves"]["t_co_c1"]["status"]) == (
         "held", "rollback_outcome_unknown", "unknown")
     r.reg.cancel_upgrade = real
     w.release(sid)
-    assert w.advance(sid)["schedule"]["moves"]["tenant-c1"]["status"] == "cancelled"
+    assert w.advance(sid)["schedule"]["moves"]["t_co_c1"]["status"] == "cancelled"
 
 
 def test_an_undelivered_move_ends_cancelled_also_when_the_earlier_version_is_withdrawn():
@@ -173,7 +173,7 @@ def test_an_undelivered_move_ends_cancelled_also_when_the_earlier_version_is_wit
     r.index.put(idx(4, withdrawn=("0.2.0",)))
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "cancelled")
+    assert (s["state"], s["moves"]["t_co_c1"]["status"]) == ("rolled_back", "cancelled")
 
 
 @pytest.mark.parametrize("answer, code", [
@@ -192,21 +192,21 @@ def test_a_hold_without_an_answer_says_why_the_registry_gave_none(answer, code):
     w.mover.cancel_upgrade = lambda *a, **k: answer
     assert w.advance(sid)["schedule"]["holdReason"] == "rollback_outcome_unknown"
     hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"][-1]
-    assert (hold["tenants"], hold["refusalCodes"]) == (["tenant-c1"], {"tenant-c1": code})
+    assert (hold["tenants"], hold["refusalCodes"]) == (["t_co_c1"], {"t_co_c1": code})
 
 
 def test_a_hold_keeps_the_codes_of_the_companies_that_were_refused_in_the_same_step():
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
-    w.mover.boom_after.add("tenant-c2")  # c1 moved; the answer for c2 is lost
+    w.mover.boom_after.add("t_co_c2")  # c1 moved; the answer for c2 is lost
     w.advance(sid)
     w.rollback(sid)
     w.mover.cancel_upgrade = lambda *a, **k: {"status": "refused", "code": "registry_unavailable", "permanent": False}
     w.mover.rollback = lambda *a, **k: {"status": "refused", "code": "approval_invalid", "permanent": True}
     assert w.advance(sid)["schedule"]["holdReason"] == "rollback_outcome_unknown"
     hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"][-1]
-    assert hold["refusalCodes"] == {"tenant-c1": "approval_invalid", "tenant-c2": "registry_unavailable"}
+    assert hold["refusalCodes"] == {"t_co_c1": "approval_invalid", "t_co_c2": "registry_unavailable"}
 
 
 @pytest.mark.parametrize("first", ["-", "_"])
@@ -225,7 +225,7 @@ def test_each_pin_change_writes_one_event_for_the_company_without_a_staff_id(r):
     up = r.up("req:up-1", actor=FOUNDER)
     r.back("req:back-1")
     first, second = r.store.events
-    assert (first["type"], first["tenant_id"], first["occurred_at"]) == ("country_pack.pin_changed", "tenant-c1", stamp(T0))
+    assert (first["type"], first["tenant_id"], first["occurred_at"]) == ("country_pack.pin_changed", "t_co_c1", stamp(T0))
     assert first["trace"] == {"audit_id": up["auditId"]} and up["auditId"] in r.audit.entries
     assert first["data"] == {
         "country": "SA", "pack_id": "sa", "from_version": "0.2.0", "to_version": "0.3.0", "source": "store",
@@ -245,9 +245,9 @@ def test_the_event_says_when_a_follow_up_is_still_open(r):
 
 
 def test_a_draft_pin_has_an_event_without_signed_fields(r):
-    r.reg.set_row("req:row-s", tenant_id="tenant-s", country="SA", site_class="sandbox", cohort="general", actor=SVC)
+    r.reg.set_row("req:row-s", tenant_id="t_co_s", country="SA", site_class="sandbox", cohort="general", actor=SVC)
     first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa", "countryCode": "SA", "version": "0.1.0"}))
-    assert first.repo_pin("req:repo-1", tenant_id="tenant-s", country="SA", version="0.1.0", actor=SVC,
+    assert first.repo_pin("req:repo-1", tenant_id="t_co_s", country="SA", version="0.1.0", actor=SVC,
                           approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
     assert r.store.events[0]["data"] == {
         "country": "SA", "pack_id": "sa", "from_version": None, "to_version": "0.1.0", "source": "repo",

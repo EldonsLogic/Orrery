@@ -28,7 +28,7 @@ class ContractAudit(FakeAuditStore):
 
 def _world():
     w = World()
-    w.registry.rows[:] = [r for r in w.registry.rows if r["tenantId"] != "tenant-c2"]
+    w.registry.rows[:] = [r for r in w.registry.rows if r["tenantId"] != "t_co_c2"]
     w.audit = w.sched.audit = ContractAudit()
     return w
 
@@ -67,19 +67,19 @@ def _sent_record_left(w):
     with pytest.raises(UpgradeError):
         w.advance(sid)
     w.sched._save, w.sched._audit = real_save, real_audit
-    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    m = w.store.schedules[sid]["moves"]["t_co_c1"]
     assert (m["status"], m["dispatch"]) == ("moving", "sent") and w.mover.calls == []
-    w.mover.cancel_down = {"tenant-c1"}
+    w.mover.cancel_down = {"t_co_c1"}
     return sid
 
 
 def _held_outcome_unknown(w, sid, out):
     s = out["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
-    assert s["moves"]["tenant-c1"]["status"] == "moving"  # never rolled_back, never blocked on a pin read alone
+    assert s["moves"]["t_co_c1"]["status"] == "moving"  # never rolled_back, never blocked on a pin read alone
     assert [c for c in w.mover.calls if c["op"] == "rollback"] == []
     hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"]
-    assert hold and hold[-1]["tenants"] == ["tenant-c1"]
+    assert hold and hold[-1]["tenants"] == ["t_co_c1"]
     acts = w.actions()
     assert not any(a.endswith(("tenant_rollback_reconciled", "tenant_rollback_blocked", "tenant_rollback_superseded"))
                    for a in acts)
@@ -93,7 +93,7 @@ def test_a_sent_record_whose_abort_failed_holds_for_a_founder_instead_of_blockin
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))  # the roll-back target is no longer allowed
     w.rollback(sid)
     out = w.advance(sid)
-    assert [c["op"] for c in w.mover.calls] == ["cancel"] and w.mover.pins["tenant-c1"] == "0.2.0"
+    assert [c["op"] for c in w.mover.calls] == ["cancel"] and w.mover.pins["t_co_c1"] == "0.2.0"
     _held_outcome_unknown(w, sid, out)
 
 
@@ -103,13 +103,13 @@ def test_a_forward_move_that_lands_while_the_registry_is_silent_is_never_recorde
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
     w.rollback(sid)
     out = w.advance(sid)
-    w.mover.pins["tenant-c1"] = "0.3.0"  # the in-flight forward call lands
+    w.mover.pins["t_co_c1"] = "0.3.0"  # the in-flight forward call lands
     _held_outcome_unknown(w, sid, out)
     w.mover.cancel_down.clear()
     w.release(sid)  # the registry answers now, and the pin is on the target: blocked there, 0.2.0 is withdrawn
     out = w.advance(sid)
     assert out["schedule"]["state"] == "rollback_blocked"
-    assert out["schedule"]["moves"]["tenant-c1"]["status"] == "rollback_blocked"
+    assert out["schedule"]["moves"]["t_co_c1"]["status"] == "rollback_blocked"
 
 
 @pytest.mark.parametrize("pin", [None, "0.1.0"])
@@ -117,9 +117,9 @@ def test_an_unconfirmed_record_with_no_pin_or_a_third_version_holds_not_blocked(
     w = _world()
     sid = _sent_record_left(w)
     if pin is None:
-        del w.mover.pins["tenant-c1"]
+        del w.mover.pins["t_co_c1"]
     else:
-        w.mover.pins["tenant-c1"] = pin
+        w.mover.pins["t_co_c1"] = pin
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
     w.rollback(sid)
     _held_outcome_unknown(w, sid, w.advance(sid))
@@ -128,13 +128,13 @@ def test_an_unconfirmed_record_with_no_pin_or_a_third_version_holds_not_blocked(
 def test_a_sent_record_that_did_land_still_ends_blocked_when_the_earlier_version_is_withdrawn():
     w = _world()
     sid = _sent_record_left(w)
-    w.mover.pins["tenant-c1"] = "0.3.0"  # an outcome the record cannot rule out: the pin is on the target
+    w.mover.pins["t_co_c1"] = "0.3.0"  # an outcome the record cannot rule out: the pin is on the target
     w.mover.cancel_down.clear()
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
     w.rollback(sid)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "rollback_blocked"
-    assert out["schedule"]["moves"]["tenant-c1"]["status"] == "rollback_blocked"
+    assert out["schedule"]["moves"]["t_co_c1"]["status"] == "rollback_blocked"
 
 
 def test_an_unreadable_pin_holds_the_roll_back_instead_of_blocking_an_unreconciled_record():
@@ -151,11 +151,11 @@ def test_an_unreadable_pin_holds_the_roll_back_instead_of_blocking_an_unreconcil
     w.mover.current_version = down
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "rollback_failed"
-    assert out["schedule"]["moves"]["tenant-c1"]["status"] == "moving"  # still unreconciled, never blocked
+    assert out["schedule"]["moves"]["t_co_c1"]["status"] == "moving"  # still unreconciled, never blocked
     w.mover.current_version = real
     w.release(sid)  # readable now, and the request is cancelled: the tenant never left 0.2.0
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "cancelled")
+    assert (s["state"], s["moves"]["t_co_c1"]["status"]) == ("rolled_back", "cancelled")
 
 
 def test_retrying_the_same_advance_after_a_committed_abort_audit_and_a_failed_restore_never_reuses_its_audit_id():
@@ -177,12 +177,12 @@ def test_retrying_the_same_advance_after_a_committed_abort_audit_and_a_failed_re
     with pytest.raises(UpgradeError):
         w.advance(sid, rid=rid)
     w.sched._save, w.sched._audit, w.store.fail_put = real_save, real_audit, False
-    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    m = w.store.schedules[sid]["moves"]["t_co_c1"]
     assert (m["status"], m["dispatch"]) == ("moving", "intent") and w.mover.calls == []
     aborted = {i: copy.deepcopy(e) for i, e in w.audit.entries.items() if e["action"].endswith("tenant_move_aborted")}
     assert [e["reasonCode"] for e in aborted.values()] == ["window_ended"]
     out = w.advance(sid, rid=rid)  # the same request again: never PU-030
-    assert "tenant-c1" not in out["schedule"]["moves"] and out["schedule"]["holdReason"] == "cohort_incomplete"
+    assert "t_co_c1" not in out["schedule"]["moves"] and out["schedule"]["holdReason"] == "cohort_incomplete"
     assert {i: e for i, e in w.audit.entries.items() if e["action"].endswith("tenant_move_aborted")} == aborted
     rec = [e for e in w.audit.entries.values() if e["action"].endswith("tenant_move_reconciled")]
     assert [e["reasonCode"] for e in rec] == ["dispatch_not_made"]
@@ -196,9 +196,9 @@ def test_an_unconfirmed_record_with_an_allowed_earlier_version_holds_until_the_r
     w = _world()
     sid = _sent_record_left(w)
     if pin is None:
-        del w.mover.pins["tenant-c1"]
+        del w.mover.pins["t_co_c1"]
     else:
-        w.mover.pins["tenant-c1"] = pin
+        w.mover.pins["t_co_c1"] = pin
     w.rollback(sid)
     out = w.advance(sid)
     _held_outcome_unknown(w, sid, out)
@@ -210,9 +210,9 @@ def test_an_unconfirmed_move_that_lands_later_is_rolled_back_after_a_release():
     sid = _sent_record_left(w)
     w.rollback(sid)
     _held_outcome_unknown(w, sid, w.advance(sid))
-    w.mover.pins["tenant-c1"] = "0.3.0"  # the in-flight forward call lands while the schedule is held
+    w.mover.pins["t_co_c1"] = "0.3.0"  # the in-flight forward call lands while the schedule is held
     w.mover.cancel_down.clear()
     w.release(sid)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "rolled_back"
-    assert out["schedule"]["moves"]["tenant-c1"]["status"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
+    assert out["schedule"]["moves"]["t_co_c1"]["status"] == "rolled_back" and w.mover.pins["t_co_c1"] == "0.2.0"

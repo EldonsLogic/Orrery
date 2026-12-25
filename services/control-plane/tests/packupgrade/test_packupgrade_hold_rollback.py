@@ -39,7 +39,7 @@ def test_held_schedule_moves_nobody():
     w.at(5)
     calls = len(w.mover.calls)
     assert refused(w.advance, sid) == "PU-020"
-    assert len(w.mover.calls) == calls and w.mover.pins["tenant-g1"] == "0.2.0"
+    assert len(w.mover.calls) == calls and w.mover.pins["t_co_g1"] == "0.2.0"
 
 
 def test_hold_needs_founder_or_market_accountant_and_fresh_step_up():
@@ -62,7 +62,7 @@ def test_release_is_founder_only_and_audited():
     e = w.audit.entries[out["auditId"]]
     assert e["action"] == "country_pack.upgrade.release" and e["fromState"] == "held"
     w.at(5)
-    assert w.advance(sid)["schedule"]["moves"]["tenant-g1"]["status"] == "moved"
+    assert w.advance(sid)["schedule"]["moves"]["t_co_g1"]["status"] == "moved"
 
 
 def test_release_refused_when_audit_fails():
@@ -117,10 +117,10 @@ def test_rollback_moves_each_moved_tenant_back_with_one_audit_entry_each():
     out = w.advance(sid)
     s = out["schedule"]
     assert s["state"] == "rolled_back"
-    assert {t: m["status"] for t, m in s["moves"].items()} == {"tenant-c1": "rolled_back", "tenant-c2": "rolled_back"}
-    assert w.mover.pins["tenant-c1"] == "0.2.0" and w.mover.pins["tenant-c2"] == "0.2.0"
+    assert {t: m["status"] for t, m in s["moves"].items()} == {"t_co_c1": "rolled_back", "t_co_c2": "rolled_back"}
+    assert w.mover.pins["t_co_c1"] == "0.2.0" and w.mover.pins["t_co_c2"] == "0.2.0"
     back = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_rollback"]
-    assert sorted(e["tenantId"] for e in back) == ["tenant-c1", "tenant-c2"]
+    assert sorted(e["tenantId"] for e in back) == ["t_co_c1", "t_co_c2"]
     assert all(e["toVersion"] == "0.2.0" and e["fromVersion"] == "0.3.0" for e in back)
     # the founder approval travels with every pin move back
     rb = [c for c in w.mover.calls if c["op"] == "rollback"]
@@ -141,18 +141,18 @@ def test_rollback_tenant_move_not_attempted_when_its_audit_fails():
     w.audit.fail = True
     calls = len(w.mover.calls)
     assert refused(w.advance, sid) == "PU-030"
-    assert len(w.mover.calls) == calls and w.mover.pins["tenant-c1"] == "0.3.0"
+    assert len(w.mover.calls) == calls and w.mover.pins["t_co_c1"] == "0.3.0"
     assert w.store.schedules[sid]["state"] == "rolling_back"
 
 
 def test_rollback_failure_is_recorded_held_and_retried_after_release_not_hidden():
     w, sid = _running()
     w.rollback(sid)
-    w.mover.fail.add("tenant-c2")
+    w.mover.fail.add("t_co_c2")
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "rollback_failed"
-    assert s["moves"]["tenant-c1"]["status"] == "rolled_back"
-    assert s["moves"]["tenant-c2"]["status"] == "rollback_failed"
+    assert s["moves"]["t_co_c1"]["status"] == "rolled_back"
+    assert s["moves"]["t_co_c2"]["status"] == "rollback_failed"
     w.mover.fail.clear()
     w.release(sid)
     assert w.advance(sid)["schedule"]["state"] == "rolled_back"
@@ -175,16 +175,16 @@ def test_rollback_never_undoes_a_newer_move():
 
     def moved_on_after_the_check(tenant, country):  # a newer move lands between the check and the mover call
         v = real(tenant, country)
-        if tenant == "tenant-c1":
-            w.mover.pins["tenant-c1"] = "0.4.0"
+        if tenant == "t_co_c1":
+            w.mover.pins["t_co_c1"] = "0.4.0"
         return v
 
     w.mover.current_version = moved_on_after_the_check
     s = w.advance(sid)["schedule"]
-    assert w.mover.pins["tenant-c1"] == "0.4.0"  # the mover's expected-version guard refused it
-    assert s["moves"]["tenant-c1"]["status"] == "rollback_failed" and s["state"] == "held"
+    assert w.mover.pins["t_co_c1"] == "0.4.0"  # the mover's expected-version guard refused it
+    assert s["moves"]["t_co_c1"]["status"] == "rollback_failed" and s["state"] == "held"
     assert all(c["expected"] == "0.3.0" for c in w.mover.calls if c["op"] == "rollback")
     w.mover.current_version = real
     w.release(sid)
     s = w.advance(sid)["schedule"]  # the next attempt sees the newer pin and ends as superseded
-    assert s["moves"]["tenant-c1"]["status"] == "rollback_superseded" and s["state"] == "rolled_back"
+    assert s["moves"]["t_co_c1"]["status"] == "rollback_superseded" and s["state"] == "rolled_back"

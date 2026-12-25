@@ -7,7 +7,7 @@ const button = (page, step, key, { main = false, fields = '' } = {}) => `<form m
 
 /** What is in the order. No price here: the total stands for all of it. */
 const itemList = (page, items, lines) => `<h2>${say(page, 'pages.itemsHeading')}</h2>
-<ul class="lines">
+<ul class="order">
 ${lines.map(({ itemRef, quantity }) => {
     const item = items.find((i) => i.itemRef === itemRef);
     return `<li>${item ? esc(item.name) : say(page, 'pages.itemGone')} <span class="muted">${say(page, 'pages.count', { count: quantity })}</span></li>`;
@@ -67,7 +67,7 @@ ${quote ? button(page, 'confirm', 'pages.confirm', { main: true, fields: `<input
 ${button(page, 'cancel', 'pages.cancel')}
 </div>` : step ? button(page, step, key, { main: true }) : '';
   return shell(page, title, `<h1>${title}</h1>
-${done ? `<p role="status">${say(page, 'cod_confirmed')}</p>` : code ? notice(say(page, code)) : ''}
+${done ? `<p role="status">${say(page, 'pages.confirmedText')}</p>` : code ? notice(say(page, code)) : ''}
 ${itemList(page, items, lines)}
 ${facts.length ? `<dl>${facts.join('\n')}</dl>` : ''}
 ${actions}

@@ -47,7 +47,10 @@ test('an empty cart has no checkout, and an expired one says so', async () => {
   assert.doesNotMatch((await shopper.open('/cart?lang=en')).html, /\/checkout/);
   await add(shopper);
   clock.t += 2 * 60 * 60 * 1000;
-  for (const answer of [await shopper.open('/checkout?lang=en'), await choose(shopper)]) assert.deepEqual([answer.status, heading(answer.html)], [404, 'Your cart has expired']);
+  for (const answer of [await shopper.open('/checkout?lang=en'), await choose(shopper)]) {
+    assert.deepEqual([answer.status, heading(answer.html)], [404, 'Your cart has expired']);
+    assert.match(answer.html, /<main[\s\S]*href="\/\?lang=en"/); // there is no cart to go back to
+  }
 });
 
 test('only couriers that take cash are offered; the choice is the person\'s and stays chosen', async () => {
@@ -63,6 +66,13 @@ test('only couriers that take cash are offered; the choice is the person\'s and 
   assert.match(none.html, /<fieldset[^>]*aria-describedby="wrong-delivery"/);
   assert.match(words((await choose(shopper, { connectionRef: 'con_aramex1', check: 'nobody' })).html), /Confirm that you are a person/);
   assert.match((await shopper.open('/checkout?lang=en')).html, /value="con_aramex1" checked/);
+
+  // Another choice that is gone, or a figure in the form: nothing is ordered with the choice made before.
+  const gone = await choose(shopper, { connectionRef: 'con_gone1' });
+  assert.equal(gone.status, 409);
+  assert.match(words(gone.html), /no longer available/);
+  assert.equal((await choose(shopper, { amountDue: 1 })).status, 400);
+  assert.equal(await state(shopper), 'open');
 
   const one = setup().browser(); // the other courier takes no cash
   await add(one);
@@ -101,7 +111,7 @@ test('sold out meanwhile, store closed, item gone: a page of its own, and the ca
   const closed = setup({ real: true }).browser(); // an Egyptian store without a named e-receipt issuer (ADR-0076 item 10)
   await add(closed);
   const shut = await choose(closed);
-  assert.deepEqual([shut.status, heading(shut.html)], [409, 'This store does not take orders yet']);
+  assert.deepEqual([shut.status, heading(shut.html)], [409, 'The store is closed']);
 
   const items = { ...stores['demo-trading'].items };
   const gone = setup({ table: with1({ items }) }).browser();
@@ -252,6 +262,17 @@ test('no checkout page offers to pay online, and a form from another site does n
   for (const step of ['total', 'confirm', 'cancel', 'again']) assert.equal((await shopper.post(`/checkout/${step}?lang=en`, {}, { origin: 'null' })).status, 403);
   assert.equal(await state(shopper), 'held');
   for (const html of seen) assert.doesNotMatch(words(html), /online|\bcard\b|\btax\b|VAT|invoice/i);
+});
+
+test('names are text on the checkout pages, never markup', async () => {
+  const evil = { ar: '<img src=x>', en: '<img src=x>' };
+  const items = { 'ITEM-A': { ...stores['demo-trading'].items['ITEM-A'], name: evil } };
+  const shopper = setup({ table: with1({ items }) }).browser();
+  await add(shopper);
+  for (const { html } of [await shopper.open('/checkout'), await choose(shopper)]) {
+    assert.ok(html.includes('&lt;img src=x&gt;'));
+    assert.doesNotMatch(html, /<img/);
+  }
 });
 
 test('an address of a step opens the checkout when it is typed or reloaded', async () => {

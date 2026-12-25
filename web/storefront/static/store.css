@@ -13,6 +13,7 @@ body {
 h1, h2 { margin: 0; font-family: var(--font-heading); }
 h1 { font-size: var(--text-h2-size); line-height: var(--text-h2-line); font-weight: var(--text-h1-weight); }
 h2 { font-size: var(--text-body-size); line-height: var(--text-body-line); font-weight: var(--text-h3-weight); }
+main > h2, form > h2, legend { font-size: var(--text-h3-size); line-height: var(--text-h3-line); }
 p, ul { margin: 0; }
 ul { padding: 0; list-style: none; }
 a { color: var(--color-primary); text-underline-offset: 0.2em; }
@@ -37,6 +38,8 @@ main > * { max-inline-size: 100%; }
 main > p { max-inline-size: 40rem; }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--space-2); inline-size: 100%; }
 .lines { display: grid; gap: var(--space-2); inline-size: min(100%, 40rem); }
+main > form { inline-size: min(100%, 40rem); }
+.order { display: grid; gap: var(--space-0_5); }
 .card { position: relative; display: grid; align-content: start; gap: var(--space-1); padding: var(--space-2); background: var(--color-surface); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-card); }
 /* The whole card opens the item; the link's text stays its name. */
 .items h2 a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-card); }
@@ -63,9 +66,9 @@ button:active, .button:active { background: var(--state-secondary-pressed); }
 .primary:active { background: var(--color-primary-pressed); }
 .quiet { padding-inline: var(--space-1); border-color: transparent; background: transparent; color: var(--color-primary); }
 
-fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; display: grid; gap: var(--space-1); justify-items: start; }
+fieldset { inline-size: 100%; min-inline-size: 0; margin: 0; padding: 0; border: 0; display: grid; gap: var(--space-1); justify-items: start; }
 legend { padding: 0; margin-block-end: var(--space-1); font-family: var(--font-heading); font-weight: var(--text-h3-weight); }
-.option { display: flex; align-items: center; gap: var(--space-1_5); min-block-size: var(--control-height-touch); min-inline-size: min(100%, 20rem); padding-inline: var(--space-2); background: var(--color-surface); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); font-size: var(--text-body-size); font-weight: var(--text-body-weight); cursor: pointer; }
+.option { display: flex; align-items: center; gap: var(--space-1_5); min-block-size: var(--control-height-touch); inline-size: min(100%, 20rem); padding-inline: var(--space-2); background: var(--color-surface); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); font-size: var(--text-body-size); font-weight: var(--text-body-weight); cursor: pointer; }
 .option:has(:checked) { border-color: var(--color-primary); background: var(--state-selected); }
 .option input { flex: none; inline-size: 1.25rem; min-block-size: 1.25rem; margin: 0; accent-color: var(--color-primary); }
 dl { display: grid; gap: var(--space-1_5); margin: 0; }

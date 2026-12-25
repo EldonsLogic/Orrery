@@ -1,6 +1,6 @@
 # web/storefront
 
-Status: four slices on fixtures and fakes (WEB-046); HTTP surface and store pages for this machine and for tests only, not deployed
+Status: five slices on fixtures and fakes (WEB-046); HTTP surface and store pages for this machine and for tests only, not deployed
 Owner: eldon
 
 The storefront service ([ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-scope.md) items 21 and 24): catalogue, cart, delivery choice, stock hold, hosted-checkout handoff and cash on delivery. It creates orders only. Order totals, tax, invoices and e-invoicing come from the books side; payment status comes from the payments service.
@@ -9,6 +9,7 @@ The storefront service ([ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-
 - `src/service.mjs`: the service. Four injected ports: stock ([business operations](../../contracts/business-operations.md)), order figures, payments ([payments connector](../../contracts/connector-payments.md)) and shipping ([shipping connector](../../contracts/shipping-connector.md)).
 - `src/http.mjs`: the HTTP surface (JSON): store by host name, cart cookie, limits, bot check, one plain message per refusal.
 - `src/pages.mjs`, `src/views.mjs`: the store's own pages on top of the HTTP surface: requests and routes, and their HTML.
+- `src/checkout.mjs`, `src/checkout-views.mjs`: the same for the checkout.
 - `src/brand.mjs`, `static/store.css`: the styles and fonts a page may load, and the store's colours.
 - `src/limits.mjs`: limits per visitor, per store and in total.
 - `src/server.mjs`: a server on the loopback address with made-up data.
@@ -37,12 +38,17 @@ Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` wit
 | `/` | all items with their published price |
 | `/product/<itemRef>` | one item, and the form that puts it in the cart or changes its number there |
 | `/cart` | the cart's lines, each with its own form to change or remove it |
+| `/checkout` | the next step of the browser's own cart: choose the delivery, see the total, confirm it, order placed; or why it cannot go on |
 
-Arabic from right to left, or English with `?lang=en`; every link and form keeps the language. Errors have pages of their own: no store here, cart expired, item or page not found, too many tries, store busy or not available.
+`POST /checkout/order`, `/total`, `/confirm`, `/cancel` and `/again` are the buttons of that page. Opened as an address they show the checkout.
+
+Arabic from right to left, or English with `?lang=en`; every link and form keeps the language. Errors have pages of their own: no store here, cart expired, item or page not found, too many tries, store busy or not available, not enough left in stock, no delivery, no cash on delivery, store closed.
 
 - **One place decides.** A page asks the HTTP surface with the browser's own host, `Origin`, cookie and address, and turns the answer into HTML. The store, limits, origin check, prices and refusals are the surface's. A page costs one read, two when the browser has a cart, so the visitor limit allows 60 to 120 pages a minute from one address.
 - **Forms.** Plain HTML, no scripts. A form is read only when the surface reads it, inside its limits and its time. A change that worked answers with a redirect to the cart. A refused quantity stays on the page with what was typed and the reason at its field.
-- **Figures.** Published prices only, written from the minor units. There is no sum on these pages: the total comes from the books side at the order. A currency without a name under `pages.currency` gives the page "not available"; all four listed ones have two decimals.
+- **Figures.** Published prices only, written from the minor units. There is no sum of our own: the one total is the books side's figure, shown at the checkout before the order can be confirmed. A currency without a name under `pages.currency` gives the page "not available"; all four listed ones have two decimals.
+- **Checkout.** One form chooses the delivery and holds the stock, and the total follows at once; the order counts only after "Confirm order", which carries the quote id. The same form sent again leads to the order that is there. Only couriers that take cash are listed, because cash on delivery is the one way to pay shown: whether a shopper may pay online without a sign-in is an open founders' question. An order that waits, was held too long or cannot be paid in cash says so and can be tried again, started again or cancelled. A checkout takes about six of the 30 changes a minute one address may make.
+- **Person check.** The form passes on a field named `check`. No page shows a check yet, so with a real bot check port every order is refused until its widget is built in.
 - **Look.** Tokens and fonts are the brand's own files (`docs/brand/tokens`, `web/app/public/fonts`), read at the start, so they must ship with the service. A store's colours are its `branding.light` and `.dark`, made from `primaryColour` with `docs/brand/tools/derive_tenant_theme.py`. Only the names in `src/brand.mjs` and plain colour values are taken; anything else gives the store the platform's look.
 
 ## Rules of the HTTP surface
@@ -88,7 +94,7 @@ curl "http://demo-trading.localhost:8787/v1/catalogue?lang=en"
 A change also needs `-H 'origin: http://demo-trading.localhost:8787'`, and the cookie of `POST /v1/cart` sent back with `-H 'cookie: ...'`.
 
 ## Not built yet (WEB-046 stays open)
-1. Checkout pages: delivery choice, the person check, the cash total and its confirmation, order placed, sold out meanwhile, store closed. Then `/pay/return/<id>`, pictures of the items, the store's logo, and the link from the [public pages](../public/README.md) store route.
+1. Pages: the person check's widget, `/pay/return/<id>`, pictures of the items, the store's logo, a short order number (it is the order's id now), which item is short when stock runs out (the contract's answer does not say), and the link from the [public pages](../public/README.md) store route.
 2. Payment status. The payments contract has `payment.*` events (section 6) but no operation that reads a payment. Until the service takes them, a cart with a checkout stays locked after its hold ends, even if it was never paid or the payments service never got the request, and counts toward `maxCarts` for good. If the first checkout call is lost, a retry more than a minute later is always refused, and until the hold ends the order can be neither paid, cancelled nor confirmed for cash.
 3. Durable storage and an outbox for carts and orders (state is in memory: a restart forgets every cart, order and key).
 4. Full schema validation of what the ports return.

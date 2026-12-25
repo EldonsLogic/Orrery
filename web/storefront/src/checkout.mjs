@@ -46,7 +46,7 @@ export function checkoutRoutes({ page, now, ask, load, html, refused, go, form }
 
   // One form, two requests: the delivery, then the order, which holds the stock. The total follows at once.
   async function order() {
-    const sent = form(({ check: _check, ...typed }) => ({ ...typed, country: SHIPPING.country }));
+    const sent = form((typed) => ({ ...typed, check: undefined, country: SHIPPING.country }));
     const choice = await ask('PUT', '/v1/cart/delivery', sent);
     if (choice.code === 'cart_locked') return go('/checkout'); // the same form again: the order is there already
     if (!choice.ok) return settle({ ...choice, typed: sent.typed });

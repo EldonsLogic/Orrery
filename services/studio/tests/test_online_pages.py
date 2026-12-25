@@ -83,3 +83,12 @@ def test_the_list_decides_and_nothing_in_the_code_adds_a_page(repo, make):
     assert b.call("GET", "/reports/").status == 200
     for closed in ("chat", "blueprint", "approval", "home"):
         assert b.call("GET", f"/{closed}/").headers["Location"] == "/demo/"
+
+
+def test_the_container_holds_every_file_of_the_web_app_the_service_reads():
+    dockerfile = (P.REPO / "services/studio/Dockerfile").read_text(encoding="utf-8")
+    read = {name for file in (P.REPO / "services/studio").glob("*.py")
+            for name in re.findall(r'P\.REPO / "web" / "app" / "([\w.-]+)"', file.read_text(encoding="utf-8"))}
+    assert {"demo-pages.json", "vercel.json", "messages"} <= read
+    for name in read:
+        assert f"COPY web/app/{name} web/app/{name}\n" in dockerfile, name

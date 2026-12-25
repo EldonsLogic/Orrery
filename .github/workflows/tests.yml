@@ -334,7 +334,7 @@ jobs:
       # --- services/studio ---
       - name: Install dependencies (services/studio)
         if: steps.filter.outputs.studio == 'true' && !cancelled()
-        run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
+        run: pip install -r services/blueprint/requirements.txt -r services/studio/requirements-ai.txt "pydantic>=2" gunicorn==27.0.1
 
       - name: Lint (services/studio)
         if: steps.filter.outputs.studio == 'true' && !cancelled()

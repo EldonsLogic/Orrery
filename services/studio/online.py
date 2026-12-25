@@ -35,7 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import _paths as P
-from . import online_practice, pace
+from . import online_practice, pace, stand_in_ai
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .decide import refused_on_face
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
@@ -83,12 +83,15 @@ BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
 FRAMING = 1000  # tokens the provider adds around our text
+STAND_IN_SECONDS, STAND_IN_OVER = 3600, "the hour of the stand-in is over"  # from the start of the service: long enough for the load runs
 ONLINE_LABELS = json.loads((Path(__file__).parent / "online_labels.json").read_text(encoding="utf-8"))
 WORDS = {lang: {**LABELS[lang], **ONLINE_LABELS[lang]} for lang in ("en", "ar")}
 
 
 def log(event: str, **fields) -> None:
     """Event names, counts and error types only: never a message, name, code, cookie or passcode."""
+    if getattr(_request, "rehearsal", False):  # no judge did this (rehearsal.py, which logs what came of it)
+        return
     print(json.dumps({"t": int(time.time()), "event": event, **fields}), file=sys.stderr, flush=True)
 
 
@@ -165,7 +168,7 @@ def ledger(store: Store, sid: str, send, notify, line: Line, closed=lambda: Fals
         except ProviderNotReached as exc:
             cost = 0
             log("ai_not_reached", space=sid[:8], why=str(exc))  # one of the few words of demo_ai.transport
-            notify.limit("provider_busy" if str(exc) == "rate limited" else "provider")
+            notify.limit({"rate limited": "provider_busy", STAND_IN_OVER: "stand_in"}.get(str(exc), "provider"))
             raise
         except TransportFailure:
             raise
@@ -615,7 +618,8 @@ class App(Answers):
     """`later` gets work that nobody waits for (`_ahead`); without it that work is not done."""
 
     def __init__(self, *, origin: str, passcode: str, secret: str, end_day: str, store: Store, static: Path, send=None, ip_header: str = "",
-                 clock=time.time, alert=None, later=lambda job: None):
+                 clock=time.time, alert=None, later=lambda job: None, stand_in: bool = False):
+        self._stand_in = stand_in  # the AI is `stand_in_ai.py`: a load run costs nothing
         url = urlsplit(origin)
         local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1")
         if not (url.scheme == "https" or local) or not url.netloc or origin != f"{url.scheme}://{url.netloc}":
@@ -681,7 +685,7 @@ class App(Answers):
         self._purge()
         if path == "/healthz":  # the platform asks by its own host name
             self.store.practice("")  # whether the database answers: one look by its key, whatever it holds
-            return self._json(200, {"ok": True})
+            return self._json(200, {"ok": True, **({"aiStandIn": True} if self._stand_in else {})})  # the load run asks before it sends anything
         if env.get("HTTP_HOST") != self.host:
             raise Refused(421, "invalid_request")
         if not path.startswith("/v1/"):
@@ -1131,6 +1135,18 @@ def demo_pages() -> tuple:
     return pages
 
 
+def for_an_hour(send):
+    """The stand-in for the AI, left on by mistake, stops by itself: the interview goes on without the AI, and a founder is told (`ledger`).
+    The service can't refuse it on the public address, because the load run goes through that address."""
+    until = time.monotonic() + STAND_IN_SECONDS
+
+    def ask(*request):
+        if time.monotonic() >= until:
+            raise ProviderNotReached(STAND_IN_OVER)
+        return send(*request)
+    return ask
+
+
 def create_app() -> App:
     env = os.environ
     missing = [k for k in ("DEMO_ORIGIN", "DEMO_PASSCODE", "DEMO_SECRET", "DEMO_END_DAY", "DEMO_DB", "DEMO_STATIC") if not env.get(k)]
@@ -1138,21 +1154,29 @@ def create_app() -> App:
         raise StudioConfigError("missing settings: " + ", ".join(missing))
     if env["DEMO_ORIGIN"].startswith("https:") and not env.get("DEMO_IP_HEADER"):
         raise StudioConfigError("DEMO_IP_HEADER is required on a public address: every limit per visitor depends on it")
+    elsewhere = env.get("ANTHROPIC_BASE_URL", "")
+    if elsewhere and env.get("ANTHROPIC_API_KEY") != stand_in_ai.KEY:
+        raise StudioConfigError("ANTHROPIC_BASE_URL is set, so the AI's key and the judges' words would go to that address. It is for a load run with the "
+                                f"stand-in, together with ANTHROPIC_API_KEY={stand_in_ai.KEY}: take it away (README, \"The load run\")")
     logging.root.handlers = [_TypeAndPlace()]
     send = None
     if env.get("ANTHROPIC_API_KEY") and time.time() < end_of(env["DEMO_END_DAY"]):  # after the end the key may be gone
         import anthropic  # only with a key: the interview also runs without the AI library
         from .demo_ai import PROVIDER, TIMEOUT_S
-        client = anthropic.Anthropic(base_url=PROVIDER, max_retries=0, timeout=TIMEOUT_S)
+        client = anthropic.Anthropic(base_url=elsewhere or PROVIDER, max_retries=0, timeout=TIMEOUT_S)
         good, why = answers_for_us(client, anthropic)
         if good is False:
             raise StudioConfigError(f"ANTHROPIC_API_KEY or the model is refused by the provider ({why})")
         if good is None:  # their outage, not our mistake: the interview goes on without the AI until they are back
             log("ai_unchecked", type=why)
-        send = transport(client, anthropic)
+        send = for_an_hour(transport(client, anthropic)) if elsewhere else transport(client, anthropic)
+    if time.time() < end_of(env["DEMO_END_DAY"]):  # afterwards nobody signs in
+        from .rehearsal import rehearse  # it imports this module
+        log("rehearsed", **rehearse(Path(env["DEMO_STATIC"])))
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], end_day=env["DEMO_END_DAY"],
               store=Store(env["DEMO_DB"], Limits()), static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
-              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background)
-    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
+              alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background,
+              stand_in=bool(send and elsewhere))
+    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, ai_stand_in=bool(send and elsewhere), alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
         spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

@@ -866,8 +866,8 @@ def test_a_public_host_must_name_its_client_address_header(monkeypatch, tmp_path
            "DEMO_STATIC": str(static), "DEMO_END_DAY": END}
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("DEMO_IP_HEADER", raising=False)
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "DEMO_IP_HEADER"):
+        monkeypatch.delenv(k, raising=False)
     with pytest.raises(StudioConfigError, match="DEMO_IP_HEADER"):
         online.create_app()
     monkeypatch.setenv("DEMO_IP_HEADER", "X-Client")

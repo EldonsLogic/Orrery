@@ -531,7 +531,7 @@ def test_one_call_tries_a_store_that_rests_and_all_return_when_it_answers():
     ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", f"t_{i}", "u_1")) for i in range(10)]
     [t.start() for t in ts]
     end = time.monotonic() + 30
-    while sum(t.is_alive() for t in ts) > 1 and time.monotonic() < end:
+    while (sum(t.is_alive() for t in ts) > 1 or not tried) and time.monotonic() < end:
         time.sleep(0.005)
     assert len(tried) == 1  # the other nine did not wait for it
     gate.set()

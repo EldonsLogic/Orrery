@@ -16,6 +16,8 @@ export async function keyboard(page, { skipLink }) {
   for (let i = 0; i < tabbable * 3 + 40; i += 1) {
     await page.press('Tab');
     const s = await page.evaluate('qa014.stop()');
+    // Seen once: the very first Tab after a load leaves focus on the body. A second one must reach a control.
+    if (s.end && i === 0) continue;
     if (s.end || s.again) {
       ended = Boolean(s.end || s.wrapped);
       break;

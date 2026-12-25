@@ -3,7 +3,7 @@
 Status: draft
 Owner: eldon
 Method: static review of `web/app/src` (ui library, shell, auth, chat, records, blueprint, factory, console). Base token contrast computed by hand (light: text on background 16.6, primary on surface 7.5, danger 5.9, warning 5.6, success 5.4; secondary text now 70% mix). The static review used no screen reader, browser or axe run; the axe run added later is described under Automated axe run.
-Result of the static review: 20 findings (0 critical, 3 high, 10 medium, 7 low), all fixed. The real-browser pass added later is described below (A-21 to A-31); the screen-reader checks are pending (see Not verified).
+Result of the static review: 20 findings (0 critical, 3 high, 10 medium, 7 low), all fixed. The real-browser pass added later is described below (A-21 to A-34); the screen-reader checks are pending (see Not verified).
 
 | ID | WCAG | Where | Severity | Finding | Status / fix |
 |---|---|---|---|---|---|
@@ -23,7 +23,7 @@ Result of the static review: 20 findings (0 critical, 3 high, 10 medium, 7 low),
 
 ## Passed (static)
 - Skip link to `#main`, one `<main>` per shell, `nav` labelled, `aria-current` on the active link, drawer `aria-expanded`/`aria-controls`.
-- Focus ring on all controls (2px token ring, offset 2px); touch targets use `--touch-target` 44px (2.5.8 met) for buttons, inputs, nav links, date picker.
+- Focus ring on all controls (2px token ring, offset 2px); touch targets use `--touch-target` 44px (2.5.8 met) for buttons, inputs, nav links, date picker (under 23rem wide the calendar days are narrower, never under 24px).
 - Reduced motion: spinner animation disabled; other transitions are 150ms colour-only.
 - Labels: every input has a visible `<label for>`; tables have captions and `scope`; alerts use `alert`/`status` by tone; spinner buttons set `aria-busy`.
 - Colour is never the only signal (badges and alerts carry text).
@@ -35,20 +35,29 @@ Only what a person must do:
 3. A native reader looks at the Arabic on screen (shaping, line height, clipping of glyphs) and reads the Arabic flow diagram name (A-10).
 
 ## Real-browser pass (2026-12-25)
-`web/scripts/a11y-browser/run.mjs` drives an installed Chrome over the DevTools protocol (no new dependency) over the exported `web/app` and `web/marketing` and the rendered `web/public` pages. Run by hand on Google Chrome 159.0.8154.113 (macOS, headless); the Web check runs it on every pull request with the hosted runner's Chrome. It first proves on a broken page that each check can fail.
+`web/scripts/a11y-browser/run.mjs` drives an installed Chrome over the DevTools protocol (no new dependency) over the exported `web/app` and `web/marketing` and the rendered `web/public` pages. Run by hand on Google Chrome 159.0.8154.113 (macOS, headless); the Web check runs it on every pull request with the hosted runner's Chrome. Before the pages, it proves on broken pages that these can turn red: colour contrast, positive tabindex, going back up the page, missing focus style, covered focus, mouse-only control, trap, skip link, Escape, a button that opens nothing, sideways scrolling, cut-off text, the import dialog, an empty page, a crashed page and a "not found" page; and that a date field and a page with nothing to focus in its main area stay quiet. The language check, a site or route without pages and a stale entry of `open.mjs` have unit tests (`web/scripts/a11y-verdict.test.mjs`).
 
 | Check | How |
 |---|---|
 | Keyboard reach, order, traps | Real Tab keys through every page: every control reached, no trap, no positive tabindex, Tab never goes back up the page, nothing that only a mouse can use |
 | Visible focus, not obscured | The control looks different with focus; part of it is on top (2.4.7, 2.4.11), at 1280 x 800 and 320 x 256 |
+| The page itself | It has a main area with text, throws no error, and shows neither the error nor the "page not found" screen (the 404 pages excepted) |
 | Skip link | Where a header or navigation comes before the content: first Tab stop, and using it moves into `#main` |
 | Dialogs, menus, drawer | Every button with `aria-expanded` opens with Enter, closes, and keeps or returns focus; the import confirm dialog keeps Tab inside, closes with Escape and gives focus back |
 | 320 px and 400 % zoom | Viewport 320 x 256 (1280 x 1024 at 400 %): no sideways page scrolling, nothing cut off, only tables scroll sideways |
 | axe in the browser | WCAG 2.0 to 2.2 A and AA rules, colour contrast and target size included, light and dark |
 
-Pages: one for each route of `web/app` (new routes are picked up from the page files); every marketing page with `--all` (the run in the Web check takes one article of each kind); `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). Full run of 2026-12-25 on macOS: 311 page visits, no finding beyond the two entries of `open.mjs` (5 lines). The hosted Linux runner draws a 15 px scrollbar inside the 320 px, which found A-30 and A-31.
+Pages: one for each route of `web/app` (new routes are picked up from the page files). The demo pages and `/login/preview/` are "not found" or blank in a normal build, so they are taken from a second build with `NEXT_PUBLIC_DEMO_ONLINE=1` and `NEXT_PUBLIC_LOGIN_PREVIEW=1` (`build-demo.mjs`). The tablet rail is walked at 853 x 533 on home, the customer list and the accounting department. Every marketing page with `--all` (the run in the Web check takes one article of each kind), the addresses of both sitemaps confirmed as exported; `web/public` pay, unsubscribe, accept (before and after sending), store, not found and a broken link. English and Arabic (RTL). The hosted Linux runner draws a 15 px scrollbar inside the 320 px, which found A-30 and A-31.
 
-Limits: pages are checked in the state they load in (fixture data); empty, error and denied states are covered by the jsdom axe run below, not by keyboard or reflow. `/design-system` (a static viewer of the design files) is not part of it. `/demo/` pages not yet on main are picked up when they are merged.
+An earlier version of this pass reported "311 page visits, no finding" for all of these. That was wrong for 11 app pages (22 visits), which showed "page not found" or nothing and were not checked.
+
+Not checked:
+- One record of each route: other record types, most new-record forms, orders with lines and Qatar payroll are not visited.
+- Pages are checked in the state they load in (fixture data); empty, error and denied states are covered by the jsdom axe run below, not by keyboard or reflow.
+- What axe cannot decide (mostly contrast of text over pictures or gradients, seen on home, chat, Blueprint and the marketing home): the run prints the number; a person looks at those.
+- The demo pages of pull requests that are not on main.
+- The Arabic 404 and the status 404 on the host (see Open).
+- `/design-system` (a static viewer of the design files).
 
 ### Findings of the pass
 The first full run listed 1,952 lines (the same fault counted on each page, language and theme).
@@ -57,7 +66,7 @@ The first full run listed 1,952 lines (the same fault counted on each page, lang
 |---|---|---|---|---|
 | A-21 | 2.5.3 | `shell/WorkspaceSwitcher` | The workspace letter was part of the button's visible text | Fixed: drawn by CSS |
 | A-22 | 2.4.1 | `console/ConsoleShell` | No skip link on the staff console | Fixed |
-| A-23 | 2.4.11, 1.4.10 | `shell/Shell.module.css` | At 400 % zoom the sticky bar and the fixed dock covered focused controls | Fixed: scroll padding; the bar is not sticky on screens under 30rem high |
+| A-23 | 2.4.11, 1.4.10 | `shell/Shell.module.css` | At 400 % zoom the sticky bar and the fixed dock covered focused controls | Fixed: room under the bar and above the dock when scrolling to a control; the bar is not sticky on screens under 30rem high |
 | A-24 | 1.4.10 | switcher name, console navigation, CRM and marketing tabs, Blueprint contents, Home, chat composer, design preview table, DatePicker | Sideways scrolling or cut-off text at 320 px | Fixed: they wrap or stack; the preview table scrolls in its own region; calendar days shrink to no less than 24 px |
 | A-25 | 1.4.3 | branding preview panels | The colour code and note used the page theme's muted colour on the other theme's panel (1.97:1) | Fixed |
 | A-26 | 2.4.7 | `ui/Checkbox` | An invalid checkbox looked the same with focus | Fixed |
@@ -67,16 +76,20 @@ The first full run listed 1,952 lines (the same fault counted on each page, lang
 | A-30 | 1.4.10 | marketing `body` | A 320 px minimum width scrolled sideways where a scrollbar takes part of the 320 px (seen on Linux) | Fixed |
 | A-32 | 2.2.2 | marketing home, approval pipeline | The animation looped with no pause | Fixed: plays once; still with reduced motion |
 | A-31 | 1.4.10 | inbox list | The message preview line was cut off at 320 px (seen on Linux) | Fixed: it wraps |
+| A-33 | 2.4.7, 2.4.11 | `shell/Shell.module.css`, tablet rail | At 853 x 533 focused and pointed-at links of the side navigation were below the screen | Fixed: the rail scrolls under 60rem high; its hover tooltips are off there |
+| A-34 | 3.1.1 | marketing 404 | The framework's own page: English only, no `lang`, no site around it | Fixed: `/en/404/` and `/ar/404/`, the English one also at `404.html`; status 404 on the host is to be proven (below) |
 
 Open:
 
 | What | Why |
 |---|---|
 | Email builder at 320 px: the preview line of a block row is cut off | The style file is being changed by #1039; listed in `open.mjs` |
-| The exported marketing `/404/` page is the framework's own: English only, no `lang` | Answered below (one page per language); not built: the host must also serve the right one for an unknown address; listed in `open.mjs` |
+| Demo "Files" at 400 % zoom: the sticky box that says why a row is marked covers focused row buttons (2.4.11) | `Samples.module.css` is being changed by #1068; listed in `open.mjs` |
+| Demo "Documents" at 320 px: the example invoice scrolls sideways in its own region | A document of fixed layout (the 1.4.10 exception); a person decides whether that stands; listed in `open.mjs` |
+| The `routes` of `web/marketing/vercel.json` (status 404, Arabic under `/ar/`) | Cannot be run here. Before merge, `curl -i` on a preview deploy: `/`, `/en/` and `/en/platform/` answer 200; `/ar/nothing` answers 404 with the Arabic page; `/nothing` answers 404 with the English one; both carry the `Content-Security-Policy` header |
 
 ### Two answers
-**The marketing 404 page:** one 404 page for each language, with its own `lang` (not built yet, see the open table).
+**The marketing 404 page:** one 404 page for each language, with its own `lang` (built; the host's part is in the open table).
 > Eldon's side, 2026-12-24, on his general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
 > Partner: pending.
 
@@ -148,5 +161,5 @@ Scope limits of the run. Tags used: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`; 
 
 Not shown by this run:
 - axe cannot finish `label-content-name-mismatch` on a named link in jsdom (no canvas). The test compares the visible text with `aria-label` itself for every named link and button on the added screens.
-- The same comparison is not applied to the earlier screens. All seven shell cases fail it, on the workspace switcher (`shell/WorkspaceSwitcher.tsx`), where the decorative letter is glued to the workspace name. The visible name is in the accessible name, so this is not treated as a fault; axe in a real browser still lists it. The plain text comparison also trips on the notification button, whose hidden text it cannot tell from visible text.
+- The same comparison is not applied to the earlier screens. All seven shell cases fail it, on the workspace switcher (`shell/WorkspaceSwitcher.tsx`), where the decorative letter is glued to the workspace name. The visible name is in the accessible name, so this run does not treat it as a fault. The real-browser pass did; fixed (A-21). The plain text comparison also trips on the notification button, whose hidden text it cannot tell from visible text.
 - Colour contrast in light and dark (token pairs only, `web/scripts/check-contrast.mjs`), layout, reflow, target size, drag and drop in the email builder (the up and down buttons are the keyboard way), and what a screen reader says.

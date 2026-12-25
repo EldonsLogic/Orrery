@@ -276,7 +276,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | QA-011 | Simulator accuracy test against known outcomes | Quality | G2 | BPL-018 | eldon | done |
 | QA-012 | Release checklist | Quality | G2 | QA-010 | eldon | done |
 | QA-013 | Load and soak tests | Quality | G3 | ERP-002,INF-005 | partner | todo |
-| QA-014 | Accessibility audit (WCAG AA). Left ([spec](specs/qa-014-accessibility-audit.md)): by a person, the screen-reader script (EN, AR), a real phone and Firefox/Safari, a native look at the Arabic; the builder row text cut at 320px (after #1039); a marketing 404 page in each language | Quality | G3 | WEB-013 | eldon | doing |
+| QA-014 | Accessibility audit (WCAG AA). Left ([spec](specs/qa-014-accessibility-audit.md)): by a person, the screen-reader script (EN, AR), a real phone and Firefox/Safari, a native look at the Arabic, the contrast axe cannot decide; prove the marketing 404 status on a preview; the builder row text cut at 320px (after #1039), the demo Files page's covered buttons (after #1068); not walked: other record types and new-record forms, orders with lines, Qatar payroll, demo pages of unmerged PRs | Quality | G3 | WEB-013 | eldon | doing |
 | GTM-001 | Niche decision: trading and distribution first | GTM | G0 | - | eldon | done |
 | GTM-002 | 20-30 buyer and accountant interviews in the niche | GTM | G1 | - | eldon | doing |
 | GTM-003 | Interview synthesis: ICP, pains, who vetoes, willingness to pay | GTM | G1 | GTM-002 | eldon | todo |

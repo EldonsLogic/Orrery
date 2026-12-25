@@ -1,6 +1,6 @@
 // QA-014: the functions that run inside the page. Injected as source (`install`), so they use nothing from Node.
 export function install() {
-  const SELECTOR = 'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex], [contenteditable="true"]';
+  const SELECTOR = 'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe:not([sandbox=""]), [tabindex], [contenteditable="true"]';
   const shown = (el) => el.checkVisibility({ visibilityProperty: true });
   const describe = (el) => {
     if (!el) return 'nothing';

@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-sonnet-5-6
 Plan IDs: QA-014
 
 ## Summary
-Real-browser accessibility pass (WCAG 2.2 AA) over web/app, web/marketing and web/public in English and Arabic, light and dark: a repeatable runner in the Web check, fixes in the shared components (A-21 to A-31), screen-reader script for a person in the spec. No delegated tasks.
+Real-browser accessibility pass (WCAG 2.2 AA) over web/app, web/marketing and web/public in English and Arabic, light and dark: a repeatable runner in the Web check, fixes in the shared components (A-21 to A-34), screen-reader script for a person in the spec. No delegated tasks.
 
 ## Files touched
 - web/scripts/a11y-browser/: the runner, its control page, confirm-dialog flow, open list
@@ -22,3 +22,5 @@ Unknown.
 
 ## Next step
 QA-014: the person's passes and the three open points in the spec.
+
+Review round 1 (RULES 42: changes needed, 1 High, 5 Medium, 7 Low): 11 app pages had counted as checked while showing "not found" or nothing; an empty, crashed or missing page now turns the pass red; demo pages come from a second build; contents links, date fields, tablet rail fixed; 404 page per language built. Left: prove the host's status 404 on a preview.

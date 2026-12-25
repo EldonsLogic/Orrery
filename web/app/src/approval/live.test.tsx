@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import ApprovalPage from '../app/(app)/approval/page';
-import { fixtureReview } from './fixture';
+import { fixtureBlockedReview, fixtureReview } from './fixture';
 import { fetchReview, livePort } from './live';
 import type { DecisionRequest } from './types';
 
@@ -372,9 +372,28 @@ describe('approval page in live mode', () => {
       expect(gaps).toBe(m.ownerApproval.gaps.blocks_production + (online ? m.demo.draft : ''));
       expect(glance).toContain(m.ownerApproval.gaps.blocks_production_short);
     });
-    it('does not say it of an approved plan', async () => {
-      await show(approvedView, true);
-      expect(host!.textContent).not.toContain(messages.en.demo.draft);
+    it.each([
+      ['of a plan that waits', fixtureReview, true],
+      ['of an approved plan that a second owner may still decide on', { ...fixtureReview, state: approvedView.state }, false],
+      ['to a person who may not decide', off, false],
+      ['when only the approval is off', fixtureBlockedReview, false],
+    ] as const)('that sentence stands there only for who can approve now: %s', async (_, view, said) => {
+      const sections = view.sections.map((x) => (x.id === 'gaps' ? { ...x, blocksProductionKey: 'oa.gaps.blocks_production' } : x));
+      await show({ ...view, sections }, true);
+      expect(host!.querySelector('section[aria-labelledby="oa-gaps"] [role="note"]')!.textContent).toContain(messages.en.ownerApproval.gaps.blocks_production.split(':')[0]); // the sentence beside it stands there
+      expect(host!.textContent!.includes(messages.en.demo.draft)).toBe(said);
+    });
+    it('no longer says it once the plan changed or the decision is sent', async () => {
+      const sections = fixtureReview.sections.map((x) => (x.id === 'gaps' ? { ...x, blocksProductionKey: 'oa.gaps.blocks_production' } : x));
+      const view = { ...fixtureReview, sections };
+      for (const reply of [() => new Response('{"error":{"code":"OA-006"}}', { status: 409 }), () => new Response(JSON.stringify({ ok: true }))]) {
+        vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision') ? reply() : new Response(JSON.stringify({ status: 'review', view })))));
+        await openApprove();
+        expect(host!.textContent).toContain(messages.en.demo.draft);
+        await sendCode();
+        expect(host!.textContent).not.toContain(messages.en.demo.draft);
+      }
     });
     it.each([true, false])('shows the way on from an approved plan only in the online demo (online: %s)', async (online) => {
       const asked = await show(approvedView, online);

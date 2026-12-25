@@ -261,6 +261,24 @@ describe('search as one role', () => {
     }
     expect(f.mock.calls).toHaveLength(all.length + 1);
   });
+  it('keeps that button, and the keyboard on it, when the words are too short to search', async () => {
+    serve(ok(fixture.search.owner));
+    await mount(<SearchPage />);
+    serve(() => ({ status: 409, body: { ok: false, error: { code: 'PRACTICE-SEARCH', message: { en: 'Type more.', ar: 'اكتب المزيد.' } } } }));
+    const button = [...host.querySelectorAll('button')].at(-1)!;
+    button.focus();
+    await act(async () => button.click());
+    await settle();
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Type more.');
+    expect(document.activeElement).toBe(button);
+  });
+  it('has no such button in a plan with one role', async () => {
+    const search = fixture.search.owner;
+    serve(ok({ ...search, roles: search.roles.filter((r) => r.role === 'owner') }));
+    await mount(<SearchPage />);
+    expect(host.querySelector('select')).not.toBeNull();
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual([messages.en.demoSearch.send]);
+  });
   it('draws nothing of more than twenty results', async () => {
     const hit = fixture.search.owner.hits[0]!;
     serve(ok({ ...fixture.search.owner, hits: Array.from({ length: 21 }, (_, i) => ({ ...hit, id: `CUST-${i}` })) }));

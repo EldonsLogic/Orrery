@@ -120,7 +120,7 @@ export function RoleSearch() {
           }}
         />
       )}
-      {next && next.role !== role && !wrong ? <Button onClick={() => as(next.role)}>{t('as', { role: inLocale(next.label, locale) })}</Button> : null}
+      {next && next.role !== role ? <Button onClick={() => as(next.role)}>{t('as', { role: inLocale(next.label, locale) })}</Button> : null}
     </div>
   );
 }

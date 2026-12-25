@@ -196,19 +196,28 @@ describe('what is sent', () => {
     await ask('sales this month'); // sent with Enter: the box still has the focus and nothing more is typed
     await answered();
     expect(document.activeElement).toBe(card().querySelector('h2'));
+    expect(host.querySelector('[role="status"]')!.textContent).toBe(''); // the reading place says it already
 
     box().focus();
     await ask('sales this month');
     await type('who owes us'); // the next question is on its way
     await answered();
     expect([document.activeElement === box(), box().value]).toEqual([true, 'who owes us']);
+    const said = () => host.querySelector('[role="status"]')!.textContent;
+    expect(said()).toBe(card().querySelector('h2')!.textContent); // who types on is not moved, and still hears that it is here
 
     const send = button(messages.en.practiceAsk.send);
     send.focus();
     await act(async () => send.click());
+    expect(said()).toContain(messages.en.practiceAsk.working);
+    expect(said()).not.toContain(card().querySelector('h2')!.textContent); // gone with the next question
     box().focus(); // went to the box, no key yet
     await answered();
-    expect(document.activeElement).toBe(box());
+    expect([document.activeElement === box(), said()]).toEqual([true, card().querySelector('h2')!.textContent]);
+
+    await ask('sales this month'); // and the title of this one is not read twice
+    await answered();
+    expect([document.activeElement === card().querySelector('h2'), said()]).toEqual([true, '']);
   });
 
   it.each([
@@ -618,8 +627,8 @@ describe('what the page says of itself', () => {
   // jsdom draws nothing, so the two rules of the sheet are read here; both were seen in a browser too.
   const sheet = readFileSync(join(__dirname, 'Ask.module.css'), 'utf8');
   it('keeps an empty status line where a screen reader listens', () => {
-    expect(sheet).toMatch(/\.status:empty \{[^}]*clip-path/);
-    expect(sheet.match(/\.status:empty \{[^}]*\}/)![0]).not.toMatch(/display:\s*none|visibility/);
+    expect(sheet).toMatch(/\.heard \{[^}]*clip-path/);
+    expect(sheet.match(/\.heard \{[^}]*\}/)![0]).not.toMatch(/display:\s*none|visibility/);
   });
   it('draws no frame around a title that only gets the reading place', () => {
     expect(sheet).toMatch(/\.panel \[tabindex='-1'\]:focus-visible \{\s*outline: none;/);

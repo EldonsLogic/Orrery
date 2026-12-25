@@ -253,15 +253,6 @@
   cursor: not-allowed;
 }
 
-@media (pointer: coarse) {
-  .tool,
-  .segment,
-  .chip {
-    min-block-size: var(--touch-target);
-    min-inline-size: var(--touch-target);
-  }
-}
-
 .palette {
   display: flex;
   flex-wrap: wrap;
@@ -283,10 +274,48 @@
   cursor: grab;
 }
 
+.fix {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* After the rules above: a later rule of the same weight would win over this one. */
+@media (pointer: coarse) {
+  .segment,
+  .rowName,
+  .tool,
+  .chip,
+  .fix {
+    min-block-size: var(--touch-target);
+    min-inline-size: var(--touch-target);
+  }
+
+  /* Four 44px tools leave no room for the name in the narrow block list, so they take a second line there. */
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .rowName {
+    flex-basis: calc(var(--space-8) * 2);
+    overflow: hidden;
+  }
+
+  .rowTools {
+    margin-inline-start: auto;
+  }
+}
+
 .segment:focus-visible,
 .rowName:focus-visible,
 .tool:focus-visible,
 .chip:focus-visible,
+.fix:focus-visible,
 .tileLink:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);
@@ -311,10 +340,22 @@
   overflow: hidden;
   background: var(--color-surface);
   color: var(--color-text);
+  /* Set here so the email's own direction picks the line height, whatever the screen's is. */
+  line-height: var(--text-body-line);
 }
 
 .phone {
   max-inline-size: 23.4375rem;
+}
+
+/* An English email on the Arabic screen: put back the Latin line heights that [dir='rtl'] replaced (tokens.css :root). */
+.mail:lang(en) {
+  --text-display-line: 3rem;
+  --text-h1-line: 2.5rem;
+  --text-h2-line: 2rem;
+  --text-body-line: 1.5rem;
+  --text-small-line: 1.25rem;
+  --text-caption-line: 1rem;
 }
 
 .inbox {
@@ -363,7 +404,7 @@
   font-weight: var(--text-display-weight);
 }
 
-:lang(ar) .ts_display {
+.ts_display:lang(ar) {
   line-height: var(--text-display-line-ar);
 }
 
@@ -373,7 +414,7 @@
   font-weight: var(--text-h1-weight);
 }
 
-:lang(ar) .ts_h1 {
+.ts_h1:lang(ar) {
   line-height: var(--text-h1-line-ar);
 }
 
@@ -383,7 +424,7 @@
   font-weight: var(--text-h2-weight);
 }
 
-:lang(ar) .ts_h2 {
+.ts_h2:lang(ar) {
   line-height: var(--text-h2-line-ar);
 }
 
@@ -393,7 +434,7 @@
   font-weight: var(--text-body-weight);
 }
 
-:lang(ar) .ts_body {
+.ts_body:lang(ar) {
   line-height: var(--text-body-line-ar);
 }
 
@@ -403,7 +444,7 @@
   font-weight: var(--text-caption-weight);
 }
 
-:lang(ar) .ts_caption {
+.ts_caption:lang(ar) {
   line-height: var(--text-caption-line-ar);
 }
 
@@ -558,6 +599,18 @@
 
 .missing {
   color: var(--color-text-muted);
+}
+
+.subjects {
+  display: grid;
+  gap: var(--space-0_5);
+  margin-block-start: var(--space-0_5);
+  padding-inline-start: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.subject {
+  display: block;
 }
 
 .gallery {

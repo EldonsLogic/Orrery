@@ -39,8 +39,15 @@ The service findings of the judge walk of the online demo (F1, F3, F8, F18, F19,
 - Correction to `2026-12-25-eldon-claude-code-web-062-approval-line-share.md`, line 19: the sentence that calls the address digest pseudonymous stands in item 8 of ADR-0141.
 - Runs after the merge, in three parts: 441, 315 and 3,023 passed. One test of `test_apphost_sector.py` timed out on a local connection while the machine was overloaded; that file alone, twice: 118 passed. The new share test came after that; `test_pace.py`: 27 passed. Each new rule broken once in a copy: a named test went red.
 
+## After the partner's review (comment at 55a82db4e: no Blocker, no High, one Medium, three Low)
+- M1: ADR-0174 (Proposed) says why e-invoicing waits for the VAT number in a Saudi plan. No code changed for it.
+- L1: the local host without an AI reads a VAT number that is written after the plan is made, or at another question. As with an AI, it waits for a yes; a number of another length is answered with "I can't store this number yet"; what stands beside the number is said to be unread (`services/studio/apphost.py`, `_about_number`).
+- L2 (the page's "Approve your plan first" while a question is open) is in #1093. L3 (nine digits in Egypt) follows after #1099.
+- The Low of the second read of #1076: a test that questions that are used up, by this judge or by the room, take no place of a decision on the plan (`services/studio/tests/test_online_approvals.py`). No code changed for it.
+- Runs: the test files of the local host 997 passed; the online demo's approvals, pace, answers, limits and `test_online.py` 406; `test_online_countries.py` 127; the interview, the gap analysis and `test_template.py` 2,280. Seven one-line breakages in a copy: each red.
+
 ## Decisions
-- None. The validator's rule BP-EINV-002 and the contracts are unchanged.
+- [ADR-0174](../decisions/ADR-0174-saudi-e-invoicing-waits-for-the-vat-number.md), Proposed: in a Saudi plan of a registered company without its VAT number e-invoicing is off, the plan can be approved, and it cannot go live. It needs the yes of both founders, and holds one open question for both: do the UAE and Egypt wait for the number too? The validator's rule BP-EINV-002 and the contracts are unchanged.
 
 ## Found while reading
 - F8: the practice company is right. The plan holds one department location ("Finance department"); the plan page lists the functions of the roles as departments (`web/app/src/blueprint/summary.ts`). A page change.

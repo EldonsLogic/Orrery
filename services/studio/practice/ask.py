@@ -129,7 +129,7 @@ class Found(NamedTuple):
     unknown: tuple = ()          # the words that no list of this module has, or what else keeps an AI's pick from being the answer
     pickable: tuple = ()         # the questions an AI's pick may answer: those a word of the visitor is about
     papers: tuple = ()           # the documents named
-    money: bool = False          # the words ask what is still open on the document, or paid
+    money: str = ""              # what the words ask of the document's money: "paid", or "left" for all the rest
 
 
 _FOLD = {**{ord(a): b for a, b in zip("أإآٱىیکةؤئ", "ااااييكهوي")}, ord("ء"): None, ord("ـ"): None, **{c: None for c in range(0x64B, 0x660)}, 0x670: None}
@@ -333,7 +333,16 @@ TOWARDS = re.compile(r"\b(?:owes?|owed|owing|outstanding|debts?|due) (?:\w+ )?to
                      r"\b(?:who|whom) (?:is|are) owed\b|\bلمن (?:\w+ )?(?:يدين|تدين|مدين|مدينه|يدفع|تدفع) (?:\w+ )?customer\b")
 NAMELESS = frozenset("document they them he she تم يتم".split())   # stand beside a document and name nobody
 IT = frozenset("it its عليه عليها له لها منه منها هو هي".split())
-MARKS = re.compile(r"[?!؟;؛,،&+\n\r\x0b\x0c\x85\u2028\u2029]+|(?<!cl)(?<!inc)(?<!ex)\.\s", re.I)   # between two questions; no full stop inside a word ("L.L.C.", an address) or after "incl"
+# Between two questions. Not a full stop inside a word ("L.L.C.", an address) or after "incl", nor a dash inside a word ("low-stock").
+MARKS = re.compile(r"[?!؟;؛,،&+|:/*•·\\\t\n\r\x0b\x0c\x85\u2028\u2029]+|[–—―−]|(?<=\s)[-‐]|[-‐](?=\s)|\.{2,}|(?<!cl)(?<!inc)(?<!ex)\.\s", re.I)
+# "How much was paid": an amount and a payment that was made. A plain yes or no ("is it paid") and money that is still to come ask for what is left.
+PAID_NOW = frozenset(_plain("paid settled cleared collected received payments دفع دفعت دفعنا دفعوا دفعوها دفعه مدفوع مدفوعه سدد سددت سددنا سددوا مسدد مسدده استلمنا قبضنا حصلنا دفعات مدفوعات"))
+PAYMENTS = frozenset(_plain("payments دفعات مدفوعات"))   # these name the amount by themselves
+AN_AMOUNT = re.compile(r"\b(?:how much|what|amounts?|total|sum|كم|(?:ال)?(?:مبلغ|مجموع|اجمالي))\b")
+DID_PAY = re.compile(r"\b(?:did|has|have|had)\b.*\b(?:pay|settle|collect|receive)\b")
+YES_OR_NO = re.compile(r"^ *(?:is|are|was|were|has|have|had|did|do|does|هل)\b")
+STILL_TO_COME = re.compile(r"\bto (?:be )?(?:pay|paid|settled?|collect(?:ed)?|receive[d]?)\b|\b(?:must|should|need|yet|not|open|left|remain(?:s|ing)?|rest|balance|outstanding|ow(?:e|es|ed|ing)|due|unpaid)\b|"
+                           r"\b(?:و|ال|وال)?(?:باقي|باق|متبقي|متبق|بقي|تبقي|يتبقي|يبقي|مفتوح|مفتوحه|رصيد|مستحق|مطلوب|يجب|لازم|علينا|غير|لم)\b")
 
 
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split
@@ -409,12 +418,12 @@ def _asked(lines: list) -> list:
 
 
 def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
-    """("record_state", whether its money is asked for) when the words ask about one document of ours and nothing else. (None, False) for all the rest:
+    """("record_state", what of its money is asked for: see `Found.money`) when the words ask about one document of ours and nothing else. (None, "") for all the rest:
     no figure of the whole company, and no other number of the document, is the answer to such words."""
     party = {d["id"]: (d["party"], kind) for kind, docs in month["documents"].items() for d in docs}
     named = {*people, *_ids(words, month["suppliers"])}
     if papers and not named <= {party[p][0] for p in papers}:
-        return None, False
+        return None, ""
     words = re.sub(r"\b(sales|purchase) document\b", "document", " ".join(_without(words, month["suppliers"], "supplier"))).split()   # "purchase order 1"
     line, money = f" {' '.join(words)} ", {w for w in words if not OPEN.isdisjoint(_stems(w))}
     c = {concept for concept, shape in SHAPES if concept != "cash" and re.search(shape, line)} | {concept for w in words if w not in money and w != "document" and (concept := _concept(w))}
@@ -423,8 +432,10 @@ def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
     asks = bool(money) or not c.isdisjoint(OF_MONEY)
     unknown = [w for w in _unknown(words, month) if w not in money and w not in NAMELESS]
     if not c <= OF_ONE | (OF_MONEY if asks else OF_A_STATE | {"rule"}) or (unknown and papers and (asks or c.isdisjoint(OF_A_STATE))):
-        return None, False
-    return "record_state", asks
+        return None, ""
+    said = {st for w in words for st in _stems(w)}
+    paid = (AN_AMOUNT.search(line) and (not said.isdisjoint(PAID_NOW) or DID_PAY.search(line)) or not said.isdisjoint(PAYMENTS)) and "unpaid" not in c and not YES_OR_NO.search(line) and not STILL_TO_COME.search(line)
+    return "record_state", "" if not asks else "paid" if paid else "left"
 
 
 def _decide(c: set, words: list, person: Optional[str]) -> tuple:
@@ -557,7 +568,7 @@ def find(text: str, month: dict) -> Found:
         c.add("other_time")
     person = people[0] if len(people) == 1 else None
     question, topic = _decide(c, words, person)
-    one, money, towards = None, False, not c.isdisjoint(("owe", "to_us")) and bool(TOWARDS.search(line) or _to_a_customer(typed, month))
+    one, money, towards = None, "", not c.isdisjoint(("owe", "to_us")) and bool(TOWARDS.search(line) or _to_a_customer(typed, month))
     if towards:
         question = None
     if topic is None and (papers or missing):   # a document is named: only the document answers
@@ -597,7 +608,7 @@ def find(text: str, month: dict) -> Found:
     for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
         masked = _without(masked, month[part], word)
     readable = re.sub(r"\d+", "number", " ".join(masked)) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
-    return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money and question is not None)
+    return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "")
 
 
 # ----- the texts (Arabic is a draft until a native reader has checked it) -------------------------------------------
@@ -656,6 +667,9 @@ WORDS = {
         "record_state.open_full": "It is fully paid.", "record_state.open_part": "Part of it is paid.", "record_state.open_none": "No payment for it is entered.",
         "record_state.open_waits": "A payment for it waits for a person, so it does not count.",
         "record_state.open_how": "The total of the invoice less the payments entered for it.",
+        "record_state.paid_sales": "Paid by the customer on this invoice", "record_state.paid_sales_vat": "Paid by the customer on this invoice, with VAT",
+        "record_state.paid_purchase": "Paid to the supplier on this invoice", "record_state.paid_purchase_vat": "Paid to the supplier on this invoice, with VAT",
+        "record_state.paid_how": "The payments entered for the invoice, added up.",
         "record_state.missing": "No document of the practice month has that number. Type another one, or choose one of these.",
         "state.waiting": "Waiting for a person", "state.approved": "Approved", "state.no_approval": "No approval needed", "part": "Your plan has no records of this kind.",
         "stock_on_hand.title": "Stock value at cost price", "stock_on_hand.title_count": "Items in stock",
@@ -746,6 +760,9 @@ WORDS = {
         "record_state.open_full": "الفاتورة مسدَّدة بالكامل.", "record_state.open_part": "سُدِّد جزء منها.", "record_state.open_none": "لا توجد دفعة مقيَّدة لها.",
         "record_state.open_waits": "هناك دفعة لها تنتظر قرار شخص، لذلك لا تُحتسب.",
         "record_state.open_how": "إجمالي الفاتورة ناقص الدفعات المقيَّدة لها.",
+        "record_state.paid_sales": "ما دفعه لك العميل من هذه الفاتورة", "record_state.paid_sales_vat": "ما دفعه لك العميل من هذه الفاتورة، شاملًا الضريبة",
+        "record_state.paid_purchase": "ما دفعته للمورد من هذه الفاتورة", "record_state.paid_purchase_vat": "ما دفعته للمورد من هذه الفاتورة، شاملًا الضريبة",
+        "record_state.paid_how": "مجموع الدفعات المقيَّدة لهذه الفاتورة.",
         "record_state.missing": "لا يوجد في الشهر التجريبي مستند بهذا الرقم. اكتب رقمًا آخر أو اختر واحدًا من هذه.",
         "state.waiting": "بانتظار قرار شخص", "state.approved": "معتمد", "state.no_approval": "لا يحتاج إلى موافقة", "part": "لا توجد في خطتك سجلات من هذا النوع.",
         "then": "، ثم ", "cannot.profit": "لا يضم الشهر التجريبي كل التكاليف، مثل الإيجار والرواتب، لذلك لا يمكن حساب الربح منه.",
@@ -1007,17 +1024,19 @@ def _invoice_rows(k, ident: str, left: int) -> list:
             *({"what": "", "label": k.words[f"record_state.{name}"], "value": k.money(minor), "note": ""} for name, minor in (("paid", doc["total"] - left), ("left", left)))]
 
 
-def _still_open(k, ident: str) -> Optional[dict]:
-    """The answer about the money of one document: what is still open. None when the month can't tell it: an order, a payment, an invoice that waits."""
+def _its_money(k, ident: str, asked: str) -> Optional[dict]:
+    """The answer about the money of one document: what is still open, or the payments when the words ask what was `paid`. The other two amounts stand
+    below it. None when the month can't tell: an order, a payment, an invoice that waits."""
     left, doc = _left(k, ident), k.books.docs[ident]
     if left is None:
         return None
     waits = any(d["against"] == ident for _, d in k.books.of(PAID_BY[doc["kind"]], False))
     text = f"record_state.open_{'full' if not left else 'part' if left < doc['total'] else 'none'}{' record_state.open_waits' if waits else ''}"
-    rows = _invoice_rows(k, ident, left)[:2]   # the third is the figure
-    said = k.said("record_state", k.money(left), text + k.with_vat(rows), rows, {"id": "records", "type": doc["kind"], "record": ident},
-                  "open_sales" if doc["kind"] == "sales_invoice" else "open_purchase", {"id": ident, "name": ident})
-    return {**said, "how": k.words["record_state.open_how"]}
+    total, paid, still = _invoice_rows(k, ident, left)
+    figure, rows, name = (paid["value"], [total, still], "paid") if asked == "paid" else (still["value"], [total, paid], "open")
+    said = k.said("record_state", figure, text + k.with_vat(rows), rows, {"id": "records", "type": doc["kind"], "record": ident},
+                  f"{name}_{'sales' if doc['kind'] == 'sales_invoice' else 'purchase'}", {"id": ident, "name": ident})
+    return {**said, "how": k.words[f"record_state.{name}_how"]}
 
 
 def _record_state(k, about):
@@ -1167,7 +1186,7 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
         return _for_one(found, found.one, month, lang)
     if found.money and found.about:
         k = _Company(plan, month, released, lang, approved_digest, made)
-        out = _still_open(k, found.about)
+        out = _its_money(k, found.about, found.money)
         if out is None:
             return _out(month, {"kind": "unsure", "question": None, "near": _near(found, month, lang)})
         return _which_amount(_out(month, {"kind": "answer", "by": "code", "planDigest": k.digest, **out}), found.vat, plan, lang)

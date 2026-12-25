@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 import threading
+from pathlib import Path
 
 import pytest
 from test_online import PASS, STORY, Browser, Provider, make, static  # noqa: F401  (fixtures)
 
-from services.studio import notify, online
+from services.studio import notify, online, online_store
 from services.studio.online_store import DAY, Limits, Store
 from services.studio.server import StudioConfigError
 
@@ -116,6 +119,30 @@ def test_the_next_day_sends_again():
     n.limit("day")
     settle()
     assert len(hook.texts) == 2
+
+
+def test_every_limit_that_stops_the_ai_has_words_for_the_founder():
+    """`space` is one judge's own share: nobody is told."""
+    code = Path(online_store.__file__).read_text(encoding="utf-8")
+    names = set(re.findall(r'SpendRefused\("(\w+)"\)', code)) | set(re.findall(r'\("(\w+)", [^"]*?, lim\.\w+_micro_usd\)', code))
+    assert names == {"total", "day", "source", "space", "store"} and names - {"space"} <= set(notify.TEXT)
+
+
+def test_a_database_that_takes_no_write_is_told_once_although_it_cannot_note_it():
+    class Full(Store):
+        def claim_alert(self, kind, tries):
+            raise sqlite3.OperationalError("database or disk is full")
+        alert_sent = claim_alert
+    hook, said = Hook(), []
+    n = notify.Notifier(Full(":memory:"), hook, lambda event, **more: said.append(event))
+    for _ in range(3):
+        n.limit("store")
+        settle()
+    assert hook.texts == [notify.TEXT["store"]]
+    other = notify.Notifier(Full(":memory:"), hook, lambda event, **more: said.append(event))
+    other.limit("day")  # any other limit is counted there, and without the count nothing is sent
+    settle()
+    assert len(hook.texts) == 1 and said[-1] == "alert_failed"
 
 
 @pytest.mark.parametrize("url", ["http://hooks.example.test/x", "ftp://a", "hooks.example.test", "https://", "https://u:p@hooks.example.test/"])

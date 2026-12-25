@@ -26,8 +26,11 @@ WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of i
 # address asked 153 times in a minute.
 WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
 # Chat messages that may wait until money set aside for others is free again (`Line`): of one address, of all, and for how many seconds. An
-# address has money for six at once, so even two of them together, with everybody who waits, leave places of MESSAGES_AT_ONCE free.
+# address has money for six chat messages at once, so even two of them together, with everybody who waits, are fewer than MESSAGES_AT_ONCE.
 LINE_ADDRESS, LINE_ALL, LINE_SECONDS, LOOK_SECONDS = 8, 10, 20.0, 0.5
+# Questions cost a fifth of a message, so the money alone would let 30 of one address in. All together they keep to these places, for a room of
+# ten who ask at one moment, and leave the others to messages and approvals.
+QUESTIONS_AT_ONCE = 10
 # Approvals, of the plan and in the company, are worked out one after the other: how many there may be with the one at work, and for how many
 # seconds one waits. A room of ten may press at one moment. A page gives up after 20 seconds, and an approval must not go through after that.
 TURNS, TURN_SECONDS = 12, 15.0
@@ -166,16 +169,17 @@ class Pace:
 
     @contextmanager
     def one(self, space: str, address: str, long: str = ""):
-        """A place for one request, or `Busy`. `long` names what may wait for seconds: a "message" (or a question) or an "approval". It has
-        limits of its own (one at a time per space, the day's messages, the AI money, `Turns`), so it takes no place of its address and none
-        of the pages."""
-        mine, ours, message = ("space", space), ("address", address), (long, space)
-        every, most, places = ("messages", MESSAGES_AT_ONCE, (message,)) if long else ("all", ALL_AT_ONCE, (mine, ours))
+        """A place for one request, or `Busy`. `long` names what may wait for seconds: a "message", a "question" or an "approval". It has
+        limits of its own (one message or question and one approval at a time per space, the day's messages, the AI money, `Turns`), so it
+        takes no place of its address and none of the pages."""
+        mine, ours, message = ("space", space), ("address", address), ("approval" if long == "approval" else "message", space)
+        asks = long == "question"
+        every, most, places = ("messages", MESSAGES_AT_ONCE, (message, "questions") if asks else (message,)) if long else ("all", ALL_AT_ONCE, (mine, ours))
 
         def room() -> bool:
             return self._inside[message] < 1 if long else self._inside[mine] < SPACE_AT_ONCE and self._inside[ours] < ADDRESS_AT_ONCE
         with self._room:
-            if not self._take(mine, *SPACE_RATE) or not self._take(ours, *ADDRESS_RATE) or self._inside[every] >= most:
+            if not self._take(mine, *SPACE_RATE) or not self._take(ours, *ADDRESS_RATE) or self._inside[every] >= most or (asks and self._inside["questions"] >= QUESTIONS_AT_ONCE):
                 raise Busy()
             if not room():
                 if long or self._waiting[ours] >= WAITING:

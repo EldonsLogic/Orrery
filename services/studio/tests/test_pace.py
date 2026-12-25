@@ -169,6 +169,47 @@ def test_even_two_addresses_with_all_who_wait_leave_places_for_the_others():
     assert pace.MESSAGES_AT_ONCE + pace.ALL_AT_ONCE < 48
 
 
+def test_who_left_leaves_the_line_and_nothing_is_tried_for_them():
+    line, money, left = pace.Line(), Money(), []
+    t = threading.Thread(target=lambda: left.append(gone_from(line, money)), daemon=True)
+    t.start()
+    t.join(5)
+    assert left == ["gone"] and not line._line and not money.went
+
+
+def gone_from(line, money):
+    try:
+        return line.hold("home", lambda turn: money("me", turn), lambda: True)
+    except pace.Gone:
+        return "gone"
+
+
+def test_nobody_waits_for_money_longer_than_the_line_allows():
+    now, money = [0.0], Money()
+    line = pace.Line(lambda: now[0])
+
+    def attempt(turn):
+        now[0] += pace.LINE_SECONDS / 2 + 1  # looked twice, and the time is over
+        return money("me", turn)
+    with pytest.raises(SpendRefused):
+        line.hold("home", attempt, lambda: False)
+    assert now[0] < 3 * pace.LINE_SECONDS and not line._line
+
+
+def test_questions_leave_places_for_messages_and_approvals():
+    p = pace.Pace(lambda: 0.0)
+    with ExitStack() as open_:
+        def come(kind, who):
+            return lambda: open_.enter_context(p.one(who, "home", long=kind))
+        asked = left(lambda it=iter(range(40)): come("question", f"q{next(it)}")(), 40)
+        assert asked == pace.QUESTIONS_AT_ONCE >= 10  # a room of ten may all ask at one moment
+        come("message", "m")()
+        come("approval", "q0")()  # also while their own question is with the AI
+        with pytest.raises(pace.Busy):
+            come("message", "q0")()  # one message or question of one judge
+    assert not p._inside and pace.QUESTIONS_AT_ONCE + pace.TURNS < pace.MESSAGES_AT_ONCE
+
+
 # ------------------------------------------------------------------ approvals take turns
 def test_turns_go_by_the_order_of_coming_and_one_at_a_time():
     turns, order, inside = pace.Turns(), [], []

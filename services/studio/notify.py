@@ -6,6 +6,7 @@ and nothing about a judge. It is sent on its own thread, so neither a slow nor a
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import urllib.request
 from pathlib import Path
@@ -43,6 +44,7 @@ class Notifier:
     def __init__(self, store, send, log):
         self._store, self._send, self._log = store, send, log
         self._lock, self._on_its_way = threading.Lock(), set()
+        self._told_of_the_store = False
 
     def limit(self, kind: str) -> None:
         """`kind` is a key of TEXT. Returns at once and never raises: the judge's request goes on either way."""
@@ -50,12 +52,22 @@ class Notifier:
             if self._send is None:
                 return
             with self._lock:  # two judges at the limit at once: one message
-                if kind in self._on_its_way or not self._store.claim_alert(kind, TRIES):
+                if kind in self._on_its_way or not self._claim(kind):
                     return
                 self._on_its_way.add(kind)
             threading.Thread(target=self._deliver, args=(kind,), daemon=True).start()
         except Exception as exc:
             self._log("alert_failed", limit=kind, type=type(exc).__name__)
+
+    def _claim(self, kind: str) -> bool:
+        """The store counts the tries of a day. When the store is what failed, it may not count either: then once as long as this process runs."""
+        try:
+            return self._store.claim_alert(kind, TRIES)
+        except sqlite3.Error:
+            if kind != "store" or self._told_of_the_store:
+                raise
+            self._told_of_the_store = True
+            return True
 
     def _deliver(self, kind: str) -> None:
         try:

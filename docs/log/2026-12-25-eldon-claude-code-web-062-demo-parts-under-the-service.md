@@ -26,3 +26,15 @@ Unknown. No AI call.
 
 ## Next step
 WEB-062: C2 (the service) stands on this branch, C3 (container, load run) on C2.
+
+## After the first review (claude-sonnet-5-6, seven Low points)
+- The plan page takes the same turn as a decision before it reads the approval record; a read in the middle of a decision answered with an error.
+- An amount said before a change of country keeps its currency in "you told me ... before" and in "I kept your earlier answer".
+- A database that takes no write reaches the founder, once per run of the service, also when the note about it cannot be written.
+- More words that turn a sentence around, in both languages, also with "and" or "so" in front of an Arabic word.
+- Tests for the long first message, the engine's name in an answer that code reads itself, a leaver in the line, and the end of the wait.
+- Typed questions keep to 10 of the 24 places that may wait; approvals take turns (`Turns`), twelve at most, 15 seconds at most. C2 uses both.
+
+## With #1071 (typed amounts) in the base
+- The final head b32542e66a7f963e895c9f77af0941170f6e6802 is merged into the collecting branch, and that into this one. Both changes to the chat are tested together: a limit in words beside a waiting change of country, and a limit in words beside a word that turns the sentence around, in both languages.
+- Seen, not changed here: right behind an amount the reader does not know the word "مش" («فوق خمسين ألف مش بتطلع»), so the limit is asked again. It was so before #1071. The word belongs into the list of short words in `services/discovery/interview/number_words.py`.

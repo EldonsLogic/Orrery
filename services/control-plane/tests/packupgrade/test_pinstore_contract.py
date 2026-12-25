@@ -2,15 +2,29 @@
 its real store to `STORES`; the test uses the port only. All data is fictional."""
 import pytest
 
-from packupgrade.fakes import FakePinStore
+from packupgrade.fakes import FakePinStore, FakeUpgradeStore
 from packupgrade.ports import StoreConflict
 
-STORES = [FakePinStore]
+
+
+def fakes():
+    """A pin store and the schedule store that shares its transactions."""
+    store, schedules = FakePinStore(), FakeUpgradeStore()
+    store.schedules = schedules
+    return store, schedules
+
+
+STORES = [fakes]
 
 
 @pytest.fixture(params=STORES)
-def store(request):
+def both(request):
     return request.param()
+
+
+@pytest.fixture
+def store(both):
+    return both[0]
 
 
 def test_the_store_itself_refuses_a_second_use_of_one_approval(store):
@@ -52,3 +66,51 @@ def test_a_request_id_is_taken_once_by_a_pin_write_or_a_cancel(store):
         with pytest.raises(StoreConflict):
             store.put_request(rid, "fingerprint", {"status": "cancelled", "auditId": "audit:second"})
         assert store.get_request(rid) == ("fingerprint", {"status": status})
+
+
+def test_the_history_grows_with_the_pin_in_one_write_and_never_shrinks(store):
+    """Which versions a company has had (Q-948): a refused write adds nothing, and a removed draft stays in it."""
+    def commit(n, rid):
+        seq = store.get_row("t_co_c1", "SA")["rowSeq"]
+        store.commit_pin("t_co_c1", "SA", seq, {"rowSeq": seq + 1, "pinSeq": n}, {"pinSeq": n}, rid, "fingerprint",
+                         {"status": "moved"})
+
+    store.put_row("t_co_c1", "SA", 0, {"rowSeq": 1})
+    assert store.pin_history("t_co_c1", "SA") == []
+    commit(1, "req:1")
+    with pytest.raises(StoreConflict):
+        commit(2, "req:1")
+    assert store.pin_history("t_co_c1", "SA") == [{"pinSeq": 1}]
+    store.put_row("t_co_c1", "SA", 2, {"rowSeq": 3})
+    commit(2, "req:2")
+    assert store.pin_history("t_co_c1", "SA") == [{"pinSeq": 1}, {"pinSeq": 2}]
+    assert store.pin_history("t_co_c1", "SA")[-1] == store.get_pin("t_co_c1", "SA")
+    assert store.pin_history("t_co_c2", "SA") == store.pin_history("t_co_c1", "AE") == []
+
+
+@pytest.mark.parametrize("schedule, lands", [
+    ({"state": "scheduled"}, False), ({"state": "held", "heldFrom": "scheduled", "holdReason": "move_failed"}, False),
+    ({"state": "held", "heldFrom": "rolling_back", "holdReason": "staff"}, False),
+    ({"state": "scheduled", "targetVersion": "0.4.0"}, True), ({"state": "scheduled", "countryCode": "AE"}, True),
+    ({"state": "rolling_back"}, True), ({"state": "completed"}, True), (None, True)])
+def test_a_roll_back_without_a_schedule_looks_at_the_open_schedule_inside_its_write(both, schedule, lands):
+    """The caller looked just before; this schedule was stored in between."""
+    store, schedules = both
+    store.put_row("t_co_c1", "SA", 0, {"rowSeq": 1})
+    if schedule is not None:
+        schedules.put_schedule("upgrade:1", 0, {"id": "upgrade:1", "countryCode": "SA", "targetVersion": "0.3.0",
+                                                "seq": 1, **schedule}, "req:create", "fingerprint", {})
+
+    def commit():
+        store.commit_pin("t_co_c1", "SA", 1, {"rowSeq": 2, "pinSeq": 1}, {"pinSeq": 1}, "req:1", "fingerprint",
+                         {"status": "moved"}, "use-1", leaves="0.3.0")
+
+    if lands:
+        commit()
+        assert store.get_pin("t_co_c1", "SA") == {"pinSeq": 1}
+        return
+    with pytest.raises(StoreConflict):
+        commit()
+    assert (store.get_row("t_co_c1", "SA"), store.get_pin("t_co_c1", "SA"), store.get_request("req:1")) == (
+        {"rowSeq": 1}, None, None)
+    assert not store.approval_used("use-1") and store.pin_history("t_co_c1", "SA") == []

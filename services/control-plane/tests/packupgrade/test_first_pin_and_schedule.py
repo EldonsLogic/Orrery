@@ -3,11 +3,12 @@ the accountant can stop first pins, and a roll-back names every company that is 
 import pytest
 
 from packupgrade import Actor, UpgradeError, session_ref
+from packupgrade.emergency import EmergencyRollback
 from packupgrade.fakes import FakeRepoPacks
 from packupgrade.firstpins import FirstPins
 from pu_support import ACC, D1, D2, D3, FDR, HOUR, PACKS, T0, World, refused as pu, staff, stamp
 from test_first_pins import WAITING, r  # noqa: F401
-from test_pinregistry import PID, SVC, _wired, refused
+from test_pinregistry import FOUNDER, PID, SVC, _wired, refused
 
 ACC2 = "staff:acct-sa-02"
 LEFT = "country_pack.upgrade.tenant_left_on_target"
@@ -31,10 +32,14 @@ class Market:
     def version(self, tenant):
         return self.r.pin(tenant)["version"]
 
-    def completed(self, version, start=0, **kw):
-        """A schedule that ran to its end; its canary window opens one hour after `start`."""
+    def completed(self, version, start=0, held=False, **kw):
+        """A schedule that ran to its end; its canary window opens one hour after `start`. `held`: the accountant held
+        it once before that, and a founder released it."""
         sid = self.w.create(version, cohorts=self.w.cohorts((start + 1, start + 3), (start + 4, start + 8)),
                             **kw)["schedule"]["id"]
+        if held:
+            self.w.hold(sid, actor=staff(ACC))
+            self.w.release(sid)
         for hour in (1.5, 4.5, 8.5):
             self.w.at(start + hour)
             s = self.w.advance(sid)["schedule"]
@@ -170,6 +175,91 @@ def test_rolling_back_the_older_of_two_completed_schedules_stops_the_newer_one_t
     assert m.w.store.last_completed("SA", "general")["id"] == newer
     refused(m.pin_first("t_co_n"), "content_stopped", False)
     assert m.r.pin("t_co_n") is None
+
+
+def two_completed(**kw):
+    """An older and a newer schedule of one content, both completed, and a company that waits for its first version."""
+    m = Market()
+    older = m.completed("0.3.0", **kw)
+    m.company("t_co_c9", cohort="canary")
+    m.r.store.seed_pin("t_co_c9", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
+    newer = m.completed("0.3.0", start=10)
+    m.company("t_co_n")
+    return m, older, m.w.store.schedules[newer]
+
+
+def test_a_roll_back_writes_its_own_time_over_that_of_an_earlier_hold():
+    """Fourth review of #1008. The older schedule was held and released long before the newer one was approved, so the
+    time of that hold must not stand for the roll-back."""
+    m, older, newer = two_completed(held=True)
+    assert m.w.store.schedules[older]["stoppedAt"] < newer["createdAt"]
+    assert m.w.rollback(older)["schedule"]["stoppedAt"] == stamp(m.w.now)
+    refused(m.pin_first("t_co_n"), "content_stopped", False)
+
+
+@pytest.mark.parametrize("cohorts", [["canary"], ["general"], ["canary", "general"]])
+def test_a_clock_that_was_set_back_never_hides_a_roll_back(cohorts):
+    """The newer schedule is there already, so the stop is later, whatever the clock says now."""
+    m, older, newer = two_completed()
+    newer["cohorts"] = [c for c in newer["cohorts"] if c["cohort"] in cohorts]
+    m.w.at(-5)
+    s = m.w.rollback(older)["schedule"]
+    assert s["stoppedAt"] == newer["createdAt"] > stamp(m.w.now)
+    assert m.w.store.stopped_after(newer["id"]) is True
+
+
+def test_a_schedule_approved_while_the_clock_is_behind_an_earlier_stop_gives_no_first_version():
+    """It looks older than the stop. The safe answer stands until a schedule is approved after that time."""
+    m = Market()
+    old = m.completed("0.3.0")
+    m.w.rollback(old)
+    assert m.w.advance(old)["schedule"]["state"] == "rolled_back"
+    m.w.at(-20)
+    m.completed("0.3.0", start=-20)
+    m.company("t_co_n")
+    refused(m.pin_first("t_co_n"), "content_stopped", False)
+    m.company("t_co_c9", cohort="canary")
+    m.r.store.seed_pin("t_co_c9", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
+    m.w.at(20)
+    sid = m.w.create("0.3.0", cohorts=m.w.cohorts((21, 23), (24, 28)))["schedule"]["id"]
+    for hour in (21.5, 24.5):
+        m.w.at(hour)
+        s = m.w.advance(sid)["schedule"]
+    assert (s["state"], s["holdReason"]) == ("held", "tenant_unpinned")  # it waits for this company
+    assert m.pin_first("t_co_n", rid="req:first-2")["status"] == "moved"
+
+
+def test_one_company_that_goes_back_alone_does_not_stop_the_version_for_others():
+    """ADR-0093 section 6: when the version itself is bad, its schedule is rolled back too."""
+    m = Market()
+    m.completed("0.3.0")
+    m.r.reg.stepups.add("stepup:em-1", FDR, stamp(m.r.reg.clock()))
+    out = EmergencyRollback(m.r.reg).roll_back(
+        "req:em-1", tenant_id="t_co_c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
+        step_up_ref="stepup:em-1", reason_ref="reason:em-01", approval_ref="appr:em-01", actor=FOUNDER)
+    assert (out["status"], m.version("t_co_c1")) == ("moved", "0.2.0")
+    m.company("t_co_n")
+    assert m.pin_first("t_co_n")["status"] == "moved" and m.version("t_co_n") == "0.3.0"
+
+
+def test_a_hold_with_a_clock_that_was_set_back_keeps_the_time_of_the_roll_back():
+    m, older, newer = two_completed()
+    stopped_at = m.w.rollback(older)["schedule"]["stoppedAt"]
+    m.w.at(-5)
+    assert m.w.hold(older, actor=staff(ACC))["schedule"]["stoppedAt"] == stopped_at
+    refused(m.pin_first("t_co_n"), "content_stopped", False)
+
+
+@pytest.mark.parametrize("damage", ["down", "no time"])
+def test_a_roll_back_that_cannot_read_the_newer_schedule_costs_no_sign_in(damage):
+    m, older, newer = two_completed()
+    if damage == "down":
+        m.w.store.last_completed = lambda *a: 1 / 0
+    else:
+        newer["createdAt"] = None
+    su = m.w.step_up(subject=FDR)
+    assert pu(m.w.rollback, older, step_up=su) == "PU-031"
+    assert su["ref"] not in m.w.stepups.used and m.w.store.schedules[older]["state"] == "completed"
 
 
 def test_a_stop_during_the_audit_write_stops_the_first_pin_too(r):  # noqa: F811

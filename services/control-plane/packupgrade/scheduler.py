@@ -351,7 +351,8 @@ class UpgradeScheduler:
             held_from, was = s["heldFrom"], {"heldFor": s["holdReason"]}
         audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff",
                                     **was)
-        s.update(holdReason="staff", heldFrom=held_from, stoppedAt=_stamp(self.clock()), seq=seq + 1)
+        s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1,
+                 stoppedAt=max(_stamp(self.clock()), s.get("stoppedAt") or ""))  # never earlier than a stop before it
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     @_closed
@@ -383,16 +384,51 @@ class UpgradeScheduler:
             return fp
         _check(s.get("heldFrom") != "rolling_back", "PU-020")  # a held roll-back is released, not re-approved
         self._no_other_open(s)  # a completed schedule is not reopened over a newer open one
+        # this stop is later than every completed schedule, also when the clock was set back (`stopped_after`)
+        newest = _port("PU-031", lambda: max(["", *(d["createdAt"] for c in COHORTS if (
+            d := self.store.last_completed(s["countryCode"], c)))]))
         statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
                                                                  reasonRef=reason_ref, approvalRef=approval_ref))
         seq = s["seq"]
         audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
                                     approvalRef=approval_ref)
-        s.update(seq=seq + 1, stoppedAt=_stamp(self.clock()),
-                 rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
-                           "stepUpRef": step_up["ref"], "reasonRef": reason_ref, "requestId": request_id,
-                           "statementDigest": statement})
+        s.update(seq=seq + 1, stoppedAt=max(_stamp(self.clock()), newest),
+                 rollback=self._approval(request_id, actor, step_up, reason_ref, approval_ref, statement))
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
+
+    @staticmethod
+    def _approval(request_id, actor, step_up, reason_ref, approval_ref, statement) -> dict:
+        return {"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
+                "stepUpRef": step_up["ref"], "reasonRef": reason_ref, "requestId": request_id,
+                "statementDigest": statement}
+
+    @_closed
+    def approve_rollback_again(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict,
+                               reason_ref: str, approval_ref: str) -> dict:
+        """Another founder approves the rest of a running roll-back, when the founder who approved it is no longer one
+        (Q-947): fresh step-up and written reason, as for `rollback`. The new approval replaces the stored one for the
+        companies that are still to move. An approval that still counts is not replaced (`PU-020`), and a missing or
+        changed one is not repaired (`PU-013`). A held roll-back stays held until a founder releases it."""
+        s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "rollback_again",
+                                   {"reasonRef": reason_ref, "approvalRef": approval_ref},
+                                   ("rolling_back", "held"), lambda s: self._founder(actor))
+        if s is None:
+            return fp
+        _check(s["state"] == "rolling_back" or s["heldFrom"] == "rolling_back", "PU-020")
+        code = _port("PU-031", approval_refusal, s, schedule_id, stepups=self.stepups, trusted=self.trusted)
+        _check(code is not None, "PU-020")
+        _check(code == "approval_invalid", "PU-013")
+        statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
+                                                                 reasonRef=reason_ref, approvalRef=approval_ref))
+        old, seq = s["rollback"], s["seq"]
+        audit_id = self._transition(s, request_id, actor, s["state"], "rollback_again", reasonRef=reason_ref,
+                                    approvalRef=approval_ref,
+                                    replaces={"approvalRef": old["ref"], "approvedBy": old["approvedBy"]})
+        for m in s["moves"].values():
+            if m["status"] in ROLL_BACK and "rollbackAttempt" in m:
+                m["rollbackAttempt"] += 1  # the registry keeps the earlier request id for the earlier approval
+        s.update(seq=seq + 1, rollback=self._approval(request_id, actor, step_up, reason_ref, approval_ref, statement))
+        return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     # 3. advance (the scheduler tick) ------------------------------------------------------------------------
     @_closed

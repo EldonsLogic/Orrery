@@ -113,7 +113,7 @@ class PinRegistry:
                  packs, settings):
         self.store, self.index, self.audit, self.trusted = store, index, audit, trusted
         self.key_env, self.services, self.clock = key_env, frozenset(scheduler_subjects), clock
-        self.schedules, self.stepups = schedules, stepups  # read only: the approvals stored with a schedule
+        self.schedules, self.stepups = schedules, stepups  # read only here; `emergency.py` spends a founder's step-up
         self.packs, self.settings = packs, settings  # read only
 
     # --- reads (the scheduler's Registry and PinMover read side) ----------------------------------------------
@@ -287,11 +287,11 @@ class PinRegistry:
         return back.get("origin") if isinstance(back, dict) and back.get("pinSeq") == pin["pinSeq"] else pin["pinSeq"]
 
     def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
-                schedule_ref=None, approval_use=None, schedule_move=None, recheck=None) -> dict:
+                schedule_ref=None, approval_use=None, schedule_move=None, recheck=None, leaves=None) -> dict:
         """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
         fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs
         between the two: what it refuses is not written, and the intent gets its `aborted` entry; for a signed pin it
-        returns the newest index, read again."""
+        returns the newest index, read again. `leaves`: see `PinStore.commit_pin`."""
         tenant_id, country = row["tenantId"], row["countryCode"]
         last = pin or _read(self.store.get_pin, tenant_id, country)
         _need(last is None or _int(last.get("pinSeq")), "registry_unavailable")
@@ -315,7 +315,8 @@ class PinRegistry:
             if newest is not None:
                 new_pin["indexSeqAtPin"], follow_ups = newest["indexSeq"], newest["followUpOpen"]
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
-                                  approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups))
+                                  approval_use, schedule_move, self._event(row, new_pin, from_version, follow_ups),
+                                  leaves)
         except Exception as e:
             # the stored request decides: a racing try of this same request may have moved the pin, a cancel may have
             # ended it, or this write committed and only its answer was lost. With nothing stored, a refusal or a lost
@@ -492,6 +493,16 @@ class PinRegistry:
         return {"source": "store", "packId": pack["packId"], "version": pack["version"],
                 "contentDigest": content_digest, "publishId": publish_id, "indexSeqAtPin": idx["indexSeq"]}
 
+    def _older_pack(self, pin, to_version, entry) -> dict:
+        """The pack of `entry`, when the company may go back to it from `pin`: the policy of the version it leaves
+        decides (ADR-0071 3.2), and its own settings must fit."""
+        tenant_id, country = pin["tenantId"], pin["countryCode"]
+        _policy_allows(self._pack(country, pin["version"], pin["contentDigest"]), to_version)
+        pack = self._pack(country, to_version, entry["contentDigest"])
+        _need(pack["packId"] == pin["packId"], "pack_content_mismatch")
+        self._accepts(tenant_id, country, pack)
+        return pack
+
     def rollback(self, request_id, *, tenant_id, country, to_version, expected_version, schedule_ref, approval,
                  actor) -> dict:
         """Move back to an older, still allowed version, only from `expected_version` (a newer move is never
@@ -554,10 +565,7 @@ class PinRegistry:
             _need(isinstance(made, dict) and made == {
                 "fromVersion": to_version, "toVersion": expected_version, "contentDigest": pin.get("contentDigest"),
                 "pinSeq": self._origin(pin), "fromSeq": made.get("fromSeq")}, "approval_not_bound")
-            _policy_allows(self._pack(country, cur, pin["contentDigest"]), to_version)  # the version it leaves decides
-            pack = self._pack(country, to_version, entry["contentDigest"])
-            _need(pack["packId"] == pin["packId"], "pack_content_mismatch")
-            self._accepts(tenant_id, country, pack)
+            pack = self._older_pack(pin, to_version, entry)
             return self._commit(request_id, fp, row, pin, "rollback", changed_by,
                                 self._signed(pack, entry["contentDigest"], entry["publishId"], idx), approval,
                                 "rollback", schedule_ref=schedule_ref, approval_use=use, recheck=again,

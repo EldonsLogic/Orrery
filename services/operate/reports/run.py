@@ -78,7 +78,7 @@ class SavedReports:
             raise ReportError("RPT-007") from None
         out = builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
         branch = _live(setup)[branch_of(definition)] if "filters" in definition else None
-        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branch)}
+        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branch), "branch": branch}
 
 
 def _live(setup: dict) -> dict:

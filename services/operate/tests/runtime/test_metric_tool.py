@@ -65,7 +65,8 @@ def test_value_is_code_computed_and_result_has_no_events():
     assert r.result["value"] == "115.01" and r.result["metric"] == "sales.revenue"
     assert set(r.result) == {"metric", "label_key", "unit", "value", "currency", "params"}
     assert "E1" not in json.dumps(r.result) and "INV-1" not in json.dumps(r.result)
-    assert r.said == {"en": "Sales revenue in 2026-11: SAR 115.01", "ar": "إيرادات المبيعات في 2026-11: SAR 115.01"}
+    assert r.said == {"en": "Sales revenue in 2026-11: SAR 115.01\nThe figures cover the whole company.",
+                      "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nتشمل الأرقام الشركة كلها."}
 
 
 @pytest.mark.parametrize("more,en,ar", [

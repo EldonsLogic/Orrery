@@ -1,4 +1,9 @@
 {
+  "notFound": {
+    "title": "Page not found",
+    "body": "There is no page at this address. The link may be old or mistyped.",
+    "home": "Go to the home page"
+  },
   "common": {
     "skipToContent": "Skip to content",
     "home": "Home",

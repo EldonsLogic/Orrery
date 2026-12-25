@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 STORY = json.loads((Path(__file__).resolve().parents[2] / "web/app/messages/en.json").read_text(encoding="utf-8"))["demo"]["chat"]["exampleText"]
-PAGE, COMPANY, MESSAGE = 2.0, 20.0, 45.0  # seconds: the slowest good page, first look at a company, and reply in the chat
+PAGE, APPROVAL, COMPANY, MESSAGE = 2.0, 10.0, 20.0, 45.0  # seconds: the slowest good page, approval (ten may press at one moment), look at a company, reply in the chat
 GAPS = (2, 3, 5, 8, 12)  # a page asks a busy service again after these waits, web/app/src/demo/patient.ts
 
 
@@ -41,7 +41,7 @@ class Judge:
         if u.scheme == "http" and u.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("use https: over http the passcode could be read on its way")
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-        self.line = kind(u.hostname, u.port, timeout=120)
+        self.line = kind(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=120)
         self.origin, self.cookie, self.thread = f"{u.scheme}://{u.netloc}", "", "t-1"
         self.passcode, self.seen, self.gaps = passcode, seen, gaps
 
@@ -61,7 +61,8 @@ class Judge:
         return r.status, raw
 
     def ask(self, step: str, method: str, path: str, body=None, good=PAGE) -> bytes:
-        """One step as the page does it: a page that is only read asks a busy service again. Kept: how long the judge waited in all."""
+        """One step as the page does it: a page that is only read asks a busy service again. What a judge pressed is pressed again after the same
+        waits, which the page leaves to the judge. Kept: how long the judge waited in all."""
         start, tries = time.monotonic(), 0
         while True:
             status, raw = self._once(method, path, body)
@@ -97,7 +98,7 @@ class Judge:
         reason = next(d for d in view["decisions"] if d["key"] == "approve")["reasons"][0]["value"]
         self.ask("approve the plan", "POST", "/v1/discovery/decision", {
             "decision": "approve", "reason": reason, "note": "", "seenBlueprintDigest": view["blueprintDigest"], "seenQuoteDigest": view["quoteDigest"],
-            "confirmations": [c["key"] for c in view["confirmations"]], "code": self.read("code", "/v1/demo/phone")["code"]})
+            "confirmations": [c["key"] for c in view["confirmations"]], "code": self.read("code", "/v1/demo/phone")["code"]}, APPROVAL)
 
     def company(self) -> None:
         first = self.read("company, first look", "/v1/demo/practice", COMPANY)
@@ -106,7 +107,7 @@ class Judge:
         self.ask("a question", "POST", "/v1/demo/ask", {"question": "sales_month", "lang": "en"})
         self.ask("search", "POST", "/v1/demo/search", {"role": "owner", "text": "Distribution"})
         invoice = next(h["id"] for h in first["held"] if h["id"].startswith("INV"))
-        self.ask("approve an invoice", "POST", "/v1/demo/practice/release", {"ids": [invoice], "planDigest": first["planDigest"]}, COMPANY)
+        self.ask("approve an invoice", "POST", "/v1/demo/practice/release", {"ids": [invoice], "planDigest": first["planDigest"]}, APPROVAL)
         self.read("company, again", "/v1/demo/practice", COMPANY)
 
 

@@ -1,6 +1,6 @@
 name: Online demo image
 
-# WEB-062, ADR-0141: build the online judge demo's container, start it as its host will, and let ten judges go the whole way in it.
+# WEB-062, ADR-0141: build the online judge demo's container, start it as its host will, and let judges go the whole way in it.
 # The AI is the stand-in of services/studio/stand_in_ai.py: no key, no call to a provider, nothing is pushed or deployed. The settings
 # are made up in the run and end with it. What only the real host can show (its proxy, its processor, its disk) stays in
 # services/studio/README.md, "Steps for the person who sets up the host".
@@ -62,13 +62,16 @@ jobs:
           grep -q '"ai": true, "ai_stand_in": true' "$RUNNER_TEMP/log"
           test "$(docker exec demo id -u)" = 10001
 
-      - name: Ten judges go the whole way
+      - name: One judge, then three, then ten go the whole way
         run: |
           set -euo pipefail
           DEMO_PASSCODE="$(sed -n 's/^DEMO_PASSCODE=//p' "$RUNNER_TEMP/settings")"
           export DEMO_PASSCODE
           # A shared runner says nothing about the speed of the host, so here a slow page is named and does not fail the job.
-          python3 services/studio/load_check.py "$ORIGIN" --slow-is-fine | tee -a "$GITHUB_STEP_SUMMARY"
+          # One judge alone is what a normal visit feels like; ten are a room that starts together.
+          for judges in 1 3 10; do
+            python3 services/studio/load_check.py "$ORIGIN" --judges "$judges" --slow-is-fine | tee -a "$GITHUB_STEP_SUMMARY"
+          done
           docker stats --no-stream --format 'memory {{.MemUsage}}' demo | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: A restart keeps what a judge did, and the log holds no words and no passcode

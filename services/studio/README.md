@@ -177,14 +177,14 @@ Ten judges behind one address, all at the same time, on the real host and before
    DEMO_PASSCODE=... python3 services/studio/load_check.py https://demo.example.com
    ```
 
-   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: everybody got through, no page took longer than 2 seconds, and no look at the practice company, the first one and the one after an approval, longer than 20. The waits of a page that asks a busy service again count as waiting.
+   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: everybody got through, no page took longer than 2 seconds, no approval longer than 10, and no look at the practice company, the first one and the one after an approval, longer than 20. The waits of a page that asks a busy service again count as waiting.
 4. Take the address away, set the real key, stop the second container and restart the demo. `started` must say `"ai_stand_in": false`. Until then judges would get the answers of the stand-in, which knows one story only.
 
 **It does not show the money limits:** the stand-in counts one token per call. With the real AI ten judges behind one address share the dollar a day of that address (ADR-0141, item 5) and may use it up; then the interview goes on without the AI, and a founder gets the alert.
 
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the step at which a judge could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 
-GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host.
+GitHub builds the same image for each pull request that touches it, starts it with the stand-in and does the same run with one judge, with three and with ten (`.github/workflows/online-demo-image.yml`). There a slow page is only named, because a shared runner says nothing about the host.
 
 ### A proxy in front is required
 

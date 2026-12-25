@@ -8,7 +8,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 import pytest
 import test_online as T
 
-from services.studio import load_check, online, stand_in_ai
+from services.studio import load_check, online, pace, stand_in_ai
 from services.studio.online_store import Limits, Store
 from studio_testlib import REPO
 from test_online import Provider, static  # noqa: F401  (a fixture)
@@ -81,6 +81,16 @@ def test_the_run_fails_when_a_page_is_slow_or_a_judge_is_stopped(demo, monkeypat
     assert load_check.run(judge.origin, T.PASS, judges=1, pause=0, say=said.append, slow_is_fine=True) is True and said[-1].startswith("PASS, but 1 slow")
 
 
+def test_an_approval_has_a_time_of_its_own(demo, monkeypatch):
+    """Ten who press at one moment are heard one after the other (pace.Turns), so it may take longer than a page."""
+    start, _ = demo
+    assert load_check.PAGE < load_check.APPROVAL < pace.TURN_SECONDS
+    monkeypatch.setattr(load_check, "APPROVAL", 0)
+    said = []
+    load_check.run(start(the_example), T.PASS, judges=1, pause=0, gaps=(0.2,) * 60, say=said.append, slow_is_fine=True)
+    assert {x.split("  ")[1] for x in said if "over 0" in x} == {"approve the plan", "approve an invoice"}
+
+
 def test_a_busy_service_is_asked_again_like_a_page_does_and_the_wait_counts(monkeypatch):
     seen, waited, answers = [], [], [(429, b'{"error": {"code": "busy"}}')] * 2 + [(200, b"{}")]
     judge = load_check.Judge("https://demo.example.com", "x", seen)
@@ -113,6 +123,12 @@ def test_the_passcode_leaves_this_machine_only_encrypted(address, monkeypatch, c
 @pytest.mark.parametrize("address", ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "https://demo.example.com"])
 def test_a_run_on_this_machine_needs_no_https(address):
     assert load_check.Judge(address, "x", []).origin == address
+
+
+@pytest.mark.parametrize("address,host_and_port", [("http://[::1]", ("::1", 80)), ("http://localhost", ("localhost", 80)), ("https://demo.example.com", ("demo.example.com", 443))])
+def test_an_address_without_a_port_is_called_at_the_usual_one(address, host_and_port):
+    line = load_check.Judge(address, "x", []).line
+    assert (line.host, line.port) == host_and_port
 
 
 @pytest.mark.parametrize("key", ["a real key, as an example", "made-up ", "", None])

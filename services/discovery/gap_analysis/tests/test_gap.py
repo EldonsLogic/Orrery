@@ -84,6 +84,26 @@ def test_example_blueprint_against_fixture_library():
     assert "engine_incompatible" in codes(by_id(analyse(other, fixture_lib()))["entity:customer"])
 
 
+@pytest.mark.parametrize("own,vat_report,invoicing", [
+    ([], "uncovered", "uncovered"),
+    ([mk("reports.vat_summary", arts=(("report", "vat_summary"),), requires=[{"capability": "sales.thing.entities", "versionRange": "^0.1.0"}])], "uncovered", "uncovered"),
+    ([mk("reports.vat_summary", arts=(("report", "vat_summary"),), requires=[{"capability": "sales.thing.entities", "versionRange": "^0.1.0"}]), mk()], "covered", "uncovered"),
+    ([mk("reports.vat_summary", arts=(("report", "vat_summary"),)), mk("compliance.made_up", cap="compliance.made_up.entities")], "covered", "covered")])
+def test_a_sample_covers_no_tax_need_and_everything_else_as_before(own, vat_report, invoicing):
+    """ADR-0174: with a `tax_library` only that one counts for e-invoicing, VAT, the VAT report, payroll and wage protection."""
+    b = bp(["thing"], [{"id": "compliance.made_up", "versionRange": "^0.1.0"}], reports=["vat_summary", "sales"], ei={"mode": "made_up", "componentId": "compliance.made_up"})
+    b["compliance"].update(country="SA", vat={"registered": True}, payroll={"socialInsurance": "gosi", "wpsEnabled": True})
+    samples = [mk(), mk("compliance.made_up", cap="compliance.made_up.entities"), mk("reports.all", arts=(("report", "vat_summary"), ("report", "sales"))),
+               *(mk(f"tax.{x}", cap=f"{x}.sa") for x in ("vat", "payroll", "wps"))]
+    tax = {"compliance:einvoicing.made_up", "vat:vat.sa", "payroll:payroll.sa", "wps:wps.sa", "report:vat_summary"}
+    before = by_id(analyse(b, samples))
+    assert {before[x]["status"] for x in tax} == {"covered"}
+    after = by_id(analyse(b, samples, tax_library=own))
+    assert {x: after[x]["status"] for x in tax} == {"compliance:einvoicing.made_up": invoicing, "vat:vat.sa": "uncovered", "payroll:payroll.sa": "uncovered",
+                                                    "wps:wps.sa": "uncovered", "report:vat_summary": vat_report}
+    assert {k: v for k, v in after.items() if k not in tax} == {k: v for k, v in before.items() if k not in tax}
+
+
 def test_covered_has_manifest_evidence_and_blueprint_pointer():
     r = by_id(analyse(bp(["thing"]), [mk()]))["entity:thing"]
     assert r["status"] == "covered"
@@ -415,6 +435,7 @@ def test_q340_roles_and_approvals_are_platform_capabilities():
 def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipped():
     b = area_bp(integrations=[{"id": "x"}])  # no connector id: cannot be mapped
     b["compliance"] = {"vat": {"registered": True}}  # no country: cannot be mapped
+    b["company"] = {**b.get("company", {}), "vatNumber": "300000000000003"}
     rep = analyse(b, [], "production")
     na = [r for r in rep["requirements"] if r["status"] == "not_analysed"]
     assert {r["kind"] for r in na} == {"integration", "vat"}
@@ -425,6 +446,20 @@ def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipp
     assert vat["labels"]["en"].startswith("Area VAT ")
     assert rep["summary"]["total"] == sum(rep["summary"][s] for s in ("covered", "partial", "uncovered", "not_analysed"))
     assert all(q["requirement_id"] not in {r["id"] for r in na} for q in rep["component_requests"])
+
+
+@pytest.mark.parametrize("country", ["SA", "AE", "EG"])
+def test_a_registered_company_without_its_vat_number_is_closed_for_production(country):
+    """WEB-062: the owner gives the number, so it is a row for a person and never a component request."""
+    b = area_bp()
+    b["compliance"] = {"country": country, "vat": {"registered": True}}
+    rep = analyse(b, [], "production")
+    [row] = [r for r in rep["requirements"] if r["ref"] == "vat.number"]
+    assert (row["id"], row["status"], row["evidence"]) == ("vat:vat.number", "not_analysed", [{"kind": "blueprint", "id": "/company/vatNumber"}])
+    assert row["reasons"][0]["code"] == "vat_number_missing" and rep["summary"]["blocks_production"] is True
+    assert "vat:vat.number" not in {q["requirement_id"] for q in rep["component_requests"]}
+    for change in ({"company": {**b.get("company", {}), "vatNumber": "300000000000003"}}, {"compliance": {"country": country, "vat": {"registered": False}}}):
+        assert "vat.number" not in [r["ref"] for r in analyse({**b, **change}, [])["requirements"]]
 
 
 def test_q340_blocks_production_false_when_all_covered():

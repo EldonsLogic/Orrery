@@ -20,7 +20,6 @@ from . import _paths  # noqa: F401  # apphost has put services/discovery on the 
 
 from build_state import BuildStateMachine, SignOffLedger  # noqa: E402
 from build_state import Principal as MachinePrincipal  # noqa: E402
-from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval  # noqa: E402
 from owner_approval import Principal as FlowPrincipal  # noqa: E402
 from owner_approval import CONFIRMATIONS, DECISIONS, REASONS  # noqa: E402
@@ -28,8 +27,7 @@ from owner_approval.text import NOTE_LIMIT, note as clean_note  # noqa: E402
 from validator.validate import validate  # noqa: E402
 
 from .digests import content_digest  # noqa: E402
-from .review import library, planned_quote  # noqa: E402
-from .sector import needs  # noqa: E402
+from .review import coverage, planned_quote  # noqa: E402
 from .server import ENGINE_NAME  # noqa: E402
 
 AUTHOR = "agt_demo_interview"  # the interview records the draft; an agent author can never pass a gate
@@ -133,7 +131,8 @@ class _Late:
         return self.target.verify(*args)
 
 
-def _valid(content) -> list:
+def plan_errors(content) -> list:
+    """The codes of the rules that the plan breaks. The gate refuses a plan with any of them."""
     return [i.code for i in validate(content).errors]
 
 
@@ -143,11 +142,11 @@ class Approvals:
         now = clock()
         self.blueprint, self.machine_tenant = blueprint, demo.tenant
         self.blueprint_id = blueprint["meta"]["id"]
-        gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
+        gap = coverage(blueprint, known)
         quote = planned_quote(blueprint, gap, now)
         late = _Late()
         self.machine = BuildStateMachine(
-            identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=_valid, reviews=_Refuse(),
+            identity=_Identity(demo, MachinePrincipal), blueprints=_One(blueprint), validator=plan_errors, reviews=_Refuse(),
             simulations=_Refuse(), signoffs=SignOffLedger({"demo": secrets.token_bytes(32)}, "demo"), engine=_Refuse(),
             clock=clock, owner_approvals=late, integrity_keys={"demo": secrets.token_bytes(32)})
         self.flow = OwnerApproval(

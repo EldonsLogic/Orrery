@@ -468,16 +468,28 @@ def test_the_e_invoicing_of_the_plan_is_never_shown_as_working(name):
     bp = PLANS[name]
     mode = bp["compliance"]["eInvoicing"]["mode"]
     said = {s["title"]["en"]: s for s in accountant(bp)["sections"]}["E-invoicing"]["text"]
-    if mode == "none":
+    if mode == "none" and bp["compliance"]["vat"]["registered"] and not bp["company"].get("vatNumber"):
+        assert said == {"en": "E-invoicing is off, because your plan has no VAT number. To switch it on, give the number in the chat and approve the plan again.",
+                        "ar": "الفوترة الإلكترونية متوقفة، لأن خطتك ليس فيها رقم ضريبي. لتشغيلها، اكتب الرقم في المحادثة واعتمد الخطة من جديد."}
+    elif mode == "none":
         assert said is None
     elif mode == "zatca_phase2":
-        assert said["en"] == ("Your plan sets phase 2. Seshna does not do phase 2 and sends no invoice to a tax authority. It has only the phase 1 "
-                              "QR code, which has not been checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.")
-        assert said["ar"] == ("تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
-                              "الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
+        assert said["en"] == ("Your plan sets phase 2, but it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no invoice "
+                              "to a tax authority. It has only the phase 1 QR code, which has not been checked with the authority's test tools. "
+                              "“Sandbox” means the plan is set for testing, not for live invoices.")
+        assert said["ar"] == ("تحدد خطتك المرحلة الثانية، لكن هذا غير مغطى: الجزء الذي يرسل الفواتير الإلكترونية ليس في مكتبتنا، ولا ترسل Seshna أي فاتورة إلى "
+                              "هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. "
+                              "و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
     else:
-        assert said == {"en": "Your plan sets this. Seshna does not send invoices to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
-                        "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+        assert said == {"en": "Your plan sets this, but it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no invoice "
+                              "to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
+                        "ar": "هذا ما تحدده خطتك، لكنه غير مغطى: الجزء الذي يرسل الفواتير الإلكترونية ليس في مكتبتنا، ولا ترسل Seshna أي فاتورة إلى "
+                              "هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+    if mode != "none":  # what the approval page says of it, without its "yet": this page speaks of today only
+        for lang, yet in (("en", " yet."), ("ar", " بعد.")):
+            page = json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["ownerApproval"]["gap"]
+            assert page["item"]["einvoicing"][mode].split(": ")[1].removesuffix(yet) in said[lang]
+            assert page["status"]["uncovered"].removesuffix(yet[:-1]).lower() in said[lang]
 
 
 def test_a_vat_registration_that_nobody_spoke_of_is_not_a_no():

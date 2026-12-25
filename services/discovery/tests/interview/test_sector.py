@@ -76,14 +76,13 @@ def test_the_plan_names_the_sector_and_stays_valid(country, sector):
     assert out.blueprint == before  # nothing else moves: it is the one template we have
 
 
-def test_i_dont_know_is_asked_again_and_then_left_open():
+def test_i_dont_know_leaves_the_kind_of_business_open():
     iv = Interviewer(CATALOG)
     s = iv.start("s", "en")
     s.answers["q_company_name"] = {"values": {"name_en": "A", "name_ar": "A"}, "source": "owner", "status": "confirmed"}
     iv.advance(s)
-    for _ in range(iv.max_retries + 1):
-        assert s.current == "q_sector"
-        iv.answer(s, "I'm not sure")
+    assert s.current == "q_sector"
+    iv.answer(s, "I'm not sure")
     assert s.current == "q_country" and "q_sector" not in s.answers
 
 

@@ -66,7 +66,7 @@ def test_with_the_ai_it_reads_the_message_and_the_owner_checks_it(host, ai, type
 def test_with_the_ai_down_it_is_asked_again_too(host, typed):  # noqa: F811
     s = at(host, "q_vat_registered")
     reply = say(host, typed)
-    assert W["en"]["ai_down"] in reply and REGISTERED["en"] in reply and "q_vat_registered" not in s.answers
+    assert (W["en"]["ai_down"] in reply) is (typed == STORE) and REGISTERED["en"] in reply and "q_vat_registered" not in s.answers
 
 
 # ---- "No, we are a store ..., registered for VAT" after a No
@@ -313,7 +313,7 @@ def test_not_registered_at_the_question_about_e_invoicing_waits_for_a_yes(host, 
     rest(host, locale)
     plan = draft(host)[1]["blueprint"]
     assert says_tax_invoice(host) is plan["compliance"]["vat"]["registered"] is (answer == "no")
-    assert (plan["compliance"]["eInvoicing"]["mode"] == "none") is (answer == "yes")
+    assert plan["compliance"]["eInvoicing"]["mode"] == "none"  # with the Yes too: no number was given
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -353,9 +353,8 @@ def test_at_no_other_question_is_a_confirmed_yes_replaced_at_once(plain_host):  
 def test_not_registered_elsewhere_after_an_open_answer_asks_the_vat_question(plain_host):  # noqa: F811
     """It is an answer at the VAT question and at the one for the number only. Nothing was confirmed, so the question comes back."""
     up_to_vat(plain_host)
-    for text in ("I don't know",) * 5:
-        say(plain_host, text)
-    assert session(plain_host).current == "q_einvoice_environment"
+    while session(plain_host).current != "q_einvoice_environment":
+        say(plain_host, "I don't know")
     reply = say(plain_host, "we are not registered")
     assert W["en"]["vat_again"] in reply and "31/35" in reply and W["en"]["vat_no"] not in reply
     assert W["en"]["vat_no"] in say(plain_host, "we are not registered")
@@ -563,3 +562,62 @@ def test_words_at_the_question_for_the_commercial_registration_are_not_about_vat
     s.state, s.current = "asking", "q_cr_number"
     before = dict(s.answers)
     assert "What is your commercial registration number?" in say(host, "our accountant has the registration") and s.answers == before  # the AI is down
+
+
+# ---- the VAT number written after "I don't have it at hand", without an AI (#1091, L1)
+VAT_NUMBER = "300000000000003"
+TYPED = [("en", VAT_NUMBER), ("en", f"our VAT number is {VAT_NUMBER}"), ("ar", "٣٠٠٠٠٠٠٠٠٠٠٠٠٠٣"), ("ar", f"الرقم الضريبي {VAT_NUMBER}")]
+ANSWER = {"en": {True: "yes", False: "no"}, "ar": {True: "نعم", False: "لا"}}
+
+
+def without_a_number(srv, locale, finished=True):
+    """A Saudi company, registered for VAT, whose owner has no number at hand; its plan is made, or the next question is on the screen."""
+    up_to_vat(srv, locale=locale)
+    assert NUMBER[locale] in say(srv, ANSWER[locale][True], locale=locale)
+    reply = say(srv, W[locale]["no_number_reply"], locale=locale)
+    if finished:
+        reply = rest(srv, locale)[-1]
+        assert W[locale]["number_missing_einvoicing"] in reply and draft(srv)[1]["blueprint"]["compliance"]["eInvoicing"] == {"mode": "none"}
+    return reply
+
+
+@pytest.mark.parametrize("finished", [True, False], ids=["after the plan", "at another question"])
+@pytest.mark.parametrize("yes", [True, False])
+@pytest.mark.parametrize("locale,typed", TYPED)
+def test_without_the_ai_a_number_given_later_is_read_and_counts_after_a_yes(plain_host, locale, typed, yes, finished):  # noqa: F811
+    without_a_number(plain_host, locale, finished)
+    before = draft(plain_host)
+    reply = say(plain_host, typed, locale=locale)
+    assert W[locale]["check"] in reply and VAT_NUMBER in reply and reply.count(W[locale]["say_no"]) == 1 and W[locale]["ai_down"] not in reply
+    assert draft(plain_host)[1] == {"status": "incomplete"}  # as with an AI: a change waits
+    reply = say(plain_host, ANSWER[locale][yes], locale=locale)
+    if not finished:
+        rest(plain_host, locale)
+    plan = draft(plain_host)[1]
+    if yes:
+        assert W[locale]["number_missing_einvoicing"] not in reply and plan["blueprint"]["company"]["vatNumber"] == VAT_NUMBER
+        assert plan["blueprint"]["compliance"]["eInvoicing"]["mode"] == "zatca_phase2"
+    else:
+        assert "vatNumber" not in plan["blueprint"]["company"] and (not finished or (W[locale]["number_missing_einvoicing"] in reply and draft(plain_host) == before))
+
+
+@pytest.mark.parametrize("locale,typed", [("en", "123456789"), ("en", "our VAT number is 123456789"), ("ar", "الرقم الضريبي 123456789")])
+def test_without_the_ai_a_number_that_the_plan_cannot_hold_is_answered_too(plain_host, locale, typed):  # noqa: F811
+    without_a_number(plain_host, locale)
+    before = draft(plain_host)
+    reply = say(plain_host, typed, locale=locale)
+    assert W[locale]["number_unfit"].format(digits=15) in reply and W[locale]["number_missing_einvoicing"] in reply and draft(plain_host) == before
+
+
+@pytest.mark.parametrize("locale,typed", [("en", f"our VAT number is {VAT_NUMBER}, we have three branches"), ("ar", f"الرقم الضريبي {VAT_NUMBER} وعندنا ثلاثة فروع")])
+def test_without_the_ai_what_stands_beside_the_number_is_said_to_be_unread(plain_host, locale, typed):  # noqa: F811
+    without_a_number(plain_host, locale)
+    reply = say(plain_host, typed, locale=locale)
+    assert W[locale]["ai_down"] in reply and VAT_NUMBER in reply and W[locale]["check"] in reply
+
+
+@pytest.mark.parametrize("locale,typed", [("en", "why do you need my VAT number?"), ("ar", "سأرسل الرقم الضريبي لاحقًا")])
+def test_without_the_ai_words_about_the_number_change_nothing(plain_host, locale, typed):  # noqa: F811
+    without_a_number(plain_host, locale)
+    before = draft(plain_host)
+    assert W[locale]["number_missing_einvoicing"] in say(plain_host, typed, locale=locale) and draft(plain_host) == before

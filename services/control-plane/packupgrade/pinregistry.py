@@ -26,13 +26,12 @@ from datetime import datetime, timezone
 
 from packpublish.canon import canonical, content_digest as digest_of, digest, parse_files, semver
 
-from .approval import (FOUNDER_ROLLBACK, approval_refusal, boundary_refusal, derive_id, forward_refusal,
-                       move_refusal)
+from .approval import (FOUNDER_ROLLBACK, TENANT_RE, approval_refusal, boundary_refusal, cancel_refusal, derive_id,
+                       forward_refusal, move_refusal)
 from .ports import StoreConflict
 
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
-TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")  # release only, as canon.semver
 RANGE_RE = re.compile(rf">=({SEMVER_RE.pattern}) <({SEMVER_RE.pattern})")  # the one form a pack may use
 PACK_ID_RE = re.compile(r"[a-z]{2}(_[a-z0-9]+)?")
@@ -452,13 +451,21 @@ class PinRegistry:
                        schedule_ref, actor, approval, expected_version) -> dict:
         """The final answer for one forward request, named by its id and exactly the arguments of its `check_upgrade`
         call: `landed`, with what it moved, or `cancelled`, and then that id never moves a pin. The store keeps one
-        result per request id, so when the call and its cancel race, exactly one of them is stored. A refusal here
-        decides nothing. When the answer cannot be known this raises, and the same call can be made again."""
+        result per request id, so when the call and its cancel race, exactly one of them is stored. Before anything is
+        stored, the stored schedule must have recorded exactly this request for this company (`cancel_refusal`,
+        `move_not_recorded`). A refusal here decides nothing. When the answer cannot be known this raises, and the same
+        call can be made again."""
         try:
             changed_by, fp = self._forward_request(request_id, tenant_id, country, target_version, content_digest,
                                                    publish_id, schedule_ref, actor, approval, expected_version)
             prior = _read(self.store.get_request, request_id)
             if prior is None:
+                s = _read(self.schedules.get_schedule, schedule_ref)
+                code = _read(lambda: cancel_refusal(
+                    s, approval, request_id=request_id, schedule_ref=schedule_ref, tenant_id=tenant_id, country=country,
+                    target_version=target_version, content_digest=content_digest, publish_id=publish_id,
+                    expected_version=expected_version))
+                _need(code is None, code)
                 audit_id = self._audit_id("cancel", request_id, tenant_id, country, secrets.token_hex(16))
                 body = {"action": "country_pack.pin.cancel", "tenantId": tenant_id, "countryCode": country,
                         "toVersion": target_version, "requestId": request_id, "scheduleRef": schedule_ref,

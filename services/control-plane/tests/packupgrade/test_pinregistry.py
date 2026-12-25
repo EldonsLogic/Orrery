@@ -1,4 +1,5 @@
 """Registry pin writer (CMP-047): floor refusals, compare-and-set races, cohort rows. All data is fictional."""
+import copy
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -457,3 +458,23 @@ def test_unpinned_row_cannot_move_into_production(r):
     assert r.reg.set_row("req:row-t2", tenant_id="t_co_t", country="SA", site_class="production", cohort="general",
                          actor=FOUNDER) == {"status": "refused", "code": "unsigned_repo_pack", "permanent": False,
                                             "countryCodes": ["SA"], "ways": ["first_pin"]}
+
+
+# --- company ids (ADR-0099 section 1.1) ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", ["tenant-c1", "acme", "t_ab", "t_Acme", "t_acme_", "t__acme", "t_ac-me", "t_acme\n",
+                                 "t_" + "a" * 62, "platform", "", None])
+def test_a_company_id_has_the_one_form_of_every_other_service(r, bad):
+    from packupgrade import scheduler
+    from packupgrade.approval import TENANT_RE
+    assert scheduler.TENANT_RE is TENANT_RE and not (isinstance(bad, str) and TENANT_RE.fullmatch(bad))
+    rows = copy.deepcopy(r.store.rows)
+    refused(r.reg.set_row("req:row-9", tenant_id=bad, country="SA", site_class="production", cohort="general",
+                          actor=SVC), "input_invalid", True)
+    assert r.store.rows == rows
+
+
+def test_the_longest_and_the_shortest_company_id(r):
+    for i, good in enumerate(("t_abc", "t_" + "a" * 61, "t_a__b")):
+        assert r.reg.set_row(f"req:row-{i}", tenant_id=good, country="SA", site_class="production", cohort="general",
+                             actor=SVC)["status"] == "written"

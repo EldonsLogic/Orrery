@@ -12,7 +12,7 @@ export const DEMO_PAGES = list as ReadonlyArray<DemoPage>;
 export const SAYS_ITSELF: ReadonlyArray<string> = [
   'practice', 'home', 'reports', 'departments/*', 'records', 'ask', 'search',
   'documents', 'files', 'inbox', 'connections', 'crm', 'crm/leads', 'marketing', 'marketing/consent', 'marketing/segments', 'marketing/email', 'marketing/email/*',
-  'projects', 'manufacturing', 'manufacturing/boms', 'payroll', 'payroll/exports/*', 'payroll/runs/*', 'payroll/runs/*/payslips/*', 'settings/users',
+  'projects', 'manufacturing', 'manufacturing/boms', 'manufacturing/boms/*', 'manufacturing/work-orders/*', 'payroll', 'payroll/exports/*', 'payroll/runs/*', 'payroll/runs/*/payslips/*', 'settings/users',
   'console/components', 'console/packs', 'console/controls',
 ];
 

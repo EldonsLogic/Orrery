@@ -29,7 +29,8 @@ WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
 # address has money for six chat messages at once, so even two of them together, with everybody who waits, are fewer than MESSAGES_AT_ONCE.
 LINE_ADDRESS, LINE_ALL, LINE_SECONDS, LOOK_SECONDS = 8, 10, 20.0, 0.5
 # Questions cost a fifth of a message, so the money alone would let 30 of one address in. All together they keep to these places, for a room of
-# ten who ask at one moment, and leave the others to messages and approvals.
+# ten who ask at one moment, and leave the others to messages and approvals. There is no share per address: the judges sit behind one address,
+# and only who has the passcode can take a place.
 QUESTIONS_AT_ONCE = 10
 # Approvals, of the plan and in the company, are worked out one after the other: how many there may be with the one at work, and for how many
 # seconds one waits. A room of ten may press at one moment. A page gives up after 20 seconds, and an approval must not go through after that.
@@ -111,10 +112,12 @@ class Turns:
             self._line.append(me)
         try:
             with self._moved:
-                while self._line[0] is not me:
+                while True:
                     left = until - self._clock()
-                    if left <= 0 or (gone and gone()):
+                    if left <= 0 or (gone and gone()):  # looked at last of all, so also when the turn has just come
                         raise Busy("late" if left <= 0 else "left")
+                    if self._line[0] is me:
+                        break
                     self._moved.wait(min(left, LOOK_SECONDS))
             yield
         finally:

@@ -1,5 +1,6 @@
 """Execute the real INF-003 workflow filter with controlled Git failures/diffs."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -119,6 +120,18 @@ class ServiceFilterTests(unittest.TestCase):
             for consumer in consumers:
                 with self.subTest(path=path, consumer=consumer):
                     self.assertEqual(selected[consumer], 'true')
+
+    def test_a_push_to_main_starts_for_every_web_file_the_studio_compares_with(self):
+        """The list of paths leaves the web folder out, so each of these files has to be named after it (WEB-062)."""
+        paths = re.findall(r'^      - "(.+)"$', (ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8'), re.M)
+        named = [p for p in paths[paths.index('!web/**') + 1:] if not p.startswith('!')]
+        kinds = {'**/': '(?:.*/)?', '**': '.*', '*': '[^/]*'}
+        rules = [re.compile(re.sub(r'\*\*/|\*\*|\*|[^*]+', lambda m: kinds.get(m[0]) or re.escape(m[0]), p)) for p in named]
+        for path in ('web/app/demo-pages.json', 'web/app/vercel.json', 'web/app/messages/ar.json', 'web/app/src/samples/documents.json',
+                     'web/app/src/practice-tools/answers.fixture.json', 'web/app/public/fonts/a.woff2', 'web/app/src/styles/fonts.css'):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path + '\n')['studio'], 'true')
+                self.assertTrue(any(r.fullmatch(path) for r in rules))
 
     def test_new_main_suites_are_mapped_and_selected(self):
         """Merged security and contrast tests must reach their configured suites."""

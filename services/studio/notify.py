@@ -44,7 +44,7 @@ class Notifier:
     def __init__(self, store, send, log):
         self._store, self._send, self._log = store, send, log
         self._lock, self._on_its_way = threading.Lock(), set()
-        self._told_of_the_store = False
+        self._store_told, self._store_tries = False, 0
 
     def limit(self, kind: str) -> None:
         """`kind` is a key of TEXT. Returns at once and never raises: the judge's request goes on either way."""
@@ -60,20 +60,23 @@ class Notifier:
             self._log("alert_failed", limit=kind, type=type(exc).__name__)
 
     def _claim(self, kind: str) -> bool:
-        """The store counts the tries of a day. When the store is what failed, it may not count either: then once as long as this process runs."""
+        """The store counts the tries of a day. When the store is what failed, it may not count either: then they are counted here, and one
+        message goes out as long as this process runs."""
         try:
             return self._store.claim_alert(kind, TRIES)
         except sqlite3.Error:
-            if kind != "store" or self._told_of_the_store:
+            if kind != "store":
                 raise
-            self._told_of_the_store = True
-            return True
+            self._store_tries += 1
+            return not self._store_told and self._store_tries <= TRIES
 
     def _deliver(self, kind: str) -> None:
         try:
             self._send(TEXT[kind])
-            self._store.alert_sent(kind)
             self._log("alert_sent", limit=kind)
+            if kind == "store":
+                self._store_told = True
+            self._store.alert_sent(kind)
         except Exception as exc:  # the type only: a message could hold the address
             self._log("alert_failed", limit=kind, type=type(exc).__name__)
         finally:

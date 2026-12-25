@@ -39,8 +39,9 @@ on:
       # Shared brand fonts (WEB-028) are served by the Studio and tested by services/studio/tests.
       - "web/app/public/fonts/**"
       - "web/app/src/styles/fonts.css"
-      # The pages the online judge demo serves (WEB-062, ADR-0141).
+      # The pages the online judge demo serves, and their page headers (WEB-062, ADR-0141).
       - "web/app/demo-pages.json"
+      - "web/app/vercel.json"
   workflow_dispatch:
 
 permissions:

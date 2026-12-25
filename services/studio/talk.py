@@ -1,6 +1,7 @@
 """The free-form side of the demo interview (WEB-062): the owner talks, and the host lists what it understood with the
 owner's own words. Nothing on that list counts until the owner says yes. A plain answer to the question on the screen
-(`_direct`) is read by code and counts at once. Without an AI connection this module is not used."""
+(`_direct`) is read by code and counts at once; only the approval page shows it to the owner again. Without an AI connection
+this module is not used."""
 from __future__ import annotations
 
 import json

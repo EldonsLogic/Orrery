@@ -6,9 +6,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import RecordsPage from '../app/(app)/records/page';
+import { Providers } from '../components/Providers';
 import { PlanRecordsPage, RecordListScreen, RecordPageScreen } from '../components/records/DemoScreens';
 import { ImportWizard } from '../components/records/ImportWizard';
 import { SessionProvider } from '../components/shell/SessionProvider';
+import { DemoArea } from '../demo/DemoArea';
 import { messages, type Locale } from '../i18n';
 import { buildExportModel } from './exportModel';
 import { fixtureData } from './fixture/rows';
@@ -19,6 +21,7 @@ import { parseCsv } from './csv';
 import { forgetVisit, listColumns, planView, readPlanRecords, readVisit, saveVisit, type PlanRecords, type Visit } from './planData';
 import type { SubmitRequest } from './submitAction';
 
+vi.mock('../components/shell/BrandLockup', () => ({ BrandLockup: () => null })); // the build reads the logo file from its own folder
 const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
 vi.mock('next/navigation', () => ({
   usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }), notFound: () => { throw new Error('not found'); },
@@ -226,11 +229,16 @@ describe('the pages', () => {
     expect(host.querySelector('tbody a')!.getAttribute('href')).toBe('/records/item/ITM-001/');
     expect(fetch).toHaveBeenCalledTimes(2);
   });
-  it.each(['en', 'ar'] as const)('says on every list and record that the data is made up, and not without the switch (%s)', async (l) => {
+  it.each(['en', 'ar'] as const)('says once on every list and record that the data is made up, in the frame, and not without the switch (%s)', async (l) => {
     const says = messages[l].demo.short;
+    localStorage.setItem('platform.locale.v1', l);
+    answer = json(200, { ...plan, signedIn: true }); // the same fake answers the frame's question about the session
     for (const q of ['type=customer', 'type=customer&id=CUST-001', 'type=customer&id=new', 'type=customer&id=import', 'type=customer&id=export']) {
-      expect((await show(q, l)).textContent, q).toContain(says);
+      const text = (await show(q, l, <Providers initialLocale={l}><DemoArea brand={null}><PlanRecordsPage /></DemoArea></Providers>)).textContent!;
+      expect(text, q).toContain(messages[l].shell.group.notice.practice);
+      expect(text.split(says), q).toHaveLength(2);
     }
+    localStorage.clear();
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     for (const page of [undefined, 'CUST-001', 'new', 'import', 'export']) {
       expect((await show('', l, <RecordPageScreen entityId="customer" page={page} />)).textContent, page).not.toContain(says);

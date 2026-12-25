@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 // WEB-062, ADR-0141: the online judge demo's screens. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
+import axe from 'axe-core';
 import DemoPage from '../app/demo/page';
 import { messages } from '../i18n';
 import { access, liveServices } from '../lib/live';
@@ -14,7 +17,9 @@ import { ChatView } from '../components/chat/ChatView';
 import { fixtureBlueprint } from '../blueprint/fixture';
 import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
+import { SideNav } from '../components/shell/SideNav';
 import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS, WAIT_MS, type DemoConversation } from './api';
+import { DemoGate, DemoNotice } from './DemoArea';
 import { DemoSignIn } from './DemoSignIn';
 import { TestPhone } from './TestPhone';
 
@@ -95,9 +100,11 @@ describe('answers of the service', () => {
       await expect(demoPhone()).resolves.toBeNull();
       await expect(demoConversation()).resolves.toBeNull();
     }
-    await expect(demoLeave('restart')).resolves.toBe(false);
     vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
     await expect(demoSession()).resolves.toEqual({ signedIn: false, ended: true });
+    vi.stubGlobal('fetch', reply(401, { error: { code: 'signed_out' } }));
+    await expect(demoSession()).resolves.toBeNull();
+    await expect(demoLeave('restart')).resolves.toBe(false);
   });
   it.each([
     ['sign-out', 200, true],
@@ -154,11 +161,58 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     vi.stubGlobal('location', { ...window.location, assign, replace });
     vi.stubGlobal('fetch', reply(200, { signedIn: false }));
     await mount(<DemoSignIn brand={null} />, locale);
+    sessionStorage.setItem('seshna.demo.records.v1', '{}'); // typed in this tab by whoever was signed in before and whose session ran out
+    vi.stubGlobal('fetch', reply(401, {}));
+    host.querySelector('input')!.value = 'wrong';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    expect(sessionStorage.length).toBe(1);
     vi.stubGlobal('fetch', reply(200, { signedIn: true }));
     host.querySelector('input')!.value = 'right';
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(replace.mock.calls).toEqual([['/chat/']]);
+    expect(sessionStorage.length).toBe(0); // the next person starts without them
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('says that the demo has ended, whom to write to, and offers no sign-in: on opening the page and on a late passcode', async () => {
+    const over = reply(401, { error: { code: 'ended' } });
+    const ended = async () => {
+      expect(host.querySelector('h1')!.textContent).toBe({ en: 'This demo has ended.', ar: 'انتهى هذا العرض التجريبي.' }[locale]);
+      expect(host.querySelector('a[href="mailto:hello@seshna.com"]')!.textContent).toBe('hello@seshna.com');
+      expect(host.querySelector('form, input, button, [role=alert]')).toBeNull();
+      expect(sessionStorage.length).toBe(0); // nothing typed in this tab waits for the next person
+      const found = await axe.run(host, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, rules: { 'color-contrast': { enabled: false } } });
+      expect(found.violations.map((v) => v.id)).toEqual([]);
+    };
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    vi.stubGlobal('fetch', over);
+    await mount(<DemoSignIn brand={null} />, locale);
+    await ended();
+    act(() => root?.unmount());
+    host.remove();
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    vi.stubGlobal('fetch', over);
+    host.querySelector('input')!.value = 'right';
+    await act(async () => host.querySelector('form')!.requestSubmit());
+    await ended();
+  });
+
+  it('leads from its first lines to the passcode, which stands under the notice', async () => {
+    vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+    await mount(<DemoSignIn brand={null} />, locale);
+    const field = host.querySelector<HTMLInputElement>('input[name=passcode]')!;
+    const link = [...host.querySelectorAll('a')].find((a) => a.textContent === d.signIn.toPasscode)!;
+    expect(link.getAttribute('href')).toBe(`#${field.id}`);
+    const notice = host.querySelector('dl')!;
+    expect(link.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const seen = vi.fn();
+    field.scrollIntoView = seen; // jsdom has none; it moves the page also while the field still waits for the service
+    act(() => link.click());
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field);
   });
 
   it('says before the passcode in four labelled points what is typed, kept and copied, and what opening means', async () => {
@@ -170,11 +224,11 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
             ['ما تكتبه', 'بيانات وهمية فقط. خدمة ذكاء اصطناعي تقرأ رسائلك.'],
             [
               'ما نحفظه',
-              'كلامك وخطتك وشركتك التجريبية، في فرانكفورت، مع إخفاء ما نتعرّف عليه من أرقام الهاتف وعناوين البريد. نحذفها بعد 30 يومًا من آخر زيارة لك، أو الآن بزرّ «ابدأ من جديد» أو «تسجيل الخروج». وللحد من الاستخدام نحتفظ أيضًا بصيغة مرمّزة من عنوانك على الإنترنت مدة تصل إلى 30 يومًا بعد آخر زيارة لك، ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج». وتُحذف النسخ الاحتياطية بعد 7 أيام.',
+              'كلامك وخطتك وشركتك التجريبية، في فرانكفورت، مع إخفاء ما نتعرّف عليه من أرقام الهاتف وعناوين البريد. نحذفها بعد 30 يومًا من آخر زيارة لك، أو فورًا بزرّ «ابدأ من جديد» أو «تسجيل الخروج». وتبقى في النسخ الاحتياطية 7 أيام أخرى. وللحد من الاستخدام نحتفظ أيضًا بصيغة مرمّزة من عنوانك على الإنترنت حتى مرور 30 يومًا على آخر زيارة لك، ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج». وقد تسجّل الشركة التي تستضيف العرض العنوان نفسه.',
             ],
             [
               'نسخة المزوّد',
-              'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله، في الولايات المتحدة، مدة تصل إلى 30 يومًا. وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين إذا رصدتها أنظمة السلامة لديه. ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج».',
+              'قد يحتفظ مزوّد خدمة الذكاء الاصطناعي بنسخة مما يصله، في الخارج، في الولايات المتحدة، مدة تصل إلى 30 يومًا. وأطول من ذلك في بعض الحالات، مثل مدة تصل إلى سنتين إذا رصدتها أنظمة السلامة لديه. ولا يحذفها «ابدأ من جديد» ولا «تسجيل الخروج».',
             ],
             ['موافقتك', 'إذا فتحت العرض التجريبي فأنت توافق على ذلك.'],
           ]
@@ -182,11 +236,11 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
             ['You type', 'Made-up details only. An AI service reads your messages.'],
             [
               'We keep',
-              'Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days.',
+              'Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or at once with Start again or Sign out. Backups keep them for 7 more days. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. The company that hosts the demo may log the address itself.',
             ],
             [
               'AI copy',
-              'The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it.',
+              'The AI provider may keep a copy of what it receives, abroad, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it.',
             ],
             ['Your yes', 'If you open the demo, you agree to this.'],
           ];
@@ -197,6 +251,17 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     const mail = host.querySelector('a[href="mailto:hello@seshna.com"]')!;
     expect(mail.textContent).toBe('hello@seshna.com');
     expect([follows(mail), follows(host.querySelector('input')!)]).toEqual([true, true]);
+    expect(mail.parentElement!.textContent).toMatch(locale === 'ar' ? /سؤال عن بياناتك/ : /question about your data/);
+  });
+
+  it('names in its notice only buttons that every page of the demo has', async () => {
+    const d = messages[locale].demo;
+    await mount(<DemoNotice />, locale);
+    const buttons = [...host.querySelectorAll('button')].map((b) => b.textContent);
+    for (const name of [d.restart.open, d.signOut.open]) {
+      expect(buttons).toContain(name);
+      for (const point of ['keep', 'ai'] as const) expect(d.notice[point].text).toContain(name);
+    }
   });
 
   it('takes the last refusal away while the next try runs', async () => {
@@ -210,16 +275,6 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     await act(async () => host.querySelector('form')!.requestSubmit());
     expect(button(d.signIn.submitting)).toBeDefined();
     expect(host.querySelector('[role=alert]')).toBeNull();
-  });
-
-  it('says that the demo has ended, when the page opens and when a passcode is sent', async () => {
-    const ended = locale === 'ar' ? 'انتهى هذا العرض التجريبي. راسلنا على hello@seshna.com.' : 'This demo has ended. Write to hello@seshna.com.';
-    vi.stubGlobal('fetch', reply(401, { error: { code: 'ended' } }));
-    await mount(<DemoSignIn brand={null} />, locale);
-    expect(host.querySelector('[role=alert]')?.textContent).toContain(ended);
-    host.querySelector('input')!.value = 'right';
-    await act(async () => host.querySelector('form')!.requestSubmit());
-    expect(host.querySelector('[role=alert]')?.textContent).toContain(ended);
   });
 
   it('says that a service that hangs was not reached, and lets the visitor try', async () => {
@@ -242,6 +297,11 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     await mount(<DemoSignIn brand={null} />, locale);
     expect(host.innerHTML).toBe('');
+  });
+
+  it('lists the plan screens first', async () => {
+    await mount(<SideNav claims={{ personId: 'p', tenantId: 't', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 }} onNavigate={() => undefined} />, locale);
+    expect([...host.querySelector('section')!.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/$/, ''))).toEqual(['/chat', '/blueprint', '/approval']);
   });
 
   const port = (sent: string[] = []) => ({ send: (r: { text: string }) => void sent.push(r.text), cancel: () => undefined, respond: () => undefined, subscribe: () => () => undefined });
@@ -450,6 +510,123 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     const found = [...host.querySelectorAll('a')].filter((a) => /^\/(approval|practice)/.test(a.getAttribute('href')!));
     expect(found.map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual(on ? [[d.chat.next[on], on]] : []);
     if (on) expect(found[0]!.compareDocumentPosition([...host.querySelectorAll('section')].at(-1)!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('says in one short line what this is; the facts and the help open under it, and Start again stays in view', async () => {
+    await mount(<DemoNotice />, locale);
+    const more = host.querySelector('details')!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector('summary')!.textContent).toBe(`${d.short} ${d.more}`);
+    expect(d.short.length).toBeLessThan(32); // one row beside the button on a 375 px phone
+    for (const p of ['type', 'keep', 'ai'] as const) expect(more.textContent).toContain(d.notice[p].text);
+    expect(more.querySelector('a')!.getAttribute('href')).toBe('mailto:hello@seshna.com');
+    expect(more.contains(button(d.restart.open))).toBe(false);
+  });
+
+  it('shows the word More on a phone too, not an arrow alone', () => {
+    const css = readFileSync(join(__dirname, 'Demo.module.css'), 'utf8');
+    expect(css).not.toMatch(/clip-path|\.moreWord[^}]*display: none/);
+  });
+
+  it('asks once more before Start again deletes anything', async () => {
+    const f = reply(429, {});
+    vi.stubGlobal('fetch', f);
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d.restart.open).click());
+    expect(f).not.toHaveBeenCalled();
+    await act(async () => button(d.restart.yes).click());
+    expect(f.mock.calls[0]![0]).toBe('/v1/demo/restart');
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(d.restart.error);
+    await act(async () => button(d.restart.no).click());
+    expect(button(d.restart.open)).toBeTruthy();
+  });
+
+  it('signs out beside Start again, in view on every page, after asking once more, and leads to the sign-in page', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const f = reply(200, { signedIn: false });
+    vi.stubGlobal('fetch', f);
+    await mount(<DemoNotice />, locale);
+    expect(host.querySelector('details')!.contains(button(d.signOut.open))).toBe(false);
+    expect(button(d.signOut.open).parentElement).toBe(button(d.restart.open).parentElement);
+    await act(async () => button(d.signOut.open).click());
+    expect(host.textContent).toContain(d.signOut.ask);
+    expect(f).not.toHaveBeenCalled();
+    await act(async () => button(d.signOut.yes).click());
+    expect(f.mock.calls.map((c) => c[0])).toEqual(['/v1/demo/sign-out']);
+    expect(assign).toHaveBeenCalledWith('/demo/');
+  });
+
+  it.each(['restart', 'signOut'] as const)('forgets what was added to the records once the service has deleted the rest (%s)', async (what) => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn() });
+    sessionStorage.setItem('seshna.demo.records.v1', '{}');
+    vi.stubGlobal('fetch', reply(500, {}));
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d[what].open).click());
+    await act(async () => button(d[what].yes).click());
+    expect(sessionStorage.length).toBe(1);
+    vi.stubGlobal('fetch', reply(200, {}));
+    await act(async () => button(d[what].yes).click());
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  describe('a page that was drawn before', () => {
+    const go = { reload: vi.fn(), replace: vi.fn(), assign: vi.fn() };
+    beforeEach(async () => {
+      Object.values(go).forEach((f) => f.mockReset());
+      vi.stubGlobal('location', { ...window.location, ...go });
+      vi.stubGlobal('fetch', reply(200, { signedIn: true }));
+      sessionStorage.setItem('seshna.demo.records.v1', '{}');
+      await mount(<DemoGate><p>Al Noor Trading</p></DemoGate>, locale);
+      expect(host.textContent).toContain('Al Noor Trading');
+    });
+    const looks = (state: 'visible' | 'hidden') => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+      return act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    };
+
+    it('is gone at once and read again when the Back button brings it back', async () => {
+      await act(async () => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+      expect(host.textContent).toContain('Al Noor Trading'); // a page that was just opened
+      await act(async () => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      expect(host.textContent).not.toContain('Al Noor Trading');
+      expect(go.reload).toHaveBeenCalledTimes(1);
+    });
+    it('is gone in another tab, with the records typed there, once this visit ended', async () => {
+      await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'another', newValue: '1' })));
+      expect(host.textContent).toContain('Al Noor Trading');
+      await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'seshna.demo.left', newValue: '1' })));
+      expect(host.textContent).not.toContain('Al Noor Trading');
+      expect(sessionStorage.length).toBe(0);
+      expect(go.reload).toHaveBeenCalledTimes(1);
+    });
+    it('asks for the session again when it is looked at, and leaves without one', async () => {
+      await looks('visible');
+      expect(host.textContent).toContain('Al Noor Trading');
+      vi.stubGlobal('fetch', reply(500, {}));
+      await looks('visible');
+      expect(host.textContent).toContain('Al Noor Trading'); // no answer is no reason to throw a visitor out
+      vi.stubGlobal('fetch', reply(200, { signedIn: false }));
+      await looks('hidden');
+      expect(go.replace).not.toHaveBeenCalled();
+      await looks('visible');
+      expect(host.textContent).not.toContain('Al Noor Trading');
+      expect(go.replace).toHaveBeenCalledWith('/demo/');
+      expect(sessionStorage.length).toBe(0);
+    });
+  });
+
+  it.each(['restart', 'signOut'] as const)('tells the other tabs that the visit ended, and leaves no trace of that (%s)', async (what) => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn() });
+    vi.stubGlobal('fetch', reply(200, {}));
+    const told = vi.spyOn(Storage.prototype, 'setItem');
+    await mount(<DemoNotice />, locale);
+    await act(async () => button(d[what].open).click());
+    expect(told).not.toHaveBeenCalled();
+    await act(async () => button(d[what].yes).click());
+    expect(told).toHaveBeenCalledWith('seshna.demo.left', '1');
+    expect(localStorage.getItem('seshna.demo.left')).toBeNull();
+    told.mockRestore();
   });
 
   it('shows the code, says it proves nothing, and fetches the next one in time', async () => {

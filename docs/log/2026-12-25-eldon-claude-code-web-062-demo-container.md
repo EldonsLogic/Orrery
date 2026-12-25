@@ -33,3 +33,4 @@ WEB-062: one small piece is left after this one and #1072: the image job on GitH
 - The reason for the 10 seconds of an approval stands beside the number: ten who press together are heard one after the other, and a page gives up after 20.
 - The README says what the host needs for ten judges at once: one instance on a fast core, so that the last of ten has a company in less than 30 seconds.
 - `test_load_check.py` asked the stand-in for every fact of the example story. The longer story is part of #1072, so here the test asks only that each fact found stands in the story; the full check comes with `test_online_example.py`.
+- From the last read of #1076: a space whose message or approval is at work is not put away when more spaces are open than the service keeps in memory. The rule was there; now a test goes red without it.

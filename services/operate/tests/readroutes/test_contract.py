@@ -68,7 +68,10 @@ def test_schema_refuses_extra_keys_and_bad_units():
 
 
 @pytest.mark.parametrize("vec", VECTORS["vectors"], ids=[v["name"] for v in VECTORS["vectors"]])
-def test_conformance_vector(make_deps, vec):
+def test_conformance_vector(make_deps, world, vec):
+    if "given" in vec:
+        first = world.reports["t_acme"][0]
+        world.reports["t_acme"] = [dict(first, id=f"r_{i:03d}") for i in range(vec["given"]["reports"])]
     host = HOST if vec["host"] == "tenant" else OTHER_HOST
     raw = json.dumps(vec["body"]).encode() if "body" in vec else b""
     res = call(make_deps(), vec["method"], vec["path"], who=TOKENS[vec["caller"]], host=host, body=raw,
@@ -81,3 +84,5 @@ def test_conformance_vector(make_deps, vec):
         check(body, "error")
     if "schema" in exp:
         check(body, exp["schema"])
+    if "more" in exp:
+        assert body.get("more", False) is exp["more"] and len(body["reports"]) == exp.get("count", len(body["reports"]))

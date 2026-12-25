@@ -92,3 +92,22 @@ def test_a_very_long_word_is_not_spelled_out(monkeypatch):
     """Leaving out each letter in turn of a word of 20,000 letters would take 400 MB."""
     monkeypatch.setattr(number_vocabulary, "cuts", lambda *_: pytest.fail("spelled out"))
     assert not number_vocabulary.misspelt("lorem" * 4000)
+
+
+# ---- the read of fe155f5f by Claude Sonnet 5.6
+@pytest.mark.parametrize("text,values", [
+    ("Orders above 50,000 need me, plus 20,000 for purchase orders", {50000, 20000}), ("above 50 thousand plus 20 thousand riyals for purchases", {50000, 20000}), ("فوق 50 ألف تحتاجني زائد 20 ألف للمشتريات", {50000, 20000}),
+    ("Orders above 50,000 need me and we deduct 500 from commission", {50000, 500}), ("above 50 thousand and we deduct 500 from commission", {50000, 500}), ("Orders above 50,000 need me and we subtract 2,000 for returns", {50000, 2000}),
+    ("above 50,000 we take off 500", {50000, 500}), ("above 50 thousand and they take away 500", {50000, 500}), ("Orders above 50,000 need my approval, then deduct 500 from commission", {50000, 500}),
+    ("Orders above 50 thousand until 31 December need me", {50000, 31}), ("above 50 thousand till 30 June", {50000, 30}), ("above 50 thousand until 31st of December", {50000}), ("above 50 thousand until 31/12", {50000, 31, 12}),
+    ("above 50 thousand till 5 pm", {50000}), ("above 50 thousand until 5 o'clock", {50000}), ("above 50 thousand until 12:00", {50000, 12, 0}), ("above 50 thousand or 100 units", {50000, 100}), ("above 50 thousand or 20 cartons", {50000, 20}),
+    ("above 50 thousand plus 100 units", {50000, 100}), ("فوق 50 ألف حتى 31 ديسمبر", {50000, 31}), ("فوق 50 ألف إلى 5 رمضان", {50000, 5}), ("فوق 50 ألف او 100 قطعة", {50000, 100}), ("فوق 50 ألف أو 5 طن", {50000, 5}),
+    ("above 50 thousand bullion orders", {50000}), ("above 50 thousand pillion", {50000}), ("above 50 thousand fort", {50000}), ("فوق 50 ألف مليان", {50000})])
+def test_a_second_figure_a_date_and_a_real_word_leave_the_limit_alone(text, values):
+    assert stated(LIMIT, text) == values and grounded(LIMIT, {LIMIT.id: 50000}, text)
+
+
+@pytest.mark.parametrize("text", ["a million or two may need me", "a million or 2 may need me", "50 thousand till 60", "50 ألف حتى 60", "a million a year deduct a quarter", "a million riyals a year deduct a quarter",
+                                  "a million deduct 50 thousand", "a million a year subtract 50,000", "a million plus 50 thousand", "a million minus 100 units", "fort thousand"])
+def test_the_rules_around_them_still_ask(text):
+    assert number_values(text) == set()

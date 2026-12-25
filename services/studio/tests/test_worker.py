@@ -151,6 +151,30 @@ def test_a_slow_visitor_on_every_thread_does_not_stop_the_demo(port, tmp_path, f
     assert ("reply_not_read" in log) == ("big.js" in first)
 
 
+def _raw(port, sent: bytes) -> bytes:
+    with socket.create_connection(("127.0.0.1", port), 5) as c:
+        c.settimeout(5)
+        c.sendall(sent)
+        out = b""
+        while part := c.recv(4096):
+            out += part
+    return out
+
+
+def test_no_answer_names_the_server_program_or_repeats_what_was_sent(port, tmp_path):
+    """L3: also not the answer to what is no request at all."""
+    good = _raw(port, f"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+    assert good.startswith(b"HTTP/1.1 200 ") and b"\r\nDate: " in good
+    for sent in (b"HELLO-karim\r\n\r\n", b"GET / HTTP/karim\r\n\r\n", b"GET / HTTP/1.1\r\nka rim: 1\r\n\r\n", b"GET /" + b"karim" * 2000 + b" HTTP/1.1\r\n\r\n"):
+        got = _raw(port, sent)
+        assert got.startswith(b"HTTP/1.1 400 ") and json.loads(got.partition(b"\r\n\r\n")[2]) == {"error": {"code": "invalid_request"}}, sent[:40]
+        assert b"karim" not in got and b"<" not in got
+        good += got
+    assert b"gunicorn" not in good.lower() and b"\r\nserver:" not in good.lower()
+    log = (tmp_path / "log").read_text(encoding="utf-8")
+    assert log.count("request_refused ") == 4 and "karim" not in log and "127.0.0.1:" not in log.partition("Booting")[2]
+
+
 def test_a_second_container_cannot_open_the_disk_and_after_the_first_ends_it_finds_every_judge(port, tmp_path):
     """One process has the file (ADR-0141). While it runs, a second container stops by itself and the judges notice nothing."""
     _, cookie = _ask(port, "POST", "/v1/demo/sign-in", {"passcode": PASSCODE})

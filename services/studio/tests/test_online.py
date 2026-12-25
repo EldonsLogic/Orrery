@@ -873,12 +873,12 @@ def test_one_visitor_cannot_use_up_the_days_ai_budget(make):
     held = 0
     for b in mine:
         try:
-            store.hold(sid(b), 200_000)
+            store.hold(sid(b), 200_000, "here")
             held += 1
         except online.SpendRefused:
             pass
     assert held * 200_000 <= lim.source_micro_usd
-    store.hold(sid(other), 200_000)
+    store.hold(sid(other), 200_000, "there")
 
 
 @pytest.mark.parametrize("fact", [("q_discount_threshold", "7.5", "Discounts above 7.5 percent need approval"),

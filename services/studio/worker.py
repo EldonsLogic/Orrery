@@ -8,11 +8,14 @@ and whole replies, and caps connections, prevents that (README, "A proxy in fron
 from __future__ import annotations
 
 import errno
+import json
 import socket
 import sys
 import threading
 import time
 
+from gunicorn.http import wsgi
+from gunicorn.http.errors import ParseException
 from gunicorn.workers.gthread import ThreadWorker
 
 HEADER_SECONDS = 5  # the request line and headers
@@ -43,9 +46,16 @@ def _hang_up(sock) -> None:
     cut(sock)
 
 
+class _Reply(wsgi.Response):
+    """A reply that does not name the server program."""
+    def default_headers(self):
+        return [line for line in super().default_headers() if not line.startswith("Server:")]
+
+
 class Worker(ThreadWorker):
     def init_process(self):
         sys.setswitchinterval(TURN_SECONDS)
+        wsgi.Response = _Reply  # `wsgi.create` makes one for each request
         super().init_process()
 
     def handle(self, conn):
@@ -59,6 +69,18 @@ class Worker(ThreadWorker):
         if result is False:  # answered, or cut off: this connection ends
             _hang_up(conn.sock)
         return result
+
+    def handle_error(self, req, client, addr, exc):
+        """What is no HTTP request, or a fault outside the app. Gunicorn would answer with a page that repeats what was sent, and
+        write it and the address into the log."""
+        self.log.warning("request_refused %s", type(exc).__name__)
+        status, code = ("400 Bad Request", "invalid_request") if isinstance(exc, ParseException) else ("500 Internal Server Error", "internal_error")
+        body = json.dumps({"error": {"code": code}})
+        try:
+            client.sendall((f"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                            f"Content-Length: {len(body)}\r\n\r\n{body}").encode("ascii"))
+        except OSError:
+            pass  # gone
 
     def handle_request(self, req, conn):
         conn.late.cancel()

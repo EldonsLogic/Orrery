@@ -3,6 +3,7 @@ of 24 December 2026. In-process over WSGI; the AI and its library are fakes, no 
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import threading
 import time
@@ -10,6 +11,7 @@ from types import ModuleType, SimpleNamespace as NS
 
 import pytest
 
+from services.gateway.router import TransportFailure
 from services.studio import online, online_practice, pace
 from services.studio.online_store import Limits, Store
 from services.studio.server import StudioConfigError
@@ -292,11 +294,25 @@ def test_a_secret_that_is_easy_to_guess_or_the_passcode_itself_stops_the_host(st
         online.App(origin=ORIGIN, passcode=passcode, secret=secret, end_day=END, store=Store(":memory:"), static=static)
 
 
+@pytest.mark.parametrize("passcode", ["seshnademo2026seshna", "abcdefghabcdefghabcd", "k7Rq-9876543210-mXw2Lp", "aabbccddaabbccddeeff", "xq7ZmPsesamexq7ZmPsesame",
+                                      "k7Rqmmmmmm2vXw9LpTz4hB"])
+def test_a_passcode_with_little_variety_stops_the_host(static, passcode):
+    """L5: a piece that comes twice, a run such as abcde or 54321, or few different characters."""
+    assert len(passcode) >= online.MIN_PASSCODE
+    with pytest.raises(StudioConfigError, match="DEMO_PASSCODE is too easy"):
+        online.App(origin=ORIGIN, passcode=passcode, secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static)
+
+
+@pytest.mark.parametrize("passcode", [PASS, "9f3b1c07de5a48f6b2c94e7d10a86f35", "0c4e8a2b7d61f95380be17ca46d2f39b", "Tz4hB-k7Rqm2vXw9Lp"[:20] + "J8"])
+def test_a_random_passcode_is_taken(static, passcode):
+    assert online.App(origin=ORIGIN, passcode=passcode, secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static)
+
+
 @pytest.fixture()
 def host(monkeypatch, tmp_path, static):
     """`create_app` with the settings of a public host and a made-up AI library whose answer to the key check is `sdk.says`."""
     sdk = ModuleType("anthropic")
-    for name in ("AuthenticationError", "PermissionDeniedError", "NotFoundError", "RateLimitError", "APIConnectionError", "InternalServerError"):
+    for name in ("AuthenticationError", "PermissionDeniedError", "NotFoundError", "RateLimitError", "APIConnectionError", "InternalServerError", "APIStatusError"):
         setattr(sdk, name, type(name, (Exception,), {}))
     sdk.says, sdk.asked = None, []
 
@@ -306,6 +322,7 @@ def host(monkeypatch, tmp_path, static):
             raise sdk.says("key sk-made-up is wrong")
     sdk.Anthropic = lambda **kw: NS(models=NS(retrieve=retrieve))
     monkeypatch.setitem(sys.modules, "anthropic", sdk)
+    monkeypatch.setattr(logging.root, "handlers", [*logging.root.handlers])  # what `create_app` sets there ends with the test
     for k, v in {"DEMO_ORIGIN": ORIGIN, "DEMO_PASSCODE": PASS, "DEMO_SECRET": HOST_KEY, "DEMO_DB": str(tmp_path / "h.sqlite"),
                  "DEMO_STATIC": str(static), "DEMO_END_DAY": END, "DEMO_IP_HEADER": "X-Client", "ANTHROPIC_API_KEY": "made-up"}.items():
         monkeypatch.setenv(k, v)
@@ -341,6 +358,26 @@ def test_the_start_says_how_many_spaces_the_database_holds(host, capsys):
     app.store.close()
     online.create_app()
     assert events(capsys)[-1]["spaces"] == 2
+
+
+def test_an_error_in_a_shared_part_leaves_its_type_and_place_in_the_log_and_no_word_of_the_judge(host, monkeypatch, capsys):
+    """L1: the product's own log holds the whole traceback, and the message of an error can hold what the judge typed."""
+    monkeypatch.setattr(logging.root, "handlers", [])  # as on the host: no handler of the test program
+    app, words = online.create_app(), "Mr. Karim Haddad owes us 75,000"
+
+    def broken(*_):
+        raise KeyError(words)
+    monkeypatch.setattr(online.Space, "run", broken)
+    b = Browser(app)
+    assert b.call("POST", "/v1/demo/sign-in", {"passcode": PASS}, HTTP_X_CLIENT="203.0.113.9").status == 200
+    r = b.send(words, HTTP_X_CLIENT="203.0.113.9")
+    logging.getLogger("another.part").warning("said %s", words)
+    err = capsys.readouterr().err
+    assert b"Karim" not in r.raw and "Karim" not in err and "Traceback" not in err
+    said = [json.loads(line) for line in err.splitlines()]
+    fault = next(x for x in said if x["event"] == "internal")
+    assert (fault["type"], fault["part"]) == ("KeyError", "agui") and fault["at"].startswith("test_online_limits.py:")
+    assert said[-1]["event"] == "internal" and said[-1]["part"] == "another.part" and said[-1]["type"] == "WARNING"
 
 
 # ------------------------------------------------------------------ the end day
@@ -434,12 +471,102 @@ def test_a_restart_after_the_end_still_says_so_without_asking_the_provider(host,
     assert said["event"] == "started" and said["ai"] is False and said["end_day"] == "2001-01-01"
 
 
-def test_a_refused_key_costs_our_own_ledger_nothing(make):
+LONG = "We are a trading company in Dubai with two branches and thirty people in the team"
+
+
+@pytest.mark.parametrize("fault,charged,told", [
+    (online.ProviderNotReached("refused"), False, ["provider"]), (online.ProviderNotReached("rate limited"), False, ["provider_busy"]),
+    (ValueError("a request it did not take"), True, ["provider"]), (TransportFailure("provider unavailable"), True, [])],
+    ids=["refused", "rate limited", "anything else", "outage"])
+def test_what_the_provider_refused_unread_costs_nothing_and_a_founder_hears_of_it(make, monkeypatch, capsys, fault, charged, told):
+    ai, heard = Provider(), []
+    ai.fail = fault
+    app = make(ai)
+    monkeypatch.setattr(app.notify, "limit", heard.append)
+    b = Browser(app).sign_in()
+    b.say(LONG)
+    assert ai.calls and (app.store.spent() > 0) == charged and heard == told
+    assert set(told) <= set(json.loads((online.Path(online.__file__).parent / "online_labels.json").read_text(encoding="utf-8"))["alert"])
+    assert "did not take" not in capsys.readouterr().err
+
+
+def test_twenty_refusals_in_a_row_leave_the_days_money_to_the_judges(make):
     ai = Provider()
     ai.fail = online.ProviderNotReached("refused")
-    b = Browser(make(ai)).sign_in()
-    b.say("We are a trading company in Dubai with two branches and thirty people in the team")
-    assert ai.calls and b.app.store.spent() == 0
+    app = make(ai)
+    for i in range(20):
+        Browser(app, f"203.0.113.{i + 1}").sign_in().say(LONG)
+    assert len(ai.calls) == 20 and app.store.spent() == 0
+
+
+def test_a_message_and_a_question_are_charged_to_the_address_they_came_from_today(make):
+    app = make(Provider())
+    b = Browser(app).sign_in()
+    b.to_plan()
+    assert b.approve().status == 200
+    b.ip = "203.0.113.77"  # the same judge, now on a phone
+    b.call("POST", "/v1/demo/ask", {"text": "zorp glim fandango", "lang": "en"})
+    rows = [x for x, in app.store._db.execute("SELECT source FROM spend ORDER BY id")]
+    digest = lambda ip: app._keyed("source", str(app.store._now() // 86_400), ip)  # noqa: E731
+    assert len(rows) >= 2 and set(rows[:-1]) == {digest("203.0.113.9")} and rows[-1] == digest("203.0.113.77")
+    assert "203.0.113" not in json.dumps(app.store._db.execute("SELECT * FROM spend").fetchall())
+
+
+# ------------------------------------------------------------------ slow bodies
+class Slow:
+    """A body that arrives when `go` is set."""
+    def __init__(self, raw=b"{}"):
+        self.raw, self.go, self.reading = raw, threading.Event(), threading.Event()
+
+    def read(self, _n):
+        self.reading.set()
+        assert self.go.wait(20)
+        return self.raw
+
+
+@pytest.mark.parametrize("path", online.WAIT_FOR_AI)
+def test_a_message_that_is_still_arriving_holds_no_place_of_the_ai(make, monkeypatch, path):
+    """L2: 24 slow messages from one address answered every other judge with "busy"."""
+    monkeypatch.setattr(pace, "MESSAGES_AT_ONCE", 2)
+    app = make(Provider())
+    slow, threads = [], []
+    for _ in range(3):
+        b, body = Browser(app).sign_in(), Slow()
+        threads.append(threading.Thread(target=b.call, args=("POST", path, b""), kwargs={"CONTENT_LENGTH": "2", "wsgi.input": body}))
+        threads[-1].start()
+        assert body.reading.wait(10)
+        slow.append(body)
+    assert "Al Noor" in Browser(app, "203.0.113.10").sign_in().say(STORY)
+    for body in slow:
+        body.go.set()
+    for t in threads:
+        t.join(10)
+    assert not app.pace._inside
+
+
+def test_the_bodies_of_one_address_that_are_still_arriving_never_take_every_thread(make):
+    app = make()
+    waiting, threads = [], []
+    for _ in range(pace.ARRIVING):
+        body = Slow()
+        threads.append(threading.Thread(target=Browser(app).call, args=("POST", "/v1/demo/sign-in", b""), kwargs={"CONTENT_LENGTH": "2", "wsgi.input": body}))
+        threads[-1].start()
+        assert body.reading.wait(10)
+        waiting.append(body)
+    assert busy(Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}))
+    assert Browser(app, "203.0.113.10").sign_in()
+    for body in waiting:
+        body.go.set()
+    for t in threads:
+        t.join(10)
+    assert Browser(app).sign_in() and not app.pace._inside
+    assert 16 <= pace.ARRIVING <= 24  # a room of judges sends at one moment; the other threads stay free
+
+
+def test_a_message_that_is_too_long_is_refused_before_it_is_read(make):
+    b = Browser(make()).sign_in()
+    for path in online.WAIT_FOR_AI:
+        assert b.call("POST", path, b"", CONTENT_LENGTH=str(online.MAX_BODY_BYTES + 1), **{"wsgi.input": None}).status == 413
 
 
 # ------------------------------------------------------------------ addresses and signing out
@@ -475,7 +602,7 @@ def test_signing_out_gives_no_new_ai_money_to_an_address(make):
     for _ in range(limit.source_micro_usd // 200_000 + 3):
         b = Browser(app).sign_in()
         try:
-            app.store.hold(app.store.space_of(b.cookie.split("=")[1]), 200_000)
+            app.store.hold(app.store.space_of(b.cookie.split("=")[1]), 200_000, "today")
             held += 200_000
         except online.SpendRefused:
             pass

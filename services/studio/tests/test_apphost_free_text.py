@@ -750,7 +750,7 @@ class _Err(Exception):
 
 
 SDK = NS(RateLimitError=type("RateLimitError", (_Err,), {}), APIConnectionError=type("APIConnectionError", (_Err,), {}),
-         InternalServerError=type("InternalServerError", (_Err,), {}),
+         InternalServerError=type("InternalServerError", (_Err,), {}), APIStatusError=type("APIStatusError", (_Err,), {}),
          **{n: type(n, (_Err,), {}) for n in ("AuthenticationError", "PermissionDeniedError", "NotFoundError")})
 
 
@@ -766,6 +766,25 @@ class Client:
         return NS(content=[NS(type="thinking"), NS(type="text", text=json.dumps(self.reply))], stop_reason=self.stop,
                   model=kw["model"], usage=NS(input_tokens=self.usage[0], output_tokens=self.usage[1],
                                               cache_read_input_tokens=0, cache_creation_input_tokens=None))
+
+
+def status(code, words=""):
+    """An answer of the provider that has no class of its own."""
+    e = SDK.APIStatusError(words)
+    e.status_code, e.message = code, words
+    return e
+
+
+@pytest.mark.parametrize("error,read", [
+    (status(402, "billing"), False), (status(413, "too large"), False), (status(400, "Your credit balance is too low to access the Anthropic API."), False),
+    (status(400, "You have reached your specified API usage limits."), False), (status(400, "You have reached your specified workspace API usage limits."), False),
+    (status(400, "Output blocked by a filter"), True), (status(400, "max_tokens: wrong"), True), (status(409), True), (status(422), True)])
+def test_only_an_answer_that_surely_cost_nothing_gives_the_money_back(error, read):
+    """Checked against the provider's pages on errors, rate limits and API credits, 2026-12-25."""
+    port = connect(Client(error=error))
+    with pytest.raises(Exception):
+        port.extract(request())
+    assert (port.spent()[1] > 0) == read
 
 
 def connect(client, cap=2.0, tenant=apphost.TENANT):

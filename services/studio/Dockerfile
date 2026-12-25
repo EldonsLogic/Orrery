@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The online judge demo (WEB-062, ADR-0141): the screens and the service in one container. Build from the repo root:
 #   docker build -f services/studio/Dockerfile .
 # No secret is needed to build it and none may be added here: settings come from the host at run time (README.md).

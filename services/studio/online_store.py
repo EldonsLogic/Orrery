@@ -41,7 +41,7 @@ class SpendRefused(Exception):
 @dataclass(frozen=True)
 class Limits:
     space_micro_usd: int = 250_000
-    source_micro_usd: int = 1_000_000  # all spaces one address opened on one day
+    source_micro_usd: int = 1_000_000  # one address: what it spends today, and what all spaces it opened on one day may spend
     day_micro_usd: int = 3_000_000
     total_micro_usd: int = 50_000_000
     messages_per_day: int = 60      # one space
@@ -73,11 +73,12 @@ class Store:
             CREATE TABLE IF NOT EXISTS alerts (day INTEGER NOT NULL, kind TEXT NOT NULL, tries INTEGER NOT NULL,
                 sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind));
             CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY, space TEXT NOT NULL, day INTEGER NOT NULL,
-                micro_usd INTEGER NOT NULL, settled INTEGER NOT NULL DEFAULT 0);
+                micro_usd INTEGER NOT NULL, settled INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT '');
             COMMIT;""")
         flag = "INTEGER NOT NULL DEFAULT 0"
         for table, column, kind in (("spaces", "practice", "TEXT"), ("spaces", "practice_seal", "TEXT"), ("spaces", "approvals", "TEXT"),
-                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spaces", "picks", flag), ("spend", "settled", flag)):
+                                    ("spaces", "approvals_seal", "TEXT"), ("spaces", "closed", flag), ("spaces", "picks", flag), ("spend", "settled", flag),
+                                    ("spend", "source", "TEXT NOT NULL DEFAULT ''")):
             if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:  # a disk of an earlier version
                 self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
@@ -192,11 +193,12 @@ class Store:
             return self._db.execute("SELECT COUNT(*) FROM spaces").fetchone()[0]
 
     def purge(self) -> list:
-        """Deletes spaces not seen for `keep_days`, and the counts per address of earlier days; the ids of the spaces."""
+        """Deletes spaces not seen for `keep_days`, and what was kept per address for earlier days; the ids of the spaces."""
         now = self._now()
         cut = now - self.limits.keep_days * DAY
         with self._lock:
             self._db.execute("DELETE FROM sources WHERE day < ?", (now // DAY,))
+            self._db.execute("UPDATE spend SET source = '' WHERE day < ? AND source <> ''", (now // DAY,))
             gone = [r[0] for r in self._db.execute("SELECT id FROM spaces WHERE seen <= ?", (cut,))]
             self._db.execute("DELETE FROM spaces WHERE seen <= ?", (cut,))
         return gone
@@ -207,30 +209,33 @@ class Store:
         with self._lock:
             return self._db.execute(sql + (" WHERE space = ?" if sid else ""), (sid,) if sid else args).fetchone()[0]
 
-    def hold(self, sid: str, worst: int) -> int:
+    def hold(self, sid: str, worst: int, source: str) -> int:
         """Charges the most one call can cost before it is sent, so calls at the same time, or a crash, cannot pass a
-        limit. `settle` corrects it afterwards; a hold that is never settled stays charged. SpendRefused means no call, also
-        for a space without a row, a full disk and any other database error; so does whatever else is raised here."""
-        if type(worst) is not int or worst <= 0:
+        limit. `settle` corrects it afterwards; a hold that is never settled stays charged. `source` is the digest for today of
+        the address that asks: its share is counted by who spends today and also by who opened the space, whichever is more.
+        SpendRefused means no call, also for a space without a row, a missing address, a full disk and any other database
+        error; so does whatever else is raised here."""
+        if type(worst) is not int or worst <= 0 or type(source) is not str or not source:
             raise SpendRefused()
         today = self._now() // DAY
         try:
             with self._lock:
                 if self._db.execute("SELECT 1 FROM spaces WHERE id = ? AND closed = 0", (sid,)).fetchone() is None:
                     raise SpendRefused()
-                source = self._db.execute(
+                opened = self._db.execute(
                     "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "
                     "(SELECT source FROM spaces WHERE id = ?))", (sid,)).fetchone()[0]
-                space, day, total = self._db.execute(
+                space, here, day, total = self._db.execute(
                     "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
+                    "COALESCE(SUM(CASE WHEN day = ? AND source = ? THEN micro_usd END), 0), "
                     "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
-                    (sid, today)).fetchone()
+                    (sid, today, source, today)).fetchone()
                 lim = self.limits
                 for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
-                                         ("source", source, lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
+                                         ("source", max(opened, here), lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
                     if used + worst > most:
                         raise SpendRefused(name)
-                return self._db.execute("INSERT INTO spend (space, day, micro_usd) VALUES (?, ?, ?)", (sid, today, worst)).lastrowid
+                return self._db.execute("INSERT INTO spend (space, day, micro_usd, source) VALUES (?, ?, ?, ?)", (sid, today, worst, source)).lastrowid
         except sqlite3.Error as exc:
             raise SpendRefused("store") from exc
 

@@ -164,3 +164,13 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - The history of a record says "It needed no approval" as a sentence. Choice fields draw their own arrow, as far from the edge as the text, in both directions.
 - The build list keeps the count of its checks: what each check looked at is not part of the stored practice company.
 - The test that keeps markup of a component request out of the page met the arrow of a choice field. It now takes that one drawing of ours out by its whole markup, as often as there are choice fields, and is as strict as before for the rest: with the status of the request let through as markup it is red.
+
+## 2026-12-25, the points of the security review of the online service
+- Merged: #981 at 2bd42eed9, #983 at 73f76db76, #1036 at a5e691e1f, #1038 at 4a756eb36.
+- One address spends at most its share of a day, also with spaces it opened on earlier days. The digest of the address beside a cost is deleted the next day.
+- A shared part's error is logged by kind, part and line; no word a judge typed and no traceback reaches the log.
+- A message takes its place with the AI when the whole of it has arrived; one address has at most 16 bodies on their way.
+- No answer names the server program, and what is no HTTP request gets our own short JSON answer without an echo.
+- The container file fetches no build program of its own. A passcode that is easy to guess stops the start.
+- A call the provider refused before it read it costs our limits nothing, and a founder is told; every other failure keeps its worst case charged.
+- Checks: the five test files of the service were red before (55 tests) and pass now.

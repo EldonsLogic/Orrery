@@ -17,6 +17,7 @@ SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this m
 ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice companies that may be made or wait, so a room can still read
 ALL_AT_ONCE = 12  # of the 48 threads (Dockerfile), counting those that wait
 MESSAGES_AT_ONCE = 24  # chat messages and questions, one per space; the other 12 threads are for `/healthz`, the pages and signing in
+ARRIVING = 16  # request bodies of one address on their way at one moment: a slow one holds a thread (online.py, BODY_SECONDS)
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
 # Questions and lists of reminders: (at one moment, then this many a second). 19 judges at one address asked 153 times in a minute.
 WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
@@ -55,6 +56,20 @@ class Pace:
             counts[key] += n
             if not counts[key]:
                 del counts[key]
+
+    @contextmanager
+    def arriving(self, address: str):
+        """Around the reading of one request body, or `Busy`."""
+        key = ("arriving", address)
+        with self._room:
+            if self._inside[key] >= ARRIVING:
+                raise Busy()
+            self._add(self._inside, 1, key)
+        try:
+            yield
+        finally:
+            with self._room:
+                self._add(self._inside, -1, key)
 
     @contextmanager
     def one(self, space: str, address: str, long: bool = False):

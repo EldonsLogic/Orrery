@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -22,10 +23,12 @@ import socket
 import sys
 import threading
 import time
+import traceback
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import partial
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,7 +39,7 @@ from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
 from .notify import Notifier, webhook
 from .digests import content_digest, deciding, worked_out_anew
-from .online_answers import Answers, Refused, accountant_rows, tool_rows
+from .online_answers import ASK_BYTES, Answers, Refused, accountant_rows, tool_rows
 from .pace import Busy, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
@@ -52,7 +55,7 @@ from interview.catalog import MAX_TEXT  # noqa: E402
 from interview.session import Session, SessionInvalid  # noqa: E402
 
 from services.gateway.pricing import compute_call_cost  # noqa: E402
-from services.gateway.router import ProviderNotReached  # noqa: E402
+from services.gateway.router import ProviderNotReached, TransportFailure  # noqa: E402
 
 COOKIE = "__Host-seshna-demo"
 MIN_PASSCODE, MIN_SECRET, MAX_MESSAGE = 20, 32, 2000
@@ -69,7 +72,8 @@ GUESSES = 100  # and after this many the right one is not either, so guesses are
 INNER = [ipaddress.ip_network(x) for x in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
                                            "192.168.0.0/16", "::/127", "fc00::/7", "fe80::/10")]
 NEXT = {"": ["plan", "approval"], "approved": ["practice", "try", "plan"]}  # the pages worth opening, by what was decided on the plan
-WAIT_FOR_AI = ("/v1/agent/stream", "/v1/demo/ask")  # they may wait seconds for the AI, so they have places of their own (pace.py)
+# Requests that may wait seconds for the AI, so they have places of their own (pace.py), and how long their bodies may be.
+WAIT_FOR_AI = {"/v1/agent/stream": MAX_BODY_BYTES, "/v1/demo/ask": ASK_BYTES}
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -83,13 +87,46 @@ def log(event: str, **fields) -> None:
     print(json.dumps({"t": int(time.time()), "event": event, **fields}), file=sys.stderr, flush=True)
 
 
+class _TypeAndPlace(logging.Handler):
+    """The log of the parts this service shares with the product, written as `log` does: the kind of error and where it happened.
+    Its message and the traceback can hold what a judge typed, so they are left out (ADR-0141 item 9)."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        fault = record.exc_info[1] if record.exc_info else None
+        place = [(Path(f.f_code.co_filename).name, line) for f, line in traceback.walk_tb(fault.__traceback__)] if fault else []
+        log("internal", part=record.name, type=type(fault).__name__ if fault else record.levelname,
+            at="{}:{}".format(*(place[-1] if place else (record.filename, record.lineno))))
+
+
+_request = threading.local()
+
+
+@contextmanager
+def _asked_from(address: str):
+    """Around one request, in its thread: `ledger` charges what the AI costs to this address."""
+    _request.address = address
+    try:
+        yield
+    finally:
+        _request.address = ""
+
+
+def _guessable(passcode: str) -> bool:
+    """Few different characters, a piece of five that comes twice, or a run such as abcde, 54321 or aaaaa."""
+    text = passcode.lower()
+    steps = [ord(b) - ord(a) for a, b in zip(text, text[1:])]
+    return (len(set(text)) < 10 or any(text.find(text[i:i + 5], i + 1) > 0 for i in range(len(text) - 4))
+            or any(steps[i] in (-1, 0, 1) and len(set(steps[i:i + 4])) == 1 for i in range(len(steps) - 3)))
+
+
 def ledger(store: Store, sid: str, send, notify):
-    """The provider transport behind the stored spending limits: the worst case is charged before the call."""
+    """The provider transport behind the stored spending limits: the worst case is charged before the call. It is given back
+    only for a refusal that surely cost nothing (`demo_ai.transport`). A founder hears of every refusal, and not of an outage."""
     def call(route, request, ctx):
         size = len(json.dumps(request.payload, ensure_ascii=False).encode("utf-8")) + FRAMING  # a token is a byte or more
         worst = compute_call_cost(RATE, input_tokens=size, output_tokens=request.max_output_tokens).cost_micro_usd
         try:
-            hold = store.hold(sid, worst)
+            hold = store.hold(sid, worst, getattr(_request, "address", ""))
         except SpendRefused as exc:
             log("ai_limit", space=sid[:8], limit=exc.limit)
             if exc.limit != "space":  # one judge's own share is no news
@@ -100,6 +137,13 @@ def ledger(store: Store, sid: str, send, notify):
         except ProviderNotReached as exc:
             store.settle(hold, 0)
             log("ai_not_reached", space=sid[:8], why=str(exc))  # one of the few words of demo_ai.transport
+            notify.limit("provider_busy" if str(exc) == "rate limited" else "provider")
+            raise
+        except TransportFailure:
+            raise
+        except Exception as exc:
+            log("ai_failed", space=sid[:8], type=type(exc).__name__)
+            notify.limit("provider")
             raise
         store.settle(hold, compute_call_cost(RATE, input_tokens=r.input_tokens, output_tokens=r.output_tokens,
                                              cached_tokens=r.cached_tokens).cost_micro_usd)
@@ -546,8 +590,8 @@ class App(Answers):
             raise StudioConfigError("DEMO_ORIGIN must be an https origin without a path")
         if len(passcode) < MIN_PASSCODE:
             raise StudioConfigError(f"DEMO_PASSCODE needs at least {MIN_PASSCODE} characters")
-        if len(set(passcode)) < 8:
-            raise StudioConfigError("DEMO_PASSCODE is too easy to guess: use a random one")
+        if _guessable(passcode):
+            raise StudioConfigError("DEMO_PASSCODE is too easy to guess: make a random one with openssl rand -hex 16")
         if ip_header and not re.fullmatch(r"[A-Za-z0-9-]+", ip_header):
             raise StudioConfigError("DEMO_IP_HEADER must be one header name")
         if len(secret) < MIN_SECRET:
@@ -634,8 +678,10 @@ class App(Answers):
         sid = self._sid(env)
         if sid is None:
             raise Refused(401, "signed_out")
+        if path in WAIT_FOR_AI:  # its place is rare, so it is taken when the whole message is here
+            env["wsgi.input"] = BytesIO(self._body(env, WAIT_FOR_AI[path]))
         try:
-            with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI):
+            with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI), _asked_from(self._today(self._source(env))):
                 said = route(env)
         except Busy:
             raise Refused(429, "busy", 2) from None
@@ -651,8 +697,7 @@ class App(Answers):
                 self.spaces.drop(sid)
 
     # ----- request parts -----------------------------------------------------------------------------------------
-    @staticmethod
-    def _body(env, most: int = MAX_BODY_BYTES) -> bytes:
+    def _body(self, env, most: int = MAX_BODY_BYTES) -> bytes:
         length = (env.get("CONTENT_LENGTH") or "").strip()
         if not (length.isascii() and length.isdigit() and len(length) <= 8) or int(length) > most:
             raise Refused(413, "invalid_request")
@@ -662,7 +707,10 @@ class App(Answers):
             cut.daemon = True
             cut.start()
         try:
-            raw = env["wsgi.input"].read(int(length))
+            with self.pace.arriving(self._source(env)):
+                raw = env["wsgi.input"].read(int(length))
+        except Busy:
+            raise Refused(429, "busy", 2) from None
         except OSError:
             raise Refused(400, "invalid_request") from None
         finally:
@@ -720,6 +768,10 @@ class App(Answers):
             raise Refused(503, "unavailable")
         return str(ipaddress.ip_network(f"{ip}/48", strict=False)) if ip.version == 6 else str(ip)
 
+    def _today(self, source: str) -> str:
+        """The digest under which this address is counted today. Tomorrow it has another one."""
+        return self._keyed("source", str(int(self._clock()) // DAY), source)
+
     # ----- routes ------------------------------------------------------------------------------------------------
     def _sign_in(self, env) -> tuple:
         source = self._source(env)
@@ -738,7 +790,7 @@ class App(Answers):
         if self._sid(env):
             return self._signed_in(self._token(env))
         try:
-            sid, token = self.store.open_space(self._keyed("source", str(int(self._clock()) // DAY), source))
+            sid, token = self.store.open_space(self._today(source))
         except SourceLimitReached:
             log("source_limit")
             self.notify.limit("source")
@@ -1005,6 +1057,7 @@ def create_app() -> App:
         raise StudioConfigError("missing settings: " + ", ".join(missing))
     if env["DEMO_ORIGIN"].startswith("https:") and not env.get("DEMO_IP_HEADER"):
         raise StudioConfigError("DEMO_IP_HEADER is required on a public address: every limit per visitor depends on it")
+    logging.root.handlers = [_TypeAndPlace()]
     send = None
     if env.get("ANTHROPIC_API_KEY") and time.time() < end_of(env["DEMO_END_DAY"]):  # after the end the key may be gone
         import anthropic  # only with a key: the interview also runs without the AI library

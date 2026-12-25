@@ -97,6 +97,16 @@ def _refused_us(sdk: Any) -> tuple:
     return sdk.AuthenticationError, sdk.PermissionDeniedError, sdk.NotFoundError  # the key, its rights, or the model
 
 
+# Answers to a request that nobody read, so it surely cost nothing: no way to pay, too long, and the two sentences with which a 400 says that the
+# credit or the spending limit is used up (docs/en/api/errors, /api/rate-limits and /about-claude/api-credits-for-subscribers, read 2026-12-25).
+# Any other 400 may come after the model has written something, so it stays charged.
+UNREAD, NO_MONEY = (402, 413), ("credit balance is too low", "api usage limits")
+
+
+def _unread(error: Any) -> bool:
+    return error.status_code in UNREAD or (error.status_code == 400 and any(x in str(error.message).lower() for x in NO_MONEY))
+
+
 def answers_for_us(client: Any, sdk: Any) -> tuple:
     """(True, "") when the provider knows our key and our model, (False, the kind of error) when it refuses one of them, (None,
     the kind of error) when it cannot say now. Asked once, at the start; no text is sent and it costs nothing."""
@@ -125,6 +135,10 @@ def transport(client: Any, sdk: Any):
             raise ProviderNotReached("rate limited") from e
         except (sdk.APIConnectionError, sdk.InternalServerError) as e:  # a timeout is a connection error here
             raise TransportFailure("provider unavailable") from e
+        except sdk.APIStatusError as e:  # after its own kinds above
+            if _unread(e):
+                raise ProviderNotReached("refused") from e
+            raise
         u = r.usage
         cached = u.cache_read_input_tokens or 0
         text = "".join(b.text for b in r.content if b.type == "text")

@@ -16,6 +16,11 @@ def test_every_base_image_is_pinned_by_digest():
     assert len(froms) == 2 and all(re.search(r":[\w.-]+@sha256:[0-9a-f]{64}( AS \w+)?$", s) for s in froms)
 
 
+def test_the_build_fetches_no_program_of_its_own():
+    """L4: a `syntax` line makes the build fetch its reader of this file by a name that can move."""
+    assert not re.search(r"^#\s*syntax\s*=", FILE, re.M | re.I)
+
+
 def test_every_copied_path_is_in_the_repo_and_the_engine_is_not():
     paths = [s.split()[1] for s in STEPS if s.startswith("COPY") and "--from" not in s]
     assert paths and all((P.REPO / p).exists() for p in paths)

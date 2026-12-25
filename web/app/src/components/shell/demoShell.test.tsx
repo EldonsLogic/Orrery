@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// WEB-062: the online judge demo's menu in four groups, and the line that says whose data a page shows. The service is a fake; no request leaves the test.
+// WEB-062: the online judge demo's menu in four groups, the line that says whose data a page shows, and the console's gate. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -10,6 +10,7 @@ import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { fixtureSession } from '../../lib/session';
 import ConsoleLayout from '../../app/(staff)/console/layout';
 import { DemoArea } from '../../demo/DemoArea';
+import { BUSY_GAPS, patientFetch } from '../../demo/patient';
 import { Providers } from '../Providers';
 import { GroupNotice } from './GroupNotice';
 import { SessionProvider } from './SessionProvider';
@@ -22,6 +23,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => path.now, useSearchParams
 
 const claims = { personId: 'demo', tenantId: 'demo', roles: ['owner'], mfaSatisfied: false, sessionVersion: 1 };
 const session = { status: 'ready' as const, displayName: '', claims, memberships: [{ tenantId: 'demo', name: '', status: 'active' as const }] };
+const replace = vi.fn();
 let root: Root | null = null;
 let host: HTMLElement;
 let fetched: ReturnType<typeof vi.fn>;
@@ -45,6 +47,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', () => undefined);
   fetched = vi.fn(async () => new Response('{"signedIn":true}', { status: 200 }));
   vi.stubGlobal('fetch', fetched);
+  replace.mockReset();
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -147,8 +150,41 @@ describe('the line that says whose data this is', () => {
   });
 });
 
+describe('the notice block above a page', () => {
+  it('ends with the line that says whose data this is, so a page that starts with a band starts below both', async () => {
+    path.now = '/crm/';
+    await mount(<Providers initialLocale="en"><DemoArea brand={null}><h1>page</h1></DemoArea></Providers>);
+    const main = host.querySelector('main')!;
+    const line = [...main.querySelectorAll('p')].filter((p) => p.textContent === messages.en.shell.group.notice.short.more);
+    expect(line).toHaveLength(1);
+    expect(main.firstElementChild!.contains(line[0]!)).toBe(true);
+    expect(main.firstElementChild!.contains(main.querySelector('details'))).toBe(true);
+    expect(await axeClean()).toEqual([]);
+  });
+});
+
 describe('staff console', () => {
   const layout = <Providers initialLocale="en"><ConsoleLayout><p>inside</p></ConsoleLayout></Providers>;
+  it('sends a visitor without a session to the sign-in page, and shows nothing of it', async () => {
+    vi.stubGlobal('location', { ...window.location, replace });
+    fetched.mockResolvedValue(new Response('{"signedIn":false}', { status: 200 }));
+    await mount(layout);
+    expect(replace).toHaveBeenCalledWith('/demo/');
+    expect(host.textContent).not.toContain('inside');
+  });
+  it('shows nothing of it when the service cannot say', async () => {
+    fetched.mockResolvedValue(new Response('', { status: 500 }));
+    await mount(layout);
+    expect(host.textContent).toContain(messages.en.demo.error);
+    expect(host.textContent).not.toContain('inside');
+  });
+  it('has the demo notice and its own line for a judge', async () => {
+    path.now = '/console/';
+    await mount(layout);
+    for (const p of ['type', 'keep', 'ai'] as const) expect(host.textContent).toContain(messages.en.demo.notice[p].text);
+    expect(host.textContent!.split(messages.en.shell.group.notice.team)).toHaveLength(2); // once
+    expect(host.textContent).toContain('inside');
+  });
   it('begins the line of a practice page with the name on the approved plan, and of no other page', async () => {
     fetched.mockImplementation(async (url: unknown) => new Response(String(url).endsWith('/company') ? '{"company":{"en":"Zebra Trading","ar":"زيبرا للتجارة"}}' : '{"signedIn":true}', { status: 200 }));
     for (const locale of ['en', 'ar'] as const) {
@@ -167,6 +203,21 @@ describe('staff console', () => {
     const menu = host.querySelector('#app-nav')!.textContent!;
     expect(menu).toContain(messages.en.shell.group.heading.practice);
     for (const words of [messages.en.marks.progress.title, messages.en.marks.progress.stage.live]) expect(menu).not.toContain(words);
+  });
+  it('says once that the demo is busy, while a page asks it again', async () => {
+    await mount(layout);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const busy = () => new Response('{"error":{"code":"busy"}}', { status: 429 });
+    let answer = busy;
+    fetched.mockImplementation(async () => answer());
+    expect(host.textContent).not.toContain(messages.en.demo.busy);
+    let asked: Promise<unknown>[] = [];
+    await act(async () => { asked = [patientFetch('/a', {}), patientFetch('/b', {})]; await vi.advanceTimersByTimeAsync(BUSY_GAPS[0]!); });
+    expect(host.textContent!.split(messages.en.demo.busy)).toHaveLength(2);
+    answer = () => new Response('{}', { status: 200 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(BUSY_GAPS[1]!); await Promise.all(asked); });
+    expect(host.textContent).not.toContain(messages.en.demo.busy);
+    vi.useRealTimers();
   });
   it('leads to the notifications by a bell with a name and no number, in the demo only', async () => {
     const bell = () => host.querySelector('header a[href^="/notifications"]');

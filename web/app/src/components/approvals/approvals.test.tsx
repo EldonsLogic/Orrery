@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import ApprovalsPage from '../../app/(app)/approvals/page';
+import { BUSY_GAPS } from '../../demo/patient';
 import { messages, type Locale } from '../../i18n';
 import built from '../practice/fixture.json';
 import released from '../practice/fixture-released.json';
@@ -290,6 +291,18 @@ describe('the decision', () => {
 });
 
 describe('a service that is busy', () => {
+  it.each(['en', 'ar'] as const)('gets an approval once; the person reads that it is busy and may press again (%s)', async (locale) => {
+    await mount(<ApprovalsScreen />, locale);
+    let sent = 0;
+    const words = { en: 'Many people are here now.', ar: 'العرض مشغول الآن.' };
+    onRelease = () => (sent++, reply({ error: { code: 'busy', message: words } }, 429));
+    const all = messages[locale].practice.waiting.approveAll;
+    await press(all);
+    expect(sent).toBe(1);
+    expect(host.textContent).toContain(messages[locale].practice.waiting.approveAll);
+    expect(host.textContent).toContain(words[locale]);
+    expect(button(all).disabled).toBe(false);
+  });
   it('is asked again by itself, then the page offers to try again', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const busy = vi.fn(async () => refusal('busy', 429, 'Many people are here now.'));
@@ -304,8 +317,8 @@ describe('a service that is busy', () => {
     await pass(200);
     expect(busy).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain('Many people');
-    await pass(10_000);
-    expect(busy).toHaveBeenCalledTimes(4);
+    for (const gap of BUSY_GAPS.slice(1)) await pass(gap);
+    expect(busy).toHaveBeenCalledTimes(BUSY_GAPS.length + 1);
     expect(host.textContent).toContain('Many people are here now.');
     expect(host.querySelector('a[href^="/chat"]')).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => reply(first)));

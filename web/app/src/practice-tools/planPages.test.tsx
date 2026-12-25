@@ -17,7 +17,7 @@ import { Providers } from '../components/Providers';
 import RootLayout from '../app/layout';
 import { SlowNote } from './SlowNote';
 import { WAIT_MS } from '../demo/api';
-import { BUSY_MS } from '../demo/patient';
+import { BUSY_GAPS } from '../demo/patient';
 import fixture from './answers.fixture.json';
 
 const notFound = vi.hoisted(() =>
@@ -374,7 +374,7 @@ describe('each of the three pages', () => {
     let tries = 0;
     // A plain answer: a real Response is read through a stream, which the faked clock does not drive.
     const reply = (status: number, body: unknown) => {
-      const res = { status, json: async () => body, clone: () => res } as unknown as Response;
+      const res = { status, headers: new Headers(), json: async () => body, clone: () => res } as unknown as Response;
       return res;
     };
     vi.stubGlobal('fetch', vi.fn((_: string, init: RequestInit) => {
@@ -387,7 +387,7 @@ describe('each of the three pages', () => {
     host = document.body.appendChild(document.createElement('main'));
     root = createRoot(host);
     await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC"><ToolsPage /></NextIntlClientProvider>));
-    await act(async () => vi.advanceTimersByTimeAsync(3 * WAIT_MS + 3 * BUSY_MS));
+    await act(async () => vi.advanceTimersByTimeAsync(3 * WAIT_MS + BUSY_GAPS[0]! + BUSY_GAPS[1]!));
     vi.useRealTimers();
     await settle();
     expect(tries).toBe(3);

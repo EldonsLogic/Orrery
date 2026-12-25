@@ -5,9 +5,9 @@ repos:
     hooks:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
-        exclude: ^services/discovery/connectors/confusables/
+        exclude: ^services/discovery/connectors/confusables/|^connectors/email/email_connector/suffix_list/
       - id: end-of-file-fixer
-        exclude: ^docs/brand/|^services/discovery/connectors/confusables/
+        exclude: ^docs/brand/|^services/discovery/connectors/confusables/|^connectors/email/email_connector/suffix_list/
       - id: check-yaml
       - id: check-json
         exclude: ^docs/brand/

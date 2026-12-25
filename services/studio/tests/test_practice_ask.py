@@ -214,6 +214,85 @@ def test_a_word_the_code_does_not_know_gets_no_figure_and_an_ai_only_moves_a_but
                 assert out["near"][0]["question"] == choose.says and len({n["question"] for n in out["near"]}) == 3
 
 
+# A name that no customer or supplier has, most of them made of ordinary words: the answer says so.
+STRANGERS = (
+    "Best Buy owes us|how much does Best Buy owe us|May owes us|how much does May owe us|Will owes us|Total owes us|how much do we owe Total|what do we owe Best Buy|"
+    "how much do we owe May|how much do we owe Will|Money Company owes us|how much does Ali owe us|is Total late|how much does Zebra Stores owe us|"
+    "كم لنا عند علي|كم يدين لنا علي|كم علينا لعلي|هل علي متأخر|مبيعات علي|كم لنا عند أفضل|كم لنا عند شركة المال|كم علينا لشركة المال|مبيعات شركة الإجمالي|"
+    "هل شركة المال متأخرة|كم اشترينا من شركة الإجمالي|كم لنا عند خيمة|"
+    "متى يدفع علي|متى يسدد لنا علي|رصيد علي|when will Total pay|when does Best Buy pay")
+
+
+@pytest.mark.parametrize("text", split(STRANGERS))
+def test_a_name_the_records_do_not_have_is_said_to_be_unknown(text):
+    for released in ([], [h["id"] for h in release(PLAN, MONTH, [])["held"]]):
+        for lang in ("en", "ar"):
+            for choose in (None, Chooser("receivables")):
+                out = ask(text, PLAN, MONTH, released, lang, choose)
+                assert (out["kind"], out.get("text")) == ("cannot", A.WORDS[lang]["cannot.unknown_name"]), (text, out["kind"], out.get("question"))
+                assert "figure" not in out and "rows" not in out
+
+
+@pytest.mark.parametrize("text", split("largest order of Zebra SO-0012|best customer in Dubai inv 99|VAT of Zebra Stores invoice 1"))
+def test_a_document_number_does_not_let_an_unknown_word_pass_for_the_company(text):
+    out = ask(text, PLAN, MONTH, [], "en")
+    assert out["kind"] in ("unsure", "cannot") and "figure" not in out and "rows" not in out
+
+
+@pytest.mark.parametrize("text", split("who still owes us|who else owes us|how much do we owe in total|how much do we owe in October|how much do customers owe us|what is the total customers owe us|"
+                                       "who owes us and how much|are any invoices late|من يدين لنا وكم|كم علينا للموردين الآن|كم لنا عند العملاء هذا الشهر|من مدين لنا بأكثر من 1000|"
+                                       "total company sales|which shops owe us|which companies owe us|متى يدفع العملاء|when do customers have to pay|when do they pay|كم رصيد البنك"))
+def test_a_question_that_names_nobody_is_not_taken_for_a_name(text):
+    assert heard(text).topic != "unknown_name"
+
+
+NAMES_NOBODY = (
+    "is INV-0001 late|is INV-0001 overdue|are sales invoices overdue|who do we owe the most|which supplier do we owe the most|how much do we owe the tax authority",
+    "are any orders late|are our orders overdue|are deliveries late|is the delivery late|is the report late|are the figures late|what does the company owe us|how much VAT do we owe the government|"
+    "من يدين لنا بالمال|هل هناك فواتير متأخرة|هل الطلبات متأخرة|هل التسليم متأخر|كم علينا لهيئة الضريبة|كم علينا للحكومة")
+
+
+@pytest.mark.parametrize("text", split("|".join(NAMES_NOBODY)))
+def test_words_that_name_nobody_are_never_said_to_be_an_unknown_name(text):
+    for lang in ("en", "ar"):
+        out = ask(text, PLAN, MONTH, [], lang)
+        assert out.get("text") != A.WORDS[lang]["cannot.unknown_name"], text
+
+
+@pytest.mark.parametrize("text", split(NAMES_NOBODY[0]))
+def test_a_question_that_was_answered_is_answered_still(text):
+    assert ask(text, PLAN, MONTH, [], "en")["kind"] == "answer"
+
+
+@pytest.mark.parametrize("text", split("how much do we owe for stock|what do we owe on our stock"))
+def test_what_is_owed_for_stock_is_not_the_value_of_the_stock(text):
+    out = ask(text, PLAN, MONTH, [], "en")
+    assert out.get("question") != "stock_on_hand" and (out["kind"] != "answer" or out["question"] == "payables")
+
+
+def test_the_state_of_a_named_document_is_still_answered_beside_an_unknown_word():
+    out = ask("where is the Zebra INV-0001", PLAN, MONTH, [], "en")
+    assert (out["kind"], out["question"], out["about"]["id"]) == ("answer", "record_state", "INV-0001")
+
+
+@pytest.mark.parametrize("text,first,second", [
+    ("stock value and bank balance", "stock_on_hand", "bank_balance"), ("VAT and sales", "vat_month", "sales_month"), ("bank balance and who owes us", "bank_balance", "receivables"),
+    ("low stock and best customer", "low_stock", "best_customer"), ("كم رصيد البنك والمخزون", "bank_balance", "stock_on_hand"), ("المبيعات وضريبة القيمة المضافة", "sales_month", "vat_month")])
+def test_two_questions_in_one_are_both_offered(text, first, second):
+    for lang in ("en", "ar"):
+        for choose in (None, Chooser(first)):
+            out = ask(text, PLAN, MONTH, [], lang, choose)
+            assert out["kind"] == "unsure" and "figure" not in out, (text, out.get("question"))
+            assert {first, second} <= {n["question"] for n in out["near"]}
+
+
+@pytest.mark.parametrize("text", split("hi|hello|thanks|ok|how much|hello can you help|مرحبا|شكرا|Best Buy"))
+def test_an_ai_pick_is_no_answer_when_no_word_is_about_it(text):
+    chooser = Chooser("receivables")
+    out = ask(text, PLAN, MONTH, [], "en", chooser)
+    assert out["kind"] == "unsure" and "figure" not in out and len(out["near"]) == 3
+
+
 # One record is named and the question is about the whole company: never answered with the company's figure.
 ONE = {
     "one_customer": "sales to Al Khaima|how much did we sell to Al Ufuq Foodstuff Trading LLC|which invoices of Al Ufuq Foodstuff Trading are overdue|how much money did we make from sales to CUST-004|"

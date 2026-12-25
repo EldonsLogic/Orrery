@@ -128,6 +128,7 @@ class Found(NamedTuple):
     one: Optional[dict] = None   # the words ask of one customer, supplier or item what only the whole company has: {"topic", "page"}
     named: int = 0               # how many customers the words name
     unknown: tuple = ()          # the words that no list of this module has, or what else keeps an AI's pick from being the answer
+    pickable: tuple = ()         # the questions an AI's pick may answer: those a word of the visitor is about
 
 
 _FOLD = {**{ord(a): b for a, b in zip("أإآٱىیکةؤئ", "ااااييكهوي")}, ord("ء"): None, ord("ـ"): None, **{c: None for c in range(0x64B, 0x660)}, 0x670: None}
@@ -321,6 +322,71 @@ def _unknown(words: list, month: dict) -> tuple:
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split
 
 
+# Who a question is about stands in a few places: "X owes us", "we owe X", «لنا عند X». What stands there is somebody's name, also when it is
+# made of ordinary words ("Best Buy", "May", «علي»), unless every word of it is one of these.
+NOBODY = frozenset(_plain(
+    "who whom what which how much many do does did can could would should has have had is are am was were be still currently now already yet so far not and or to for in on at of from by with up "
+    "the a an our my your this that these those there it he she they them we us i me you all any anyone anybody everyone everybody each every other else people money amount "
+    "customer customers client clients buyer buyers debtor debtors supplier suppliers vendor vendors creditor creditors invoice invoices bill bills payment payments anything practice "
+    "bank loan loans vat tax month today date october shops companies stores businesses firms sales purchase purchases order orders delivery deliveries shipment shipments report reports figure figures reminder reminders "
+    "most least company government authority هناك بالمال الطلبات طلبات التسليم المشتريات المبيعات للحكومه لهييه "
+    "من مين كم ما ماذا هل هو هي الذي التي اللي مع في عن عند لمن الي او و وكم وما ومن ومتي وحتي حتي متي اكثر باكثر اقل فوق العملاء عملاء العميل عميل للعملاء الزبائن زبائن الزبون زبون للزبائن "
+    "الموردين موردين المورد مورد الموردون للموردين الناس الكل كل جميع احد شخص هذا هذه الشهر شهر الان حاليا اكتوبر البنك للبنك الضريبه للضريبه التجريبيه فاتوره فواتير الفواتير"))
+NAME_TAIL = re.compile(r"(?: (?:in total|altogether|overall|in all|right now|now|currently|today|so far|yet|this month|at the moment|(?:in|for) october|هذا الشهر|الان|حاليا))+$")
+NAME_SLOTS = tuple(re.compile(p) for p in (
+    r"\b(?:do|does|did|will) ((?:\w+ ){1,4}?)(?:owe|owes) (?:us|me)\b",
+    r"^(?!.*\b(?:do|does|did)\b)(?!.+\bwill\b)((?:\w+ ){1,4}?)(?:owe|owes) (?:us|me)\b",
+    r"\b(?:we|i) owe (?:to )?((?!(?:and|for|in|on|by|at|with|from|of|up)\b)\w+(?: \w+){0,3})$",
+    r"\b(?:is|are) ((?:\w+ ){1,4}?)(?:late|overdue|owing)\b",
+    r"\bلنا (?:عند|علي) (\w+(?: \w+){0,3})$",
+    r"\b(?:يدين|تدين|مدين) لنا (\w+(?: \w+){0,3})$",
+    r"\b(?:علينا|ندين|ندفع) (ل\w+(?: \w+){0,3})$",
+    r"^هل (\w+(?: \w+){0,2}?) (?:متاخر|متاخره|تاخر|تاخرت)$",
+    r"\b(?:اشترينا من|بعنا الي) (\w+(?: \w+){0,3})$",
+    r"\b(?:مبيعات|رصيد) (علي)$",
+    r"\bwhen (?:will|does|do|is|must|should) ((?:\w+ ){1,3}?)(?:pay|paying)\b",
+    r"\bمتي (?:يدفع|تدفع|يسدد|تسدد|سيدفع|سيسدد) (?:لنا )?(\w+(?: \w+){0,2})$",
+    r"\bشركه (\w+)",
+))
+# "Money Company" is a name although both words are ordinary: before "company" only these are none.
+BEFORE_COMPANY = re.compile(r"\b(\w+) (?:company|llc|ltd)\b")
+NO_FIRM = frozenset("the our this that my your a an practice whole entire total of in for is does do did has have and to by from what which each every any how about".split())
+
+
+SUBJECT = frozenset("money business فلوس مال عمل اعمال".split())   # words about the company as a whole: an AI may pick any question
+AND = re.compile(r" (?:and|also|plus|ثم|كذلك|ايضا) ")
+
+
+def _somebody(line: str) -> bool:
+    """Whether the words name, where a customer or a supplier stands, somebody who is neither: the records' names are out of `line` already."""
+    for part in AND.split(f" {line.strip()} "):
+        part = re.sub(r"\b(?:total|whole|entire) company\b", "company", NAME_TAIL.sub("", part.strip()))
+        for slot in NAME_SLOTS:
+            for said in slot.finditer(part):
+                words = said[1].split()
+                if any(_concept(w) in ("customer", "supplier") for w in words):
+                    continue
+                if any(NOBODY.isdisjoint(_stems(w)) and not w.isdigit() and w not in ("whole", "entire") for w in words):
+                    return True
+        if any(said[1] not in NO_FIRM for said in BEFORE_COMPANY.finditer(part)):
+            return True
+    return False
+
+
+def _asked(line: str) -> list:
+    """The questions of the parts that "and" joins, each once. More than one means that one of them would be dropped without a word."""
+    words = []
+    for w in line.split():   # an Arabic "and" is written onto its word
+        words += ["and", w[1:]] if w.startswith("و") and len(w) > 3 and w not in SAID and any(s in SAID for s in _stems(w[1:])) else [w]
+    out = []
+    for part in AND.split(f" {' '.join(words)} "):
+        c = {concept for concept, shape in SHAPES if re.search(shape, f" {part} ")} | {concept for w in part.split() if (concept := _concept(w))}
+        question = _decide(c, part.split(), None)[0] or ({"vat": "vat_month"}.get(next(iter(c))) if len(c) == 1 else None)
+        if question and question not in out:
+            out.append(question)
+    return out
+
+
 def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     """(question, topic), both None when the words fit no question or more than one. The order matters: the narrower one first."""
     def has(*names) -> bool:
@@ -340,7 +406,7 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     if has("low"):   # items below what the company wants to keep; low sales or a low balance are something else
         return (None if has("customer", "supplier", "invoice", "wait", "sales", "sell", "cash", "best", "largest", "branch", "vat", "owe", "paid") else "low_stock"), None
     if has("stock") and not has("best", "largest"):
-        return (None if has("customer", "supplier", "order", "invoice", "wait", "sales", "sell", "buy", "branch") else "stock_on_hand"), None
+        return (None if has("customer", "supplier", "order", "invoice", "wait", "sales", "sell", "buy", "branch", "owe", "to_us", "by_us") else "stock_on_hand"), None
     if has("worst"):
         return None, None
     if has("branch"):
@@ -442,19 +508,30 @@ def find(text: str, month: dict) -> Found:
     unknown = _unknown(line.split(), month)
     if question == "who_approves":
         unknown = tuple(w for w in unknown if not (w.isdigit() or w in AMOUNT_OF_A_RULE))
-    if unknown and question and not (papers or missing):   # the answer about a document says itself whose it is
+    if unknown and question and not (question == "record_state" and (papers or missing)):   # only the answer about a document says itself whose it is
         if question in FLOWS and (any(TIME.fullmatch(s) for w in unknown for s in _stems(w)) or (any(w.isdigit() for w in unknown) and _names_month(words))):
             topic = "other_time"
         question = None
     two = ("buy" in c and not c.isdisjoint(("sales", "sell"))) or not (c.isdisjoint(("customer", "to_us")) or c.isdisjoint(("supplier", "by_us")))
     if question is None and ("branch" in c or two):   # one place, or two questions at once: no single figure answers it
         unknown = unknown or ("branch",)
+    both = _asked(line) if topic is None and one is None and question not in ("owed_until", "record_state") else []
+    if len(both) > 1:   # two questions in one: the visitor says which, neither is dropped silently
+        question, unknown = None, unknown or ("two",)
+    if topic in (None, "other_time") and one is None and not people and not (papers or missing) and _somebody(line):   # a document number: no name is looked for
+        question, topic = None, topic or "unknown_name"
+    # An AI's pick is an answer only when a word of the visitor is about it: a greeting or a name alone gets the choice of questions.
+    pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
+        q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
+    near = _nearest(c, person)
+    if len(both) > 1:
+        near = tuple(both) + tuple(q for q in near if q not in both)
     # The mask reads the text as typed, so it comes first; then the names and numbers of our records go too, every other digit and every sign.
     masked, *_ = _take_names(_plain(re.sub(r"\[pd:\w+\]", " hidden ", mask(text))), month)
     for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
         masked = _without(masked, month[part], word)
     readable = re.sub(r"\d+", "number", " ".join(masked)) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
-    return Found(question, person, topic, _nearest(c, person), "" if one else readable, missing, vat, one, len(people), unknown)
+    return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable)
 
 
 # ----- the texts (Arabic is a draft until a native reader has checked it) -------------------------------------------
@@ -535,6 +612,7 @@ WORDS = {
         "cannot.staff": "The practice month has no salaries and no staff records.", "cannot.future": "The practice month holds what happened. It doesn't guess ahead.",
         "cannot.other_time": "The practice company has one month. It can't tell a single day, another month or a year.",
         "cannot.act": "This box answers questions. It doesn't send, pay, change or approve anything.",
+        "cannot.unknown_name": "I can't match every word to a customer or a supplier of the practice company.",
         "vat.before": "The amounts are before VAT.", "vat.with": "Amounts include VAT.",
         "cannot.one": "Ask answers for the whole company",
         "cannot.one_customer": "It can't work this out for one customer. Reports shows the sales of each customer.",
@@ -617,6 +695,7 @@ WORDS = {
         "owed_until.how": "المبلغ المتبقي في كل فاتورة مبيعات مقيَّدة، وموعد سدادها. وتعرض الصفحة الرئيسية الإجمالي.",
         "cannot.staff": "لا يضم الشهر التجريبي رواتب ولا سجلات موظفين.", "cannot.future": "يضم الشهر التجريبي ما حدث فقط، ولا يخمّن ما سيأتي.",
         "cannot.other_time": "للشركة التجريبية شهر واحد. لا يمكنها عرض يوم بعينه ولا شهر آخر ولا سنة.",
+        "cannot.unknown_name": "لا يمكنني مطابقة كل كلمة مع عميل أو مورد في الشركة التجريبية.",
         "cannot.act": "هذا المربع يجيب عن الأسئلة فقط. لا يرسل شيئًا ولا يدفع ولا يغيّر ولا يعتمد.",
         "vat.before": "المبالغ قبل الضريبة.", "vat.with": "المبالغ شاملة الضريبة.",
         "cannot.one": "الإجابات هنا عن الشركة كلها",
@@ -972,7 +1051,7 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
         out = answer(found.question, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)
         return {**out, "text": WORDS[lang]["record_state.missing"]} if found.missing and out["kind"] == "which" else _which_amount(out, found.vat, plan, lang)
     chosen: Any = None
-    if choose is not None and found.words:
+    if choose is not None and found.words and found.pickable:
         try:
             chosen = choose(found.words, IDS)
         except Exception:  # noqa: BLE001 - no AI, a limit or a broken reply: the visitor chooses
@@ -980,7 +1059,7 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
     if isinstance(chosen, str) and chosen in IDS:
         if found.named and chosen not in ("customer_orders", "receivables", "who_approves") or (found.named > 1 and chosen == "receivables"):
             return _for_one(found, _one_customer(chosen), month, lang)
-        if found.unknown:   # the AI can't tell either whether a word names somebody the records don't have: its pick is the first button, and the visitor presses it
+        if found.unknown or chosen not in found.pickable:   # the AI can't tell either whether a word names somebody the records don't have: its pick is the first button, and the visitor presses it
             return _out(month, {"kind": "unsure", "question": None, "near": _near(found._replace(near=(chosen, *(q for q in found.near if q != chosen))), month, lang)})
         out = answer(chosen, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)   # about the customer who was named, or nobody
         return {**_which_amount(out, found.vat, plan, lang), "by": "ai", "near": _near(found, month, lang, chosen)}

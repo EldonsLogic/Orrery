@@ -8,7 +8,7 @@ from runtime import schedule as S
 from runtime.model_call_fake import ModelCallRefused
 from runtime.schedule import CODES, Principal, ScheduleRefused, gateway_agent_id
 from schedule_state import fails
-from test_schedule import DAY, OWNER, call, digest_agent
+from test_schedule import DAY, OWNER, call, digest_agent, refused
 from test_schedule_kill import RICH, STOPS, at_day, make, of, regrant, runs
 
 NOTE = ("customer_note.create", {"text": "x"})
@@ -152,7 +152,7 @@ def test_a_program_told_to_stop_during_a_run_does_not_count_against_the_schedule
     assert [e["type"] for e in runs(events)][-2:] == ["agent.run_started", "agent.run_failed"]
     assert s.get(OWNER, sch.id).active and fails(s)[sch.id] == S.MAX_FAILURES - 1
     assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) > 0
-    assert at_day(s, clock, S.MAX_FAILURES + 1) == [], "no run starts once the host said it is stopping"
+    refused("platform_unavailable", at_day, s, clock, S.MAX_FAILURES + 1)     # no run starts once the host is stopping
 
 
 def test_a_stop_the_host_only_announces_lets_the_open_run_end_and_starts_no_other():

@@ -6,13 +6,15 @@ one transaction of `tx`: only one writer is in it at a time, and it is there com
 stops in the middle. Nothing outside the file is asked inside a transaction, so a call that hangs holds up nobody. A
 call waits at most `WAIT_S` for another writer; every error is `StoreUnavailable`, and the scheduler then runs nothing.
 `create` makes the file, once; a file that is missing or empty is refused, because a new one would forget what was spent.
-The format only moves forward, and a program that does not know the file's format does not touch it.
+The format only moves forward, and a program that does not know the file's format, or a file that is not one of ours, does
+not touch it.
 Every row has its tenant in its key, and every statement names the tenant, except those of the one clock that all
 tenants share, marked `ALL_TENANTS`; ids and numbers only, no text of a person, an agent or a model."""
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -21,6 +23,7 @@ from pathlib import Path
 
 WAIT_S = 2.0                # how long one call waits for the others; a stop must not wait longer (D-6)
 MAX_PERIOD_S = 366 * 86400  # the longest spend window
+APPLICATION_ID = 0x53657368 # marks the file as one of ours
 KEEP_S = 2 * MAX_PERIOD_S   # spend is forgotten after this; the second year is for a clock that ran ahead
 
 
@@ -91,7 +94,8 @@ MIGRATIONS = (                                                    # forward only
      "owner_id TEXT NOT NULL, reason TEXT NOT NULL, version INTEGER NOT NULL, at REAL, "
      "attempts INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0, PRIMARY KEY (tenant_id, notice_id))",
      "CREATE TABLE clock (one INTEGER PRIMARY KEY CHECK (one = 1), last REAL, backward TEXT NOT NULL)",
-     "INSERT INTO clock VALUES (1, NULL, '[]')"),
+     "INSERT INTO clock VALUES (1, NULL, '[]')",
+     f"PRAGMA application_id = {APPLICATION_ID}"),
 )
 
 
@@ -103,17 +107,24 @@ class ScheduleStore:
 
     @classmethod
     def create(cls, path) -> "ScheduleStore":
-        """The set-up step. Refused when there is a file, so it can never hide one that was lost or swapped."""
+        """The set-up step. Refused when there is a file, so it can never hide one that was lost or swapped. The file gets
+        its name when it is complete: a set-up that stops in the middle leaves the place free for the next one."""
+        made = f"{path}.{secrets.token_hex(4)}.new"
         try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
-            c = sqlite3.connect(path, timeout=WAIT_S, isolation_level=None)
+            os.close(os.open(made, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
             try:
-                c.execute("PRAGMA journal_mode=WAL")              # kept in the file: readers do not wait for the writer
+                c = sqlite3.connect(made, timeout=WAIT_S, isolation_level=None)
+                try:
+                    c.execute("PRAGMA journal_mode=WAL")          # kept in the file: readers do not wait for the writer
+                finally:
+                    c.close()
+                cls(made, _new=True)
+                os.link(made, path)                               # fails when the name is taken
             finally:
-                c.close()
+                os.unlink(made)
         except (OSError, sqlite3.Error) as exc:
             raise StoreUnavailable(type(exc).__name__) from None
-        return cls(path, _new=True)
+        return cls(path)
 
     @classmethod
     def in_memory(cls) -> "ScheduleStore":
@@ -133,7 +144,8 @@ class ScheduleStore:
             if self._shared is None:
                 c.execute("PRAGMA synchronous=FULL")              # what is kept survives a power cut
             c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            if not any_format and c.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS):
+            if not any_format and (c.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS)
+                                   or c.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID):
                 raise StoreUnavailable("another format")
             yield Tx(c)
             c.execute("COMMIT")
@@ -162,7 +174,8 @@ class ScheduleStore:
             have = db.c.execute("PRAGMA user_version").fetchone()[0]
             if have > len(MIGRATIONS):
                 raise StoreUnavailable("made by a later program")
-            if new != (have == 0):
+            ours = db.c.execute("PRAGMA application_id").fetchone()[0] == APPLICATION_ID
+            if new != (have == 0) or ours == new:
                 raise StoreUnavailable("not a store that was set up")
             for steps in MIGRATIONS[have:]:
                 for sql in steps:

@@ -12,6 +12,7 @@ from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler
+from runtime.schedule_store import ScheduleStore
 from schedule_state import in_flight, ledger, schedules
 
 REQ = json.loads((Path(__file__).resolve().parents[4] / "contracts/examples/model-call-request-agent.json")
@@ -82,7 +83,8 @@ def make(port_kw=None, factory=None, roles=None, emit=None, defs=None, market_fo
     s = Scheduler(tool_defs=lambda t: defs if defs is not None else DEFS,
                   roles_of=roles or (lambda t, u: ("sales",)),
                   port_factory=factory or default_factory, clock=clock, emit=emit or events.append,
-                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch(), **CLASSES)
+                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch(),
+                  store=ScheduleStore.in_memory(), **CLASSES)
     return s, clock, events, ports
 
 
@@ -488,6 +490,22 @@ def test_every_schedule_change_is_logged_and_invalid_specs_refuse():
     assert events[-1]["type"] == "agent.schedule_change_refused"
 
 
+def test_a_schedule_that_was_audited_and_then_not_made_is_named_by_its_refusal():
+    s, _, events, _ = make()
+    tx, calls = s._tx, []
+
+    def busy(write=True):
+        calls.append(write)
+        if calls == [False, True]:
+            raise ScheduleRefused("platform_unavailable")
+        return tx(write)
+    s._tx = busy
+    refused("platform_unavailable", s.create, OWNER, **SPEC)
+    made, gone = events
+    assert (made["type"], gone["type"]) == ("agent.schedule_created", "agent.schedule_change_refused")
+    assert made["subject"] == gone["subject"] and schedules(s) == {}
+
+
 def test_deadline_counts_from_the_claim_not_the_tick():
     s, clock, _, _ = make(roles=lambda t, u: ("sales",))
     a = [s.create(OWNER, **(SPEC | {"period_cap": 50_000})) for _ in range(2)]
@@ -692,7 +710,8 @@ def test_platform_errors_are_not_counted_as_the_schedules_fault():
             raise OSError("factory down")
         return fake_port(p, b, cls=Flaky)
     s = Scheduler(tool_defs=defs, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=Clock(0),
-                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch(), **CLASSES)
+                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch(),
+                  store=ScheduleStore.in_memory(), **CLASSES)
     clock = s._clock
     sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
     day = 0

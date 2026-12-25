@@ -13,6 +13,7 @@ from runtime import kill_switch as K
 from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch, Grant, RunGate
 from runtime.schedule import CODES, ScheduleRefused, Scheduler, gateway_agent_id
+from runtime.schedule_store import ScheduleStore
 from test_schedule import CLASSES, DAY, DEFS, OWNER, SPEC, Clock, call, digest_agent, fake_port
 
 
@@ -24,7 +25,8 @@ def make(kill=None, notifier=None):
         ports.append(fake_port(p, b))
         return ports[-1]
     s = Scheduler(tool_defs=lambda t: DEFS, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=clock,
-                  emit=events.append, market_for=lambda t: "SA", kill_switch=ks, notifier=notifier, **CLASSES)
+                  emit=events.append, market_for=lambda t: "SA", kill_switch=ks, notifier=notifier,
+                  store=ScheduleStore.in_memory(), **CLASSES)
     return s, clock, events, ports, ks
 
 
@@ -114,10 +116,10 @@ def test_a_killed_agent_queues_no_admin_notice():
 def test_scheduler_needs_a_kill_switch():
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  market_for=lambda t: "SA", **CLASSES)
+                  market_for=lambda t: "SA", store=ScheduleStore.in_memory(), **CLASSES)
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  market_for=lambda t: "SA", kill_switch=object(), **CLASSES)
+                  market_for=lambda t: "SA", kill_switch=object(), store=ScheduleStore.in_memory(), **CLASSES)
 
 
 def test_fake_kill_switch_levels_are_scoped():

@@ -1,7 +1,11 @@
 """OPR-016 (ADR-0130, condition on the scheduler slice): the caps of a day are checked and reserved in one step."""
 import copy
+import json
 import sqlite3
+import subprocess
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -82,6 +86,27 @@ def test_runs_that_start_at_once_get_no_more_than_the_cap_together(path):
     rooms = [g for g in got if isinstance(g, dict)]
     assert len(got) == 8 and len(rooms) == 2 and got.count("daily_cap_reached") == 6
     assert sum(r["tool_calls"] for r in rooms) == 120 and sum(r["drafts"] for r in rooms) == 40
+
+
+def test_processes_that_start_runs_at_once_get_no_more_than_the_cap_together(path):
+    UsageStore(path)
+    code = ("import json, sys; sys.path.insert(0, sys.argv[1]); from agentdefs.usage import UsageStore\n"
+            "from agentdefs.definition import AgentRefused\n"
+            "s, me, caps = UsageStore(sys.argv[2]), sys.argv[4:7], json.loads(sys.argv[7])\n"
+            "print('ready', flush=True); sys.stdin.readline()\n"
+            "for i in range(4):\n"
+            "    try: s.reserve(*me, sys.argv[3] + str(i), caps); print('got')\n"
+            "    except AgentRefused as exc: print(exc.code)\n")
+    root = str(Path(__file__).resolve().parents[2])
+    ps = [subprocess.Popen([sys.executable, "-c", code, root, str(path), f"p{i}-", *ME, json.dumps(CAPS)],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for i in range(3)]
+    try:
+        assert [p.stdout.readline() for p in ps] == ["ready\n"] * 3
+        [(p.stdin.write("go\n"), p.stdin.flush()) for p in ps]
+        said = [word for p in ps for word in p.communicate(timeout=60)[0].split()]
+    finally:
+        [p.kill() for p in ps]
+    assert sorted(said) == ["daily_cap_reached"] * 10 + ["got"] * 2
 
 
 def test_one_run_is_claimed_once_also_after_it_was_settled(path):

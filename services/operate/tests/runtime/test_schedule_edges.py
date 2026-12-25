@@ -12,10 +12,12 @@ from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler, gateway_agent_id
+from runtime.schedule_store import ScheduleStore
 from schedule_state import fails, ledger, schedules
 from test_schedule import CLASSES, OWNER, REG, call, digest_agent, fake_port, refused
 from test_schedule_kill import RICH, Alike, at_day, make, of, regrant, runs
 
+WAIT = 10                                   # seconds: only a broken build waits this long
 NOTE = ("customer_note.create", {"text": "x"})
 OTHER = Principal("t_beta", "u_2", ("sales",))
 KEY = ("t_acme", "u_1")
@@ -126,6 +128,19 @@ def test_draft_arguments_are_read_once_and_kept_as_plain_values(error):
     assert {type(v) for v in (draft["tool"], draft["args"]["text"])} == {str} and type(draft["args"]) is dict
 
 
+def test_a_draft_that_is_no_tool_of_the_schedule_is_refused_at_that_step():
+    s, clock, _, _, _ = make()
+    s.create(OWNER, **RICH | {"tools": NOTE[:1]})
+    said = []
+
+    def agent(ctx):
+        with pytest.raises(ScheduleRefused) as refusal:
+            ctx.draft("sales_order.list", {})
+        said.append(refusal.value.code)
+        ctx.draft(*NOTE)
+    assert at_day(s, clock, 0, agent)[0].outcome == "completed" and said == ["tool_not_allowed"]
+
+
 def test_a_tool_name_that_only_claims_to_match_is_refused():
     s, clock, events, _, _ = make()
     sch = s.create(OWNER, **RICH)
@@ -135,11 +150,12 @@ def test_a_tool_name_that_only_claims_to_match_is_refused():
     assert not s.get(OWNER, sch.id).active and not of(events, "agent.tool_proposed")
 
 
-NOT_JSON = [float("nan"), float("inf"), -float("inf"), "\ud800", {"\ud800": 1}]
+NOT_JSON = [float("nan"), float("inf"), -float("inf"), "\ud800", {"\ud800": 1}, {1: "a"}, {"1": "a", 1: "b"}, {None: 1}]
 
 
 @pytest.mark.parametrize("step", ["draft", "complete"])
-@pytest.mark.parametrize("value", NOT_JSON, ids=["nan", "inf", "-inf", "half a character", "half a one as a name"])
+@pytest.mark.parametrize("value", NOT_JSON, ids=["nan", "inf", "-inf", "half a character", "half a one as a name",
+                                                  "a number as a name", "two names that become one", "no name"])
 def test_a_value_that_strict_json_or_utf_8_cannot_hold_is_the_agents_failure(value, step):
     s, clock, events, ports, _ = make()
     sch = s.create(OWNER, **RICH)
@@ -251,6 +267,31 @@ def test_steps_from_several_threads_are_no_clock_that_goes_back():
     [t.start() for t in threads]
     [t.join(20) for t in threads]
     assert len(out) == 80 and None not in out
+
+
+def test_a_step_taken_while_the_clock_is_read_blocks_nothing_and_is_no_clock_that_goes_back():
+    """Python may drop an object of the agent while the host's clock runs, and its `__del__` may take a step. That step
+    reads a later time than the one that waits to be returned."""
+    s, clock, _, _, _ = make()
+    s.create(OWNER, **RICH)
+    steps, out = [], []
+
+    def host_clock():
+        t = clock()
+        if steps:
+            clock.t += 1
+            steps.pop()()
+        return t
+    s._clock = host_clock
+
+    def agent(ctx):
+        steps.append(lambda: ctx.draft(NOTE[0], {"text": "inner"}))
+        ctx.draft(NOTE[0], {"text": "outer"})
+    clock.t = 1000
+    tick = threading.Thread(target=lambda: out.extend(s.tick(agent)), daemon=True)
+    tick.start()
+    tick.join(WAIT)
+    assert not tick.is_alive() and [d["args"]["text"] for d in out[0].drafts] == ["inner", "outer"]
 
 
 def test_no_run_starts_once_the_clock_was_set_back_and_its_slot_waits_for_the_next_tick():
@@ -419,9 +460,122 @@ def test_a_ceiling_that_went_missing_drops_the_slot():
     assert runs(events)[-1]["data"]["detail"] == "agent" and s.get(OWNER, sch.id).active
 
 
+LOST = {"class": ("_person_class", "C1", "owner_permission_lost"), "role": ("_roles_of", ("viewer",), "owner_permission_lost"),
+        "roles unreadable": ("_roles_of", None, "roles_unavailable"), "class unreadable": ("_person_class", None, "data_class_missing"),
+        "the agent's own classes": ("_agent_classes", ["C1"], "schedule_changed")}
+
+
+@pytest.mark.parametrize("what", LOST)
+def test_what_the_owner_lost_during_a_run_withholds_its_drafts(what):
+    s, clock, events, _, _ = make()
+    sch, (store, answer, code) = s.create(OWNER, **RICH), LOST[what]
+
+    def agent(ctx):
+        digest_agent(ctx)
+        setattr(s, store, lambda *_: answer)
+    rec = at_day(s, clock, 0, agent)[0]
+    assert (rec.outcome, rec.code, rec.drafts) == ("failed", code, ()) and rec.cost > 0
+    assert not of(events, "agent.tool_proposed") and not of(events, "agent.run_completed")
+    assert fails(s) == {} and s.get(OWNER, sch.id).active, "the next slot pauses it, when it is still so"
+
+
+# -- no other store is asked while the one of the schedules is held ------------------------------------------------------
+CLASS_STORES = ["_agent_classes", "_person_class"]
+
+
+@pytest.mark.parametrize("store,by", [(store, by) for by in ("create", "update", "resume", "tick")
+                                      for store in [*CLASS_STORES, "_defs", *(["_roles_of"] if by == "tick" else [])]])
+def test_switching_an_agent_off_waits_for_no_store(store, by):
+    s, clock, _, _, _ = make()
+    mine, others = s.create(OWNER, **RICH), s.create(OTHER, **RICH)
+    if by == "resume":
+        s.disable(OWNER, mine.id)
+    clock.t, quick, asked, go = 1000, getattr(s, store), threading.Event(), threading.Event()
+
+    def slow(tenant_id, *more):
+        if tenant_id == "t_acme":
+            asked.set()
+            go.wait(WAIT)
+        return quick(tenant_id, *more)
+    setattr(s, store, slow)
+    act = {"create": lambda: s.create(OWNER, **RICH), "update": lambda: s.update(OWNER, mine.id, run_cap=1_500),
+           "resume": lambda: s.resume(OWNER, mine.id), "tick": lambda: s.tick(digest_agent)}[by]
+    waits = threading.Thread(target=act, daemon=True)
+    waits.start()
+    assert asked.wait(WAIT)
+    off = threading.Thread(target=lambda: s.disable(OTHER, others.id), daemon=True)
+    off.start()
+    off.join(2)
+    done = not off.is_alive()
+    go.set()
+    waits.join(WAIT)
+    assert done and not waits.is_alive() and not s.get(OTHER, others.id).active
+
+
+@pytest.mark.parametrize("change", ["update", "resume"])
+def test_a_change_that_a_stop_overtook_is_refused_and_the_stop_holds(change):
+    s, _, events, _, _ = make()
+    sch, quick, once = s.create(OWNER, **RICH), s._person_class, []
+    if change == "resume":
+        s.disable(OWNER, sch.id)
+
+    def person_class(*who):
+        if not once:
+            once.append(1)
+            s.resume(OWNER, sch.id) if change == "resume" else None
+            s.disable(OWNER, sch.id)
+        return quick(*who)
+    s._person_class = person_class
+    refused("schedule_changed", *((s.resume, OWNER, sch.id) if change == "resume" else (s.update, OWNER, sch.id)),
+            **({} if change == "resume" else {"run_cap": 1_500}))
+    assert not s.get(OWNER, sch.id).active and s.get(OWNER, sch.id).run_cap == RICH["run_cap"]
+    assert of(events, "agent.schedule_change_refused")[-1]["data"]["code"] == "schedule_changed"
+
+
+def test_a_schedule_edited_while_its_owner_is_looked_up_keeps_its_slot_for_the_next_tick():
+    s, clock, events, ports, _ = make()
+    sch, quick = s.create(OWNER, **RICH), s._roles_of
+
+    def roles_of(*who):
+        s._roles_of = quick
+        s.update(OWNER, sch.id, run_cap=1_500)
+        return quick(*who)
+    s._roles_of = roles_of
+    assert at_day(s, clock, 0) == [] and ports == [] and runs(events) == []
+    assert at_day(s, clock, 0)[0].outcome == "completed" and ports[0].budgets["run"] == 1_500
+
+
+def test_a_stopped_slot_is_dropped_also_when_its_schedule_is_edited_in_that_moment():
+    s, clock, events, _, ks = make()
+    sch = s.create(OWNER, **RICH)
+    ks.engage("agent", tenant_id=OWNER.tenant_id, agent_id=gateway_agent_id(sch.id))
+    flag = ks.source.flag
+
+    def flag_and_edit(*args):
+        ks.source.flag = flag
+        s.update(OWNER, sch.id, run_cap=1_500)
+        return flag(*args)
+    ks.source.flag = flag_and_edit
+    rec = at_day(s, clock, 0)[0]
+    assert (rec.code, rec.run_id) == ("kill_switch_engaged", f"srun_{sch.id}_v2_0") and s.get(OWNER, sch.id).version == 2
+    ks.release("agent", tenant_id=OWNER.tenant_id, agent_id=gateway_agent_id(sch.id))
+    assert at_day(s, clock, 0) == [], "dropped, not kept for the time after the release (ALP-025)"
+
+
+def test_an_owner_at_the_limit_cannot_resume_one_more():
+    s, _, _, _, _ = make()
+    first = s.create(OWNER, **RICH)
+    s.disable(OWNER, first.id)
+    for _ in range(S.MAX_SCHEDULES_PER_OWNER):
+        s.create(OWNER, **RICH)
+    s.create(OTHER, **RICH)
+    refused("schedule_limit", s.resume, OWNER, first.id)
+    assert not s.get(OWNER, first.id).active
+
+
 @pytest.mark.parametrize("port", ["agent_classes", "person_class"])
 def test_the_scheduler_needs_both_class_lookups(port):
-    ports = dict(CLASSES, market_for=lambda t: "SA", kill_switch=FakeKillSwitch())
+    ports = dict(CLASSES, market_for=lambda t: "SA", kill_switch=FakeKillSwitch(), store=ScheduleStore.in_memory())
     for broken in ({k: v for k, v in ports.items() if k != port}, {**ports, port: None}):
         with pytest.raises(TypeError):
             Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None, **broken)

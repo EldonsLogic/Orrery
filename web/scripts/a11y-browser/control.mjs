@@ -32,9 +32,6 @@ const PAGES = {
   '/crashed': page('<main><p>text</p></main>', 'throw new TypeError("control")'),
   '/gone': page('<main><span hidden data-page-state="not-found"></span><p>Page not found</p></main>'),
   '/sheet': page('<main><iframe sandbox="" title="sheet" srcdoc="<p>a document</p>"></iframe><button>after</button></main>'),
-  // A dock that steps aside while the page's own button for the same thing has focus (the app's "Ask Seshna" dock).
-  '/dock': page('<main><button id="ask">ask</button></main><div id="dock"><a href="#x">ask again</a></div>',
-    'const d = document.getElementById("dock"), a = document.getElementById("ask"); a.onfocus = () => (d.inert = true); a.onblur = () => (d.inert = false);'),
   '/date': page('<main><label>Date <input type="date"></label><button>after</button></main>'),
   '/nothing-in-main': page('<header><a href="#main">skip</a><a href="#x">menu</a></header><main id="main" tabindex="-1"><p>No access.</p></main><a href="#y">footer</a>'),
 };
@@ -81,7 +78,7 @@ export async function control(browser, axeSource) {
         await page.close();
       }
     }
-    for (const [path, skipLink] of [['/date', false], ['/sheet', false], ['/dock', false], ['/nothing-in-main', true]]) {
+    for (const [path, skipLink] of [['/date', false], ['/sheet', false], ['/nothing-in-main', true]]) {
       const page = await openPage(browser, { width: 1280, height: 800, scheme: 'light' });
       try {
         await page.goto(server.origin + path);

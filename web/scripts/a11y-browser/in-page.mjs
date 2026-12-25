@@ -33,6 +33,9 @@ export function install() {
     /** Call with nothing focused: remembers how every control looks, so that focus can be told apart. */
     remember() {
       document.activeElement?.blur();
+      // A frame that runs nothing holds nothing to operate. Tab is kept out of it: Chrome draws such a frame in its own
+      // process, where the next Tab can get lost and end the walk early.
+      for (const frame of document.querySelectorAll('iframe[sandbox=""]')) frame.tabIndex = -1;
       before.clear();
       for (const el of tabbables()) before.set(el, looks(el));
       return { tabbable: before.size, positive: [...document.querySelectorAll('[tabindex]')].filter((el) => el.tabIndex > 0).map(describe) };
@@ -42,9 +45,6 @@ export function install() {
     /** The focused element after one Tab. */
     stop() {
       const el = document.activeElement;
-      // What stands aside (inert) while another control has focus is rightly passed over: the app's dock does this while
-      // the page's own button for the same thing is in view.
-      for (const away of document.querySelectorAll('[inert] a[href], [inert] button')) away.setAttribute('data-qa014-away', '');
       if (!el || el === document.body || el === document.documentElement) return { end: true };
       // A native date or time field has a stop for each of its parts: the same element again is not a trap.
       if (el === window.qa014prev && el.matches('input[type="date"], input[type="time"], input[type="datetime-local"], input[type="month"], input[type="week"]')) return { within: true, who: describe(el) };
@@ -101,7 +101,7 @@ export function install() {
     mainHasControls: () => tabbables().some((el) => el.closest('#main')),
     /** Controls Tab never reached, and things that act on a click but take no focus. */
     missed() {
-      const unreached = tabbables().filter((el) => !el.hasAttribute('data-qa014-seen') && !el.hasAttribute('data-qa014-away')).map(describe);
+      const unreached = tabbables().filter((el) => !el.hasAttribute('data-qa014-seen')).map(describe);
       const mouseOnly = [...document.querySelectorAll('body *')].filter((el) => {
         const props = el[Object.keys(el).find((k) => k.startsWith('__reactProps')) ?? ''];
         if (!props?.onClick && !el.onclick) return false;

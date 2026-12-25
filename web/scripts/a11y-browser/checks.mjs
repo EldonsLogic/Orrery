@@ -13,16 +13,9 @@ export async function keyboard(page, { skipLink }) {
   for (const who of positive) found.push(`order: positive tabindex on ${who}`);
   let stops = 0;
   let ended = false;
-  let onBody = false;
   for (let i = 0; i < tabbable * 3 + 40; i += 1) {
     await page.press('Tab');
     const s = await page.evaluate('qa014.stop()');
-    // Focus on the body is the end of the page only when the next Tab says so too. It has been seen once after a load and,
-    // on the Linux runner, beside a frame that runs nothing; the next Tab then reaches the controls after it.
-    if (s.end && !onBody) {
-      onBody = true;
-      continue;
-    }
     if (s.end || s.again) {
       ended = Boolean(s.end || s.wrapped);
       break;

@@ -35,7 +35,7 @@ class Busy(Exception):
 
 
 class Gone(BaseException):
-    """The visitor left while their message waited. No part between here and the request may answer in its place, so it is no `Exception`."""
+    """The visitor left, or started again, while their message waited. No part between here and the request may answer in its place, so it is no `Exception`."""
 
 
 class _Waiting:
@@ -57,13 +57,15 @@ class Line:
 
     def hold(self, address: str, attempt, gone=None):
         """What `attempt(turn)` returns once it is this message's turn and there is money, or its `SpendRefused`: at once when the money is
-        spent, when too many wait or without `gone`, and after LINE_SECONDS. `gone()` tells that the visitor left."""
+        spent, when too many wait or without `gone`, and after LINE_SECONDS. `gone()` tells that nobody waits for it any more."""
         me = _Waiting(address)
         with self._moved:
             until = self._clock() + LINE_SECONDS
             self._line.append(me)
             try:
                 while True:
+                    if me.waits and gone():  # looked at before the money, so nothing goes to the AI that nobody waits for
+                        raise Gone()
                     before = self._line[:self._line.index(me)]
                     try:
                         return attempt(not any(w.address == address or w.limit in ("day", "total") for w in before))
@@ -74,8 +76,6 @@ class Line:
                         if not exc.soon or gone is None or left <= 0 or (full and not me.waits):
                             raise
                         me.limit, me.waits = exc.limit, True
-                    if gone():
-                        raise Gone()
                     self._moved.wait(min(left, LOOK_SECONDS))
             finally:
                 self._line.remove(me)

@@ -616,6 +616,29 @@ def test_a_judge_who_leaves_while_waiting_gives_the_place_free_and_can_send_agai
     ours.close()
 
 
+def test_a_message_that_waits_is_thrown_away_with_start_again_and_the_new_interview_goes_on(make):
+    ai = Provider()
+    app = make(ai)
+    b = Browser(app).sign_in()
+    holds = [app.store.hold(app.store.open_space("before")[0], 240_000, app._today("203.0.113.9")) for _ in range(4)]
+    said = []
+    t = threading.Thread(target=lambda: said.append(b.send(STORY)))
+    t.start()
+    until = time.monotonic() + 10
+    while not any(w.waits for w in app.spaces._line._line) and time.monotonic() < until:
+        time.sleep(0.02)
+    with app.spaces._line._moved:  # the message can't look around between the two
+        assert b.call("POST", "/v1/demo/restart", {}).status == 200
+        new = app.spaces.get(app.store.space_of(b.cookie.split("=")[1]))
+        for h in holds:  # and at the same moment there is money for it
+            app.store.settle(h, 0)
+    t.join(5)
+    assert not t.is_alive() and not ai.calls and app.store.spent() == 0 and not app.pace._inside
+    assert b"Al Noor" not in said[0].raw and "Al Noor" not in json.dumps(b.call("GET", "/v1/demo/conversation").json)
+    assert app.spaces.get(new.sid) is new and not new.closed  # what was made in its place stays
+    assert "Al Noor" in b.say(STORY) and len(ai.calls) == 1
+
+
 def test_a_judge_who_waits_can_still_sign_out(make):
     app = make(Provider())
     b = Browser(app).sign_in()

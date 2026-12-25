@@ -137,15 +137,17 @@ def _guessable(passcode: str) -> bool:
             or any(steps[i] in (-1, 0, 1) and len(set(steps[i:i + 4])) == 1 for i in range(len(steps) - 3)))
 
 
-def ledger(store: Store, sid: str, send, notify, line: Line):
+def ledger(store: Store, sid: str, send, notify, line: Line, closed=lambda: False):
     """The provider transport behind the stored spending limits: the worst case is charged before the call. It is given back
-    only for a refusal that surely cost nothing (`demo_ai.transport`). A founder hears of every refusal, and not of an outage."""
+    only for a refusal that surely cost nothing (`demo_ai.transport`). A founder hears of every refusal, and not of an outage.
+    `closed`: the judge started again or signed out, so a message that still waits is not sent."""
     def call(route, request, ctx):
         size = len(json.dumps(request.payload, ensure_ascii=False).encode("utf-8")) + FRAMING  # a token is a byte or more
         worst = compute_call_cost(RATE, input_tokens=size, output_tokens=request.max_output_tokens).cost_micro_usd
         try:
             address = getattr(_request, "address", "")
-            hold = line.hold(address, partial(store.hold, sid, worst, address), getattr(_request, "gone", None))
+            left = getattr(_request, "gone", None)
+            hold = line.hold(address, partial(store.hold, sid, worst, address), left and (lambda: closed() or left()))
         except SpendRefused as exc:
             log("ai_limit", space=sid[:8], limit=exc.limit, soon=exc.soon)
             if exc.limit not in ("space", "") and not exc.soon:  # one judge's own share is no news, nor is a crowd
@@ -235,7 +237,7 @@ class Space(DiscoveryRuntime):
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
         self._lacks = (None, "")  # (those answers, what that plan does not cover as text), see `_not_covered`
         lock = _Answers()
-        ai = SpaceAI(lock.during(ledger(store, sid, send, notify, line)), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        ai = SpaceAI(lock.during(ledger(store, sid, send, notify, line, lambda: self.closed)), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         # For a typed question to the practice company. It reads none of the answers, so it doesn't keep their lock.
         self.choose = SpaceAI(ledger(store, sid, send, notify, line), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000).choose if send else None
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
@@ -543,9 +545,12 @@ class Spaces:
                         x.picking.release()
             return space
 
-    def drop(self, sid: str, also=None) -> None:
-        """Forgets the space; `also`, the store's `erase` or `close_space`, runs before any other request can build it again."""
+    def drop(self, sid: str, also=None, only=None) -> None:
+        """Forgets the space; `also`, the store's `erase` or `close_space`, runs before any other request can build it again.
+        `only`: this one, and not the one that was made in its place."""
         with self._lock:
+            if only is not None and self._open.get(sid) is not only:
+                return
             space = self._open.pop(sid, None)
             if space is not None:
                 space.close()
@@ -708,10 +713,6 @@ class App(Answers):
                 said = route(env)
         except Busy:
             raise Refused(429, "busy", 2) from None
-        except Gone:  # nobody reads this answer; the space is made again from what was stored before the message
-            log("left_while_waiting", space=sid[:8])
-            self.spaces.drop(sid)
-            raise Refused(429, "busy", 2) from None
         if self._sid(env) != sid:  # signed out while this was worked out: nobody gets the answer
             raise Refused(401, "signed_out")
         return said
@@ -870,6 +871,10 @@ class App(Answers):
             status, headers, body = space.stream(raw, env.get("HTTP_ACCEPT_LANGUAGE", ""))
             log("message", space=space.sid[:8], status=status, ms=round((time.monotonic() - began) * 1000),
                 micro_usd=self.store.spent(space.sid) - cost)
+        except Gone:  # nobody reads this answer; the space is made again from what was stored before the message
+            log("left_while_waiting", space=space.sid[:8])
+            self.spaces.drop(space.sid, only=space)
+            raise (Refused(401, "signed_out") if self._sid(env) is None else Refused(429, "busy", 2)) from None
         finally:
             space.busy.release()
         if ENGINE_NAME.search(body.decode("utf-8", "replace")):

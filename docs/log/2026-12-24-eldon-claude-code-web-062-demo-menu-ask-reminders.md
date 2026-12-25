@@ -187,3 +187,5 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - The demo's pages have names in the tab only in the build of the demo.
 - Start again on a session that is gone leads to the sign-in page; "Keep them" gives the focus back; a busy service is asked for the whole half minute.
 - The staff history says customer; the test email's sentence is whole without a name.
+- Start again while a message waits in line takes the message out of the line: it never reaches the AI, and the new interview stays as it is, also when money comes free at the same moment.
+- Nine web rules of the reviews' points were broken once each; a named test went red for each.

@@ -22,10 +22,13 @@ Cut one part out of `web-062-online-service` at 79ec0413c into its own pull requ
 
 ## Left
 - In the pull request of the online service: the memory of plans that passed the validator, and the digest that is worked out once.
-- When #981 and the page words (#1068) are on `main`: a button on the search page that searches as another role, and "You approved the invoice" in the history of an order.
+- With the online service, when #981 is on `main`: a button on the search page that searches as another role.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
 WEB-062: the menu entries and titles of the pages in #981 and #1038, then the online service.
+
+## One rule more
+- A step that the visitor made by approving another document names that document (`approved`: an invoice or a payment), so the page can say "You approved the invoice". The words are in #1068. With the name on every such step the new test is red.

@@ -32,6 +32,7 @@ class Step(NamedTuple):
     day: str
     state: str
     by_visitor: bool   # the visitor's own approval did it
+    approved: str = ""   # the other document whose approval did it: an order's "invoice", an invoice's "payment"
 
 
 def progress(plan: dict, sample, month: dict, waiting, released, stock) -> dict:
@@ -55,7 +56,7 @@ def progress(plan: dict, sample, month: dict, waiting, released, stock) -> dict:
                 steps.append(Step(day, "submitted" if own.get(kind) else "recorded", mine))
                 if "paid" in own.get(kind, ()) and against and sum(sample.docs[p["id"]]["total"] for p in against) == sample.docs[ident]["total"]:
                     last = max(against, key=lambda p: (p["date"], p["id"]))
-                    steps.append(Step(last["date"], "paid", last["id"] in released))
+                    steps.append(_through("payment", last["date"], "paid", last["id"] in released))
             out[ident] = steps
     return out
 
@@ -73,7 +74,11 @@ def _fulfilled(order: dict, word: str, invoices: list, released, stock):
         yield Step(max(m["date"] for m in moves), word if whole(moves) else "part_" + word, False)
     if invoices and (not stock or moves and whole(moves)):
         last = max(invoices, key=lambda i: (i["date"], i["id"]))
-        yield Step(max([last["date"], *(m["date"] for m in moves)]), "invoiced" if whole(invoices) else "part_invoiced", last["id"] in released)
+        yield _through("invoice", max([last["date"], *(m["date"] for m in moves)]), "invoiced" if whole(invoices) else "part_invoiced", last["id"] in released)
+
+
+def _through(document: str, day: str, state: str, mine: bool) -> Step:
+    return Step(day, state, mine, document if mine else "")
 
 
 def _pieces(documents: list) -> Counter:

@@ -387,8 +387,8 @@ class Scheduler:
         """Run one job now because a person asked for it (after a provider was down, for example), under the same
         lease, limits and checks as in a tick, and as this slot's run. Every alert names the person, and so does the
         journal once the collector has answered; a run that failed before that names the person in its alert only. The
-        caller takes `person_id` from the verified session and checks the permission; the staff screen of plan row PLT-019
-        is to be the first."""
+        caller takes `person_id` from the verified session and checks the permission; the first one is to be the staff
+        screen of plan row PLT-019."""
         key = (tenant_id, account, module)
         if key not in self._collectors or not person_ok(person_id):
             raise ReconcileError("a run by hand needs an enrolled job and the id of the person who asks for it")

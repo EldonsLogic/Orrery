@@ -22,6 +22,9 @@ MATCHED, NO_EFFECT, MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, PENDING = 
 UNKNOWN_OUTCOME = "unknown_outcome"  # a business operation reconcile_unknown could not decide
 SETTLED = "settled"  # reconcile_unknown answered completed or not_applied
 OPERATION = "op:"  # starts the journal key of a business operation
+# What starts the journal keys that are not `fact_type:fact_id`: an operation, an engine record without a fact, a fact
+# that cannot be named. No fact type may be one of them or hold a colon, so two keys are never the same by accident.
+RESERVED_TYPES = frozenset({OPERATION[:-1], "engine", "invalid"})
 # R-OUTBOX (`outbox_check.py`, section 4.5)
 CLEAR, OUTBOX_AGED, DEAD_LETTER, SEQUENCE_GAP = "clear", "outbox_aged", "dead_letter", "sequence_gap"
 DISCREPANCIES = frozenset({MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, UNKNOWN_OUTCOME, OUTBOX_AGED,
@@ -143,7 +146,8 @@ def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappin
     for i, f in enumerate(facts):
         if (f.tenant_id, f.account) != (tenant_id, account):
             raise ReconcileError("fact of another tenant or provider account")  # bound to one, fail closed
-        named = all(isinstance(x, str) and x for x in (f.fact_type, f.fact_id))
+        named = all(isinstance(x, str) and x for x in (f.fact_type, f.fact_id)) \
+            and ":" not in f.fact_type and f.fact_type not in RESERVED_TYPES
         key = f"{f.fact_type}:{f.fact_id}" if named else f"invalid:{i}"
         if key in seen:
             if seen[key] != f:
@@ -161,7 +165,7 @@ def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappin
         rec = engine.get(ref) if ref is not None else None
         claim = False
         if not ok or not f.reference or f.fact_type not in MATCHABLE or f.observed_at > now + skew_seconds:
-            result = MISMATCH  # bad field, no reference of ours, no rule for the type, or a future provider time
+            result = MISMATCH  # bad field or type, no reference of ours, no rule for the type, a future provider time
         elif state.first_money.get(key, (f.amount_minor, f.currency)) != (f.amount_minor, f.currency):
             result = MISMATCH  # the provider changed an amount it had already reported
         elif ref is not None and rec is None:

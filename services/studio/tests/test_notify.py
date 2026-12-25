@@ -134,6 +134,41 @@ def test_a_database_that_fails_stops_the_ai_and_a_founder_hears_it_while_the_jud
     assert not ai.calls and hook.texts == [notify.TEXT["store"]]
 
 
+class Locked:
+    """The database when another program holds the file: every statement fails."""
+    def __init__(self, db):
+        self.real = db
+
+    def execute(self, *_):
+        raise sqlite3.OperationalError("database is locked")
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+@pytest.mark.parametrize("fault", ["full", "read-only", "locked"])
+def test_a_database_that_fails_is_told_once_whatever_a_judge_does(make, capsys, fault):  # noqa: F811
+    """A full one still takes small changes, a read-only one still answers, a locked one does neither. In all three the AI is not asked."""
+    hook = Hook()
+    app = with_hook(make(ai := Provider()), hook)
+    b, db = Browser(app).sign_in(), app.store._db
+    if fault == "full":
+        db.execute(f"PRAGMA max_page_count = {db.execute('PRAGMA page_count').fetchone()[0]}")
+        with pytest.raises(sqlite3.OperationalError, match="full"):
+            for _ in range(10_000):  # small ones, until the list of what the AI cost takes no more
+                db.execute("INSERT INTO spend (space, day, micro_usd) VALUES ('of others', 0, 0)")
+    elif fault == "read-only":
+        db.execute("PRAGMA query_only = ON")
+    else:
+        app.store._db = Locked(db)
+    for _ in range(3):
+        b.send(STORY)
+        Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS})
+        settle()
+    assert not ai.calls and hook.texts == [notify.TEXT["store"]]
+    app.store._db = db  # so that the fixture can close it
+
+
 def test_every_limit_that_stops_the_ai_has_words_for_the_founder():
     """`space` is one judge's own share: nobody is told."""
     code = Path(online_store.__file__).read_text(encoding="utf-8")
@@ -152,10 +187,25 @@ def test_a_database_that_takes_no_write_is_told_once_although_it_cannot_note_it(
         n.limit("store")
         settle()
     assert hook.texts == [notify.TEXT["store"]]
+    assert said[0] == "alert_sent"  # it went out, although the note about it failed
     other = notify.Notifier(Full(":memory:"), hook, lambda event, **more: said.append(event))
     other.limit("day")  # any other limit is counted there, and without the count nothing is sent
     settle()
     assert len(hook.texts) == 1 and said[-1] == "alert_failed"
+
+
+@pytest.mark.parametrize("fail,sent,tried", [(1, 1, 2), (99, 0, notify.TRIES)])
+def test_word_of_a_failed_database_is_sent_again_when_the_address_did_not_answer(fail, sent, tried):
+    class Full(Store):
+        def claim_alert(self, kind, tries):
+            raise sqlite3.OperationalError("database or disk is full")
+        alert_sent = claim_alert
+    hook = Hook(fail)
+    n = notify.Notifier(Full(":memory:"), hook, lambda *a, **k: None)
+    for _ in range(9):
+        n.limit("store")
+        settle()
+    assert (len(hook.texts), hook.tried) == (sent, tried)
 
 
 @pytest.mark.parametrize("url", ["http://hooks.example.test/x", "ftp://a", "hooks.example.test", "https://", "https://u:p@hooks.example.test/"])

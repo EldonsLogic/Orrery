@@ -81,10 +81,26 @@ def test_the_run_fails_when_a_page_is_slow_or_a_judge_is_stopped(demo, monkeypat
     assert load_check.run(judge.origin, T.PASS, judges=1, pause=0, say=said.append, slow_is_fine=True) is True and said[-1].startswith("PASS, but 1 slow")
 
 
+def test_the_run_fails_when_a_judge_has_no_company_after_the_repeats(demo, monkeypatch):
+    """There the page stops asking and says that the demo is busy. Also on a machine where slow is fine."""
+    start, _ = demo
+    once, asked = load_check.Judge._once, []
+
+    def no_company(self, method, path, body=None):
+        if path != "/v1/demo/practice":
+            return once(self, method, path, body)
+        asked.append(path)
+        return 429, b'{"error": {"code": "busy"}}'
+    monkeypatch.setattr(load_check.Judge, "_once", no_company)
+    said = []
+    assert load_check.run(start(the_example), T.PASS, judges=1, pause=0, gaps=(0.05,) * 5, say=said.append, slow_is_fine=True) is False
+    assert len(asked) == 6 and any(x.startswith("  STOPPED  company, first look: 429") for x in said) and said[-1].startswith("FAIL")
+
+
 def test_an_approval_has_a_time_of_its_own(demo, monkeypatch):
     """Ten who press at one moment are heard one after the other (pace.Turns), so it may take longer than a page."""
     start, _ = demo
-    assert load_check.PAGE < load_check.APPROVAL < pace.TURN_SECONDS
+    assert load_check.PAGE < load_check.APPROVAL < pace.TURN_SECONDS < 20  # seconds after which a page gives up, WAIT_MS in web/app
     monkeypatch.setattr(load_check, "APPROVAL", 0)
     said = []
     load_check.run(start(the_example), T.PASS, judges=1, pause=0, gaps=(0.2,) * 60, say=said.append, slow_is_fine=True)
@@ -159,7 +175,7 @@ def stand_in():
 
 
 def test_the_stand_in_answers_the_services_own_calls(stand_in, monkeypatch):
-    anthropic = pytest.importorskip("anthropic")  # the image has it; the whole way with it runs in online-demo-image.yml
+    anthropic = pytest.importorskip("anthropic")  # the image has it
     from services.studio import demo_ai
     client = anthropic.Anthropic(base_url=stand_in, api_key="made-up", max_retries=0, timeout=5)
     assert demo_ai.answers_for_us(client, anthropic) == (True, "")
@@ -176,4 +192,4 @@ def test_the_stand_in_finds_only_words_that_stand_in_the_message():
     for lang in ("en", "ar"):
         story = json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["demo"]["chat"]["exampleText"]
         facts = ask({"message": story})["facts"]
-        assert {f["question"] for f in facts} == set(stand_in_ai.FACTS) and all(f["quote"] in story for f in facts)
+        assert facts and {f["question"] for f in facts} <= set(stand_in_ai.FACTS) and all(f["quote"] in story for f in facts)

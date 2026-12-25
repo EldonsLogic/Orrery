@@ -1,6 +1,6 @@
 """The online copy of the interview demo for championship judges (WEB-062, ADR-0141). Made-up data only.
 
-A WSGI app for one gunicorn process (the command is in the Dockerfile, the slow-visitor limits in worker.py), because the
+A WSGI app for one gunicorn process (README.md, "Online judge demo", has the command), because the
 sealed decisions live in memory; the plans a judge approved, rejected or sent back are remembered by their digest. Judges share one passcode; each browser gets its own space with its own interview, approval,
 test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
 
@@ -21,6 +21,7 @@ import re
 import secrets
 import select
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -34,7 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import _paths as P
-from . import online_practice, stand_in_ai
+from . import online_practice, pace, stand_in_ai
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
@@ -622,6 +623,8 @@ class App(Answers):
             raise StudioConfigError("DEMO_ORIGIN must be an https origin without a path")
         if len(passcode) < MIN_PASSCODE:
             raise StudioConfigError(f"DEMO_PASSCODE needs at least {MIN_PASSCODE} characters")
+        if passcode != passcode.strip():
+            raise StudioConfigError("DEMO_PASSCODE has a blank or a line end around it: nobody could sign in with it")
         if _guessable(passcode):
             raise StudioConfigError("DEMO_PASSCODE is too easy to guess: make a random one with openssl rand -hex 16")
         if ip_header and not re.fullmatch(r"[A-Za-z0-9-]+", ip_header):
@@ -657,6 +660,8 @@ class App(Answers):
                 headers.append(("Retry-After", str(r.retry_after)))
         except Exception as exc:  # fail closed, no detail on the wire
             log("error", type=type(exc).__name__)
+            if isinstance(exc, sqlite3.Error):  # on a read-only disk, for example, every message ends here, before the AI is asked
+                self.notify.limit("store")
             status, headers, body = self._json(500, {"error": {"code": "internal_error"}})
         headers += [("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
                     ("Referrer-Policy", "no-referrer"), ("X-Robots-Tag", "noindex, nofollow"),
@@ -721,6 +726,8 @@ class App(Answers):
             raise Refused(429, "busy", 2) from None
         if self._sid(env) != sid:  # signed out while this was worked out: nobody gets the answer
             raise Refused(401, "signed_out")
+        if path != "/v1/demo/restart" and (space := env.get("demo.space")) and space.closed:  # started again: it is about what was deleted
+            raise Refused(429, "busy", 2)
         return said
 
     def _purge(self) -> None:
@@ -784,6 +791,7 @@ class App(Answers):
         if self._sid(env) != sid:  # signed out since the line above: the space must not live on, and nothing be written to it
             self.spaces.drop(sid)
             raise Refused(401, "signed_out")
+        env["demo.space"] = space  # `_route` looks at it once more before it answers
         return space
 
     def _source(self, env) -> str:
@@ -948,13 +956,16 @@ class App(Answers):
             space.busy.release()
 
     @contextmanager
-    def _turn(self, space: Space, line=None):
-        """One calculation at a time for all judges, and one place in the line for one judge."""
+    def _turn(self, space: Space, line=None, left=lambda: False):
+        """One calculation at a time for all judges, and one place in the line for one judge. Who started again, or `left`, while they
+        waited has no turn: it is looked at when the turn has come."""
         try:
             with (line or self._line).place() as turn:
                 self._hold(space)
                 try:
                     with turn:
+                        if space.closed or left():
+                            raise Refused(429, "busy", 2)
                         yield
                 finally:
                     space.busy.release()
@@ -1007,10 +1018,11 @@ class App(Answers):
         ids = body.get("ids")
         if set(body) != {"ids", "planDigest"} or type(body["planDigest"]) is not str or type(ids) is not list or not 0 < len(ids) <= online_practice.MOST_IDS or any(type(i) is not str for i in ids):
             raise Refused(400, "invalid_request")
+        gone, until = _left(env), time.monotonic() + pace.TURN_SECONDS
         with self._approving(space, env), worked_out_anew():
             done = self._approve(space, body, make=False)
         if done is None:  # no company is kept yet, so this one waits with the others who make one
-            with self._turn(space), worked_out_anew():
+            with self._turn(space, left=lambda: gone() or time.monotonic() >= until), worked_out_anew():
                 done = self._approve(space, body, make=True)
         return done
 

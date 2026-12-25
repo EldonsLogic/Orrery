@@ -27,8 +27,8 @@ def as_app(w, sql):
     return w.db.admin(sql, user=w.db.user, password=w.db.password)
 
 
-TABLES = ("store", "push_host", "send_limit", "tenant_setting", "consent", "binding", "opt_in", "claim", "budget_use",
-          "budget_attempt", "inbox", "link")
+TABLES = ("store", "push_host", "send_limit", "tenant_setting", "consent", "binding", "opt_out", "opt_in", "claim",
+          "budget_use", "budget_attempt", "inbox", "link")
 
 
 @pytest.mark.parametrize("table", TABLES)
@@ -51,7 +51,7 @@ def test_every_company_table_has_the_policy_and_no_policy_means_no_table_forgott
                       "(SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid) FROM pg_class c "
                       "WHERE c.relnamespace = 'channels'::regnamespace AND c.relkind = 'r'")
     kept = {r[0] for r in rows if r[1] and r[2] == 1}
-    assert {r[0] for r in rows} == set(TABLES) and set(TABLES) - kept == {"store", "push_host", "send_limit"}
+    assert {r[0] for r in rows} == set(TABLES) and set(TABLES) - kept == {"store", "push_host", "send_limit", "opt_out"}
 
 
 def test_a_function_that_forgets_its_company_still_finds_only_its_own_rows(w):
@@ -186,10 +186,59 @@ def test_the_last_unit_of_a_share_goes_to_one_of_two_sends_that_overlap(w):
 
 
 def test_the_last_try_of_a_day_goes_to_one_of_two_that_overlap(w):
-    w.s.opt_ins.start(P1, "o-1", "whatsapp", "consent-v1", "en")
+    w.s.opt_ins.start(P1, "o-1", "whatsapp", "consent-v1", "en", keep=5)
     first = "SELECT channels.opt_in_code('t1', 'u1', 'o-1', '\\x01', 'h1', 'c1', $1, $2, 0, 1, 3)"
     assert overlapping(w, first, (NOW, NOW + 600),
                        lambda: w.coded(P1, A, oid="o-2", per_person=1)[1]) == ("ok", "person_limit")
+
+
+def test_the_marks_of_claims_that_were_given_back_go_and_the_claims_stay(w):
+    w.s.claims.claim("t1", "sent", "u", "push", "a")
+    w.s.claims.release("t1", "old", "u", "push", "b")
+    w.clock[0] += 3 * 86400
+    w.s.claims.release("t1", "new", "u", "push", "c")
+    w.s.opt_ins.sweep(opt_in_age=2 * 86400, link_kept=7 * 86400, link_age=90 * 86400)
+    assert sorted(r[0] for r in w.db.admin("SELECT event_id FROM channels.claim")) == ["new", "sent"]
+
+
+def test_a_code_and_a_stop_that_overlap_send_nothing_after_the_stop(w):
+    w.s.opt_ins.start(P1, "o-late", "whatsapp", "consent-v1", "en", keep=5)
+    seen = AddressVault(XorBox(), channels_pg.KEY).lookup("whatsapp", A)
+    assert overlapping(w, "SELECT channels.number_stop('whatsapp', $1, $2)", (seen, NOW), lambda: w.s.opt_ins.set_code(
+        P1, "o-late", "whatsapp", A, "123456", valid=600, offer_age=3600, per_person=5, per_number=3))[1] == "stopped"
+
+
+def test_a_late_claim_that_meets_a_release_of_its_own_attempt_holds_nothing(w):
+    assert overlapping(w, "SELECT channels.release_claim('t1', 'e', 'u', 'push', 'a', $1)", (NOW,),
+                       lambda: w.s.claims.claim("t1", "e", "u", "push", "a"))[1] is False
+    assert not w.s.claims.is_claimed("t1", "e", "u", "push")
+
+
+def test_a_sweep_that_is_asked_again_by_the_same_call_names_the_same_links(w):
+    """What `ChannelDatabase.call` does when the first answer is lost."""
+    w.link(P1, A)
+    ask = "SELECT * FROM channels.sweep($1::float8, $1 - 172800, $1 - 604800, $1 - 7776000)"
+    got = [[tuple(r) for r in w.db.admin(ask, NOW + 91 * 86400.0 + i)] for i in (0, 0, 1)]
+    assert got == [[("t1", "u1", "whatsapp")]] * 2 + [[]]
+
+
+@pytest.mark.parametrize("now", ["NaN", "Infinity", "-Infinity", None])
+def test_a_sweep_without_a_real_time_is_refused(w, now):
+    with pytest.raises(Exception, match="under a day"):
+        w.db.admin("SELECT channels.sweep($1::float8, 0, 0, 0)", None if now is None else float(now))
+
+
+@pytest.mark.parametrize("missing", range(3))
+def test_a_sweep_without_one_of_its_ages_is_refused(w, missing):
+    with pytest.raises(Exception, match="under a day"):
+        w.db.admin("SELECT channels.sweep($1::float8, $2::float8, $3::float8, $4::float8)", NOW,
+                   *(None if i == missing else 0.0 for i in range(3)))
+
+
+def test_the_number_of_a_stop_is_kept_as_its_hash_only(w):
+    w.s.opt_ins.stop("whatsapp", A)
+    (row,) = w.db.admin("SELECT * FROM channels.opt_out")
+    assert tuple(row) == ("whatsapp", AddressVault(XorBox(), channels_pg.KEY).lookup("whatsapp", A), NOW)
 
 
 def test_a_reservation_without_a_person_is_refused(w):

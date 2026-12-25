@@ -24,8 +24,11 @@ def _names(roles) -> frozenset[str]:
 
 
 class IdentityPeople:
-    def __init__(self, identity, check_live) -> None:  # control-plane `IdentityService` and `identity.tokens.check_live`
-        self._identity, self._check_live = identity, check_live
+    def __init__(self, identity, check_live, resolve_roles) -> None:
+        """Control-plane's `IdentityService`, `identity.tokens.check_live` and `identity.policy.resolve_roles`, which
+        refuses an answer that is no list of roles. `roles` and `repo` below are the service's own parts: it has no
+        public question for the roles of an absent person or for a membership that is gone."""
+        self._identity, self._check_live, self._resolve_roles = identity, check_live, resolve_roles
 
     def whose(self, claims):
         try:
@@ -43,7 +46,7 @@ class IdentityPeople:
             if getattr(e, "code", None) in _NOT_A_MEMBER:
                 return None
             raise  # the answer is not known: the caller refuses
-        return Person(tenant_id, user_id, version, _names(self._identity.roles.roles_for(tenant_id, user_id)))
+        return Person(tenant_id, user_id, version, _names(self._resolve_roles(self._identity.roles, tenant_id, user_id)))
 
     def has_left(self, tenant_id, user_id):
         return self._identity.repo.get_membership(user_id, tenant_id) is None  # a paused membership keeps its row

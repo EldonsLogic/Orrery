@@ -13,7 +13,7 @@ from channel_helpers import Rig, by_channel, note
 from fakes import (MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore, MemoryInboxStore,
                    MemoryOptInStore, MemorySendGuards, MemoryTenantSettings, XorBox)
 
-from channels import AddressVault, ChannelStores, Person, PersonRefused, PhoneOptIn, SendResult
+from channels import AddressVault, ChannelStores, NotSent, Person, PersonRefused, PhoneOptIn, SendResult
 
 NOW = 1_798_000_000.0  # 2026-12-23 04:26:40 UTC
 A, B = "+966500000001", "+966500000002"
@@ -31,7 +31,7 @@ class World:
 
     def coded(self, person=P1, phone=A, code="123456", oid=None, channel="whatsapp", **kw):
         oid = oid or f"o-{person.tenant_id}-{person.user_id}-{self.clock[0]}"
-        self.s.opt_ins.start(person, oid, channel, "consent-v1", "ar")
+        self.s.opt_ins.start(person, oid, channel, "consent-v1", "ar", keep=5)
         args = {"valid": 600, "offer_age": 3600, "per_person": 5, "per_number": 3, **kw}
         return oid, self.s.opt_ins.set_code(person, oid, channel, phone, code, **args)
 
@@ -41,6 +41,10 @@ class World:
     def link(self, person=P1, phone=A):
         oid, answer = self.coded(person, phone)
         assert answer == "ok" and self.confirm(oid, person) == "ok"
+
+    def started(self, phone):
+        self.clock[0] += 60
+        self.s.opt_ins.start_again("whatsapp", phone, self.clock[0])
 
     def consent(self, person=P1, channel="whatsapp"):
         return self.s.consent.latest(person.tenant_id, person.user_id, channel, "notifications")
@@ -130,10 +134,11 @@ def test_only_the_first_attempt_gets_a_claim_and_its_own_repeat_gets_it_again(w)
 def test_a_release_frees_its_own_claim_only_also_when_repeated(w):
     key = ("t1", "e1", "u1", "push")
     w.s.claims.claim(*key, "try-1")
-    w.s.claims.release(*key, "try-2")
+    w.s.claims.release(*key, "try-2")  # it held nothing, and never will: its own claim may still be on the way
     assert w.s.claims.is_claimed(*key)
     w.s.claims.release(*key, "try-1")
-    assert not w.s.claims.is_claimed(*key) and w.s.claims.claim(*key, "try-2") is True
+    assert not w.s.claims.is_claimed(*key) and w.s.claims.claim(*key, "try-2") is False
+    assert w.s.claims.claim(*key, "try-4") is True
     w.s.claims.release(*key, "try-1")  # the first release again, late: the claim is another attempt's now
     assert w.s.claims.is_claimed(*key) and w.s.claims.claim(*key, "try-3") is False
 
@@ -310,7 +315,7 @@ def test_a_code_and_an_offer_end_with_their_time(w):
     oid, _ = w.coded()
     w.clock[0] += 600
     assert w.confirm(oid) == "gone" and w.binding() is None
-    w.s.opt_ins.start(P1, "old", "whatsapp", "consent-v1", "en")
+    w.s.opt_ins.start(P1, "old", "whatsapp", "consent-v1", "en", keep=5)
     w.clock[0] += 3601
     assert w.s.opt_ins.set_code(P1, "old", "whatsapp", A, "1", valid=600, offer_age=3600, per_person=5,
                                 per_number=3) == "gone"
@@ -396,8 +401,10 @@ def test_a_stop_that_comes_again_names_the_same_link_until_there_is_a_new_one(w)
 
 def test_a_stop_never_names_an_earlier_holder_of_the_number(w):
     for person in (P1, P2):
+        w.started(A)
         w.link(person, A)
         assert [w.s.opt_ins.stop("whatsapp", A) for _ in range(2)] == [[(person.tenant_id, person.user_id)]] * 2
+    w.started(A)
     w.link(OTHER, A)
     w.s.opt_ins.close("t2", "u1", "whatsapp", "withdrawn")
     assert w.s.opt_ins.stop("whatsapp", A) == []
@@ -508,14 +515,19 @@ def test_reminders_to_one_person_stop_at_their_share_and_the_others_still_get_th
     assert send("evt-1", "u2").status == "sent"
 
 
-# One person who asks for codes in a loop, from two processes at once, each with its own connections.
+# One person who asks for codes in a loop, from two processes at once, each with its own connections. Refused is a try
+# past the limit of the day, or one whose offer is no longer among the person's newest.
+REFUSED = "too_many_tries or code_closed"
+
+
 def loop(w, provider, tries=24, days=1, units=20):
     """What became of every try, one count for each day. The share of one person is a fifth of `units`."""
     w.setting("t1", cleared=True, units=units)
     both, got = [process(w.again(), w, provider) for _ in range(2)], []
     for day in range(days):
         with ThreadPoolExecutor(8) as pool:
-            got.append(Counter(pool.map(lambda i: ask(both[i % 2], phone=f"+9665{day}00001{i:02}"), range(tries))))
+            said = pool.map(lambda i: ask(both[i % 2], phone=f"+9665{day}00001{i:02}"), range(tries))
+            got.append(Counter(REFUSED if s in ("too_many_tries", "code_closed") else s for s in said))
         w.clock[0] += DAY + 1
     w.clock[0] -= DAY + 1
     return both[0], got
@@ -533,8 +545,7 @@ def ask(rig, user="u1", phone=A):
 def test_a_person_who_asks_for_codes_in_a_loop_gets_five_tries_a_day_and_their_share_a_month(w):
     out = []
     rig, days = loop(w, lambda m: out.append(m) or SendResult("wa-1", 1), days=3)
-    assert days == [{"sent": 4, "code_not_sent": 1, "too_many_tries": 19}] + [
-        {"code_not_sent": 5, "too_many_tries": 19}] * 2
+    assert days == [{"sent": 4, "code_not_sent": 1, REFUSED: 19}] + [{"code_not_sent": 5, REFUSED: 19}] * 2
     assert len(out) == 4 == w.spent("t1") and ask(rig, "u2") == "sent"
 
 
@@ -544,11 +555,11 @@ def test_a_loop_while_the_provider_is_down_costs_the_company_nothing(w):
     def provider(m):
         out.append(m)
         if down[0]:
-            raise RuntimeError("down")
+            raise NotSent("down")
         return SendResult("wa-1", 1)
 
     rig, days = loop(w, provider, days=2, units=50)  # a share of 10, so that only the limit of the day is at work
-    assert days == [{"code_not_sent": 5, "too_many_tries": 19}] * 2 and len(out) == 10 and w.spent("t1") == 0
+    assert days == [{"code_not_sent": 5, REFUSED: 19}] * 2 and len(out) == 10 and w.spent("t1") == 0
     down[0] = False
     assert [ask(rig), ask(rig, "u2")] == ["too_many_tries", "sent"] and w.spent("t1") == 1
 
@@ -558,12 +569,12 @@ def test_a_loop_while_every_second_send_fails_stays_within_both_limits(w):
 
     def provider(m):
         if next(turn) % 2 == 0:
-            raise RuntimeError("down")
+            raise NotSent("down")
         out.append(m)
         return SendResult("wa-1", 1)
 
     rig, days = loop(w, provider, days=5)
-    assert all(d["too_many_tries"] == 19 for d in days) and next(turn) <= 25
+    assert all(d[REFUSED] == 19 for d in days) and next(turn) <= 25
     assert 2 <= len(out) == sum(d["sent"] for d in days) == w.spent("t1") <= 4
     assert ask(rig, "u2") in ("sent", "code_not_sent")  # whichever turn it is: never the budget
     assert w.s.spend.reserve("t1", "somebody-else", 1, "u3", 20) is True
@@ -574,7 +585,7 @@ def test_a_send_that_may_have_gone_out_is_paid_for(w):
         raise TimeoutError
 
     _, days = loop(w, provider)
-    assert days == [{"sent": 4, "code_not_sent": 1, "too_many_tries": 19}] and w.spent("t1") == 4
+    assert days == [{"sent": 4, "code_not_sent": 1, REFUSED: 19}] and w.spent("t1") == 4
 
 
 def test_a_company_whose_directory_hangs_stops_no_other_company_and_nobody_who_wants_out(w, monkeypatch):

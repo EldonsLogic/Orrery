@@ -68,7 +68,7 @@ class PgDatabase:
 
     def empty(self):
         self.admin("TRUNCATE channels.push_host, channels.send_limit, channels.tenant_setting, channels.consent, "
-                   "channels.binding, channels.opt_in, channels.claim, channels.budget_use, channels.budget_attempt, "
+                   "channels.binding, channels.opt_out, channels.opt_in, channels.claim, channels.budget_use, channels.budget_attempt, "
                    "channels.inbox, channels.link")
 
     def drop(self):

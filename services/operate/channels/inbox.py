@@ -28,15 +28,29 @@ class Inbox:
     def deliver(self, tenant_id: str, user_id: str, kind: str, count: int, event_id: str,
                 locale: str = "ar") -> tuple[Delivery, ...]:
         """For the event consumer: `tenant_id` comes from the verified event envelope. A repeated event keeps its one
-        item. When the item cannot be written nothing is sent, and the event has to be delivered again."""
+        item. When the item cannot be written nothing is sent, and the event has to be delivered again. For a person who
+        has left nothing is kept; when nobody can say, it is kept, because without a session they cannot read it."""
         link_id = secrets.token_urlsafe(24)
         n = Notification(tenant_id, user_id, kind, count, link_id, event_id, locale)
-        if self._channels.is_valid(n):
-            try:
-                self._store.put(tenant_id, user_id, event_id, kind, count, _hash(link_id), LINK_SECONDS)
-            except Exception:
-                return self._channels.refuse(n, "store_unavailable", "inbox")
-        return self._channels.notify(n)
+        if not self._channels.is_valid(n):
+            return self._channels.notify(n)
+        if self._answer(lambda: self._people.has_left(tenant_id, user_id)) is True:
+            return self._channels.refuse(n, "no_binding", "not_a_member")
+        try:
+            self._store.put(tenant_id, user_id, event_id, kind, count, _hash(link_id), LINK_SECONDS)
+        except Exception:
+            return self._channels.refuse(n, "store_unavailable", "inbox")
+        deliveries = self._channels.notify(n)
+        if all(d.status == "refused" for d in deliveries):  # nobody has this link; if this fails, `sweep` removes it
+            self._answer(lambda: self._store.unlink(tenant_id, user_id, _hash(link_id)))
+        return deliveries
+
+    @staticmethod
+    def _answer(question):
+        try:
+            return question()
+        except Exception:
+            return None
 
     def items(self, claims) -> list[InboxItem]:
         try:

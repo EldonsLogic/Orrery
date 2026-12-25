@@ -14,7 +14,7 @@ from channels_pg import KEY
 from fakes import XorBox
 
 import channels
-from channels import (CONSENT_VERSIONS, AddressVault, IdentityPeople, PersonRefused, PhoneOptIn, consent_text,
+from channels import (CONSENT_VERSIONS, AddressVault, IdentityPeople, NotSent, PersonRefused, PhoneOptIn, consent_text,
                       load_catalog)
 from channels import phone as phone_mod
 from channels.people import BoundedPeople
@@ -190,7 +190,7 @@ def test_a_number_and_a_code_may_be_typed_in_arabic_digits(digits):
 @pytest.mark.parametrize("why", ["budget", "provider", "audit"])
 def test_a_code_that_was_not_sent_counts_for_the_person_and_not_for_the_number(why):
     r = Phones(budget=0 if why == "budget" else 99)
-    r.wa.fail_with = RuntimeError("down") if why == "provider" else None
+    r.wa.fail_with = NotSent("down") if why == "provider" else None
     sink = r.svc._audit
     r.svc._audit = (lambda e: 1 / 0) if why == "audit" else sink
     for _ in range(5):
@@ -236,7 +236,7 @@ def test_a_company_without_the_channel_is_offered_nothing(off):
     r = Phones(**off)
     refused("not_offered", r.phones.offer, U1, "en")
     assert r.store.rows == {}
-    r.store.start(channels.Person("t1", "u1", 1), "o-1", "whatsapp", "consent-v1", "en")
+    r.store.start(channels.Person("t1", "u1", 1), "o-1", "whatsapp", "consent-v1", "en", keep=5)
     refused("code_not_sent", r.phones.send_code, fresh(U1), "o-1", A, "en")
     assert r.wa.sent == []
 
@@ -247,7 +247,7 @@ def test_a_code_obeys_the_budget_and_one_opt_in_sends_one():
     o = r.phones.offer(U2, "en")
     refused("code_not_sent", r.phones.send_code, fresh(U2), o.opt_in_id, B, "en")
     assert len(r.wa.sent) == 1
-    d = r.svc.send_code("t1", "u1", next(iter(r.store.rows)), A, "111111", "en", 10)
+    d = r.svc.send_code(r.people.member(*U1), next(iter(r.store.rows)), A, "111111", "en", 10)
     assert d.reason == "duplicate" and len(r.wa.sent) == 1
 
 
@@ -271,7 +271,8 @@ def test_the_service_checks_a_code_message_like_any_other(bad):
     r = Phones()
     args = {"tenant_id": "t1", "user_id": "u1", "opt_in_id": "o-1", "phone": A, "code": "123456", "locale": "en",
             "minutes": 10, **bad}
-    assert r.svc.send_code(**args).status == "refused" and r.wa.sent == []
+    person = channels.Person(args.pop("tenant_id"), args.pop("user_id"), 1)
+    assert r.svc.send_code(person, **args).status == "refused" and r.wa.sent == []
 
 
 def test_a_store_that_is_down_refuses_every_step_in_plain_words():
@@ -338,13 +339,17 @@ def test_a_stop_ends_the_link_and_every_open_code_of_that_number():
     refused("code_closed", r.phones.confirm, T2, o.opt_in_id, r.code())
     with pytest.raises(ValueError):
         r.phones.stop("STOP")
-    r.link()  # a new agreement by the person themselves
+    r.now[0] += 60
+    r.phones.start_again(A, r.now[0])  # START from the phone, and then a new agreement by the person themselves
+    r.link()
     assert r.send(event_id="evt-9").status == "sent"
 
 
 def test_every_stop_leaves_a_row_that_names_whose_link_it_ended():
     r = Phones()
     r.phones.stop(A)
+    r.now[0] += 60
+    r.phones.start_again(A, r.now[0])
     r.link()
     real = r.store.stop
     r.store.stop = lambda *a: (real(*a), 1 / 0)
@@ -354,7 +359,8 @@ def test_every_stop_leaves_a_row_that_names_whose_link_it_ended():
     r.phones.stop(A)
     r.phones.stop(A)
     assert [(e["outcome"], e["tenant_id"], e["user_id"]) for e in r.audit_log if e["event"] == "channel.opt_in"] == [
-        ("stopped_without_link", None, None), ("linked", *U1), ("stopped", *U1), ("stopped", *U1)]
+        ("stopped_without_link", None, None), ("started", None, None), ("linked", *U1), ("stopped", *U1),
+        ("stopped", *U1)]
     assert A not in repr(r.audit_log)
 
 
@@ -410,6 +416,30 @@ def test_an_end_that_comes_while_a_reminder_is_on_its_way_out_wins(step, end):
     assert r.budget.used == spent and not r.claims.is_claimed("t1", "evt-7", "u1", "whatsapp")
     assert [e["outcome"] for e in r.audit_log if e.get("event_id") == "evt-7" and e["channel"] == "whatsapp"] == [
         "attempt", d.reason]
+
+
+@pytest.mark.parametrize("step", ["claim", "reserve", "attempt"])
+@pytest.mark.parametrize("end", ["withdraw", "stop", "leave", "member", "role", "version", "store"])
+def test_an_end_that_comes_while_a_code_is_on_its_way_out_wins(step, end):
+    r = Phones()
+    o = r.phones.offer(U1, "en")
+
+    def end_now():
+        {"withdraw": lambda: r.phones.withdraw(U1, "whatsapp"), "stop": lambda: r.phones.stop(A),
+         "leave": lambda: r.phones.leave("t1", "u1"), "member": lambda: r.people.versions.pop(U1),
+         "role": lambda: r.people.roles[U1].clear(), "version": lambda: r.people.versions.update({U1: 2}),
+         "store": lambda: setattr(r.store, "is_open", lambda *a: 1 / 0)}[end]()
+
+    if step == "attempt":
+        r.svc._audit = lambda e: (r.audit_log.append(e), e["outcome"] == "attempt" and end_now())[0]
+    else:
+        port, name = (r.claims, "claim") if step == "claim" else (r.budget, "reserve")
+        real = getattr(port, name)
+        setattr(port, name, lambda *a: (end_now(), real(*a))[1])
+    refused("code_not_sent", r.phones.send_code, fresh(U1), o.opt_in_id, A, "en")
+    assert r.wa.sent == [] and r.budget.used.get("t1", 0) == 0 and not r.claims.claimed
+    assert [e["outcome"] for e in r.audit_log if e.get("template_id") == "phone_code"] == [
+        "attempt", "store_unavailable" if end == "store" else "no_binding"]
 
 
 def test_a_reminder_never_goes_to_a_number_that_was_replaced_a_moment_ago():
@@ -604,6 +634,7 @@ def world():
     try:
         from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, MembershipStatus, Person, Realm,
                               RealmConfig, RoleInfo, StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
+        from identity.policy import resolve_roles
         from identity.tokens import check_live
     finally:
         sys.path.remove(str(here))
@@ -628,7 +659,7 @@ def world():
     repo.put_person(Person("u1", "One", mfa_enrolled=True))
     repo.put_membership(Membership("u1", "t1"))
     repo.put_staff(StaffIdentity("s1", "Staff", mfa_enrolled=True))
-    people = IdentityPeople(idn, check_live)
+    people = IdentityPeople(idn, check_live, resolve_roles)
     r.people = r.svc._people = r.phones._people = BoundedPeople(people)
 
     def sign_in(tenant="t1", mfa=True, ago=0):
@@ -672,6 +703,14 @@ def test_whatever_ends_every_session_of_a_person_ends_their_link(world, end):
     else:
         getattr(r.idn, end)(*{"suspend_membership": ("u1", "t1"), "suspend_tenant": ("t1",)}.get(end, ("u1",)))
     assert r.send().reason == "no_binding"
+
+
+@pytest.mark.parametrize("odd", [None, {"sales": 1}, "sales", [SimpleNamespace(name="sales")], iter(())])
+def test_a_directory_whose_answer_is_no_list_of_roles_sends_nothing(world, odd):
+    r = world
+    link(r, r.sign_in())
+    r.roles.roles_for = lambda *a: odd
+    assert r.send().reason == "store_unavailable" and r.bindings.get("t1", "u1", "whatsapp")
 
 
 def test_a_withdrawal_needs_a_verified_session_and_asks_the_directory_nothing(world):

@@ -20,17 +20,16 @@ class ChannelAdapter(Protocol):
     checked host, so a 3xx answer is a failure. It is a declaration; each real adapter proves it with a test against a
     redirecting server. An adapter connects to exactly the host in `message.address`, over verified TLS. The service
     checks names, not what they resolve to: each real adapter also refuses loopback, private and link-local
-    addresses (owed, ADR-0143). HTTP libraries
-    have timeout errors of their own that are no `TimeoutError`; each real adapter proves with a test that every one of
-    them, and a connection lost after the request went out, is raised as `TimeoutError`. Any other error means that the
-    message is not out."""
+    addresses (owed, ADR-0143). `NotSent` is the
+    only error that means that the message is not out: an adapter raises it when the provider refused the request, or
+    when no connection was made. Every other error, a timeout too, counts as a message that may be out."""
     channel: str
     follows_redirects: bool
 
     def send(self, message: Outbound) -> SendResult:
-        """Raises on any failure, and TimeoutError when the provider's answer did not come in time (the message may be
-        out). The service runs it on its own thread and stops waiting after `SendGuards.send_seconds`; a real adapter
-        sets shorter connect and read timeouts, so that thread ends too. It sends once: no retry of its own."""
+        """Raises on any failure, `NotSent` only when the message is certainly not out. The service runs it on its own
+        thread and stops waiting after `SendGuards.send_seconds`; a real adapter sets shorter connect and read timeouts,
+        so that thread ends too. It sends once: no retry of its own."""
         ...
 
 
@@ -134,14 +133,17 @@ class OptInStore(Protocol):
     """Opt-ins and the links they make. Times are the store's clock. Every step is atomic and names the signed-in person;
     a step on somebody else's opt-in answers as if it did not exist."""
 
-    def start(self, person: Person, opt_in_id: str, channel: str, text_version: str, language: str) -> None: ...
+    def start(self, person: Person, opt_in_id: str, channel: str, text_version: str, language: str, *,
+              keep: int) -> None: ...  # of the person's offers without a code, the newest `keep` stay
 
     def set_code(self, person: Person, opt_in_id: str, channel: str, phone: str, code: str, *, valid: float,
                  offer_age: float, per_person: int, per_number: int) -> str:
         """The one code of this opt-in: "ok", "gone", "person_limit" (every try of the person in the last day, sent or
-        not) or "number_limit" (codes that went out to the number in the last day, from all companies). Keeps the number
-        sealed and the code only as a keyed hash."""
+        not), "stopped" (the number answered STOP and sent no START since) or "number_limit" (codes that went out to the
+        number in the last day, from all companies). Keeps the number sealed and the code only as a keyed hash."""
         ...
+
+    def is_open(self, person: Person, opt_in_id: str) -> bool: ...  # its code may still go out: nobody ended it
 
     def unsent(self, person: Person, opt_in_id: str) -> None: ...  # it did not go out: closed, no code for the number
 
@@ -157,11 +159,18 @@ class OptInStore(Protocol):
         ...
 
     def stop(self, channel: str, phone: str) -> list[tuple[str, str]]:
-        """The same for a number, in every company. Answers (tenant, user) of the links that its STOP ended, also when
-        the same STOP comes again, and nobody once the number was linked anew."""
+        """The same for a number, in every company, and no code goes to it until its START. Answers (tenant, user) of the
+        links that its STOP ended, also when the same STOP comes again, and nobody once the number was linked anew."""
         ...
 
-    def sweep(self, *, opt_in_age: float, link_kept: float, link_age: float) -> None: ...
+    def start_again(self, channel: str, phone: str, sent_at: float) -> None:
+        """Lifts a STOP that was stored before `sent_at`, and no later one."""
+        ...
+
+    def sweep(self, *, opt_in_age: float, link_kept: float, link_age: float) -> list[tuple[str, str, str]]:
+        """Removes what is past its age, in every company. Answers (tenant, user, channel) of the links it ended, with
+        their consent. An age under a day is refused: the codes of a number are counted for a day."""
+        ...
 
 
 class InboxStore(Protocol):
@@ -169,6 +178,8 @@ class InboxStore(Protocol):
 
     def put(self, tenant_id: str, user_id: str, event_id: str, kind: str, count: int, link_hash: str,
             valid: float) -> None: ...  # a repeated event keeps its item and gets one more link
+
+    def unlink(self, tenant_id: str, user_id: str, link_hash: str) -> None: ...  # no message with this link is out
 
     def items(self, person: Person, limit: int) -> list[InboxItem]: ...  # newest first
 

@@ -29,7 +29,7 @@ def test_missing_or_wrong_adapter_refuses_before_attempt_and_is_audited(swap):
 def test_every_attempt_has_exactly_one_outcome_with_the_same_attempt_id():
     r = Rig(whatsapp=True)
     r.opt_in("push"); r.opt_in("whatsapp")
-    r.wa.fail_with = RuntimeError("provider")
+    r.wa.fail_with = channels.NotSent("provider")
     r.svc.notify(note())
     attempts = [e for e in r.audit_log if e["outcome"] == "attempt"]
     assert len(attempts) == 2

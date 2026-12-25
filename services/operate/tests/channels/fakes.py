@@ -176,13 +176,14 @@ class MemoryClaimStore:
     """First claim of (tenant, event, user, channel) wins; later claims return False."""
 
     def __init__(self):
-        self.rows: dict[tuple, tuple[str, bool]] = {}  # key -> (attempt, held)
+        self.rows: dict[tuple, str] = {}  # key -> the attempt that holds it
+        self.given_back: set[tuple] = set()  # (key, attempt)
         self.fail = False
         self._lock = RLock()
 
     @property
     def claimed(self) -> set[tuple]:
-        return {k for k, (_, held) in self.rows.items() if held}
+        return set(self.rows)
 
     def is_claimed(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool:
         if self.fail:
@@ -194,17 +195,16 @@ class MemoryClaimStore:
             raise OSError("claim store down")
         key = (tenant_id, event_id, user_id, channel)
         with self._lock:
-            attempt, held = self.rows.get(key, (None, False))
-            if not held and attempt != attempt_id:
-                self.rows[key] = (attempt_id, True)
-            return self.rows[key] == (attempt_id, True)
+            if (key, attempt_id) not in self.given_back:
+                self.rows.setdefault(key, attempt_id)
+            return self.rows.get(key) == attempt_id
 
     def release(self, tenant_id: str, event_id: str, user_id: str, channel: str, attempt_id: str) -> None:
         key = (tenant_id, event_id, user_id, channel)
         with self._lock:
-            attempt, held = self.rows.get(key, (None, False))
-            if not held or attempt == attempt_id:
-                self.rows[key] = (attempt_id, False)
+            self.given_back.add((key, attempt_id))
+            if self.rows.get(key) == attempt_id:
+                del self.rows[key]
 
 
 class XorBox:
@@ -267,6 +267,7 @@ class MemoryOptInStore:
         self.consent, self.bindings, self.inbox, self.vault, self.clock = consent, bindings, inbox, vault, clock
         self.rows: dict[str, dict] = {}
         self.stopped: dict[tuple, tuple] = {}  # (tenant, user, channel) -> the number whose STOP ended it, and when
+        self.opted_out: dict[tuple, float] = {}  # (channel, number) -> when its last STOP came
         self.fail = False
         self._lock = RLock()
 
@@ -276,13 +277,21 @@ class MemoryOptInStore:
         r = self.rows.get(opt_in_id)
         return r if r and (r["tenant"], r["user"]) == (person.tenant_id, person.user_id) else None
 
-    def start(self, person, opt_in_id, channel, text_version, language):
+    def start(self, person, opt_in_id, channel, text_version, language, *, keep):
         self._mine(person, opt_in_id)
         with self._lock:
             self.rows.setdefault(opt_in_id, dict(
                 tenant=person.tenant_id, user=person.user_id, channel=channel, version=text_version, language=language,
                 created=self.clock(), phone=None, code=None, coded=None, until=None, tries=0, wrong=None, consent=None,
                 closed=False))
+            mine = [k for k, r in self.rows.items() if r["code"] is None and (r["tenant"], r["user"], r["channel"]) == (
+                person.tenant_id, person.user_id, channel)]
+            for k in sorted(mine, key=lambda k: (k != opt_in_id, -self.rows[k]["created"], k))[keep:]:
+                del self.rows[k]
+
+    def is_open(self, person, opt_in_id):
+        r = self._mine(person, opt_in_id)
+        return r is not None and not r["closed"] and r["phone"] is not None
 
     def set_code(self, person, opt_in_id, channel, phone, code, *, valid, offer_age, per_person, per_number):
         with self._lock:
@@ -292,10 +301,13 @@ class MemoryOptInStore:
             if r["code"] is not None:
                 if r["code"] != self.vault.code(opt_in_id, code):
                     return "gone"
-                return "ok" if r["phone"] else "number_limit"
+                return "ok" if r["phone"] else "stopped" if (r["channel"], phone) in self.opted_out else "number_limit"
             day = [x for x in self.rows.values() if x["coded"] is not None and x["coded"] > now - 86400]
             if sum((x["tenant"], x["user"]) == (r["tenant"], r["user"]) for x in day) >= per_person:
                 return "person_limit"
+            if (r["channel"], phone) in self.opted_out:
+                r.update(code=self.vault.code(opt_in_id, code), coded=now, until=0)
+                return "stopped"
             if sum(x["phone"] == phone for x in day) >= per_number:
                 r.update(code=self.vault.code(opt_in_id, code), coded=now, until=0)
                 return "number_limit"
@@ -360,6 +372,7 @@ class MemoryOptInStore:
         if self.fail:
             raise OSError("store down")
         with self._lock:
+            self.opted_out[channel, phone] = max(self.clock(), self.opted_out.get((channel, phone), 0))
             for r in self.rows.values():
                 if (r["channel"], r["phone"]) == (channel, phone):
                     r["closed"] = True
@@ -370,14 +383,27 @@ class MemoryOptInStore:
             self.stopped[b.tenant_id, b.user_id, channel] = (phone, self.clock())
             return [(b.tenant_id, b.user_id)]
 
+    def start_again(self, channel, phone, sent_at):
+        if self.fail:
+            raise OSError("store down")
+        with self._lock:
+            if self.opted_out.get((channel, phone), sent_at) < sent_at:
+                del self.opted_out[channel, phone]
+
     def sweep(self, *, opt_in_age, link_kept, link_age):
-        now = self.clock()
+        now, ended = self.clock(), []
+        if not all(age >= 86400 for age in (opt_in_age, link_kept, link_age)):
+            raise ValueError("an age under a day")
         self.rows = {k: r for k, r in self.rows.items() if max(r["created"], r["coded"] or 0) >= now - opt_in_age}
         self.inbox.links = {k: v for k, v in self.inbox.links.items() if v["until"] >= now - link_kept}
         self.stopped = {k: v for k, v in self.stopped.items() if v[1] >= now - link_age}
         for b in list(self.bindings._rows.values()):
             if b.verified_at < now - link_age:
-                self.bindings.revoke(b.tenant_id, b.user_id, b.channel)
+                ended.append((b.tenant_id, b.user_id, b.channel))
+                self.bindings.revoke(*ended[-1])
+                for purpose in {x.purpose for x in self.consent.history}:
+                    self.consent.revoke(*ended[-1], purpose, now)
+        return ended
 
 
 class MemoryInboxStore:
@@ -391,6 +417,13 @@ class MemoryInboxStore:
         key = (tenant_id, user_id, event_id)
         self.rows.setdefault(key, InboxItem(event_id, kind, count, self.clock()))
         self.links.setdefault(link_hash, {"key": key, "until": self.clock() + valid, "used": False})
+
+    def unlink(self, tenant_id, user_id, link_hash):
+        if self.fail:
+            raise OSError("store down")
+        link = self.links.get(link_hash)
+        if link and link["key"][:2] == (tenant_id, user_id) and not link["used"]:
+            del self.links[link_hash]
 
     def items(self, person, limit):
         if self.fail:

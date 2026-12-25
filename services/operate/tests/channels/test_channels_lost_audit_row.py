@@ -129,7 +129,7 @@ def test_clock_fault_after_send_does_not_lose_the_row():
 def test_adapter_failed_row_is_retried_then_alerted():
     sink = FlakySink(99, {"adapter_failed"})
     r = rig_with(sink)
-    r.push.fail_with = RuntimeError("provider down")
+    r.push.fail_with = channels.NotSent("provider down")
     d = by_channel(r.svc.notify(note()))["push"]
     assert d.status == "refused" and d.reason == "adapter_failed"
     assert len(tries(sink, "adapter_failed")) == 3

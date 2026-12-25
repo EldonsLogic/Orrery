@@ -5,7 +5,7 @@ import pytest
 from fakes import MemoryInboxStore
 from channel_helpers import DOMAIN, Rig, by_channel
 
-from channels import Inbox, PersonRefused
+from channels import Inbox, NotSent, PersonRefused
 from channels.inbox import LINK_SECONDS
 
 U1, U2, T2 = ("t1", "u1"), ("t1", "u2"), ("t2", "u1")
@@ -37,7 +37,7 @@ def test_a_message_that_cannot_be_sent_is_in_the_inbox():
     assert {d.reason for d in r.deliver().values()} == {"no_consent"}
     r.opt_in("whatsapp")
     assert r.deliver("evt-2")["whatsapp"].reason == "budget_exhausted"
-    r.push.fail_with = RuntimeError("down")
+    r.push.fail_with = NotSent("down")
     r.opt_in("push")
     assert r.deliver("evt-3")["push"].reason == "adapter_failed"
     assert [(i.event_id, i.kind, i.count) for i in r.inbox.items(U1)] == [
@@ -105,3 +105,50 @@ def test_a_store_that_answers_oddly_opens_nothing(answer):
     r = Box()
     r.store.open = lambda *a: answer
     refused("link_unknown", r.inbox.open, U1, "x" * 32)
+
+
+# --- people who left, and links that nobody has -----------------------------------------------------------------------
+def test_nothing_is_kept_for_a_person_who_has_left():
+    r = Box()
+    r.opt_in("push")
+    del r.people.versions[U1]
+    assert {(d.status, d.reason) for d in r.deliver().values()} == {("refused", "no_binding")}
+    assert r.store.rows == {} == r.store.links and r.push.sent == []
+    assert [(e["channel"], e["outcome"], e["detail"]) for e in r.audit_log] == [
+        (c, "no_binding", "not_a_member") for c in ("push", "whatsapp")]
+
+
+@pytest.mark.parametrize("state", ["paused", "down", "odd"])
+def test_a_reminder_is_kept_for_a_paused_person_and_when_nobody_can_say(state):
+    r = Box()
+    if state == "paused":
+        r.people.paused.add(U1)
+    elif state == "down":
+        r.people.fail = True
+    else:
+        r.people.has_left = lambda *a: "yes"
+    r.deliver()
+    r.people.paused.clear()
+    r.people.fail = False
+    assert [i.event_id for i in r.inbox.items(U1)] == ["evt-1"]
+
+
+def test_an_event_that_comes_again_and_again_leaves_only_the_link_that_went_out():
+    r = Box()
+    r.opt_in("push")
+    for _ in range(5):
+        r.deliver()
+    assert len(r.push.sent) == 1 == len(r.store.links) and r.inbox.open(U1, r.links()[0]).event_id == "evt-1"
+
+
+def test_a_link_that_may_have_gone_out_stays():
+    r = Box()
+    r.opt_in("push")
+    r.push.fail_with = TimeoutError()
+    assert r.deliver()["push"].status == "unknown" and len(r.store.links) == 1
+
+
+def test_a_link_that_cannot_be_taken_back_changes_no_answer():
+    r = Box()
+    r.store.unlink = lambda *a: 1 / 0
+    assert {d.reason for d in r.deliver().values()} == {"no_consent"} and len(r.inbox.items(U1)) == 1

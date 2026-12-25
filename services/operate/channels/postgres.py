@@ -209,15 +209,18 @@ class PostgresSendGuards:
 
 
 class PostgresOptIns(_Store):
-    def start(self, person, opt_in_id, channel, text_version, language):
+    def start(self, person, opt_in_id, channel, text_version, language, *, keep):
         self._one("opt_in_start", person.tenant_id, person.user_id, opt_in_id, channel, text_version, language,
-                  self._clock())
+                  self._clock(), keep)
 
     def set_code(self, person, opt_in_id, channel, phone, code, *, valid, offer_age, per_person, per_number):
         now, v = self._clock(), self._vault
         return self._one("opt_in_code", person.tenant_id, person.user_id, opt_in_id,
                          v.seal(phone, person.tenant_id, person.user_id, channel), v.lookup(channel, phone),
                          v.code(opt_in_id, code), now, now + valid, now - offer_age, per_person, per_number)[0]
+
+    def is_open(self, person, opt_in_id):
+        return self._one("opt_in_open", person.tenant_id, person.user_id, opt_in_id)[0]
 
     def unsent(self, person, opt_in_id):
         self._one("opt_in_unsent", person.tenant_id, person.user_id, opt_in_id, self._clock())
@@ -239,16 +242,24 @@ class PostgresOptIns(_Store):
                              self._vault.lookup(channel, phone), self._clock())
         return [(r["tenant_id"], r["user_id"]) for r in rows]
 
+    def start_again(self, channel, phone, sent_at):
+        self._db.call("number_start", "SELECT channels.number_start($1, $2, $3)", channel,
+                      self._vault.lookup(channel, phone), sent_at)
+
     def sweep(self, *, opt_in_age, link_kept, link_age):
         now = self._clock()
-        self._db.call("sweep", "SELECT channels.sweep($1, $2, $3, $4)", now, now - opt_in_age, now - link_kept,
-                      now - link_age)
+        rows = self._db.call("sweep", "SELECT * FROM channels.sweep($1, $2, $3, $4)", now, now - opt_in_age,
+                             now - link_kept, now - link_age)
+        return [(r["tenant_id"], r["user_id"], r["channel"]) for r in rows]
 
 
 class PostgresInbox(_Store):
     def put(self, tenant_id, user_id, event_id, kind, count, link_hash, valid):
         now = self._clock()
         self._one("inbox_put", tenant_id, user_id, event_id, kind, count, link_hash, now, now + valid)
+
+    def unlink(self, tenant_id, user_id, link_hash):
+        self._one("inbox_unlink", tenant_id, user_id, link_hash)
 
     def items(self, person, limit):
         return [_item(r) for r in self._rows("inbox_items", person.tenant_id, person.user_id, limit)]

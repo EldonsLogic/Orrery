@@ -1,10 +1,11 @@
 -- OPR-015, ADR-0151: consent, phone links, claims, message budget, settings and the inbox of one country region.
 -- Run once per region database by an administrator who owns the database, stopping at the first error
--- (psql -v ON_ERROR_STOP=1), then INSERT INTO channels.store (region) VALUES ('<region>').
+-- (psql -v ON_ERROR_STOP=1), then INSERT INTO channels.store (region) VALUES ('<region>'), and GRANT CONNECT ON DATABASE
+-- to the service's login: this script takes CONNECT away from PUBLIC, and so from every other login of this database.
 -- Two guards keep companies apart. The service's role (channels_runtime) has no right on any table: it may only
 -- execute the functions below, and each names the company it works for. Row-level security then hides every other
 -- company's rows from that function too, so one that forgets its filter still finds nothing. Only `anywhere` lifts it:
--- a phone number is unique in the whole region, and a STOP names a number and not a company.
+-- a phone number is unique in the whole region, a STOP names a number and not a company, and `sweep` cleans up for all.
 -- Every function gives a repeated call the answer of the first one. Times are the caller's clock, epoch seconds.
 BEGIN;
 DO $$ BEGIN
@@ -68,6 +69,14 @@ CREATE TABLE channels.binding (
 );
 CREATE UNIQUE INDEX binding_one_person ON channels.binding (channel, address_hash);
 CREATE INDEX binding_stopped ON channels.binding (channel, stopped_hash);
+-- A number that answered STOP gets nothing more, no code either, until a START comes from it: only whoever holds the
+-- phone can send one. It belongs to the number and to no company, so it has no company column.
+CREATE TABLE channels.opt_out (
+  channel text NOT NULL,
+  address_hash text NOT NULL,
+  at double precision NOT NULL,
+  PRIMARY KEY (channel, address_hash)
+);
 CREATE TABLE channels.opt_in (
   opt_in_id text PRIMARY KEY,
   tenant_id text NOT NULL,
@@ -88,6 +97,7 @@ CREATE TABLE channels.opt_in (
 );
 CREATE INDEX opt_in_person ON channels.opt_in (tenant_id, user_id, coded_at);
 CREATE INDEX opt_in_number ON channels.opt_in (address_hash, coded_at);
+-- One row per attempt, and at most one of them holds the event. The others are the marks of what was given back.
 CREATE TABLE channels.claim (
   tenant_id text NOT NULL,
   event_id text NOT NULL,
@@ -96,8 +106,9 @@ CREATE TABLE channels.claim (
   attempt_id text NOT NULL,
   held boolean NOT NULL,
   at double precision NOT NULL,
-  PRIMARY KEY (tenant_id, event_id, user_id, channel)
+  PRIMARY KEY (tenant_id, event_id, user_id, channel, attempt_id)
 );
+CREATE UNIQUE INDEX claim_one ON channels.claim (tenant_id, event_id, user_id, channel) WHERE held;
 CREATE TABLE channels.budget_use (
   tenant_id text NOT NULL,
   period text NOT NULL,
@@ -197,18 +208,24 @@ BEGIN
     WHERE b.tenant_id = p_tenant AND b.user_id = p_user AND b.channel = p_channel;
 END $$;
 
+-- A person keeps their newest p_keep offers that had no code yet; the older ones go.
 CREATE FUNCTION channels.opt_in_start(p_tenant text, p_user text, p_id text, p_channel text, p_version text,
-    p_language text, p_now double precision)
+    p_language text, p_now double precision, p_keep integer)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM channels.enter(p_tenant);
+  PERFORM pg_advisory_xact_lock(hashtextextended('person ' || p_tenant || ' ' || p_user, 0));  -- as in opt_in_code
   INSERT INTO channels.opt_in (opt_in_id, tenant_id, user_id, channel, text_version, language, created_at)
     VALUES (p_id, p_tenant, p_user, p_channel, p_version, p_language, p_now) ON CONFLICT DO NOTHING;
+  DELETE FROM channels.opt_in o WHERE o.code_hash IS NULL AND o.opt_in_id IN (
+    SELECT x.opt_in_id FROM channels.opt_in x WHERE x.tenant_id = p_tenant AND x.user_id = p_user
+      AND x.channel = p_channel AND x.code_hash IS NULL
+    ORDER BY x.opt_in_id = p_id DESC, x.created_at DESC, x.opt_in_id OFFSET p_keep);
 END $$;
 
 -- 'ok', 'gone' (not this person's, closed, too old, or it had its one code), 'person_limit' (every try of this person in
--- the last day, whatever became of it) or 'number_limit' (codes that went out to this number, from every company). The
--- last one is a try as well.
+-- the last day, whatever became of it), 'stopped' (the number answered STOP) or 'number_limit' (codes that went out to
+-- this number, from every company). The last two are a try as well.
 CREATE FUNCTION channels.opt_in_code(p_tenant text, p_user text, p_id text, p_sealed bytea, p_hash text, p_code text,
     p_now double precision, p_until double precision, p_oldest double precision, p_per_person integer,
     p_per_number integer)
@@ -221,12 +238,18 @@ BEGIN
     WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant AND o.user_id = p_user FOR UPDATE;
   IF NOT FOUND OR r.closed_at IS NOT NULL OR r.created_at < p_oldest THEN RETURN 'gone'; END IF;
   IF r.code_hash IS NOT NULL THEN
-    RETURN CASE WHEN r.code_hash <> p_code THEN 'gone' WHEN r.address_hash IS NULL THEN 'number_limit' ELSE 'ok' END;
+    RETURN CASE WHEN r.code_hash <> p_code THEN 'gone' WHEN r.address_hash IS NOT NULL THEN 'ok'
+                WHEN EXISTS (SELECT FROM channels.opt_out x WHERE x.channel = r.channel AND x.address_hash = p_hash)
+                  THEN 'stopped' ELSE 'number_limit' END;
   END IF;
   SELECT count(*) INTO v_person FROM channels.opt_in o
     WHERE o.tenant_id = p_tenant AND o.user_id = p_user AND o.coded_at > p_now - 86400;
   IF v_person >= p_per_person THEN RETURN 'person_limit'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('number ' || p_hash, 0));  -- also taken by number_stop
+  IF EXISTS (SELECT FROM channels.opt_out x WHERE x.channel = r.channel AND x.address_hash = p_hash) THEN
+    UPDATE channels.opt_in o SET code_hash = p_code, coded_at = p_now, code_until = 0 WHERE o.opt_in_id = p_id;
+    RETURN 'stopped';
+  END IF;
   PERFORM channels.anywhere();  -- the owner of a number is spared codes from every company together
   SELECT count(*) INTO v_number FROM channels.opt_in o WHERE o.address_hash = p_hash AND o.coded_at > p_now - 86400;
   PERFORM channels.enter(p_tenant);
@@ -237,6 +260,15 @@ BEGIN
   UPDATE channels.opt_in o SET address_sealed = p_sealed, address_hash = p_hash, code_hash = p_code, coded_at = p_now,
     code_until = p_until WHERE o.opt_in_id = p_id;
   RETURN 'ok';
+END $$;
+
+-- Whether a code may still go out: asked once more right before it does, so that a STOP or a withdrawal wins.
+CREATE FUNCTION channels.opt_in_open(p_tenant text, p_user text, p_id text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM channels.enter(p_tenant);
+  RETURN EXISTS (SELECT FROM channels.opt_in o WHERE o.opt_in_id = p_id AND o.tenant_id = p_tenant
+    AND o.user_id = p_user AND o.closed_at IS NULL AND o.address_sealed IS NOT NULL);
 END $$;
 
 -- The code was not sent after all: it closes. It still counts for the person who asked, so that nobody can make the
@@ -327,14 +359,17 @@ BEGIN
   END IF;
 END $$;
 
--- STOP from a number: every link and open opt-in it has, in whatever company. Answers whose link this STOP ended, also
--- when it is repeated after a lost answer or sent again. Once somebody linked the number anew, it names no earlier holder.
+-- STOP from a number: no further code to it, and every link and open opt-in it has ends, in whatever company. Answers
+-- whose link this STOP ended, also when it is repeated after a lost answer or sent again. Once somebody linked the number
+-- anew, it names no earlier holder.
 CREATE FUNCTION channels.number_stop(p_channel text, p_hash text, p_now double precision)
 RETURNS TABLE (tenant_id text, user_id text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM channels.anywhere();
   PERFORM pg_advisory_xact_lock(hashtextextended('number ' || p_hash, 0));
+  INSERT INTO channels.opt_out AS x VALUES (p_channel, p_hash, p_now)
+    ON CONFLICT ON CONSTRAINT opt_out_pkey DO UPDATE SET at = greatest(x.at, excluded.at);
   UPDATE channels.opt_in o SET closed_at = p_now, address_sealed = NULL
     WHERE o.channel = p_channel AND o.address_hash = p_hash AND o.closed_at IS NULL;
   RETURN QUERY WITH ended AS (
@@ -350,17 +385,24 @@ BEGIN
   END IF;
 END $$;
 
--- A claim belongs to one attempt. Giving it back leaves a mark, so that a claim of the same attempt that was cut off and
--- lands late holds nothing.
+-- START from a number, sent at p_sent: codes may go to it again. It lifts only a STOP that was here before it was sent,
+-- so a START that is delivered again never undoes a later STOP.
+CREATE FUNCTION channels.number_start(p_channel text, p_hash text, p_sent double precision)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('number ' || p_hash, 0));
+  DELETE FROM channels.opt_out x WHERE x.channel = p_channel AND x.address_hash = p_hash AND x.at < p_sent;
+END $$;
+
+-- A claim belongs to one attempt. Giving it back leaves the mark of that attempt, whatever others do with the event, so
+-- that a claim of the same attempt that was cut off and lands late holds nothing.
 CREATE FUNCTION channels.claim_event(p_tenant text, p_event text, p_user text, p_channel text, p_attempt text,
     p_now double precision)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM channels.enter(p_tenant);
-  INSERT INTO channels.claim AS c VALUES (p_tenant, p_event, p_user, p_channel, p_attempt, true, p_now)
-    ON CONFLICT (tenant_id, event_id, user_id, channel) DO UPDATE
-      SET attempt_id = excluded.attempt_id, held = true, at = excluded.at
-      WHERE NOT c.held AND c.attempt_id <> excluded.attempt_id;
+  INSERT INTO channels.claim VALUES (p_tenant, p_event, p_user, p_channel, p_attempt, true, p_now)
+    ON CONFLICT DO NOTHING;  -- another attempt holds it, or this one has a row already: held, or given back
   RETURN EXISTS (SELECT FROM channels.claim c WHERE c.tenant_id = p_tenant AND c.event_id = p_event
     AND c.user_id = p_user AND c.channel = p_channel AND c.held AND c.attempt_id = p_attempt);
 END $$;
@@ -370,9 +412,8 @@ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_
 BEGIN
   PERFORM channels.enter(p_tenant);
   INSERT INTO channels.claim AS c VALUES (p_tenant, p_event, p_user, p_channel, p_attempt, false, p_now)
-    ON CONFLICT (tenant_id, event_id, user_id, channel) DO UPDATE
-      SET attempt_id = excluded.attempt_id, held = false, at = excluded.at
-      WHERE NOT c.held OR c.attempt_id = excluded.attempt_id;
+    ON CONFLICT (tenant_id, event_id, user_id, channel, attempt_id) DO UPDATE SET held = false, at = excluded.at
+      WHERE c.held;
 END $$;
 CREATE FUNCTION channels.is_claimed(p_tenant text, p_event text, p_user text, p_channel text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -444,6 +485,14 @@ BEGIN
   INSERT INTO channels.inbox VALUES (p_tenant, p_user, p_event, p_kind, p_count, p_now) ON CONFLICT DO NOTHING;
   INSERT INTO channels.link VALUES (p_link, p_tenant, p_user, p_event, p_until) ON CONFLICT DO NOTHING;
 END $$;
+-- No message with this link is out: it goes, so that a repeated event does not add one each time.
+CREATE FUNCTION channels.inbox_unlink(p_tenant text, p_user text, p_link text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM channels.enter(p_tenant);
+  DELETE FROM channels.link l WHERE l.link_hash = p_link AND l.tenant_id = p_tenant AND l.user_id = p_user
+    AND l.used_at IS NULL;
+END $$;
 CREATE FUNCTION channels.inbox_items(p_tenant text, p_user text, p_limit integer)
 RETURNS SETOF channels.inbox LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -470,26 +519,41 @@ BEGIN
   END IF;
 END $$;
 
--- Housekeeping, run on a schedule. Ends links past their age, which frees their numbers; wipes the hash that a STOP left
--- behind after the same time; removes opt-ins older than the day their codes count for, and inbox links that ended.
+-- Housekeeping, run on a schedule. Ends links past their age, with their consent, which frees their numbers; wipes the
+-- hash that a STOP left at its link after the same time; removes opt-ins older than the day their codes count for, marks
+-- of claims that were given back as long ago, and inbox links that ended. An `opt_out` stays until a START. No age may be under a day. Answers whose links it ended, also
+-- when the same call is repeated.
 CREATE FUNCTION channels.sweep(p_now double precision, p_opt_ins_before double precision,
     p_links_before double precision, p_live_since double precision)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+RETURNS TABLE (tenant_id text, user_id text, channel text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  IF (p_now < 'infinity' AND greatest(p_opt_ins_before, p_links_before, p_live_since) <= p_now - 86400
+      AND num_nulls(p_opt_ins_before, p_links_before, p_live_since) = 0) IS NOT TRUE THEN  -- nan counts as the greatest
+    RAISE EXCEPTION 'an age under a day';
+  END IF;
   PERFORM channels.anywhere();
   DELETE FROM channels.opt_in o WHERE greatest(o.created_at, o.coded_at) < p_opt_ins_before;
+  DELETE FROM channels.claim c WHERE NOT c.held AND c.at < p_opt_ins_before;
   DELETE FROM channels.link l WHERE l.expires_at < p_links_before;
   UPDATE channels.binding b SET address_sealed = NULL, address_hash = NULL, ended_at = p_now, end_reason = 'expired'
     WHERE b.ended_at IS NULL AND b.verified_at < p_live_since;
+  UPDATE channels.consent c SET revoked_at = p_now, revoked_by = 'expired' FROM channels.binding b
+    WHERE b.end_reason = 'expired' AND b.ended_at = p_now AND c.tenant_id = b.tenant_id AND c.user_id = b.user_id
+    AND c.channel = b.channel AND c.revoked_at IS NULL;
   UPDATE channels.binding b SET stopped_hash = NULL WHERE b.stopped_hash IS NOT NULL AND b.ended_at < p_live_since;
+  RETURN QUERY SELECT b.tenant_id, b.user_id, b.channel FROM channels.binding b
+    WHERE b.end_reason = 'expired' AND b.ended_at = p_now;
 END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA channels FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE channels_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;  -- for later migrations
 GRANT USAGE ON SCHEMA channels TO channels_runtime;
 GRANT EXECUTE ON FUNCTION channels.region, channels.push_hosts, channels.send_seconds, channels.settings_of,
-  channels.latest_consent, channels.binding_of, channels.opt_in_start, channels.opt_in_code, channels.opt_in_unsent,
-  channels.opt_in_confirm, channels.number_holder, channels.close_links, channels.number_stop, channels.claim_event,
+  channels.latest_consent, channels.binding_of, channels.opt_in_start, channels.opt_in_code, channels.opt_in_open,
+  channels.opt_in_unsent, channels.opt_in_confirm, channels.number_holder, channels.close_links, channels.number_stop,
+  channels.number_start, channels.claim_event,
   channels.release_claim, channels.is_claimed, channels.budget_reserve, channels.budget_charge,
-  channels.budget_release, channels.inbox_put, channels.inbox_items, channels.link_open, channels.sweep TO channels_runtime;
+  channels.budget_release, channels.inbox_put, channels.inbox_unlink, channels.inbox_items, channels.link_open,
+  channels.sweep TO channels_runtime;
 COMMIT;

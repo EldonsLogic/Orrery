@@ -4,7 +4,8 @@ Per channel, in order: valid notification, channel flag, tenant clearance, user 
 not in the future, a text version that counts and its language), verified binding (literal-true active, made under the
 person's membership of now and with no role lost since, not expired, not verified in the future), address and send
 guards (below), render and lint, adapter present, idempotency claim on (tenant, event, user, channel), WhatsApp budget
-reservation, mandatory "attempt" audit, consent and binding once more, send. So a withdrawal, a STOP, a lost role or the
+reservation, mandatory "attempt" audit, consent and binding once more, send. A code for an opt-in has no consent and no
+link yet: its second look is at the person and at the opt-in. So a withdrawal, a STOP, a lost role or the
 end of a membership wins until the send begins; a lost role also ends the link for good. Times from stores and the clock
 must be finite numbers, else the channel refuses. Any missing fact, store fault, audit fault or adapter fault before the
 send refuses, is audited when the audit is up, and nothing is sent (fail closed). Once the provider accepted the message
@@ -14,7 +15,8 @@ in time the result is always "sent" (a later acceptance leaves it "unknown"): a 
 Claim and reservation name their attempt and are given back whenever nothing was sent (a refusal, an exit, a send
 thread stopped before it could call the adapter), also when the call that made them failed, so a redelivery may try
 again. Once a send was attempted the claim is kept: an event is sent at most once per user and channel. The unit is
-kept when the message went out or may have gone out, and given back when the adapter says that it did not. A row
+kept when the message went out or may have gone out, and given back only for `NotSent`, the adapter's word that it did
+not. Any other error of an adapter is "unknown", like a time limit that passed. A row
 written after a send attempt (`sent`, `sent_late`, `outcome_unknown`, `adapter_failed`, `spend_record_failed`) is
 retried, then alerted through the required `AuditAlert` port, then logged at CRITICAL; it never changes the result and
 never causes a second send. Each `Outbound` carries the attempt id as the provider idempotency key. Push has its own
@@ -44,7 +46,7 @@ import uuid
 from dataclasses import dataclass
 from threading import Event, Lock, Thread
 
-from .errors import OUTCOME_UNKNOWN, ChannelFailure
+from .errors import OUTCOME_UNKNOWN, ChannelFailure, NotSent
 from .models import CHANNELS, KINDS, LOCALES, PURPOSE, Delivery, Notification, Outbound, Person
 from .people import BoundedPeople
 from .templates import CONSENT_VERSIONS, lint_text, render_code, render_template
@@ -167,6 +169,11 @@ class ChannelService:
         self._guards, self._people, self._links = guards, BoundedPeople(people), links
         self._in_flight, self._flight_lock = {}, Lock()  # (channel, tenant_id): sends in flight, never 0
 
+    @property
+    def link_age(self) -> float:
+        """Seconds that a link counts after its phone was proven."""
+        return self._cfg.binding_max_age
+
     def notify(self, n: Notification) -> tuple[Delivery, ...]:
         if not self.is_valid(n):
             self._audit_invalid(n)
@@ -186,26 +193,34 @@ class ChannelService:
             if self._guard(lambda: self._settings.whatsapp_cleared(tenant_id)) is not True:
                 raise ChannelFailure("tenant_not_cleared")
 
-    def send_code(self, tenant_id: str, user_id: str, opt_in_id: str, phone: str, code: str, locale: str,
-                  minutes: int) -> Delivery:
+    def send_code(self, person: Person, opt_in_id: str, phone: str, code: str, locale: str, minutes: int) -> Delivery:
         """The one-time code of a phone opt-in (design section 5), for `PhoneOptIn` only: the person asked for it and has
         no consent or link yet. Every other guard of a notification holds, and one opt-in sends one code. The audit row
         carries the hash of the text without the code, because six digits could be found from a hash."""
-        n = Notification(tenant_id, user_id, "phone_code", 1, "", opt_in_id, locale)
+        n = Notification(person.tenant_id, person.user_id, "phone_code", 1, "", opt_in_id, locale)
 
         def prepare(n, channel, ctx):
             if not (locale in LOCALES and all(isinstance(v, str) and _REF.fullmatch(v)
-                                              for v in (tenant_id, user_id, opt_in_id))):
+                                              for v in (n.tenant_id, n.user_id, opt_in_id))):
                 raise ChannelFailure("invalid_notification")
-            self.check_open(channel, tenant_id)
+            self.check_open(channel, n.tenant_id)
             address = check_address(channel, phone, ())
             ctx["limit"] = self._send_limit(channel)
             text = render_code(locale, code, minutes, self._cfg.catalog_dir)
             lint_text(text, self._cfg.platform_domain)
             ctx["audited"] = render_code(locale, "", minutes, self._cfg.catalog_dir)
+            ctx["still"] = lambda: self._still_asked(person, opt_in_id)
             return Outbound(channel, n.kind, locale, text, "", address)
 
         return self._one(n, "whatsapp", prepare)
+
+    def _still_asked(self, person: Person, opt_in_id: str) -> bool:
+        """Whether the person is who they were when they asked for the code, and nobody ended the opt-in since. The store
+        comes last, because a STOP or a withdrawal is written there and the question before it may take its time."""
+        now = self._guard(lambda: self._people.member(person.tenant_id, person.user_id))
+        if type(now) is not Person or now.member_version != person.member_version or not person.roles <= now.roles:
+            return False
+        return self._guard(lambda: self._links.is_open(person, opt_in_id)) is True
 
     def refuse(self, n: Notification, code: str, detail: str) -> tuple[Delivery, ...]:
         """For a step in front of the channels that failed: every channel refuses, each with its audit row."""
@@ -255,7 +270,7 @@ class ChannelService:
                     reserved = 0 if fits is False or share_used else reserved  # a clear no reserved nothing
                     raise ChannelFailure("person_share_used" if share_used else "budget_exhausted")
             self._write_audit(n, channel, attempt_id, text, "attempt", None, ctx.get("consent_id"), strict=True)
-            if "address" in ctx and self._agreed(n, channel, ctx) != ctx["address"]:
+            if ctx["still"]() is not True:
                 raise ChannelFailure("no_binding")  # withdrawn, stopped, left or linked anew since the first look
         except BaseException as e:
             if entered:
@@ -321,8 +336,7 @@ class ChannelService:
             try:
                 got = ("sent", adapter.send(msg))
             except BaseException as e:  # provider detail never leaves, not even the exception type
-                sure = isinstance(e, Exception) and not isinstance(e, TimeoutError)
-                got = ("adapter_failed" if sure else OUTCOME_UNKNOWN, None)
+                got = ("adapter_failed" if isinstance(e, NotSent) else OUTCOME_UNKNOWN, None)
             with lock:
                 if not late:
                     answer = got
@@ -432,7 +446,8 @@ class ChannelService:
     def _prepare(self, n: Notification, channel: str, ctx: dict) -> Outbound:
         """Run the checks and build the message."""
         self.check_open(channel, n.tenant_id)
-        a = ctx["address"] = self._agreed(n, channel, ctx)
+        a = self._agreed(n, channel, ctx)
+        ctx["still"] = lambda: self._agreed(n, channel, ctx) == a
         address = check_address(channel, a, self._push_hosts() if channel == "push" else ())
         ctx["limit"] = self._send_limit(channel)
         link = f"https://{self._cfg.platform_domain}/n/{n.link_id}"

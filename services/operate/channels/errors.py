@@ -15,7 +15,8 @@ TABLE = frozenset({
 OUTCOME_UNKNOWN = "outcome_unknown"
 # Why a guard refused, for the audit row only: a fixed word, never the address or a part of it.
 DETAILS = frozenset({"address_format", "push_host", "push_hosts_unreadable", "send_limit_unreadable",
-                     "redirects_not_refused", "sends_in_flight", "tenant_sends_in_flight", "role_removed", "inbox"})
+                     "redirects_not_refused", "sends_in_flight", "tenant_sends_in_flight", "role_removed", "inbox",
+                     "not_a_member"})
 
 
 class ChannelFailure(Exception):
@@ -26,6 +27,10 @@ class ChannelFailure(Exception):
         super().__init__(code)
         self.code = code if code in TABLE else "invalid_notification"
         self.detail = detail if detail in DETAILS else None
+
+
+class NotSent(Exception):
+    """What an adapter raises when the message is certainly not out: the provider refused it, or was never reached."""
 
 
 # What a signed-in person reads while linking a phone or opening a link: `channels.person.<code>`. Each names the way out.

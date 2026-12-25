@@ -1,7 +1,7 @@
 """Channel port for the chat (OPR-015): push first, WhatsApp opt-in behind a flag. Design: docs/product/opr-015-messaging-channel.md.
 
 Test doubles live in services/operate/tests/channels/fakes.py, outside this package."""
-from .errors import PERSON, TABLE, ChannelFailure, PersonRefused, render
+from .errors import PERSON, TABLE, ChannelFailure, NotSent, PersonRefused, render
 from .inbox import Inbox
 from .models import (CHANNELS, KINDS, LOCALES, PURPOSE, Binding, Consent, Delivery, InboxItem, Notification, Offer,
                      Outbound, Person, SendResult)

@@ -10,6 +10,7 @@ Run: python3 -m pytest contracts/tests -q
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -394,3 +395,23 @@ def test_a_sender_domain_is_proved_at_the_registered_domain_and_the_list_decides
     assert "refuses every name" in rule("public suffix list", "missing or changed")
     assert "own code" in rule("_seshna-check", "becomes verified")
     assert "own code was found" in rule("another tenant", "verified")
+
+
+@pytest.mark.parametrize("spf,codes,state", [("pending", 0, "pending"), ("fail", 1, "pending"), ("pass", 1, "verified")])
+def test_the_connector_writes_sender_domains_this_schema_takes(monkeypatch, spf, codes, state):
+    """ADR-0163: the records of name_domain and check_domain, not only our examples."""
+    monkeypatch.syspath_prepend(str(ROOT / "connectors" / "email"))
+    from email_connector.memory_store import MemoryStore
+    from email_connector.sender_domain import check_domain, name_domain
+
+    class Dns:
+        def read(self, domain, code_name):
+            return {"txt": [named["publish"]["value"]] * codes, "checks": {
+                "spf": spf, "dkim": "pass", "dmarc": {"record": "present", "policy": "none", "aligned": True}}}
+
+    store, now = MemoryStore(), datetime(2026, 12, 16, tzinfo=timezone.utc)
+    store.users[("t_demo", "usr_1")] = {"human": True, "isAdmin": True}
+    named = name_domain(store, "t_demo", "usr_1", "news.example.com.sa", now)
+    assert V.is_valid(named["record"])
+    record = check_domain(store, Dns(), "t_demo", "usr_1", named["record"]["domainId"], now)["record"]
+    assert record["state"] == state and list(V.iter_errors(record)) == []

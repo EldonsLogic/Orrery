@@ -8,7 +8,6 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import jsonschema
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -22,8 +21,16 @@ from test_send_gate import CONFIG, OTHER, T, base, confirm, make_store  # noqa: 
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
 GOOD = {"spf": "pass", "dkim": "pass", "dmarc": {"record": "present", "policy": "none", "aligned": True}}
-SCHEMA = json.loads((Path(__file__).parents[3] / "contracts/connector-email.schema.json").read_text(encoding="utf-8"))
+SCHEMA = json.loads((Path(__file__).parents[3] / "contracts/connector-email.schema.json").read_text(encoding="utf-8"))["$defs"]
 NEWS = "news.example.com.sa"
+
+
+def in_the_contracts_shape(record):
+    """Fields, state and name; contracts/tests/test_email_contracts.py holds real records to the whole schema."""
+    shape = SCHEMA["senderDomain"]
+    return (set(shape["required"]) <= set(record) <= set(shape["properties"])
+            and record["state"] in shape["properties"]["state"]["enum"]
+            and bool(re.search(SCHEMA["domain"]["pattern"], record["domain"])))
 
 
 class FakeDns:
@@ -61,7 +68,7 @@ class World:
         except S.DomainRefused as exc:
             assert exc.__cause__ is None and exc.reason in S.LABELS["en"]
             return exc.code, exc.reason
-        jsonschema.validate(done["record"], SCHEMA)
+        assert in_the_contracts_shape(done["record"])
         assert self.store.domains[(tenant, done["record"]["domainId"])] == done["record"]
         return done["record"]["state"], done["reason"]
 
@@ -94,7 +101,7 @@ def test_one_domain_has_one_record_however_it_is_typed(w, typed):
     first = w.name()
     assert w.name(typed) == first and len(w.store.domains) == 1
     record = first["record"]
-    jsonschema.validate(record, SCHEMA)
+    assert in_the_contracts_shape(record)
     assert (record["domain"], record["state"], record["dedicatedSubdomain"]) == (NEWS, "pending", True)
     assert "warmup" not in record and "warmupDomain" not in record
     assert first["publish"]["type"] == "TXT" and first["publish"]["name"] == "_seshna-check.example.com.sa"

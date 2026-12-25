@@ -20,7 +20,8 @@ A company can name its own sender domain. A pinned public suffix list says which
 - No DNS is read in this slice. The row asks for the DNS checks, so they stand behind a port with a fake.
 
 ## Test runs
-- 1,735 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`); 183 of them are the two new files.
+- 1,613 connector tests and 1,377 contract tests passed on this machine, each with only the packages that its GitHub step installs.
+- At `7c4dfcaf6` the connector step on GitHub was red: the new test file imported `jsonschema`, which that step does not install and this machine had. The connector tests now check the fields without it, and a contract test holds the records the connector writes to the whole schema.
 - 67 guards were taken out of a copy one at a time, from a green start; each turned a test red. A first run showed four that did not: two got a test case, one a test, and one branch was not needed and is gone.
 - The expected results for the list are the public tests of its authors at the pinned commit, plus the endings of our four countries.
 - `check_contracts.py`, `check_docs.py`, repo hygiene, secret scan, plan independence and licences: OK.

@@ -30,3 +30,8 @@ Unknown.
 
 ## Next step
 WEB-062: the words of the sample pages (third pull request).
+
+## After the first review (claude-sonnet-5-6)
+- Start again on a session that is already gone, or after the demo's last day, deletes what the tab holds and opens the sign-in page. Before, it said "try again" for ever.
+- "Keep them" gives the focus back to the button that asked.
+- Each try and each wait of a busy service has a time limit of its own (`demo/api.ts`), so the half minute that the page speaks of is used in full. Before, 20 seconds held for all of them.

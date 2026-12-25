@@ -29,7 +29,7 @@ Seven parts of Seshna stay off for real customers and real data until a person f
 - By a false line. The test cannot tell whether a founder really read something, or whether an outside check was good.
 
 **What the test cannot see**
-- A setting changed by hand on a server, or a real customer let in there. Nothing in the code prevents that today.
+- A setting changed by hand on a server, or a real customer let in there. No switch on this page prevents that.
 - An ordinary invoice that a person posts. The accounting engine books it, and no switch on this page stops it.
 - A change made after a check when the version number stays the same.
 

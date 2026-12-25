@@ -3049,7 +3049,7 @@
       "duplicated": "{name} duplicated at position {position} of {total}",
       "added": "{name} added at position {position} of {total}",
       "full": "An email holds up to {max} blocks. Remove one to add another.",
-      "notDropped": "Nothing changed. Drop the block inside the block list.",
+      "notDropped": "Nothing changed.",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },

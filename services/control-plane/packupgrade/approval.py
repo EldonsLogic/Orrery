@@ -62,24 +62,37 @@ def boundary_refusal(s, schedule_ref, *, stepups, trusted):
     return None if same and stepups.spent_on(a["stepUpRef"], a["approvedBy"]) == statement else "approval_not_bound"
 
 
-def forward_refusal(s, approval, *, tenant_id, country, target_version, content_digest, publish_id, expected_version):
-    """None when schedule `s` (its approval already checked by `boundary_refusal`) is running and asks for exactly this
-    pin move, else a code. The scheduler stores that it is about to move the tenant before it calls the registry, and
-    only the scheduler judges the windows, the canary test and the soak: a call without that record is refused."""
+def _window(s, cohort):
+    """The approved window of `cohort` in schedule `s`, or None."""
+    return next((c for c in s["cohorts"] if c["cohort"] == cohort), None)
+
+
+def forward_refusal(s, approval, *, tenant_id, country, target_version, content_digest, publish_id, expected_version,
+                    cohort, now):
+    """None when schedule `s` (its approval already checked by `boundary_refusal`) is running, asks for exactly this
+    pin move, and the window of `cohort`, the one in the company's registry row, is open at `now`; else a code. The
+    windows are a part of what the accountant approved. The scheduler stores that it is about to move the tenant before
+    it calls the registry: a call without that record is refused. The canary test and the soak are judged by the
+    scheduler alone."""
     moves = s.get("moves")
     m = moves.get(tenant_id) if isinstance(moves, dict) else None
     if approval != accountant_boundary(s) or not isinstance(m, dict) or m.get("status") != "moving" \
             or m.get("fromVersion") != expected_version or (country, target_version, content_digest, publish_id) != (
                 s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"), s.get("publishId")):
         return "approval_not_bound"
-    return {"scheduled": None, "held": "schedule_held"}.get(s.get("state"), "schedule_ended")
+    window = _window(s, cohort)
+    if window is None:
+        return "approval_not_bound"
+    if s.get("state") != "scheduled":
+        return "schedule_held" if s.get("state") == "held" else "schedule_ended"
+    return "window_not_open" if now < window["start"] else "window_ended" if now >= window["end"] else None
 
 
 def gives_first_version(s, *, tenant_id, country, cohort, now) -> bool:
     """Whether schedule `s` may give this company its first version (ADR-0152): it names the company's market and
     cohort, and either it is completed, or it waits for exactly this: the scheduler reached this cohort, found a company
     without a pin and held (`tenant_unpinned`), this company is on the cohort's list and its window is still open."""
-    window = next((c for c in s["cohorts"] if c["cohort"] == cohort), None)
+    window = _window(s, cohort)
     if s["countryCode"] != country or window is None:
         return False
     listed = tenant_id in s["rosters"].get(cohort, {}).get("tenants", ())

@@ -41,7 +41,7 @@ class New(Reg):
     def pin_first(self, rid="req:first-1", tenant="tenant-n", actor=SVC):
         return self.first.first_pin(rid, tenant_id=tenant, country="SA", actor=actor)
 
-    def pin_repo(self, rid="req:repo-1", tenant="tenant-s", version="0.1.0", approval=DRAFT, actor=SVC, country="SA"):
+    def pin_repo(self, rid="req:repo-1", tenant="tenant-s", version="0.1.0", approval=DRAFT, actor=FOUNDER, country="SA"):
         return self.first.repo_pin(rid, tenant_id=tenant, country=country, version=version, approval=approval,
                                    actor=actor)
 
@@ -254,6 +254,12 @@ def test_only_the_scheduler_service_or_a_founder_pins(r, actor):
     refused(r.pin_first(actor=actor), "actor_not_allowed", True)
     refused(r.pin_repo(actor=actor), "actor_not_allowed", True)
     assert r.pin_first(actor=FOUNDER)["status"] == "moved"
+
+
+def test_a_draft_is_pinned_by_a_person_never_by_a_service(r):
+    refused(r.pin_repo(actor=SVC), "actor_not_allowed", True)
+    assert r.store.pins == {} and r.audit.entries == {}
+    assert r.pin_repo(actor=FOUNDER)["status"] == "moved"
 
 
 @pytest.mark.parametrize("late, code", [("withdrawn", "no_approved_version"), ("rolled back", "no_approved_version"),

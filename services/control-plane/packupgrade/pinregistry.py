@@ -43,7 +43,7 @@ SITE_CLASSES = ("sandbox", "test", "production")
 COHORTS = ("canary", "general")
 # refusals that the same call can pass later: a store, audit or race problem, or something a person can still change
 TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed", "rollback_held",
-             "schedule_held", "pack_content_mismatch", "overrides_not_allowed", "follow_up_open", "row_missing",
+             "schedule_held", "window_not_open", "pack_content_mismatch", "overrides_not_allowed", "follow_up_open", "row_missing",
              "pin_missing", "index_missing", "no_approved_version", "repo_pack_missing", "in_open_schedule",
              "content_stopped"}
 
@@ -386,8 +386,8 @@ class PinRegistry:
                       schedule_ref, actor, approval, expected_version) -> dict:
         """Forward move to a published, allowed version, only from `expected_version` (compare-and-set in the same
         write). Approval: the pin's `accountantBoundary`, and it must be the one stored for `schedule_ref`, given for
-        exactly this market, version and content, with the schedule running and naming this move (`approval.py`); read
-        here and, with the index, again just before the write. The target's `compatibilityRange` must hold the
+        exactly this market, version and content, with the schedule running and naming this move, and the window of the
+        company's cohort open now (`approval.py`); read here and, with the index, again just before the write. The target's `compatibilityRange` must hold the
         version the pin is on, it must need no migration, and the company's settings must be allowed by it. The move is
         recorded for that schedule in the pin's own write (from the pin's real version, never the caller's, with the
         `pinSeq` it writes): `rollback` undoes only what is recorded there, and only while the tenant stands on that
@@ -404,7 +404,8 @@ class PinRegistry:
                 code = _read(lambda: boundary_refusal(s, schedule_ref, stepups=self.stepups, trusted=self.trusted)
                              or forward_refusal(s, approval, tenant_id=tenant_id, country=country,
                                                 target_version=target_version, content_digest=content_digest,
-                                                publish_id=publish_id, expected_version=expected_version))
+                                                publish_id=publish_id, expected_version=expected_version,
+                                                cohort=row["cohort"], now=self._now()))
                 _need(code is None, code)
                 idx = self._index(country)
                 self._target(idx, row, target_version, content_digest, publish_id)

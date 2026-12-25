@@ -90,6 +90,8 @@ MIGRATIONS = (                                                    # forward only
     ("ALTER TABLE notice ADD COLUMN drafts INTEGER NOT NULL DEFAULT 0",
      # when the owner was last told of each way a run can end: {reason: time}
      "ALTER TABLE schedule ADD COLUMN told TEXT NOT NULL DEFAULT '{}'"),
+    # its last runs in a row that ended with their process
+    ("ALTER TABLE schedule ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",),
 )
 _NOTICE = ("n.notice_id, n.tenant_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, s.agent_role, n.drafts, "
            "n.attempts FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
@@ -201,6 +203,13 @@ class Tx:
     def mark(self, sch: Schedule, slot: int, at: float | None) -> None:
         self.c.execute("UPDATE schedule SET last_slot=?, claimed_at=? WHERE tenant_id=? AND id=?",
                        (slot, at, sch.tenant_id, sch.id))
+
+    def count_interrupted(self, sch: Schedule, interrupted: bool) -> int:
+        """Its runs in a row, this one included, that ended with their process."""
+        self.c.execute("UPDATE schedule SET interrupted=CASE WHEN ? THEN interrupted+1 ELSE 0 END WHERE tenant_id=? AND id=?",
+                       (interrupted, sch.tenant_id, sch.id))
+        return self.c.execute("SELECT interrupted FROM schedule WHERE tenant_id=? AND id=?",
+                              (sch.tenant_id, sch.id)).fetchone()[0]
 
     def set_fails(self, sch: Schedule, count: int) -> None:
         self.c.execute("UPDATE schedule SET fails=? WHERE tenant_id=? AND id=?", (count, sch.tenant_id, sch.id))

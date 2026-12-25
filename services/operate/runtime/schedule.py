@@ -75,6 +75,7 @@ TELL_AGAIN_S = 20 * 3600                # an owner hears the same end of a run o
 LIMITS = frozenset({"run_cap_reached", "run_cap_exceeded", "daily_cap_reached", "budget_refused"})  # details of port_refused
 NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
+MAX_INTERRUPTED = 3                     # consecutive runs that ended with their process: from here on each is an alert
 SELF_CAUSED = frozenset({"run_failed", "tool_not_allowed", "draft_only"})  # platform outages never count
 TRACED = frozenset({"agent.run_started", "agent.run_completed", "agent.run_failed", "agent.tool_proposed",
                     "agent.budget_exceeded"})   # registry: requires_trace
@@ -421,7 +422,8 @@ class Scheduler:
         self._market_for, self._agent_classes, self._person_class = market_for, agent_classes, person_class
         self._clock, self._emit = clock, emit
         self._store = ScheduleStore.in_memory() if store is None else store
-        self._mine: set = set()       # (tenant, run id) of the runs open in this process: it knows that they are not lost
+        self._mine: dict = {}         # (tenant, run id) -> schedule id, of the runs open in this process: they are not lost
+        self.silent: set = set()      # tenants whose switch or grant gave no answer in this tick; the host shares it
         self._last_now = None         # the last accepted reading, as this process last saw it (for the audit)
         self._stopping = False
 
@@ -434,6 +436,10 @@ class Scheduler:
         except StoreUnavailable as exc:
             log.error("the schedule store cannot be used: %s", exc)
             raise ScheduleRefused("platform_unavailable") from exc
+
+    def open_runs(self) -> tuple:
+        """(tenant, schedule id) of the runs open in this process, for the host's watchdog."""
+        return tuple((tenant_id, sid) for (tenant_id, _), sid in self._mine.copy().items())
 
     def announce_stop(self) -> None:
         """For the host's signal handler, before it raises (it takes no lock): the program is stopping. No further run
@@ -685,27 +691,30 @@ class Scheduler:
             self._clock_event(type_, last)
         if told and told[0][0] == "agent.scheduler_clock_fault":
             raise ScheduleRefused("clock_fault")
-        self._last_now, self._post_left, self._post_failed = now, NOTICE_PASS_S, set()
+        self._last_now, self._post_left, self._post_failed, self.silent = now, NOTICE_PASS_S, set(), set()
         if due is None:                                           # the clock was only followed back
             return []
         self._tell_lost(lost)
         out, begun, times = [], {}, _TickTime(self._clock, now)   # begun: run id -> (schedule, meter, gate)
+        cut = None                                                # the stop signal that ended the open run
         for sch in due:
             if self._stopping or times.went_back:                 # no time: the slots stay due for the next tick
                 break
-            if out:                                               # a pause is told before the next agent starts
-                self._send_notices(now)
             try:
+                if out:                                           # a pause is told before the next agent starts
+                    self._send_notices(now)
                 rec = self._run(sch, times, agent, begun)
-            except HARD_STOP:
-                raise
+            except HARD_STOP as signalled:                        # the others had finished: theirs is handed over first
+                cut = signalled
+                break
             except Exception as exc:                               # one schedule never ends the tick for others
                 log.error("schedule %s failed: %s", sch.id, type(exc).__name__)
                 rec = RunRecord(f"srun_{sch.id}_x", sch.id, -1, "failed",
                                 exc.code if isinstance(exc, ScheduleRefused) else "run_failed", tenant_id=sch.tenant_id)
             if rec is not None:
                 out.append(rec)
-        self._send_notices(now)
+        if cut is None:
+            self._send_notices(now)
         for i, rec in enumerate(out):
             if rec.drafts:
                 out[i] = self._last_look(rec, times, *begun[rec.run_id])
@@ -720,6 +729,8 @@ class Scheduler:
             out[i] = self._withhold(out[i], *begun[out[i].run_id][:2], code)
         for rec in out:
             self._end(rec, hand_over)
+        if cut is not None:                                       # the notices are kept, and another process sends them
+            raise cut
         self._send_notices(now)
         self._hold_back(now)
         return out
@@ -793,6 +804,8 @@ class Scheduler:
                     db.forget_run(run.sch.tenant_id, run.run_id)
                     if self._notifier is not None:
                         self._tell_end(db, run.sch.tenant_id, run.sch.id, run.run_id, "run_failed")
+                    in_a_row = db.count_interrupted(run.sch, True)
+                self._alert_interrupted(run.sch, in_a_row)
             except ScheduleRefused as exc:                        # a later tick tells it
                 log.error("run %s was lost and that was not audited: %s", run.run_id, exc.code)
 
@@ -1052,7 +1065,7 @@ class Scheduler:
             sch, _ = self._due(db.get(sch.tenant_id, sid), now)
         if sch is None:
             return None
-        gate = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sid))
+        gate = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sid), silent=self.silent)
         stop = gate.check(now)
         refusal, ceiling = self._owner_now(sch) if stop is None else (None, None)
         with self._tx() as db:
@@ -1074,8 +1087,8 @@ class Scheduler:
                     extra |= {"scope": "period", "spent": db.spent(*_owner(sch), now)}
             self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
             return RunRecord(run_id, sid, slot, "refused", why, extra.get("detail", ""), tenant_id=sch.tenant_id)
-        self._mine.add((sch.tenant_id, run_id))
-        meter, drafts, cost, desk, rec = None, [], 0, None, None
+        self._mine[(sch.tenant_id, run_id)] = sid
+        meter, drafts, cost, desk, rec, stopped = None, [], 0, None, None, False
         kinds = self._own_drafts or frozenset(sch.tools)
         try:
             self._check_tools(sch)
@@ -1142,12 +1155,12 @@ class Scheduler:
         except BaseException as exc:                              # fail closed: drafts discarded, spend settled
             interrupted = "interrupted" if isinstance(exc, HARD_STOP) else ""    # for the host to count (ADR item 7)
             code, detail = (exc.code, exc.detail) if isinstance(exc, ScheduleRefused) else ("run_failed", interrupted)
-            cut_off = None                                        # the stop signal that ended the look below
+            cut_off, stopped = None, bool(interrupted)            # the stop signal that ended the look below
             if meter is not None and gate.stop is None and not isinstance(exc, HARD_STOP):
                 try:
                     gate.check(now)                               # stopped since the last step that asked (ALP-025)
                 except BaseException as signalled:                # a stop signal meanwhile: record the end first
-                    cut_off = signalled
+                    cut_off, stopped = signalled, True
             if gate.stop is not None:                             # whatever the agent raised after it was stopped
                 code, detail = gate.stop
             elif meter is not None and meter.over is not None:    # the same for a wrong time
@@ -1171,7 +1184,8 @@ class Scheduler:
             if meter is not None and cost == 0:
                 cost = meter.settled()
             at, stop = self._settled_at(times, meter)
-            missed = self._settle(sch, run_id, at, max(0, cost), good=rec is not None and rec.outcome == "completed")
+            missed = self._settle(sch, run_id, at, max(0, cost), good=rec is not None and rec.outcome == "completed",
+                                  interrupted=stopped or stop is not None)
             if desk is not None:
                 try:
                     desk.close()
@@ -1183,7 +1197,7 @@ class Scheduler:
             return self._withhold(rec, sch, meter, missed)
         return rec
 
-    def _settle(self, sch: Schedule, run_id: str, at, cost: int, good: bool) -> str | None:
+    def _settle(self, sch: Schedule, run_id: str, at, cost: int, good: bool, interrupted: bool) -> str | None:
         """The run's hold becomes its cost, once. When that cannot be written the hold stays and is booked as spent later,
         like that of a run whose worker is gone; the run then hands over nothing. Returns why, or None."""
         try:
@@ -1193,12 +1207,19 @@ class Scheduler:
                     db.add_notice(self._end_notice(sch, run_id, "run_failed"), at + MAX_RUN_S + LOST_AFTER_S)
                 if good and ours:
                     db.set_fails(sch, 0)
+                in_a_row = db.count_interrupted(sch, interrupted) if ours else 0
+            self._alert_interrupted(sch, in_a_row)
             return None if ours else "run_timeout"                # given up as lost: its time was over long ago
         except ScheduleRefused as exc:
             log.error("run %s was not settled: its whole hold counts", run_id)
             return exc.code
         finally:
-            self._mine.discard((sch.tenant_id, run_id))
+            self._mine.pop((sch.tenant_id, run_id), None)
+
+    def _alert_interrupted(self, sch: Schedule, in_a_row: int) -> None:
+        """Not the agent's failure as far as anybody can tell from here, but the same agent every time is no accident."""
+        if in_a_row >= MAX_INTERRUPTED:
+            self._alert("runs_interrupted", sch.tenant_id, sch.id)
 
     def _count_failure(self, sch: Schedule) -> None:
         try:

@@ -54,7 +54,8 @@ class PilotHost:
             defn=self.definition, is_practice=is_practice, tool_defs=tool_defs, service_of=service_of, grants=grants,
             flags=flags, usage=usage, time_zone_of=time_zone_of, last_drafted=inbox.last_drafted,
             now=lambda: datetime.fromtimestamp(clock(), timezone.utc)), self._ask)
-        self._kill = SourceKillSwitch(PilotKillSource(self.definition, flags, grants))
+        # places of their own: a system that hangs must not hide the switch, nor a switch that hangs the rest
+        self._kill = SourceKillSwitch(PilotKillSource(self.definition, flags, grants, Bounded(call_timeout_s)))
         self._scheduler = Scheduler(
             self._ask.lookup(tool_defs), self._roles_of, NoModel, clock, emit,
             market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
@@ -137,6 +138,17 @@ class PilotHost:
         self._trouble = None
         return runs
 
+    @property
+    def trouble(self) -> str | None:
+        """Why the last tick could not start at all, for the process that calls it (`runtime/runner.py`)."""
+        return self._trouble
+
+    def announce_stop(self) -> None:
+        self._scheduler.announce_stop()
+
+    def open_runs(self) -> tuple:
+        return self._scheduler.open_runs()
+
     def _open(self, principal: dict):
         session = self._desk.open(principal)
         session.turns = self._turns.setdefault(principal["agent_id"], Turns())
@@ -216,7 +228,8 @@ class PilotHost:
         """(how many drafts are new in the inbox, or 0; why none went in; its detail). Runs of other companies may have
         gone in between, so the person's rights are asked once more first. A stop is looked for before each of those
         reads and after the last; the owner's own stop cannot fall between that look and the inbox."""
-        detail, gate = "", RunGate(self._kill, session.tenant, gateway_agent_id(rec.schedule_id), session.grant_version)
+        detail, gate = "", RunGate(self._kill, session.tenant, gateway_agent_id(rec.schedule_id), session.grant_version,
+                                   self._scheduler.silent)
 
         def go_on(act=lambda: None):
             stop = gate.check(self._clock())                      # with the scheduler's store free: this may take a while

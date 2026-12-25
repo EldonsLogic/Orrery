@@ -24,6 +24,12 @@ Eldon's answers to items 56 and 60 of #921 are built, in the store, the factory 
 ## Checked
 See the pull request for the commands and results.
 
+## After the first review (claude-sonnet-5-6, head 62141afe9)
+- Two versions of one component that differ in `storesPersonalData` no longer fail later pull requests: a manifest is compared with its own file and version first.
+- The store makes one change at a time in one process, so two approvals at the same moment follow the same rules.
+- A new component with no valid `origin.source` counts as drafted by an AI. Recommended option on Eldon's general word of 2026-12-24; partner pending (ADR-0065).
+- The review page says its records are samples, and the note under a request's id can be read again.
+
 ## Tokens or cost
 Unknown.
 

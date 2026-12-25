@@ -18,7 +18,8 @@ Personal data (ADR-0065 item 5, BPL-017), for components/ and the library: `data
 taken away from true (or from "not said") in the pull request that moves the component to a reviewed level, where the
 reviewer rule above applies. An AI draft (`origin.source` component_factory) says true until then. `--base <commit>`
 gives the commit to compare with; CI passes the base of the pull request. Without it only the state is checked.
-Not seen: a draft whose `origin` a person removed by hand before it entered components/ for the first time.
+A new draft or tested component that does not say `origin.source` library or upstream_open_source counts as an AI draft.
+Not seen: a person who writes a false origin.
 
 Not covered (waits on Q-297): engine-side eligibility or certification binding on compiled artifacts.
 
@@ -100,13 +101,20 @@ def level_of(data):
 
 
 def check_personal_data(data, label, base):
-    """`base` is [(path, manifest)] of the commit to compare with. Return a list of problem strings (ADR-0065 item 5)."""
-    level, says = level_of(data), says_personal_data(data)
-    if level in UNREVIEWED_LEVELS and says < 2 and _part(data, "origin").get("source") == "component_factory":
+    """`base` is [(path, manifest)] of the commit to compare with, or None. Return a list of problem strings (ADR-0065 item 5)."""
+    level, says, source = level_of(data), says_personal_data(data), _part(data, "origin").get("source")
+    # its own file first: two versions of one component may differ, and that is no change in a later pull request
+    before = [(path, old) for path, old in base or []
+              if path == label and (old.get("id"), old.get("version")) == (data.get("id"), data.get("version"))]
+    before = before or [(path, old) for path, old in base or [] if path == label or old.get("id") == data.get("id")]
+    if base is not None and not before and level in UNREVIEWED_LEVELS and says < 2 \
+            and source not in ("component_factory", "library", "upstream_open_source"):
+        return [f"{label}: this new component does not say where it comes from, so it counts as drafted by an AI. Set "
+                "origin.source to 'library' if people wrote it, or dataHandling.storesPersonalData to true (ADR-0065)"]
+    if level in UNREVIEWED_LEVELS and says < 2 and source == "component_factory":
         return [f"{label}: this AI draft must say dataHandling.storesPersonalData true until a person has read every field. "
                 "Only the pull request that moves it to 'reviewed', with the reviewer in certification.reviewedBy, may set "
                 "it to false (ADR-0065)"]
-    before = [(path, old) for path, old in base if path == label or old.get("id") == data.get("id")]
     if says >= max((says_personal_data(old) for _, old in before), default=0):
         return []
     was_reviewed = any(level_of(old) in REVIEWED_LEVELS for path, old in before
@@ -150,7 +158,7 @@ def run(root=ROOT, base=None):
     fixtures = sorted((root / FIXTURES_DIR).glob("*.json"))
     library = sorted((root / LIBRARY_DIR).glob("**/*.json"))
     try:
-        before = manifests_at(root, base) if base is not None else []
+        before = manifests_at(root, base) if base is not None else None
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"FAILED: cannot read the manifests at {base!r} to compare with ({type(exc).__name__}; fail closed).")
         return 1

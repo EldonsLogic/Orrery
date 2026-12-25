@@ -134,6 +134,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
     <section className={styles.screen} aria-labelledby="factory-h">
       <h1 id="factory-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
+      {port.sample ? <Alert tone="info">{t('sampleNote')}</Alert> : null}
       <Alert tone="info">{t('serverNote')}</Alert>
       {body()}
     </section>

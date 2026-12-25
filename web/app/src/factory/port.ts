@@ -17,12 +17,15 @@ export type ListResult =
 export type ActResult = { ok: true } | { ok: false; code: ActCode };
 
 export type FactoryReviewPort = {
+  /** The records are made up; the page says so. */
+  sample?: boolean;
   list: () => Promise<ListResult>;
   act: (cmd: ReviewCommand) => Promise<ActResult>;
 };
 
 /** Fixture port: synthetic records, and an action that NEVER executes (fixed result, stores and logs nothing). */
 export const fixturePort: FactoryReviewPort = {
+  sample: true,
   list: async () => ({ ok: true, minTenants: 2, requests: fixtureRequests }),
   act: async () => ({ ok: false, code: 'not_wired' }),
 };

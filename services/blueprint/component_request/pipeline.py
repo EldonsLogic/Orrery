@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import re
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -172,16 +173,18 @@ def _key_ring(single: Any, ring: Any, active: Any) -> tuple[dict, str | None]:
 
 
 def _sealed(fn: Callable) -> Callable:
-    """Reseal every record a mutating call touched, even when it raised half way."""
+    """One change at a time, so that two approvals at once cannot both pass the rules. Reseal every record a mutating call
+    touched, even when it raised half way."""
     @functools.wraps(fn)
     def wrapper(self, *a, **kw):
-        self._dirty = set()
-        try:
-            return fn(self, *a, **kw)
-        finally:
-            for rid in self._dirty:
-                self._seal(self._records[rid])
+        with self._lock:
             self._dirty = set()
+            try:
+                return fn(self, *a, **kw)
+            finally:
+                for rid in self._dirty:
+                    self._seal(self._records[rid])
+                self._dirty = set()
     return wrapper
 
 
@@ -217,6 +220,7 @@ class ComponentRequests:
         self._sessions: dict[tuple[str, str], str] = {}
         self._high: datetime | None = None
         self._dirty: set[str] = set()
+        self._lock = threading.RLock()      # one process; several need a transaction per record (ADR-0065)
 
     # reading: every read re-validates the stored record (shape, seal, draft digest)
     def get(self, request_id: str) -> dict:

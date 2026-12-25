@@ -1,6 +1,7 @@
 """BPL-017: a person sees what the factory would refuse before approving, and an approval can be taken back and the request
 opened again; an older sealed copy put back is noticed (Eldon on PR 921, items 56 and 60)."""
 import copy
+import threading
 
 import pytest
 from cr_support import (AGENT, CLERK, LATE, REVIEWER, RID, SECOND, T0, T1, T2, T3, TEN2, approve, ask, build, forge, gap,
@@ -80,6 +81,31 @@ def test_a_check_that_is_missing_or_fails_approves_nothing(check):
     refused(C.CHECK_MISSING, lambda: s.warnings(RID))
     refused(C.CHECK_MISSING, lambda: s.approve(RID, SECOND, T3))
     assert s.get(RID)["approvals"] == []
+
+
+@pytest.mark.parametrize("who,code", [(("founder-z", "founder-z"), C.SAME_APPROVER), (("person-1", "person-2"), C.FOUNDER_NEEDED)])
+def test_two_approvals_at_the_same_moment_follow_the_same_rules(who, code):
+    meet, said = threading.Barrier(2), []
+
+    def check(record):
+        try:
+            meet.wait(0.5)                                      # both are past the rules before either is written down
+        except threading.BrokenBarrierError:
+            pass
+        return []
+    s = in_review(warnings=check)
+
+    def give(name):
+        try:
+            said.append(s.approve(RID, human(name), T3)["status"])
+        except RequestError as exc:
+            said.append(exc.code)
+    both = [threading.Thread(target=give, args=(w,)) for w in who]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+    assert sorted(said) == sorted(["in_review", code]) and len(s.get(RID)["approvals"]) == 1
 
 
 def test_the_check_gets_a_copy_and_needs_a_draft():

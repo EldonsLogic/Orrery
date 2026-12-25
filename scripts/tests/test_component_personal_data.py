@@ -17,7 +17,7 @@ PATH = "components/field/visits/manifest.json"
 
 def manifest(says=True, level="draft", reviewer=None, factory=True, cid="field.visits", version="0.1.0"):
     m = {"id": cid, "version": version, "owner": {"github": "eldonslogic"}, "certification": {"level": level},
-         "origin": {"source": "component_factory" if factory else "manual"}}
+         "origin": {"source": "component_factory" if factory else "library"}}
     if reviewer:
         m["certification"]["reviewedBy"] = [reviewer]
     if says is not None:
@@ -101,6 +101,33 @@ def test_a_new_ai_draft_enters_with_true_and_a_component_people_wrote_may_say_fa
     assert repo({}, {PATH: manifest()}) == 0
     assert repo({}, {PATH: manifest(says=False)}) == 1
     assert repo({}, {PATH: manifest(says=False, factory=False, level="tested")}) == 0
+
+
+def test_two_versions_that_differ_do_not_stop_a_later_pull_request(repo):
+    new = "components/field/visits/0.2.0/manifest.json"
+    two = {PATH: manifest(says=False, factory=False, level="tested"), new: manifest(factory=False, level="tested", version="0.2.0")}
+    assert repo({PATH: two[PATH]}, two) == 0
+    assert repo(two, two) == 0
+    assert repo(two, two | {new: manifest(says=False, factory=False, level="tested", version="0.2.0")}) == 1
+    # nor may the newer version take the older one's file and its word
+    assert repo(two, {PATH: manifest(says=False, factory=False, level="tested", version="0.2.0")}) == 1
+
+
+@pytest.mark.parametrize("origin", [None, {}, "library", {"source": None}, {"source": "somebody"}])
+def test_a_new_component_that_does_not_say_where_it_comes_from_counts_as_an_ai_draft(repo, capsys, origin):
+    def bare(**kw):
+        m = manifest(**kw)
+        del m["origin"]
+        return m if origin is None else m | {"origin": origin}
+    for level in ("draft", "tested"):
+        assert repo({}, {PATH: bare(says=False, level=level)}) == 1
+        out = capsys.readouterr().out
+        assert PATH in out and "origin.source" in out and "storesPersonalData" in out
+    assert repo({}, {PATH: bare()}) == 0                                            # it says true
+    assert repo({}, {PATH: bare(**REVIEWED)}) == 0                                  # a named reviewer read it
+    old = {PATH: bare(says=False, level="tested")}                                  # what is there already stays as it is
+    assert repo(old, old | {"components/a/manifest.json": manifest(cid="a.b")}) == 0
+    assert c.run(repo.root) == 0                                                    # nobody can tell what is new without a base
 
 
 def test_what_does_not_change_and_what_becomes_true_pass(repo):

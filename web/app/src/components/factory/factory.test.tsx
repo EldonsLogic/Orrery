@@ -2,7 +2,7 @@
 // action buttons through their handlers with a recording port.
 import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider, createTranslator } from 'next-intl';
 import type { ReactElement } from 'react';
 import { messages, type Locale } from '../../i18n';
 import { FIXTURE_NOW as NOW } from '../../console/fixture';
@@ -139,6 +139,24 @@ describe('component factory screens', () => {
     expect(shown('CR-b26a7b8c9daeb0c1')).toEqual([false, true]);
     expect(detail(rec('CR-b26a7b8c9daeb0c1'))).toContain(messages.en.console.factory.withdrawReason.new_facts);
     expect(detail(rec('CR-8293041526a7b8c9'))).toContain(a.why.stays_closed);
+  });
+
+  it('can show every text of this page in both languages', () => {
+    const keys = (o: object, path = ''): string[] => Object.entries(o).flatMap(([k, v]) => (typeof v === 'string' ? [path + k] : keys(v as object, `${path}${k}.`)));
+    for (const l of ['en', 'ar'] as const) {
+      const failed: string[] = [];
+      const t = createTranslator({ locale: l, messages: messages[l] as never, namespace: 'console.factory' as never, onError: (e) => failed.push(e.message) }) as unknown as (k: string, v: object) => string;
+      for (const k of keys(messages[l].console.factory)) expect(t(k, { n: 1, min: 2 })).not.toContain('console.factory');
+      expect(failed).toEqual([]);
+      expect(detail(rec('CR-0a1b2c3d4e5f6071'), l)).toContain('&lt;U+XXXX&gt;');
+    }
+  });
+
+  it('says that the records are samples, for as long as they are', () => {
+    for (const l of ['en', 'ar'] as const) {
+      expect(wrap(<FactoryScreen />, l)).toContain(messages[l].console.factory.sampleNote);
+      expect(wrap(<FactoryScreen port={{ list: fixturePort.list, act: fixturePort.act }} />, l)).not.toContain(messages[l].console.factory.sampleNote);
+    }
   });
 
   it('says the server enforces the rules and shows the step-up placeholder text only after a click', () => {

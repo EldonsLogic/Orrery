@@ -22,7 +22,7 @@ import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b3 as slice2b3  # noqa: E402
 
-from gateway.spool import AdmissionRefused, SpoolFile, StoreCheckpoint  # noqa: E402
+from gateway.spool import AdmissionRefused, SpoolFile, StartInterrupted, StoreCheckpoint  # noqa: E402
 from gateway.spool import stops, store as store_module  # noqa: E402
 
 FIELDS, TS, OK, WAIT, INSTANCE = base.INTENT_FIELDS, base.TS, {"status": 200}, slice2b3.WAIT, base.INSTANCE
@@ -380,13 +380,21 @@ class StartTests(Case):
         self.assertFalse(release.is_set())
 
     def test_local_error_during_step_5_is_a_local_volume_failure(self) -> None:
-        """7.3 and 4.4 step 4's rule: never served, never a mismatch."""
+        """7.3 and 4.4 step 4's rule: never served, never a mismatch. Slice 2b-6i (the partner's answer of 2026-12-25
+        09:41Z): a passing error (here IOERR_WRITE) ends the start without a marker (it wrote `.failed` before);
+        CORRUPT stays `corrupt`, and a code that is no passing one stays `failed_closed`."""
         self.file_of(1)
-        for error, state in ((slice2a.CORRUPT, "corrupt"), (slice2a.IOERR, "failed_closed")):
+        for error, state in ((slice2a.CORRUPT, "corrupt"), (sqlite3.OperationalError("no code"), "failed_closed")):
             with self.subTest(state=state), mock.patch.object(store_module, "read_snapshot", side_effect=error):
                 s = self.start(store=FakeAuditStore())
                 self.assertEqual((s.state, s.ready, s.stop_reasons()), (state, False, ()))
                 s.close()
+                if os.path.exists(self.db + ".failed"):
+                    os.unlink(self.db + ".failed")
+        with mock.patch.object(store_module, "read_snapshot", side_effect=slice2a.IOERR), \
+                self.assertRaises(StartInterrupted):
+            self.start(store=FakeAuditStore())
+        self.assertFalse(os.path.exists(self.db + ".failed"))
 
 
 class DeferredTests(Case):

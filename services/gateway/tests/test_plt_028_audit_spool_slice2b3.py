@@ -25,7 +25,8 @@ import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b2 as slice2b2  # noqa: E402
 
 from gateway.spool import (  # noqa: E402
-    AdmissionRefused, RecordRefused, SpoolFile, SpoolFull, SpoolNotServing, SpoolStartRefused, rotate_keys,
+    AdmissionRefused, RecordRefused, SpoolFile, SpoolFull, SpoolNotServing, SpoolStartRefused, StartInterrupted,
+    rotate_keys,
 )
 from gateway.spool import admission, aggregates, security, stops  # noqa: E402
 
@@ -811,8 +812,7 @@ class StartTests(Case):
         """#870 review L7, the #789 L17 convention."""
         corrupt = sqlite3.DatabaseError("malformed")
         corrupt.sqlite_errorcode, corrupt.sqlite_errorname = sqlite3.SQLITE_CORRUPT, "SQLITE_CORRUPT"
-        for error, state, reason in ((slice2a.IOERR, "failed_closed", "source_key:SQLITE_IOERR"),
-                                     (ValueError("a bug"), "failed_closed", "source_key:ValueError"),
+        for error, state, reason in ((ValueError("a bug"), "failed_closed", "source_key:ValueError"),
                                      (corrupt, "corrupt", "source_key:SQLITE_CORRUPT")):
             with self.subTest(reason=reason):
                 with mock.patch.object(SpoolFile, "_head", side_effect=error):
@@ -823,6 +823,13 @@ class StartTests(Case):
                 s.close()
                 for name in os.listdir(self.dir):
                     os.unlink(os.path.join(self.dir, name))
+        # Slice 2b-6i (the partner's answer of 2026-12-25 09:41Z): a passing error (IOERR) ends the start without a
+        # marker, for a fresh file and an old one; it wrote `.failed` before. The next start serves.
+        for _ in ("fresh", "old"):
+            with mock.patch.object(SpoolFile, "_head", side_effect=slice2a.IOERR), self.assertRaises(StartInterrupted):
+                self.start()
+            self.assertFalse(os.path.exists(self.db + ".failed"))
+        self.assertTrue(self.start().ready)
 
     def test_instance_id_is_bounded_before_any_file_exists(self) -> None:
         """#870 review L8: it is in every body, so a long one would keep the platform aggregate from being written."""

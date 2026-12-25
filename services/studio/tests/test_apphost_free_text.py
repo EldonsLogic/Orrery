@@ -448,7 +448,7 @@ def test_everything_typed_with_the_ai_down_reaches_a_draft(host, locale, yes, ty
     assert (got["q_branches"], got["q_customer_terms"], got["q_sales_order_threshold"], got["q_default_unit"]) == (3, 45, 75000, "carton")
 
 
-@pytest.mark.parametrize("text", ["We sell tiles in Dubai", "Our CR is Riyadh"])
+@pytest.mark.parametrize("text", ["Tiles of Dubai", "The CR Company"])
 def test_with_the_ai_down_a_short_message_waits_for_a_yes(host, text):
     say(host, "hello")
     reply = say(host, text)

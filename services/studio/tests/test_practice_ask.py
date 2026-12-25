@@ -71,7 +71,8 @@ HEARD = {
     "receivables": "Who owes us money?|من عليه مبالغ لنا وكم؟|who owes us and how much|who owe us|how much do customers owe us|what are customers owing|money owed to us|receivables|"
                    "accounts receivable|unpaid invoices|who hasn't paid us|recievables|outstanding from customers|how much are we owed|debtors|who has not paid yet|"
                    "من عليه فلوس لنا|من مدين لنا|كم لنا عند العملاء|كم مستحقاتنا على العملاء|ديون العملاء|مين ما دفع|الفواتير غير المدفوعة|من لم يدفع|"
-                   "المبالغ المستحقة على العملاء|كم يدين لنا العملاء|مستحقات العملاء|who owes us فلوس|who didn't pay|مين عليه ديون لنا|كم باقي لنا عند الزبائن|فواتير لم تدفع",
+                   "المبالغ المستحقة على العملاء|كم يدين لنا العملاء|مستحقات العملاء|who owes us فلوس|who didn't pay|مين عليه ديون لنا|كم باقي لنا عند الزبائن|فواتير لم تدفع|"
+                   "من يدين لنا بالمال؟|من يدين لنا|من يدين لنا وكم|مين يدين لنا بفلوس|من يدين لنا بمبالغ|من الذي يدين لنا بالمال",
     "payables": "What do we owe?|how much do we owe suppliers|who do we owe|payables|accounts payable|money we owe|what do I owe|how much must we pay suppliers|"
                 "debts to suppliers|suplier debts|كم علينا للموردين|كم علينا|مستحقات الموردين|لمن ندين|ديوننا للموردين|كم ندفع للموردين|"
                 "ما المبلغ المستحق للموردين|كم owe للموردين",

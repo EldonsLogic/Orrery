@@ -220,7 +220,7 @@ def test_money_that_nobody_gave_back_is_no_longer_waited_for_once_every_call_has
             s.hold(sid, 60, HOME)
         return said.value.limit, said.value.soon
     assert soon() == ("source", True)
-    assert RUNNING > demo_ai.TIMEOUT_S
+    assert demo_ai.TIMEOUT_S < RUNNING <= demo_ai.TIMEOUT_S + 15  # a call has ended, and nobody waits long for money that will not come back
     clock.t += RUNNING - 1
     assert soon() == ("source", True)
     clock.t += 2

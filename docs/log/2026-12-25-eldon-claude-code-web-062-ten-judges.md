@@ -46,3 +46,11 @@ The real host. Typed questions to the real AI.
 
 ## Next step
 WEB-062: the review at 629973544 passed (RULES 42 PASS; its one Low, a test that failed when run alone, is fixed). #1091 is merged into this branch at 55a82db4: the check of a plan has one name, `plan_errors`, and reads the whole plan in a decision. The page's own line for `"making": true` is part of #1083, so both go to the host together.
+
+## The partner side's review at 0692f7f5
+- M1: ADR-0175 (Proposed) records the memory of what a schema accepted, the approval as last read, and approvals before companies: why it is safe, what was rejected, what it does not decide.
+- L1: "Nothing is shared between judges" above is not exact. Exact: no judge's words, plan or company reach another judge. Two memories belong to the whole process and hold digests only: what a contract schema accepted (`accepted.py`) and the digest of a plan's content (`digests.py`). A decision on a plan takes nothing from either; an approval of a plan adds to the first. The approval of items works out the digest anew; the build behind it may ask the first.
+- L2: both bounds are held from above too: at most 1,000 digests, and at most 15 seconds more than an AI call may take.
+- L3: figures that no job or test holds are out of the README and the pull request: the processor time of one visit, the times before the change, and fourteen, fifteen and twenty judges. They stay above as what was measured that day. The README's ranges for ten judges now hold the slower runs of the image job too.
+- L4: a test for a judge whose company is on its way when no place is free to wait in.
+- Three rules broken once each, a named test red each time.

@@ -148,6 +148,13 @@ def test_what_one_thread_remembers_is_no_rule_for_another(reads):
     assert reads == ["blueprint"] * 2
 
 
+def test_the_memory_never_grows_past_a_thousand_documents():
+    with remembered():
+        for n in range(1500):
+            accepted.errors("s", {"n": n}, lambda _: [])
+    assert len(accepted._seen) == accepted.MOST <= 1000
+
+
 def test_the_memory_is_short_and_holds_no_word_of_a_plan(monkeypatch):
     monkeypatch.setattr(accepted, "MOST", 2)
     with remembered():

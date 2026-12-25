@@ -200,17 +200,14 @@ Ten judges behind one address, all at the same time, on the real host and before
 
 **It does not show the money limits:** the stand-in counts one token per call. With the real AI ten judges behind one address share the dollar a day of that address (ADR-0141, item 5) and may use it up; then the interview goes on without the AI, and a founder gets the alert.
 
-**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20. **Whether a machine can do it depends on its core, and only the run on the host tells.** For comparison, the shared test machines of GitHub, held to one core, with the stand-in, on 2026-12-25, four kinds of processor (AMD EPYC 9V45 and 9V74, Intel Xeon 6975P and Platinum 8573C):
+**What the host needs for ten judges at once:** one instance on a fast core. The practice companies are made one after the other, and a page that finds the service busy asks again for 30 seconds in all; after that the judge reads that the demo is busy, with "Try again". So the last of ten must have their company in less than 30 seconds. `PASS` asks for 20. **Whether a machine can do it depends on its core, and only the run on the host tells.** For comparison, the shared test machines of GitHub, held to one core, with the stand-in, on 2026-12-25, on five kinds of processor:
 
-| Judges at once | Runs, all came to the end | The last one had their company after | The slowest approval of the plan |
-|---|---|---|---|
-| 10 behind one address | 16 | 5.0 to 11.6 s | 1.1 to 3.5 s |
-| 10 at ten addresses | 8 | 5.0 to 13.3 s | 1.7 to 4.2 s |
-| 14 behind one address | 8 | 5.3 to 15.3 s | 1.2 to 4.2 s |
-| 15 at three addresses | 8 | 10.3 to 20.1 s | 2.4 to 5.9 s |
-| 20 at four addresses | 8 | 14.2 to 25.4 s | 3.5 to 11.3 s |
+| Judges at once | The last one had their company after | The slowest approval of the plan |
+|---|---|---|
+| 10 behind one address | 5.0 to 12.7 s | 1.1 to 3.5 s |
+| 10 at ten addresses | 5.0 to 14.6 s | 1.7 to 4.9 s |
 
-The slowest processor seen there, an AMD EPYC 7763, had one run of each: the last of ten had their company after 11.5 seconds behind one address and after 14.6 at ten addresses. With the version before, that look took up to 31 seconds on it and one judge was turned away as busy. More than 14 chat messages at one moment from one address are too many: six are read, eight wait, and the next judge is asked one question at a time (`LINE_ADDRESS` in `pace.py`). With ten judges nobody meets that. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
+The job `online-demo-image` makes these two runs on each pull request that touches the demo and writes its times into its summary. It fails when a judge does not come to the end, and never for a slow page, so the times in the table are measured and held by nothing. More than 14 chat messages at one moment from one address are too many: six are read, eight wait, and the next judge is asked one question at a time (`LINE_ADDRESS` in `pace.py`). With ten judges nobody meets that. A judge who has no company after the repeats makes the run end with `FAIL`, also with `--slow-is-fine`.
 
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the judge and the step at which they could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 

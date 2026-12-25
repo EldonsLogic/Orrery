@@ -264,6 +264,13 @@ def test_a_secret_that_is_easy_to_guess_or_the_passcode_itself_stops_the_host(st
         online.App(origin=ORIGIN, passcode=passcode, secret=secret, end_day=END, store=Store(":memory:"), static=static)
 
 
+@pytest.mark.parametrize("around", ["{}\n", " {}", "{}\t", "{}\u00a0"])
+def test_a_passcode_with_a_blank_at_its_end_stops_the_start(static, around):  # noqa: F811
+    """A judge's own blanks are taken off, so nobody could sign in with it."""
+    with pytest.raises(StudioConfigError, match="DEMO_PASSCODE.*blank"):
+        online.App(origin=ORIGIN, passcode=around.format(PASS), secret=HOST_KEY, end_day=END, store=Store(":memory:"), static=static)
+
+
 @pytest.mark.parametrize("passcode", ["seshnademo2026seshna", "abcdefghabcdefghabcd", "k7Rq-9876543210-mXw2Lp", "aabbccddaabbccddeeff", "xq7ZmPsesamexq7ZmPsesame",
                                       "k7Rqmmmmmm2vXw9LpTz4hB", "2914729417927141294712"[:20] + "49"])
 def test_a_passcode_with_little_variety_stops_the_host(static, passcode):

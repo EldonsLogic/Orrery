@@ -1,6 +1,6 @@
 """The online copy of the interview demo for championship judges (WEB-062, ADR-0141). Made-up data only.
 
-A WSGI app for one gunicorn process (the command is in the Dockerfile, the slow-visitor limits in worker.py), because the
+A WSGI app for one gunicorn process (README.md, "Online judge demo", has the command), because the
 sealed decisions live in memory; the plans a judge approved, rejected or sent back are remembered by their digest. Judges share one passcode; each browser gets its own space with its own interview, approval,
 test phone and AI limit. Nothing is looked up across spaces, and the page never holds a token.
 
@@ -21,6 +21,7 @@ import re
 import secrets
 import select
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -620,6 +621,8 @@ class App(Answers):
             raise StudioConfigError("DEMO_ORIGIN must be an https origin without a path")
         if len(passcode) < MIN_PASSCODE:
             raise StudioConfigError(f"DEMO_PASSCODE needs at least {MIN_PASSCODE} characters")
+        if passcode != passcode.strip():
+            raise StudioConfigError("DEMO_PASSCODE has a blank or a line end around it: nobody could sign in with it")
         if _guessable(passcode):
             raise StudioConfigError("DEMO_PASSCODE is too easy to guess: make a random one with openssl rand -hex 16")
         if ip_header and not re.fullmatch(r"[A-Za-z0-9-]+", ip_header):
@@ -655,6 +658,8 @@ class App(Answers):
                 headers.append(("Retry-After", str(r.retry_after)))
         except Exception as exc:  # fail closed, no detail on the wire
             log("error", type=type(exc).__name__)
+            if isinstance(exc, sqlite3.Error):  # a full disk, for example: every message ends here, before the AI is asked
+                self.notify.limit("store")
             status, headers, body = self._json(500, {"error": {"code": "internal_error"}})
         headers += [("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
                     ("Referrer-Policy", "no-referrer"), ("X-Robots-Tag", "noindex, nofollow"),
@@ -719,6 +724,8 @@ class App(Answers):
             raise Refused(429, "busy", 2) from None
         if self._sid(env) != sid:  # signed out while this was worked out: nobody gets the answer
             raise Refused(401, "signed_out")
+        if path != "/v1/demo/restart" and (space := env.get("demo.space")) and space.closed:  # started again: it is about what was deleted
+            raise Refused(429, "busy", 2)
         return said
 
     def _purge(self) -> None:
@@ -782,6 +789,7 @@ class App(Answers):
         if self._sid(env) != sid:  # signed out since the line above: the space must not live on, and nothing be written to it
             self.spaces.drop(sid)
             raise Refused(401, "signed_out")
+        env["demo.space"] = space  # `_route` looks at it once more before it answers
         return space
 
     def _source(self, env) -> str:
@@ -946,13 +954,16 @@ class App(Answers):
             space.busy.release()
 
     @contextmanager
-    def _turn(self, space: Space, line=None):
-        """One calculation at a time for all judges, and one place in the line for one judge."""
+    def _turn(self, space: Space, line=None, left=lambda: False):
+        """One calculation at a time for all judges, and one place in the line for one judge. Who started again, or `left`, while they
+        waited has no turn."""
         try:
             with (line or self._line).place() as turn:
                 self._hold(space)
                 try:
                     with turn:
+                        if space.closed or left():
+                            raise Refused(429, "busy", 2)
                         yield
                 finally:
                     space.busy.release()
@@ -1008,7 +1019,7 @@ class App(Answers):
         with self._approving(space, env), worked_out_anew():
             done = self._approve(space, body, make=False)
         if done is None:  # no company is kept yet, so this one waits with the others who make one
-            with self._turn(space), worked_out_anew():
+            with self._turn(space, left=_left(env)), worked_out_anew():
                 done = self._approve(space, body, make=True)
         return done
 

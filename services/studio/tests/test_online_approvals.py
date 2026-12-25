@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 
-from services.studio import online, online_practice, pace
+from services.studio import online, online_answers, online_practice, pace
 from services.studio.online_store import DAY, Limits
 from services.studio.practice import PracticeError
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
@@ -408,6 +408,52 @@ def test_start_again_while_an_approval_waits_works_at_once_and_nothing_is_approv
     t.join(30)
     assert refused(said[0], 429, "busy") and b.call("GET", "/v1/demo/next").json == {"next": []}
     assert "INV-1" not in json.dumps(b.app.store.practice(sid(b)))
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice", "reminders", "message"])
+def test_start_again_while_something_is_worked_out_brings_nothing_of_the_old_space_back(make, small, monkeypatch, what):
+    """In a second tab, in the middle of the work: what comes out of it is neither kept nor sent."""
+    app = make(Provider())
+    b, press = before(app, "plan" if what == "plan" else "invoice")
+    if what in ("reminders", "message"):
+        press = {"reminders": lambda: b.call("GET", "/v1/demo/reminders"), "message": lambda: b.send("hello")}[what]
+    where, name = {"plan": (online.Space, "decision"), "invoice": (online.Space, "approve_items"), "message": (online.Space, "stream"),
+                   "reminders": (online_answers, "sample_month")}[what]
+    work, there = getattr(where, name), []
+
+    def and_start_again(*args, **more):
+        done = work(*args, **more)
+        there.append(b.call("POST", "/v1/demo/restart", {}).status)
+        return done
+    with monkeypatch.context() as during:
+        during.setattr(where, name, and_start_again)
+        said = press()
+    assert there == [200] and refused(said, 429, "busy")
+    assert b.call("GET", "/v1/discovery/review").json == {"status": "incomplete"} and app.store.practice(sid(b)) == (None,) * 4
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200  # its own answer is sent
+
+
+@pytest.mark.parametrize("ends", ["start again", "close the page"])
+def test_an_approval_that_waits_for_a_new_company_is_dropped_when_the_judge_leaves(make, small, ends):
+    """The company is made again first, for example after a new version, so the approval waits with those who make one."""
+    app = make(Provider())
+    b, press = before(app, "invoice")
+    app.store.keep_practice(sid(b))  # none is kept
+    ours, theirs = socket.socketpair()
+    said, made = [], len(small)
+    t = threading.Thread(target=lambda: said.append(press(**{"gunicorn.socket": ours})))
+    with app._line.turn:
+        t.start()
+        until(lambda: app.spaces.get(sid(b)).busy.locked() and not app._approvals.waiting())
+        time.sleep(0.05)
+        if ends == "start again":
+            assert b.call("POST", "/v1/demo/restart", {}).status == 200
+        else:
+            theirs.close()
+    t.join(30)
+    assert refused(said[0], 429, "busy") and len(small) == made and app.store.practice(sid(b)) == (None,) * 4
+    assert not app.pace._inside
+    ours.close()
 
 
 def test_the_plan_may_change_while_its_approval_waits_and_then_nothing_is_approved(make, turn):

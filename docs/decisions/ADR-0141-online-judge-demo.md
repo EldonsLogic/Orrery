@@ -110,7 +110,9 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
    service 12 of the 48 threads, so that the health check, the pages and signing in always have one. Who is over their space's
    request rate takes nothing from the people at the same address. A chat message waits for the AI for seconds, so it takes
    a place of its own, one per space and 24 in all, and none of the pages, and so does a question to the practice company; until the AI has answered, a page of the same judge
-   that needs the answers is refused as busy and holds no place. The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
+   that needs the answers is refused as busy and holds no place. An approval, of the plan or in the practice company, waits for its
+   turn in the same 24 places, one per space: one is worked out at a time, first come, first served, twelve at most with the one at
+   work, for at most 15 seconds. At most 10 of the 24 are for questions (both added on 2026-12-25; partner: pending). The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
    reconnecting, stops the service for about (connections / 48) x limit: with 16 threads and without a proxy, on macOS over localhost, 160
    unfinished headers stopped it for about 50 seconds, 64 slow bodies for 60 and 64 unread 20 MB replies for 98. A host proxy
    is therefore required that receives each whole request before passing it on, takes the whole reply from the service at

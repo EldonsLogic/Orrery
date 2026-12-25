@@ -134,6 +134,23 @@ def test_a_database_that_fails_stops_the_ai_and_a_founder_hears_it_while_the_jud
     assert not ai.calls and hook.texts == [notify.TEXT["store"]]
 
 
+def test_a_database_that_takes_no_write_is_told_once_whatever_a_judge_does(make, capsys):  # noqa: F811
+    """As on a full or a read-only disk: it still answers, and every write fails before the AI is asked."""
+    hook = Hook()
+    app = with_hook(make(ai := Provider()), hook)
+    b = Browser(app).sign_in()
+    app.store._db.execute("PRAGMA query_only = ON")
+    assert Browser(app).call("POST", "/v1/demo/sign-in", {"passcode": PASS}).status == 500
+    settle()
+    assert hook.texts == [notify.TEXT["store"]]
+    for _ in range(3):
+        assert b.send(STORY).status == 500
+        settle()
+    assert not ai.calls and len(hook.texts) == 1
+    said = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert {"event": "error", "type": "OperationalError"}.items() <= next(x for x in said if x["event"] == "error").items()
+
+
 def test_every_limit_that_stops_the_ai_has_words_for_the_founder():
     """`space` is one judge's own share: nobody is told."""
     code = Path(online_store.__file__).read_text(encoding="utf-8")

@@ -6,7 +6,7 @@ from pu_support import HOUR, T0, World, stamp
 
 
 def _one_canary(w):
-    w.registry.rows[:] = [r for r in w.registry.rows if r["tenantId"] != "tenant-c2"]
+    w.registry.rows[:] = [r for r in w.registry.rows if r["tenantId"] != "t_co_c2"]
 
 
 def test_pin_fixed_by_hand_after_a_lost_canary_move_is_not_a_canary_test():
@@ -17,18 +17,18 @@ def test_pin_fixed_by_hand_after_a_lost_canary_move_is_not_a_canary_test():
     w.mover.boom = True  # the mover call never arrives
     assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
     w.mover.boom = False
-    w.mover.pins["tenant-c1"] = "0.3.0"  # a founder fixes the pin by hand
+    w.mover.pins["t_co_c1"] = "0.3.0"  # a founder fixes the pin by hand
     w.release(sid)
     out = w.advance(sid)
     assert out["moved"] == []  # the schedule did not move it
-    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    m = w.store.schedules[sid]["moves"]["t_co_c1"]
     assert m["status"] == "moved" and m["confirmed"] is False  # still rolled back on a roll-back
     unconfirmed = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_move_unconfirmed"]
-    assert len(unconfirmed) == 1 and unconfirmed[0]["tenantId"] == "tenant-c1"
+    assert len(unconfirmed) == 1 and unconfirmed[0]["tenantId"] == "t_co_c1"
     w.at(5)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
-    assert w.mover.pins["tenant-g1"] == "0.2.0" and w.mover.pins["tenant-g2"] == "0.2.0"
+    assert w.mover.pins["t_co_g1"] == "0.2.0" and w.mover.pins["t_co_g2"] == "0.2.0"
 
 
 def test_unconfirmed_canary_move_is_rolled_back():
@@ -39,12 +39,12 @@ def test_unconfirmed_canary_move_is_rolled_back():
     w.mover.boom = True
     w.advance(sid)
     w.mover.boom = False
-    w.mover.pins["tenant-c1"] = "0.3.0"
+    w.mover.pins["t_co_c1"] = "0.3.0"
     w.release(sid)
     w.advance(sid)
     w.rollback(sid)
     w.advance(sid)
-    assert w.mover.pins["tenant-c1"] == "0.2.0"
+    assert w.mover.pins["t_co_c1"] == "0.2.0"
 
 
 def _store_windows(w, sid, canary_len, gap):
@@ -88,8 +88,8 @@ def test_no_canary_move_starts_after_the_window_ends_during_a_slow_batch():
 
     w.mover.check_upgrade = slow
     out = w.advance(sid)
-    assert out["moved"] == ["tenant-c1"]  # tenant-c2 was not started after the end
-    assert w.mover.pins["tenant-c2"] == "0.2.0"
+    assert out["moved"] == ["t_co_c1"]  # t_co_c2 was not started after the end
+    assert w.mover.pins["t_co_c2"] == "0.2.0"
     w.mover.check_upgrade = real
     assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
 
@@ -110,7 +110,7 @@ def test_slow_pin_read_never_lets_a_move_start_after_the_window_ends():
     w.mover.current_version = slow
     out = w.advance(sid)
     assert out["moved"] == [] and w.mover.calls == []
-    assert w.mover.pins["tenant-c1"] == "0.2.0"
+    assert w.mover.pins["t_co_c1"] == "0.2.0"
     assert "moving" not in {m["status"] for m in w.store.schedules[sid]["moves"].values()}
     w.mover.current_version = real
     assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
@@ -132,8 +132,8 @@ def test_clock_is_rechecked_just_before_the_mover_call():
     out = w.advance(sid)
     w.sched._save = real_save
     assert out["moved"] == [] and w.mover.calls == []
-    assert w.mover.pins["tenant-c1"] == "0.2.0"
-    assert w.store.schedules[sid]["moves"].get("tenant-c1") is None
+    assert w.mover.pins["t_co_c1"] == "0.2.0"
+    assert w.store.schedules[sid]["moves"].get("t_co_c1") is None
     assert "country_pack.upgrade.tenant_move_aborted" in w.actions()
 
 
@@ -146,13 +146,13 @@ def test_legacy_moved_record_without_confirmed_is_not_a_canary_test():
     w.at(1.5)
     w.advance(sid)
     s = w.store.schedules[sid]
-    assert s["moves"]["tenant-c1"]["confirmed"] is True  # a real move is positively confirmed
-    del s["moves"]["tenant-c1"]["confirmed"]  # the legacy record
+    assert s["moves"]["t_co_c1"]["confirmed"] is True  # a real move is positively confirmed
+    del s["moves"]["t_co_c1"]["confirmed"]  # the legacy record
     w.at(5)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
-    assert w.mover.pins["tenant-g1"] == "0.2.0"
-    assert w.store.schedules[sid]["moves"]["tenant-c1"]["status"] == "moved"
+    assert w.mover.pins["t_co_g1"] == "0.2.0"
+    assert w.store.schedules[sid]["moves"]["t_co_c1"]["status"] == "moved"
 
 
 def _slow_save_past_window(w):
@@ -178,9 +178,9 @@ def test_window_end_after_a_refused_move_restores_the_failed_record():
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
-    w.mover.fail = {"tenant-c1"}
+    w.mover.fail = {"t_co_c1"}
     assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
-    earlier = copy.deepcopy(w.store.schedules[sid]["moves"]["tenant-c1"])
+    earlier = copy.deepcopy(w.store.schedules[sid]["moves"]["t_co_c1"])
     assert earlier["status"] == "failed" and earlier["attempt"] == 1
     w.mover.fail = set()
     w.release(sid)
@@ -190,7 +190,7 @@ def test_window_end_after_a_refused_move_restores_the_failed_record():
     w.advance(sid)
     w.sched._save = real_save
     assert len(w.mover.calls) == calls  # the mover was not asked again
-    assert w.store.schedules[sid]["moves"]["tenant-c1"] == earlier
+    assert w.store.schedules[sid]["moves"]["t_co_c1"] == earlier
     assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
     assert [e["reasonCode"] for e in _aborts(w)] == ["window_ended"]
 
@@ -204,14 +204,14 @@ def test_window_end_after_a_lost_answer_does_not_say_the_intent_was_undone():
     w.mover.boom = True
     assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
     w.mover.boom = False
-    earlier = copy.deepcopy(w.store.schedules[sid]["moves"]["tenant-c1"])
+    earlier = copy.deepcopy(w.store.schedules[sid]["moves"]["t_co_c1"])
     assert earlier["status"] == "unknown"
     w.release(sid)
     w.at(2.9)
     real_save = _slow_save_past_window(w)
     w.advance(sid)
     w.sched._save = real_save
-    assert w.store.schedules[sid]["moves"]["tenant-c1"] == earlier
+    assert w.store.schedules[sid]["moves"]["t_co_c1"] == earlier
     assert [e["reasonCode"] for e in _aborts(w)] == ["window_ended_outcome_unknown"]
     assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
 
@@ -220,9 +220,9 @@ def test_only_a_moved_record_is_confirmed():
     """Sam #527 round 5: a `current` record already on the target is not marked confirmed by the mover."""
     w = World()
     _one_canary(w)
-    w.mover.pins["tenant-c1"] = "0.3.0"  # already on the target when the move starts
+    w.mover.pins["t_co_c1"] = "0.3.0"  # already on the target when the move starts
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     w.advance(sid)
-    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    m = w.store.schedules[sid]["moves"]["t_co_c1"]
     assert m["status"] == "current" and m.get("confirmed") is not True

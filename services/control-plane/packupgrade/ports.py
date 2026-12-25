@@ -179,6 +179,9 @@ class PinStore(Protocol):
         `expected_row_seq` and the request id and the approval use are new.
         The caller's last look at other records comes just before this write, and `rowSeq` does not cover them. So a real
         store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
+        for every signed pin, that the newest index and the floor still allow its version and content (a withdrawal or a
+        raised floor of the same moment); for a forward move and a scheduled roll-back, that the schedule is still in the
+        state the caller read (a hold or a stop of the same moment);
         for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
         False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
         list. `leaves` is given for a roll-back without a schedule: the version the company leaves. The store then asks

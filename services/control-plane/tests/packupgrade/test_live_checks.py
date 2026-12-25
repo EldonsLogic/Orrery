@@ -5,7 +5,7 @@ import copy
 import pytest
 
 from packupgrade import approval_statement
-from pu_support import ACC, D2, D3, FDR, OTHER, PACKS, T0, pack, stamp
+from pu_support import ACC, D2, D3, FDR, HOUR, OTHER, PACKS, T0, pack, stamp
 from test_pinregistry import BOUNDARY, FOUNDER, PID, SCHED, SVC, WINDOWS, Reg, _wired, idx, refused
 
 BAD_POLICY = {
@@ -19,6 +19,7 @@ BAD_POLICY = {
                                 "outside_compatibility_range"),
 }
 
+DAY = 24 * HOUR
 
 @pytest.fixture
 def r():
@@ -64,7 +65,7 @@ def test_a_roll_back_is_judged_by_the_version_the_company_leaves(r, name):
     """The policy of the older version is not used: it was signed before the newer one existed."""
     change, code = BAD_POLICY[name]
     bad = pack("0.3.0", note=name, **{"low": "0.1.0", **change})
-    r.store.seed_pin("tenant-c1", "SA", "sa", "0.3.0", bad, PID["0.3.0"])
+    r.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", bad, PID["0.3.0"])
     before = world(r)
     refused(r.back("req:back-1", content=bad), code, True)
     nothing_written(r, before)
@@ -84,13 +85,13 @@ def test_a_roll_back_the_pack_forbids_ends_the_company_blocked_and_frees_the_mar
     w.at(1.5)
     w.advance(sid)
     bad = pack("0.3.0", low="0.2.5" if kind == "policy" else "0.1.0", migration=kind == "migration")
-    r.store.pins[("tenant-c1", "SA")]["contentDigest"] = bad
+    r.store.pins[("t_co_c1", "SA")]["contentDigest"] = bad
     for m in r.store.schedule_moves.values():
         m["contentDigest"] = bad
     w.store.schedules[sid]["contentDigest"] = bad
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rollback_blocked", "rollback_blocked")
+    assert (s["state"], s["moves"]["t_co_c1"]["status"]) == ("rollback_blocked", "rollback_blocked")
     assert r.pin()["version"] == "0.3.0" and w.store.open_schedule("SA") is None
 
 
@@ -136,20 +137,20 @@ def test_another_pack_under_the_same_version_number_is_refused(r, back):
 
 @pytest.mark.parametrize("answer", [False, None, "yes", 1])
 def test_settings_the_target_does_not_allow_stop_a_move_until_they_change(r, answer):
-    r.settings.answers["tenant-c1"] = answer
+    r.settings.answers["t_co_c1"] = answer
     before = world(r)
     refused(r.up("req:up-1"), "overrides_not_allowed", False)
     nothing_written(r, before)
-    del r.settings.answers["tenant-c1"]
+    del r.settings.answers["t_co_c1"]
     assert r.up("req:up-1")["status"] == "moved"
-    assert r.settings.asked[-1] == ("tenant-c1", "SA", "0.3.0")
+    assert r.settings.asked[-1] == ("t_co_c1", "SA", "0.3.0")
 
 
 def test_settings_are_checked_against_the_older_version_on_a_roll_back_and_hold_it(r):
     r.up("req:up-1")
-    r.settings.answers["tenant-c1"] = False
+    r.settings.answers["t_co_c1"] = False
     refused(r.back("req:back-1"), "overrides_not_allowed", False)
-    assert r.settings.asked[-1] == ("tenant-c1", "SA", "0.2.0") and r.pin()["version"] == "0.3.0"
+    assert r.settings.asked[-1] == ("t_co_c1", "SA", "0.2.0") and r.pin()["version"] == "0.3.0"
 
 
 def test_unreadable_settings_refuse(r):
@@ -177,8 +178,8 @@ STORED = {
     "another publish": (lambda s: s.update(publishId=PID["0.2.0"]), "approval_not_bound"),
     "copied under another id": (lambda s: s.update(id="upgrade:other"), "approval_not_bound"),
     "the scheduler is not moving this company": (lambda s: s["moves"].clear(), "approval_not_bound"),
-    "the company's move has ended": (lambda s: s["moves"]["tenant-c1"].update(status="failed"), "approval_not_bound"),
-    "recorded from another version": (lambda s: s["moves"]["tenant-c1"].update(fromVersion="0.1.0"),
+    "the company's move has ended": (lambda s: s["moves"]["t_co_c1"].update(status="failed"), "approval_not_bound"),
+    "recorded from another version": (lambda s: s["moves"]["t_co_c1"].update(fromVersion="0.1.0"),
                                       "approval_not_bound"),
     "the roll-back has begun": (lambda s: s.update(state="rolling_back"), "schedule_ended"),
     "the schedule is over": (lambda s: s.update(state="completed"), "schedule_ended"),
@@ -228,6 +229,79 @@ def test_a_genuine_approval_for_something_else_moves_nothing(r, other):
     assert r.up("req:up-1", change=lambda s: signed_for(r, s))["status"] == "moved"
 
 
+# --- the cohort and the window that the accountant approved ---------------------------------------------------------
+
+WHEN = {
+    "the last second before the canary window": ("t_co_c1", -HOUR - 1, "window_not_open"),
+    "the start of the canary window": ("t_co_c1", -HOUR, None),
+    "the last second of the canary window": ("t_co_c1", DAY - 1, None),
+    "the end of the canary window": ("t_co_c1", DAY, "window_ended"),
+    "a general company in the canary window": ("t_co_g1", 0, "window_not_open"),
+    "the start of the general window": ("t_co_g1", 4 * DAY, None),
+    "the end of the general window": ("t_co_g1", 5 * DAY, "window_ended"),
+}
+
+
+@pytest.mark.parametrize("name", WHEN)
+def test_a_forward_move_needs_the_open_window_of_the_companys_own_cohort(r, name):
+    tenant, seconds, code = WHEN[name]
+    r.now, before = T0 + seconds, world(r)
+    out = r.up("req:up-1", tenant=tenant)
+    if code is None:
+        assert out["status"] == "moved"
+    else:
+        refused(out, code, code == "window_ended")  # a window opens later, a closed one never opens again
+        nothing_written(r, before)
+
+
+def test_the_registry_row_names_the_cohort_and_not_the_schedule_record(r):
+    before = world(r)
+    refused(r.up("req:up-1", tenant="t_co_g1", change=lambda s: s["moves"]["t_co_g1"].update(cohort="canary")),
+            "window_not_open", False)
+    nothing_written(r, before)
+
+
+def test_a_schedule_without_the_companys_cohort_moves_nothing(r):
+    r.now, before = T0 + 4 * DAY, world(r)
+    refused(r.up("req:up-1", tenant="t_co_g1", change=lambda s: signed_for(r, s, cohorts=WINDOWS[:1])),
+            "approval_not_bound", True)
+    nothing_written(r, before)
+
+
+def test_a_window_that_ends_during_the_audit_write_stops_the_move(r):
+    real = r.audit.write
+
+    def slow(audit_id, entry):
+        real(audit_id, entry)
+        r.now = T0 + DAY
+    r.audit.write = slow
+    refused(r.up("req:up-1"), "window_ended", True)
+    assert r.pin()["version"] == "0.2.0" and [e["phase"] for e in list(r.audit.entries.values())[-2:]] == [
+        "intent", "aborted"]
+
+
+def test_a_move_that_landed_is_still_answered_after_its_window(r):
+    out = r.up("req:up-1")
+    r.now = T0 + DAY
+    assert r.up("req:up-1") == out and r.store.commits == 1
+
+
+def test_a_call_that_arrives_after_the_window_moves_nothing_and_holds_the_schedule():
+    w, r = _wired()
+    sid = w.create()["schedule"]["id"]
+    w.at(2.9)
+    real = r.reg.check_upgrade
+
+    def late(*a, **k):
+        w.at(3)
+        return real(*a, **k)
+    r.reg.check_upgrade = late
+    s = w.advance(sid)["schedule"]
+    m = s["moves"]["t_co_c1"]
+    assert (s["state"], s["holdReason"], m["status"], m["refusalCode"]) == ("held", "move_failed", "failed", "window_ended")
+    assert m["permanent"] is True and r.pin()["version"] == "0.2.0"
+
+
 def test_an_accountant_who_is_also_a_founder_approves_nothing(r):
     r.reg.trusted.founders[ACC] = "fictional-login"
     refused(r.up("req:up-1"), "approval_invalid", True)
@@ -235,7 +309,7 @@ def test_an_accountant_who_is_also_a_founder_approves_nothing(r):
 
 def test_a_schedule_of_another_market_or_none_is_refused(r):
     refused(r.up("req:up-1", change=lambda s: s.update(countryCode="AE")), "approval_invalid", True)
-    out = r.reg.check_upgrade("req:up-2", tenant_id="tenant-c1", country="SA", target_version="0.3.0",
+    out = r.reg.check_upgrade("req:up-2", tenant_id="t_co_c1", country="SA", target_version="0.3.0",
                               content_digest=D3, publish_id=PID["0.3.0"], schedule_ref=SCHED, actor=FOUNDER,
                               approval=BOUNDARY, expected_version="0.2.0")
     refused(out, "approval_missing", True)
@@ -257,7 +331,8 @@ def test_an_unreadable_step_up_service_refuses(r):
 @pytest.mark.parametrize("name, code", [("held", "schedule_held"), ("withdrawn", "target_not_allowed"),
                                         ("floor raised", "target_not_allowed"), ("follow-up", "follow_up_open")])
 def test_what_changes_during_the_audit_write_stops_a_forward_move(r, name, code):
-    tenant = "tenant-g1" if name == "follow-up" else "tenant-c1"
+    tenant = "t_co_g1" if name == "follow-up" else "t_co_c1"
+    r.now = T0 + 4 * DAY if name == "follow-up" else T0  # a follow-up stops the general cohort only
     late = {"withdrawn": idx(4, withdrawn=("0.3.0",)), "floor raised": idx(4, floor="0.3.1"),
             "follow-up": {**idx(4), "followUpOpen": [PID["0.3.0"]]}}
     real, pins = r.audit.write, copy.deepcopy(r.store.pins)
@@ -329,10 +404,10 @@ def test_a_floor_is_never_set_again_to_another_index_of_the_same_number(r):
 
 
 @pytest.mark.parametrize("where, change", [
-    ("rows", {"tenantId": "tenant-g1"}), ("rows", {"countryCode": "AE"}), ("rows", {"pinSeq": 2}),
-    ("pins", {"tenantId": "tenant-g1"}), ("pins", {"countryCode": "AE"}), ("pins", {"source": "else"})])
+    ("rows", {"tenantId": "t_co_g1"}), ("rows", {"countryCode": "AE"}), ("rows", {"pinSeq": 2}),
+    ("pins", {"tenantId": "t_co_g1"}), ("pins", {"countryCode": "AE"}), ("pins", {"source": "else"})])
 def test_a_row_and_a_pin_that_do_not_belong_together_refuse(r, where, change):
-    getattr(r.store, where)[("tenant-c1", "SA")].update(change)
+    getattr(r.store, where)[("t_co_c1", "SA")].update(change)
     refused(r.up("req:up-1"), "registry_unavailable", False)
 
 
@@ -343,26 +418,26 @@ def test_a_company_member_with_a_founders_subject_may_not_move_a_pin(r):
 def test_a_store_write_that_failed_with_readable_records_raises_and_is_no_refusal(r):
     r.store.fail_put = True
     with pytest.raises(OSError):
-        r.reg.set_row("req:row-u", tenant_id="tenant-g1", country="SA", site_class="production", cohort="general",
+        r.reg.set_row("req:row-u", tenant_id="t_co_g1", country="SA", site_class="production", cohort="general",
                       actor=SVC)
 
 
 def test_only_staff_change_the_site_class_and_only_on_a_pin_of_this_company(r):
     def row(rid, site, actor):
-        return r.reg.set_row(rid, tenant_id="tenant-t", country="SA", site_class=site, cohort="general", actor=actor)
+        return r.reg.set_row(rid, tenant_id="t_co_t", country="SA", site_class=site, cohort="general", actor=actor)
 
     row("req:row-1", "sandbox", SVC)
-    r.store.seed_pin("tenant-t", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
+    r.store.seed_pin("t_co_t", "SA", "sa", "0.2.0", D2, PID["0.2.0"])
     refused(row("req:row-2", "test", SVC), "actor_not_allowed", True)
     refused(row("req:row-3", "production", SVC), "actor_not_allowed", True)
-    r.store.pins[("tenant-t", "SA")]["tenantId"] = "tenant-g1"
+    r.store.pins[("t_co_t", "SA")]["tenantId"] = "t_co_g1"
     refused(row("req:row-4", "production", FOUNDER), "registry_unavailable", False)
-    r.store.pins[("tenant-t", "SA")]["tenantId"] = "tenant-t"
+    r.store.pins[("t_co_t", "SA")]["tenantId"] = "t_co_t"
     assert row("req:row-5", "test", FOUNDER)["status"] == row("req:row-6", "production", FOUNDER)["status"] == "written"
 
 
 def test_a_registry_row_that_is_not_valid_is_never_skipped_silently(r):
-    r.store.rows[("tenant-g1", "SA")]["cohort"] = "generl"
+    r.store.rows[("t_co_g1", "SA")]["cohort"] = "generl"
     with pytest.raises(ValueError):
         r.reg.cohort_rows("SA", "canary")
 
@@ -370,5 +445,5 @@ def test_a_registry_row_that_is_not_valid_is_never_skipped_silently(r):
 def test_the_stored_approval_time_is_not_judged_again(r):
     """As for the roll-back (Q-792): the accountant signed once, days before the general window."""
     assert r.reg.stepups.verify(r.approved("0.3.0")["approval"]["stepUpRef"], ACC) == stamp(T0)
-    r.now = T0 + 5 * 86400
-    assert r.up("req:up-1")["status"] == "moved"
+    r.now = T0 + 5 * DAY - 1
+    assert r.up("req:up-1", tenant="t_co_g1")["status"] == "moved"

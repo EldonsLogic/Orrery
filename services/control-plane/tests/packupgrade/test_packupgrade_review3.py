@@ -136,7 +136,7 @@ def test_follow_up_opened_after_creation_holds_before_the_general_cohort():
     w.at(5)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "follow_up_open"
-    assert w.mover.pins["tenant-g1"] == "0.2.0"
+    assert w.mover.pins["t_co_g1"] == "0.2.0"
 
 
 # --- Low 5: a lost move answer retried as 'current' is still rolled back --------------------------------------
@@ -144,13 +144,13 @@ def test_lost_answer_then_retry_current_is_treated_as_moved_and_rolled_back():
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(2)
-    w.mover.boom_after.add("tenant-c1")
+    w.mover.boom_after.add("t_co_c1")
     held = w.advance(sid)["schedule"]
     assert held["state"] == "held"
     w.release(sid)
     w.advance(sid)  # the retry replays 'moved' or sees 'current' (pin already on the target)
     s = w.store.schedules[sid]
-    assert s["moves"]["tenant-c1"]["status"] == "moved"
+    assert s["moves"]["t_co_c1"]["status"] == "moved"
     w.rollback(sid)
     w.advance(sid)
-    assert w.mover.pins["tenant-c1"] == "0.2.0"
+    assert w.mover.pins["t_co_c1"] == "0.2.0"

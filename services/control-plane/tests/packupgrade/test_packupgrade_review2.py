@@ -70,18 +70,18 @@ def test_tenant_added_after_the_window_closed_is_audited_and_left_for_the_next_s
     w, sid = _running()
     w.at(1.5)
     w.advance(sid)  # canary moved in its window
-    w.registry.rows.append({"tenantId": "tenant-c3", "countryCode": "SA", "cohort": "canary",
+    w.registry.rows.append({"tenantId": "t_co_c3", "countryCode": "SA", "cohort": "canary",
                             "siteClass": "production"})
-    w.mover.pins["tenant-c3"] = "0.2.0"
+    w.mover.pins["t_co_c3"] = "0.2.0"
     w.at(4.5)
     out = w.advance(sid)
     s = out["schedule"]
-    assert s["state"] == "scheduled" and s["rosters"]["canary"] == {"tenants": ["tenant-c1", "tenant-c2"],
+    assert s["state"] == "scheduled" and s["rosters"]["canary"] == {"tenants": ["t_co_c1", "t_co_c2"],
                                                                      "closed": True}
-    assert "tenant-c3" in s["lateJoiners"] and "tenant-c3" not in s["moves"]
-    e = w.audit.entries[s["lateJoiners"]["tenant-c3"]]
+    assert "t_co_c3" in s["lateJoiners"] and "t_co_c3" not in s["moves"]
+    e = w.audit.entries[s["lateJoiners"]["t_co_c3"]]
     assert e["action"] == "country_pack.upgrade.tenant_joined_after_window" and e["cohort"] == "canary"
-    assert set(out["moved"]) == {"tenant-g1", "tenant-g2"} and w.mover.pins["tenant-c3"] == "0.2.0"
+    assert set(out["moved"]) == {"t_co_g1", "t_co_g2"} and w.mover.pins["t_co_c3"] == "0.2.0"
     n = w.actions().count("country_pack.upgrade.tenant_joined_after_window")
     w.at(8.5)
     assert w.advance(sid)["schedule"]["state"] == "completed"
@@ -92,43 +92,43 @@ def test_tenant_added_while_the_window_is_open_is_moved():
     w, sid = _running()
     w.at(1.5)
     w.advance(sid)
-    w.registry.rows.append({"tenantId": "tenant-c3", "countryCode": "SA", "cohort": "canary",
+    w.registry.rows.append({"tenantId": "t_co_c3", "countryCode": "SA", "cohort": "canary",
                             "siteClass": "production"})
-    w.mover.pins["tenant-c3"] = "0.2.0"
+    w.mover.pins["t_co_c3"] = "0.2.0"
     w.at(2.5)
-    assert w.advance(sid)["moved"] == ["tenant-c3"]
+    assert w.advance(sid)["moved"] == ["t_co_c3"]
     w.at(4.5)
-    assert w.advance(sid)["schedule"]["rosters"]["canary"]["tenants"] == ["tenant-c1", "tenant-c2", "tenant-c3"]
+    assert w.advance(sid)["schedule"]["rosters"]["canary"]["tenants"] == ["t_co_c1", "t_co_c2", "t_co_c3"]
 
 
 def test_late_joiner_not_recorded_when_its_audit_fails():
     w, sid = _running()
     w.at(1.5)
     w.advance(sid)
-    w.registry.rows.append({"tenantId": "tenant-c3", "countryCode": "SA", "cohort": "canary",
+    w.registry.rows.append({"tenantId": "t_co_c3", "countryCode": "SA", "cohort": "canary",
                             "siteClass": "production"})
     w.at(4.5)
     w.audit.fail = True
     assert refused(w.advance, sid) == "PU-030"
-    assert "tenant-c3" not in w.store.schedules[sid]["lateJoiners"]
+    assert "t_co_c3" not in w.store.schedules[sid]["lateJoiners"]
 
 
 # --- item 18: never move a tenant down --------------------------------------------------------------------------
 def test_tenant_already_above_the_target_holds_as_tenant_ahead_without_calling_the_mover():
     w, sid = _running()
-    w.mover.pins["tenant-c1"] = "0.4.0"
+    w.mover.pins["t_co_c1"] = "0.4.0"
     w.at(1.5)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "tenant_ahead"
-    assert not any(c["tenantId"] == "tenant-c1" for c in w.mover.calls)
-    assert w.mover.pins["tenant-c1"] == "0.4.0"
+    assert not any(c["tenantId"] == "t_co_c1" for c in w.mover.calls)
+    assert w.mover.pins["t_co_c1"] == "0.4.0"
     e = w.audit.entries[s["auditIds"][-1]]
-    assert e["reasonCode"] == "tenant_ahead" and e["tenantId"] == "tenant-c1"
+    assert e["reasonCode"] == "tenant_ahead" and e["tenantId"] == "t_co_c1"
 
 
 def test_create_refuses_a_target_below_a_tenants_pin_in_the_market():
     w = World()
-    w.mover.pins["tenant-g2"] = "0.3.0"
+    w.mover.pins["t_co_g2"] = "0.3.0"
     assert refused(w.create, version="0.2.0") == "PU-021"
     assert w.audit.entries == {} and w.store.schedules == {}
     assert w.create(version="0.3.0")["schedule"]["state"] == "scheduled"  # equal is fine
@@ -136,23 +136,23 @@ def test_create_refuses_a_target_below_a_tenants_pin_in_the_market():
 
 def test_create_pin_read_error_fails_closed():
     w = World()
-    w.mover.pins["tenant-g1"] = "not-a-version"
+    w.mover.pins["t_co_g1"] = "not-a-version"
     assert refused(w.create) == "PU-031"
     w2 = World()
-    w2.registry.lie = {"tenant-c1": {"countryCode": "AE"}}
+    w2.registry.lie = {"t_co_c1": {"countryCode": "AE"}}
     assert refused(w2.create) == "PU-031"
 
 
 def test_fake_mover_refuses_a_lower_target_like_the_real_one():
     w = World()
-    w.mover.pins["tenant-c1"] = "0.3.0"
-    r = w.mover.check_upgrade("pinmove:x", tenant_id="tenant-c1", country="SA", target_version="0.2.0",
+    w.mover.pins["t_co_c1"] = "0.3.0"
+    r = w.mover.check_upgrade("pinmove:x", tenant_id="t_co_c1", country="SA", target_version="0.2.0",
                               content_digest="d", publish_id="p", schedule_ref="s", actor={}, approval={})
-    assert r["status"] == "refused" and w.mover.pins["tenant-c1"] == "0.3.0"
+    assert r["status"] == "refused" and w.mover.pins["t_co_c1"] == "0.3.0"
 
 
 def test_service_advance_unaffected_by_step_up_port():
     w, sid = _running()
     w.stepups.boom = True
     w.at(1.5)
-    assert w.advance(sid, actor=SVC)["moved"] == ["tenant-c1", "tenant-c2"]
+    assert w.advance(sid, actor=SVC)["moved"] == ["t_co_c1", "t_co_c2"]

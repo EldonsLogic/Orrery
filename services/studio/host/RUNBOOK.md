@@ -470,7 +470,7 @@ Then C1, C2 and one walk through the pages.
 - **Traffic: never more than 200,000 MB (195 GiB) a month.** The server counts in the kernel what its front door sends to visitors and what it passes on for the container, keeps the number across a restart, and stops at the cap. That is inside the part that Google gives free, as long as nothing else on the company's account uses the Standard tier; Google's own number may be a little higher. At half of it Eldon's phone gets a message. Shortly before the end the site closes with one sentence, "This demo is closed for now", and the phone gets another. Signing in to the server works all the time. The month begins at 9:00 UTC on the 1st, a little after Google's, and then the site opens by itself.
   - The number: `cat /var/lib/demo/sent` (month and bytes, a minute old at most).
   - To open earlier, on Eldon's word: `demo-watch open`. It starts the count again, so from then on traffic can cost money.
-  - One visitor's address gets 2,000 MB in 24 hours, so nobody uses up the month alone. A whole day of ten judges behind one address needs less than a tenth of that.
+  - One visitor's address gets 2,000 MB in 24 hours, so nobody uses up the month alone. In the try, ten whole visits from one address took 4 MB, and the files of the sign-in page for ten browsers that had none of them 12 MB.
   - It leaves at 100 Mbit/s at most. So a server that dies without warning forgets less than 1 GB of the count.
 - **A program of somebody else inside the container** changes none of this. It has no way out but the two names, all it sends counts into the same 200,000 MB, and it cannot reach the server's rights at Google.
 - **More or bigger machines by mistake:** the quotas of A2.

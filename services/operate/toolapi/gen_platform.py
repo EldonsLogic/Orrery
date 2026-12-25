@@ -80,7 +80,7 @@ class PlatformTools:
                      {"ar": "تشغيل تقرير", "en": "Run a report"},
                      "Run a saved report by id. `period` is one calendar month (YYYY-MM). `as_of` is a day (YYYY-MM-DD) for "
                      "balances; left out, it is the last day of that month, or today. Code computes every figure. With the "
-                     "figures always tell the person what `counting` says: the time they cover and the rule they follow.",
+                     "figures name the time they cover and the rule they follow as `counting` says it; the person reads it too.",
                      "report.run",
                      {"version": 2, "requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})
             metrics: dict[str, set] = {}

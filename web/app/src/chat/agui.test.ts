@@ -113,6 +113,19 @@ describe('AguiMapper', () => {
     });
     for (const r of results) expect(r).toEqual({ type: 'tool_result', callId: 'c', outcome: 'error' });
   });
+  it('passes on what the service says about a tool result, in both languages, and drops anything else', () => {
+    const said = { ar: 'اختر شهرًا واحدًا.', en: 'Choose one month.' };
+    const answer = (body: unknown) => {
+      const m = new AguiMapper(RUN);
+      m.map(started);
+      m.map({ type: 'TOOL_CALL_START', toolCallId: 'c', toolCallName: 'report.run' });
+      return m.map({ type: 'TOOL_CALL_RESULT', toolCallId: 'c', messageId: 'r', content: JSON.stringify(body) }).events[0];
+    };
+    expect(answer({ status: 'error', code: 'invalid_arguments', said })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'error', said });
+    expect(answer({ status: 'ok', said, result: { rows: [1] } })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'ok', said });
+    for (const bad of [null, 'text', [], {}, { en: 'x' }, { ar: '', en: 'x' }, { ar: 1, en: 'x' }, { ar: 'x', en: 'x'.repeat(2001) }])
+      expect(answer({ status: 'ok', said: bad })).toEqual({ type: 'tool_result', callId: 'c', outcome: 'ok' });
+  });
   it('shows a RUN_ERROR through our code only, never its message', () => {
     const e = run([started, { type: 'RUN_ERROR', message: 'Traceback in module', code: 'rate_limited' }]);
     expect(e[1]).toEqual({ type: 'run_error', code: 'rate_limited' });

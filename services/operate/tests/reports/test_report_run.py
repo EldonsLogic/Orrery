@@ -45,7 +45,15 @@ OWNERS = report("owners_only", "sales.revenue", readers=("owner",))
 
 
 def role(rid, scope=None, **more):
-    return {"id": rid, "scope": scope or {"type": "company"}, **more}
+    return {"id": rid, "scope": scope or {"type": "company"}, "permissions": [], **more}
+
+
+INVOICE = {"id": "sales_invoice", "fields": [{"id": "customer"}, {"id": "total"}]}
+
+
+def sees(**more):
+    """What a role may do with invoices; `hiddenFields` keeps a field from it."""
+    return [{"entity": "sales_invoice", "actions": ["read"], **more}]
 
 
 def doc(seq, at, total="100.00", kind="invoice", **over):
@@ -60,7 +68,7 @@ EVENTS = [doc(1, "2026-10-15T10:00:00Z", "40.00"), doc(2, "2026-11-02T10:00:00Z"
 class World:
     def __init__(self, reports=(MONTHLY, BALANCE, MIXED, OWNERS), roles=None, events=EVENTS, now=NOW, zone="Asia/Riyadh"):
         self.bp = {"roles": list(roles or [role("owner"), role("accountant"), role("sales_rep", {"type": "own_records"})]),
-                   "reports": copy.deepcopy(list(reports))}
+                   "entities": [copy.deepcopy(INVOICE)], "reports": copy.deepcopy(list(reports))}
         self.profile, self.events, self.now = {"currency": "SAR", "timezone": zone}, list(events), now
         self.loads, self.asked = 0, []
         self.registry = default_registry()
@@ -221,11 +229,57 @@ NARROW = [{"type": "branch", "values": ["riyadh"]}, {"type": "warehouse", "value
 @pytest.mark.parametrize("rid", ["monthly_sales", "owners_only", "no_such_report"])
 def test_a_role_limited_to_a_part_of_the_company_gets_one_answer_whatever_it_asks_for(scope, rid):
     """The figures cover the whole company. The answer is the same for a report that exists and for one that does not."""
-    w = World(roles=[role("owner"), {"id": "accountant", "scope": scope}])
+    w = World(roles=[role("owner"), {**role("accountant"), "scope": scope}])
     refused("RPT-011", w.run, rid, ("accountant",), period="2026-11")
     assert w.loads == 0
-    words = ENTRIES["report_needs_whole_company"]["messages"]
-    assert "part of the company" in words["en"] and "this report" not in words["en"].lower()
+
+
+HIDING = {"a field of the role": (role("accountant", permissions=sees(hiddenFields=["total"])), {}),
+          "a field only others see": (role("accountant", permissions=sees()), {"visibleToRoles": ["owner"]})}
+
+
+@pytest.mark.parametrize("rid", ["monthly_sales", "owners_only", "open_money", "no_such_report"])
+@pytest.mark.parametrize("how", HIDING)
+def test_a_role_with_a_hidden_field_gets_no_figure_whoever_stands_in_front(how, rid):
+    """Nothing says which fields a figure is counted from, so one hidden field stops every figure (ADR-0153 item 7).
+    The run asks this itself: no host has to put a check in front of it."""
+    hiding, field = HIDING[how]
+    w = World(roles=[role("owner", permissions=sees()), hiding])
+    w.bp["entities"][0]["fields"][1].update(field)
+    refused("RPT-011", w.run, rid, ("accountant",), period="2026-11")
+    assert w.loads == 0 and w.values(period="2026-11") == ["100.01", 1]
+
+
+def test_a_hidden_field_in_the_rows_of_a_record_counts_too():
+    """The rows are a record type of their own; the role's rights name only the invoice."""
+    w = World(roles=[role("owner", permissions=sees()), role("accountant", permissions=sees())])
+    w.bp["entities"][0]["relations"] = [{"id": "lines", "target": "invoice_line", "kind": "child_table"}]
+    line = {"id": "invoice_line", "kind": "child", "fields": [{"id": "cost"}]}
+    w.bp["entities"].append(line)
+    assert w.values(roles=("accountant",), period="2026-11") == ["100.01", 1]
+    line["fields"][0]["visibleToRoles"] = ["owner"]
+    refused("RPT-011", w.run, roles=("accountant",), period="2026-11")
+    assert w.values(period="2026-11") == ["100.01", 1]
+
+
+@pytest.mark.parametrize("more", [{}, {"canUseChatActions": False}, {"scope": {"type": "own_records"}}])
+def test_what_one_role_hides_stays_hidden_from_the_person_with_two(more):
+    w = World(roles=[role("owner"), role("clerk", permissions=sees(hiddenFields=["total"]), **more)])
+    refused("RPT-011", w.run, roles=("owner", "clerk"), period="2026-11")
+    assert w.values(period="2026-11") == ["100.01", 1]
+
+
+@pytest.mark.parametrize("permissions", [None, "all", [None], [{"entity": "gone", "actions": ["read"]}]])
+def test_rights_that_cannot_be_read_give_no_figure(permissions):
+    w = World(roles=[role("owner", permissions=permissions)])
+    refused("RPT-007", w.run, period="2026-11")
+
+
+def test_the_sentence_for_such_a_role_tells_nothing_more():
+    words = ENTRIES["report_not_for_role"]["messages"]
+    assert words["en"].count(".") == 1 and "ask the owner" in words["en"] and "المالك" in words["ar"]
+    for hint in ("hidden", "field", "part", "branch", "company", "this report", "مخفي", "حقل", "جزء", "فرع", "الشركة", "هذا التقرير"):
+        assert hint not in words["en"].lower() and hint not in words["ar"], hint
 
 
 def test_a_second_role_does_not_widen_a_narrow_reader():
@@ -410,11 +464,25 @@ def test_through_the_chat_every_figure_and_the_rule_reach_the_model_whole():
 
 @pytest.mark.parametrize("roles,args,entry", [
     (("owner",), {"report_id": "monthly_sales", "period": "2027-01"}, "report_period_not_valid"),
-    (("accountant",), {"report_id": "monthly_sales", "period": "2026-11"}, "report_needs_whole_company"),
+    (("accountant",), {"report_id": "monthly_sales", "period": "2026-11"}, "report_not_for_role"),
 ])
 def test_through_the_chat_a_refusal_names_its_sentence_in_both_languages(roles, args, entry):
     w = World(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]})])
     _, ends = _chat(w, args, roles)
     e = ENTRIES[entry]
     assert (ends[0]["code"], ends[0]["message_key"]) == (e["class"], f"errors.domain.{entry}")
-    assert e["messages"]["en"] and e["messages"]["ar"] and e["params"] == {}
+    assert ends[0]["said"] == e["messages"] and set(e["messages"]) == {"ar", "en"}
+
+
+def test_through_the_chat_code_tells_the_person_what_a_figure_covers():
+    """Whatever the model writes: the text comes from the run itself, beside the model's answer."""
+    w = World()
+    _, ends = _chat(w, {"report_id": "monthly_sales", "period": "2026-11"})
+    assert ends == [{"call_id": ends[0]["call_id"], "status": "ok", "said": w.run(period="2026-11")["counting"]}]
+
+
+def test_the_port_says_whether_the_one_behind_it_can_park_a_write():
+    class Inner:
+        supports_propose = True
+    assert ReportToolPort(World().saved, Inner()).supports_propose is True
+    assert ReportToolPort(World().saved).supports_propose is False

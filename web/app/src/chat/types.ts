@@ -12,6 +12,9 @@ export const RISKS = ['R0', 'R1', 'R2', 'R3', 'R4'] as const;
 export type RiskClass = (typeof RISKS)[number];
 export type ToolOutcome = 'ok' | 'denied' | 'error' | 'pending_approval';
 
+/** What the service's code tells the person beside an answer: why a figure was refused, or which time it covers. Plain text. */
+export type Said = { ar: string; en: string };
+
 /** One field change. `field` (a Blueprint field id, or `state`) lets the screen show the label and values in the reader's language; `label` is the fallback. */
 export type ChangeLine = { field?: string; label: string; before: string; after: string };
 /** A record an answer was drawn from (WEB-029). Shown as a chip that opens the record; the record screen re-checks access. */
@@ -25,7 +28,7 @@ export type ChatEvent =
   | { type: 'text_end'; messageId: string }
   | { type: 'sources'; messageId: string; records: ReadonlyArray<SourceRef> }
   | { type: 'tool_call'; callId: string; tool: string; risk: RiskClass }
-  | { type: 'tool_result'; callId: string; outcome: ToolOutcome }
+  | { type: 'tool_result'; callId: string; outcome: ToolOutcome; said?: Said }
   | { type: 'confirm_required'; confirmId: string; tool: string; risk: RiskClass; target?: string; changes: ReadonlyArray<ChangeLine>; record?: SourceRef }
   | { type: 'approval_pending'; approvalId: string; tool: string; risk: RiskClass; record?: SourceRef }
   | { type: 'abstain'; clarifyKey: string }
@@ -46,7 +49,8 @@ export interface ChatPort {
 }
 
 export type ChatRole = 'user' | 'assistant' | 'system';
-export type ChatMessage = { id: string; role: ChatRole; text: string; streaming: boolean; sources?: ReadonlyArray<SourceRef> };
+/** `said` (a system line): shown in the reader's language in place of `text`. */
+export type ChatMessage = { id: string; role: ChatRole; text: string; streaming: boolean; sources?: ReadonlyArray<SourceRef>; said?: Said };
 export type ActivityStep = { callId: string; tool: string; risk: RiskClass; outcome: ToolOutcome | 'running' };
 export type PendingConfirm = { confirmId: string; tool: string; risk: RiskClass; target?: string; changes: ReadonlyArray<ChangeLine>; record?: SourceRef };
 export type PendingApproval = { approvalId: string; tool: string; risk: RiskClass; record?: SourceRef };

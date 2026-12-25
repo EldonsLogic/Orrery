@@ -455,6 +455,7 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         msg["providerTimeRejected"] = rejected   # no raw value and no time presented as the provider's
     elif channel != "sms":
         msg["providerTimestampRaw"] = ev["raw"]
+    msg = _earlier_record(reg, tenant, msg) or msg
     require_schema(msg)            # validated before the dedup claim, so a refused body is never marked seen
     if rejected:                   # still alerted and audited like the drop it replaces (rule 27, 0.2.0)
         conn.alert("bad_timestamp", messageId=msg["messageId"], kept="opt_out")
@@ -477,6 +478,15 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
     except BaseException:
         conn.durable.release_inbound(dkey)   # nothing was honoured: let the provider's retry run it again
         raise
+
+
+def _earlier_record(reg, tenant, new):
+    """rule 49: the record an earlier delivery of the same message left (it failed, or a STOP is repeated), so one
+    message has one record and one messageId. Same event, thread and words: an SMS provider may use an event id again."""
+    return next((m for (t, _), m in reg.inbound.items() if t == tenant
+                 and m["webhook"]["dedupKey"] == new["webhook"]["dedupKey"]
+                 and m["conversationId"] == new["conversationId"]
+                 and m["content"]["contentHash"] == new["content"]["contentHash"]), None)
 
 
 def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now):

@@ -24,6 +24,49 @@ def sms(w, text, mid="sms.1", sender=SMS_NUMBER):
     return w.post_sms({"accountId": "SMSTEST0001", "events": [{"type": "message", "id": mid, "from": sender, "text": text}]})
 
 
+# --- M1: one message is one record, and the deletion names it --------------------------------------------------------
+@pytest.mark.parametrize("step", ["is_withdrawn", "message.received", "revoke_from_stop"])
+def test_v030_after_a_failure_and_a_repeat_the_deletion_names_the_message_that_was_handed_on(w, monkeypatch, step):
+    if step == "is_withdrawn":
+        fail_once(monkeypatch, w.conn.durable, step)
+    elif step == "revoke_from_stop":
+        fail_once(monkeypatch, w.conn.ledger, step)
+    else:
+        fail_once(monkeypatch, w.conn, "audit", lambda event, *_: event == step)
+    words = "STOP" if step == "revoke_from_stop" else "words"
+    broken = post(w, item(text=words))
+    assert broken.http == 500 and broken.objects == []
+    handed_on = post(w, item(text=words)).objects[0]["messageId"]
+    assert [m["messageId"] for m in stored(w)] == [handed_on]
+    assert withdraw(w).objects[0]["messageId"] == handed_on and "text" not in stored(w)[0]["content"]
+
+
+def test_v030_a_whatsapp_message_has_one_record_after_a_failure_and_a_repeat_too(w, monkeypatch):
+    fail_once(monkeypatch, w.conn, "audit", lambda event, *_: event == "message.received")
+    message = w.wa_body([w.wa_text("hi", mid="wamid.R1")])
+    assert w.post_meta(message).http == 500
+    assert [m["messageId"] for m in w.post_meta(message).objects] == [m["messageId"] for m in stored(w, "wamid.R1")]
+
+
+def test_v030_only_the_same_message_of_the_same_person_takes_up_a_record(w):
+    """An SMS provider may give an old event id to a new message once the repeat list is emptied."""
+    first = sms(w, "one").objects[0]
+    others = []
+    for words, sender in (("two", SMS_NUMBER), ("one", "+966500000077")):
+        w.conn.durable.purge_dedup("2100-01-01T00:00:00Z")
+        others.append(sms(w, words, sender=sender).objects[0])
+    assert len({m["messageId"] for m in [first, *others]}) == 3 and first["content"]["text"] == "one"
+
+
+def test_v030_a_record_of_another_tenant_is_never_taken_up(w):
+    """The event's key names one account of one tenant already; this holds even if another tenant's record carries it."""
+    ours = post(w, item(text="STOP")).objects[0]
+    theirs = copy.deepcopy({**ours, "tenantId": OTHER, "messageId": "msg_theirs"})
+    w.conn.registry.inbound = {(OTHER, "msg_theirs"): theirs}
+    w.conn.durable.purge_dedup("2100-01-01T00:00:00Z")
+    assert post(w, item(text="STOP")).objects[0]["tenantId"] == T and (T, "msg_theirs") not in w.conn.registry.inbound
+
+
 # --- M3: no real account while the kept hash can be guessed ----------------------------------------------------------
 def test_v030_no_real_instagram_account_before_its_open_points_are_closed(w, monkeypatch):
     token = os.urandom(16)

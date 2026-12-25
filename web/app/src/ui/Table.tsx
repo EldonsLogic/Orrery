@@ -48,13 +48,18 @@ export function Table<Row extends Record<string, unknown>>(props: TableProps<Row
   return <TableView {...props} edges={edges} scrollerRef={scroller} />;
 }
 
+// What in a row answers a click itself. The box around the table has a tabindex too, so a match counts inside the row only.
+const OWN_CLICK = 'a, button, input, select, textarea, label, summary, [role="button"], [role="checkbox"], [role="menuitem"], [contenteditable], [tabindex]';
+
 // A held column is a box of its own, so a row link stretched over the row stops at its edge. This passes a click on the
 // rest of the row on to the link marked `data-row-link`. Links, controls, modified clicks and selections keep their own.
 function followRowLink(e: MouseEvent<HTMLElement>) {
   const hit = e.target as Element;
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  if (hit.closest('a, button, input, select, textarea, label') || window.getSelection()?.toString()) return;
-  hit.closest('tbody tr')?.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
+  const row = hit.closest('tbody tr');
+  const own = hit.closest(OWN_CLICK);
+  if (!row || (own && row.contains(own)) || window.getSelection()?.toString()) return;
+  row.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
 }
 
 // The browser leaves a focused link where it is while part of it shows. By keyboard it is brought fully into sight; a
@@ -76,6 +81,8 @@ export function TableView<Row extends Record<string, unknown>>({
   className,
 }: TableProps<Row> & { edges: TableEdges; scrollerRef?: Ref<HTMLDivElement> }) {
   const captionId = useId();
+  // A box that stops scrolling (a turned phone, a wider window) keeps its tab stop while it holds the focus itself.
+  const [focused, setFocused] = useState(false);
   const sizes = Object.entries({ '--table-pin': edges.pin, '--table-bar-block': edges.barBlock, '--table-bar-inline': edges.barInline }).filter(([, px]) => px);
   const cell = (row: Row, c: TableColumn<Row>): ReactNode =>
     c.render ? c.render(row) : (row[c.key] as ReactNode);
@@ -88,8 +95,15 @@ export function TableView<Row extends Record<string, unknown>>({
         className={styles.wrap}
         data-pinned={edges.pin ? 'true' : undefined}
         onClick={edges.pin ? followRowLink : undefined}
-        onFocus={revealFocused}
-        {...(edges.scrolls ? { role: 'region', 'aria-labelledby': captionId, tabIndex: 0 } : {})}
+        onFocus={(e) => {
+          if (e.target === e.currentTarget) setFocused(true);
+          revealFocused(e);
+        }}
+        onBlur={(e) => {
+          // A switch of window blurs the box while it stays the focused element: it keeps the stop.
+          if (e.target === e.currentTarget && e.currentTarget.ownerDocument.activeElement !== e.currentTarget) setFocused(false);
+        }}
+        {...(edges.scrolls || focused ? { role: 'region', 'aria-labelledby': captionId, tabIndex: 0 } : {})}
       >
         <table className={styles.table}>
           {captionHidden ? (

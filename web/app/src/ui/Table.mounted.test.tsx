@@ -115,4 +115,53 @@ describe('a mounted table', () => {
     act(() => link.focus());
     expect(moved).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
   });
+
+  it('leaves every kind of control alone, and still opens from plain cells inside the tab stop', () => {
+    const { box, total } = mount();
+    scrollTo(box, 2);
+    const cell = total.closest('td')!;
+    for (const html of [
+      '<details><summary>s</summary></details>', '<span role="button">b</span>', '<span role="checkbox">c</span>',
+      '<span role="menuitem">m</span>', '<div contenteditable="true">e</div>', '<span tabindex="-1">t</span>',
+    ]) {
+      const holder = cell.appendChild(document.createElement('div'));
+      holder.innerHTML = html;
+      const inner = holder.firstElementChild!;
+      click(inner.firstElementChild ?? inner);
+      expect(opened, html).not.toHaveBeenCalled();
+    }
+    // The box around the table has a tabindex of its own, which is not a control in the row.
+    expect(box.getAttribute('tabindex')).toBe('0');
+    click(total);
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the tab stop while the box has the focus and the table stops scrolling, then drops it', () => {
+    const { box } = mount();
+    act(() => box.focus());
+    wide = 300;
+    scrollTo(box, 0);
+    expect(box.getAttribute('tabindex')).toBe('0');
+    expect(box.getAttribute('role')).toBe('region');
+    act(() => box.blur());
+    expect(box.hasAttribute('tabindex')).toBe(false);
+    expect(box.hasAttribute('role')).toBe(false);
+  });
+
+  it('keeps the tab stop when only the window loses the focus', () => {
+    const { box } = mount();
+    act(() => box.focus());
+    wide = 300;
+    scrollTo(box, 0);
+    // A switch to another window reports a blur while the box stays the focused element.
+    act(() => void box.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(box.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('adds no tab stop for focus on something inside a table that fits', () => {
+    wide = 300;
+    const { box, link } = mount();
+    act(() => link.focus());
+    expect(box.hasAttribute('tabindex')).toBe(false);
+  });
 });

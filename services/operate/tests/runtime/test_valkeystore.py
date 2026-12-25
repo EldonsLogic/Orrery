@@ -46,13 +46,16 @@ def one(k=None, limit=9, window_s=60.0):
 
 
 # ---- without a server ------------------------------------------------------------------------------------------
+GOOD = b"*4\r\n:1\r\n:0\r\n:1\r\n:0\r\n"  # one window: recorded, a memory of 0 s, one hit, no wait
+
+
 class Stub(socketserver.ThreadingTCPServer):
-    """Accepts, says "+OK" to the sign-in when `polite`, and then never answers."""
+    """Accepts, says "+OK" to the sign-in when `polite`, and then `answer` to each question: at first nothing at all."""
     daemon_threads = allow_reuse_address = True
 
-    def __init__(self, polite=True, context=None):
+    def __init__(self, polite=True, context=None, answer=b""):
         self.polite, self.context, self.got, self.open, self.most = polite, context, b"", {}, {}
-        self.lock = threading.Lock()
+        self.answer, self.connections, self.lock = answer, 0, threading.Lock()
         super().__init__(("127.0.0.1", 0), self.Handler)
         threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True).start()
 
@@ -62,6 +65,8 @@ class Stub(socketserver.ThreadingTCPServer):
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
             s, sock, tenant = self.server, self.request, None
+            with s.lock:
+                s.connections += 1
             if s.context:
                 sock = s.context.wrap_socket(sock, server_side=True)
             try:
@@ -74,6 +79,7 @@ class Stub(socketserver.ThreadingTCPServer):
                         with s.lock:
                             s.open[tenant] = s.open.get(tenant, 0) + 1
                             s.most[tenant] = max(s.most.get(tenant, 0), s.open[tenant])
+                        sock.sendall(s.answer)
             finally:
                 if tenant:
                     with s.lock:
@@ -111,6 +117,24 @@ def test_a_server_that_never_answers_is_given_up_in_time(stub, polite):
     store, start = ValkeyCounterStore(settings(stub(polite=polite).server_address[1])), time.monotonic()
     assert fault(store.take, one(), "a", (), WAIT) == "timeout"
     assert WAIT - 0.05 <= time.monotonic() - start < WAIT + 0.5 and store._idle == []
+
+
+def test_half_an_answer_holds_no_call_for_the_time_the_check_may_take(stub):
+    server = stub(answer=GOOD)
+    store = ValkeyCounterStore(settings(server.server_address[1]))
+    store.check()  # opens a connection on which each step may take five seconds
+    server.answer = GOOD[:3]
+    start = time.monotonic()
+    assert fault(store.take, one(), "a", (), WAIT) == "timeout"
+    assert time.monotonic() - start < 2 * WAIT + 0.5
+
+
+def test_a_connection_serves_every_call_that_may_take_at_least_as_long(stub):
+    server = stub(answer=GOOD)
+    store = ValkeyCounterStore(settings(server.server_address[1]))
+    for hit, timeout_s in (("a", WAIT), ("b", WAIT), ("c", 4 * WAIT)):
+        store.take(one(), hit, (), timeout_s)
+    assert server.connections == 1
 
 
 def test_nobody_there():
@@ -305,7 +329,9 @@ def test_a_hit_sent_again_keeps_its_first_time(server):
 
 def test_the_time_limit_is_that_of_the_call_not_of_the_open_connection(server):
     store = server.store()
-    store.check()  # opened with 5 seconds
+    store.take(one(), "x", (), WAIT)
+    server.admin.client_pause(700, all=True)
+    assert store.take(one(), "y", (), 5.0).recorded  # longer than the connection was opened for
     server.admin.client_pause(1500, all=True)
     start = time.monotonic()
     assert fault(store.take, one(), "a", (), WAIT) == "timeout" and time.monotonic() - start < 1.0

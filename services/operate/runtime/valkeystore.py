@@ -190,14 +190,16 @@ class ValkeyCounterStore:
 
     def _connection(self, timeout_s):
         """An open connection of this process, or a new one. Each step of a new one (connect, TLS, sign in) has the
-        time limit for itself: it stays the limit of this connection, so it must not be what one call had left."""
+        time limit for itself: it stays the limit of this connection, so it must not be what one call had left. A call
+        takes no connection with a longer limit than its own: half an answer would hold it that long."""
         while True:
             try:
                 conn = self._idle.pop()
             except IndexError:
                 break
             try:
-                if conn.pid == os.getpid() and not conn.can_read(0):  # something to read: closed, or out of step
+                if (conn.pid == os.getpid() and conn.socket_timeout <= timeout_s
+                        and not conn.can_read(0)):  # something to read: closed, or out of step
                     return conn
             except Exception:
                 pass

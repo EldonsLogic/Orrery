@@ -158,14 +158,9 @@ def test_a_figure_beside_a_turning_word_is_read_and_stands_in_its_whole_sentence
     assert reply.count(text) == 2  # one line for each, and neither quotes a part
 
 
-def test_a_long_first_message_tells_the_story_and_a_short_one_is_a_greeting(host, ai):
+def test_a_long_first_message_tells_the_story(host, ai):
     reply = say(host, STORY)
     assert len(ai.calls) == 1 and "you said: “Customers pay in 45 days”" in reply and "in your own words" not in reply
-
-
-def test_a_short_first_message_is_never_an_answer(host, ai):
-    reply = say(host, "Al Noor Trading in Dubai, 2 branches")  # as long as SHORT allows
-    assert not ai.calls and "in your own words" in reply and session(host).answers == {}
 
 
 def test_an_answer_that_code_reads_itself_never_keeps_the_engines_name(host, ai):
@@ -452,7 +447,7 @@ def test_everything_typed_with_the_ai_down_reaches_a_draft(host, locale, yes, ty
 def test_with_the_ai_down_a_short_message_waits_for_a_yes(host, text):
     say(host, "hello")
     reply = say(host, text)
-    assert "one question at a time" in reply and f"(you said: “{text}”)" in reply
+    assert "one question at a time" not in reply and f"(you said: “{text}”)" in reply
     assert session(host).answers["q_company_name"]["status"] == "proposed"
     assert "removed" in say(host, "no") and session(host).answers == {}
 

@@ -96,7 +96,7 @@ def test_while_the_ai_is_down_the_question_comes_back_too(talking, lang):
     s = at(talking, DISCOUNT)
     for _ in range(5):
         reply = say(talking, "7,5", locale=lang)
-        assert apphost.LABELS[lang]["ai_down"] in reply and FORM[lang].format(number="7,5") in reply
+        assert apphost.LABELS[lang]["retry"] in reply and FORM[lang].format(number="7,5") in reply
         assert s.current == DISCOUNT and DISCOUNT not in s.answers
 
 

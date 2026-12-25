@@ -38,6 +38,10 @@ _UNREGISTERED = re.compile(r"(?:no )?(?:were |(?:(?:we|i|it|the company|our comp
 _ABOUT_VAT = re.compile(r"\bv ?a ?t\b|\btrn\b|\btax(?:es|ed|able)?\b|\bzatca\b|regist|ضريب|لقيمه المضافه|[منت]سجي?ل|سجلنا")
 
 
+def _short(text: str) -> bool:
+    return 0 < len(_norm(text).split()) <= SHORT
+
+
 def about_vat(text: str) -> bool:
     """A statement that names VAT, tax, ZATCA or a registration."""
     return not asks(text) and bool(_ABOUT_VAT.search(_plain_words(text)))
@@ -218,6 +222,7 @@ class _Quotes:
 class Talk:
     def __init__(self, interviewer, port):
         self.iv, self.port = interviewer, port
+        self.unheard = False  # there was no AI to read the latest message
 
     @staticmethod
     def open(s) -> list:
@@ -237,7 +242,7 @@ class Talk:
 
     def reply(self, s, text: str, words: dict, lang: str) -> list:
         """Handle one owner message; the lines to say before the summary or the next question."""
-        waiting = self.open(s)
+        waiting, self.unheard = self.open(s), False
         if waiting and (answer := plain_yes_no(text)) is not None:
             self._settle(s, answer)
             return [words["saved" if answer else "removed"]]
@@ -275,13 +280,12 @@ class Talk:
             r.dropped += 1
         kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang, _currency(s)))
                 for q in map(self.iv.catalog.get, r.kept)]
+        self.unheard = r.failed
         if r.failed:
             lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
             # a number that code read is waiting for a yes: then the message is not also an answer
-            if q and not waiting and not self.open(s) and not r.suspicious and 0 < len(_norm(text).split()) <= SHORT:
-                # a company name may open like a question ("May I Foods"): there only a question mark makes it one
-                question = question_mark(text) if q.id == "q_company_name" else asks(text)
-                lines += [words[again(q)]] if is_unknown(text) or question else self._answer(s, text, words, sure=False)
+            if q and not waiting and not self.open(s) and not r.suspicious and _short(text):  # and it is not called a longer one
+                lines = kept + self.by_code(s, text, words)
             return lines + ([words["say_no"]] if self.open(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
                                         ("hidden_number", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
@@ -291,6 +295,13 @@ class Talk:
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
             self.iv.advance(s)
         return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
+
+    def by_code(self, s, text: str, words: dict) -> list:
+        """What code alone reads in a short message as the answer to the question on the screen. It waits for the owner's yes."""
+        q = self.iv.catalog.get(s.current)
+        # a company name may open like a question ("May I Foods"): there only a question mark makes it one
+        question = question_mark(text) if q.id == "q_company_name" else asks(text)
+        return [words[again(q)]] if is_unknown(text) or question else self._answer(s, text, words, sure=False)
 
     def without_number(self, s, q, text: str, words: dict) -> list:
         """The owner has no such number. Its question is left open, with a flag for a person. "Not registered" also answers

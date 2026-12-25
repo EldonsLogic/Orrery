@@ -66,7 +66,7 @@ def test_with_the_ai_it_reads_the_message_and_the_owner_checks_it(host, ai, type
 def test_with_the_ai_down_it_is_asked_again_too(host, typed):  # noqa: F811
     s = at(host, "q_vat_registered")
     reply = say(host, typed)
-    assert W["en"]["ai_down"] in reply and REGISTERED["en"] in reply and "q_vat_registered" not in s.answers
+    assert (W["en"]["ai_down"] in reply) is (typed == STORE) and REGISTERED["en"] in reply and "q_vat_registered" not in s.answers
 
 
 # ---- "No, we are a store ..., registered for VAT" after a No

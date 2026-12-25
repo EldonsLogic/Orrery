@@ -63,8 +63,8 @@ systemctl enable --now demo-firewall.service demo-watch.timer
 # The front door. Without a certificate only its first part, which lets the certificate be made.
 DNS=$(sed -n 's/^nameserver \([0-9.]*\)$/\1/p' /etc/resolv.conf | head -1)
 [ -n "$DNS" ] || stop "/etc/resolv.conf names no name server"
-sed "s/__HOST__/$HOST/g; s/__DNS__/$DNS/" nginx.conf > /etc/nginx/demo.conf.new
-sure=yes; [ -s "/etc/letsencrypt/live/$HOST/fullchain.pem" ] || { sure=no; sed -i '/^  # From here on/,$d; $a }' /etc/nginx/demo.conf.new; }
+sure=yes; [ -s "/etc/letsencrypt/live/$HOST/fullchain.pem" ] || sure=no
+{ if [ $sure = yes ]; then cat nginx.conf; else sed '/^  # From here on/,$d' nginx.conf; echo "}"; fi; } | sed "s/__HOST__/$HOST/g; s/__DNS__/$DNS/" > /etc/nginx/demo.conf.new
 nginx -t -c /etc/nginx/demo.conf.new
 if cmp -s /etc/nginx/demo.conf.new /etc/nginx/nginx.conf; then rm /etc/nginx/demo.conf.new; else
   mv /etc/nginx/demo.conf.new /etc/nginx/nginx.conf

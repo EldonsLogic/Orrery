@@ -57,3 +57,10 @@ def test_no_finding_repeats_a_registration_number(country, field, wrong):
     digits = "".join(c for c in json.dumps(wrong) if c.isdigit())
     assert any(f"/company/{field}: " in s for s in said)
     assert not any(digits in s for s in said), said
+
+
+@pytest.mark.parametrize("company_value", [[FIFTEEN], FIFTEEN, [{"vatNumber": NINE}]])
+def test_a_company_that_is_no_object_is_not_repeated_either(company_value):
+    said = [str(e) for e in validate({**load_example(), "company": company_value}, full_ctx()).errors]
+    assert any("/company: " in s for s in said)
+    assert not any(NINE in s or FIFTEEN in s for s in said), said

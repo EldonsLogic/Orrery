@@ -58,7 +58,8 @@ REGISTRATION_NUMBERS = {("company", "vatNumber"), ("company", "crNumber")}
 
 
 def _message(e: Any) -> str:
-    if tuple(e.absolute_path)[:2] in REGISTRATION_NUMBERS:
+    path = tuple(e.absolute_path)
+    if path[:2] in REGISTRATION_NUMBERS or (path == ("company",) and e.validator == "type"):
         return f"does not fit the contract ({e.validator}: {json.dumps(e.validator_value)})"
     return e.message
 

@@ -10,14 +10,14 @@ from build_state import (BuildStateError, BuildStateMachine, Principal, SignOffL
 from simulator import review, signoff
 
 T = h.TENANT
-BP = "bp-demo"
+BP, OTHER_BP = "bp-demo", "bp-second"
 KEYS = {"k1": b"k" * 32, "k2": b"m" * 32}
 UTC = dt.timezone.utc
 T0 = dt.datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
 
 
-def content(**extra):
-    return {"meta": {"id": BP, "revision": 3, "buildState": "draft"}, "company": {"name": "Demo"}, **extra}
+def content(bp=BP, **extra):
+    return {"meta": {"id": bp, "revision": 3, "buildState": "draft"}, "company": {"name": "Demo"}, **extra}
 
 
 def P(subject, kind, realm, roles, tenant=None, step_up=True):
@@ -47,8 +47,8 @@ class Identity:
 
 
 class Blueprints:
-    def __init__(self):
-        self.d = {(T, BP): content()}
+    def __init__(self, bp=BP):
+        self.d = {(T, bp): content(bp)}
 
     def load(self, t, bp):
         return copy.deepcopy(self.d[(t, bp)])
@@ -60,8 +60,8 @@ def qdigest(c):
 
 class Reviews:
     """Mimics PLT-013 `verify_evidence` output."""
-    def __init__(self):
-        self.approved = None
+    def __init__(self, bp=BP):
+        self.approved, self.bp = None, bp
         self.item, self.seq, self.head, self.by = "item-1", 7, "head-seal-1", "u-reviewer-x"
         self.hold, self.patch, self.raises, self.override = False, {}, False, None
         self.newest_override, self.newest_item, self.newest_patch = None, None, {}
@@ -88,7 +88,7 @@ class Reviews:
         if self.override is not None:
             return self.override
         ev = {"gate": "team_reviewed", "consumer": "BPL-020", "evidenceOnly": True, "tenantId": t, "itemId": item,
-              "kind": "blueprint_draft", "subjectRef": BP, "revision": 1, "contentDigest": self.approved or "0" * 64,
+              "kind": "blueprint_draft", "subjectRef": self.bp, "revision": 1, "contentDigest": self.approved or "0" * 64,
               "seq": self.seq, "headSeal": self.head, "hold": self.hold, "state": "approved", "stale": qdigest(c) != self.approved,
               "eligible": self.approved is not None and qdigest(c) == self.approved and not self.hold,
               "approvedBy": self.by, "decidedAt": 1, "checklist": {}}
@@ -139,15 +139,19 @@ class ToolSets:
     """Mimics the `tool_sets` port (OPR-021): one release per kind and content; `patch` and `refusal` script an answer."""
     def __init__(self):
         self.calls, self.refusal, self.items, self.patch, self.raises, self.override = [], None, [], {}, False, None
+        self.during = None   # what somebody else does while the tool set is made or checked
 
     def _answer(self, op, t, kind, plan):
         self.calls.append((op, t, kind, plan["meta"]["id"]))
+        during, self.during = self.during, None
+        if during:
+            during()
         if self.raises:
             raise RuntimeError("down")
         if self.override is not None:
             return self.override[0]
         tag = f"{t}|{kind}|{json.dumps(plan, sort_keys=True)}"
-        release = {"revision": plan["meta"]["revision"], "blueprintHash": sha("b" + tag), "artifactHash": sha("a" + tag), "setDigest": sha("s" + tag)}
+        release = {"revision": plan["meta"]["revision"], "blueprintHash": sha("b" + tag), "artifactHash": sha("a" + tag), "inputsHash": sha("i" + tag), "setDigest": sha("s" + tag)}
         return {"tenantId": t, "blueprintId": plan["meta"]["id"], "kind": kind, "refusal": self.refusal, "items": self.items,
                 "release": None if self.refusal else release, **self.patch}
 
@@ -196,8 +200,10 @@ class Clock:
 
 
 class World:
-    def __init__(self, roles=("owner",), keys=KEYS):
-        self.idn, self.bps, self.rev, self.sims, self.engine, self.clock = Identity(), Blueprints(), Reviews(), Sims(), Engine(), Clock()
+    def __init__(self, roles=("owner",), keys=KEYS, beside=None):
+        """`beside`: a World of the same company; this one is its second plan, in the same sealed log."""
+        self.bp = BP if beside is None else OTHER_BP
+        self.idn, self.bps, self.rev, self.sims, self.engine, self.clock = Identity(), Blueprints(self.bp), Reviews(self.bp), Sims(), Engine(), Clock()
         self.oa, self.tools = OwnerApprovals(), ToolSets()
         self.ledger = SignOffLedger(keys, "k1")
         self.errors = []
@@ -205,26 +211,28 @@ class World:
         self.m = BuildStateMachine(identity=self.idn, blueprints=self.bps, validator=lambda c: list(self.errors), reviews=self.rev,
                                    simulations=self.sims, signoffs=self.ledger, engine=self.engine, clock=self.clock,
                                    owner_approvals=self.oa, tool_sets=self.tools, integrity_keys=keys, key_id="k1", required_signoff_roles=roles, audit=self.audit.append)
-        self.report = copy.deepcopy(h.run(blueprint_id=BP, blueprint_digest=content_digest(content()))[0])
+        if beside is not None:
+            self.m._log = beside.m._log
+        self.report = copy.deepcopy(h.run(blueprint_id=self.bp, blueprint_digest=content_digest(content(self.bp)))[0])
         self.sims.put(self.report)
         self.sim_id = self.report["simulationId"]
 
     # ---- drivers
     def args(self, **kw):
-        return {"tenant_id": T, "blueprint_id": BP, **kw}
+        return {"tenant_id": T, "blueprint_id": self.bp, **kw}
 
     def set_content(self, revision=None, **extra):
-        c = content(**extra)
+        c = content(self.bp, **extra)
         if revision:
             c["meta"]["revision"] = revision
-        self.bps.d[(T, BP)] = c
+        self.bps.d[(T, self.bp)] = c
 
     def new_report(self, revision, tag="r"):
         """A report for another Blueprint revision (a different simulation, so a different digest)."""
         import re
         r = copy.deepcopy(self.report)
         r["blueprintRevision"] = revision
-        r["blueprintDigest"] = content_digest(self.bps.d[(T, BP)])
+        r["blueprintDigest"] = content_digest(self.bps.d[(T, self.bp)])
         r["simulationId"] = hashlib.sha256(f"{tag}{revision}".encode()).hexdigest()
         self.sims.put(r)
         return r
@@ -234,13 +242,13 @@ class World:
 
     def approve(self, who="owner", **over):
         self.oa.by = self.idn.table[who].subject
-        c = self.bps.d.get((T, BP))
+        c = self.bps.d.get((T, self.bp))
         kw = dict(confirmations=["summary", "quote", "gaps"], expected_digest=content_digest(c) if c else "0" * 64, quote_digest=QD)
         kw.update(over)
         return self.m.approve_owner(who, **self.args(**kw))
 
     def review(self, who="rev"):
-        self.rev.approve(self.bps.d[(T, BP)])
+        self.rev.approve(self.bps.d[(T, self.bp)])
         return self.m.pass_team_review(who, **self.args(pinned_seq=self.rev.seq, pinned_head=self.rev.head))
 
     def sandbox(self, who="runner"):
@@ -273,7 +281,7 @@ class World:
         return self
 
     def status(self):
-        return self.m.status(T, BP)
+        return self.m.status(T, self.bp)
 
     def state(self):
         return self.status()["state"]

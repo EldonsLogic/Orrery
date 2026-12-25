@@ -1,7 +1,7 @@
 """The `tool_sets` port's answer: what the machine accepts and seals (OPR-021; ADR-0116 items 6 to 8, Proposed).
 
-A release names one checked plan revision by digest: `{revision, blueprintHash, artifactHash, setDigest}`. The machine
-seals it in `apply_started`, before anything is applied. So the record that says which tool set is live lies in a log that
+A release names one checked plan revision by digest: `{revision, blueprintHash, artifactHash, inputsHash, setDigest}`
+(`inputsHash`: the registry and the manifests the tools were made with). The machine seals it in `apply_started`, before anything is applied. So the record that says which tool set is live lies in a log that
 whoever can write the store of tool sets cannot write (ADR-0116 item 5)."""
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .canon import ident
 from .errors import BuildStateError
 
 REFUSALS = {"assistant_tools": "BS-019", "assistant_instructions": "BS-020", "tools": "BS-021", "stored": "BS-022"}
-_HASHES = ("blueprintHash", "artifactHash", "setDigest")
+_HASHES = ("blueprintHash", "artifactHash", "inputsHash", "setDigest")
 _HASH = re.compile(r"sha256:[0-9a-f]{64}")
 _ANSWER = {"tenantId", "blueprintId", "kind", "refusal", "items", "release"}
 _MAX_ITEMS = 32  # a Blueprint holds at most 32 assistants

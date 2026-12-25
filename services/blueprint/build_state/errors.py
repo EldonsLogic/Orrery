@@ -12,6 +12,7 @@ CODES = {
     "BS-018": "an item is not covered or not checked, so it cannot go live",
     "BS-019": "an assistant holds a tool, role or limit it may not have", "BS-020": "an assistant's instructions are missing or not checked",
     "BS-021": "the plan's tool set could not be made or checked", "BS-022": "the stored tool set is not the one that was checked",
+    "BS-023": "another plan of the tenant is live or its go-live is not settled",
 }
 
 

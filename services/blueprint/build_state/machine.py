@@ -45,6 +45,9 @@ How it stays honest (the PLT-013 and BPL-019 lessons, applied):
 - No apply without a checked and signed tool set (release.py): the sandbox build and the go-live publish it through the
   `tool_sets` port after every approval was read again, and seal its release in `apply_started`; an apply that is sent
   again checks the stored set against that sealed release first. `live_release` reads it back from the log.
+- Making the tool set takes time, so every check runs once more inside the write that starts the apply (`_ready`): a hold,
+  a rejection or other content that came meanwhile stops it.
+- One live plan per tenant: a go-live is refused (BS-023) while another plan is live or its go-live is not settled.
 """
 from __future__ import annotations
 
@@ -388,7 +391,7 @@ class BuildStateMachine:
             raise BuildStateError("BS-004")
         return self._fold(t, bp, recs)
 
-    def _write(self, b, t, bp, p, role, at, typ, data, strict=True):
+    def _write(self, b, t, bp, p, role, at, typ, data, strict=True, last=None):
         body = {"type": typ, "at": at, "actor": {"subject": p.subject, "kind": p.kind, "realm": p.realm, "role": role}, "data": data}
 
         def check(existing):
@@ -397,6 +400,8 @@ class BuildStateMachine:
             if strict and seen != ((b.head_seq, b.head_seal) if b else (0, "")):
                 raise BuildStateError("BS-005", "concurrent")
             self._step(cur, body, t, bp)  # the same rules as a read-time fold
+            if last is not None:
+                last()   # what must hold at this moment; nobody else writes to the log meanwhile
         self._log.append(t, bp, body, check)
         return self._load(t, bp)
 
@@ -668,17 +673,9 @@ class BuildStateMachine:
         def go():
             t, bp = _tenant(tenant_id), ident(blueprint_id, "blueprint")
             p, role = self._actor(claims, t, (RUNNER, REVIEWER), gate=False)
-            at, b = self._now(), self._load(t, bp)
+            b = self._load(t, bp)
             self._need(b, "team_reviewed")
-            content, dg, rev = self._content(t, bp)
-            self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"])
-            release = ask(self._tools, t, bp, "sandbox", content, rev)
-            n = b.attempts.get("sandbox", 0) + 1
-            self._write(b, t, bp, p, role, at, "apply_started", {"kind": "sandbox", "key": idempotency_key(t, bp, "sandbox", dg, n),
-                                                                 "digest": dg, "attempt": n, "simulationId": None, "reportDigest": None,
-                                                                 "release": release})
-            self._apply(t, bp, "sandbox", p, role, dg)
-            return self.status(t, bp)
+            return self._start(t, bp, b, p, role, "sandbox")
         return self._run("build_sandbox", tenant_id, blueprint_id, claims, go)
 
     def confirm_simulated(self, claims, *, tenant_id, blueprint_id, simulation_id):
@@ -725,18 +722,33 @@ class BuildStateMachine:
         def go():
             t, bp = _tenant(tenant_id), ident(blueprint_id, "blueprint")
             p, role = self._actor(claims, t, (OWNER,), gate=True)
-            at, b = self._now(), self._load(t, bp)
-            content, dg, rev = self._content(t, bp)
-            self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=True)
-            sim, rd = self._live_checks(t, bp, b, dg, rev)
-            release = ask(self._tools, t, bp, "live", content, rev)
-            n = b.attempts.get("live", 0) + 1
-            self._write(b, t, bp, p, role, at, "apply_started", {"kind": "live", "key": idempotency_key(t, bp, "live", dg, n), "digest": dg,
-                                                                 "attempt": n, "simulationId": sim["simulationId"], "reportDigest": rd,
-                                                                 "release": release})
-            self._apply(t, bp, "live", p, role, dg)
-            return self.status(t, bp)
+            return self._start(t, bp, self._load(t, bp), p, role, "live")
         return self._run("go_live", tenant_id, blueprint_id, claims, go)
+
+    def _start(self, t, bp, b, p, role, kind):
+        """Check, publish the tool set, check again inside the write that starts the apply, then apply. The time of the
+        record is taken after publishing: the lease (`reconcile_apply`) belongs to the apply alone."""
+        content, dg, rev, seen = self._ready(t, bp, b, kind)
+        release = ask(self._tools, t, bp, kind, content, rev)
+        n = b.attempts.get(kind, 0) + 1
+        self._write(b, t, bp, p, role, self._now(), "apply_started",
+                    {"kind": kind, "key": idempotency_key(t, bp, kind, dg, n), "digest": dg, "attempt": n, **seen, "release": release},
+                    last=lambda: self._ready(t, bp, b, kind))
+        self._apply(t, bp, kind, p, role, dg)
+        return self.status(t, bp)
+
+    def _ready(self, t, bp, b, kind):
+        """Everything an apply of `kind` needs besides the actor and the tool set, re-derived now."""
+        content, dg, rev = self._content(t, bp)
+        self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=kind == "live")
+        if kind != "live":
+            return content, dg, rev, {"simulationId": None, "reportDigest": None}
+        sim, rd = self._live_checks(t, bp, b, dg, rev)
+        for other in self._log.streams(t):   # a tool call works with the one live plan (`live_release`), so there is never a second
+            o = self._load(t, other) if other != bp else None
+            if o and (o.state == "live" or (o.pending or o.recovery or {}).get("kind") == "live"):
+                raise BuildStateError("BS-023", "other_plan")
+        return content, dg, rev, {"simulationId": sim["simulationId"], "reportDigest": rd}
 
     def _live_checks(self, t, bp, b, dg, rev):
         """Everything go-live needs besides the actor: the cutover, the report (bound to this content) and its sign-off
@@ -788,11 +800,11 @@ class BuildStateMachine:
             except Exception:
                 out = "unknown"
             if out != "confirmed" and b.pending:
-                content, dg, rev = self._content(t, bp)       # every go-live check again, then the same key
-                self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=cur["kind"] == "live")
-                if cur["kind"] == "live":
-                    self._live_checks(t, bp, b, dg, rev)
+                content, dg, rev, _ = self._ready(t, bp, b, cur["kind"])       # every check again, then the same key
                 sealed = ask(self._tools, t, bp, cur["kind"], content, rev, cur["release"])
+                self._ready(t, bp, b, cur["kind"])                             # and once more: the check of the set takes time
+                if self._load(t, bp).pending != cur:
+                    raise BuildStateError("BS-005", "concurrent")              # settled by somebody else meanwhile
                 try:
                     out = self._norm(self._engine.apply(t, cur["kind"], cur["key"], dg, sealed["artifactHash"]))
                 except Exception:

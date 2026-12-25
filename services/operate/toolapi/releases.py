@@ -2,10 +2,10 @@
 
 A release is one checked plan revision of one tenant: the Blueprint, its compiled artifact, the registry and manifests its
 tools were made with, and the signed tool set (`signing.py`). Nothing in the store is trusted. `Releases.open` needs the
-pin `{revision, blueprintHash, artifactHash, setDigest}` that the build state machine sealed in its own log, and gives
-nothing unless all parts match it and the signature is one of a trusted key, for this tenant, revision and set. A changed
-or missing part, another key, tenant or revision, no trusted key and a store or key service that is down all raise
-`PlanRefused("stored")`. Asked before every use; nothing is kept."""
+pin `{revision, blueprintHash, artifactHash, inputsHash, setDigest}` that the build state machine sealed in its own log,
+and gives nothing unless all parts match it, the artifact passes its own check and the signature is one of a trusted key,
+for this tenant, revision and set. A changed or missing part, another key, tenant or revision, no trusted key and a store
+or key service that is down all raise `PlanRefused("stored")`. Asked before every use; nothing is kept."""
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +21,7 @@ for _p in (str(_BLUEPRINT), str(_BLUEPRINT / "diff")):
         sys.path.append(_p)  # last: that folder has a `metrics` package too, and this service's own must win
 
 from bpdiff.model import blueprint_hash  # type: ignore  # noqa: E402
-from compiler.artifact import content_hash  # type: ignore  # noqa: E402
+from compiler.artifact import check as check_artifact, content_hash  # type: ignore  # noqa: E402
 
 from .result import canonical  # noqa: E402
 from .signing import load_signed_set  # noqa: E402
@@ -42,10 +42,16 @@ def codes_of(issues) -> list:
     return sorted({f"{i.code} {getattr(i, 'path', None) or getattr(i, 'pointer', '')}".strip() for i in issues})
 
 
+def _inputs_hash(release: dict) -> str:
+    """Of the registry and the manifests: the signed set records only what they say about risk classes."""
+    text = canonical({"registry": release["registry"], "manifests": release["manifests"]})
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def pin_of(release: dict) -> dict:
     header = release["toolSet"]["header"]
     return {"revision": header["blueprintRevision"], "blueprintHash": blueprint_hash(release["blueprint"]),
-            "artifactHash": content_hash(release["artifact"]), "setDigest": header["setDigest"]}
+            "artifactHash": content_hash(release["artifact"]), "inputsHash": _inputs_hash(release), "setDigest": header["setDigest"]}
 
 
 class ReleaseStore:
@@ -118,8 +124,11 @@ class Releases:
             raise PlanRefused("stored", ["parts"])
         if blueprint_hash(release["blueprint"]) != pin["blueprintHash"]:
             raise PlanRefused("stored", ["blueprint"])
-        if content_hash(release["artifact"]) != pin["artifactHash"]:
+        # `content_hash` leaves out the artifact's own id and hash; the check compares those two with it
+        if check_artifact(release["artifact"]) or content_hash(release["artifact"]) != pin["artifactHash"]:
             raise PlanRefused("stored", ["artifact"])
+        if _inputs_hash(release) != pin["inputsHash"]:
+            raise PlanRefused("stored", ["inputs"])
         _, issues = load_signed_set(release["toolSet"], self._verifier, tenant_id=tenant_id, blueprint_revision=pin["revision"],
                                     expected_digest=pin["setDigest"], trusted_keys=self._trusted, registry=release["registry"],
                                     manifests=release["manifests"], compiled=release["artifact"])

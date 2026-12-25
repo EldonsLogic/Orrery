@@ -24,10 +24,12 @@ Engine: `apply(tenant_id, kind, idempotency_key, content_digest, artifact_hash) 
 compiled artifact whose `integrity.contentHash` is `artifact_hash` (the one the tool set was checked with) or answers "failed".
 Tool sets (OPR-021): `publish(tenant_id, kind, content)` and `verify(tenant_id, kind, content, release) -> dict` with
 exactly the keys tenantId, blueprintId, kind (echoes), refusal (None, or "assistant_tools", "assistant_instructions",
-"tools", "stored"), items (the ids of the assistants meant) and release ({revision, blueprintHash, artifactHash, setDigest},
+"tools", "stored"), items (the ids of the assistants meant) and release ({revision, blueprintHash, artifactHash, inputsHash, setDigest},
 None on a refusal); `services/operate/toolapi/publish.py` is that port. `publish` compiles the plan, makes its tools,
 validates with them and with the instruction catalogue, refuses on BP-AST-014 and BP-AST-015 as on every error (Q-157,
 Q-162), signs the set and stores it. `verify` reads the stored set back against the sealed release and validates again.
+Blueprints, Reviews, Simulations and Owner approvals are asked again inside the log write that starts an apply: they answer
+without writing to that log and without waiting for anybody who does.
 Owner approvals: `verify(tenant_id, blueprint_id, content_digest, quote_digest, subject) -> dict` with exactly the keys tenantId,
 blueprintId, contentDigest, quoteDigest (echoes), approvedBy (`subject` when that owner's sealed approval covers this
 digest and quote, else None), blocked (a rejection, request for changes or hold), quoteCurrent (the quote is still the

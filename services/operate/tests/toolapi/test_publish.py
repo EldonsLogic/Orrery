@@ -292,6 +292,11 @@ def _tool(release):
     _role(release)
 
 
+def _sealed_again(release):
+    release["artifact"]["components"][0].update(version="9.9.9")
+    seal(release["artifact"])                                         # whole in itself, but not the one in the pin
+
+
 def _tool_and_hash(release):
     release["toolSet"]["set"]["contentHash"] = hash_tools(_role(release))
 
@@ -304,7 +309,15 @@ CHANGES = {
     "the revision": (lambda r: r["toolSet"]["header"].update(blueprintRevision=2), "TAPI-SIG-004"),
     "the plan": (lambda r: r["blueprint"]["locations"][0].update(id="elsewhere"), "blueprint"),
     "the artifact": (lambda r: r["artifact"]["components"][0].update(version="9.9.9"), "artifact"),
-    "the registry": (lambda r: r.update(registry={"source": "attacker", "entity_classes": {"customer": "ledger"}}), "TAPI-REGISTRY-003"),
+    "the artifact, sealed again": (_sealed_again, "artifact"),
+    "the artifact's id": (lambda r: r["artifact"].update(artifactId="art_" + "0" * 32), "artifact"),
+    "the artifact's own hash": (lambda r: r["artifact"]["integrity"].update(contentHash="sha256:" + "0" * 64), "artifact"),
+    "the artifact's shape": (lambda r: r["artifact"].pop("integrity"), "unreadable"),
+    "the registry": (lambda r: r.update(registry={"source": "attacker", "entity_classes": {"customer": "ledger"}}), "inputs"),
+    "a manifest": (lambda r: r["manifests"][0].update(description="changed"), "inputs"),
+    "a manifest less": (lambda r: r["manifests"].pop(), "inputs"),
+    "a manifest twice": (lambda r: r["manifests"].append(r["manifests"][0]), "inputs"),
+    "the order of the manifests": (lambda r: r["manifests"].reverse(), "inputs"),
     "a part more": (lambda r: r.update(note="x"), "parts"),
     "a part less": (lambda r: r.pop("manifests"), "parts"),
     "every part": (lambda r: r.clear(), "parts"),

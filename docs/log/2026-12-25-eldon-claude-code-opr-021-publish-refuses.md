@@ -18,13 +18,24 @@ A plan's tool set is made, checked, signed and stored before the sandbox build a
 - `services/blueprint/tests/build_state` 309 passed; `test_publish.py` and `test_signed_set.py` 82 passed; `evals/tests/test_e2e_rehearsal.py` 24 passed; the full suites on GitHub are green at `c9ca23c1a`.
 - 53 guards taken out in a copy, one at a time: every one turned a test red.
 - The first push failed on GitHub: mistakes in the new tests, one missing exemption for a method that only reads, and the compiler finding below.
-- One `Releases.live` call takes about 31 ms on the trading fixture.
 - The compiler refuses every plan with an assistant (`CMP-ART-001 /assistants`), which no row said. A test pins it; the rule is item 4 on the row. The tests of assistants against the tool set use a stand-in compile.
 
+## Round 1 of the security review (head `f67a440c1`, by Claude Sonnet 5.6: 2 Medium, 3 Low), all closed
+- One live plan per company: a go-live is refused with BS-023 while another plan is live or its go-live is pending or in recovery, before a set is made and again inside the write. The sealed log now works one write at a time per company, so of two go-lives at the same moment one wins.
+- Every check runs once more inside the write that starts the apply, and before an apply is sent again; an apply that somebody else settled meanwhile is not sent again.
+- The lease of an apply starts after publishing.
+- The stored artifact passes its own check, and the pin covers the registry and the manifests (`inputsHash`).
+- The row names the host wiring (5) and the missing way to sign the set of a live company again, with a recommendation (6).
+- Red first: 41 of 42 new machine tests and 8 store cases failed on the old code; the one that passed pins the normal path (a new revision after a roll-back goes live). Then 355, 89, 232 (owner approval) and 24 (rehearsal) passed.
+- 22 guards of this round taken out in a copy: 21 turned a test red; the last one, the comparison of the artifact with the pin, got its own case (an artifact changed and sealed again), which now turns red.
+- The artifact's own check on every load costs time: one `Releases.live` call takes about 103 ms on the trading fixture, about 31 ms before.
+- No company can be in the state with two live plans: no host builds or goes live yet, and the log lives in memory.
+
 ## Decisions
+- A second live plan has its own sentence (BS-023) in place of the general BS-005, so a person reads what is in the way.
 - Started from main, not stacked on #1011: nothing here depends on the new tool set format, and the only file shared with #1011 and #1037 is `docs/PLAN.md`, on another row.
 - The live revision and set digest come from the machine's sealed log, so whoever writes the store of tool sets cannot say which set is live.
 - The Arabic sentences are not read by a native speaker yet.
 
 ## Next step
-OPR-021 stays open for the four items on its row; the first and the third wait for #1011, the fourth needs the partner's adapter.
+OPR-021 stays open for the six items on its row; the first and the third wait for #1011, the fourth and part of the fifth need the partner's adapter, the sixth comes before the first go-live.

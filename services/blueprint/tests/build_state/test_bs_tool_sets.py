@@ -52,7 +52,8 @@ def test_a_machine_without_the_port_builds_nothing(kind):
     assert m._tools is None                                          # a host that wires no port gets the refusal
 
 
-GOOD = {"revision": 3, "blueprintHash": "sha256:" + "a" * 64, "artifactHash": "sha256:" + "b" * 64, "setDigest": "sha256:" + "c" * 64}
+GOOD = {"revision": 3, "blueprintHash": "sha256:" + "a" * 64, "artifactHash": "sha256:" + "b" * 64, "inputsHash": "sha256:" + "d" * 64,
+        "setDigest": "sha256:" + "c" * 64}
 
 
 @pytest.mark.parametrize("answer", [
@@ -61,6 +62,7 @@ GOOD = {"revision": 3, "blueprintHash": "sha256:" + "a" * 64, "artifactHash": "s
     {"release": {}}, {"release": {**GOOD, "revision": 2}}, {"release": {**GOOD, "revision": 3.0}}, {"release": {**GOOD, "revision": True}},
     {"release": {**GOOD, "setDigest": None}}, {"release": {**GOOD, "setDigest": "sha256:" + "C" * 64}},
     {"release": {**GOOD, "artifactHash": "b" * 64}}, {"release": {**GOOD, "blueprintHash": GOOD["blueprintHash"] + "\n"}},
+    {"release": {**GOOD, "inputsHash": ""}}, {"release": {k: v for k, v in GOOD.items() if k != "inputsHash"}},
     {"release": {**GOOD, "more": 1}}, {"refusal": "unknown word", "release": None}, {"refusal": ["tools"], "release": None}])
 def test_an_answer_the_machine_cannot_read_is_a_refusal(answer):
     w, go = ready("sandbox")

@@ -21,12 +21,12 @@ Seven parts of Seshna may not be used for real customers and real data until a p
 
 **What "none" means.** The test holds back the rest instead: until the first three parts have their check on record, every switch on this page must stay off, and nothing else may be marked "certified".
 
-**To switch something on**, each person named in "Who must check it" gives a result, and so does the security expert for the first three parts. A result says who checked, when, what and which version, and that it passed. It counts only for the versions it names. Both founders add their yes. Then this page names the result.
+**To switch something on**, each person named in "Who must check it" gives a result, and so does the security expert for the first three parts. A result says who checked what, when and in which version, and that it passed. It counts only for the versions it names. Both founders add their yes. Then this page names the result.
 
 **The test can be got round**
-- By an administrator who merges past it, or by someone who changes the automatic steps that run it.
+- By an administrator who merges past it, or someone who changes the steps that run it.
 - By code written to go round a switch.
-- By a false line. Nothing proves a line that says a founder read something or said yes, or that an outside check was good.
+- By a false line. Nothing proves that a founder read something or said yes, or that an outside check was good.
 
 **What an approval on GitHub proves: little.** GitHub does not ask for one before a merge. An old approval stays after an edit. Our AI agents work under both founders' accounts. So it proves neither that a person looked, nor that the last version was seen.
 
@@ -36,6 +36,6 @@ Seven parts of Seshna may not be used for real customers and real data until a p
 - A change made after a check when the version number stays the same.
 - Another text of ours that says less than the rule. ADR-0164 holds.
 
-**Changing this page, the test, its second run or ADR-0164** needs the own read of both founders, with name and date. For a result or another step that runs the test, one founder is enough.
+**Changing this page, the test, its second run or ADR-0164** needs the own read of both founders, with name, date and what each of them has read. For a result or another step that runs the test, one is enough.
 
 **Back to the old rule,** where a founder reads every risky change line by line: either founder's own word is enough. It counts once it stands, word for word with the time, as a comment on pull request #1095. Both sides look there before each risky merge.

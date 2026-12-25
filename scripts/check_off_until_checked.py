@@ -15,8 +15,10 @@ In plain words, this check turns red when:
      because the locks do not hold on a test machine; or product code sets a server variable under a name that is not
      written out, or loads code from a tests folder, because this check could not see what that does;
   7. ADR-0164, the list, this file, its tests, a file that could switch them off, a result or a workflow that runs this
-     check changed, and no session log added by the same change has the line  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text <12 characters>)
-     The 12 characters stand for the exact text that was read (this check prints them), so a later edit needs a new read.
+     check changed, and no session log added by the same change has the line
+     Founder read: <eldon|partner> (<what, such as: the page>, <where>, <YYYY-MM-DD>, text <12 characters>)
+     It says in its brackets what that founder has read, and nothing more. The 12 characters stand for the exact text of
+     all guarded files at that moment (this check prints them), so a later edit needs a new read.
      One line is not enough for the core of the rule (the list, this file, its tests, ADR-0164, off-until-checked.yml):
      that takes the lines of both founders. While ADR-0164 is not Accepted on main, every change takes both lines and
      the Accepted record.
@@ -95,9 +97,13 @@ FIELDS = ("Part", "Checked by", "Role", "Date", "What was checked", "Commit", "R
 INSIDERS = r"\b(eldon|eldonslogic|sam|sayegh9?|partner|founders?|internal|our|staff|seshna|orrery)\b"
 MODELS = r"claude|opus|sonnet|haiku|fable|gpt|codex|gemini|antigravity|\bai\b|\bagent\b|\bmodel\b"
 UNDECIDED = re.compile(r"[<>]|\b(open|pending|tbd|todo|none|unknown|not|yet|nobody|never|later)\b", re.I)
-READ_LINE = re.compile(r"(?:- )?Founder read: (eldon|partner) \((.+)\)\s*")
+READ_LINE = re.compile(r"(?:- )?Founder read: (eldon|partner) \((the [^,()]+), (.+)\)\s*")
 YES_LINE = re.compile(r"(?:- )?Founder yes: (eldon|partner) \((.+)\)\s*")
 DAY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+# The founders' own words in the record: `open`, or words in quotes with the place, the day, the time and a link.
+_WORDS = (r'(?:open|"[^"\n]{1,400}" \((?:chat|comment), \d{4}-\d{2}-\d{2}(?:, (?:about )?\d{2}:\d{2}Z)?'
+          r'(?:, \[PR #\d+\]\(https://github\.com/EldonsLogic/Orrery/pull/\d+#(?:issuecomment|pullrequestreview)-\d+\))?\))')
+ANSWERS = re.compile(rf"Eldon's answer: {_WORDS}\. The partner's answer: {_WORDS}\.")
 
 
 class Unreadable(Exception):
@@ -570,13 +576,13 @@ def guarded(tree):
     return out
 
 
-def fingerprint(tree):
-    """12 characters for the exact text of all guarded files. Left out are the lines of the record that are filled in after
-    both founders have read: Status and Approved by at its top, and their answers. `guard` still sees a change of them."""
+def fingerprint(tree, first=False):
+    """12 characters for the exact text of all guarded files. At the start, while main has no Accepted record, a mark takes
+    the place of the Status line and of the founders' words, in their one form: they come in after both have read."""
     texts = guarded(tree)
-    if RULE in texts:
-        top, _, rest = re.sub(r"(?m)^- Eldon's answer: .*$", "", tree.text(RULE)).partition("\n## ")
-        texts[RULE] = hashlib.sha256((re.sub(r"(?m)^(Status|Approved by):.*$", "", top) + rest).encode("utf-8")).hexdigest()
+    if first and RULE in texts:
+        text = re.sub(r"(?m)^Status: (?:Accepted|Proposed\..*)$", "Status: <>", tree.text(RULE), count=1)
+        texts[RULE] = hashlib.sha256(ANSWERS.sub("<>", text).encode("utf-8")).hexdigest()
     return hashlib.sha256(json.dumps(sorted(texts.items())).encode("utf-8")).hexdigest()[:12]
 
 
@@ -592,12 +598,13 @@ def guard(base, head):
     changed = sorted(p for p in {*before, *after} if before.get(p) != after.get(p))
     if not changed:
         return []
-    want, old, have, first = fingerprint(head), False, set(), not accepted(base)
+    first = not accepted(base)
+    want, old, have = fingerprint(head, first), False, set()
     for path in sorted(p for p in head.files if p.startswith("docs/log/") and p not in base.files):
         text = re.sub(r"```.*?(```|\Z)|~~~.*?(~~~|\Z)|<!--.*?(-->|\Z)", "", head.text(path), flags=re.S)
         for m in filter(None, map(READ_LINE.fullmatch, text.splitlines())):
-            mark = re.search(r", text ([0-9a-f]{12})$", m[2])
-            if mark and where_and_when(m[2][:mark.start()]):
+            mark = re.search(r", text ([0-9a-f]{12})$", m[3])
+            if mark and where_and_when(m[3][:mark.start()]) and not UNDECIDED.search(m[2]):
                 if mark[1] == want:
                     have.add(m[1])
                 old = old or mark[1] != want
@@ -606,10 +613,12 @@ def guard(base, head):
     why = "ADR-0164 is not Accepted on main yet" if first else "This is the core of the rule"
     bad = []
     if missing if both else not have:
-        bad.append(f"{', '.join(changed)} changed: a founder has to read {LIST} and the change (ADR-0164 point 6). "
+        bad.append(f"{', '.join(changed)} changed: that needs a founder's own read (ADR-0164 point 6). "
                    + (f"{why}, so both founders have to; missing: {', '.join(missing)}. " if both else "")
                    + ("A read is on record, but for an earlier text. " if old else "")
-                   + f"Only after that read, the session log gets the line:  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text {want})")
+                   + "Only after that read, the session log gets the line:  "
+                   f"Founder read: <eldon|partner> (<what, such as: the page>, <where>, <YYYY-MM-DD>, text {want})  "
+                   "It says in its brackets what that founder has read, and nothing more.")
     if first and not accepted(head):
         bad.append(f"{RULE} does not say 'Status: Accepted': the rule starts when both founders have accepted it and it is on main")
     return bad

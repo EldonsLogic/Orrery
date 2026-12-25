@@ -53,6 +53,11 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Lo
 - M1: a change to the core of the rule takes the read lines of both founders, also after the start: ADR-0164 (now guarded), the list, the check, its tests, `off-until-checked.yml`. The text code leaves out what the last push fills in. RULES 10 and AGENTS.md are not guarded, because the same lines hold other rules that change; ADR-0164 and the page say so.
 - Lows: the way back counts once the word stands as a comment on PR #1095; `-eCHANGE_ENGINE_ENV=test` and a line with "test" before "production" turn the check red; a `conftest.py` or pytest setting that could switch the check's tests off is guarded.
 
+## Ninth round, after the last look at 7a1282f0
+Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, two Low, both closed before the founders read. Same author model. New tests first, seen red on the old behaviour.
+- L1: the text code leaves out the Status line and the founders' answers only until ADR-0164 is Accepted on `main`, and only in one fixed form. After that it covers the whole record.
+- L2: a read line says in its brackets what that founder has read, such as "the page", and nothing more. A line without it does not count.
+
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102
 - docs/security/off-until-checked.md: the list

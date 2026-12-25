@@ -602,19 +602,19 @@ def test_every_run_ignores_modules_that_lie_beside_the_check():
 LOG = "docs/log/2026-12-25-eldon-x.md"
 
 
-def change(root, path, log=None):
+def change(root, path, log=None, first=False):
     base = git(root, "rev-parse", "HEAD")
     with (root / path).open("a", encoding="utf-8") as f:
         f.write("\n")
     if log is not None:
         commit(root)
         (root / "docs/log").mkdir(parents=True, exist_ok=True)
-        (root / LOG).write_text(log.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"))), encoding="utf-8")
+        (root / LOG).write_text(log.replace("PRINT", c.fingerprint(c.Tree(root, "HEAD"), first)), encoding="utf-8")
     commit(root)
     return guard(root, base)
 
 
-READ = "# Log\n\nFounder read: eldon (chat with the coordinator, 2026-12-25, text PRINT)\n"
+READ = "# Log\n\nFounder read: eldon (the page, chat with the coordinator, 2026-12-25, text PRINT)\n"
 
 
 @pytest.mark.parametrize("path", [c.LIST, c.SCRIPT, SELF, f"{c.RECORDS}/outside-check-tax-1.md", FLOW, MAIN_GUARD, c.CI])
@@ -695,13 +695,17 @@ def test_another_change_needs_no_read(root):
     assert change(root, "scripts/lanes.json") == []
 
 
-@pytest.mark.parametrize("log", [READ, READ.replace("eldon (", "partner ("), READ.replace("Founder", "- Founder")])
+@pytest.mark.parametrize("log", [READ, READ.replace("eldon (", "partner ("), READ.replace("Founder", "- Founder"),
+                                 READ.replace("the page, ", "the page and the check line by line, ")])
 def test_a_change_with_a_founders_read_passes(root, log):
     assert change(root, MAIN_GUARD, log) == []
 
 
 @pytest.mark.parametrize("log", [
     "# Log\n\nFounder read: <eldon|partner> (where and when, text PRINT)\n",
+    READ.replace("the page, ", ""),
+    READ.replace("the page, ", "the page is not read yet, "),
+    READ.replace("the page, ", "<what>, "),
     READ.replace("eldon (", "claude ("),
     READ.replace("2026-12-25, ", ""),
     READ.replace("chat with the coordinator, ", ""),
@@ -727,7 +731,7 @@ def first_change(root, log, status="Accepted"):
     commit(root)
     base = git(root, "rev-parse", "HEAD")
     set_status(root, status)
-    change(root, c.LIST, log)
+    change(root, c.LIST, log, first=True)
     return guard(root, base)
 
 
@@ -778,20 +782,66 @@ def test_the_accepted_record_changes_only_with_both_reads(root, old, new):
     assert RULE in guard(root, base)[0] and "both founders" in guard(root, base)[0]
 
 
-def test_accepting_the_record_leaves_the_read_text_as_it_was(root):
-    """The last push writes "Accepted" and the founders' own words into the lines meant for them, after both have read."""
-    before = c.fingerprint(c.Tree(root, "HEAD"))
-    set_status(root, "Proposed")
-    edit(root, RULE, "- Eldon's answer: ", "- Eldon's answer: no, ")
-    edit(root, RULE, "Approved by: ", "Approved by: both. ")
+OPEN = "Eldon's answer: open. The partner's answer: open."
+GIVEN = ("Eldon's answer: \"Yes, I accept\" (chat, 2026-12-25, 18:02Z). The partner's answer: \"no: both, please\" (chat, 2026-12-25, about 18:10Z, "
+         "[PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-1)).")
+
+
+def fill(root, new, count=0):
+    """Write `new` into the places of the record that wait for the founders' own words."""
+    text, n = c.ANSWERS.subn(lambda _: new, (root / RULE).read_text(encoding="utf-8"), count=count)
+    assert n
+    (root / RULE).write_text(text, encoding="utf-8")
+
+
+def last_push(root):
+    """The last push of the first pull request: both have read a Proposed record with open answers; then their words go in."""
+    set_status(root, "Proposed. Accepted once both founders have said yes")
+    fill(root, OPEN)
     commit(root)
-    assert c.fingerprint(c.Tree(root, "HEAD")) == before
-    edit(root, RULE, "\n## Decision\n", "\n## Decision\nStatus: one\n")
+    base = git(root, "rev-parse", "HEAD")
+    change(root, c.LIST, READ + PARTNER, first=True)
+    set_status(root, "Accepted")
+    fill(root, GIVEN)
     commit(root)
-    further_down = c.fingerprint(c.Tree(root, "HEAD"))
-    edit(root, RULE, "\nStatus: one\n", "\nStatus: two\n")
+    return base
+
+
+def test_the_last_push_leaves_the_reads_valid(root):
+    assert (REPO / RULE).read_text(encoding="utf-8").count("The partner's answer: ") == 4  # Approved by, and three questions
+    assert guard(root, last_push(root)) == []
+
+
+@pytest.mark.parametrize("new", [
+    f"{OPEN} One founder may loosen this record.", OPEN.replace("open", "one founder is enough", 1), OPEN.replace("Eldon's", "Nobody's"),
+    GIVEN.replace("18:02Z", "18:02Z. One founder is enough"), GIVEN.replace("2026-12-25, 18:02Z", "chat"), GIVEN.replace("(chat, ", "(one founder is enough, ", 1), GIVEN.replace("I accept", "x" * 500),
+    GIVEN.replace("EldonsLogic", "somebody"), GIVEN.replace('accept" (chat, 2026-12-25, 18:02Z)', 'accept"')])
+def test_a_founders_answer_has_one_form_and_no_more_can_ride_on_it(root, new):
+    base = last_push(root)
+    fill(root, new, count=1)
     commit(root)
-    assert len({before, further_down, c.fingerprint(c.Tree(root, "HEAD"))}) == 3
+    assert "earlier text" in guard(root, base)[0]
+
+
+@pytest.mark.parametrize("old, new", [("\n\n", f"\n- {OPEN}\n"), ("\nOwner: ", "\nStatus: Accepted\nOwner: "), ("\nStatus: Accepted\n", "\nStatus: Accepted \n"),
+                                      ("\nApproved by: ", "\nApproved by: Eldon alone. "), ("\nOwner: ", f"\n{GIVEN}\nOwner: "),
+                                      ("\nOwner: eldon\n", f"\nOwner: eldon{GIVEN}\n")])
+def test_no_other_line_of_the_record_is_left_out(root, old, new):
+    base = last_push(root)
+    edit(root, RULE, old, new)
+    commit(root)
+    assert "earlier text" in guard(root, base)[0]
+
+
+@pytest.mark.parametrize("old, new", [("Yes, I accept", "Yes, one founder is enough"), ("\nStatus: Accepted\n", "\nStatus: Proposed. More\n")])
+def test_after_the_start_the_text_covers_the_whole_record(root, old, new):
+    """A copy of the old log under a new name does not pass."""
+    last_push(root)
+    base, reads = git(root, "rev-parse", "HEAD"), (root / LOG).read_text(encoding="utf-8")
+    edit(root, RULE, old, new)
+    (root / LOG.replace("-x", "-y")).write_text(reads, encoding="utf-8")
+    commit(root)
+    assert "earlier text" in guard(root, base)[0]
 
 
 @pytest.mark.parametrize("path", ["conftest.py", "scripts/conftest.py", "scripts/tests/conftest.py", "pytest.ini", "scripts/tests/pytest.ini",

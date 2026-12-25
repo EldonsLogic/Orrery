@@ -60,12 +60,16 @@ def made_of(made: dict, plan: dict, month: dict, released, approved_digest: str)
     """`made`, the parts `practice` (from release, with the ids that were `approved`) and `records` worked out before, when both are of
     exactly this plan and month with exactly these approvals. The records name no approvals, so what waits in them has to be what waits
     in the other part. Raises PracticeError for any other."""
-    done, records = made["practice"], made["records"]
-    documents = {kind: [d["id"] for d in docs] for kind, docs in month["documents"].items()}
-    rows = {kind: [r["id"] for r in records["rows"].get(kind, [])] for kind in documents}
-    waiting = {r["id"] for kind in documents for r in records["rows"].get(kind, []) if "waiting" in r}
-    if (len({approved_digest, content_digest(plan), done["planDigest"], records["planDigest"]}) != 1 or done["approved"] != list(released)
-            or records["period"] != list(month["period"]) or rows != documents or waiting != {h["id"] for h in done["held"]}):
+    try:
+        done, records = made["practice"], made["records"]
+        documents = {kind: [d["id"] for d in docs] for kind, docs in month["documents"].items()}
+        rows = {kind: [r["id"] for r in records["rows"].get(kind, [])] for kind in documents}
+        waiting = {r["id"] for kind in documents for r in records["rows"].get(kind, []) if "waiting" in r}
+        same = (len({approved_digest, content_digest(plan), done["planDigest"], records["planDigest"]}) == 1 and done["approved"] == list(released)
+                and records["period"] == list(month["period"]) and rows == documents and waiting == {h["id"] for h in done["held"]})
+    except (AttributeError, LookupError, TypeError):   # a part is missing or of another shape
+        same = False
+    if not same:
         raise PracticeError("PRACTICE-PLAN", "made: of another plan, month or approvals")
     return made
 

@@ -602,7 +602,7 @@ def test_an_address_in_the_words_does_not_reach_an_ai():
     chooser = Chooser("none")
     for text in ("write to sec@zebra.com how business is", "كيف العمل، راسل sec@zebra.com", "is business good sec@zebra.com"):
         ask(text, PLAN, MONTH, [], "en", chooser)
-        assert not {"sec", "zebra", "com"} & set(A.open_words(text, MONTH).split())
+        assert not {"sec", "zebra", "com"} & set(A.open_words(text, PLAN, MONTH, approved_digest=digest_of(PLAN)).split())
     assert len(chooser.seen) == 3 and not re.search("sec|zebra", str(chooser.seen))
 
 

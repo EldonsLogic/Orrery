@@ -23,13 +23,14 @@ _COUNTING = {
     "en": {"month": "The month {period} covers every document with a booking date from {start} to {end}, both days included.",
            "as_of": "The balance on {as_of} covers every document with a booking date up to that day.",
            "open": "This period is not over yet.",
-           "branch": "The figures cover the branch {branch} only; an invoice recorded without a branch is not in them.",
+           "branch": "The figures cover the branch {branch} only. Records without a branch, or of a branch that is no "
+                     "longer in the setup, count only in the figure for the whole company.",
            "rule": "The booking date is the date in the books, not the day of entry, so a figure can still change when a "
                    "document is entered late."},
     "ar": {"month": "يشمل الشهر {period} كل مستند تاريخ قيده من {start} إلى {end}، بما فيهما هذان اليومان.",
            "as_of": "يشمل الرصيد في {as_of} كل مستند تاريخ قيده حتى ذلك اليوم.",
            "open": "هذه الفترة لم تنته بعد.",
-           "branch": "تشمل الأرقام فرع {branch} فقط، ولا تدخل فيها أي فاتورة سُجّلت من دون فرع.",
+           "branch": "تشمل الأرقام فرع {branch} فقط. أما السجلات من دون فرع، أو لفرع لم يعد ضمن إعداد الشركة، فلا تُحتسب إلا في رقم الشركة كلها.",
            "rule": "تاريخ القيد هو التاريخ في الدفاتر، لا يوم الإدخال، لذلك قد يتغير الرقم إذا أُدخل مستند متأخرًا."},
 }
 

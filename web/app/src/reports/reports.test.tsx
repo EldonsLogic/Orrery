@@ -52,7 +52,7 @@ describe('a report of one branch', () => {
   it('names the branch with the figures, as plain text, and no other report has the line', async () => {
     const whole = await run('monthly_sales');
     const branch = { ar: `فرع ${INJECTION}`, en: `Riyadh ${INJECTION}` };
-    for (const [l, words] of [['en', 'an invoice recorded without a branch is not in them'], ['ar', 'من دون فرع']] as const) {
+    for (const [l, words] of [['en', 'Records without a branch, or of a branch that is no longer in the setup, count only in the figure for the whole company'], ['ar', 'أما السجلات من دون فرع، أو لفرع لم يعد ضمن إعداد الشركة']] as const) {
       const html = render(<ResultView result={{ ...whole, branch }} kind="report" />, l);
       expect(html).toContain(words);
       expect(html).toContain(l === 'ar' ? 'فرع' : 'Riyadh');

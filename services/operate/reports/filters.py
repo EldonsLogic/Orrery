@@ -2,18 +2,31 @@
 
 Stored in the Blueprint's own shape, `[{"field": "branch_id", "type": "select", "default": "<branch id>"}]`. It means
 "is exactly this branch"; there is no other operator. `branch_id` is a dimension the metrics declare
-(docs/product/semantic-layer.md), and a value is an id from the company's live setup."""
+(docs/product/semantic-layer.md), and a value is an id from the company's live setup.
+
+A model never sees or picks an id: it hands over the words of the person, and code finds the branch (`named`). One clear
+match counts; several are asked about by name, and none is said to be unknown."""
 from __future__ import annotations
 
 import copy
 import re
 import unicodedata
 
+from search.normalise import key, words
+
 from .errors import ReportError
 
-FIELD = "branch_id"
+FIELD, ASKED = "branch_id", "branch"  # in the stored report, and what a person's words come in as
 _ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
-MAX_TEXT = 200
+MAX_TEXT, SHOWN = 200, 5
+_NOT_A_NAME = frozenset(key(w) for w in ("the", "branch", "of", "in", "فرع", "الفرع", "في"))
+# Arabic is UNREVIEWED.
+_WHICH = {
+    "en": {"ask": "More than one branch fits that name: {names}. Which one do you mean?", "name": "\u201c{name}\u201d", "more": " and others",
+           "same": "Some of them have the same name, so ask the owner to give each branch its own name."},
+    "ar": {"ask": "أكثر من فرع يطابق هذا الاسم: {names}. أي فرع تقصد؟", "name": "«{name}»", "more": " وغيرها",
+           "same": "بعضها يحمل الاسم نفسه، لذلك اطلب من المالك أن يعطي كل فرع اسمًا خاصًا به."},
+}
 _DROP = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})  # control, format (bidi), surrogate, private use, unassigned
 
 
@@ -45,11 +58,48 @@ def branch_of(report: dict) -> str | None:
     return None
 
 
-def narrowed(report: dict, filters) -> dict:
-    """The definition with the filter somebody asks for. A saved filter stays: it cannot be swapped for another."""
-    if not isinstance(filters, dict) or set(filters) != {FIELD}:
-        raise ReportError("RPT-009")
-    out = {**copy.deepcopy(report), "filters": [{"field": FIELD, "type": "select", "default": filters[FIELD]}]}
-    if branch_of(out) is None or ("filters" in report and branch_of(out) != branch_of(report)):
-        raise ReportError("RPT-012")
+def named(words_of_person, known: dict) -> list:
+    """The ids of the branches that fit what a person called one, in either language, spelt as search spells names.
+    Every word must be a word of the name, so nothing half-typed or left over is guessed at. A full name is enough, also
+    when another name begins with it."""
+    if not isinstance(words_of_person, str) or len(words_of_person) > MAX_TEXT:
+        return []
+    asked = _words(words_of_person)
+    if not asked:
+        return []
+    full = [i for i, names in known.items() if asked in [_words(n) for n in names.values()]]
+    return full or [i for i, names in known.items() if all(words(w) & words(key(" ".join(names.values()))) for w in asked)]
+
+
+def _words(text: str) -> list:
+    return [w for w in key(text).split() if w not in _NOT_A_NAME]
+
+
+def _which(fits: list) -> dict:
+    """The question back to the person, with the names that fit. The names go to nobody else: the model reads only the
+    fixed sentence of the error catalog."""
+    out = {}
+    for lang, other, sep in (("en", "ar", ", "), ("ar", "en", "، ")):
+        t, same = _WHICH[lang], [key(n[lang]) for n in fits]
+        shown = [n[lang] if same.count(key(n[lang])) == 1 else f"{n[lang]} ({n[other]})" for n in fits]
+        out[lang] = t["ask"].format(names=sep.join(t["name"].format(name=x) for x in shown[:SHOWN]) + t["more"] * (len(fits) > SHOWN))
+        if len({(key(n["ar"]), key(n["en"])) for n in fits}) < len(fits):
+            out[lang] += " " + t["same"]
     return out
+
+
+def narrowed(report: dict, filters, known: dict) -> dict:
+    """The definition limited to the branch a person asked for by name (`{"branch": their words}`). `known`: the live
+    branches. A report that was saved for a branch keeps it: the name of the report speaks of it."""
+    if not isinstance(filters, dict) or set(filters) != {ASKED}:
+        raise ReportError("RPT-009")
+    fits = named(filters[ASKED], known)
+    if "filters" in report:
+        if branch_of(report) not in fits:
+            raise ReportError("RPT-014")
+        return report
+    if not fits:
+        raise ReportError("RPT-012")
+    if len(fits) > 1:
+        raise ReportError("RPT-013", _which([known[i] for i in fits]))
+    return {**copy.deepcopy(report), "filters": [{"field": FIELD, "type": "select", "default": fits[0]}]}

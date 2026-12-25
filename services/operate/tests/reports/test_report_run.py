@@ -211,7 +211,7 @@ def test_the_note_of_a_balance_and_of_a_running_month():
 def test_a_report_somebody_else_saved_opens_only_for_its_readers():
     w = World()
     assert w.values("owners_only", period="2026-11") == ["100.01"]
-    refused("RPT-013", w.run, "owners_only", ("accountant",), "u2", period="2026-11")
+    refused("RPT-016", w.run, "owners_only", ("accountant",), "u2", period="2026-11")
     assert w.values("monthly_sales", ("accountant",), "u2", period="2026-11") == ["100.01", 1]
 
 
@@ -219,12 +219,12 @@ def test_the_live_setup_decides_at_every_run():
     w = World()
     w.run(period="2026-11", roles=("accountant",))
     w.bp["reports"][0]["visibleToRoles"] = ["owner"]
-    refused("RPT-013", w.run, period="2026-11", roles=("accountant",))
+    refused("RPT-016", w.run, period="2026-11", roles=("accountant",))
     w.bp["roles"][0]["scope"] = {"type": "branch", "values": ["jeddah"]}
     refused("RPT-011", w.run, period="2026-11")
     del w.bp["reports"][0]
     w.bp["roles"][0]["scope"] = {"type": "company"}
-    refused("RPT-013", w.run, period="2026-11")
+    refused("RPT-016", w.run, period="2026-11")
     assert w.asked == [T] * 4 and w.loads == 1
 
 
@@ -292,14 +292,14 @@ def test_the_sentence_for_such_a_role_tells_nothing_more():
 def test_a_second_role_does_not_widen_a_narrow_reader():
     """Both roles open the report and one of them is limited: no union of scopes (ADR-0153 item 4)."""
     w = World(roles=[role("owner"), role("accountant", {"type": "branch", "values": ["riyadh"]})])
-    refused("RPT-013", w.run, roles=("owner", "accountant"), period="2026-11")
+    refused("RPT-016", w.run, roles=("owner", "accountant"), period="2026-11")
     assert w.values("owners_only", ("owner", "accountant"), period="2026-11") == ["100.01"]  # only the wide one opens it
 
 
 def test_a_role_the_chat_may_not_act_for_opens_nothing():
     w = World(roles=[role("owner", canUseChatActions=False), role("accountant")])
-    refused("RPT-013", w.run, "owners_only", ("owner",), period="2026-11")
-    refused("RPT-013", w.run, "owners_only", ("owner", "accountant"), period="2026-11")
+    refused("RPT-016", w.run, "owners_only", ("owner",), period="2026-11")
+    refused("RPT-016", w.run, "owners_only", ("owner", "accountant"), period="2026-11")
 
 
 @pytest.mark.parametrize("owner", [role("owner", canUseChatActions=False), role("owner", {"type": "own_records"})])
@@ -328,14 +328,14 @@ def test_nobody_unverified_runs_a_report(bad):
 
 @pytest.mark.parametrize("roles", [(), ("stranger",)])
 def test_roles_the_setup_does_not_know_open_nothing(roles):
-    refused("RPT-013", World().run, roles=roles, period="2026-11")
+    refused("RPT-016", World().run, roles=roles, period="2026-11")
 
 
 # ---- the stored report and its sources ---------------------------------------------------------------------------------
 def test_unknown_twice_stored_and_foreign_reports_look_the_same():
     w = World(reports=[MONTHLY, MONTHLY, OWNERS])
     for rid in ("no_such_report", "monthly_sales", None, 7, ["monthly_sales"]):
-        refused("RPT-013", w.run, rid, period="2026-11")
+        refused("RPT-016", w.run, rid, period="2026-11")
 
 
 @pytest.mark.parametrize("change", [{"entity": "sales_invoice"}, {"filters": [{"field": "order_date", "type": "date_range"}]},
@@ -498,7 +498,7 @@ NOV = {"report_id": "monthly_sales", "period": "2026-11"}
 @pytest.mark.parametrize("first,then,settled", [
     ({"report_id": "monthly_sales"}, NOV, True),  # the model forgot the month
     ({"report_id": "monthly_sales", "period": "2027-01"}, NOV, False),  # another month is another question
-    ({**NOV, "filters": {"branch_id": "nowhere"}}, NOV, False),  # the branch was asked for and is not in the figure
+    ({**NOV, "filters": {"branch": "nowhere"}}, NOV, False),  # the branch was asked for and is not in the figure
     ({"report_id": "nowhere"}, NOV, False),  # another report
 ])
 def test_a_refused_try_is_settled_only_by_a_later_one_that_asks_for_all_of_it(first, then, settled):
@@ -512,11 +512,12 @@ def test_a_figure_that_was_given_is_never_settled_away():
     assert [e["status"] for e in ends] == ["ok", "error", "ok"] and not any("replaces" in e for e in ends)
 
 
-def test_an_error_without_a_reason_does_not_take_the_reason_away():
+@pytest.mark.parametrize("fails", [lambda: 1 / 0, lambda: ToolResponse(status="error", error={"code": "internal_error"})])
+def test_an_error_without_a_reason_does_not_take_the_reason_away(fails):
     w = World()
-    call, w.port.call = w.port.call, lambda r: call(r) if r.arguments == {"report_id": "monthly_sales"} else 1 / 0
+    call, w.port.call = w.port.call, lambda r: call(r) if r.arguments == {"report_id": "monthly_sales"} else fails()
     _, ends = _chat(w, {"report_id": "monthly_sales"}, NOV)
-    assert "said" in ends[0] and ends[1] == {"call_id": ends[1]["call_id"], "status": "error", "code": ends[1]["code"]}
+    assert "said" in ends[0] and ends[1]["status"] == "error" and not {"said", "replaces"} & set(ends[1])
 
 
 def test_a_later_refusal_takes_the_place_of_the_earlier_one_once():

@@ -36,9 +36,9 @@ _LINES = {
 
 
 _ONE_BRANCH = {
-    "en": "The figures are for the branch {branch} only; an invoice recorded without a branch is not in them. The report is "
-          "not sent out by itself.",
-    "ar": "الأرقام تخص فرع {branch} فقط، ولا تدخل فيها أي فاتورة سُجّلت من دون فرع. ولا يُرسل التقرير من تلقاء نفسه.",
+    "en": "The figures are for the branch {branch} only. Records without a branch, or of a branch that is no longer in the setup, "
+          "count only in the figure for the whole company. The report is not sent out by itself.",
+    "ar": "الأرقام تخص فرع {branch} فقط. أما السجلات من دون فرع، أو لفرع لم يعد ضمن إعداد الشركة، فلا تُحتسب إلا في رقم الشركة كلها. ولا يُرسل التقرير من تلقاء نفسه.",
 }
 
 
@@ -46,22 +46,22 @@ class ReportRefused(ChangeRefused):
     """An `RPT-` refusal on its way to the chat: words, class and log line come from the error catalog, as for a tool
     call (`map_report_error`). A code the catalog does not have says only that changes are unavailable."""
 
-    def __init__(self, code):
+    def __init__(self, code, said=None):
         super().__init__("change_unavailable")
-        self._error = map_report_error({"code": code})
+        self._error, self._said = map_report_error({"code": code}), said
         if "domain" in self._error:
             self.code = code
 
     def text(self, locale: str = "en") -> str:
         lang = "ar" if str(locale).lower().startswith("ar") else "en"
-        return render_message(self._error, lang, load_catalog()) or super().text(locale)
+        return (self._said or {}).get(lang) or render_message(self._error, lang, load_catalog()) or super().text(locale)
 
 
 def _coded(fn, *args):
     try:
         return fn(*args)
     except ReportError as e:
-        raise ReportRefused(e.code) from None
+        raise ReportRefused(e.code, e.said) from None
 
 
 def _reader(principal) -> Principal:

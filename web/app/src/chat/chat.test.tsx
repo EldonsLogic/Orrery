@@ -101,6 +101,7 @@ describe('what the service says about a figure or a refusal', () => {
     for (const end of [{ type: 'run_error', code: 'timeout' }, { type: 'run_finished', outcome: 'cancelled' }, { type: 'run_finished', outcome: 'interrupt' }] as ChatEvent[]) {
       const s = fold([...refused, end]);
       expect(lines(s)).toEqual([month.en]);
+      expect(lines(fold([done], s))).toEqual([month.en]); // a second end adds nothing
       expect(lines(fold([done], chatReducer(s, { kind: 'user_send', id: 'u2', text: 'and October?' })))).toEqual([month.en]);
     }
     const left = { ...fold(refused), run: 'idle' as const };

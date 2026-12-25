@@ -315,7 +315,7 @@ class AgentLoop:
             resp = self.tools.call(req)
             status = resp.status
         except ReportError as e:  # a coded refusal: class and retry come from the catalog, not the firewall
-            resp, status = ToolResponse(status="error", error={"code": e.code}), "error"
+            resp, status = ToolResponse(status="error", error={"code": e.code}, said=e.said), "error"
         except Exception as e:
             err = firewall_exception(e)
             self._span("tool", t0, "error", error_code=err["code"], **base)
@@ -352,8 +352,10 @@ class AgentLoop:
         err = map_tool_error(resp.error)
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
         told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
-        # `said`: the person reads the reason itself, and the model gets it, so it need not guess one
-        yield self._tool_end(cid, name, args, "error", err.get("said"), code=err["code"], **told)
+        # The person reads the reason itself (of the port where it holds names, which are for the person only), and the
+        # model gets the catalog's sentence, so it need not guess one.
+        said = resp.said if "said" in err and both_languages(resp.said) else err.get("said")
+        yield self._tool_end(cid, name, args, "error", said, code=err["code"], **told)
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")
         elif err["code"] == "rate_limited":  # retrying inside this run only spends model steps (SEC-009)

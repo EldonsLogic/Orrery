@@ -27,7 +27,7 @@
     "period": "Month of {date}",
     "asOf": "As of {date}"
   },
-  "branch": "These figures cover the branch {name} only; an invoice recorded without a branch is not in them.",
+  "branch": "These figures cover the branch {name} only. Records without a branch, or of a branch that is no longer in the setup, count only in the figure for the whole company.",
   "metrics": {
     "sales": {
       "revenue": "Sales revenue",

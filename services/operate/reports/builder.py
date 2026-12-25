@@ -15,7 +15,7 @@ from metrics import MetricError, Principal
 from metrics.registry import MINOR_UNITS
 
 from .errors import ReportError
-from .filters import FIELD, branch_of
+from .filters import FIELD, branch_of, narrowed
 from .names import NUMBER_WORDS, WORDS, digits, name_ok
 
 _ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
@@ -67,24 +67,21 @@ class ReportBuilder:
             raise ReportError("RPT-007") from None
         if not catalog:
             raise ReportError("RPT-002")
-        catalog = copy.deepcopy(catalog)
-        if self._branches is not None:  # the values a drafter may choose from
-            offered = [{"id": k, **names} for k, names in self._known_branches(p).items()]
-            for m in catalog:
-                if FIELD in m["dimensions"]:
-                    m["branches"] = copy.deepcopy(offered)
         try:
-            raw = self._drafter(p, request_text, catalog)
+            raw = self._drafter(p, request_text, copy.deepcopy(catalog))
         except Exception:
             raise ReportError("RPT-006") from None
         if not isinstance(raw, dict):
             raise ReportError("RPT-006")
         report = {k: copy.deepcopy(v) for k, v in raw.items() if k != "provenance"}
+        asked = report.pop("filters") if isinstance(report.get("filters"), dict) else None  # {"branch": words of the person}
         if _asks_more(report):
             raise ReportError("RPT-009")
         self._shape(report, _DRAFT_KEYS)
         self._permitted(p, report, allowed)
-        self._branch(p, report, allowed)
+        if asked is not None:
+            self._per_branch(p, report)
+            report = narrowed(report, asked, self._known_branches(p))
         report["provenance"] = dict(PROVENANCE)
         return report
 
@@ -109,14 +106,17 @@ class ReportBuilder:
                 raise ReportError("RPT-005")
 
     # ---- run ---------------------------------------------------------------------------------------------
-    def grains(self, principal, report) -> frozenset:
+    def grains(self, principal, report, by_branch=False) -> frozenset:
         """What the figures of a checked definition are counted over: `month`, `as_of` or both. Refuses like `run()`
-        for a figure the caller may not read or a filter that is not possible, and reads no records."""
+        for a figure the caller may not read or a filter that is not possible, and reads no records. `by_branch`: also
+        refuses when a figure is not counted per branch."""
         p = self._principal(principal)
         readable = self._readable(p)
         if not {m["ref"] for m in report["metrics"]} <= readable:
             raise ReportError("RPT-004")
         self._branch(p, report, readable)
+        if by_branch:
+            self._per_branch(p, report)
         return frozenset(self._definition(p, m["ref"])["grain"] for m in report["metrics"])
 
     def run(self, principal, report, params, *, events=None, cache=True, checkpoint=None) -> dict:
@@ -226,12 +226,15 @@ class ReportBuilder:
             return None
         if not {m["ref"] for m in report["metrics"]} <= readable:
             raise ReportError("RPT-004")
-        if self._branches is None or not all(FIELD in self._definition(p, m["ref"])["dimensions"] for m in report["metrics"]):
-            raise ReportError("RPT-009")
+        self._per_branch(p, report)
         branch = branch_of(report)
         if branch not in self._known_branches(p):
             raise ReportError("RPT-012")
         return branch
+
+    def _per_branch(self, p, report) -> None:
+        if self._branches is None or not all(FIELD in self._definition(p, m["ref"])["dimensions"] for m in report["metrics"]):
+            raise ReportError("RPT-009")
 
     def _definition(self, p, ref) -> dict:
         """One metric definition, read with the rights of `p`. Call it only for an id in the catalog of `p`: for
@@ -296,9 +299,10 @@ class ReportBuilder:
 
 
 def _asks_more(draft) -> bool:
-    """Another filter than one branch, a split or a schedule: well meant, but a report cannot hold it (README, Limits)."""
+    """Another filter than the name of one branch (an id a model chose itself is one), a split or a schedule: well meant,
+    but a report cannot hold it (README, Limits)."""
     metrics = draft.get("metrics")
-    return bool((draft.get("filters") and branch_of(draft) is None) or draft.get("schedule")
+    return bool(draft.get("filters") or draft.get("schedule")
                 or any(isinstance(m, dict) and m.get("groupBy") for m in (metrics if isinstance(metrics, list) else ())))
 
 

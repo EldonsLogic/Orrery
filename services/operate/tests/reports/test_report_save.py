@@ -243,12 +243,12 @@ def test_an_unknown_report_code_says_only_that_changes_are_unavailable(code):
 # ---- a report of one branch (ADR-0168) -----------------------------------------------------------------------------
 HEAD_OFFICE = [{"field": "branch_id", "type": "select", "default": "hq_riyadh"}]
 BRANCH = {**GOOD, "id": "head_office_sales", "labels": {"ar": "مبيعات المقر", "en": "Head office sales"},
-          "metrics": [{"ref": "sales.revenue"}], "filters": HEAD_OFFICE}
+          "metrics": [{"ref": "sales.revenue"}], "filters": {"branch": "Head office"}}  # the words of the person
 
 
 @pytest.mark.parametrize("ask,parts,absent", [
-    (ASK, ("branch Head office - Riyadh only", "without a branch", "not sent out by itself"), "whole company"),
-    (ASK_AR, ("تخص فرع المقر الرئيسي - الرياض فقط", "من دون فرع", "لا يُرسل"), "الشركة كلها")])
+    (ASK, ("branch Head office - Riyadh only", "without a branch, or of a branch that is no longer in the setup", "not sent out by itself"), "has no filter"),
+    (ASK_AR, ("تخص فرع المقر الرئيسي - الرياض فقط", "من دون فرع", "لم يعد ضمن إعداد الشركة", "لا يُرسل"), "ليس في التقرير تصفية")])
 def test_a_report_of_one_branch_says_so_before_the_yes_and_is_saved_with_it(ask, parts, absent):
     w = World(BRANCH)
     shown = w.say(ask)
@@ -256,6 +256,14 @@ def test_a_report_of_one_branch_says_so_before_the_yes_and_is_saved_with_it(ask,
     assert w.bps.submitted == []
     w.say("yes")
     assert w.bps.submitted[0][1]["ops"][0]["after"]["filters"] == HEAD_OFFICE
+
+
+def test_a_name_that_fits_two_branches_is_asked_about_before_anything_is_drafted_for_a_yes():
+    w = World(BRANCH)
+    w.builder._branches = lambda tenant: {"a": {"ar": "المقر أ", "en": "Head office A"}, "b": {"ar": "المقر ب", "en": "Head office B"}}
+    shown = w.say(ASK)
+    assert "Head office A" in shown and "Head office B" in shown and "Which one" in shown
+    assert "المقر أ" in w.say(ASK_AR) and w.bps.submitted == []
 
 
 def test_a_branch_that_leaves_the_setup_after_the_preview_stops_the_save():

@@ -46,7 +46,7 @@ class ReportToolPort:
             return ToolResponse(status="ok", result={"report_id": r["report_id"], "rows": rows,
                                                      "counting": r["counting"]}, said=r["counting"])
         except ReportError as e:
-            return ToolResponse(status="error", error={"code": e.code})
+            return ToolResponse(status="error", error={"code": e.code}, said=e.said)
         except MetricError as e:
             if e.code == "MET-004":
                 log.error("agent runtime report run refused: a record of another tenant")

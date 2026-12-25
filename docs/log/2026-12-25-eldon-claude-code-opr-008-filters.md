@@ -27,3 +27,8 @@ Unknown.
 
 ## Next step
 Months follow the document's own date in the company's time zone (ADR-0169), on a branch on top of this one.
+
+## After the review of #1101 (same day)
+- M1: neither the running nor the drafting model gets branch ids or names. It hands over the words of the person, code finds the branch (`filters.py`, `named`), and several matches are asked back with their names, which only the person reads (`RPT-013`).
+- L1: a report saved for a branch has its own two sentences with a way out that works (`RPT-014`, `RPT-015`).
+- Closed or merged branches: the line beside every figure of a branch says that records without a branch or of a former branch are only in the figure for the whole company.

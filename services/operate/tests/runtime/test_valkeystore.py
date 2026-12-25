@@ -11,11 +11,12 @@ import subprocess
 import threading
 import time
 import traceback
+from types import SimpleNamespace
 
 import pytest
 
 from counter_store_contract import Bench, CounterStoreContract, key
-from runtime import RateLimited, RateRule
+from runtime import RateLimited, RateRule, valkeystore
 from runtime.sharedlimit import TENANT_WORKERS, Owed, SharedRateLimiter, StoreFault, Window
 from runtime.valkeystore import PROBE, SCRIPT, ValkeyCounterStore, ValkeySettings
 
@@ -43,6 +44,17 @@ def fault(call, *args) -> str:
 
 def one(k=None, limit=9, window_s=60.0):
     return (Window(k or key(), window_s, limit),)
+
+
+def opened(store) -> list:
+    """Every connection the store opens from now on. They are held here, so none is closed for want of an owner."""
+    made, make = [], store._make
+
+    def keep(**given):
+        made.append(make(**given))
+        return made[-1]
+    store._make = keep
+    return made
 
 
 # ---- without a server ------------------------------------------------------------------------------------------
@@ -135,6 +147,19 @@ def test_a_connection_serves_every_call_that_may_take_at_least_as_long(stub):
     for hit, timeout_s in (("a", WAIT), ("b", WAIT), ("c", 4 * WAIT)):
         store.take(one(), hit, (), timeout_s)
     assert server.connections == 1
+
+
+def test_a_connection_without_work_for_a_minute_is_replaced(stub, monkeypatch):
+    """A network on the way may have dropped it, and says so to nobody."""
+    server, ahead = stub(answer=GOOD), [0]
+    store = ValkeyCounterStore(settings(server.server_address[1]))
+    made = opened(store)
+    monkeypatch.setattr(valkeystore, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + ahead[0]))
+    for seconds, expected in ((0, 1), (50, 1), (100, 1), (170, 2)):  # without work for 50, 50 and 70 seconds
+        ahead[0] = seconds
+        store.take(one(), "a", (), WAIT)
+        assert server.connections == expected
+    assert made[0]._sock is None and made[1]._sock is not None
 
 
 def test_nobody_there():
@@ -349,10 +374,11 @@ def test_the_wait_counts_every_hit_over_the_limit(server):
 def test_a_process_never_uses_the_connection_of_another(server):
     store = server.store()
     store.check()
-    parent, = store._idle
+    (parent, _), = store._idle
     parent.pid = -1  # as a forked process finds it
+    made = opened(store)
     store.check()
-    assert store._idle and parent not in store._idle
+    assert len(made) == 1 and parent._sock is None
 
 
 def test_a_server_clock_set_back(server):
@@ -415,7 +441,7 @@ def test_a_real_refusal_gives_the_share_and_is_handed_over_later(server, caplog,
 def test_close_ends_every_connection_also_the_one_in_use(server):
     store = server.store()
     store.check()
-    conn, = store._idle
+    (conn, _), = store._idle
     server.admin.client_pause(700, all=True)
     call = threading.Thread(target=store.take, args=(one(), "a", (), 5.0))
     call.start()
@@ -429,7 +455,7 @@ def test_close_ends_every_connection_also_the_one_in_use(server):
 
     store = server.store()
     store.check()
-    conn, = store._idle
+    (conn, _), = store._idle
     store.close()
     assert conn._sock is None
 

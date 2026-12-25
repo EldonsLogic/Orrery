@@ -24,6 +24,7 @@ from typing import Callable
 from .sharedlimit import MAX_STORE_WAIT_S, StoreFault, StoreReply, Window, _Slots
 
 LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+IDLE_S = 60.0  # a connection without work for longer is replaced: a network may drop it and tell nobody (section 7)
 REFUSALS = {b"evicts": "evicts", b"no_memory_limit": "no_memory_limit",  # what the script says instead of numbers
             b"unknown_server": "unknown_server"}
 # What `check` counts on. A tenant part of zeros is no company's (theirs are digests), and the counter ends by itself.
@@ -126,7 +127,7 @@ class ValkeyCounterStore:
                        "lib_name": None, "lib_version": None, "socket_keepalive": True}
         if settings.tls:
             self._given |= {"ssl_cert_reqs": "required", "ssl_check_hostname": True, "ssl_ca_certs": settings.ca_file}
-        self._idle: list = []
+        self._idle: list = []  # (connection, when it had its last answer)
         self._slots, self._closed = _Slots(), False
 
     def check(self) -> None:
@@ -162,7 +163,7 @@ class ValkeyCounterStore:
         self._closed = True
         while self._idle:
             try:
-                self._idle.pop().disconnect()
+                self._idle.pop()[0].disconnect()
             except IndexError:  # another thread took the last one
                 break
 
@@ -183,7 +184,7 @@ class ValkeyCounterStore:
             if conn is not None:
                 conn.disconnect()
             return None, _word(exc)
-        self._idle.append(conn)
+        self._idle.append((conn, time.monotonic()))
         if self._closed:
             self.close()
         return reply, None
@@ -194,11 +195,11 @@ class ValkeyCounterStore:
         takes no connection with a longer limit than its own: half an answer would hold it that long."""
         while True:
             try:
-                conn = self._idle.pop()
+                conn, since = self._idle.pop()
             except IndexError:
                 break
             try:
-                if (conn.pid == os.getpid() and conn.socket_timeout <= timeout_s
+                if (conn.pid == os.getpid() and time.monotonic() - since < IDLE_S and conn.socket_timeout <= timeout_s
                         and not conn.can_read(0)):  # something to read: closed, or out of step
                     return conn
             except Exception:

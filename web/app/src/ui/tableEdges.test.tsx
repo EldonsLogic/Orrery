@@ -163,7 +163,7 @@ describe('Table.module.css on a phone', () => {
   });
   it('does not widen its parent, and keeps a wrapping first column narrow enough to hold on a phone', () => {
     expect(css).toMatch(/:where\(\.frame\)\s*\{[^}]*min-inline-size: 0;/);
-    expect(css).toMatch(/width < 37\.5rem\)\s*\{\s*\.wrapText:first-child\s*\{[^}]*min-inline-size: calc\(var\(--space-8\) \* 2\)/);
+    expect(css).toMatch(/width < 37\.5rem\)\s*\{\s*\.wrapText:where\(:first-child\)\s*\{[^}]*min-inline-size: calc\(var\(--space-8\) \* 2\)/);
   });
   it('puts the arrow on the top edge, so that it covers no title or header', () => {
     expect(css).toMatch(/\.chip\s*\{[^}]*margin-block-start: calc\(var\(--space-3\) \/ -2\)/);

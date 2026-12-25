@@ -52,14 +52,22 @@ export function Table<Row extends Record<string, unknown>>(props: TableProps<Row
 const OWN_CLICK = 'a, button, input, select, textarea, label, summary, [role="button"], [role="checkbox"], [role="menuitem"], [contenteditable], [tabindex]';
 
 // A held column is a box of its own, so a row link stretched over the row stops at its edge. This passes a click on the
-// rest of the row on to the link marked `data-row-link`. Links, controls, modified clicks and selections keep their own.
+// rest of the row on to the link marked `data-row-link`, with Ctrl, Cmd or Shift kept, so the browser still opens a new
+// tab or window. Links, controls, Alt clicks and selections keep their own.
 function followRowLink(e: MouseEvent<HTMLElement>) {
   const hit = e.target as Element;
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const middle = e.type === 'auxclick' && e.button === 1;
+  if (e.defaultPrevented || (!middle && e.button !== 0) || e.altKey) return;
   const row = hit.closest('tbody tr');
   const own = hit.closest(OWN_CLICK);
   if (!row || (own && row.contains(own)) || window.getSelection()?.toString()) return;
-  row.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
+  const link = row.querySelector<HTMLAnchorElement>('a[data-row-link]');
+  if (!link) return;
+  const { ctrlKey, metaKey, shiftKey } = e;
+  // A click made by a script opens nothing for the middle button (tried in Chrome), so that one opens the address.
+  if (middle) window.open(link.href, '_blank', 'noopener');
+  else if (ctrlKey || metaKey || shiftKey) link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey }));
+  else link.click();
 }
 
 // The browser leaves a focused link where it is while part of it shows. By keyboard it is brought fully into sight; a
@@ -95,6 +103,7 @@ export function TableView<Row extends Record<string, unknown>>({
         className={styles.wrap}
         data-pinned={edges.pin ? 'true' : undefined}
         onClick={edges.pin ? followRowLink : undefined}
+        onAuxClick={edges.pin ? followRowLink : undefined}
         onFocus={(e) => {
           if (e.target === e.currentTarget) setFocused(true);
           revealFocused(e);

@@ -1,5 +1,5 @@
 // Payment reminder drafts of the online judge demo (WEB-062): `GET /v1/demo/reminders`, same origin, proved by the session cookie.
-// With `?on=YYYY-MM-DD` it is a look ahead: the drafts of a day after the month's last one, if nobody paid until then.
+// With `?on=YYYY-MM-DD` it is a look ahead: the drafts of a day after the month's last one, if nobody pays by then.
 // The answer is what `reminders()` in services/studio/practice/reminders.py returns, drawn only when it has the whole shape the card reads.
 import { CURRENCY, DAY, isMatch, isObject, isOneOf, isText, listOf } from '../../lib/liveData';
 import { askDemo, isStandIn } from './AskPort';

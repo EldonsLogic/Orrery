@@ -11,7 +11,7 @@ import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
 import { dayText } from '../../reports/format';
 import { AskPanel } from './AskPanel';
-import { MAX_QUESTION, pageLink, QUESTIONS, sendQuestion } from './AskPort';
+import { ANSWER_MS, MAX_QUESTION, pageLink, QUESTIONS, sendQuestion } from './AskPort';
 import fixture from './Ask.fixture.json';
 
 const pages = vi.hoisted(() => ({ group: 'practice' }));
@@ -132,6 +132,41 @@ describe('what is sent', () => {
     expect(card().textContent).toContain('Sales this month');
   });
 
+  it('says that the first question comes first when a second one is pressed, and keeps what was typed meanwhile', async () => {
+    let open: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => (open = r))));
+    await mount();
+    await ask('sales this month');
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.textContent).not.toContain(messages.en.practiceAsk.oneAtATime);
+    await press(messages.en.practiceAsk.questions.receivables);
+    expect(status.textContent).toContain(messages.en.practiceAsk.oneAtATime);
+    await type('who owes us');
+    await act(async () => open(new Response(JSON.stringify(fixture.sales))));
+    await settle();
+    expect(card().textContent).toContain('Sales this month');
+    expect(host.querySelector('input')!.value).toBe('who owes us');
+    expect(status.textContent).toBe('');
+  });
+
+  it('keeps the button that was pressed in reach while the answer is on its way', async () => {
+    let open: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => (open = r))));
+    await mount();
+    await type('sales');
+    const send = button(messages.en.practiceAsk.send);
+    send.focus();
+    await act(async () => send.click());
+    expect([send.disabled, send.getAttribute('aria-busy'), document.activeElement === send]).toEqual([false, 'true', true]);
+    await act(async () => open(new Response('{}', { status: 500 })));
+    await settle();
+    expect([send.getAttribute('aria-busy'), document.activeElement === send]).toEqual([null, true]);
+    const again = button(messages.en.practiceAsk.retry);
+    again.focus();
+    await act(async () => again.click());
+    expect([again.disabled, again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([false, 'true', true]);
+  });
+
   it('shows six questions first and all of them on request', async () => {
     serve(200, fixture.sales);
     await mount();
@@ -176,6 +211,42 @@ describe('the answers', () => {
     await act(async () => [...card().querySelectorAll('button')].find((b) => b.textContent === messages.en.practiceAsk.questions[other])!.click());
     await settle();
     expect(sent(f, 1)).toEqual({ question: other, lang: 'en' });
+  });
+
+  it('says so only when an AI did, whatever else the answer carries', async () => {
+    serve(200, { ...fixture.chosen, by: 'code' });
+    await mount();
+    await ask('how much money do we make');
+    expect(card().textContent).toContain(messages.en.practiceAsk.other); // the other questions are there
+    expect(card().textContent).not.toContain('An AI');
+  });
+
+  it.each(['en', 'ar'] as const)('says what is still open on a document, and never its total alone (%s)', async (locale) => {
+    const said = messages[locale].practiceAsk;
+    serve(200, fixture.still_open);
+    await mount(locale);
+    await ask('how much is left to pay on INV-0003');
+    expect(card().textContent).toContain(`${said.understood}: ${said.openOn.replace('{name}', 'INV-0003')}`);
+    expect(card().querySelector('[data-figure] bdi')!.textContent!.replace(/[^\d.]/g, '')).toBe('1070.68');
+    const lines = [...card().querySelectorAll('li')].map((li) => li.textContent!);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('2,676.68');
+    expect(lines[0]).toContain(fixture.still_open.rows![0]!.note);
+    expect(await axeClean()).toEqual([]);
+    serve(200, fixture.state_entered);
+    await ask('INV-0003');
+    expect(card().textContent).toContain(`${said.understood}: ${said.stateOf.replace('{name}', 'INV-0003')}`);
+    expect(card().querySelectorAll('li')).toHaveLength(3);
+    expect(card().querySelectorAll('li')[2]!.textContent).toContain('1,070.68');
+  });
+
+  it('offers the state of the document that was named, by its number', async () => {
+    const f = serve(200, fixture.paper);
+    await mount();
+    await ask('how much is left to pay on INV-0003');
+    await act(async () => [...card().querySelectorAll('button')].find((b) => b.textContent === 'What is the state of INV-0003?')!.click());
+    await settle();
+    expect(sent(f, 1)).toEqual({ question: 'record_state', about: 'INV-0003', lang: 'en' });
   });
 
   it.each(['en', 'ar'] as const)('says that an AI picked the question also when a customer has to be chosen, and only then (%s)', async (locale) => {
@@ -369,6 +440,54 @@ describe('what it does not draw', () => {
 });
 
 describe('when there is no answer', () => {
+  it('waits half a minute for the service, says so, and then every question works again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const hang = vi.fn<Fetch>((_path, init) => new Promise((_ok, no) => init.signal!.addEventListener('abort', () => no(init.signal!.reason as Error))));
+      vi.stubGlobal('fetch', hang);
+      await mount();
+      await type('sales this month');
+      await act(async () => host.querySelector('form')!.requestSubmit());
+      await act(async () => vi.advanceTimersByTimeAsync(ANSWER_MS - 1));
+      expect(host.textContent).toContain(messages.en.practiceAsk.working);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(host.textContent).toContain(messages.en.practiceAsk.error);
+      expect(host.textContent).not.toContain(messages.en.practiceAsk.working);
+      expect(ANSWER_MS).toBe(30_000);
+      const f = serve(200, fixture.owes);
+      await act(async () => button(messages.en.practiceAsk.questions.receivables).click());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(card().textContent).toContain('Customers owe you');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves no clock and no listener behind after an answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      serve(200, fixture.sales);
+      const { signal } = new AbortController();
+      const off = vi.spyOn(signal, 'removeEventListener');
+      expect((await sendQuestion({ text: 'x' }, 'en', signal)).kind).toBe('ready');
+      expect(vi.getTimerCount()).toBe(0);
+      expect(off).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops asking when the visitor leaves the page', async () => {
+    const f = vi.fn<Fetch>(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', f);
+    await mount();
+    await ask('sales');
+    expect(f.mock.calls[0]![1].signal!.aborted).toBe(false);
+    act(() => root?.unmount());
+    expect(f.mock.calls[0]![1].signal!.aborted).toBe(true);
+  });
+
   it.each([
     [429, { error: { code: 'busy' } }, 'The demo is busy. Wait a few seconds, then try again.', true],
     [429, { error: { code: 'daily_limit' } }, "You have reached today's limit in this demo. Try again tomorrow.", false],
@@ -411,6 +530,27 @@ describe('when there is no answer', () => {
     await mount('ar');
     await ask('كم بعنا');
     expect(host.textContent).toContain(messages.ar.practiceAsk.error);
+  });
+});
+
+describe('what the page says of itself', () => {
+  it.each(['en', 'ar'] as const)('says when words go to an AI service, and what is hidden first (%s)', async (locale) => {
+    serve(200, fixture.sales);
+    await mount(locale);
+    const intro = host.querySelector('header p')!.textContent!;
+    for (const part of locale === 'en' ? ['go to an AI service only when code', 'customers, suppliers and items are hidden first', 'other names and spellings are not'] : ['خدمة ذكاء اصطناعي', 'عملاء الشركة التجريبية ومورديها وأصنافها', 'فلا تُخفى'])
+      expect(intro).toContain(part);
+  });
+
+  // jsdom draws nothing, so the two rules of the sheet are read here; both were seen in a browser too.
+  const sheet = readFileSync(join(__dirname, 'Ask.module.css'), 'utf8');
+  it('keeps an empty status line where a screen reader listens', () => {
+    expect(sheet).toMatch(/\.status:empty \{[^}]*clip-path/);
+    expect(sheet.match(/\.status:empty \{[^}]*\}/)![0]).not.toMatch(/display:\s*none|visibility/);
+  });
+  it('draws no frame around a title that only gets the reading place', () => {
+    expect(sheet).toMatch(/\.panel \[tabindex='-1'\]:focus-visible \{\s*outline: none;/);
+    expect(sheet.match(/outline: none/g)).toHaveLength(1);
   });
 });
 

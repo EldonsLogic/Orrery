@@ -8,6 +8,8 @@ import { recordHref } from '../../records/href';
 import type { Text } from './port';
 
 export const MAX_QUESTION = 300; // MAX_TEXT in ask.py
+/** The longest a page waits for one answer, the waits for a busy service included. */
+export const ANSWER_MS = 30_000;
 export const QUESTIONS = [
   'sales_month', 'waiting', 'receivables', 'low_stock', 'best_customer', 'largest_order', 'who_approves', 'payables', 'best_item', 'vat_month',
   'sales_waiting', 'purchases_month', 'overdue', 'customer_orders', 'record_state', 'stock_on_hand', 'bank_balance', 'sales_by_customer', 'sales_by_branch',
@@ -90,10 +92,17 @@ export const isStandIn = (v: Record<string, unknown>): boolean => v.standIn === 
 
 const isLocal = (v: unknown): v is Text => isObject(v) && line(v.en) && line(v.ar);
 
-/** One call to the demo's own service. Every failure is an answer the screen can show; the server's words are shown only for a plan it refused. */
+/**
+ * One call to the demo's own service. Every failure is an answer the screen can show, one that takes too long too; the server's words
+ * are shown only for a plan it refused. Whoever passes a signal looks at it afterwards: an aborted call answers with an error as well.
+ */
 export async function askDemo<T>(path: string, ok: (v: unknown) => v is T, init: RequestInit = {}): Promise<{ kind: 'ready'; data: T } | Refusal> {
+  const limit = new AbortController(); // AbortSignal.any is missing in browsers of 2023
+  const stop = () => limit.abort();
+  const clock = setTimeout(stop, ANSWER_MS);
+  init.signal?.addEventListener('abort', stop, { once: true });
   try {
-    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init });
+    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal });
     const body: unknown = await res.json().catch(() => null);
     if (res.status === 200) return ok(body) ? { kind: 'ready', data: body } : { kind: 'error' };
     if (res.status === 401) return { kind: 'signedOut' };
@@ -103,6 +112,9 @@ export async function askDemo<T>(path: string, ok: (v: unknown) => v is T, init:
     return res.status === 409 ? { kind: 'notApproved' } : { kind: 'error' };
   } catch {
     return { kind: 'error' };
+  } finally {
+    clearTimeout(clock);
+    init.signal?.removeEventListener('abort', stop);
   }
 }
 

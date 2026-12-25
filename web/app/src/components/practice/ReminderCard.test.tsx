@@ -9,6 +9,7 @@ import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
 import { dayText } from '../../reports/format';
 import { ReminderCard } from './ReminderCard';
+import { ANSWER_MS } from './AskPort';
 import { readReminders } from './ReminderCardPort';
 import fixture from './ReminderCard.fixture.json';
 
@@ -105,6 +106,35 @@ describe('the drafts', () => {
     expect(writeText).toHaveBeenLastCalledWith(`${messages[other].practiceReminders.copyMark[other]}\n\n${first.subject[other]}\n\n${first.text[other]}`);
   });
 
+  it.each(['drafts', 'look_ahead'] as const)('every draft says that it is one, on the page and in what is copied (%s)', async (kind) => {
+    const data = fixture[kind];
+    serve(200, kind === 'drafts' ? data : fixture.none_late);
+    await mount();
+    if (kind === 'look_ahead') {
+      serve(200, data);
+      await press(messages.en.practiceReminders.seeAhead.replace('{day}', dayText(fixture.none_late.ahead, 'en')));
+    }
+    const drafts = [...host.querySelectorAll('li')];
+    expect(drafts).toHaveLength(data.drafts.length);
+    for (const li of drafts) {
+      for (let turn = 0; turn < 2; turn++) {
+        expect(li.textContent).toContain(data.label.en);
+        const lang = li.querySelector<HTMLElement>('[lang]')!.lang as 'en' | 'ar';
+        const [copy, turnOver] = [...li.querySelectorAll('button')];
+        await act(async () => copy!.click());
+        expect(writeText.mock.lastCall![0].startsWith(`${messages.en.practiceReminders.copyMark[lang]}\n\n`)).toBe(true);
+        await act(async () => turnOver!.click());
+      }
+    }
+    expect(writeText).toHaveBeenCalledTimes(2 * drafts.length);
+  });
+
+  it.each(['en', 'ar'] as const)('names the day the drafts are of (%s)', async (locale) => {
+    serve(200, fixture.drafts);
+    await mount(locale);
+    expect(host.textContent).toContain(messages[locale].practiceReminders.lateAt.replace('{day}', dayText(fixture.drafts.asOf, locale)));
+  });
+
   it('says so when the browser does not let it copy', async () => {
     writeText.mockRejectedValueOnce(new Error('denied'));
     serve(200, fixture.drafts);
@@ -164,6 +194,63 @@ describe('no draft', () => {
 });
 
 describe('a service that cannot answer now', () => {
+  const later = () => {
+    let open: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => (open = r))));
+    return (status: number, body: unknown) => act(async () => open(new Response(JSON.stringify(body), { status })));
+  };
+
+  it('keeps the button of a second try in reach, and moves the reading place to the page when it goes away', async () => {
+    serve(500, {});
+    await mount();
+    const again = button('Try again');
+    again.focus();
+    let answer = later();
+    await act(async () => again.click());
+    expect([again.isConnected, again.disabled, again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([true, false, 'true', true]);
+    await answer(500, {});
+    await settle();
+    expect([again.getAttribute('aria-busy'), document.activeElement === again]).toEqual([null, true]);
+    answer = later();
+    await act(async () => again.click());
+    await answer(200, fixture.drafts);
+    await settle();
+    expect(host.querySelectorAll('li').length).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(host.querySelector('h1'));
+  });
+
+  it('does not lead anybody to the sign-in who has left the page', async () => {
+    serve(500, {});
+    await mount();
+    const answer = later();
+    await press('Try again');
+    act(() => root?.unmount());
+    root = null;
+    await answer(401, {});
+    await settle();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('waits half a minute for the drafts of a later day, says so, and the button works again', async () => {
+    serve(200, fixture.none_late);
+    await mount();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      vi.stubGlobal('fetch', vi.fn((_path: string, init: RequestInit) => new Promise((_ok, no) => init.signal!.addEventListener('abort', () => no(init.signal!.reason as Error)))));
+      const see = button(messages.en.practiceReminders.seeAhead.replace('{day}', dayText(fixture.none_late.ahead, 'en')));
+      await act(async () => see.click());
+      await act(async () => vi.advanceTimersByTimeAsync(ANSWER_MS));
+      expect(host.textContent).toContain(messages.en.practiceReminders.errorText);
+      expect(see.getAttribute('aria-busy')).toBeNull();
+      serve(200, fixture.look_ahead);
+      await act(async () => see.click());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(host.querySelectorAll('li')).toHaveLength(fixture.look_ahead.drafts.length);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const CASES = [['en', 'busy', 'rate'], ['ar', 'busy', 'rate'], ['en', 'dailyLimit', 'daily_limit'], ['ar', 'dailyLimit', 'daily_limit']] as const;
 
   it.each(CASES)('has its own sentence, in %s (%s)', async (locale, key, code) => {
@@ -208,6 +295,7 @@ describe('looking ahead', () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(host.querySelectorAll('li')).toHaveLength(ahead.drafts.length);
     const line = words(locale, 'lookingAhead', later(locale));
+    if (locale === 'en') expect(line).toContain('if nobody pays by then');
     for (const d of host.querySelectorAll('li')) expect(d.textContent).toContain(line); // one of them may be read alone
     expect(document.activeElement!.textContent).toBe(line);
     expect(host.textContent!.indexOf(line)).toBeLessThan(host.textContent!.indexOf(ahead.drafts[0]!.invoice));

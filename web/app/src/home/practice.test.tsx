@@ -194,6 +194,7 @@ describe('the three pages of the practice company', () => {
     const owed = data.reports.reports.find((r) => r.id.includes('receivable'))!;
     await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent!.includes(owed.labels[locale]))!.click());
     await settle();
+    expect(host.textContent).toContain(messages[locale].practiceHome.aging);
     const link = host.querySelector<HTMLAnchorElement>('a[href^="/reminders"]')!;
     expect(link.textContent).toBe(messages[locale].practiceReminders.title);
     expect(link.className).toContain('inlineLink'); // our link colour, also in the dark theme

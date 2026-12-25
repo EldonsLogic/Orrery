@@ -128,8 +128,8 @@ def test_the_container_gets_out_to_two_names_only():
     assert f"--gateway {server} " in network and "bridge.name=demo0 " in network and check_way_out.SERVER == server
     rules = re.search(r"<<RULES\n(.*?)\nRULES", read("demo-firewall"), re.S)[1]
     chains = {name: [x.strip() for x in body.strip().splitlines()][1:] for name, body in re.findall(r"  chain (\w+) \{\n(.*?)\n  \}", rules, re.S)}
-    assert chains["in"] == ['iifname "demo0" ct state established,related accept', f'iifname "demo0" tcp dport {port} accept', 'iifname "demo0" reject']
-    assert chains["pass"] == ['iifname "demo0" oifname != "demo0" reject'] and chains["turn"] == [f'iifname "demo0" tcp dport 443 redirect to :{port}']
+    assert chains["from_container"] == ['iifname "demo0" ct state established,related accept', f'iifname "demo0" tcp dport {port} accept', 'iifname "demo0" reject']
+    assert chains["onward"] == ['iifname "demo0" oifname != "demo0" reject'] and chains["redirected"] == [f'iifname "demo0" tcp dport 443 redirect to :{port}']
 
 
 # ----- the scripts, on stand-ins for the programs they call -----------------------------------------------------------
@@ -276,12 +276,12 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     assert start(f"{now} 7000\n") == 7000 and server.called("nft").count("nft -f -") == 1
     assert start("2000-01 7000\n") == start("") == 0
     rules = (server.root / "rules").read_text()
-    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain month { quota name "sent" drop }', rules, re.S)
-    out = [x.strip() for x in re.search(r"chain out \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
+    assert re.search(r'quota sent { over 200000 mbytes used 0 bytes }.*chain monthly { quota name "sent" drop }', rules, re.S)
+    out = [x.strip() for x in re.search(r"chain leaving \{\n(.*?)\n  \}", rules, re.S)[1].splitlines()]
     assert out == ["type filter hook output priority 0; policy accept;", 'oifname { "lo", "demo0" } accept',  # what stays on the server
-                   'tcp sport { 80, 443 } add @day { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
-                   "tcp sport { 80, 443 } goto month", 'meta skuid "www-data" goto month']  # all visitors, and what nginx sends for the container
-    assert "set day { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }" in rules
+                   'tcp sport { 80, 443 } add @visitors { ip daddr quota over 2000 mbytes } counter name "refused" drop',  # one visitor in 24 hours: 1 % of the month
+                   "tcp sport { 80, 443 } goto monthly", 'meta skuid "www-data" goto monthly']  # all visitors, and what nginx sends for the container
+    assert "set visitors { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }" in rules
     assert server.called("tc")[0] == "tc qdisc replace dev ens4 root tbf rate 100mbit burst 256kb latency 400ms"
     most = 200_000 * 1024 ** 2
     assert most < 200 * 1024 ** 3  # what the Standard tier gives free
@@ -405,7 +405,7 @@ class Pretending(check_front.Front):
 
     def __init__(self, **answers):
         super().__init__("https://demo.example.com")
-        self.tries, self.told = 0, {"trusts": "", "holds": 240, "at_once": 200, **answers}
+        self.tries, self.told = 0, {"trusts": "", "holds": 240, "at_once": 200, "refuses": True, **answers}
 
     def try_passcode(self, more=""):
         if self.told["trusts"] and self.told["trusts"] in more:
@@ -417,10 +417,11 @@ class Pretending(check_front.Front):
         return [socket.socket() for _ in range(min(count, self.told["holds"]))]
 
     def begin(self, count):
-        return min(count, self.told["at_once"]), max(count - self.told["at_once"], 0)
+        return min(count, self.told["at_once"]), max(count - self.told["at_once"], 0) if self.told["refuses"] else 0
 
 
-@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"at_once": 230}, False), ({"at_once": 3}, False)])
+@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"at_once": 230}, False), ({"at_once": 3}, False),
+                                           ({"at_once": 210}, False), ({"refuses": False}, False)])
 def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connections(monkeypatch, answers, good):
     monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
     front = Pretending(**answers)
@@ -440,7 +441,8 @@ def test_the_check_of_the_way_out_wants_every_door_as_it_must_be(monkeypatch, wr
     said = []
     assert check_way_out.check(said.append) is (wrong is None)
     ai = demo_ai.PROVIDER.removeprefix("https://")
-    assert asked[-2:] == [(x, 443, x, True) for x in (ai, "alert.example.com")] and not any("secret-part" in x for x in said)
+    closed = [("169.254.169.254", 80), ("1.1.1.1", 80), ("1.1.1.1", 53), ("1.1.1.1", 443, "one.one.one.one"), ("example.com", 80), ("172.30.0.1", 22)]
+    assert asked == [*closed, *[(x, 443, x, True) for x in (ai, "alert.example.com")]] and not any("secret-part" in x for x in said)
 
 
 def test_what_comes_of_a_connection():

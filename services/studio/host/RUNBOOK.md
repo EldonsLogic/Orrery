@@ -358,7 +358,7 @@ Run it **three times, one right after the other**. The machine is fast enough wh
 
 What is known before, read 2026-12-25: `t2d-standard-1` is one whole core of an AMD EPYC 7B13, 2.45 GHz and 3.5 at most (https://docs.cloud.google.com/compute/docs/cpu-platforms, https://docs.cloud.google.com/compute/docs/general-purpose-machines). AMD gives the same generation and the same two numbers for the EPYC 7763 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7763.html). On an EPYC 7763 at GitHub ten judges at once failed that day: the first look took 26 to 30 seconds at worst. So with the code of that day, expect no more from `t2d-standard-1`. `c4d-standard-2` is one core with two threads of an EPYC 9B45, two generations newer, 2.7 GHz and 4.1 at most. How much faster our service runs on it is UNVERIFIED; Google publishes no comparable measurement of either. The nearest we have: on an EPYC 9V45 at GitHub, by its name of the same generation as the 9B45, the first look took 10.9 seconds at worst, on 4 cores.
 
-`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. Then on the server, always:
+`does not say that its AI is the stand-in`: nothing was sent and nothing was paid; do the lines on the server above once more. An hour after its start the demo stops asking the stand-in by itself and tells Eldon's phone; `systemctl restart demo` gives another hour. The mail of A7, if it is set up already, comes during the load run, and that is right. Then on the server, always:
 
 ```bash
 rm -f /run/demo/load-run; docker stop stand-in; systemctl restart demo
@@ -472,9 +472,9 @@ Then C1, C2 and one walk through the pages.
 **One visitor** loads too much or does harm. When an address has had its 2,000 MB, Eldon's phone gets a message and that address gets no page until a day has gone by since its first visit. On the server, after `sudo -i`:
 
 ```bash
-nft list set inet demo day | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
+nft list set inet demo visitors | tr ',' '\n' | grep used                                            # what each address has had since its first visit of the day
 ss -Htn state established '( sport = :443 )' | awk '{print $4}' | cut -d: -f1 | sort | uniq -c | sort -rn | head   # who is connected now
-nft flush set inet demo day                 # judges sit there: everybody starts at zero again
+nft flush set inet demo visitors                 # judges sit there: everybody starts at zero again
 iptables -I INPUT -s ADDRESS -j DROP        # a stranger: shut out until the server restarts. With -D in the place of -I: let in again
 ```
 

@@ -22,6 +22,7 @@ proof() {  # proof "what it shows" command...
   tail -40 "$WORK/last" | sed 's/^/        /'
 }
 refused() { ! "$@"; }
+must() { [ $failed = 0 ] || { systemctl status demo-firewall nginx demo --no-pager -l | tail -60; die "without this the rest shows nothing"; }; }
 processor() { sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -1; }
 visitor() { ip netns exec visitors "$@"; }
 healthy() { visitor curl -fsS -m 3 -o /dev/null "https://$TRY_HOST/healthz" 2>/dev/null; }
@@ -181,6 +182,7 @@ proof "an image without a fingerprint is refused" refused setup localhost:5000/d
 touch "$WORK/early"
 while [ -e "$WORK/early" ]; do visitor curl -s -m 1 http://203.0.113.1/ >> "$WORK/early-page"; echo >> "$WORK/early-asked"; sleep 0.2; done 2> /dev/null &
 proof "a fresh server is set up; the front door waits for the certificate" setup_says NEXT
+must
 rm "$WORK/early"; sleep 2
 no_other_page() { echo "asked $(wc -l < "$WORK/early-asked") times during the setup, $(wc -c < "$WORK/early-page") bytes came"; [ "$(wc -l < "$WORK/early-asked")" -gt 20 ] && [ ! -s "$WORK/early-page" ]; }
 proof "  meanwhile no page of Debian's stood open" no_other_page
@@ -215,6 +217,7 @@ rm "$WORK/asked-for"
 mkdir -p /run/demo && touch /run/demo/load-run && stand_in_ai || die "the stand-in for the AI does not start"
 systemctl start demo
 proof "it answers through the front door" wait_up
+must
 start_lines() {
   journalctl -u demo -o cat --no-pager | grep -E '"(rehearsed|started)"' | tail -2 | tee "$WORK/started"
   grep -q '"rehearsed", "ok": true' "$WORK/started" && grep -q '"ai": true, "ai_stand_in": true, "alert": true, "ip_header": "X-Forwarded-For"' "$WORK/started"
@@ -287,7 +290,7 @@ proof "the metadata address is closed to the container and the front door" metad
 proof "  and to any other container on this server" is refused other_container
 proof "the container reaches the AI's host and that of the messages, and nothing else (check_way_out.py)" way_out
 rules_away() {
-  iptables -D DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset; for c in in pass turn; do nft flush chain inet demo $c; done
+  iptables -D DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset; for c in from_container onward redirected; do nft flush chain inet demo $c; done
   is "open 200" other_container && ! way_out | tee "$WORK/open" && [ "$(grep -c '^FAIL.*: open$' "$WORK/open")" = 5 ]
 }
 proof "  these tests can fail: without the rules five doors stand open" rules_away
@@ -381,7 +384,7 @@ ten_first_visits() {  # milliseconds until ten browsers, each with an empty memo
   wait "${pids[@]}"; echo $((($(date +%s%N) - start) / 1000000))
 }
 same_moment() {
-  local limit took good=0
+  local limit took good=0; [ ${#files[@]} -gt 10 ] || good=1
   for limit in 50 100 200 none; do
     if [ $limit = none ]; then tc qdisc del dev to-visitors root; else tc qdisc replace dev to-visitors root tbf rate ${limit}mbit burst 256kb latency 400ms; fi
     took=$(ten_first_visits); echo "$(processor): limit $limit Mbit/s: $took ms for ten times ${#files[@]} files, $(cat "$WORK"/got-* | wc -c) bytes in all"
@@ -410,7 +413,7 @@ times() {  # for comparing, no proof: the host is another machine
 times "ten judges at once without the speed limit" ten_judges 203.0.113.30
 /usr/local/sbin/demo-firewall to-visitors
 times "ten judges at once with it" ten_judges 203.0.113.31
-echo "what these ten got in all, of the 2,000 MB for one address and day: $(nft list set inet demo day | grep -oE '203\.0\.113\.31 quota over [0-9]+ mbytes used [0-9]+ [a-z]+')"
+echo "what these ten got in all, of the 2,000 MB for one address and day: $(nft list set inet demo visitors | grep -oE '203\.0\.113\.31 quota over [0-9]+ mbytes used [0-9]+ [a-z]+')"
 ways
 
 say "The cap on what the front door sends in one month"
@@ -465,13 +468,13 @@ proof "  another address does" page_for 21
 share_told() { systemctl start demo-watch; ! page_for 20; systemctl start demo-watch; told "had its 2,000 MB of today"; }
 proof "  one message tells the owner" is 1 share_told
 who() {  # the two lists of the runbook (D, "One visitor")
-  nft list set inet demo day | tr ',' '\n' | grep used | tee "$WORK/who"
+  nft list set inet demo visitors | tr ',' '\n' | grep used | tee "$WORK/who"
   visitor curl -s -m 5 --limit-rate 10k --interface 203.0.113.21 -o /dev/null "$big" & sleep 2
   ss -Htn state established '( sport = :443 )' | awk '{print $4}' | cut -d: -f1 | sort | uniq -c | sort -rn | head | tee "$WORK/connected"; wait $!
   grep -q '203\.0\.113\.20 ' "$WORK/who" && grep -q '203\.0\.113\.21$' "$WORK/connected"
 }
 proof "  the runbook's lines show which address had how much, and who is connected" who
-given_back() { nft flush set inet demo day && page_for 20; }
+given_back() { nft flush set inet demo visitors && page_for 20; }
 proof "  given back as in the runbook: it gets pages again" given_back
 shut_out() { iptables -I INPUT -s 203.0.113.20 -j DROP; ! page_for 20 && page_for 21 && iptables -D INPUT -s 203.0.113.20 -j DROP && page_for 20; }
 proof "  shut out as in the runbook, and let in again" shut_out

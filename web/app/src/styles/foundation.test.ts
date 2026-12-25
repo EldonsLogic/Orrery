@@ -1,6 +1,6 @@
 // WEB-029: the design foundation defines each role once and keeps glass to a safe, solid-by-default material.
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const read = (rel: string) => readFileSync(join(__dirname, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -120,9 +120,33 @@ describe('controls', () => {
     expect(button).toContain('var(--touch-target)');
     expect(button).toContain('outline: var(--focus-ring-width) solid var(--color-primary)');
   });
-  it('shows the ring of the controls on a title or line that the reading place moves to', () => {
-    expect(read('./foundation.css')).toMatch(/:where\(\[tabindex='-1'\]\):focus-visible \{\s*outline: var\(--focus-ring-width\) solid var\(--color-primary\);\s*outline-offset: var\(--focus-ring-offset\);/);
-    expect(read('../components/practice/Ask.module.css')).not.toMatch(/outline: (none|0)/);
+  it('draws the ring around what can be pressed, and none around a title or line that only gets the reading place', () => {
+    expect(css).toMatch(/:where\(\[tabindex='-1'\]\):focus-visible \{\s*outline: none;\s*\}/);
+    expect(css).toMatch(
+      /:where\(\[tabindex='-1'\]:is\(a, button, input, select, textarea, \[role='listbox'\]\)\):focus-visible \{\s*outline: var\(--focus-ring-width\) solid var\(--color-primary\);\s*outline-offset: var\(--focus-ring-offset\);/,
+    );
+    // The same on every page: no page draws a frame of its own around such a title or line.
+    const src = join(__dirname, '..');
+    const framed: string[] = [];
+    let seen = 0;
+    for (const file of (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx') && !f.includes('.test.'))) {
+      const code = readFileSync(join(src, file), 'utf8');
+      const sheets = new Map([...code.matchAll(/import (\w+) from '([^']+\.module\.css)'/g)].map((m) => [m[1], m[2]!]));
+      for (const [tag] of code.matchAll(/<\w+\b(?:[^<>]|=>|<[^<>]*>)*?tabIndex=\{-1\}(?:[^<>]|=>)*>/g)) {
+        if (/<(a|button|input|select|textarea)\b|role="listbox"/.test(tag)) continue;
+        seen++;
+        for (const [, sheet, name] of tag.matchAll(/\b(\w+)\.(\w+)\b/g)) {
+          const at = sheets.get(sheet!);
+          if (!at) continue;
+          const rules = readFileSync(join(src, file, '..', at), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+          for (const [, selector, body] of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+            if (new RegExp(`\\.${name}(?![\\w-])[^\\s,]*:focus`).test(selector!) && /outline:(?! *none)/.test(body!)) framed.push(`${file}: .${name}`);
+          }
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(25);
+    expect(framed).toEqual([]);
   });
   it('gives inputs the md height and the control radius', () => {
     expect(control).toContain('min-block-size: var(--control-md)');

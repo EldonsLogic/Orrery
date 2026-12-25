@@ -38,6 +38,8 @@ class Judge:
         u = urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/") or u.query:
             raise ValueError("give the address judges open, for example https://demo.example.com")
+        if u.scheme == "http" and u.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("use https: over http the passcode could be read on its way")
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         self.line = kind(u.hostname, u.port, timeout=120)
         self.origin, self.cookie, self.thread = f"{u.scheme}://{u.netloc}", "", "t-1"
@@ -148,20 +150,28 @@ def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS
             + (f"  SLOW: {late} over {took[0][4]:g}" if late else ""))
     for why in stopped:
         say(f"  STOPPED  {why}")
+    say("Not shown by this run: the money limits. The stand-in for the AI counts one token per call, so ten judges never come near them.")
     good = not stopped and (slow_is_fine or not slow)
     say("FAIL: do not open the demo on this host as it is (README, \"The load run\")" if not good
         else f"PASS, but {slow} slow steps: fine only on a machine that is not the host" if slow else "PASS")
     return good
 
 
-if __name__ == "__main__":
+def main(words=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("url", help="the demo's public address, the same as DEMO_ORIGIN")
     ap.add_argument("--judges", type=int, default=10, help="at most 40: one address opens no more spaces a day")
     ap.add_argument("--slow-is-fine", action="store_true", help="name slow steps without failing: for a shared test machine, never for the host")
-    args = ap.parse_args()
+    args = ap.parse_args(words)
     if not os.environ.get("DEMO_PASSCODE"):
         ap.error("set DEMO_PASSCODE in the environment")
     if not 1 <= args.judges <= 40:
         ap.error("between 1 and 40 judges")
-    sys.exit(0 if run(args.url, os.environ["DEMO_PASSCODE"], args.judges, slow_is_fine=args.slow_is_fine) else 1)
+    try:
+        return 0 if run(args.url, os.environ["DEMO_PASSCODE"], args.judges, slow_is_fine=args.slow_is_fine) else 1
+    except ValueError as exc:  # the address, before anything is sent
+        ap.error(str(exc))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

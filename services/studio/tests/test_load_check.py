@@ -12,6 +12,7 @@ from services.studio import load_check, online, stand_in_ai
 from services.studio.online_store import Limits, Store
 from studio_testlib import REPO
 from test_online import Provider, static  # noqa: F401  (a fixture)
+from test_online_limits import events, host  # noqa: F401  (a fixture)
 
 
 class Quiet(WSGIRequestHandler):
@@ -55,6 +56,7 @@ def test_judges_go_the_whole_way_and_leave_nothing_behind(demo):
     for step in ("story", "plan made", "approve the plan", "company, first look", "a question", "search", "approve an invoice", "approval page, all at once"):
         assert re.search(rf"^  {step} +median", steps, re.M), steps
     assert said[-1] == "PASS" and T.PASS not in steps
+    assert "one token per call" in said[-2] and "money" in said[-2]
     assert found["store"]._db.execute("SELECT COUNT(*) FROM spaces WHERE closed = 0 OR answers IS NOT NULL OR practice IS NOT NULL").fetchone() == (0,)  # each judge signed out
 
 
@@ -93,6 +95,41 @@ def test_a_busy_service_is_asked_again_like_a_page_does_and_the_wait_counts(monk
 def test_only_the_address_judges_open_is_taken(address):
     with pytest.raises(ValueError):
         load_check.Judge(address, "x", [])
+
+
+@pytest.mark.parametrize("address", ["http://demo.example.com", "http://192.168.1.7:8080", "http://localhost.example.com", "http://127.0.0.1.example.com"])
+def test_the_passcode_leaves_this_machine_only_encrypted(address, monkeypatch, capsys):
+    monkeypatch.setattr(load_check.http.client.HTTPConnection, "connect", lambda self: pytest.fail("it must not even call"))
+    with pytest.raises(ValueError, match="https"):
+        load_check.Judge(address, "x", [])
+    monkeypatch.setenv("DEMO_PASSCODE", "the passcode of the day")
+    with pytest.raises(SystemExit) as stop:
+        load_check.main([address])
+    said = capsys.readouterr()
+    assert stop.value.code == 2 and "https" in said.err and "passcode of the day" not in said.err + said.out
+
+
+@pytest.mark.parametrize("address", ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "https://demo.example.com"])
+def test_a_run_on_this_machine_needs_no_https(address):
+    assert load_check.Judge(address, "x", []).origin == address
+
+
+@pytest.mark.parametrize("key", ["a real key, as an example", "made-up ", "", None])
+def test_the_service_does_not_start_when_a_real_key_would_go_to_another_address(host, monkeypatch, key):  # noqa: F811
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://10.0.0.9:9000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key) if key is not None else monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with pytest.raises(online.StudioConfigError, match="ANTHROPIC_BASE_URL") as stop:
+        online.create_app()
+    assert "a real key" not in str(stop.value) and "10.0.0.9" not in str(stop.value) and host.asked == [] and host.made == []
+
+
+def test_the_made_up_key_goes_to_the_stand_in_and_every_other_to_the_provider(host, monkeypatch, capsys):  # noqa: F811
+    assert online.create_app() and events(capsys)[-1]["ai_stand_in"] is False
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "")  # a setting left empty on the host's page
+    assert online.create_app() and events(capsys)[-1]["ai_stand_in"] is False
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://10.0.0.9:9000")
+    assert online.create_app() and events(capsys)[-1]["ai_stand_in"] is True
+    assert [kw["base_url"] for kw in host.made] == ["https://api.anthropic.com", "https://api.anthropic.com", "http://10.0.0.9:9000"]
 
 
 @pytest.fixture()

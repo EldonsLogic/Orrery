@@ -31,4 +31,5 @@ USER demo
 EXPOSE 8080
 # One worker: the sealed decisions live in this process. Host health checks use /healthz. The worker class and no
 # keep-alive bound the time one slow visitor holds a thread; the host's proxy must still buffer requests and replies (README).
-CMD ["sh", "-c", "exec gunicorn --workers 1 --threads 48 --worker-class services.studio.worker.Worker --keep-alive 0 --bind 0.0.0.0:${PORT} --worker-tmp /dev/shm --no-control-socket 'services.studio.online:create_app()'"]
+# 120 seconds for the start: it goes a judge's whole way once before the first visitor (rehearsal.py), and a slow host takes longer.
+CMD ["sh", "-c", "exec gunicorn --workers 1 --threads 48 --worker-class services.studio.worker.Worker --timeout 120 --keep-alive 0 --bind 0.0.0.0:${PORT} --worker-tmp /dev/shm --no-control-socket 'services.studio.online:create_app()'"]

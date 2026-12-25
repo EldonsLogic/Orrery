@@ -315,15 +315,16 @@ def host(monkeypatch, tmp_path, static):
     sdk = ModuleType("anthropic")
     for name in ("AuthenticationError", "PermissionDeniedError", "NotFoundError", "RateLimitError", "APIConnectionError", "InternalServerError", "APIStatusError"):
         setattr(sdk, name, type(name, (Exception,), {}))
-    sdk.says, sdk.asked = None, []
+    sdk.says, sdk.asked, sdk.made = None, [], []
 
     def retrieve(model, timeout):
         sdk.asked.append(model)
         if sdk.says:
             raise sdk.says("key sk-made-up is wrong")
-    sdk.Anthropic = lambda **kw: NS(models=NS(retrieve=retrieve))
+    sdk.Anthropic = lambda **kw: sdk.made.append(kw) or NS(models=NS(retrieve=retrieve))
     monkeypatch.setitem(sys.modules, "anthropic", sdk)
     monkeypatch.setattr(logging.root, "handlers", [*logging.root.handlers])  # what `create_app` sets there ends with the test
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     for k, v in {"DEMO_ORIGIN": ORIGIN, "DEMO_PASSCODE": PASS, "DEMO_SECRET": HOST_KEY, "DEMO_DB": str(tmp_path / "h.sqlite"),
                  "DEMO_STATIC": str(static), "DEMO_END_DAY": END, "DEMO_IP_HEADER": "X-Client", "ANTHROPIC_API_KEY": "made-up"}.items():
         monkeypatch.setenv(k, v)

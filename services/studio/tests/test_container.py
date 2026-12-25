@@ -1,4 +1,5 @@
 """WEB-062: checks of the online demo's container file. Docker is never started here."""
+import posixpath
 import re
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ def test_every_copied_path_is_in_the_repo_and_the_engine_is_not():
 def test_it_runs_one_worker_without_root_and_names_no_secret():
     assert STEPS.index("USER demo") < next(i for i, s in enumerate(STEPS) if s.startswith("CMD"))
     assert "--workers 1 " in STEPS[-1] and "create_app()" in STEPS[-1]
+    assert "--timeout 120 " in STEPS[-1]  # the start works for seconds before the first visitor, on a slow host for many
     assert not re.search(r"DEMO_(PASSCODE|SECRET|ALERT_URL)|API_KEY", FILE)
     ignored = (HERE / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()
     assert ignored[1] == "**" and {"**/.env", "**/.env.*", "**/*.sqlite*"} <= set(ignored)
@@ -51,20 +53,40 @@ def _matches(pattern: str, path: str) -> bool:
     return re.fullmatch(rule + "(/.*)?", path) is not None
 
 
-def container_files() -> list:
-    """The repo's own files the running image gets: its COPY lines, without what the ignore file leaves out."""
-    rules = [x for x in (HERE / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines() if x and x[0] != "#"]
-    last = max(i for i, s in enumerate(STEPS) if s.startswith("FROM"))
-    copied = [s.split()[1] for s in STEPS[last:] if s.startswith("COPY") and "--from" not in s]
-    found = []
-    for file in (f for c in copied for f in ([P.REPO / c] if (P.REPO / c).is_file() else (P.REPO / c).rglob("*")) if f.is_file()):
-        path, out = file.relative_to(P.REPO).as_posix(), False
+def let_in(paths) -> list:
+    """Those of these files that the ignore file lets into the build."""
+    rules, found = [x for x in (HERE / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines() if x and x[0] != "#"], []
+    for path in paths:
+        out = False
         for rule in rules:  # the last line that names the file decides
             if _matches(rule.lstrip("!"), path):
                 out = rule[0] != "!"
         if not out:
             found.append(path)
     return found
+
+
+def container_files() -> list:
+    """The repo's own files the running image gets: its COPY lines, without what the ignore file leaves out."""
+    last = max(i for i, s in enumerate(STEPS) if s.startswith("FROM"))
+    copied = [s.split()[1] for s in STEPS[last:] if s.startswith("COPY") and "--from" not in s]
+    return let_in(f.relative_to(P.REPO).as_posix() for c in copied for f in ([P.REPO / c] if (P.REPO / c).is_file() else (P.REPO / c).rglob("*")) if f.is_file())
+
+
+def test_no_screen_file_in_the_build_needs_one_that_is_left_out():
+    """The build checks the types of every file it gets, so one that imports a test would stop it."""
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "web"], cwd=P.REPO, capture_output=True, text=True, check=True)
+    every = set(listed.stdout.splitlines())
+    built = set(let_in(sorted(every)))
+    assert "web/app/src/ui/axe.test.tsx" in every - built and "web/app/src/components/practice/AskPanel.tsx" in built
+    missing = []
+    for file in sorted(f for f in built if f.endswith((".ts", ".tsx")) and (P.REPO / f).is_file()):
+        for name in re.findall(r"""(?:from|import)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]""", (P.REPO / file).read_text(encoding="utf-8")):
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(file), name))
+            meant = {path + end for end in ("", ".ts", ".tsx", "/index.ts", "/index.tsx")} & every
+            if meant and not meant & built:
+                missing.append(f"{file} -> {name}")
+    assert not missing
 
 
 JUDGE = """

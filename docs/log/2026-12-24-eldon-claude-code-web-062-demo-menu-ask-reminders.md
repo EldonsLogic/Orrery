@@ -198,3 +198,9 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - Two tests of the waiting line depended on the speed of the machine; they now keep every message until all ten have settled. A new one brings 24 at the same moment and holds the bound of eight and ten; 50 of 50 runs green with ten busy processes beside them.
 - The history of a record says "You approved the invoice"; the search page has one button that searches as the next role.
 - Merged #983, #1036 and #1038 at their latest heads.
+- The first build of the image on GitHub stopped: the image leaves out test files, and one list of screens that only a test uses imports that test. The list is left out too, and a test names every such file before the build does.
+- The service does not start when `ANTHROPIC_BASE_URL` is set and the key is not the made-up one of the stand-in, so a real key never goes to another address. Without the setting the provider's own address is written in the code.
+- The load run takes `http` only on the same machine, because the passcode goes with it, and says that it does not show the money limits.
+- The start may take 120 seconds instead of 30 before the server gives up: a slow host needs longer for the first whole way.
+- A title, line or message that only gets the reading place has no frame on any page, as #1038 decided for Ask; what can be pressed keeps its ring. A test reads every page for it; the first steps page drew its own.
+- Ask gives a new answer the reading place only while the visitor still waits where they asked; whoever types the next question stays in the box. When "Try again" ends in an answer without that button, the reading place goes to the page's title.

@@ -4,8 +4,8 @@ nothing and leaves the day's money as it was. It is for load runs only: nobody w
 
     python3 -m services.studio.stand_in_ai --port 9000 --seconds 5
 
-Start the service with ANTHROPIC_BASE_URL=http://<this address>:9000 and any made-up ANTHROPIC_API_KEY; its `started` line then says
-`"ai_stand_in": true`. Standard library only; what it is sent is neither kept nor written to a log."""
+Start the service with ANTHROPIC_BASE_URL=http://<this address>:9000 and ANTHROPIC_API_KEY=made-up; its `started` line then says
+`"ai_stand_in": true`. With any other key it does not start. Standard library only; what it is sent is neither kept nor written to a log."""
 from __future__ import annotations
 
 import argparse
@@ -13,6 +13,7 @@ import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+KEY = "made-up"  # the only key the service takes together with another address than the provider's (online.py, `create_app`)
 MOST_BYTES = 200_000  # the service's own requests are far smaller
 FACTS = {  # question: the value, and the words of the example story that say it, in English and in Arabic
     "q_company_name": ("Al Noor Trading", "Al Noor Trading", "النور للتجارة"),

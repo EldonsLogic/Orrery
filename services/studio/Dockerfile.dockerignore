@@ -18,5 +18,7 @@
 # The test phone seals its secret with this one helper (demo_identity.py).
 !services/control-plane/tests/identity/mfa_helpers.py
 **/*.test.*
+# The list of screens that axe.test.tsx checks; it needs that test.
+web/app/src/ui/axe.screens.tsx
 web/app/out
 web/marketing/out

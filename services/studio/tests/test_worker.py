@@ -86,7 +86,7 @@ def _start(port, tmp_path, log):
     flags = shlex.split(COMMAND.replace("0.0.0.0:${PORT}", f"127.0.0.1:{port}").replace("--worker-tmp /dev/shm ", ""))[1:]
     with (tmp_path / log).open("wb") as err:
         return subprocess.Popen([sys.executable, "-m", "gunicorn", "-c", str(tmp_path / "conf.py"), *flags], cwd=P.REPO, env={
-            **os.environ, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": PASSCODE, "DEMO_SECRET": "a-made-up-key-for-these-tests-only",
+            **{k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}, "DEMO_ORIGIN": f"http://127.0.0.1:{port}", "DEMO_PASSCODE": PASSCODE, "DEMO_SECRET": "a-made-up-key-for-these-tests-only",
             "DEMO_DB": str(tmp_path / "d.sqlite"), "DEMO_STATIC": str(tmp_path / "out"), "DEMO_END_DAY": "9999-12-31"}, stderr=err)
 
 

@@ -34,7 +34,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import _paths as P
-from . import online_practice
+from . import online_practice, stand_in_ai
 from .apphost import LABELS, OWNER, SUBJECT, DiscoveryRuntime, SessionExpired, _Approvals
 from .demo_ai import RATE, DemoAI, answers_for_us, transport
 from .demo_phone import TestPhone
@@ -1091,12 +1091,16 @@ def create_app() -> App:
         raise StudioConfigError("missing settings: " + ", ".join(missing))
     if env["DEMO_ORIGIN"].startswith("https:") and not env.get("DEMO_IP_HEADER"):
         raise StudioConfigError("DEMO_IP_HEADER is required on a public address: every limit per visitor depends on it")
+    elsewhere = env.get("ANTHROPIC_BASE_URL", "")
+    if elsewhere and env.get("ANTHROPIC_API_KEY") != stand_in_ai.KEY:
+        raise StudioConfigError("ANTHROPIC_BASE_URL is set, so the AI's key and the judges' words would go to that address. It is for a load run with the "
+                                f"stand-in, together with ANTHROPIC_API_KEY={stand_in_ai.KEY}: take it away (README, \"The load run\")")
     logging.root.handlers = [_TypeAndPlace()]
     send = None
     if env.get("ANTHROPIC_API_KEY") and time.time() < end_of(env["DEMO_END_DAY"]):  # after the end the key may be gone
         import anthropic  # only with a key: the interview also runs without the AI library
-        from .demo_ai import TIMEOUT_S
-        client = anthropic.Anthropic(max_retries=0, timeout=TIMEOUT_S)
+        from .demo_ai import PROVIDER, TIMEOUT_S
+        client = anthropic.Anthropic(base_url=elsewhere or PROVIDER, max_retries=0, timeout=TIMEOUT_S)
         good, why = answers_for_us(client, anthropic)
         if good is False:
             raise StudioConfigError(f"ANTHROPIC_API_KEY or the model is refused by the provider ({why})")
@@ -1109,6 +1113,6 @@ def create_app() -> App:
     app = App(origin=env["DEMO_ORIGIN"], passcode=env["DEMO_PASSCODE"], secret=env["DEMO_SECRET"], end_day=env["DEMO_END_DAY"],
               store=Store(env["DEMO_DB"], Limits()), static=Path(env["DEMO_STATIC"]), send=send, ip_header=env.get("DEMO_IP_HEADER", ""),
               alert=webhook(env["DEMO_ALERT_URL"]) if env.get("DEMO_ALERT_URL") else None, later=in_background)
-    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, ai_stand_in=bool(send and env.get("ANTHROPIC_BASE_URL")), alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
+    log("started", end_day=env["DEMO_END_DAY"], ai=send is not None, ai_stand_in=bool(send and elsewhere), alert=bool(env.get("DEMO_ALERT_URL")), ip_header=env.get("DEMO_IP_HEADER", ""),
         spaces=app.store.count())  # 0 after a restart: the database is not on the lasting disk
     return app

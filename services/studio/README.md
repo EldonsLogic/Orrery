@@ -170,15 +170,17 @@ Ten judges behind one address, all at the same time, on the real host and before
 
 **The AI is a stand-in here**, so that the run costs nothing: `stand_in_ai.py` speaks the two calls the service makes, knows only the example story and waits five seconds before each reply. It is in the same image.
 1. Start a second container from the image, inside the host's private network, with the command `python -m services.studio.stand_in_ai --host 0.0.0.0 --port 9000`. It needs no setting, no disk and no public address.
-2. Give the demo `ANTHROPIC_BASE_URL=http://<that container>:9000` and `ANTHROPIC_API_KEY=made-up`, and restart it. `started` must say `"ai_stand_in": true`.
+2. Give the demo `ANTHROPIC_BASE_URL=http://<that container>:9000` and `ANTHROPIC_API_KEY=made-up`, and restart it. `started` must say `"ai_stand_in": true`. It is the only key the service takes with that address: with another one it does not start, so a real key never goes there.
 3. On a founder's computer, from the repo root, with the passcode in the environment:
 
    ```bash
    DEMO_PASSCODE=... python3 services/studio/load_check.py https://demo.example.com
    ```
 
-   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: everybody got through, no page took longer than 2 seconds, and the first look at a company not longer than 20. The waits of a page that asks a busy service again count as waiting.
-4. Take the address away, set the real key, stop the second container and restart the demo. `started` must say `"ai_stand_in": false`. **Do not leave this out:** judges would get the answers of the stand-in, which knows one story only.
+   It takes about two minutes. Each judge signs in, sends the example, approves the plan, opens the practice company and its pages, asks, approves an invoice and signs out, which deletes what they did. Then all ten open their approval page at one moment. It must end with `PASS`: everybody got through, no page took longer than 2 seconds, and no look at the practice company, the first one and the one after an approval, longer than 20. The waits of a page that asks a busy service again count as waiting.
+4. Take the address away, set the real key, stop the second container and restart the demo. `started` must say `"ai_stand_in": false`. Until then judges would get the answers of the stand-in, which knows one story only.
+
+**It does not show the money limits:** the stand-in counts one token per call. With the real AI ten judges behind one address share the dollar a day of that address (ADR-0141, item 5) and may use it up; then the interview goes on without the AI, and a founder gets the alert.
 
 `FAIL` with `SLOW` on pages: a faster core before anything else. The service works out one thing at a time, so more cores do not help. `STOPPED` names the step at which a judge could not go on. One address may open 40 spaces a day, so at most three runs of ten a day from one network.
 

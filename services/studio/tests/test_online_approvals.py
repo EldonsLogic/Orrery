@@ -2,6 +2,9 @@
 fails without it. The company itself: test_online_practice.py."""
 from __future__ import annotations
 
+import json
+import socket
+import threading
 import time
 from decimal import Decimal
 
@@ -11,8 +14,9 @@ from services.studio import online, online_practice, pace
 from services.studio.online_store import DAY, Limits
 from services.studio.practice import PracticeError
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
+from studio_testlib import at_once
 from test_online_limits import still
-from test_online_practice import FIGURES, PATH, RECORDS, answer, approved, full, refused, sid
+from test_online_practice import FIGURES, PATH, RECORDS, answer, approved, full, refused, sid, until
 
 RELEASE = "/v1/demo/practice/release"
 
@@ -260,10 +264,163 @@ def test_it_takes_the_judges_one_lock_and_a_place_in_the_line(make, small):
     space = b.app.spaces.get(sid(b))
     with space.busy:
         assert refused(release(b, "INV-1"), 429, "busy")
-    done = full(b.app._approvals)
-    assert refused(release(b, "INV-1"), 429, "busy") and waiting(b) == ["INV-1", "INV-2", "SO-1"]
-    done()
     assert release(b, "INV-1").status == 200 and not space.busy.locked()
+
+
+DECISION = "/v1/discovery/decision"
+
+
+def pressed(b, what):
+    """The press of "Send" on the plan, or of "Approve" on an invoice, with all that the page read before it."""
+    if what == "invoice":
+        body = {"ids": ["INV-1"], "planDigest": digest(b)}
+        return lambda **env: b.call("POST", RELEASE, body, **env)
+    real, sent = b.call, []
+    b.call = lambda method, path, body=None, **env: sent.append(body) if path == DECISION else real(method, path, body, **env)
+    b.approve()
+    b.call = real
+    return lambda **env: b.call("POST", DECISION, sent[0], **env)
+
+
+def before(app, what, **who):
+    """A judge who is about to approve the plan, or an invoice of the company."""
+    if what == "invoice":
+        b = approved(app, **who)
+        assert waiting(b)
+    else:
+        b = Browser(app, **who).sign_in()
+        b.to_plan()
+    return b, pressed(b, what)
+
+
+def nothing_approved(b, what):
+    if what == "invoice":
+        return waiting(b) == ["INV-1", "INV-2", "SO-1"]
+    return b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "awaiting"
+
+
+@pytest.fixture()
+def turn(monkeypatch):
+    """`turn(app)`: somebody else's approval is being worked out until the returned event is set."""
+    ends = []
+
+    def taken(app):
+        go, there = threading.Event(), threading.Event()
+
+        def somebody():
+            with app._approvals.mine():
+                there.set()
+                go.wait(60)
+        threading.Thread(target=somebody, daemon=True).start()
+        assert there.wait(10)
+        ends.append(go)
+        return go
+    yield taken
+    for go in ends:
+        go.set()
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_ten_judges_in_one_room_who_approve_in_the_same_instant_are_all_heard(make, small, monkeypatch, what):
+    monkeypatch.setattr(pace, "TURN_SECONDS", 600.0)  # the end of the wait has a test of its own
+    app = make(Provider())
+    judges = [before(app, what) for _ in range(10)]
+    assert [r.status for r in at_once(*(press for _, press in judges))] == [200] * 10
+    assert not any(nothing_approved(b, what) for b, _ in judges)
+    assert not app._approvals.waiting() and not app.pace._inside
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_who_waits_too_long_is_told_to_press_again_and_nothing_is_approved(make, small, monkeypatch, turn, what):
+    monkeypatch.setattr(pace, "TURN_SECONDS", 0.3)
+    app = make(Provider())
+    b, press = before(app, what)
+    go = turn(app)
+    assert refused(press(), 429, "busy") and app._approvals.waiting() == 1 and nothing_approved(b, what)
+    go.set()
+    assert press().status == 200 and not nothing_approved(b, what)
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_one_judge_has_one_place_in_that_line_and_all_together_a_few(make, small, monkeypatch, turn, what):
+    monkeypatch.setattr(pace, "TURNS", 3)
+    app = make(Provider())
+    judges, said = [before(app, what) for _ in range(3)], []
+    go = turn(app)
+    waits = [threading.Thread(target=lambda press=press: said.append(press().status)) for _, press in judges[:2]]
+    for n, t in enumerate(waits, 2):
+        t.start()
+        until(lambda n=n: app._approvals.waiting() == n)
+    began = time.monotonic()
+    assert refused(judges[0][1](), 429, "busy") and app._approvals.waiting() == 3  # a second press of the same judge
+    assert refused(judges[2][1](), 429, "busy") and nothing_approved(judges[2][0], what)  # the line is full
+    assert time.monotonic() - began < 5
+    go.set()
+    for t in waits:
+        t.join(60)
+    assert said == [200, 200] and judges[2][1]().status == 200
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_a_judge_who_closes_the_page_leaves_the_line_and_nothing_is_approved(make, small, turn, what):
+    app = make(Provider())
+    b, press = before(app, what)
+    turn(app)
+    ours, theirs = socket.socketpair()
+    said = []
+    t = threading.Thread(target=lambda: said.append(press(**{"gunicorn.socket": ours})))
+    t.start()
+    until(lambda: app._approvals.waiting() == 2)
+    theirs.close()
+    t.join(10)
+    assert refused(said[0], 429, "busy") and app._approvals.waiting() == 1 and nothing_approved(b, what)
+    assert not app.spaces.get(sid(b)).busy.locked() and not app.pace._inside
+    ours.close()
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_start_again_while_an_approval_waits_works_at_once_and_nothing_is_approved(make, small, turn, what):
+    app = make(Provider())
+    b, press = before(app, what)
+    go, said = turn(app), []
+    t = threading.Thread(target=lambda: said.append(press()))
+    t.start()
+    until(lambda: app._approvals.waiting() == 2)
+    assert b.call("POST", "/v1/demo/restart", {}).status == 200
+    go.set()
+    t.join(30)
+    assert refused(said[0], 429, "busy") and b.call("GET", "/v1/demo/next").json == {"next": []}
+    assert "INV-1" not in json.dumps(b.app.store.practice(sid(b)))
+
+
+def test_the_plan_may_change_while_its_approval_waits_and_then_nothing_is_approved(make, turn):
+    app = make(Provider())
+    b, press = before(app, "plan")
+    go, said = turn(app), []
+    t = threading.Thread(target=lambda: said.append(press()))
+    t.start()
+    until(lambda: app._approvals.waiting() == 2)
+    b.answers()["q_branches"]["values"] = {"branches": 9}
+    go.set()
+    t.join(30)
+    assert (said[0].status, said[0].json) == (409, {"error": {"code": "OA-006"}}) and nothing_approved(b, "plan")
+
+
+@pytest.mark.parametrize("what", ["plan", "invoice"])
+def test_judges_who_wait_to_approve_keep_no_place_of_the_pages(make, small, turn, what):
+    app = make(Provider())
+    judges = [before(app, what) for _ in range(pace.TURNS - 1)]
+    go = turn(app)
+    waits = [threading.Thread(target=press) for _, press in judges]
+    for t in waits:
+        t.start()
+    until(lambda: app._approvals.waiting() == pace.TURNS)
+    assert not app.pace._inside["all"] and pace.TURNS < pace.MESSAGES_AT_ONCE
+    beside = Browser(app).sign_in()  # the same address
+    assert beside.call("GET", "/v1/demo/next").status == judges[0][0].call("GET", "/v1/discovery/draft").status == 200
+    go.set()
+    for t in waits:
+        t.join(60)
 
 
 def test_an_approval_never_waits_behind_companies_that_are_being_made(make, small):

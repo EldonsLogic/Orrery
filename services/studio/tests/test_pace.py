@@ -2,9 +2,11 @@
 service does with it is tested in test_online_limits.py."""
 from __future__ import annotations
 
+import re
 import threading
 import time
 from contextlib import ExitStack
+from pathlib import Path
 
 import pytest
 
@@ -71,10 +73,10 @@ def test_bodies_on_their_way_are_bounded_per_address_and_apart_for_who_signs_in(
 
 def test_one_space_waits_for_the_ai_with_one_message():
     p = pace.Pace()
-    with p.one("a", "x", long=True):
-        with pytest.raises(pace.Busy), p.one("a", "x", long=True):
+    with p.one("a", "x", long="message"):
+        with pytest.raises(pace.Busy), p.one("a", "x", long="message"):
             pass
-        with p.one("b", "x", long=True), p.one("a", "x"):
+        with p.one("b", "x", long="message"), p.one("a", "x"):
             pass
 
 
@@ -165,3 +167,58 @@ def test_even_two_addresses_with_all_who_wait_leave_places_for_the_others():
     six = Limits().source_micro_usd // 156_000
     assert six == 6 and 2 * six + pace.LINE_ALL < pace.MESSAGES_AT_ONCE and pace.LINE_ADDRESS < pace.LINE_ALL
     assert pace.MESSAGES_AT_ONCE + pace.ALL_AT_ONCE < 48
+
+
+# ------------------------------------------------------------------ approvals take turns
+def test_turns_go_by_the_order_of_coming_and_one_at_a_time():
+    turns, order, inside = pace.Turns(), [], []
+
+    def go(n):
+        with turns.mine():
+            inside.append(n)
+            assert len(inside) == 1
+            order.append(n)
+            time.sleep(0.01)
+            inside.pop()
+    threads = [threading.Thread(target=go, args=(n,), daemon=True) for n in range(6)]
+    with turns.mine():
+        for n, t in enumerate(threads):
+            t.start()
+            until = time.monotonic() + 5
+            while turns.waiting() < n + 2 and time.monotonic() < until:
+                time.sleep(0.002)
+    for t in threads:
+        t.join(5)
+    assert order == [0, 1, 2, 3, 4, 5] and not turns.waiting()
+
+
+@pytest.mark.parametrize("why,gone,seconds", [("late", lambda: False, 0.05), ("left", lambda: True, 5.0)])
+def test_who_waited_too_long_or_left_gives_the_place_free(monkeypatch, why, gone, seconds):
+    monkeypatch.setattr(pace, "TURN_SECONDS", seconds)
+    turns = pace.Turns()
+    with turns.mine():
+        began = time.monotonic()
+        with pytest.raises(pace.Busy, match=why), turns.mine(gone):
+            raise AssertionError("it had no turn")
+        assert turns.waiting() == 1 and time.monotonic() - began < 2
+    with turns.mine():
+        pass
+
+
+def test_only_so_many_wait_for_a_turn_and_an_error_gives_it_back(monkeypatch):
+    monkeypatch.setattr(pace, "TURNS", 1)
+    turns = pace.Turns()
+    with pytest.raises(KeyError), turns.mine():
+        with pytest.raises(pace.Busy, match="full"), turns.mine():
+            pass
+        raise KeyError()
+    with turns.mine():
+        assert turns.waiting() == 1
+
+
+def test_the_wait_for_a_turn_ends_before_the_page_gives_up():
+    """After 20 seconds a page of the practice company says that something went wrong (WAIT_MS), and an approval must not go through after that."""
+    api = (Path(__file__).parents[3] / "web/app/src/demo/api.ts").read_text(encoding="utf-8")
+    limit = int(re.search(r"WAIT_MS = ([\d_]+);", api).group(1)) / 1000
+    assert limit == 20 and pace.TURN_SECONDS <= limit - 5
+    assert pace.TURNS >= 10 and pace.TURNS + 10 < pace.MESSAGES_AT_ONCE  # ten judges who approve and ten who wait for the AI

@@ -18,7 +18,7 @@ from services.studio.practice.reminders import reminders
 from test_online import ORIGIN, STORY, Browser, Provider, make, static  # noqa: F401  (fixtures)
 from test_online_approvals import kept, release, waiting
 from test_online_limits import still
-from test_online_practice import PATH, RECORDS, approved, full, refused, sid
+from test_online_practice import PATH, RECORDS, approved, full, refused, sid, until
 
 REMINDERS, ASK = "/v1/demo/reminders", "/v1/demo/ask"
 OPEN = "how much money do we make"  # the code has each of these words and still finds no question, so the AI may choose
@@ -342,6 +342,27 @@ def test_questions_and_reminders_never_stand_in_the_line_of_approvals(make):
     done = full(app._line)  # a crowd of new companies
     assert [r.status for r in both(b)] == [200, 200]
     done()
+
+
+def test_both_lines_full_leave_places_for_the_pages_of_everybody_else(make):
+    app = make(Provider())
+    new, old = ([approved(app, ip=ip) for _ in range(1 + online_practice.WAITING)] for ip in ("203.0.113.77", "203.0.113.78"))
+    for b in old:
+        assert b.call("GET", PATH).status == 200
+    for b in new:
+        app.store.keep_practice(sid(b))  # nothing made yet
+    said = []
+    threads = [threading.Thread(target=lambda b=b, path=path: said.append(b.call("GET", path).status)) for judges, path in ((new, PATH), (old, REMINDERS)) for b in judges]
+    with app._line.turn, app._reads.turn:
+        for t in threads:
+            t.start()
+        until(lambda: app.pace._inside["all"] == len(threads))
+        assert len(threads) == 8 <= pace.ALL_AT_ONCE - 4
+        beside = Browser(app, "203.0.113.79").sign_in()
+        assert beside.call("GET", "/v1/demo/next").status == beside.call("GET", "/v1/discovery/draft").status == 200
+    for t in threads:
+        t.join(60)
+    assert said == [200] * 8
 
 
 def test_a_question_before_the_company_is_made_makes_it_in_the_line_of_companies(make):

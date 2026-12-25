@@ -3,9 +3,9 @@
 Every request of a signed-in visitor may build a plan or open a space, and Python works out one thing at a time. So each
 passes three limits: one per space, a wide one per address, because judges may sit in one room behind one address, and one for
 the whole service, which always leaves threads for `/healthz`, the pages and signing in. A chat message, or a question to the
-practice company, may wait for the AI for seconds, so these have places of their own: many judges who wait for the AI keep nobody
-from the pages. A visitor who is over a limit of
-their own is refused before anything is counted for their address, so nobody uses up the share of the people beside them."""
+practice company, may wait for the AI for seconds, and an approval for its turn, so these have places of their own: many judges
+who wait keep nobody from the pages. A visitor who is over a limit of their own is refused before anything is counted for their
+address, so nobody uses up the share of the people beside them."""
 from __future__ import annotations
 
 import threading
@@ -17,8 +17,8 @@ from .online_store import SpendRefused
 
 SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this many a second); requests being answered
 ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice companies that may be made or wait, so a room can still read
-ALL_AT_ONCE = 12  # of the 48 threads (Dockerfile), counting those that wait
-MESSAGES_AT_ONCE = 24  # chat messages and questions, one per space; the other 12 threads are for `/healthz`, the pages and signing in
+ALL_AT_ONCE = 12  # of the server's 48 threads, counting those that wait. Companies being made and lists being read take 8 at most (online_practice.py)
+MESSAGES_AT_ONCE = 24  # what may wait for seconds: chat messages, questions and approvals. The other 12 threads are for `/healthz`, the pages and signing in
 # Request bodies of one address on their way at one moment, of judges and of visitors who sign in: a slow one holds a thread (online.py, BODY_SECONDS).
 ARRIVING, SIGNING_IN = 16, 8
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
@@ -28,6 +28,9 @@ WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
 # Chat messages that may wait until money set aside for others is free again (`Line`): of one address, of all, and for how many seconds. An
 # address has money for six at once, so even two of them together, with everybody who waits, leave places of MESSAGES_AT_ONCE free.
 LINE_ADDRESS, LINE_ALL, LINE_SECONDS, LOOK_SECONDS = 8, 10, 20.0, 0.5
+# Approvals, of the plan and in the company, are worked out one after the other: how many there may be with the one at work, and for how many
+# seconds one waits. A room of ten may press at one moment. A page gives up after 20 seconds, and an approval must not go through after that.
+TURNS, TURN_SECONDS = 12, 15.0
 KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
 
 
@@ -83,6 +86,40 @@ class Line:
                 self._moved.notify_all()
 
 
+class Turns:
+    """One approval at a time, first come, first served. Side by side they would all end as late as the last one."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._moved, self._line = clock, threading.Condition(), []
+
+    def waiting(self) -> int:
+        """How many there are, with the one at work."""
+        return len(self._line)
+
+    @contextmanager
+    def mine(self, gone=None):
+        """Around the work of one turn, or `Busy` with the reason: "full" at once, "late" after TURN_SECONDS, "left" when `gone()` tells that
+        nobody waits for the answer any more. The place is given back however it ends."""
+        me = object()
+        with self._moved:
+            if len(self._line) >= TURNS:
+                raise Busy("full")
+            until = self._clock() + TURN_SECONDS
+            self._line.append(me)
+        try:
+            with self._moved:
+                while self._line[0] is not me:
+                    left = until - self._clock()
+                    if left <= 0 or (gone and gone()):
+                        raise Busy("late" if left <= 0 else "left")
+                    self._moved.wait(min(left, LOOK_SECONDS))
+            yield
+        finally:
+            with self._moved:
+                self._line.remove(me)
+                self._moved.notify_all()
+
+
 class Pace:
     def __init__(self, clock=time.monotonic):
         self._clock, self._room = clock, threading.Condition()
@@ -128,10 +165,11 @@ class Pace:
                 self._add(self._inside, -1, key)
 
     @contextmanager
-    def one(self, space: str, address: str, long: bool = False):
-        """A place for one request, or `Busy`. `long`: a chat message or a question. It has limits of its own (one at a time per space, the
-        day's messages, the AI money), so it takes no place of its address and none of the pages."""
-        mine, ours, message = ("space", space), ("address", address), ("message", space)
+    def one(self, space: str, address: str, long: str = ""):
+        """A place for one request, or `Busy`. `long` names what may wait for seconds: a "message" (or a question) or an "approval". It has
+        limits of its own (one at a time per space, the day's messages, the AI money, `Turns`), so it takes no place of its address and none
+        of the pages."""
+        mine, ours, message = ("space", space), ("address", address), (long, space)
         every, most, places = ("messages", MESSAGES_AT_ONCE, (message,)) if long else ("all", ALL_AT_ONCE, (mine, ours))
 
         def room() -> bool:

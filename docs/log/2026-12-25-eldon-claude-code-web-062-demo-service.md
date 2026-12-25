@@ -24,3 +24,7 @@ Unknown. No AI call; the AI in the tests is a fake.
 
 ## Next step
 WEB-062: C3 (container, rehearsal, load run) stands on this branch.
+
+## After the security read of 2026-12-25 (claude-sonnet-5-6)
+- Approvals, of the plan and in the company, wait for their turn: first come, first served, twelve with the one at work, 15 seconds at most, one per judge. Ten judges behind one address who press in the same instant are all heard. Before, six of ten approvals of an invoice were turned away. Measured here, all ten in one instant: an invoice 0.3 to 2.4 seconds; the plan 0.3 to 3.2, where it was 1.7 to 2.9 with nobody early.
+- The lines of the builds and of the lists take 8 of the 12 places of the pages at most; a test fills both and opens other pages beside them.

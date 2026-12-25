@@ -107,7 +107,7 @@ afterEach(() => { act(() => root?.unmount()); root = null; vi.unstubAllEnvs(); v
 describe('the answer of the service', () => {
   it('is asked for once, without anything in the address, and drawn only when it is whole', async () => {
     expect((await readPlanRecords()).kind).toBe('ready');
-    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: undefined }]]);
+    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: expect.any(AbortSignal) }]]);
     for (const broken of [{ ...plan, standIn: undefined }, { ...plan, realSystemBuilt: true }, { ...plan, rows: { customer: [{}] } }, { ...plan, tools: [{}] }, { ...plan, currency: 'aed' }, [], null]) {
       answer = json(200, broken);
       expect((await readPlanRecords()).kind).toBe('error');

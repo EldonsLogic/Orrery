@@ -30,3 +30,7 @@ Unknown.
 
 ## Next step
 WEB-062: the menu entries and pages that stand on #981, #1036 and #1038.
+
+## After the first review (claude-sonnet-5-6)
+- A test holds what makes a request's name safe to show: it is cut, and direction signs appear as text. Without either the test is red.
+- The history of a request says customer, not the stored word, in both languages.

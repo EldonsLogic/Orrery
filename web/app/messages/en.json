@@ -1667,7 +1667,11 @@
         "tenant": "Customer"
       },
       "history": {
-        "title": "History"
+        "title": "History",
+        "detail": {
+          "tenant": "Customer",
+          "tenants": "Customers"
+        }
       },
       "stepUp": {
         "title": "MFA step-up (placeholder)",

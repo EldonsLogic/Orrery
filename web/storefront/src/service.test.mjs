@@ -358,13 +358,14 @@ test('a completed reply that does not match the request leaves the order pending
   }
 });
 
-test('an item that left the store can be removed from a cart, and only that', () => {
+test('an item that left the store can be removed from a cart, and only that', async () => {
   const table = { ...stores, [SLUG]: { ...stores[SLUG], items: { ...stores[SLUG].items } } };
   const shop = createStorefront({ stores: table, ...createFakes({ stores: table }) });
   const { cartId } = shop.createCart(SLUG, 'ITEM-A', 1);
   shop.setLine(SLUG, cartId, 'ITEM-B', 1);
   delete table[SLUG].items['ITEM-A'];
   assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 2).code, 'item_not_found');
+  assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'item_not_found');
   assert.deepEqual(shop.setLine(SLUG, cartId, 'ITEM-A', 0).lines, [{ itemRef: 'ITEM-B', quantity: 1 }]);
   assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 0).code, 'item_not_found');
 });

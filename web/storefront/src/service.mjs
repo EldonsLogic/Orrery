@@ -26,7 +26,7 @@ const TIMESTAMP = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9
 const CART_MS = 2 * 60 * 60 * 1000;
 const LIMITS = { maxUnitsPerCart: 20, maxOpenHolds: 20, maxCarts: 1000, maxCodOrders: 20 };
 // Shipping contract 0.2.0: Egypt and EGP only (SHP-011).
-const SHIPPING = { country: 'EG', currency: 'EGP', couriers: new Set(['shipping.bosta', 'shipping.aramex']) };
+export const SHIPPING = { country: 'EG', currency: 'EGP', couriers: new Set(['shipping.bosta', 'shipping.aramex']) };
 const CONNECTION_REF = /^[a-z]{2,4}_[A-Za-z0-9_-]{1,64}$/;
 // Error codes that prove nothing was reserved. Anything else leaves the order pending.
 const NOTHING_RESERVED = new Set(['invalid_request', 'unsupported_contract_version', 'tenant_not_served', 'permission_denied', 'insufficient_stock']);
@@ -205,7 +205,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     const { option, error: refused } = await offeredChoice(store, asked);
     if (refused) return refused;
     if (locked(cart)) return refuse('cart_locked'); // placed while we were asking
-    cart.delivery = { country: asked.country, connectionRef: option.connectionRef };
+    cart.delivery = { country: asked.country, connectionRef: option.connectionRef, courier: option.courier };
     return { ok: true, delivery: option };
   }
 
@@ -341,6 +341,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     if (ended) return ended;
     if (!cart.order) {
       if (cart.lines.size === 0) return refuse('cart_empty');
+      if ([...cart.lines.keys()].some((itemRef) => !Object.hasOwn(store.items, itemRef))) return refuse('item_not_found');
       if (!cart.delivery && needsDelivery(store)) return refuse('delivery_not_chosen');
       const full = noRoom(slug, store, 'maxOpenHolds', cart.visitor, (c) => holdLive(c.order));
       if (full) return full;

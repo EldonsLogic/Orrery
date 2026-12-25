@@ -7,6 +7,7 @@ import { ReadableStream } from 'node:stream/web';
 import { URL, URLSearchParams } from 'node:url';
 import { pickLocale } from '../../public/src/i18n.mjs';
 import { createAssets } from './brand.mjs';
+import { checkoutRoutes } from './checkout.mjs';
 import { COOKIE, FINISHED, MAX_BODY, hostTable } from './http.mjs';
 import { AT_FIELD, cartView, catalogueView, errorView, nameOf, productPath, productView, to } from './views.mjs';
 
@@ -22,6 +23,8 @@ const HEADERS = {
 // The refusals that keep the person on the product page; the others get a page of their own.
 const ON_PRODUCT = [...AT_FIELD, 'cart_full', 'cart_locked'];
 
+const withNumber = ({ quantity, ...typed }) => ({ ...typed, ...(quantity !== undefined && { quantity: numberIn(quantity) }) });
+
 /** Digits of any keyboard in use here become a number; anything else stays as typed, and the surface refuses it. */
 function numberIn(text) {
   const plain = text.trim().replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => digit.codePointAt(0) % 16);
@@ -31,9 +34,9 @@ function numberIn(text) {
 /**
  * A browser's form as the JSON body the surface takes. It is read only when the surface reads it, so inside the
  * surface's limits and its time. What is not a small form becomes a body the surface refuses. `typed` holds the
- * fields as the person sent them, once read.
+ * fields as the person sent them, once read; `shape` makes the body's fields of them.
  */
-function formOf(request) {
+function formOf(request, shape = (typed) => typed) {
   const form = { typed: {} };
   const read = async () => {
     const chunks = [];
@@ -45,8 +48,7 @@ function formOf(request) {
     }
     if (!/^application\/x-www-form-urlencoded\s*(;|$)/i.test(request.headers.get('content-type') ?? '')) return 'not a form';
     form.typed = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString('utf8')));
-    const { quantity } = form.typed;
-    return JSON.stringify({ ...form.typed, ...(quantity !== undefined && { quantity: numberIn(quantity) }) });
+    return JSON.stringify(shape(form.typed));
   };
   form.body = new ReadableStream({
     async pull(controller) {
@@ -58,7 +60,7 @@ function formOf(request) {
 }
 
 /** `handle` is what createHandler made for the same `stores`; the result takes the same arguments and passes /v1 on. */
-export function createPages({ handle, stores }) {
+export function createPages({ handle, stores, now = Date.now }) {
   const hosts = hostTable(stores);
   const assets = createAssets(stores);
 
@@ -77,10 +79,10 @@ export function createPages({ handle, stores }) {
     const html = (status, body, headers) => reply(status, body, { 'content-language': lang, ...headers });
     const refused = ({ code, status, retryAfter }) => html(status, errorView(page, { code, status }), retryAfter ? { 'retry-after': retryAfter } : {});
 
-    async function ask(method, path, form) {
+    async function ask(method, path, form, query = {}) {
       const headers = { 'content-type': 'application/json' };
       for (const name of ['cookie', 'origin']) if (request.headers.has(name)) headers[name] = request.headers.get(name);
-      const response = await handle(new Request(`${url.origin}${path}?lang=${lang}`, { method, headers, body: form?.body, duplex: 'half' }), visitor);
+      const response = await handle(new Request(`${url.origin}${path}?${new URLSearchParams({ lang, ...query })}`, { method, headers, body: form?.body, duplex: 'half' }), visitor);
       return { ...(await response.json()), status: response.status, retryAfter: response.headers.get('retry-after'), cookie: response.headers.get('set-cookie') };
     }
 
@@ -118,10 +120,12 @@ export function createPages({ handle, stores }) {
       return html(refusal?.status ?? 200, cartView(page, shown.items, shown.cart, refusal));
     }
 
+    const go = (path, headers) => reply(303, null, { location: to(page, path), ...headers });
+
     async function change(method, path, again, stay) {
-      const form = formOf(request);
+      const form = formOf(request, withNumber);
       const result = await ask(method, path, form);
-      if (result.ok) return reply(303, null, { location: to(page, '/cart'), ...(result.cookie && { 'set-cookie': result.cookie }) });
+      if (result.ok) return go('/cart', result.cookie && { 'set-cookie': result.cookie });
       return stay.includes(result.code) ? again({ ...result, typed: form.typed }) : refused(result);
     }
     const add = () => change('POST', '/v1/cart', (refusal) => product(refusal.typed.itemRef, refusal), ON_PRODUCT);
@@ -134,6 +138,8 @@ export function createPages({ handle, stores }) {
       if (url.pathname === '/') return { GET: catalogue };
       if (url.pathname === '/cart') return { GET: () => cart(), POST: add };
       if (url.pathname === '/cart/line') return { GET: () => cart(), POST: line };
+      const step = /^\/checkout(?:\/([a-z]+))?$/.exec(url.pathname);
+      if (step) return checkoutRoutes({ page, now, ask, load, html, refused, go, form: (shape) => formOf(request, shape) })(step[1]);
       const [, itemRef] = /^\/product\/([^/]+)$/.exec(url.pathname) ?? [];
       return itemRef ? { GET: () => product(decodeURIComponent(itemRef)) } : null;
     }

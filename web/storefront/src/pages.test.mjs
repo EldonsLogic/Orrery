@@ -1,49 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { ReadableStream } from 'node:stream/web';
 import { test } from 'node:test';
-import { createFakes } from './fakes.mjs';
-import { createHandler } from './http.mjs';
 import { LIMITS } from './limits.mjs';
-import { createPages } from './pages.mjs';
-
-const stores = JSON.parse(readFileSync(new URL('../fixtures/stores.json', import.meta.url), 'utf8'));
-const TRADING = 'demo-trading.localhost';
-const GIFTS = 'demo-gifts.localhost';
-const with1 = (change) => ({ ...stores, 'demo-trading': { ...stores['demo-trading'], ...change } });
-
-function setup({ table = stores, ...options } = {}) {
-  const clock = { t: Date.parse('2026-01-01T10:00:00Z') };
-  const now = () => clock.t;
-  const { botCheck, ...ports } = createFakes({ stores: table, stockOnHand: 1000, now });
-  const handle = createHandler({ stores: table, ports, botCheck, mode: 'local', now, ...options });
-  const page = createPages({ handle, stores: table });
-
-  // One browser without scripts: keeps its cookie, sends forms as a browser does and follows a redirect.
-  function browser(host = TRADING, address = '203.0.113.7') {
-    const self = { cookie: '' };
-    self.send = async (method, path, body, headers = {}) => {
-      const response = await page(new Request(`http://${host}${path}`, {
-        method, body, duplex: 'half',
-        headers: { ...(self.cookie && { cookie: self.cookie }), ...(method === 'POST' && { origin: `http://${host}`, 'content-type': 'application/x-www-form-urlencoded' }), ...headers },
-      }), { address });
-      const set = response.headers.get('set-cookie');
-      if (set) self.cookie = set.split(';')[0];
-      return { status: response.status, headers: response.headers, html: await response.text() };
-    };
-    self.open = (path, headers) => self.send('GET', path, undefined, headers);
-    self.post = async (path, fields, headers) => {
-      const answer = await self.send('POST', path, new URLSearchParams(fields).toString(), headers);
-      return answer.status === 303 ? { ...(await self.open(answer.headers.get('location'))), from: answer } : answer;
-    };
-    return self;
-  }
-  return { browser, clock, page, handle };
-}
-const add = (shopper, itemRef = 'ITEM-A', quantity = 1, lang = 'en') => shopper.post(`/cart?lang=${lang}`, { itemRef, quantity });
-/** What a person reads: no markup, no hidden parts of the head. */
-const words = (html) => html.replace(/<head>[\s\S]*<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-const heading = (html) => /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, '');
+import { GIFTS, TRADING, add, heading, setup, stores, with1, words } from './test-browser.mjs';
 
 test('a visitor without scripts goes from the catalogue over a product to the cart, in either language', async () => {
   for (const [lang, dir, product, price, about] of [['ar', 'rtl', 'قهوة محمصة', '250.00 ج.م للقطعة', 'حبوب محمصة'], ['en', 'ltr', 'Roasted coffee', 'EGP 250.00 per piece', 'Roasted beans']]) {

@@ -63,6 +63,15 @@ button:active, .button:active { background: var(--state-secondary-pressed); }
 .primary:active { background: var(--color-primary-pressed); }
 .quiet { padding-inline: var(--space-1); border-color: transparent; background: transparent; color: var(--color-primary); }
 
+fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; display: grid; gap: var(--space-1); justify-items: start; }
+legend { padding: 0; margin-block-end: var(--space-1); font-family: var(--font-heading); font-weight: var(--text-h3-weight); }
+.option { display: flex; align-items: center; gap: var(--space-1_5); min-block-size: var(--control-height-touch); min-inline-size: min(100%, 20rem); padding-inline: var(--space-2); background: var(--color-surface); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); font-size: var(--text-body-size); font-weight: var(--text-body-weight); cursor: pointer; }
+.option:has(:checked) { border-color: var(--color-primary); background: var(--state-selected); }
+.option input { flex: none; inline-size: 1.25rem; min-block-size: 1.25rem; margin: 0; accent-color: var(--color-primary); }
+dl { display: grid; gap: var(--space-1_5); margin: 0; }
+dt { color: var(--color-text-muted); font-size: var(--text-small-size); line-height: var(--text-small-line); }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+
 .wrong { display: flex; gap: var(--space-1); color: var(--color-danger); }
 .notice { padding: var(--space-1_5) var(--space-2); background: var(--color-surface); border: var(--border-width) solid currentcolor; border-radius: var(--radius-card); }
 .icon { flex: none; inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: 0.125rem; fill: none; stroke: currentcolor; stroke-width: 1.5; stroke-linecap: round; }

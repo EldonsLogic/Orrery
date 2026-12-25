@@ -117,6 +117,10 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
   const mayOrder = (slug) => local || stores[slug].currency !== 'EGP' || Boolean(stores[slug].eReceiptIssuer);
 
   const named = ({ courier, ...option }, lang) => ({ ...option, courier: texts[lang].couriers[courier] });
+  const viewOf = (slug, cart, lang) => {
+    const seen = shop.view(slug, cart);
+    return seen.delivery ? { ...seen, delivery: named(seen.delivery, lang) } : seen;
+  };
 
   // kind: which limit counts the request. fields: all a body may hold. run gets { slug, cart, visitor, lang, query, body }.
   const routes = {
@@ -131,16 +135,16 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
       },
     },
     '/v1/cart': {
-      GET: { kind: 'read', run: ({ slug, cart }) => shop.view(slug, cart) },
+      GET: { kind: 'read', run: ({ slug, cart, lang }) => viewOf(slug, cart, lang) },
       POST: {
         kind: 'act',
         fields: ['itemRef', 'quantity'],
-        run: ({ slug, cart, visitor, body: { itemRef, quantity } }) => {
+        run: ({ slug, cart, visitor, lang, body: { itemRef, quantity } }) => {
           // One cart per browser, until its order is final or waits for the payments service.
           const old = shop.view(slug, cart);
           const keep = old.ok && !FINISHED.includes(old.state);
           const { ok, code, cartId } = keep ? shop.setLine(slug, cart, itemRef, quantity) : shop.createCart(slug, itemRef, quantity, visitor);
-          return ok ? { ...shop.view(slug, cartId ?? cart), cartId } : refuse(code);
+          return ok ? { ...viewOf(slug, cartId ?? cart, lang), cartId } : refuse(code);
         },
       },
     },

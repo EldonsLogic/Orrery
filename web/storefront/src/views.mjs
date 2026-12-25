@@ -7,7 +7,7 @@ import { texts } from './http.mjs';
 
 const t = translator(texts);
 /** A text for HTML. `values` are already HTML. */
-const say = (page, key, values = {}) => esc(t(page.lang, key)).replace(/\{(\w+)\}/g, (_, name) => values[name]);
+export const say = (page, key, values = {}) => esc(t(page.lang, key)).replace(/\{(\w+)\}/g, (_, name) => values[name]);
 
 /** The address of a page in the language of the one that links to it. */
 export const to = ({ lang }, path) => (lang === 'ar' ? path : `${path}?lang=${lang}`);
@@ -21,9 +21,9 @@ export function nameOf(lang, branding) {
   return own ? { text: names[own], lang: own } : { text: t(lang, 'pages.store'), lang };
 }
 
-const ICON = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.25"/><path d="M10 5.75v5.5M10 14v.25"/></svg>';
+export const ICON = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.25"/><path d="M10 5.75v5.5M10 14v.25"/></svg>';
 
-function shell(page, title, body, problem = false) {
+export function shell(page, title, body, problem = false) {
   const { lang, self, store, count } = page;
   const other = lang === 'ar' ? 'en' : 'ar';
   const name = store && `<bdi lang="${store.name.lang}">${esc(store.name.text)}</bdi>`;
@@ -52,7 +52,7 @@ ${body}
 
 // Whole units and two decimals, from the minor units as text: no rounding, no sum. A currency without a text here,
 // or with another number of decimals, has no price on a page.
-function money(page, { minor, currency }) {
+export function money(page, { minor, currency }) {
   const digits = String(minor).padStart(3, '0');
   const amount = `${digits.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, ',')}.${digits.slice(-2)}`;
   const code = say(page, `pages.currency.${currency}`);
@@ -69,7 +69,7 @@ ${wrong ? `<p id="wrong-${n}" class="wrong">${ICON} ${wrong}</p>` : ''}
 </div>`;
 
 const hidden = (itemRef) => `<input type="hidden" name="itemRef" value="${esc(itemRef)}">`;
-const notice = (text) => `<p class="notice wrong" role="alert">${ICON} <span>${text}</span></p>`;
+export const notice = (text) => `<p class="notice wrong" role="alert">${ICON} <span>${text}</span></p>`;
 
 export function catalogueView(page, items) {
   const cards = items.map((item) => `<li class="card">
@@ -106,6 +106,7 @@ const LOCKED = { cash_confirmed: 'cod_confirmed', payment_unknown: 'payment_unkn
 export function cartView(page, items, cart, refusal) {
   const title = say(page, 'pages.cart');
   const link = `<p><a class="button" href="${to(page, '/')}">${say(page, 'pages.toStore')}</a></p>`;
+  const next = (key) => `<p><a class="button primary" href="${to(page, '/checkout')}">${say(page, key)}</a></p>`;
   if (!cart?.lines.length) return shell(page, title, `<h1>${title}</h1>\n<p>${say(page, 'pages.emptyCart')}</p>\n${link}`);
   const open = cart.state === 'open';
   const lines = cart.lines.map(({ itemRef, quantity: count }, n) => {
@@ -127,21 +128,24 @@ ${item ? change : ''}
 </li>`;
   });
   const why = open ? '' : notice(say(page, LOCKED[cart.state] ?? 'cart_locked'));
-  return shell(page, title, `<h1>${title}</h1>\n${why}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${link}`, Boolean(refusal));
+  return shell(page, title, `<h1>${title}</h1>\n${why}\n<ul class="lines">\n${lines.join('\n')}\n</ul>\n${open ? `<p>${say(page, 'pages.totalNext')}</p>\n${next('pages.toCheckout')}` : next('pages.toOrder')}\n${link}`, Boolean(refusal));
 }
 
 const TITLES = {
   store_not_found: 'noStore', cart_not_found: 'cartExpired', item_not_found: 'noItem', page_not_found: 'noPage',
   too_many_requests: 'tooMany', visitor_limit: 'tooMany', store_busy: 'busy',
+  out_of_stock: 'soldOut', store_closed: 'closed', cod_unavailable: 'noCash',
+  delivery_not_offered: 'noDelivery', shipping_unavailable: 'noDelivery', region_unsupported: 'noDelivery',
 };
 // Where the surface's own sentence speaks of a list the page does not show.
 const TEXTS = { cart_not_found: 'pages.cartExpiredText', item_not_found: 'pages.noItemText' };
 
-/** What happened, and one way on: the same page again when waiting helps, else the store. */
+/** What happened, and one way on: the same page again when waiting helps, else the cart while buying, else the store. */
 export function errorView(page, { code, status }) {
   const waiting = status === 429 || status === 503;
   const title = say(page, `pages.titles.${TITLES[code] ?? (status === 503 ? 'unavailable' : 'other')}`);
-  const on = waiting ? [page.self, 'pages.openAgain'] : ['/', 'pages.toStore'];
+  const buying = page.self === '/checkout';
+  const on = waiting ? [page.self, 'pages.openAgain'] : buying && code !== 'cart_not_found' ? ['/cart', 'pages.toCart'] : ['/', 'pages.toStore'];
   const link = code === 'store_not_found' ? '' : `\n<p><a class="button" href="${esc(to(page, on[0]))}">${say(page, on[1])}</a></p>`;
-  return shell(page, title, `<h1>${title}</h1>\n<p role="alert">${say(page, TEXTS[code] ?? code)}</p>${link}`, true);
+  return shell(page, title, `<h1>${title}</h1>\n<p role="alert">${say(page, (!(buying && code === 'item_not_found') && TEXTS[code]) || code)}</p>${link}`, true);
 }

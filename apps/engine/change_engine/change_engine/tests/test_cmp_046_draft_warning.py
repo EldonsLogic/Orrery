@@ -9,11 +9,16 @@
 * Fix-check N1 on #1049: the cut of a row's description never leaves its account number.
 * Fix round 1 on #1059: a draft whose VAT is only typed by hand is warned too (review M1, the
   coordinator's choice under the partner's delegation, 2026-12-25); the words of L1 and L2.
+* Fix round 2 on #1059 (Eldon's side's read at 7e85f61b): with both files signed one failed read at
+  any position refuses (item 1); a label file that cannot be loaded never stops a draft save (item
+  2); both rate warnings say that a posted invoice cannot be changed (items 5 and 3).
 Synthetic data only.
 """
 
 from __future__ import annotations
 
+import re
+import sys
 from unittest import mock
 import unittest
 
@@ -134,6 +139,11 @@ class TestTheDraftWarningWhileTheRateFileIsUnsigned(unittest.TestCase):
         # Review L2 on #1059: a way out also for an account of another company or a failed read.
         self.assertIn("check that the account exists in this company", DOCUMENT_LABELS[UNTYPED][1])
         self.assertIn("or correct the row", DOCUMENT_LABELS[UNTYPED][1])
+        # Items 5 and 3 of Eldon's side's read of #1059: true for a right rate, a wrong one and a typed amount.
+        self.assertTrue(WARNING.endswith(" Check the rate first: a posted invoice cannot be changed."))
+        self.assertTrue(TYPED_WARNING.endswith(" Check this row first: a posted invoice cannot be changed."))
+        for code in (account.RATE_UNCHECKED, account.TYPED_UNCHECKED):
+            self.assertIn("لا يمكن تعديل الفاتورة بعد ترحيلها", DOCUMENT_LABELS[code][0])
 
 
 class TestADraftWithVatOnlyTypedByHand(unittest.TestCase):
@@ -195,6 +205,91 @@ class TestADraftWithVatOnlyTypedByHand(unittest.TestCase):
         self.assertEqual(broken.messages, [TYPED_WARNING])  # a type that cannot be read: warned
         self.assertEqual(TYPED_WARNING, DOCUMENT_LABELS["uae_vat_typed_not_printable_draft"][1])
         self.assertIn("uae_vat_typed_not_printable_draft", UNREVIEWED_ARABIC_LABELS)
+
+
+class TestOneFailedReadNeverLetsAnAmountThrough(unittest.TestCase):
+    """Item 1 of Eldon's side's read of #1059: both files signed, one read that fails at any position
+    refuses; with every read working the same invoices post or are refused as before."""
+
+    CASES = {  # name: (invoice, posts with every read working)
+        "VAT typed on VAT 5%": (lambda: _invoice(taxes=[_typed("VAT 5% - SC")]), False),
+        "fee beside a right 5 % row": (lambda: _invoice(taxes=[_vat_row(), _typed("VAT 5% - SC")]), False),
+        "fee on a zero-rated invoice": (lambda: _invoice(items=ZERO, taxes=[_typed("VAT 5% - SC")]), False),
+        "freight beside a right 5 % row": (lambda: _invoice(taxes=[_vat_row(), _typed("Freight - SC")]), True),
+        "freight on a zero-rated invoice": (lambda: _invoice(items=ZERO, taxes=[_typed("Freight - SC")]), True),
+    }
+
+    def _post(self, doc, fail_at=None):
+        """(posted, reads, words) with the ``fail_at``-th account read failing."""
+        engine, calls = _engine(), []
+        read = engine.db.get_all
+
+        def get_all(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == fail_at:
+                raise RuntimeError("read failed")
+            return read(*args, **kwargs)
+        engine.db.get_all = get_all
+        try:
+            facts.check_before_posting(doc, frappe_module=engine)
+        except ValueError as exc:
+            return False, len(calls), str(exc)
+        return True, len(calls), None
+
+    def test_one_failed_read_at_any_position_refuses(self):
+        _signed(self, "both")
+        rows = DOCUMENT_LABELS["uae_tax_row_typed_rows"][1]
+        for name, (make, posts) in self.CASES.items():
+            posted, reads, _ = self._post(make())
+            self.assertEqual(posted, posts, name)
+            self.assertGreaterEqual(reads, 2, name)
+            for position in range(1, reads + 1):
+                with self.subTest(name=name, position=position):
+                    posted, _, words = self._post(make(), fail_at=position)
+                    self.assertFalse(posted)
+                    # The names come from the same read as the code: never "Row as entered:" and no row.
+                    self.assertIsNone(re.search(re.escape(rows) + r'(?! ["#])', words))
+
+    def test_the_names_are_the_rows_the_check_refused(self):
+        _signed(self, "both")
+        doc = _invoice(taxes=[_vat_row(), _typed("VAT 5% - SC", description="City fee")])
+        engine, seen = _engine(), []
+        read = engine.db.get_all
+
+        def get_all(doctype, filters, fields):  # the type read fails the first time only
+            if set(filters) == {"name", "company"} and not seen:
+                seen.append(filters["name"])
+                raise RuntimeError("read failed")
+            return read(doctype, filters, fields)
+        engine.db.get_all = get_all
+        with self.assertRaises(ValueError) as caught:
+            facts.check_before_posting(doc, frappe_module=engine)
+        self.assertIn(f'{DOCUMENT_LABELS[UNTYPED][1]} {DOCUMENT_LABELS["uae_tax_row_typed_rows"][1]} "City fee"',
+                      str(caught.exception))
+        self.assertEqual(seen, ["VAT 5% - SC"])
+
+
+class TestALabelFileThatCannotBeLoadedNeverStopsASave(unittest.TestCase):
+    """Item 2 of Eldon's side's read of #1059, and the same for the late-invoice warning."""
+
+    MODULE = "change_engine.print_formats.document_labels"
+
+    def _saves(self, doc):
+        engine = _engine()
+        for broken in ({self.MODULE: None}, None):  # the import fails; a label is missing
+            with self.subTest(broken=broken), mock.patch.dict(sys.modules, broken or {}), \
+                    mock.patch.dict(DOCUMENT_LABELS, {}, clear=broken is None):
+                facts.fill_defaults(doc, frappe_module=engine)  # no raise: the draft is saved
+        return engine.messages
+
+    def test_the_draft_is_saved(self):
+        self.assertEqual(self._saves(_invoice(items=ZERO, taxes=[])), [])  # nothing to say
+        self.assertEqual(self._saves(_invoice()), [])  # a rate warning that cannot be shown
+        self.assertEqual(self._saves(_invoice(posting_date="2026-03-31", custom_uae_supply_date="2026-03-01")), [])
+        engine = _engine()  # and with the file loaded, the late draft is still warned
+        facts.fill_defaults(_invoice(posting_date="2026-03-31", custom_uae_supply_date="2026-03-01"),
+                            frappe_module=engine)
+        self.assertIn(DOCUMENT_LABELS["uae_invoice_late_after_supply"][1], engine.messages)
 
 
 class TestATypedAmountOnAnAccountWithoutAType(unittest.TestCase):

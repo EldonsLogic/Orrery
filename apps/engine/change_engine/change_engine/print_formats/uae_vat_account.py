@@ -157,25 +157,29 @@ def named_number() -> str | None:
     return named["number"] if named else None
 
 
+def _find_company_account(fm: Any, company: Any, named: Mapping[str, Any]) -> str | None:
+    """``company_account``, but a read that fails raises instead of giving None."""
+    if not company or fm is None:
+        return None
+    rows = fm.db.get_all("Account", filters={"company": company, "account_number": named["number"]},
+                         fields=["name", "company", "account_number", "account_type", "root_type", "is_group"])
+    found = [_get_attr_or_key(row, "name") for row in rows
+             if _get_attr_or_key(row, "company") == company
+             and _get_attr_or_key(row, "account_number") == named["number"]
+             and _get_attr_or_key(row, "account_type") == named["type"]
+             and _get_attr_or_key(row, "root_type") == named["root"]
+             and not _get_attr_or_key(row, "is_group")]
+    return found[0] if len(found) == 1 and isinstance(found[0], str) and found[0] else None
+
+
 def company_account(fm: Any, company: Any, named: Mapping[str, Any]) -> str | None:
     """The name of the company's one account with the named number, type and root, not a group;
     None when there is none, more than one, or the records cannot be read. Read with the system's
     rights on purpose, as the Company country: an unreadable account must refuse, never skip."""
-    if not company or fm is None:
-        return None
     try:
-        rows = fm.db.get_all("Account", filters={"company": company, "account_number": named["number"]},
-                             fields=["name", "company", "account_number", "account_type", "root_type",
-                                     "is_group"])
-        found = [_get_attr_or_key(row, "name") for row in rows
-                 if _get_attr_or_key(row, "company") == company
-                 and _get_attr_or_key(row, "account_number") == named["number"]
-                 and _get_attr_or_key(row, "account_type") == named["type"]
-                 and _get_attr_or_key(row, "root_type") == named["root"]
-                 and not _get_attr_or_key(row, "is_group")]
+        return _find_company_account(fm, company, named)
     except Exception:
         return None
-    return found[0] if len(found) == 1 and isinstance(found[0], str) and found[0] else None
 
 
 def fraction(value: Any) -> Decimal:
@@ -246,14 +250,29 @@ def _account_type(fm: Any, company: Any, head: Any) -> str | None:
     return "" if kind is None else kind if isinstance(kind, str) else None
 
 
-def _typed_rows(doc: Any, fm: Any, untyped: bool = False) -> list[tuple[int, Any]]:
+Rows = list[tuple[int, Any]]
+
+
+def typed_rows(doc: Any, fm: Any) -> tuple[Rows, Rows]:
     """(position among all tax rows, row) of each tax row with an amount typed by hand (type
-    "Actual", blank or unknown) on an account of type Tax; with ``untyped``, on an account whose
-    type is blank or cannot be read (fail closed)."""
-    company, kinds = _get_attr_or_key(doc, "company"), (None, "") if untyped else (_TAX_TYPE,)
-    return [(index, row) for index, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1)
-            if _get_attr_or_key(row, "charge_type") not in _RATE_KINDS and _has_amount(row)
-            and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in kinds]
+    "Actual", blank or unknown): those on an account of type Tax, and those on an account whose type
+    is blank or cannot be read (fail closed). Each row's account type is read once, so a read that
+    fails puts the row in the second list, never in neither (item 1 of Eldon's side's read of #1059);
+    one check takes every answer, its row names included, from one call."""
+    company, on_tax, untyped = _get_attr_or_key(doc, "company"), [], []
+    for index, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1):
+        if _get_attr_or_key(row, "charge_type") in _RATE_KINDS or not _has_amount(row):
+            continue
+        kind = _account_type(fm, company, _get_attr_or_key(row, "account_head"))
+        if kind == _TAX_TYPE:
+            on_tax.append((index, row))
+        elif kind in (None, ""):
+            untyped.append((index, row))
+    return on_tax, untyped
+
+
+def _typed_rows(doc: Any, fm: Any, untyped: bool = False) -> Rows:
+    return typed_rows(doc, fm)[1 if untyped else 0]
 
 
 def typed_on_tax_account(doc: Any, fm: Any) -> bool:
@@ -286,8 +305,21 @@ def draft_rate_warning(doc: Any, fm: Any) -> str | None:
         total = _doc_num_to_dec(_get_attr_or_key(doc, "total_taxes_and_charges", 0), "total_taxes_and_charges")
     except (ValueError, TypeError, ArithmeticError):
         total = None
-    typed = total != 0 and (typed_on_tax_account(doc, fm) or typed_on_untyped_account(doc, fm))
-    return TYPED_UNCHECKED if typed else None
+    return TYPED_UNCHECKED if total != 0 and any(typed_rows(doc, fm)) else None
+
+
+def warn(fm: Any, codes: list[str]) -> None:
+    """One message of these catalogue codes' English words. The catalogue is loaded only when there
+    is something to say, and a failure to load or show it never stops a save (item 2 of Eldon's
+    side's read of #1059)."""
+    if not codes or not hasattr(fm, "msgprint"):
+        return
+    try:
+        from .document_labels import DOCUMENT_LABELS
+
+        fm.msgprint(" ".join(DOCUMENT_LABELS[code][1] for code in codes))
+    except Exception:
+        return
 
 
 def typed_code(doc: Any, fm: Any) -> str:
@@ -307,10 +339,11 @@ def typed_code(doc: Any, fm: Any) -> str:
         else NOT_PERCENTAGE
 
 
-def typed_row_names(doc: Any, fm: Any, untyped: bool = False) -> list[str]:
-    """Each typed row of ``typed_on_tax_account`` (with ``untyped``, of ``typed_on_untyped_account``)
-    for a message: its description as the person typed it, as plain text, quoted and HTML-escaped
-    (the engine shows a refusal as HTML); a blank one by its position ("#2"). The engine may fill
+def typed_row_names(doc: Any, fm: Any, untyped: bool = False, rows: Rows | None = None) -> list[str]:
+    """Each typed row of ``typed_on_tax_account`` (with ``untyped``, of ``typed_on_untyped_account``;
+    ``rows``: those the check itself judged, from its one ``typed_rows`` call) for a message: its
+    description as the person typed it, as plain text, quoted and HTML-escaped (the engine shows a
+    refusal as HTML); a blank one by its position ("#2"). The engine may fill
     the description from the account head with its number in front ("2300 - City Fee",
     ``accounts.js`` line 84 and ``accounts_controller.py`` line 1514, 15.129.2): that leading number
     of the row's own account is dropped, no other text, and a text that is only the start of
@@ -319,7 +352,7 @@ def typed_row_names(doc: Any, fm: Any, untyped: bool = False) -> list[str]:
     direction embeddings, overrides and isolates (U+202A-202E, U+2066-2069) are dropped, while the
     marks U+200E, U+200F, U+061C and U+FEFF are kept (review L2, L3 on #1049)."""
     names = []
-    for index, row in _typed_rows(doc, fm, untyped):
+    for index, row in _typed_rows(doc, fm, untyped) if rows is None else rows:
         raw = str(_get_attr_or_key(row, "description") or "")
         raw = raw if len(raw) <= _RAW_CHARS else _OPEN_TAG_RE.sub("", raw[:_RAW_CHARS])
         text = " ".join(_HIDDEN_RE.sub("", _TAG_RE.sub(" ", raw)).split())
@@ -339,13 +372,17 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
     value carries a rate other than 0 needs no account: every line at 0 and no VAT row, as before
     this slice (a freight row with an amount and no rate included; the layout's totals check judges
     it). Only a row with an amount on the named account that is not "On Net Total" (VAT typed as an
-    amount) is refused there, when that account is found; at posting ``typed_on_tax_account`` also
-    refuses such a row on any account of type Tax, and ``typed_on_untyped_account`` on one without
-    a type."""
+    amount) is refused there, when that account is found, and ``NOT_IN_BOOKS`` when the read of the
+    account fails (item 1 of Eldon's side's read of #1059: a failed read never lets an amount
+    through); at posting ``typed_rows`` also refuses such a row on any account of type Tax, and on
+    one without a type."""
     taxes, items = _get_attr_or_key(doc, "taxes") or [], _get_attr_or_key(doc, "items") or []
     if not carries_rate(doc):
         named = named_account() if any(_has_amount(row) for row in taxes) else None
-        account = company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
+        try:
+            account = _find_company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
+        except Exception:
+            return None, NOT_IN_BOOKS, None
         if account and any(_get_attr_or_key(row, "account_head") == account and _has_amount(row)
                            and _get_attr_or_key(row, "charge_type") != _ON_NET_TOTAL for row in taxes):
             return None, NOT_PERCENTAGE, None
@@ -381,4 +418,4 @@ __all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBE
            "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE",
            "UNTYPED", "carries_rate", "company_account", "draft_rate_warning", "fraction", "item_tax_map",
            "line_rates", "named_account", "named_number", "parse_account_file", "typed_code",
-           "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names"]
+           "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names", "typed_rows", "warn"]
